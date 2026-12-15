@@ -291,50 +291,25 @@ export async function py(ctx: PyCtx, request: Record<string, unknown>, opts: PyO
   }
 }
 
-/**
- * 打开战法库、我的模式都要读这几样，每样新起一个 Python 进程（服务器上 0.9–1.5 秒一个），页面每次进来都要等。
- * - 预设战法写死在代码里：记到进程结束。
- * - 指标目录、面板状态跟着面板数据变：记 60 秒；面板在更新时不记（页面要看进度），战法库里一有操作就清掉。
- * 只记成功的回复；换了 Python 替身（测试）就整组作废。
- */
-const MEMO_MS = 60_000;
-const memo = new Map<string, { at: number; reply: Promise<PyReply> }>();
-let memoFor: unknown = null;
-export function forgetTacticsMemo(): void { memo.clear(); }
-async function pyMemo(ctx: PyCtx, action: "indicators" | "presets" | "panel_status", opts: PyOpts): Promise<PyReply> {
-  if (memoFor !== tacticsDeps.python) { memo.clear(); memoFor = tacticsDeps.python; }
-  const key = `${action}|${ctx.dataRoot}|${ctx.repoRoot}`;
-  const hit = memo.get(key);
-  if (hit && (action === "presets" || (Date.now() - hit.at < MEMO_MS && !(await panelBusy(ctx as ServiceContext))))) return hit.reply;
-  const reply = py(ctx, { action }, { timeoutMs: opts.timeoutMs });
-  memo.set(key, { at: Date.now(), reply });
-  const r = await reply;
-  const updating = action !== "presets" && ((r.ok && Boolean(r.result.updating)) || (await panelBusy(ctx as ServiceContext)));
-  if (!r.ok || updating) { if (memo.get(key)?.reply === reply) memo.delete(key); }
-  if (opts.signal?.aborted) throw opts.signal.reason ?? new Error("aborted");
-  return r;
-}
-
 export const why = (r: Exclude<PyReply, { ok: true }>): string => ("refused" in r ? [r.refused.reason, r.refused.remedy].filter(Boolean).join("；") : r.error);
 
+// ---------------------------------------------------------------- 指标目录、预设、面板状态按版本缓存
+
 /**
- * 某个已收盘交易日的情绪指数和五档(冰点 / 低迷 / 中性 / 活跃 / 高潮),默认配置,和战法页「开仓读数」同一份(面板里有这天才有)。
- * 只给这两项读数:是按固定公式折算的已发生盘面,不是操作意见。没算成给 reason。
+ * 打开战法页原来每次起 3 个 Python 进程(指标目录、预设、面板状态),账本、开仓读数又各起一个。
+ * 它们只取决于两样东西:战法程序本身(backtest/tactics 下的文件)和共用区里的面板(tactics/panel)。
+ * 这里按「程序版本 + 面板版本」记住结果:内存一份,共用区 `tactics/py-cache/` 一份(全是公开的程序输出和全市场面板读数,
+ * 不含谁的战法、模式);两样都没变就直接给,所有用户共用,重启后也不用再起进程。
+ * - 面板正在写(Python 的进度文件还在,或本服务的面板更新锁有人拿着)时不读也不记,照旧现问 Python;
+ * - 面板状态里有「已下载还没算好」「正在更新」的,不记。
+ * 规则本身照旧由 Python 确定性计算,这里只记它算出来的结果,不改、不补。
  */
-export async function emotionTierOf(ctx: ServiceContext, day: string, signal?: AbortSignal): Promise<{ index: number; tier: string } | { reason: string }> {
-  const r = await py(ctx, { action: "open_gate", date: day }, { timeoutMs: QUICK_TIMEOUT_MS, signal });
-  if (!r.ok) return { reason: "refused" in r ? r.refused.reason : r.error.slice(0, 80) };
-  const e = (r.result as { emotion?: { index?: unknown; tier_label?: unknown } } | undefined)?.emotion;
-  return typeof e?.index === "number" && Number.isFinite(e.index) && typeof e.tier_label === "string" && e.tier_label
-    ? { index: e.index, tier: e.tier_label } : { reason: "面板这天的读数不够,情绪指数没出分" };
-}
-
-// ---------------------------------------------------------------- 回测出处（数据快照 + 程序版本）
-
+type CachedAction = "indicators" | "presets" | "panel_status";
+const PANEL_DEPENDENT: Record<CachedAction, boolean> = { indicators: true, presets: false, panel_status: true };
 const STAMP_TTL_MS = 5_000;
 let codeStampMemo: { repo: string; at: number; stamp: string } | null = null;
 
-/** 战法程序的版本：backtest/tactics 下 .py / .json 的名字和内容，加上费用表 */
+/** 战法程序的版本:backtest/tactics 下 .py / .json 的名字、大小、修改时间 */
 export function tacticsCodeStamp(repoRoot: string, now = Date.now()): string {
   if (codeStampMemo && codeStampMemo.repo === repoRoot && now - codeStampMemo.at < STAMP_TTL_MS) return codeStampMemo.stamp;
   const h = crypto.createHash("sha1");
@@ -359,22 +334,134 @@ export function tacticsCodeStamp(repoRoot: string, now = Date.now()): string {
   return stamp;
 }
 
-/**
- * 这次回测出自哪份面板、哪版程序（tactic_lab.ts 的 provenance）。面板内容摘要由 Python 派生面板时写进 meta.json 的 snapshot；
- * 还没按新版派生过（或正在派生）的面板没有摘要，记成 legacy-…：能跑回测，但不能拿来冻结验证、跨次比数。
- */
+/** 面板内容摘要在发布时计算。旧库用文件签名，不能据此建立冻结验证。 */
 export async function runProvenance(ctx: ServiceContext, tactic: unknown, settings: RunSettings): Promise<Provenance> {
-  const file = safePath(ctx, "tactics", "panel", "meta.json");
   let snapshot: string | null = null;
-  let stamp = "pending";
   try {
-    const text = await fs.promises.readFile(file, "utf8");
-    const meta = JSON.parse(text) as { snapshot?: unknown; deriving?: unknown };
+    const meta = JSON.parse(fs.readFileSync(safePath(ctx, "tactics", "panel", "meta.json"), "utf8"));
     if (typeof meta.snapshot === "string" && !meta.deriving) snapshot = meta.snapshot;
-    stamp = crypto.createHash("sha1").update(text).digest("hex").slice(0, 16);
-  } catch { /* 面板还没建 */ }
-  return provenance(snapshot ?? `legacy-${stamp}`, tacticsCodeStamp(ctx.repoRoot), tactic, settings);
+  } catch { /* 初始化前、旧版本 */ }
+  return provenance(snapshot ?? ("legacy-" + (await panelStamp(ctx) ?? "pending")), tacticsCodeStamp(ctx.repoRoot), tactic, settings);
 }
+
+/** 面板的版本:meta.json、写入锁、各年目录的修改时间;正在写 = null(不缓存) */
+export async function panelStamp(ctx: ServiceContext): Promise<string | null> {
+  const dir = safePath(ctx, "tactics", "panel");
+  if (fs.existsSync(path.join(dir, "updating.json")) || (await panelBusy(ctx))) return null;
+  const h = crypto.createHash("sha1");
+  for (const f of ["meta.json", ".writer.lock"]) {
+    try { const st = fs.statSync(path.join(dir, f)); h.update(`${f}:${st.size}:${st.mtimeMs}\n`); } catch { h.update(`${f}:-\n`); }
+  }
+  let years: string[] = [];
+  try { years = fs.readdirSync(dir).filter((n) => /^\d{4}$/.test(n)).sort(); } catch { /* 还没有面板 */ }
+  for (const y of years) { try { const st = fs.statSync(path.join(dir, y)); h.update(`${y}:${st.mtimeMs}\n`); } catch { /* 刚被删 */ } }
+  return h.digest("hex").slice(0, 16);
+}
+
+/**
+ * 测试里换了替身(tacticsDeps.python)时不记:替身的回答随测试步骤变,和磁盘上的程序、面板版本无关。
+ * 要测缓存本身的测试把 tacticsPyCache.always 打开。
+ */
+export const tacticsPyCache = { always: false };
+const memoOn = () => tacticsPyCache.always || tacticsDeps.python === spawnPython;
+const pyMemo = new Map<string, { stamp: string; reply: PyReply }>();
+const pyFlights = new Map<string, Promise<PyReply>>();
+const pyCacheFile = (ctx: ServiceContext, name: string) => safePath(ctx, "tactics", "py-cache", `${name}.json`);
+
+/** 这份结果能不能记:成功,且面板状态不是「有没算好的日子 / 正在更新」 */
+function cacheable(action: string, r: PyReply): boolean {
+  if (!r.ok) return false;
+  if (action === "panel_status" || action === "indicators") {
+    const st = action === "panel_status" ? r.result : null;
+    if (st && (st.pending || st.updating)) return false;
+  }
+  return true;
+}
+
+/** 按版本记住的一次 Python 调用;stamp 是 null(面板正在写)就照旧现问 */
+async function memoPy(ctx: ServiceContext, name: string, stamp: string | null, request: Record<string, unknown>, opts: PyOpts): Promise<PyReply> {
+  if (stamp === null || !memoOn()) return py(ctx, request, opts);
+  const root = ctx.dataRoot;
+  const memKey = `${root}|${name}`;
+  const hit = pyMemo.get(memKey);
+  if (hit && hit.stamp === stamp) return hit.reply;
+  try {
+    const f = JSON.parse(fs.readFileSync(pyCacheFile(ctx, name), "utf8")) as { stamp?: unknown; reply?: unknown };
+    const reply = f && f.stamp === stamp ? shapeReply(f.reply) : null;
+    if (reply && reply.ok) { pyMemo.set(memKey, { stamp, reply }); return reply; }
+  } catch { /* 没记过或文件坏了:现问 */ }
+  const flightKey = `${memKey}|${stamp}`;
+  let flying = pyFlights.get(flightKey);
+  if (!flying) {
+    flying = py(ctx, request, { timeoutMs: opts.timeoutMs }).then((reply) => {
+      if (cacheable(String(request.action), reply)) {
+        pyMemo.set(memKey, { stamp, reply });
+        try { writeJson(pyCacheFile(ctx, name), { stamp, reply }); } catch { /* 写不了下次再问 */ }
+      }
+      return reply;
+    }).finally(() => { if (pyFlights.get(flightKey) === flying) pyFlights.delete(flightKey); });
+    pyFlights.set(flightKey, flying);
+  }
+  // 一个页面取消了不掐掉别人在等的那次
+  if (!opts.signal) return flying;
+  if (opts.signal.aborted) return { ok: false, error: "已取消" };
+  const signal = opts.signal;
+  return await new Promise<PyReply>((resolve) => {
+    const onAbort = () => resolve({ ok: false, error: "已取消" });
+    signal.addEventListener("abort", onAbort, { once: true });
+    void flying!.then((r) => { signal.removeEventListener("abort", onAbort); resolve(r); });
+  });
+}
+
+/** 指标目录 / 预设 / 面板状态:按程序版本(和面板版本)记住的结果 */
+export async function cachedPy(ctx: ServiceContext, action: CachedAction, opts: PyOpts): Promise<PyReply> {
+  const code = tacticsCodeStamp(ctx.repoRoot);
+  const panel = PANEL_DEPENDENT[action] ? await panelStamp(ctx) : "";
+  return memoPy(ctx, action, panel === null ? null : `${code}|${panel}`, { action }, opts);
+}
+
+/** 开仓读数:默认配置的结果全站一份(按日子记在共用区);自己改过配置的只在内存里记,不落共用区 */
+const gateMemo = new Map<string, PyReply>();
+const GATE_MEMO_MAX = 64;
+async function cachedOpenGate(ctx: ServiceContext, request: Record<string, unknown>, opts: PyOpts): Promise<PyReply> {
+  const panel = await panelStamp(ctx);
+  const day = typeof request.date === "string" ? request.date : "last";
+  const stamp = panel === null ? null : `${tacticsCodeStamp(ctx.repoRoot)}|${panel}`;
+  if (request.config === undefined) return memoPy(ctx, `open_gate-${day}`, stamp, request, opts);
+  if (stamp === null || !memoOn()) return py(ctx, request, opts);
+  const key = `${ctx.dataRoot}|${stamp}|${day}|${crypto.createHash("sha1").update(JSON.stringify(request.config)).digest("hex")}`;
+  const hit = gateMemo.get(key);
+  if (hit) return hit;
+  const reply = await py(ctx, request, opts);
+  if (reply.ok) {
+    gateMemo.set(key, reply);
+    if (gateMemo.size > GATE_MEMO_MAX) gateMemo.delete(gateMemo.keys().next().value!);
+  }
+  return reply;
+}
+
+/**
+ * 某个已收盘交易日的情绪指数和五档(冰点 / 低迷 / 中性 / 活跃 / 高潮),默认配置,和战法页「开仓读数」同一份(面板里有这天才有)。
+ * 只给这两项读数:是按固定公式折算的已发生盘面,不是操作意见。没算成给 reason。
+ */
+export async function emotionTierOf(ctx: ServiceContext, day: string, signal?: AbortSignal): Promise<{ index: number; tier: string } | { reason: string }> {
+  const r = await cachedOpenGate(ctx, { action: "open_gate", date: day }, { timeoutMs: QUICK_TIMEOUT_MS, signal });
+  if (!r.ok) return { reason: "refused" in r ? r.refused.reason : r.error.slice(0, 80) };
+  const e = (r.result as { emotion?: { index?: unknown; tier_label?: unknown } } | undefined)?.emotion;
+  return typeof e?.index === "number" && Number.isFinite(e.index) && typeof e.tier_label === "string" && e.tier_label
+    ? { index: e.index, tier: e.tier_label } : { reason: "面板这天的读数不够,情绪指数没出分" };
+}
+
+/** 收盘后面板补完:顺手把战法页要的三样按新版本备好(后台进程里跑,页面打开不用再起 Python) */
+export async function warmTacticsCatalog(ctx: ServiceContext, signal?: AbortSignal): Promise<void> {
+  for (const action of ["presets", "indicators", "panel_status"] as const) {
+    if (signal?.aborted) return;
+    await cachedPy(ctx, action, { timeoutMs: QUICK_TIMEOUT_MS, signal });
+  }
+}
+
+/** 测试用 */
+export function resetTacticsPyCache(): void { pyMemo.clear(); pyFlights.clear(); gateMemo.clear(); codeStampMemo = null; }
 
 // ---------------------------------------------------------------- 存储
 
@@ -522,7 +609,7 @@ async function settledAll(ctx: ServiceContext, key: string, runs: RunSummary[]):
 // ---------------------------------------------------------------- 视图
 
 export async function loadPresets(ctx: ServiceContext, signal?: AbortSignal): Promise<{ presets: Preset[]; note: string; templates: BuyGroupTemplate[]; gateDefault: Record<string, unknown> | null } | { error: string }> {
-  const r = await pyMemo(ctx, "presets", { timeoutMs: QUICK_TIMEOUT_MS, signal });
+  const r = await cachedPy(ctx, "presets", { timeoutMs: QUICK_TIMEOUT_MS, signal });
   if (!r.ok) return { error: why(r) };
   const list = Array.isArray(r.result.presets) ? (r.result.presets as Preset[]) : [];
   const templates = Array.isArray(r.result.buy_group_templates) ? (r.result.buy_group_templates as BuyGroupTemplate[]) : [];
@@ -660,7 +747,7 @@ export async function tacticsView(ctx: ServiceContext, _query: Record<string, st
   }
   try { await refreshVersionRules(ctx, signal); } catch { /* 规则文字没刷新不挡读取：下次再刷 */ }
   const [ind, pre, status] = await Promise.all([
-    pyMemo(ctx, "indicators", quick), loadPresets(ctx, signal), pyMemo(ctx, "panel_status", quick),
+    cachedPy(ctx, "indicators", quick), loadPresets(ctx, signal), cachedPy(ctx, "panel_status", quick),
   ]);
   const store = await readStore(ctx);
   const errors: string[] = [];
@@ -1698,6 +1785,8 @@ export async function tacticsPanelJob(j: Pick<JobContext, "ctx" | "signal"> & { 
     if (!out.last) return { messages: [], note: [pre.note, out.note].filter(Boolean).join("；") };
     const side = await sideAfterPanel(j.ctx, out.last, Math.max(5_000, Math.min(tacticsLimits.jobWaitMs, PANEL_JOB_TIMEOUT_MS - (Date.now() - began))), j.signal);
     if (!side.done) throw new Error(`${out.note}；${side.reason}`);
+    // 面板换了版本:把战法页要的指标目录、面板状态按新版本备好,打开时不用再起 Python
+    try { await warmTacticsCatalog(j.ctx, j.signal); } catch { /* 没备上就等页面打开时再问 */ }
     return { messages: [], note: [pre.note, out.note, side.note].filter(Boolean).join("；") };
   } finally { await release().catch(() => { /* 占位到期自己会放 */ }); }
 }
@@ -1718,7 +1807,7 @@ async function openGateAction(ctx: ServiceContext, body: Record<string, unknown>
     if (typeof body.config !== "object" || Array.isArray(body.config)) fail("开仓判定配置无效");
     request.config = body.config;
   }
-  const r = await py(ctx, request, { timeoutMs: QUICK_TIMEOUT_MS, signal });
+  const r = await cachedOpenGate(ctx, request, { timeoutMs: QUICK_TIMEOUT_MS, signal });
   if (!r.ok) return "refused" in r ? { ok: false as const, refused: r.refused } : fail(`开仓读数没算成：${r.error}`, "tactics_unavailable");
   return { ok: true as const, gate: r.result };
 }
@@ -1782,14 +1871,14 @@ async function labTarget(ctx: ServiceContext, body: Ast, signal: AbortSignal) {
 }
 async function inspectLab(ctx: ServiceContext, tactic: Ast, settings: RunSettings, signal: AbortSignal) {
   const opts = {timeoutMs: QUICK_TIMEOUT_MS,signal};
-  const [panel, catalog] = await Promise.all([pyMemo(ctx,"panel_status",opts),pyMemo(ctx,"indicators",opts)]);
+  const [panel, catalog] = await Promise.all([cachedPy(ctx,"panel_status",opts),cachedPy(ctx,"indicators",opts)]);
   if (!panel.ok || !catalog.ok) fail("读取历史覆盖失败，请刷新", "tactics_unavailable");
   return preflight(tactic,settings,panel.result,catalog.result,(await runProvenance(ctx,tactic,settings)).snapshot);
 }
 
 function shanghaiDay() { return new Date(Date.now()+8*3600_000).toISOString().slice(0,10); }
 async function publishedSessions(ctx: ServiceContext,signal: AbortSignal) {
-  const status = await pyMemo(ctx,"panel_status",{timeoutMs:QUICK_TIMEOUT_MS,signal});
+  const status = await cachedPy(ctx,"panel_status",{timeoutMs:QUICK_TIMEOUT_MS,signal});
   if (!status.ok) fail("未读取到已发布的历史数据","tactics_unavailable");
   return (Array.isArray(status.result.sessions) ? status.result.sessions : []).filter((d):d is string =>
     typeof d === "string" && DAY_RE.test(d) && d <= shanghaiDay());
@@ -1893,7 +1982,6 @@ async function experiment(ctx: ServiceContext,body:Ast,signal:AbortSignal) {
 // ---------------------------------------------------------------- 动作入口
 
 export async function tacticsAction(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
-  forgetTacticsMemo();
   const withView = async () => ({ ok: true as const, view: await tacticsView(ctx, {}, signal) });
   switch (body.action) {
     case "preview": case "preflight": case "freeze": case "frozen": case "replay_until":
