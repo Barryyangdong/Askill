@@ -6,7 +6,9 @@
  *   🔴 东财的涨停 / 炸板 / 昨日涨停池只留最近一个月左右 —— 更早的日子靠取数服务的快照:
  *      已收盘那天的结果长期缓存,所以历史越用越长;没收盘的那天端点标 partial,快照层不存,每次现取。
  *   🔴 超过东财保留期的日子**只读缓存、不发请求**:没缓存过就是取不到,每次打开都去白问一遍
- *      会让每次复盘多等一分多钟(VA 实测 82 秒;2026-10-10 实测保留期 29 个日历日)。
+ *      会让每次复盘多等一分多钟(VA 实测 82 秒;2026-10-10 实测保留期 29 个日历日,2026-12-09 实测只剩 20 天)。
+ *   🔴 东财原生没有的日子,读后台补数(history_backfill.ts)用通达信盘后包推算的那份(`cn_shortline_daily_tdx` 的快照,
+ *      只读、不现取);那一行标 origin = "tdx",页面写明是推算的、口径差在哪。东财原生有就只用东财的。
  *   上证A股指数日 K 只用来列出交易日(和异动接近度、涨停分档共用同一份缓存)。
  * 只读,不写盘(快照是取数服务自己写的)。
  */
@@ -18,6 +20,7 @@ import { localClock } from "../../notify.ts";
 import { fetchEndpoint, ServiceError, type FetchResult, type ServiceContext } from "../../service.ts";
 import { readSnapshot, snapshotKey } from "../../snapshot.ts";
 import { klineBars } from "../abnormal.ts";
+import { backfillPending, loadHistoryBackfillState } from "./backfill_state.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
 import { settledMaxAge } from "./settle_clock.ts";
 
@@ -59,7 +62,10 @@ const CONCURRENCY = 3;
 const KLINE_MAX_AGE_MS = 5 * 60 * 1000;
 /** 东财涨停 / 炸板 / 昨日涨停池能往回查多少个日历日(2026-10-10 实测 29 天,留一天余量)。更早的只读缓存 */
 export const SOURCE_RETENTION_DAYS = 28;
-export const HISTORY_SOURCE = "东财涨停 / 炸板 / 昨日涨停池(每天一次 cn_shortline_daily,已收盘的日子读缓存)";
+export const HISTORY_SOURCE = "东财涨停 / 炸板 / 昨日涨停池(每天一次 cn_shortline_daily,已收盘的日子读缓存);东财已不提供、本机当时也没存下的日子,用通达信每日盘后包推算补(标「推算」)";
+/** 东财保留期以外的历史补数(通达信盘后包推算),后台补、页面只读快照 */
+export const BACKFILL_ENDPOINT = "cn_shortline_daily_tdx";
+export const ESTIMATED_NOTE_BODY = "东财已不提供,用通达信每日盘后包按收盘价推算:涨停 = 收盘价等于涨停价,炸板 = 最高价摸到涨停价没封住(比东财多算摸板没封过的,炸板率偏高几个百分点),没有封板时间";
 
 export type Values = Record<string, number | null>;
 
@@ -73,6 +79,8 @@ export interface DayRow {
   note: string;
   cached: boolean;
   fetched_at: string | null;
+  /** 东财原生没有、用通达信盘后包推算补上的日子标 "tdx";东财原生的不带这个字段 */
+  origin?: "tdx";
 }
 
 export interface ContextItem {
@@ -112,6 +120,8 @@ export interface ShortlineHistoryResult {
    */
   complete: boolean;
   source: string;
+  /** 窗口里有推算补上的日子时,说清口径差在哪(页面原样显示);没有就不带 */
+  estimated_note?: string;
 }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -199,9 +209,12 @@ export function retentionFloor(now: Date): string {
   return new Date(Date.parse(`${today}T00:00:00Z`) - SOURCE_RETENTION_DAYS * 86_400_000).toISOString().slice(0, 10);
 }
 
-/** 取某天的取数方式:显式刷新的那天现取;超过保留期的只读缓存;其余优先缓存(没收盘的那天快照层本来就不存) */
+/**
+ * 取某天的取数方式:超过保留期的只读缓存(刷新也一样:源站早就不给了,现取只会拿回空的);显式刷新的那天现取;
+ * 其余优先缓存(没收盘的那天快照层本来就不存)。
+ */
 export function consistencyFor(d: string, oldest: string, fresh: boolean) {
-  return fresh ? { mode: "fresh" as const } : d < oldest ? { mode: "cache_only" as const } : { mode: "prefer_cache" as const };
+  return d < oldest ? { mode: "cache_only" as const } : fresh ? { mode: "fresh" as const } : { mode: "prefer_cache" as const };
 }
 
 /**
@@ -326,29 +339,69 @@ export async function dailySeries(ctx: ServiceContext, date: string, days: numbe
   if (gap) gaps.push(gap);
 
   const series = await pool(window, CONCURRENCY, async (d): Promise<DayRow> => {
+    // 补数那份只读快照:有它说明后台已经确认过东财不给这天了,东财那边也只读缓存、不再白问
+    const estimated = readEstimated(ctx, d);
+    let native: DayRow;
     try {
-      const r = await fetchPastDay(ctx, "cn_shortline_daily", d, consistencyFor(d, oldest, refresh && d === date), signal, now);
-      // ⚠️ 端点自己的说明(degraded / settled)在 extra 里,信封顶层没有
-      const env = r.envelope as { status?: string; extra?: { degraded?: unknown; settled?: unknown } };
-      const settled = typeof env?.extra?.settled === "boolean" ? env.extra.settled : null;
-      if (env?.status === "failed") return { date: d, values: valuesOf(null), status: "missing", settled: null, note: failedNote(env) || "没取到", cached: r.cached, fetched_at: r.fetched_at };
-      const values = valuesOf(env);
-      const lacks = READINGS.filter((x) => values[x.key] === null).map((x) => x.label);
-      const note = [typeof env?.extra?.degraded === "string" ? env.extra.degraded : "", lacks.length ? `缺 ${lacks.join("、")}` : ""].filter(Boolean).join(";");
-      const status = lacks.length === READINGS.length ? "missing" : lacks.length || env?.status === "partial" ? "partial" : "ok";
-      return { date: d, values, status, settled, note, cached: r.cached, fetched_at: r.fetched_at };
+      const r = await fetchPastDay(ctx, "cn_shortline_daily", d, estimated ? { mode: "cache_only" } : consistencyFor(d, oldest, refresh && d === date), signal, now);
+      native = rowOf(d, r);
     } catch (e) {
       if (signal.aborted) throw e;
-      return { date: d, values: valuesOf(null), status: "missing", settled: null, note: noteOf(e), cached: false, fetched_at: null };
+      native = { date: d, values: valuesOf(null), status: "missing", settled: null, note: noteOf(e), cached: false, fetched_at: null };
     }
+    if (native.status !== "missing" || !estimated) return native;
+    const row = rowOf(d, estimated);
+    return row.status === "missing" ? native : { ...row, origin: "tdx", note: ["通达信盘后包推算", row.note].filter(Boolean).join(";") };
   });
 
-  const older = series.filter((s) => s.status === "missing" && s.date !== date).length;
-  if (older) gaps.push(`${older} 个交易日没取到读数(东财这几张池只留最近一个月左右,更早又没缓存过的日子取不到),不进统计`);
+  // 窗口开头连着取不到、又都在保留期以外的那一段:写明从哪天起有数(「X 月 X 日以前的数据源站已不提供」),不让页面看成 0
+  const head = leadingUnreachable(window, new Set(series.filter((s) => s.status === "missing").map((s) => s.date)), oldest);
+  const lead = head?.count ?? 0;
+  const sinceNote = head ? `${monthDay(head.since)}以前的数据源站已不提供,本机当时也没存下` : "";
+  for (let i = 0; i < lead; i++) series[i] = { ...series[i]!, note: sinceNote };
+  if (lead) gaps.push(`${sinceNote}:窗口里最早的 ${lead} 个交易日没有读数,不进统计`);
+  const older = series.slice(lead).filter((s) => s.status === "missing" && s.date !== date).length;
+  if (older) gaps.push(`${older} 个交易日没取到读数(东财这几张池只留最近 20 多天,更早又没缓存过的日子取不到),不进统计`);
   const target = series[series.length - 1]!;
   if (target.status === "missing") gaps.unshift(`${date} 的读数没取到${target.note ? `(${target.note})` : ""}`);
-  return { series, gaps, complete: !gap && onlyUnreachable(series.filter((s) => s.status === "missing").map((s) => s.date), oldest) };
+  const state = loadHistoryBackfillState(ctx.dataRoot);
+  const missing = series.filter((s) => s.status === "missing").map((s) => s.date);
+  return { series, gaps, complete: !gap && missing.every((d) => d < oldest && !backfillPending(state, d)) };
 }
+
+/** 一份 cn_shortline_daily(或补数那份)的取数结果 → 一行。失败 / 一项都没有就是 missing */
+function rowOf(d: string, r: Pick<FetchResult, "envelope" | "cached" | "fetched_at">): DayRow {
+  // ⚠️ 端点自己的说明(degraded / settled)在 extra 里,信封顶层没有
+  const env = r.envelope as { status?: string; extra?: { degraded?: unknown; settled?: unknown } };
+  const settled = typeof env?.extra?.settled === "boolean" ? env.extra.settled : null;
+  if (env?.status === "failed") return { date: d, values: valuesOf(null), status: "missing", settled: null, note: failedNote(env) || "没取到", cached: r.cached, fetched_at: r.fetched_at };
+  const values = valuesOf(env);
+  const lacks = READINGS.filter((x) => values[x.key] === null).map((x) => x.label);
+  const note = [typeof env?.extra?.degraded === "string" ? env.extra.degraded : "", lacks.length ? `缺 ${lacks.join("、")}` : ""].filter(Boolean).join(";");
+  const status = lacks.length === READINGS.length ? "missing" : lacks.length || env?.status === "partial" ? "partial" : "ok";
+  return { date: d, values, status, settled, note, cached: r.cached, fetched_at: r.fetched_at };
+}
+
+/** 后台补数存下的那份(通达信盘后包推算),只读快照、绝不现取;没有或没取到给 null */
+export function readEstimated(ctx: Pick<ServiceContext, "dataRoot">, d: string): FetchResult | null {
+  const snap = readSnapshot<FetchResult>(ctx.dataRoot, snapshotKey(BACKFILL_ENDPOINT, "", { date: d }));
+  const env = snap?.payload?.envelope as { status?: unknown; evidence?: unknown } | undefined;
+  if (!snap || !env || env.status === "failed" || !Array.isArray(env.evidence) || !env.evidence.length) return null;
+  return { ...snap.payload, cached: true, fetched_at: snap.fetched_at };
+}
+
+/**
+ * 窗口(升序)开头连着缺、又都早于保留期的那一段:有几天、从哪天起有数。没有这样一段(或整个窗口都缺)给 null。
+ * 情绪历史、涨停样本、结构变化都用它写「X 月 X 日以前的数据源站已不提供」,不让页面把那段看成 0。
+ */
+export function leadingUnreachable(window: string[], missing: Set<string>, oldest: string): { count: number; since: string } | null {
+  const first = window.findIndex((d) => !missing.has(d));
+  if (first <= 0 || !window.slice(0, first).every((d) => d < oldest)) return null;
+  return { count: first, since: window[first]! };
+}
+
+/** 2026-09-11 → 9 月 11 日 */
+export const monthDay = (d: string) => `${Number(d.slice(5, 7))} 月 ${Number(d.slice(8, 10))} 日`;
 
 /** 没取到的日子是不是全都早于保留期(补不回来);有一天还在保留期里就说明还能补 */
 export function onlyUnreachable(missing: string[], oldest: string): boolean {
@@ -364,6 +417,7 @@ export async function shortlineHistory(ctx: ServiceContext, query: Record<string
   if (date > localClock(now, SCHEDULE_TZ).day) throw new ServiceError("bad_query", `${date} 还没到`);
   const { series, gaps, complete } = await dailySeries(ctx, date, days, query.refresh === "1", signal, now);
   const rows = series.filter((s) => s.status !== "missing");
+  const estimated = series.filter((s) => s.origin === "tdx");
   return {
     date, days,
     readings: READINGS.map(({ field: _f, record_key: _k, ...r }) => r),
@@ -374,5 +428,6 @@ export async function shortlineHistory(ctx: ServiceContext, query: Record<string
     gaps,
     complete,
     source: HISTORY_SOURCE,
+    ...(estimated.length ? { estimated_note: `标「推算」的 ${estimated.length} 个交易日${ESTIMATED_NOTE_BODY}` } : {}),
   };
 }

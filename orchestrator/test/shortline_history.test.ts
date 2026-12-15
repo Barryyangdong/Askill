@@ -237,8 +237,13 @@ test(`超过东财保留期(${SOURCE_RETENTION_DAYS} 天)又没缓存的日子:�
     ctx.setCfg({ klines: K, daily: Object.fromEntries(K.map((d) => [d, day(50)])) });
     const r = await run(ctx, { date: "2026-10-09", days: "5" }, "2026-10-10T08:00:00Z");
     assert.deepEqual(dailyCalls(ctx.calls()).sort(), ["2026-09-14", "2026-10-09"], "09-12 以前的日子(早于 10-10 往回 28 天)只读缓存");
+    // 窗口开头连着取不到的那段写明从哪天起有数,不写成 0
+    const since = "9 月 14 日以前的数据源站已不提供,本机当时也没存下";
     assert.deepEqual(r.series.filter((s) => s.status === "missing").map((s) => [s.date, s.note]),
-      [["2026-09-01", "超过东财保留期,当时也没缓存"], ["2026-09-02", "超过东财保留期,当时也没缓存"], ["2026-09-11", "超过东财保留期,当时也没缓存"]]);
+      [["2026-09-01", since], ["2026-09-02", since], ["2026-09-11", since]]);
+    assert.ok(r.gaps.some((g) => g.startsWith(since) && g.includes("最早的 3 个交易日")), r.gaps.join("|"));
+    assert.ok(!r.gaps.some((g) => /个交易日没取到读数/.test(g)), "开头那段已经单独说了,不重复计数");
+    assert.equal(r.complete, true, "补数任务没跑过(本机单进程):保留期以外的缺口照旧算补不回来");
     // 那几天当初取到过(快照还在)→ 照用,历史越积越长
     const early = fakeCtx();
     try {

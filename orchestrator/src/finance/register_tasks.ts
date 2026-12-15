@@ -10,6 +10,7 @@ import "./review_prepare.ts";
 import "./stock_prepare.ts";
 import "./review_page_store.ts";
 import "./review_today_warm.ts";
+import "./shortline/history_backfill.ts";
 import "./register.ts";
 import "./stale_window.ts";
 import "./shortline/monitor.ts";

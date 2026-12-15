@@ -38,7 +38,7 @@ export function HistoryTrends({ r }: { r: HistoryResult }) {
             <path d="M16 96H304" stroke="hsl(var(--line))" />
             {t.segments.map((points, i) => <polyline key={i} points={points} fill="none" stroke="currentColor" strokeWidth="1.5" />)}
             {t.points.map((p, i) => p && <circle key={i} cx={p.x} cy={p.y} r={p.row.settled === false ? 3 : i === t.points.length - 1 ? 2.5 : 6} fill={p.row.settled === false ? "hsl(var(--bg-1))" : i === t.points.length - 1 ? "currentColor" : "transparent"} stroke={p.row.settled === false ? "currentColor" : "none"}>
-              <title>{p.row.date} · {reading(p.value, metric.kind, metric.unit)}{p.row.settled === false ? " · 未收盘" : ""}</title>
+              <title>{p.row.date} · {reading(p.value, metric.kind, metric.unit)}{p.row.settled === false ? " · 未收盘" : ""}{p.row.origin === "tdx" ? " · 推算" : ""}</title>
             </circle>)}
           </svg>
           <div className="flex justify-between font-mono text-micro text-3"><span>{rows[0]?.date}</span><span>{rows.at(-1)?.date}</span></div>

@@ -20,7 +20,7 @@
 import { localClock } from "../../notify.ts";
 import { ServiceError, type ServiceContext } from "../../service.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
-import { consistencyFor, dailySeries, median, noteOf, onlyUnreachable, retentionFloor, roundTo, validDate, type DayRow, fetchPastDay } from "./history.ts";
+import { consistencyFor, leadingUnreachable, monthDay, dailySeries, median, noteOf, onlyUnreachable, retentionFloor, roundTo, validDate, type DayRow, fetchPastDay } from "./history.ts";
 
 export const SAMPLE_DAYS_DEFAULT = 30;
 export const SAMPLE_DAYS_MIN = 10;
@@ -284,8 +284,11 @@ export async function shortlineSamples(ctx: ServiceContext, query: Record<string
   }
   const target = fetched.find((f) => f.d === date);
   if (target && !target.rows) gaps.push(`${date} 的涨停样本没取到${target.note ? `(${target.note})` : ""}`);
-  const older = missing.filter((d) => d !== date);
-  if (older.length) gaps.push(`${older.length} 个交易日的涨停样本没取到(东财只留最近一个月左右,更早又没缓存过的日子取不到),已剔除`);
+  // 窗口开头连着缺、又都在保留期以外的那段单说从哪天起有数,剩下零星没取到的再计数
+  const head = leadingUnreachable(window, new Set(missing), oldest);
+  if (head) gaps.push(`${monthDay(head.since)}以前的涨停样本源站已不提供,本机当时也没存下:窗口里最早的 ${head.count} 个交易日已剔除`);
+  const older = missing.filter((d) => d !== date && !(head && d < head.since));
+  if (older.length) gaps.push(`${older.length} 个交易日的涨停样本没取到(东财只留最近 20 多天,更早又没缓存过的日子取不到),已剔除`);
   for (const d of unsettled) gaps.push(`${d} 还没收盘,不进统计`);
 
   const used = [...perDay.keys()].sort();

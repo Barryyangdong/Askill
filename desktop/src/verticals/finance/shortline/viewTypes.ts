@@ -18,6 +18,8 @@ export interface DayRow {
   note: string;
   cached: boolean;
   fetched_at: string | null;
+  /** 东财已不提供、用通达信盘后包推算补上的日子 */
+  origin?: "tdx";
 }
 export interface ContextItem {
   key: string; label: string; unit: string; kind: ReadingKind; higher_is_hotter: boolean;
@@ -43,6 +45,8 @@ export interface HistoryResult {
   generated_at: string;
   gaps: string[];
   source: string;
+  /** 窗口里有推算补上的日子时说清口径差在哪 */
+  estimated_note?: string;
 }
 
 // ---------------------------------------------------------------- 明日验证

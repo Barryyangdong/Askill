@@ -126,7 +126,7 @@ export function SeriesTable({ r }: { r: HistoryResult }) {
   const readings = safeArray<Reading>(r.readings);
   const lines = seriesLines(safeArray<DayRow>(r.series));
   return (
-    <Section icon={Table2} title="逐日读数" hint="从新到旧。取不到的日子写原因、不填 0;没收盘的日子数字还会变。">
+    <Section icon={Table2} title="逐日读数" hint="从新到旧。取不到的日子写原因、不填 0;没收盘的日子数字还会变;标「推算」的日子东财已不提供,用通达信盘后包按收盘价推算。">
       <div className="overflow-x-auto">
         <table className="num w-full min-w-[640px] text-caption">
           <thead>
@@ -149,6 +149,7 @@ export function SeriesTable({ r }: { r: HistoryResult }) {
                   <JourneyLink context={{date:r.date}} to={`/shortline?date=${encodeURIComponent(ln.row.date)}`} className="text-1 underline-offset-2 hover:underline" aria-label={`复盘 ${ln.row.date}`}>{ln.row.date}</JourneyLink>
                   {ln.row.settled === false && <span className="ml-1 font-sans text-micro text-warn">未收盘</span>}
                   {ln.row.status === "partial" && <span className="ml-1 font-sans text-micro text-warn" title={ln.row.note}>部分</span>}
+                  {ln.row.origin === "tdx" && <span className="ml-1 font-sans text-micro text-3" title={r.estimated_note ?? ln.row.note}>推算</span>}
                 </td>
                 {readings.map((x) => {
                   const v = finite(ln.row.values?.[x.key]);
@@ -159,6 +160,7 @@ export function SeriesTable({ r }: { r: HistoryResult }) {
           </tbody>
         </table>
       </div>
+      {r.estimated_note && <p className="mt-2 border-t border-line pt-2 text-micro text-3">{r.estimated_note}</p>}
     </Section>
   );
 }
@@ -180,7 +182,8 @@ export function historySummary(r: HistoryResult): string {
   const rows = safeArray<DayRow>(r.series);
   const got = rows.filter((x) => x.status !== "missing");
   out.push(`逐日读数(${readings.map((x) => x.label).join(" / ")}),取到 ${got.length}/${rows.length} 天,没取到的日子不是 0:`);
-  for (const row of got) out.push(`${row.date}${row.settled === false ? "(未收盘)" : ""}:${readings.map((x) => reading(row.values?.[x.key], x.kind, x.unit)).join(" / ")}`);
+  for (const row of got) out.push(`${row.date}${row.settled === false ? "(未收盘)" : ""}${row.origin === "tdx" ? "(推算)" : ""}:${readings.map((x) => reading(row.values?.[x.key], x.kind, x.unit)).join(" / ")}`);
+  if (r.estimated_note) out.push(r.estimated_note);
   if (r.gaps.length) out.push(`缺口:${r.gaps.join(";")}`);
   return out.join("\n");
 }

@@ -136,6 +136,31 @@ test("情绪历史：分位与偏热、和前一天比只列真变化、连续�
   });
 });
 
+test("情绪历史:推算补上的日子标「推算」、写明口径;源站已不提供的那段写明从哪天起有数,不显示成 0", async () => {
+  await withRenderer(async (r) => {
+    const { HistoryView, historySummary } = await r.load(`${DIR}/HistoryTab.tsx`);
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const since = "9 月 14 日以前的数据源站已不提供,本机当时也没存下";
+    const note = "标「推算」的 1 个交易日东财已不提供,用通达信每日盘后包按收盘价推算:涨停 = 收盘价等于涨停价";
+    const rows = FX.history.series as any[];
+    const series = [
+      { date: "2026-09-10", status: "missing", note: since, values: {}, settled: null, cached: false, fetched_at: null },
+      { date: "2026-09-11", status: "missing", note: since, values: {}, settled: null, cached: false, fetched_at: null },
+      { ...rows.find((x) => x.status === "ok"), date: "2026-09-14", origin: "tdx", note: "通达信盘后包推算" },
+      ...rows.filter((x) => x.status !== "missing").slice(1),
+    ];
+    const res = { ...FX.history, series, estimated_note: note, gaps: [`${since}:窗口里最早的 2 个交易日没有读数,不进统计`] };
+    const t = textOf(r.html(() => createElement(MemoryRouter, {initialEntries:['/shortline/history?date=2026-10-09']}, createElement(HistoryView, { r: res })), {}));
+    assert.match(t, /2026-09-14 推算 55家/);
+    assert.ok(t.includes(note), "口径说明在逐日表下面");
+    assert.ok(t.includes(`2026-09-10 ~ 2026-09-11 2 个交易日没取到:${since}`), t.slice(0, 400));
+    assert.doesNotMatch(t, /2026-09-1[01] 0家/);
+    const s = historySummary(res);
+    assert.match(s, /2026-09-14\(推算\):/);
+    assert.ok(s.includes(note));
+  });
+});
+
 // ---------------------------------------------------------------- 明日验证
 const m = (key: string) => FX.verify.metrics.find((x: { key: string }) => x.key === key);
 const view = (k: string) => { const x = m(k); return { metric: x.key, label: x.label, unit: x.unit, kind: x.kind, higher_is_hotter: x.higher_is_hotter, eps: x.eps }; };
