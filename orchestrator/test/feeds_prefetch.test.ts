@@ -221,3 +221,12 @@ test("消息台:后台算好的当天整份写进数据根的 news/desk-today.js
   assert.equal(typeof f.at, "number");
   assert.equal((fs.statSync(path.join(market, "news", "desk-today.json")).mode & 0o777).toString(8), "600");
 });
+
+test("VRA_FEEDS_OFF:列出的端点后台不取(这台机器连不上的源),写法不对的忽略", async () => {
+  const { feedsOff } = await import("../src/finance/feeds_prefetch.ts");
+  assert.deepEqual([...feedsOff({})], []);
+  assert.deepEqual([...feedsOff({ VRA_FEEDS_OFF: " macro_probability , rss_news,,../x" })], ["macro_probability", "rss_news"]);
+  const left = feedSpecs(REPO).filter((s) => !feedsOff({ VRA_FEEDS_OFF: "macro_probability" }).has(s.endpoint));
+  assert.ok(!left.some((s) => s.endpoint === "macro_probability"));
+  assert.ok(left.some((s) => s.endpoint === "wscn_lives"));
+});

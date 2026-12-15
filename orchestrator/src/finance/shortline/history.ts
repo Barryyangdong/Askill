@@ -223,11 +223,24 @@ export function consistencyFor(d: string, oldest: string, fresh: boolean) {
  * 问不到也不记，60 天窗口一开就要等一两分钟。
  * 现在：往日现问没拿到，记进 shortline/source-miss.json（API 和后台进程都看得到），
  * PAST_MISS_MS 内页面再要这天只读缓存，没有就是没有、照常写「没取到」。
- * 后台补数（ctx.fetchTimeoutFloorMs）不看这份记录、照样去问：问到了就把记录清掉，页面下次就有了。
+ * 后台补数（ctx.fetchTimeoutFloorMs）对近三周的日子不看这份记录、照样去问：问到了就把记录清掉，页面下次就有了。
  */
 export const PAST_MISS_MS = 12 * 3_600_000;
+/**
+ * 老日子：比今天早这么多天。东财实际只留约 20 天（2026-12-10 实测 20 天前的还给、30 天前的不给），老日子没取到几乎都是源站已经不给了，再问也是空的。
+ * 老日子的「没取到」记 OLD_MISS_MS，后台补数也认（原来后台每一轮都把窗口里过期的日子重问一遍，
+ * 2026-12-10 实测一个端点累计连续失败九百多次）。日子只会越来越老：同一端点有一个更新的老日子还记着没取到，
+ * 比它更早的就不用问了，到期复查时每个端点只问最靠近今天的那一天。
+ */
+export const OLD_DAY_AFTER_DAYS = 21;
+export const OLD_MISS_MS = 7 * 86_400_000;
+const oldFloor = (now: number) => {
+  const today = localClock(new Date(now), SCHEDULE_TZ).day;
+  return new Date(Date.parse(`${today}T00:00:00Z`) - OLD_DAY_AFTER_DAYS * 86_400_000).toISOString().slice(0, 10);
+};
 const missFile = (ctx: Pick<ServiceContext, "dataRoot">) => path.join(ctx.dataRoot, "shortline", "source-miss.json");
 const missKey = (endpoint: string, day: string) => `${endpoint}|${day}`;
+const missTtl = (key: string, floor: string) => key.slice(key.lastIndexOf("|") + 1) < floor ? OLD_MISS_MS : PAST_MISS_MS;
 function readMisses(ctx: Pick<ServiceContext, "dataRoot">): Record<string, number> {
   const raw = readJsonIfExists<Record<string, unknown>>(missFile(ctx));
   return raw && typeof raw === "object" && !Array.isArray(raw)
@@ -238,7 +251,8 @@ function writeMiss(ctx: Pick<ServiceContext, "dataRoot">, key: string, at: numbe
   if (at === null ? all[key] === undefined : all[key] === at) return;
   if (at === null) delete all[key]; else all[key] = at;
   // 过期的顺手清掉，文件不会越积越大
-  for (const [k, v] of Object.entries(all)) if (now - v > PAST_MISS_MS) delete all[k];
+  const floor = oldFloor(now);
+  for (const [k, v] of Object.entries(all)) if (now - v > missTtl(k, floor)) delete all[k];
   try { fs.mkdirSync(path.dirname(missFile(ctx)), { recursive: true }); atomicWrite(missFile(ctx), JSON.stringify(all)); } catch { /* 记不下来：下次照旧现问 */ }
 }
 
@@ -250,8 +264,17 @@ export async function fetchPastDay(
   const key = missKey(endpoint, day);
   const t = now.getTime();
   const page = !ctx.fetchTimeoutFloorMs;
-  const missed = past && page ? readMisses(ctx)[key] : undefined;
-  const how = missed !== undefined && t - missed < PAST_MISS_MS ? { mode: "cache_only" as const } : consistency;
+  const floor = oldFloor(t);
+  const old = past && day < floor;
+  const misses = past && (page || old) ? readMisses(ctx) : {};
+  const missed = page ? misses[key] : undefined;
+  // 老日子：自己或同一端点更新的老日子在 OLD_MISS_MS 内没取到过，就只读缓存（页面、后台都一样）
+  const gone = old && Object.entries(misses).some(([k, at]) => {
+    if (!k.startsWith(`${endpoint}|`)) return false;
+    const d = k.slice(endpoint.length + 1);
+    return d >= day && d < floor && t - at < OLD_MISS_MS;
+  });
+  const how = gone || (missed !== undefined && t - missed < PAST_MISS_MS) ? { mode: "cache_only" as const } : consistency;
   try {
     const r = await fetchEndpoint(ctx, { endpoint, args: { date: day }, consistency: how, signal });
     if (past && how === consistency) writeMiss(ctx, key, r.envelope.status === "failed" ? t : null, t);

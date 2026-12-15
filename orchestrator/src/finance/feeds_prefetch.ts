@@ -96,6 +96,14 @@ export function feedSpecs(repoRoot: string): FeedSpec[] {
   ];
 }
 
+/**
+ * 这台机器连不上的源:`VRA_FEEDS_OFF` 里列的端点(逗号分隔)后台不去取,页面照旧只读快照、没有就写没取到。
+ * 例:网络连不上境外的预测市场,每半小时失败一次只会让健康检查一直报警。
+ */
+export function feedsOff(env: NodeJS.ProcessEnv = process.env): Set<string> {
+  return new Set((env.VRA_FEEDS_OFF ?? "").split(",").map((s) => s.trim()).filter((s) => /^[\w-]{1,60}$/.test(s)));
+}
+
 export const keyOf = (s: Pick<FeedSpec, "endpoint" | "args">) => snapshotKey(s.endpoint, "", s.args);
 /** 失败后多久再试这一份(不超过它自己的节拍) */
 export const RETRY_MS = 5 * MIN;
@@ -193,7 +201,7 @@ registerServedFromSnapshot((snapRoot, key) => {
 
 registerBackgroundService("finance-feeds-prefetch", (ctx) => {
   const root = ctx.dataRoot;
-  const specs = feedSpecs(ctx.repoRoot);
+  const specs = feedSpecs(ctx.repoRoot).filter((s) => !feedsOff().has(s.endpoint));
   let closed = false, release: (() => void) | null = null, timer: ReturnType<typeof setTimeout> | undefined;
   let state: Map<string, FeedState> | null = null;
   const told = new Set<string>();

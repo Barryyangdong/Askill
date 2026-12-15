@@ -249,3 +249,40 @@ test("没有交易记录 / 设置坏了:不可用并说明", async () => {
     cleanup(ctx);
   }
 });
+
+test("老日子(三周以前)没取到:后台补数也不再反复重问;同一端点更新的老日子没取到,更早的直接读缓存;到期只复查最近的那天", async () => {
+  const { fetchPastDay, OLD_MISS_MS } = await import("../src/finance/shortline/history.ts");
+  const ctx = fakeCtx();
+  try {
+    ctx.setCfg({ daily: { "2026-11-25": day(50, 3, 0.2) } });
+    const bg = Object.assign(Object.create(ctx), { fetchTimeoutFloorMs: 120_000 }) as ServiceContext;
+    const NOW = new Date("2026-12-10T12:00:00Z");
+    const prefer = { mode: "prefer_cache" as const };
+    const asked = (d: string) => ctx.calls().filter((c) => c.ep === "cn_shortline_daily" && c.args.date === d).length;
+    const ask = async (c: ServiceContext, d: string, now = NOW) => { try { return (await fetchPastDay(c, "cn_shortline_daily", d, prefer, sig, now)).envelope.status; } catch { return "none"; } };
+    // 11-10 是 30 天前:后台问一次没取到,记下
+    assert.notEqual(await ask(bg, "2026-11-10"), "ok");
+    assert.equal(asked("2026-11-10"), 1);
+    // 再问:后台、页面都不发请求;比它更早的 11-05 也不发
+    await ask(bg, "2026-11-10"); await ask(ctx, "2026-11-10"); await ask(bg, "2026-11-05");
+    assert.equal(asked("2026-11-10"), 1);
+    assert.equal(asked("2026-11-05"), 0);
+    // 比它新的老日子 11-12 照问;三周以内的 11-25 不受影响,后台没取到的近日子照旧每次都问
+    await ask(bg, "2026-11-12");
+    assert.equal(asked("2026-11-12"), 1);
+    assert.equal(await ask(bg, "2026-11-25"), "ok");
+    await ask(bg, "2026-11-26"); await ask(bg, "2026-11-26");
+    assert.equal(asked("2026-11-26"), 2);
+    // 别的端点不受这份记录影响
+    try { await fetchPastDay(bg, "cn_shortline_facts", "2026-11-05", prefer, sig, NOW); } catch { /* 假取数不认这个端点 */ }
+    assert.ok(ctx.calls().some((c) => c.ep === "cn_shortline_facts"));
+    // 七天后到期:只复查最靠近今天的那天(11-12),更早的不问
+    const later = new Date(NOW.getTime() + OLD_MISS_MS + 60_000);
+    await ask(bg, "2026-11-12", later); await ask(bg, "2026-11-10", later); await ask(bg, "2026-11-05", later);
+    assert.equal(asked("2026-11-12"), 2);
+    assert.equal(asked("2026-11-10"), 1);
+    assert.equal(asked("2026-11-05"), 0);
+  } finally {
+    cleanup(ctx);
+  }
+});

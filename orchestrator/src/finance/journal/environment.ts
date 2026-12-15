@@ -158,9 +158,9 @@ async function poolOf(ctx: ServiceContext, endpoint: "em_zt_pool" | "em_zb_pool"
   }
 }
 
-async function emotionOf(ctx: ServiceContext, day: string, oldest: string, signal: AbortSignal): Promise<{ score: number | null; money_effect: number | null; note: string }> {
+async function emotionOf(ctx: ServiceContext, day: string, oldest: string, signal: AbortSignal, now: Date = new Date()): Promise<{ score: number | null; money_effect: number | null; note: string }> {
   try {
-    const r = await fetchPastDay(ctx, "cn_shortline_daily", day, consistencyFor(day, oldest, false), signal);
+    const r = await fetchPastDay(ctx, "cn_shortline_daily", day, consistencyFor(day, oldest, false), signal, now);
     // ⚠️ 端点自己的说明(settled)在 extra 里
     const env = r.envelope as { status?: string; extra?: { settled?: unknown } };
     if (env?.status === "failed") return { score: null, money_effect: null, note: failedNote(env) || "没取到" };
@@ -192,7 +192,7 @@ export async function journalEnvironment(ctx: ServiceContext, _query: Record<str
   const today = localClock(now, SCHEDULE_TZ).day;
   const dates = [...new Set(recent.map((r) => r.date))].filter((x) => x <= today && settledDay(x, now)).sort();
   const fetched = await pool(dates, CONCURRENCY, async (day) => {
-    const emo = await emotionOf(ctx, day, oldest, signal);
+    const emo = await emotionOf(ctx, day, oldest, signal, now);
     const zt = await poolOf(ctx, "em_zt_pool", day, oldest, signal);
     // 涨停池没取到,板位整天都是「没取到」,炸板池不必再取(少一次东财请求)
     const zb = zt.stocks ? await poolOf(ctx, "em_zb_pool", day, oldest, signal) : { stocks: null, note: "" };
