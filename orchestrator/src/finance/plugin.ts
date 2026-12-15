@@ -125,6 +125,8 @@ export const FINANCE_PLUGIN: Plugin = {
    */
   /** 扩展章节插在「风险与反证」之后(下一章骨架是「裁决点」) */
   debate: FINANCE_DEBATE,
+  /** 辩论资料包补「短线档案」、把中长线资料压到摘要(见 debate_shortline.ts);到开辩论时才加载 */
+  debateDossier: (args) => import("./debate_shortline.ts").then((m) => m.shortlineDebateDossier(args)),
 
   /** 产出红线:词表 / 正则 / 免责声明全在 gate_rules.ts */
   gate: FINANCE_GATE,

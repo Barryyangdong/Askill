@@ -1449,12 +1449,43 @@ export async function debateStart(ctx: ServiceContext, req: { symbol: string; se
   //    第二场直接覆盖第一场(审计 pages-r1-P3)。
   const id = String(req.session ?? "").trim() || `d${Date.now().toString(36)}${crypto.randomBytes(4).toString("hex")}`;
   if (!SESSION_RE.test(id)) throw new ServiceError("bad_session", `非法辩论 id ${show(req.session)}`);
+  const { envelopes, gaps, sources } = await debateDossier(ctx, symbol, id, signal, progress);
+  try {
+    if (signal?.aborted) throw new ServiceError("cancelled", "辩论请求已取消");
+    const previous=(await latestArchivedComparison(ctx,def,symbol))??req.previous;
+    return await startDebate({ dataRoot: ctx.dataRoot, id, symbol, envelopes, gaps, sources, sourceFingerprint, previous, ...(req.depth ? { depth: req.depth } : {}) });
+  } catch (e) {
+    if (e instanceof DebateError) throw new ServiceError(e.code, e.message);
+    throw e;
+  }
+}
 
+/**
+ * 拼一场辩论的资料包(不开场、不调模型):端点按 `debate.dossierEndpoints` 一律 fresh 现取,公告正文按 `debate.documents` 读,
+ * 垂类声明了 `debateDossier` 的,同时交给它加工整份资料包。评测与测试也直接调它。
+ */
+export async function debateDossier(ctx: ServiceContext, symbol: string, id: string, signal?: AbortSignal, progress?: (event: DebateEvent) => void, now = new Date()): Promise<{ envelopes: { script?: string; evidence?: unknown[] }[]; gaps: string[]; sources: { name: string; status: "ok" | "partial" | "failed" }[] }> {
+  const plugin = currentPlugin();
+  const def = plugin.debate;
+  if (!def) throw new ServiceError("not_supported", "这个垂类没有声明辩论");
+  // 进度:端点、公告正文,加上垂类自己拼的那一步(有的话)
+  const total = def.dossierEndpoints.length + (def.documents ? 1 : 0) + (plugin.debateDossier ? 1 : 0);
+  let loaded = 0;
+  const step = (title: string, ok: boolean) => progress?.({ type: "dossier", title, ok, loaded: Math.min(++loaded, total), total });
+  const base = debateEndpointDossier(ctx, def, symbol, id, signal, step);
+  if (!plugin.debateDossier) return await base;
+  // 垂类那边可能比端点先失败;端点这一路的拒绝由垂类那边 await 时接住,这里先挂一个空处理,免得未处理的拒绝
+  base.catch(() => undefined);
+  const out = await plugin.debateDossier({ ctx, symbol, session: id, signal, now, base, progress: step });
+  if (signal?.aborted) throw new ServiceError("cancelled", "辩论请求已取消");
+  return { envelopes: [...out.envelopes], gaps: [...out.gaps], sources: [...out.sources] };
+}
+
+async function debateEndpointDossier(ctx: ServiceContext, def: NonNullable<ReturnType<typeof currentPlugin>["debate"]>, symbol: string, id: string, signal: AbortSignal | undefined, step: (title: string, ok: boolean) => void) {
   const envelopes: { script?: string; evidence?: unknown[] }[] = [];
   const gaps: string[] = [];
   /** 每类来源取得怎么样:页面「可信度」一栏据此写「用了几类资料、几类没取全」 */
   const sources: { name: string; status: "ok" | "partial" | "failed" }[] = [];
-  let loaded = 0;
   await Promise.all(def.dossierEndpoints.map(async (ep) => {
     if (signal?.aborted) throw new ServiceError("cancelled", "辩论请求已取消");
     try {
@@ -1476,32 +1507,25 @@ export async function debateStart(ctx: ServiceContext, req: { symbol: string; se
         const alt = result.envelope as { script?: string; evidence?: unknown[]; status?: string };
         envelopes.push(alt);
         recovered = Boolean(alt.evidence?.length);
-        gaps.push(recovered ? `${ep}：主来源未完成，本轮使用 ${alternate} 的公开检索线索；不等于事实核实` : `${alternate}：备用检索未返回可用线索`);
+        gaps.push(recovered ? `${ep}：主来源未完成，本轮改用备用来源 ${alternate}；不等于事实核实` : `${alternate}：备用来源未返回可用条目`);
       } catch {
         signal?.throwIfAborted();
-        gaps.push(`${alternate}：备用检索未完成`);
+        gaps.push(`${alternate}：备用来源未完成`);
       }
     }
     const own = gaps.filter(g => g.startsWith(`${ep}:`));
     sources.push({ name: ep, status: !own.length ? "ok" : recovered || own.every(g => /^[^:]+:partial/.test(g)) ? "partial" : "failed" });
-    progress?.({ type: "dossier", title: ep, ok: recovered || !gaps.some(g => g.startsWith(`${ep}:`)), loaded: ++loaded, total: def.dossierEndpoints.length + (def.documents ? 1 : 0) });
+    step(ep, recovered || !gaps.some(g => g.startsWith(`${ep}:`)));
   }));
   envelopes.sort((a, b) => def.dossierEndpoints.indexOf(a.script ?? "") - def.dossierEndpoints.indexOf(b.script ?? ""));
   if (def.documents) {
     const docs = await documentDossier(envelopes, def.documents, signal);
     envelopes.push(...docs.envelopes); gaps.push(...docs.gaps);
     if (docs.envelopes.length || docs.gaps.length) sources.push({ name: "document_text", status: !docs.envelopes.length ? "failed" : docs.gaps.length ? "partial" : "ok" });
-    progress?.({ type: "dossier", title: "document_text", ok: docs.envelopes.length > 0, loaded: loaded + 1, total: loaded + 1 });
+    step("document_text", docs.envelopes.length > 0);
   }
-  try {
-    if (signal?.aborted) throw new ServiceError("cancelled", "辩论请求已取消");
-    const previous=(await latestArchivedComparison(ctx,def,symbol))??req.previous;
-    sources.sort((a, b) => def.dossierEndpoints.indexOf(a.name) - def.dossierEndpoints.indexOf(b.name));
-    return await startDebate({ dataRoot: ctx.dataRoot, id, symbol, envelopes, gaps, sources, sourceFingerprint, previous, ...(req.depth ? { depth: req.depth } : {}) });
-  } catch (e) {
-    if (e instanceof DebateError) throw new ServiceError(e.code, e.message);
-    throw e;
-  }
+  sources.sort((a, b) => def.dossierEndpoints.indexOf(a.name) - def.dossierEndpoints.indexOf(b.name));
+  return { envelopes, gaps, sources };
 }
 
 /**

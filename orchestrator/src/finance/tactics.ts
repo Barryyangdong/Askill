@@ -278,6 +278,18 @@ async function pyMemo(ctx: PyCtx, action: "indicators" | "presets" | "panel_stat
 
 export const why = (r: Exclude<PyReply, { ok: true }>): string => ("refused" in r ? [r.refused.reason, r.refused.remedy].filter(Boolean).join("；") : r.error);
 
+/**
+ * 某个已收盘交易日的情绪指数和五档(冰点 / 低迷 / 中性 / 活跃 / 高潮),默认配置,和战法页「开仓读数」同一份(面板里有这天才有)。
+ * 只给这两项读数:是按固定公式折算的已发生盘面,不是操作意见。没算成给 reason。
+ */
+export async function emotionTierOf(ctx: ServiceContext, day: string, signal?: AbortSignal): Promise<{ index: number; tier: string } | { reason: string }> {
+  const r = await py(ctx, { action: "open_gate", date: day }, { timeoutMs: QUICK_TIMEOUT_MS, signal });
+  if (!r.ok) return { reason: "refused" in r ? r.refused.reason : r.error.slice(0, 80) };
+  const e = (r.result as { emotion?: { index?: unknown; tier_label?: unknown } } | undefined)?.emotion;
+  return typeof e?.index === "number" && Number.isFinite(e.index) && typeof e.tier_label === "string" && e.tier_label
+    ? { index: e.index, tier: e.tier_label } : { reason: "面板这天的读数不够,情绪指数没出分" };
+}
+
 // ---------------------------------------------------------------- 存储
 
 export function fail(message: string, code = "bad_request"): never { throw new ServiceError(code, message); }

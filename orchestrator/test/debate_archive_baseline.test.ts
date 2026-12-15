@@ -22,7 +22,10 @@ test('辩论各角色带上提示词版本;归档记录可以写溯源字段,旧
  const def=currentPlugin().debate!;
  for(const s of def.stages){
   const refs=debateStagePromptRefs(s);
-  assert.equal(refs.length,2,`${s.id}:角色 + 共用纪律两份`);
+  // 多空两方另带一份立场说明(stance-pro / stance-con);综合者只有角色 + 共用纪律
+  const sided=s.id!=='referee';
+  assert.equal(refs.length,sided?3:2,`${s.id}:角色 + 共用纪律${sided?' + 立场':''}`);
+  if(sided)assert.ok(refs.some(r=>/^finance\.debate\.stance-(pro|con)@/.test(r)),s.id);
   assert.ok(refs.every(r=>/^finance\.debate\.[a-z-]+@\d+#[0-9a-f]{8}$/.test(r)),s.id);
   assert.equal(s.prompt,undefined,`${s.id}:角色指令只写提示词 id,到用时才渲染`);
  }

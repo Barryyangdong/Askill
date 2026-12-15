@@ -118,6 +118,27 @@ export interface AfterFetchContext {
   log(type: string, payload: Record<string, unknown>): void;
 }
 
+/** 辩论资料包里的一份信封(取数层契约信封的子集) */
+export interface DebateDossierEnvelope { script?: string; status?: string; evidence?: unknown[]; extra?: unknown }
+/** 辩论资料包的三样:信封、缺口(人话或「端点:状态」)、每类来源取得怎么样 */
+export interface DebateDossierParts {
+  envelopes: DebateDossierEnvelope[];
+  gaps: string[];
+  sources: { name: string; status: "ok" | "partial" | "failed" }[];
+}
+export interface DebateDossierArgs {
+  readonly ctx: import("./service.ts").ServiceContext;
+  readonly symbol: string;
+  /** 这一场的编号(取数落盘按它分目录) */
+  readonly session: string;
+  readonly signal?: AbortSignal;
+  readonly now: Date;
+  /** 端点取完的结果(Core 同时在取):要改写整份资料包时等它 */
+  readonly base: Promise<DebateDossierParts>;
+  /** 自己拼的资料块取完时报一声(页面的取数进度用) */
+  readonly progress?: (title: string, ok: boolean) => void;
+}
+
 /** 取数前门控的上下文;返回值 = 本阶段实际要跑的脚本清单 */
 export interface BeforeFetchContext {
   readonly stage: string;
@@ -191,6 +212,12 @@ export interface Plugin {
    */
   /** 取数后的垂类后处理(可选)。Core 只负责在每个阶段调用一次,不知道它做什么 */
   readonly afterFetch?: (ctx: AfterFetchContext) => void;
+  /**
+   * 辩论资料包的垂类加工(可选)。Core 先按 `debate.dossierEndpoints` 取数,同时调用它:
+   * 它可以马上开始取自己要拼的资料块,再等 `base`(端点取完的信封、缺口、来源)把整份资料包改写后交回。
+   * 不提供 = 资料包就是端点取到的那些。🔴 交回的每条证据仍要带 id,Core 照常按 id 和数值做核对。
+   */
+  readonly debateDossier?: (args: DebateDossierArgs) => Promise<DebateDossierParts>;
   readonly stageValidators: Readonly<Record<string, (ctx: StageValidationContext) => string[]>>;
   readonly reportStage: string;
   /**
@@ -381,6 +408,11 @@ export interface Plugin {
    */
   readonly debate?: {
     readonly dossierEndpoints: readonly string[];
+    /**
+     * 资料包字数预算:总字数,和每类来源(信封的 script 名;以 `*` 结尾的按前缀匹配)分到的份数。
+     * 没列出的来源按 `rest` 份;一类来源用不完的额度按份数分给还不够的来源。不声明 = 按来源平分默认总额。
+     */
+    readonly budget?: { readonly total: number; readonly shares: Readonly<Record<string, number>>; readonly rest: number };
     readonly documents?: { endpoint: string; field: string; hosts: readonly string[]; titlePattern: string; limit: number };
     readonly comparisonStage?: string;
     /**
@@ -824,6 +856,11 @@ export const PLUGIN_SCHEMA = {
           endpoint: NONBLANK, field: NONBLANK, hosts: strArray({ minItems: 1 }), titlePattern: NONBLANK, limit: { type: "integer", minimum: 1, maximum: 3 },
         } },
         dossierEndpoints: strArray({ minItems: 1, uniqueItems: true }),
+        budget: { type: "object", additionalProperties: false, required: ["total", "shares", "rest"], properties: {
+          total: { type: "integer", minimum: 4000, maximum: 80000 },
+          shares: { type: "object", additionalProperties: { type: "number", exclusiveMinimum: 0, maximum: 100 } },
+          rest: { type: "number", exclusiveMinimum: 0, maximum: 100 },
+        } },
         stages: {
           type: "array", minItems: 2,
           items: {
@@ -994,7 +1031,7 @@ const NON_SCHEMA_SLOTS = [
   "apiMounts",
   "wrapToolRequest",
   "lexicon", "afterFetch", "beforeFetch", "transformFetch", "afterRun", "doctorChecks", "seriesFor",
-  "gate", "pageContext", "reportRecall", "mcpGuide", "runNameSources", "savedCredentials",
+  "gate", "pageContext", "reportRecall", "mcpGuide", "runNameSources", "savedCredentials", "debateDossier",
 ] as const;
 
 /**
@@ -1427,6 +1464,8 @@ function register(plugin: Plugin): void {
   // 可选函数插槽:同样**只读一次**,且不进 ajv 投影(那里 additionalProperties:false,函数过不去)
   const afterFetch = plugin.afterFetch;
   if (afterFetch !== undefined && typeof afterFetch !== "function") throw new Error("Plugin.afterFetch 必须是函数或不提供");
+  const debateDossier = plugin.debateDossier;
+  if (debateDossier !== undefined && typeof debateDossier !== "function") throw new Error("Plugin.debateDossier 必须是函数或不提供");
   const baselinePeriod = plugin.baselinePeriod;
   const lexicon = plugin.lexicon;
   const rawFidelityExcludedSections = plugin.fidelityExcludedSections;
@@ -1679,6 +1718,7 @@ function register(plugin: Plugin): void {
     ...(d.tools === undefined ? {} : { tools: d.tools }),
     ...(apiMounts === undefined ? {} : { apiMounts: Object.freeze(apiMounts.map((m) => Object.freeze({ ...m, ...(m.bodyLimits && { bodyLimits: Object.freeze(m.bodyLimits.map((b) => Object.freeze({ ...b }))) }) }))) }),
     ...(wrapToolRequest === undefined ? {} : { wrapToolRequest }),
+    ...(debateDossier === undefined ? {} : { debateDossier }),
     // pageContext 含函数,没进 ajv 的 decl —— 从原插件对象直接带过来(同 quoteDecision 那批)
     ...(plugin.pageContext === undefined ? {} : { pageContext: plugin.pageContext }),
     // gate 含 RegExp,同样没进 ajv 的 decl —— 从原插件对象直接带过来

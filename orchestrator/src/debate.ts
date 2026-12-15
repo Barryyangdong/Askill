@@ -314,45 +314,94 @@ function safeNote(v: unknown): string {
   return t.length > MAX_NOTE ? t.slice(0, MAX_NOTE) + "…" : t;
 }
 
-export function renderDossier(envelopes: { script?: string; evidence?: unknown[] }[]): { text: string; count: number; truncated: boolean; values: number[]; ids:string[]; meta: Record<string, DebateEvidenceMeta> } {
+/** 资料包字数预算(见 Plugin.debate.budget) */
+export interface DossierBudget { readonly total: number; readonly shares: Readonly<Record<string, number>>; readonly rest: number }
+
+/** 一类来源分到几份:先找同名,再找以 `*` 结尾的前缀,都没有按 rest */
+function shareOf(script: string, budget: DossierBudget): number {
+  const exact = budget.shares[script];
+  if (exact !== undefined) return exact;
+  for (const [k, v] of Object.entries(budget.shares)) if (k.endsWith("*") && script.startsWith(k.slice(0, -1))) return v;
+  return budget.rest;
+}
+
+/**
+ * 按份数分字数:每类来源先按份数分,用不完的(它本来就没那么多)按份数再分给还不够的,直到分完或都够了。
+ * 返回和 needs 一一对应的额度。
+ */
+export function allotBudget(needs: readonly number[], shares: readonly number[], total: number): number[] {
+  const out = needs.map(() => 0);
+  let open = needs.map((_, i) => i);
+  let left = total;
+  while (open.length && left > 0) {
+    const sum = open.reduce((s, i) => s + shares[i]!, 0);
+    const full = open.filter((i) => needs[i]! - out[i]! <= (left * shares[i]!) / sum);
+    if (!full.length) { for (const i of open) out[i] = out[i]! + Math.floor((left * shares[i]!) / sum); break; }
+    for (const i of full) { left -= needs[i]! - out[i]!; out[i] = needs[i]!; }
+    open = open.filter((i) => !full.includes(i));
+  }
+  return out;
+}
+
+const unitOf = (e: Record<string, unknown>) => (e.unit && !["n/a", "text", "date"].includes(String(e.unit)) ? safeNote(e.unit) : "");
+/** 一条证据拼成资料包里的一行 */
+function dossierLine(e: Record<string, unknown>): string {
+  const key = e.record_key ? `${safeNote(e.record_key)} ` : "";
+  const unit = unitOf(e);
+  const value = typeof e.value === "string" ? e.value.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 1800) : String(e.value);
+  return `- ${key}${safeNote(e.field)} = ${value}${unit} (${safeNote(e.period)}) [${safeNote(e.id)}]` +
+    `${e.source ? ` 来源:${safeNote(e.source)}` : ""}${e.as_of ? ` 时点:${safeNote(e.as_of)}` : ""}${e.note ? ` — ${safeNote(e.note)}` : ""}`;
+}
+
+export function renderDossier(envelopes: { script?: string; evidence?: unknown[] }[], budget?: DossierBudget): { text: string; count: number; truncated: boolean; values: number[]; ids:string[]; meta: Record<string, DebateEvidenceMeta>; total: number; sections: { script: string; chars: number; need: number; lines: number }[] } {
   const lines: string[] = [];
   const values: number[] = [];
   const ids:string[]=[];
   const meta: Record<string, DebateEvidenceMeta> = {};
   let count = 0;
   let truncated = false;
+  const total = budget?.total ?? MAX_DOSSIER;
   const nonempty = envelopes.filter(e => Array.isArray(e.evidence) && e.evidence.length);
-  const allowance = Math.floor(MAX_DOSSIER / Math.max(1, nonempty.length));
-  for (const env of nonempty) {
-    const section = [`### ${safeNote(env.script ?? "数据")}`];
+  // 先把每类来源全部拼出来(去重),量出各要多少字,再按份数分额度
+  const drafts = nonempty.map((env) => {
+    const head = `### ${safeNote(env.script ?? "数据")}`;
     const seen = new Set<string>();
-    let size = section[0]!.length;
+    const rows: { e: Record<string, unknown>; line: string }[] = [];
     for (const raw of env.evidence ?? []) {
       if (!raw || typeof raw !== "object") continue;
       const e = raw as Record<string, unknown>;
-      const identity = JSON.stringify([e.field, e.value, e.period, e.source]);
+      // 带上 record_key:同一字段、同一天、同一个值的两档(比如分布里两档都是 8)是两条事实,不是重复
+      const identity = JSON.stringify([e.record_key ?? null, e.field, e.value, e.period, e.source]);
       if (seen.has(identity)) continue;
       seen.add(identity);
-      const key = e.record_key ? `${safeNote(e.record_key)} ` : "";
-      const unit = e.unit && !["n/a", "text", "date"].includes(String(e.unit)) ? safeNote(e.unit) : "";
-      const value = typeof e.value === "string" ? e.value.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 1800) : String(e.value);
-      const line = `- ${key}${safeNote(e.field)} = ${value}${unit} (${safeNote(e.period)}) [${safeNote(e.id)}]` +
-        `${e.source ? ` 来源:${safeNote(e.source)}` : ""}${e.as_of ? ` 时点:${safeNote(e.as_of)}` : ""}${e.note ? ` — ${safeNote(e.note)}` : ""}`;
+      rows.push({ e, line: dossierLine(e) });
+    }
+    const need = rows.reduce((s, r) => s + r.line.length + 1, head.length) + 50;
+    return { env, head, rows, need };
+  });
+  const allowances = allotBudget(drafts.map((d) => d.need), drafts.map((d) => (budget ? shareOf(String(d.env.script ?? ""), budget) : 1)), total);
+  const sections: { script: string; chars: number; need: number; lines: number }[] = [];
+  drafts.forEach(({ env, head, rows, need }, di) => {
+    const allowance = allowances[di]!;
+    const section = [head];
+    let size = head.length;
+    for (const { e, line } of rows) {
       if (size + line.length + 1 > allowance - 50) { truncated = true; continue; }
       section.push(line); size += line.length + 1; count++;
       if(typeof e.id==='string'&&e.id.trim()){
         const id=safeNote(e.id);ids.push(id);
         const short=(v:unknown,n:number)=>{const t=safeNote(v);return t.length>n?t.slice(0,n)+"…":t;};
         meta[id]={ ...(env.script?{script:safeNote(env.script)}:{}), field:safeNote(e.field??""),
-          ...(e.value!==undefined&&e.value!==null?{value:short(e.value,140)+(typeof e.value==="number"?unit:"")}:{}),
+          ...(e.value!==undefined&&e.value!==null?{value:short(e.value,140)+(typeof e.value==="number"?unitOf(e):"")}:{}),
           ...(e.period?{period:safeNote(e.period)}:{}), ...(e.source?{source:safeNote(e.source)}:{}), ...(e.as_of?{as_of:safeNote(e.as_of)}:{}) };
       }
       if (typeof e.value === "number" && Number.isFinite(e.value)) values.push(e.value);
     }
     lines.push(section.join("\n"));
-  }
+    sections.push({ script: String(env.script ?? ""), chars: size, need: need - 50, lines: section.length - 1 });
+  });
   if (truncated) lines.push("…(按来源限额省略部分证据；未展示内容不可作为论据)");
-  return { text: lines.join("\n"), count, truncated, values,ids,meta };
+  return { text: lines.join("\n"), count, truncated, values,ids,meta, total, sections };
 }
 
 
@@ -400,10 +449,10 @@ export async function startDebate(req: {
   if (await docsOf(req.dataRoot).get(KIND, req.id).catch(() => null)) throw exists;
   const kept = await sweep(req.dataRoot);
   const def = debateDef();
-  const { text, count, truncated, values,ids,meta } = renderDossier(req.envelopes);
+  const { text, count, truncated, values,ids,meta, total } = renderDossier(req.envelopes, def.budget);
   const asOf = dataAsOf(req.envelopes, def.asOf);
   const gaps = [...req.gaps];
-  if (truncated) gaps.push(`资料包按来源限额压缩（总预算 ${MAX_DOSSIER} 字符），省略的证据未进入本场`);
+  if (truncated) gaps.push(`资料包按来源限额压缩（总预算 ${total} 字符），省略的证据未进入本场`);
   if (kept >= MAX_SESSIONS) {
     throw new DebateError("capacity_full", `同时在跑的辩论太多(${MAX_SESSIONS} 场上限),等前面的跑完再开`);
   }

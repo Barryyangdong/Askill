@@ -341,7 +341,7 @@ async function readAlerts(dataRoot: string, day: string): Promise<RawAlert[]> {
 }
 
 /** 所看交易日和 20 天窗口:没给日期 = 不晚于今天的最近一个交易日;给了日期但不是交易日 = 拒绝 */
-async function resolveWindow(ctx: ServiceContext, query: Record<string, string>, today: string, signal: AbortSignal) {
+export async function resolveWindow(ctx: ServiceContext, query: Record<string, string>, today: string, signal: AbortSignal) {
   const asked = query.date;
   if (asked !== undefined && (!validDate(asked) || asked > today)) throw new ServiceError("bad_query", "date 要写成 YYYY-MM-DD，且不晚于今天");
   const date = asked ?? today;

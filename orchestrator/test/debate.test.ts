@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 
 import "../src/finance/register.ts";
-import { DebateError, advanceDebate, getDebate, renderDossier, resetDebates, startDebate, supplementDebate, type ChatFn } from "../src/debate.ts";
+import { DebateError, MAX_DEBATE_MESSAGE, advanceDebate, getDebate, renderDossier, resetDebates, startDebate, supplementDebate, type ChatFn } from "../src/debate.ts";
 import { currentPlugin } from "../src/plugin.ts";
 import fs from "node:fs";
 import os from "node:os";
@@ -151,7 +151,7 @@ for (const agent of ["claude", "codebuddy"] as const) {
     let count = 0;
     for (let i = 0; i < 7; i++) {
       const state = await advanceDebate(opts, { id, sourceFingerprint: agent }, async (message, session, signal) =>
-        (await chatSend({ ...opts, signal, persistent: false, localAgentRunner: async (actual, local) => {
+        (await chatSend({ ...opts, signal, persistent: false, maxMessage: MAX_DEBATE_MESSAGE, localAgentRunner: async (actual, local) => {
           assert.equal(actual, agent);
           assert.equal(local.controlledMcp, undefined);
           assert.match(local.userPrompt, /合成测试/);

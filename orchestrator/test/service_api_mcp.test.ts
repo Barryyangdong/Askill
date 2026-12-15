@@ -315,7 +315,11 @@ else:
       request.destroy();
       await waitUntil(() => { try { process.kill(pid!, 0); return false; } catch { return true; } });
       assert.equal(await getDebate(ctx.dataRoot, "http-dossier-cancel"), null);
-      assert.equal(fs.readdirSync(path.join(ctx.dataRoot, "mcp")).length, 1, "取消后不能再开下一源取数");
+      // 端点资料和短线档案是同时开取的(不止一路);要守的是断开之后不再开新的一路
+      const started = fs.readdirSync(path.join(ctx.dataRoot, "mcp")).length;
+      await new Promise((r) => setTimeout(r, 400));
+      assert.equal(fs.readdirSync(path.join(ctx.dataRoot, "mcp")).length, started, "取消后不能再开下一源取数");
+      assert.equal(await getDebate(ctx.dataRoot, "http-dossier-cancel"), null);
     } finally {
       if (before === undefined) delete process.env.VRA_PYWORKER; else process.env.VRA_PYWORKER = before;
       request.destroy();
