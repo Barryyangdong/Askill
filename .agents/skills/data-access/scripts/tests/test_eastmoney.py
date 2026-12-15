@@ -203,3 +203,28 @@ def test_board_fund_flow_stops_on_empty_page(monkeypatch):
     monkeypatch.setattr(eastmoney, "_push2_json", fake)
     r = eastmoney.board_fund_flow("industry", "today", 500)
     assert len(r["rows"]) == 100
+
+
+def test_suggest_rows_refetches_with_urllib_when_search_backend_returns_jsonp(monkeypatch):
+    """网站版服务器上 requests 的请求次次落到回 JSONP 的东财后端，搜索联想整段失效、只剩腾讯(不收北交所)。"""
+    def decoy(*_a, **_k):
+        raise json.JSONDecodeError("Expecting value", 'jQuery35108723733748578402_1693632913001({"result": {}})', 0)
+    seen = []
+    def fallback(url, headers=None, timeout=15, ext="txt"):
+        seen.append(url)
+        return json.dumps({"QuotationCodeTable": {"Data": [{"Code": "688256", "Name": "寒武纪", "MktNum": "1"}]}}).encode()
+    monkeypatch.setattr(eastmoney, "em_json", decoy)
+    monkeypatch.setattr(eastmoney, "urlopen_bytes", fallback)
+    rows = eastmoney.suggest_rows("寒武纪", 20)
+    assert [r["Code"] for r in rows] == ["688256"]
+    assert seen and seen[0].startswith("https://searchapi.eastmoney.com/api/suggest/get?") and "count=20" in seen[0]
+
+
+def test_suggest_rows_raises_when_fallback_is_not_json_either(monkeypatch):
+    def decoy(*_a, **_k):
+        raise json.JSONDecodeError("Expecting value", "x", 0)
+    monkeypatch.setattr(eastmoney, "em_json", decoy)
+    monkeypatch.setattr(eastmoney, "urlopen_bytes", lambda *_a, **_k: b"jQuery1({})")
+    import pytest
+    with pytest.raises(ValueError):
+        eastmoney.suggest_rows("寒武纪")

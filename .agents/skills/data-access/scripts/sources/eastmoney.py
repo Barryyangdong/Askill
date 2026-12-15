@@ -12,7 +12,7 @@ from typing import Any, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import EM_PUSH2_HOSTS, EM_PUSH2HIS_HOSTS, TZ_SH, UA, atomic_write_json, em_secid, norm_ticker  # noqa: E402
-from sources._http import current_capture, em, em_json, last_raw_ref  # noqa: E402
+from sources._http import current_capture, em, em_json, last_raw_ref, urlopen_bytes  # noqa: E402
 
 
 def _multi_json(hosts: tuple, path: str, **kw):
@@ -874,11 +874,23 @@ _GLOBAL_SECID: dict = {}
 _MKT_SUFFIX = {105: "O", 106: "N", 107: "A"}
 
 
+_SUGGEST_URL = "https://searchapi.eastmoney.com/api/suggest/get"
+
+
 def suggest_rows(keyword: str, count: int = 10) -> list[dict]:
     """东财搜索框同款联想接口(支持代码 / 中文名 / 拼音首字母),原样返回各行:
     Code / Name / MktNum / SecurityTypeName / Classify / PinYin。不做市场过滤,由调用方按需筛。"""
-    d = em_json("https://searchapi.eastmoney.com/api/suggest/get", params={"input": keyword, "type": 14, "token": "D43BF722C8E33BDC906FB84D85E326E8", "count": count}, timeout=10)
-    return [it for it in (d.get("QuotationCodeTable") or {}).get("Data") or [] if isinstance(it, dict)]
+    params = {"input": keyword, "type": 14, "token": "D43BF722C8E33BDC906FB84D85E326E8", "count": count}
+    try:
+        d = em_json(_SUGGEST_URL, params=params, timeout=10)
+    except ValueError:
+        # 🔴 2026-12-15 网站版服务器实测：东财搜索按 TLS 握手把请求分到不同后端，有一类后端回的是一段写死的
+        #    用户搜索 JSONP(jQuery35108723…，不是行情联想)。服务器上 requests 的握手次次落到它(0/20)，
+        #    标准库 urllib 的握手落到正常后端(5/5)；本机 Mac 两种都正常。解析不了就换 urllib 再取一次。
+        from urllib.parse import urlencode
+        raw = urlopen_bytes(f"{_SUGGEST_URL}?{urlencode(params)}", headers={"Referer": "https://quote.eastmoney.com/"}, timeout=10, ext="json")
+        d = json.loads(raw)
+    return [it for it in ((d if isinstance(d, dict) else {}).get("QuotationCodeTable") or {}).get("Data") or [] if isinstance(it, dict)]
 
 
 def stock_search(keyword: str, count: int = 10) -> list[dict]:
