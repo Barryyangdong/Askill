@@ -245,7 +245,7 @@ export async function stockPrepareOnce(ctx: ServiceContext, signal: AbortSignal,
   const tried = state.attempts && state.attempts.on === today ? state.attempts.n : 0;
   if (tried >= MAX_ATTEMPTS) return IDLE_MS;
   writePrepareState(ctx, { ...state, attempts: { on: today, n: tried + 1 } });
-  await (deps.run ?? ((d) => inHeavySlot(() => prepareInChild(ctx, d, signal))))(day);
+  await (deps.run ?? ((d) => inHeavySlot(() => prepareInChild(ctx, d, signal), ctx)))(day);
   return IDLE_MS;
 }
 

@@ -1,7 +1,8 @@
 /**
  * 消息台的视图与后台预取。
  *   news_desk   消息台快讯流(GET ?day=&refresh=1)
- *   news_review 收盘消息复盘(GET ?date=)
+ *   news_review 收盘消息复盘(GET ?date=):套数据仓 —— 当天 15:30 以后(窗口截到 15:00,涨停池、涨停原因收盘后稳下来)算出来齐了就存,
+ *               往日、今天定稿后打开直接读;今天还没定稿时读后台常备算好的(review_today_warm.ts)
  *   news_digest 消息解读:GET ?day= 看已存版本;POST {action:"start",day,window,llm,executionMode} 生成一版
  * 后台:交易时段每分钟取一轮快讯并进存档、顺手把当天的消息台(配盘面、打标签)整份算好写进数据根(页面请求只读这份),
  * 其余时间每 10 分钟一轮;每晚 20:05 后取一次新闻联播文字稿。
@@ -12,11 +13,12 @@ import { tryAcquireOwnership } from "../../process_ownership.ts";
 import { registerView } from "../../views.ts";
 import { clockOf } from "../shortline/intraday.ts";
 import { newsDesk, newsLoopDelay, newsOwnerFile, pullOnce, warmDesk } from "./desk.ts";
-import { newsReview } from "./review.ts";
+import { newsReview, newsReviewComplete } from "./review.ts";
+import { archived } from "../review_archive.ts";
 import { newsDigestAct, newsDigestView } from "./digest.ts";
 
 registerView({ id: "news_desk", label: "消息台 · 快讯", run: (ctx, query, signal) => newsDesk(ctx, query, signal) });
-registerView({ id: "news_review", label: "收盘消息复盘", run: newsReview });
+registerView({ id: "news_review", label: "收盘消息复盘", run: archived("news_review", newsReview, { ok: newsReviewComplete }) });
 registerView({ id: "news_digest", label: "消息解读", maxActionBytes: 64 * 1024, run: (ctx, query) => newsDigestView(ctx, query), act: (ctx, body, signal) => newsDigestAct(ctx, body, signal) });
 
 /** 节拍定义在 desk.ts(常备那份按它判断新旧),这里沿用旧名 */

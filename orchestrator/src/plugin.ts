@@ -656,6 +656,29 @@ export interface PageContextDef {
    * 选了什么、怎么影响上下文,全由 `resolve` 决定;Core 只挡掉没声明的值,不解释它。
    */
   readonly modes?: readonly string[];
+  /**
+   * 可选:整屏结果的存取(哪些查询、哪一期的结果可以直接读存好的、取完要不要存,全由垂类决定;Core 不解释)。
+   * - `read` 在上下文解析之后、取数之前调:给出整屏就直接回它,这一次不再取数;给 undefined 照常取。
+   * - `write` 在取完之后调:返回交给调用方的结果(可以原样返回,也可以加标记)。
+   * 两个都不许抛到页面:Core 吞掉它们的异常,照常取数 / 照常返回。
+   */
+  readonly store?: {
+    readonly read: (ctx: import("./service.ts").ServiceContext, req: PageStoreRequest) => import("./service.ts").PageResult | undefined;
+    readonly write: (ctx: import("./service.ts").ServiceContext, req: PageStoreRequest, result: import("./service.ts").PageResult) => import("./service.ts").PageResult;
+  };
+}
+
+/** 交给 `PageContextDef.store` 的这一次请求(上下文已解析) */
+export interface PageStoreRequest {
+  readonly query: string;
+  readonly mode?: string;
+  readonly refresh: boolean;
+  /** 解析出的上下文(这一页不解析上下文时是 null) */
+  readonly context: Readonly<Record<string, unknown>> | null;
+  /** 解析出的注入参数(不解析时是空对象) */
+  readonly inject: Readonly<Record<string, unknown>>;
+  /** 每一块实际生效的用户参数(只含白名单里的键) */
+  readonly blockArgs: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
 }
 
 /** 台账里一个记录种类的定义(字段部分;`id`/`kind`/`created_at`/`updated_at` 由 Core 拥有) */
@@ -1529,7 +1552,9 @@ function register(plugin: Plugin): void {
   // pageContext 里有 resolve 函数,ajv 表达不了 ⇒ 与下面那批一样手查形状
   if (plugin.pageContext !== undefined) {
     const pc = plugin.pageContext;
-    assertNoExtraKeys("pageContext", pc, ["endpoint", "symbol", "resolve", "unavailable", "modes", "verifyBusinessDate", "probe"]);
+    assertNoExtraKeys("pageContext", pc, ["endpoint", "symbol", "resolve", "unavailable", "modes", "verifyBusinessDate", "probe", "store"]);
+    if (pc.store !== undefined && (typeof pc.store !== "object" || pc.store === null || typeof pc.store.read !== "function" || typeof pc.store.write !== "function"))
+      throw new Error("Plugin.pageContext.store 必须有 read、write 两个函数");
     if (pc.verifyBusinessDate !== undefined && typeof pc.verifyBusinessDate !== "function") throw new Error("Plugin.pageContext.verifyBusinessDate 必须是函数");
     if (pc.modes !== undefined) {
       const ms = pc.modes as unknown;

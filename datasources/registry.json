@@ -370,6 +370,7 @@
     },
     {
       "id": "cn_review_index_minutes",
+      "cache_settles_at": "15:30+08:00",
       "title": "上证指数分时点位与成交额",
       "layer": "1 行情",
       "market": ["CN"],
@@ -388,6 +389,7 @@
     },
     {
       "id": "cn_review_industry_close",
+      "cache_settles_at": "15:00+08:00",
       "title": "申万一级行业收盘资金净额高低各八",
       "layer": "3 信号",
       "market": ["CN"],
@@ -890,6 +892,7 @@
       "stages": {},
       "enabled": true,
       "id": "ths_hot_reason",
+      "cache_settles_at": "15:30+08:00",
       "title": "同花顺当日强势股 + 题材归因",
       "layer": "3 信号",
       "function": "ths_hot_reason",
@@ -3825,6 +3828,7 @@
     },
     {
       "id": "cn_market_breadth_history",
+      "cache_settles_at": "15:30+08:00",
       "title": "交易日沪深京 A 股收盘涨跌分布与交易所统计",
       "layer": "10 情绪",
       "market": ["SH", "SZ", "BJ"],

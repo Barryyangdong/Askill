@@ -42,9 +42,9 @@ import { detectPython, loadProductConfig } from "./productConfig.ts";
 import { apiCapabilityOf, apiVerificationOf, loadProviderProfile, withOutputSchema } from "./providers.ts";
 import { REGISTRY_REL, buildStagePlan, fetchArgv, loadRegistry, type EndpointDef } from "./registry.ts";
 import { productVersion } from "./version.ts";
-import { DEFAULT_CONSISTENCY, noteStaleServed, outsideReadScope, preSettleSnapshot, readSnapshot, servedFromSnapshot, snapshotKey, snapshotUsable, staleAllowed, staleServable, writeSnapshot, type Consistency } from "./snapshot.ts";
+import { DEFAULT_CONSISTENCY, noteStaleServed, outsideReadScope, preSettleSnapshot, readSnapshot, servedFromSnapshot, settledSnapshot, snapshotKey, snapshotUsable, staleAllowed, staleServable, writeSnapshot, type Consistency } from "./snapshot.ts";
 import { currentFetchPriority, fetchPriorityRank, withFetchPriority, type FetchPriority } from "./fetch_priority.ts";
-import { currentPlugin } from "./plugin.ts";
+import { currentPlugin, type PageStoreRequest } from "./plugin.ts";
 import { ReportLibraryError, addReport, listReports as listStoredReports, removeReport, reportCitationErrors, reportCitations, reportContextAsync, reportFile, reportRecallPlan, reportText, type ReportRecord } from "./report_library.ts";
 import { detachRecords } from "./guided_records.ts";
 import { GuidedToolError, guidedToolTurn as guidedToolTurnCore, type GuidedToolReply } from "./guided_tool.ts";
@@ -346,9 +346,12 @@ async function fetchEndpointCore(
     return { ...(hit as NonNullable<typeof hit>).payload, cached: true, fetched_at: (hit as NonNullable<typeof hit>).fetched_at };
   }
   // 定稿时刻之前取的(盘中版本)不拿来充当那天定稿后的数据;只读缓存时照旧给(总比没有强,调用方自己标)
-  // 按日取的端点参数叫 date 或 day(复盘异动、炸板池用 day)
-  const preSettle = consistency.mode !== "cache_only" && preSettleSnapshot(hit, args.date ?? args.day, ep.cache_settles_at);
-  if (!preSettle && snapshotUsable(hit, consistency, epMaxAge)) {
+  // 按日取的端点参数叫 date、day 或 trade_date(各端点自己的写法)
+  const dated = args.date ?? args.day ?? args.trade_date;
+  const preSettle = consistency.mode !== "cache_only" && preSettleSnapshot(hit, dated, ep.cache_settles_at);
+  // 那天定稿以后取全了的快照就是定稿,不受缓存上限约束(要最新的 fresh 照常真取)
+  const settled = consistency.mode !== "fresh" && settledSnapshot(hit, dated, ep.cache_settles_at);
+  if (settled || (!preSettle && snapshotUsable(hit, consistency, epMaxAge))) {
     return { ...(hit as NonNullable<typeof hit>).payload, cached: true, fetched_at: (hit as NonNullable<typeof hit>).fetched_at };
   }
   if (consistency.mode === "cache_only") {
@@ -1261,6 +1264,15 @@ export async function pageQuery(
 
   const verifyDate = def.verifyBusinessDate && ctxDef?.verifyBusinessDate;
   if (def.verifyBusinessDate && !verifyDate) throw new ServiceError("bad_plugin", "缺少业务日期核验规则");
+  // 垂类的整屏存取:存好的能直接用就不取数(上下文没解析出来时不碰,照常如实失败)
+  const store = ctxUnavailable ? undefined : ctxDef?.store;
+  const storeReq: PageStoreRequest = {
+    query: name, ...(mode !== undefined ? { mode } : {}), refresh: Boolean(req.refresh), context, inject: injected,
+    blockArgs: Object.fromEntries(def.blocks.map((b) => [b.id, pickUserArgs(b, req.blockArgs?.[b.id])])),
+  };
+  if (store) {
+    try { const hit = store.read(ctx, storeReq); if (hit) return hit; } catch { /* 存取出错:照常取数 */ }
+  }
   // ② 各块并发取(single-flight 会把指向同一端点的块合并成一次真取数)
   const collected = await Promise.all(
     def.blocks.map(async (b): Promise<PageBlockResult> => {
@@ -1339,12 +1351,14 @@ export async function pageQuery(
   const blocks = verifyDate ? collected.map(block => verifyDate(block, context)) : collected;
   const times = blocks.map((b) => b.fetched_at).filter((t): t is string => Boolean(t));
   const days = new Set(times.map((t) => t.slice(0, 10)));
-  return {
+  const out: PageResult = {
     query: name, title: def.title, intent: def.intent, context, blocks,
     // biome-ignore lint/complexity/useMathMinMax: 比的是 ISO 时间字符串，Math.min 会得到 NaN
     oldest_fetched_at: times.length ? times.reduce((a, b) => (a < b ? a : b)) : null,
     mixed_ages: days.size > 1,
   };
+  if (!store) return out;
+  try { return store.write(ctx, storeReq, out); } catch { return out; }
 }
 
 export function ledgerKinds(_ctx: ServiceContext): Record<string, LedgerKindDef> {

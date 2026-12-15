@@ -35,8 +35,20 @@ const TURNOVER_FALLBACK = {
   note: "东财这次没取到,改用新浪「沪深京 A 股」成交额榜(新浪不给行业)",
 } as const;
 
+/**
+ * 复盘各屏的整屏存取(定稿的日子进数据仓、今天的读后台常备,见 review_page_store.ts)。
+ * 实现晚绑定:那边要用到服务层,顶层导入会经插件注册表绕回本文件;由 register_tasks.ts 加载时绑上。没绑(六阶段 CLI)就照常取数。
+ */
+type PageStore = NonNullable<PageContextDef["store"]>;
+let pageStore: PageStore | null = null;
+export function bindReviewPageStore(store: PageStore | null): void { pageStore = store; }
+
 export const FINANCE_PAGE_CONTEXT: PageContextDef = {
   verifyBusinessDate: closedReviewBlock,
+  store: {
+    read: (ctx, req) => pageStore?.read(ctx, req),
+    write: (ctx, req, result) => (pageStore ? pageStore.write(ctx, req, result) : result),
+  },
   endpoint: "fetch_trade_calendar",
   // 交易日历当天不变,按天缓存;此刻的时段按北京时间本地现算(规则与取数器一致,见 calendar_cache.ts)。
   // 复盘每一页都先解析这个,原来每次现取一次日历(冷启动一个 Python 进程,约 1 秒)

@@ -6,7 +6,8 @@
  * 面板就一直「正在取」。已经过去的日子,结果不会再变,算好一次就够。
  *
  * 规则:
- * - 只存**定稿**的日子:比今天早的交易日;今天要到 17:00(涨停池定稿)以后。今天盘中的读数不进仓。
+ * - 只存**定稿**的日子:比今天早的交易日;今天要等这一块到了自己的定稿时刻(SETTLE_HM,各源几点给全不一样)。
+ *   今天没定稿的读数不进仓,由后台常备算好放在常备区(review_today.ts),页面请求今天的读数直接读那里。
  * - **齐了**的结果(每个面板自己说什么叫齐,`ok`)永久存。
  * - 没齐的:只有后台补数(放宽了取数时限、已经尽力)算出来的才存,而且只管一阵 —— 往日 3 天、今天 20 分钟,
  *   到期就重算(后台补数到期后会再来补一次)。有的缺口是永久的(比如窗口伸到了源站早已不给、这台服务器又没存过的日子),不能因此每次都现算;
@@ -14,7 +15,8 @@
  * - 存在共用数据区 `review-archive/<日期>/<面板>-<参数指纹>.json`(只放全市场的公开读数,不放任何人的持仓、自选、验证条件)。
  * - 页面「刷新」(refresh=1)照常现算,算出来齐了就覆盖旧的。口径改了就把 ARCHIVE_VERSION 加一,旧文件自然不再命中。
  *
- * 后台的补数任务(review_prepare.ts)收盘后把当天、首次上线时把近一个月逐日算一遍,数据仓就是这样填满的。
+ * 今天的由后台常备(review_today_warm.ts)收盘后按节拍算、各块到点定稿进仓;往日的由后台补数(review_prepare.ts)
+ * 首次上线时把近一个月逐日算一遍,数据仓就是这样填满的。
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -22,18 +24,56 @@ import path from "node:path";
 
 import { atomicWrite, readJsonIfExists } from "../fsutil.ts";
 import type { ServiceContext } from "../service.ts";
+import { servedToday } from "./review_today.ts";
 import { clockOf } from "./shortline/intraday.ts";
 import { POOL_FINAL_HM } from "./shortline/settle_clock.ts";
 
 /** 口径变了就加一:旧文件的指纹对不上,不再命中。2 = 东财池子收盘日改成三次合并(之前可能存了缺行的名单);
  *  3 = 涨停池类改到 17:00 定稿、按日期共用一份名单(之前 16:00 定稿,可能存了收盘后还在变的那份) */
 export const ARCHIVE_VERSION = 3;
+/** 没登记定稿时刻的块:今天要到这个时刻(北京时间)以后才算定稿 */
+export const TODAY_SETTLED_HM = "16:00";
+
+/** 收盘后要等池子、原因、盘后定价都稳下来的那一档:和涨停池定稿同一个时刻(settle_clock.ts 的 POOL_FINAL_HM) */
+const CLOSE_HM = POOL_FINAL_HM;
+/** 龙虎榜那一档(上交所的晚到) */
+export const DRAGON_HM = "18:30";
+
 /**
- * 今天的读数要到这个时刻(北京时间)以后才算定稿:和涨停池定稿同一个时刻(settle_clock.ts 的 POOL_FINAL_HM)。
- * 复盘各面板几乎都带东财涨停 / 炸板 / 跌停池的读数,收盘后池子还在变(2026-12-04 实测连取 12 次有 3 次少 4 只;
- * 2026-12-09 好当家 15:00 回封,15:28 还不在涨停池,之后才挪进来),取数层 17:00 起按日期共用一份名单,数据仓也等到那时。
+ * 每一块的定稿时刻(北京时间;键是数据仓里的面板名,整屏查询是 page_<查询名>)。今天到了这个时刻以后算出来、而且齐了的,才进仓。
+ * 各源实际几点给全(依据):
+ * - 涨跌停池、炸板池、连板天梯、涨停原因(东财涨停池、同花顺涨停揭秘):15:00 收盘就有,但收盘后池子还在变
+ *   (2026-12-04 实测连取 12 次有 3 次少 4 只,见东财池子三次合并的修复;2026-12-09 好当家 15:00 回封,15:28 还不在涨停池,
+ *   之后才挪进来),涨停原因也是收盘后陆续补齐 —— 17:00(POOL_FINAL_HM,取数层同一时刻起按日期共用一份名单)。
+ * - 涨跌分布、指数、两市成交额:收盘即到;创业板、科创板的盘后定价交易到 15:30 才结束,成交额要等它。
+ *   个股日 K(情绪历史、近 5 天、样本用到)同理。这些面板也都带涨停池的读数,跟着涨停池一起 17:00 定稿。
+ * - 异动(交易所异常波动汇总):注册表 cn_review_abnormal 的定稿时刻就是 16:00(没进这张表的块默认也是 16:00)。
+ * - 龙虎榜:深交所、北交所先出,上交所晚,席位明细更晚。2026-12-09 实测东财数据中心:16:47、16:51 当天只有深市和北交所 42 条
+ *   (上交所一条没有;这时按「有行、没缺口」就会把半张榜当定稿),16:56 上交所进来成 68 条,买方席位明细 16:56 只有 210 条、
+ *   17:01 才补到和卖方一样的 340 条。只量了一天,留一个半小时余量 —— 18:30(见 docs/handoff/worklog/node-review-today-done.md)。
+ * - 两融余额 T+1 才公布,国债收益率、沪深300 估值各按自己的节奏发布:review_indicators 本来就认它们截到之前某天
+ *   (review_business_day.ts 核对过日期),和龙虎榜放在同一档,傍晚以后不再等。
+ * - 收盘消息复盘:窗口截到当天 15:00,配对用当天的涨停池和涨停原因 —— 跟涨停池 17:00。
+ * 整屏查询的定稿时刻是它里面最晚的那一块。
  */
-export const TODAY_SETTLED_HM = POOL_FINAL_HM;
+export const SETTLE_HM: Readonly<Record<string, string>> = {
+  review_tiers: CLOSE_HM, shortline_limit_trend: CLOSE_HM, review_sentiment_rhythm: CLOSE_HM, review_board_metrics: CLOSE_HM,
+  shortline_history: CLOSE_HM, shortline_samples: CLOSE_HM, shortline_structure_market: CLOSE_HM, shortline_weekly: CLOSE_HM,
+  news_review: CLOSE_HM,
+  review_dragon: DRAGON_HM, review_dragon_trend: DRAGON_HM,
+  page_shortline: CLOSE_HM, page_shortline_facts: CLOSE_HM, page_shortline_cycle: CLOSE_HM, page_shortline_ladder: CLOSE_HM,
+  page_shortline_themes: CLOSE_HM, page_shortline_rotation: CLOSE_HM,
+  page_review_limits: CLOSE_HM, page_review_breadth: CLOSE_HM, page_review_trend: CLOSE_HM, page_review_summary: CLOSE_HM,
+  page_review_indicators: DRAGON_HM, page_review_funds: DRAGON_HM, page_review: DRAGON_HM,
+};
+
+/** 这一块的定稿时刻(没登记的按 16:00) */
+export function settleHmOf(id: string): string {
+  return SETTLE_HM[id] ?? TODAY_SETTLED_HM;
+}
+
+/** 所有块里最晚的定稿时刻:过了它,今天整天都定稿了 */
+export const LAST_SETTLE_HM = [TODAY_SETTLED_HM, ...Object.values(SETTLE_HM)].sort().at(-1)!;
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -70,10 +110,10 @@ export function archiveFile(root: string, id: string, query: Record<string, stri
   return path.join(root, "review-archive", day, `${id}-${sig}.json`);
 }
 
-/** 这一天定稿了没有(今天要到 TODAY_SETTLED_HM 以后) */
-export function daySettled(day: string, now = new Date()): boolean {
+/** 这一天(的某一块)定稿了没有:往日都算;今天要过了定稿时刻 hm(默认 16:00,各块的见 settleHmOf) */
+export function daySettled(day: string, now = new Date(), hm = TODAY_SETTLED_HM): boolean {
   const c = clockOf(now);
-  return day < c.day || (day === c.day && c.hm >= TODAY_SETTLED_HM);
+  return day < c.day || (day === c.day && c.hm >= hm);
 }
 
 function readFile(ctx: ServiceContext, id: string, query: Record<string, string>): ArchiveFile | null {
@@ -90,6 +130,12 @@ export function readArchive(ctx: ServiceContext, id: string, query: Record<strin
   if (!raw) return undefined;
   if (raw.complete === false && !(Date.parse(raw.expires_at ?? "") > now)) return undefined;
   return raw.result;
+}
+
+/** 仓里齐了的那份(没有、或只有尽力版就是 undefined) */
+export function readComplete(ctx: ServiceContext, id: string, query: Record<string, string>): unknown | undefined {
+  const raw = readFile(ctx, id, query);
+  return raw && raw.complete !== false ? raw.result : undefined;
 }
 
 /** 仓里有齐了的结果 */
@@ -129,25 +175,51 @@ export function purgeArchived(root: string, id: string): number {
   return removed;
 }
 
+/** 删掉某块口径改了以后不再命中的旧文件(按文件里记的参数重算一遍文件名,对不上的就是旧口径) */
+export function purgeStale(root: string, id: string): number {
+  if (!/^[a-z][a-z0-9_-]{0,39}$/.test(id)) return 0;
+  const base = path.join(root, "review-archive");
+  let removed = 0;
+  let days: string[] = [];
+  try { days = fs.readdirSync(base).filter((d) => DAY_RE.test(d)); } catch { return 0; }
+  for (const day of days) {
+    let files: string[] = [];
+    try { files = fs.readdirSync(path.join(base, day)); } catch { continue; }
+    for (const f of files) {
+      if (!new RegExp(`^${id}-[0-9a-f]{16}\\.json$`).test(f)) continue;
+      const file = path.join(base, day, f);
+      const raw = readJsonIfExists<ArchiveFile>(file);
+      const want = raw && raw.id === id && raw.query ? archiveFile(root, id, { ...raw.query, date: raw.query.date ?? day }) : null;
+      if (want === file) continue;
+      try { fs.unlinkSync(file); removed++; } catch { /* 下次再删 */ }
+    }
+  }
+  return removed;
+}
+
 type Run = (ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal) => Promise<unknown>;
 
 /**
- * 给一个视图套上数据仓:定稿的日子先读仓,没有再现算,算出来齐了就存。
- * 返回值和原来的完全一样(页面看不出是读仓还是现算)。
+ * 给一个视图套上数据仓:定稿的日子先读仓;今天还没进仓的先读后台常备算好的(review_today.ts);都没有再现算,
+ * 算出来齐了就存。返回值和原来的完全一样(页面看不出是读仓、读常备还是现算)。
+ * 定稿时刻按这一块自己的(settleHmOf(id)),不再统一等 16:00。
  */
 export function archived(id: string, run: Run, rule: ArchiveRule, now: () => Date = () => new Date()): Run {
   return async (ctx, query, signal) => {
     const day = query.date ?? "";
-    const settled = DAY_RE.test(day) && daySettled(day, now());
     const at = now();
+    const settled = DAY_RE.test(day) && daySettled(day, at, settleHmOf(id));
     if (settled && query.refresh !== "1") {
       const raw = readFile(ctx, id, query);
       if (raw && raw.complete !== false) return final(raw.result);
-      // 后台补数只认齐了的:尽力版要重算,看这次能不能补齐
-      if (!ctx.fetchTimeoutFloorMs) {
-        const hit = readArchive(ctx, id, query, at.getTime());
-        if (hit !== undefined) return hit;
-      }
+    }
+    // 今天的:后台常备算好的(还没定稿、或刚到定稿时刻常备还没来得及进仓的这几十秒)
+    const warm = servedToday(ctx, id, query, at.getTime());
+    if (warm !== undefined) return warm;
+    // 后台补数只认齐了的:尽力版要重算,看这次能不能补齐
+    if (settled && query.refresh !== "1" && !ctx.fetchTimeoutFloorMs) {
+      const hit = readArchive(ctx, id, query, at.getTime());
+      if (hit !== undefined) return hit;
     }
     const result = await run(ctx, query, signal);
     if (settled) {
@@ -166,7 +238,7 @@ export function archived(id: string, run: Run, rule: ArchiveRule, now: () => Dat
  * 页面按它决定新鲜期(长期有效、跨交易阶段、记在本机),不用再各自猜「齐不齐」—— 前后端口径从此一致。
  */
 export const ARCHIVE_FINAL = "archive_final";
-function final(result: unknown): unknown {
+export function final(result: unknown): unknown {
   return result && typeof result === "object" && !Array.isArray(result) ? { ...(result as Record<string, unknown>), [ARCHIVE_FINAL]: true } : result;
 }
 

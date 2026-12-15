@@ -1,0 +1,167 @@
+/**
+ * 复盘「今天」的后台常备:不等页面来问,按交易阶段的节拍把今天的复盘读数算好,
+ * 没定稿的写进常备区(review_today.ts),到了各块自己的定稿时刻、齐了的进数据仓(review_archive.ts 的 SETTLE_HM)。
+ * 本机 API 进程收到今天的复盘请求时直接回文件 —— 收盘后到傍晚各块定稿前,打开复盘和往日一样快,页面开几个都只算一份。
+ *
+ * 节拍:
+ * - 交易时段(09:30–11:30、13:00–15:00):复盘页盘中「看今天」的两屏(market_snapshot / review_pulse 的 live)90 秒一轮。
+ *   复盘的其余各屏盘中默认看上一个交易日(已在数据仓里),今天的还不是复盘,不算。这一轮很轻,就在后台进程里做。
+ * - 收盘后(15:00 起)到今天各块全部定稿进仓(最晚的龙虎榜一档 18:30)、最迟 20:00:今天的全部复盘任务(和往日补数同一张表,
+ *   review_prepare.ts 的 dayTasks)一轮一轮算,15:40 前每 60 秒、之后每 2 分钟一轮;已经定稿进仓的块跳过,所以越往后越轻。
+ *   这一轮要把多天的数据读进内存(情绪历史 60 天、样本 60 天……),放在子进程里做(堆上限同往日补数),做完退出、内存全还。
+ *   这段时间往日补数让路(todayBusy),两边的子进程不叠在一起。
+ * - 20:00 以后、开盘前、休市日:不算。今天还有没齐的块,由往日补数在夜里接着补。
+ * - 取数都走原来的端点缓存(prefer_cache):源站请求数跟端点自己的缓存期走,不随打开次数增长;
+ *   逐日取数的那几块(炸板池、异动、分时……,页面直接按端点取)常备每 5 分钟最多刷新一次快照,页面来取时总有现成的。
+ * - 只在独立的后台进程里跑(workerOnly),且只跑一份(内核锁 review-today.owner);API 进程看到锁在别人手里才读常备区。
+ *
+ * 内存:常驻的后台进程里只多一个定时器和盘中两屏的临时结果(一屏几百 KB,算完即丢);收盘后的大整理都在子进程里。
+ */
+import { registerBackgroundService } from "../background_services.ts";
+import { tryAcquireOwnershipIn } from "../process_ownership.ts";
+import { fetchEndpoint, pageQuery, type PageResult, type ServiceContext } from "../service.ts";
+import { runView } from "../views.ts";
+import { archivedComplete, daySettled, PARTIAL_TODAY_MS, readArchive, settleHmOf } from "./review_archive.ts";
+import { LIVE_MODE, liveKey, PAGE_LIVE_IDS } from "./review_page_store.ts";
+import { archiveSlot, dayArchived, dayTasks, PREPARE_HEAP_MB, PREPARE_TIMEOUT_FLOOR_MS, runDayInChild } from "./review_prepare.ts";
+import { markTodayLocal, pruneToday, setTodayBusy, TODAY_END_HM, TODAY_START_HM, todayOwnerFile, writeToday } from "./review_today.ts";
+import { clockOf, fetchTodayCalendar } from "./shortline/intraday.ts";
+
+export const TODAY_SESSION_MS = 90_000;
+export const TODAY_CLOSE_FAST_MS = 60_000;
+export const TODAY_CLOSE_MS = 2 * 60_000;
+export const TODAY_IDLE_MS = 5 * 60_000;
+export const TODAY_CLOSED_DAY_MS = 10 * 60_000;
+/** 15:40 以前收盘读数还在稳下来,一分钟一轮;之后只剩龙虎榜那一档,两分钟一轮 */
+export const TODAY_FAST_UNTIL_HM = "15:40";
+/** 逐日取数的快照,常备多久刷新一次(到了定稿时刻以后取到的就是定稿,不再刷新) */
+export const TODAY_FETCH_REFRESH_MS = 5 * 60_000;
+/** 到了定稿时刻却没齐的块,隔多久再重算一次 */
+export const TODAY_PARTIAL_RETRY_MS = 5 * 60_000;
+/** 一轮最多做多久 */
+const ROUND_LIMIT_MS = 15 * 60_000;
+
+export type TodayPhase = "session" | "settling" | "idle" | "closed_day";
+
+/** 此刻该做什么 */
+export function todayPhase(hm: string, tradingDay: boolean | null): TodayPhase {
+  if (tradingDay === false) return "closed_day";
+  if ((hm >= "09:30" && hm < "11:30") || (hm >= "13:00" && hm < "15:00")) return "session";
+  if (hm >= TODAY_START_HM && hm < TODAY_END_HM) return "settling";
+  return "idle";
+}
+
+/** 收盘后一轮隔多久 */
+export function settlingDelay(hm: string): number {
+  return hm < TODAY_FAST_UNTIL_HM ? TODAY_CLOSE_FAST_MS : TODAY_CLOSE_MS;
+}
+
+export interface TodayDeps {
+  page?: typeof pageQuery;
+  fetch?: typeof fetchEndpoint;
+  view?: typeof runView;
+  now?: () => Date;
+}
+
+/**
+ * 今天算一轮(收盘后,在子进程里跑):每块没定稿进仓的都算一遍 —— 结果齐了、到了定稿时刻的由数据仓存下(archived / 整屏存取),
+ * 其余的写进常备区。返回今天是不是各块都定稿进仓了。
+ * 到了定稿时刻却没齐的块,算出的尽力版会先存 20 分钟(页面这期间读它);常备每 5 分钟重算一次看能不能补齐,
+ * 不每轮都算(免得每分钟把几十天的数据读一遍)。
+ */
+export async function warmTodayRound(ctx: ServiceContext, day: string, signal: AbortSignal, deps: TodayDeps = {}): Promise<boolean> {
+  const slow: ServiceContext = { ...ctx, fetchTimeoutFloorMs: Math.max(ctx.fetchTimeoutFloorMs ?? 0, PREPARE_TIMEOUT_FLOOR_MS) };
+  const page = deps.page ?? pageQuery, fetch = deps.fetch ?? fetchEndpoint, view = deps.view ?? runView;
+  const now = deps.now ?? (() => new Date());
+  for (const t of dayTasks()) {
+    if (signal.aborted) return false;
+    const slot = archiveSlot(t, day);
+    if (slot) {
+      if (archivedComplete(ctx, slot.id, slot.query)) continue;
+      // 到了定稿时刻却只存得下尽力版(有效 20 分钟):5 分钟内存的不重算,免得每轮都把几十天的数据读一遍;
+      // 「到 now+15 分钟还有效」就是 5 分钟内存的
+      if (daySettled(day, now(), settleHmOf(slot.id)) && readArchive(ctx, slot.id, slot.query, now().getTime() + PARTIAL_TODAY_MS - TODAY_PARTIAL_RETRY_MS) !== undefined) continue;
+    }
+    try {
+      let result: unknown;
+      if (t.kind === "page") result = await page(slow, { query: t.query, blockArgs: Object.fromEntries(t.ids.map((id) => [id, { date: day }])), signal });
+      else if (t.kind === "dayPage") result = await page(slow, { query: t.query, day, signal });
+      else if (t.kind === "fetch") { await fetch(slow, { endpoint: t.endpoint, args: t.args(day), consistency: { mode: "prefer_cache", max_age_ms: TODAY_FETCH_REFRESH_MS }, signal }); continue; }
+      else result = await view(slow, t.id, { ...t.query, date: day }, signal);
+      // 定稿进仓的那份(带定稿标记)不必再放常备区;其余的(包括整屏查询解析出的日子不是今天的 —— 不会命中,也无害)写进去
+      if (slot && !(result && typeof result === "object" && (result as { archive_final?: unknown }).archive_final === true)) writeToday(ctx, slot.id, slot.query, result, now().getTime());
+    } catch (e) {
+      if (signal.aborted) throw e;
+      // 这一块没取到:不挡别的块,下一轮再试(常备区里上一轮的那份留着)
+    }
+  }
+  return dayArchived(ctx, day);
+}
+
+/** 盘中一轮(在后台进程里跑,很轻):复盘页盘中「看今天」的两屏 */
+export async function warmLiveRound(ctx: ServiceContext, signal: AbortSignal, deps: TodayDeps = {}): Promise<void> {
+  const page = deps.page ?? pageQuery;
+  const now = deps.now ?? (() => new Date());
+  for (const [query, id] of Object.entries(PAGE_LIVE_IDS)) {
+    if (signal.aborted) return;
+    try {
+      const r: PageResult = await page(ctx, { query, mode: LIVE_MODE, signal });
+      const day = r.context?.review_date;
+      // 只有真在看今天(交易时段)才存;此刻不是盘中,解析出来的就不是 live
+      if (r.context?.live === true && typeof day === "string") writeToday(ctx, id, liveKey(day), r, now().getTime());
+    } catch { /* 下一轮再算 */ }
+  }
+}
+
+export interface LoopDeps extends TodayDeps {
+  /** 今天是不是交易日(null = 不知道) */
+  tradingDay?: (day: string) => Promise<boolean | null>;
+  /** 收盘后的一轮:生产在子进程里跑 */
+  round?: (day: string) => Promise<boolean>;
+  live?: () => Promise<void>;
+}
+
+/** 推一轮,返回下一轮隔多久 */
+export async function todayOnce(ctx: ServiceContext, signal: AbortSignal, deps: LoopDeps = {}): Promise<number> {
+  const root = ctx.dataRoot;
+  const now = deps.now ?? (() => new Date());
+  const { day, hm } = clockOf(now());
+  try { pruneToday(root, day); } catch { /* 下次再删 */ }
+  const trading = await (deps.tradingDay ?? (async (d: string) => (await fetchTodayCalendar(ctx, d, fetchEndpoint, signal))?.is_today_trading_day ?? null))(day);
+  const phase = todayPhase(hm, trading);
+  if (phase !== "settling") setTodayBusy(root, false);
+  if (phase === "session") {
+    await (deps.live ?? (() => warmLiveRound(ctx, signal, deps)))();
+    return TODAY_SESSION_MS;
+  }
+  if (phase === "settling" && trading === true) {
+    if (dayArchived(ctx, day)) { setTodayBusy(root, false); return TODAY_IDLE_MS; }
+    setTodayBusy(root, true);
+    const done = await (deps.round ?? ((d: string) => runDayInChild(ctx, d, signal, { mode: "today", heapMb: PREPARE_HEAP_MB, limitMs: ROUND_LIMIT_MS, poolSize: 2 })))(day);
+    if (done) { setTodayBusy(root, false); return TODAY_IDLE_MS; }
+    return settlingDelay(clockOf(now()).hm);
+  }
+  return phase === "closed_day" ? TODAY_CLOSED_DAY_MS : TODAY_IDLE_MS;
+}
+
+registerBackgroundService("finance-review-today", (ctx) => {
+  const root = ctx.dataRoot;
+  const controller = new AbortController();
+  let closed = false, release: (() => void) | null = null, timer: ReturnType<typeof setTimeout> | undefined, told = false;
+  const loop = async () => {
+    if (closed) return;
+    let next = TODAY_IDLE_MS;
+    try { next = await todayOnce(ctx, controller.signal); }
+    catch (e) { if (!closed && !told) { console.error(`[review-today] 今天的复盘常备这一轮没算完:${e instanceof Error ? e.message.slice(0, 120) : String(e)}`); told = true; } }
+    if (!closed) { timer = setTimeout(() => void loop(), next); timer.unref(); }
+  };
+  const attempt = () => {
+    if (closed) return;
+    try { release = tryAcquireOwnershipIn(todayOwnerFile(root)); } catch { release = null; }
+    if (release) { markTodayLocal(root, true); timer = setTimeout(() => void loop(), 20_000); timer.unref(); return; }
+    // 别的进程(上一个后台进程正在退出)拿着锁:5 秒后再试
+    timer = setTimeout(attempt, 5_000); timer.unref();
+  };
+  attempt();
+  return () => { closed = true; controller.abort(); clearTimeout(timer); setTodayBusy(root, false); markTodayLocal(root, false); release?.(); };
+}, { workerOnly: true });

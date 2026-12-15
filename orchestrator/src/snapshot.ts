@@ -258,6 +258,21 @@ export function preSettleSnapshot(snap: Snapshot | null, date: unknown, settlesA
   return Number.isFinite(cut) && now >= cut && !(Number.isFinite(at) && at >= cut);
 }
 
+/**
+ * 定稿快照:那天的定稿时刻以后才取到、而且信封自己说取全了(status ok)的快照,就是那天的定稿 —— 以后不会再变。
+ * 端点的缓存上限(`cache_max_age_sec`)是给「按此刻算出来」的读数用的;定稿的日子不再随此刻变,不必过期重取
+ * (往日的复盘打开时不该因为缓存过了期就去源站再取一遍)。没声明定稿时刻、日期认不出、没取全的都不算。
+ */
+export function settledSnapshot(snap: Snapshot | null, date: unknown, settlesAt: unknown): boolean {
+  if (!snap || typeof settlesAt !== "string" || typeof date !== "string") return false;
+  const m = /^(\d{4})-?(\d{2})-?(\d{2})$/.exec(date.trim());
+  if (!m) return false;
+  const cut = Date.parse(`${m[1]}-${m[2]}-${m[3]}T${settlesAt}`);
+  const at = Date.parse(snap.fetched_at);
+  const status = ((snap.payload as { envelope?: { status?: unknown } } | null)?.envelope)?.status;
+  return Number.isFinite(cut) && Number.isFinite(at) && at >= cut && status === "ok";
+}
+
 // ---------------------------------------------------------------- 先回旧、后台补
 
 /**

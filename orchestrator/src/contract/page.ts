@@ -76,4 +76,6 @@ export interface PageResult {
   mixed_ages: boolean;
   /** true = 这一屏用了过期的上一份快照先顶上,服务器正在后台补新的(页面过几秒再取) */
   stale?: boolean;
+  /** 垂类整屏存取的标记:这一份是那一期定稿后存下的,以后不会再变(页面可以长期缓存)。没有 = 不保证 */
+  archive_final?: boolean;
 }

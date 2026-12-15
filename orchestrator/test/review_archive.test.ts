@@ -5,7 +5,8 @@ import path from "node:path";
 import { test } from "node:test";
 
 import type { ServiceContext } from "../src/service.ts";
-import { archived, daySettled, noGaps, purgeArchived, readArchive, seriesFilledSince, writeArchive } from "../src/finance/review_archive.ts";
+import { archived, daySettled, LAST_SETTLE_HM, noGaps, purgeArchived, readArchive, seriesFilledSince, writeArchive } from "../src/finance/review_archive.ts";
+import { PAGE_ARCHIVE_IDS } from "../src/finance/review_page_store.ts";
 import { prepareDayInChild, prepareWindowOpen, dayArchived, dayTasks, daysToPrepare, MAX_DAY_ATTEMPTS, prepareDay, prepareOnce, PREPARE_DAYS, PREPARE_TIMEOUT_FLOOR_MS } from "../src/finance/review_prepare.ts";
 
 const signal = new AbortController().signal;
@@ -58,7 +59,7 @@ test("清旧仓文件:只删这个面板的,别的面板、别的日子不动", 
   assert.ok(readArchive(ctx, "shortline_structure_market", { date: "2026-12-08" }));
 });
 
-test("数据仓:今天要到 17:00(涨停池定稿)以后才存,盘中和收盘后池子还在变的读数不进仓", async () => {
+test("数据仓:今天要到 16:00 以后才存,盘中的读数不进仓", async () => {
   const ctx = ctxOf();
   let clock = at("2026-12-09T14:30:00");
   let runs = 0;
@@ -67,13 +68,10 @@ test("数据仓:今天要到 17:00(涨停池定稿)以后才存,盘中和收盘�
   await view(ctx, { date: "2026-12-09" }, signal);
   assert.equal(runs, 2, "盘中:每次现算");
   assert.equal(readArchive(ctx, "demo", { date: "2026-12-09" }), undefined);
-  clock = at("2026-12-09T16:30:00");
-  await view(ctx, { date: "2026-12-09" }, signal);
-  assert.equal(readArchive(ctx, "demo", { date: "2026-12-09" }), undefined, "收盘后池子还在变:17:00 前不进仓");
-  clock = at("2026-12-09T17:05:00");
+  clock = at("2026-12-09T16:05:00");
   await view(ctx, { date: "2026-12-09" }, signal);
   await view(ctx, { date: "2026-12-09" }, signal);
-  assert.equal(runs, 4, "定稿后:存了就读");
+  assert.equal(runs, 3, "定稿后:存了就读");
   assert.equal(daySettled("2026-12-10", clock), false, "未来的日子不算定稿");
 });
 
@@ -91,8 +89,14 @@ test("补数:新的日子先备;一天里每块都试,某块失败不挡别的;�
   const seen: string[] = [];
   let floor = 0;
   const deps = {
-    page: (async (c: ServiceContext, req: { query: string }) => { floor = c.fetchTimeoutFloorMs ?? 0; seen.push(`page:${req.query}`); throw new Error("源站没给"); }) as never,
-    fetch: (async (_c: ServiceContext, req: { endpoint: string }) => { seen.push(`fetch:${req.endpoint}`); return {}; }) as never,
+    // 整屏查询进仓由服务层的存取钩子做;这里假装它做了
+    page: (async (c: ServiceContext, req: { query: string; day?: string; blockArgs?: Record<string, { date: string }> }) => {
+      floor = c.fetchTimeoutFloorMs ?? 0; seen.push(`page:${req.query}`);
+      const day = req.day ?? Object.values(req.blockArgs ?? {})[0]!.date;
+      writeArchive(c, PAGE_ARCHIVE_IDS[req.query]!, { date: day }, { query: req.query });
+      return {};
+    }) as never,
+    fetch: (async (_c: ServiceContext, req: { endpoint: string }) => { seen.push(`fetch:${req.endpoint}`); throw new Error("源站没给"); }) as never,
     view: (async (c: ServiceContext, id: string, q: Record<string, string>) => { seen.push(`view:${id}`); writeArchive(c, id, q, { date: q.date }); return {}; }) as never,
     windowOpen: () => true,
     now: () => at("2026-12-09T20:00:00"),
@@ -100,8 +104,8 @@ test("补数:新的日子先备;一天里每块都试,某块失败不挡别的;�
   };
   await prepareOnce(ctx, signal, deps);
   assert.equal(floor, PREPARE_TIMEOUT_FLOOR_MS, "后台取数放宽时限");
-  assert.equal(seen.filter((s) => s.startsWith("view:")).length, views.length, "页面块失败也接着做");
-  assert.ok(dayArchived(ctx, "2026-12-09"), "先备最新的(今天 17:00 后算定稿)");
+  assert.equal(seen.filter((s) => s.startsWith("view:")).length, views.length, "逐日取数失败也接着做");
+  assert.ok(dayArchived(ctx, "2026-12-09"), "先备最新的(今天过了最晚那块的定稿时刻)");
   assert.equal(dayArchived(ctx, "2026-12-08"), false);
   seen.length = 0;
   await prepareOnce(ctx, signal, deps);
@@ -110,7 +114,9 @@ test("补数:新的日子先备;一天里每块都试,某块失败不挡别的;�
   seen.length = 0;
   await prepareOnce(ctx, signal, { ...deps, windowOpen: () => false });
   assert.equal(seen.length, 0);
-  assert.deepEqual(daysToPrepare(["2026-12-08", "2026-12-09", "2026-12-10"], at("2026-12-09T16:30:00")), ["2026-12-08"], "今天没到 17:00、明天都不算");
+  assert.deepEqual(daysToPrepare(["2026-12-08", "2026-12-09", "2026-12-10"], at("2026-12-09T15:00:00")), ["2026-12-08"], "今天没到定稿、明天都不算");
+  assert.deepEqual(daysToPrepare(["2026-12-08", "2026-12-09"], at("2026-12-09T17:00:00")), ["2026-12-08"], "龙虎榜那一档还没定稿:今天归今天的常备");
+  assert.deepEqual(daysToPrepare(["2026-12-08", "2026-12-09"], at(`2026-12-09T${LAST_SETTLE_HM}:00`)), ["2026-12-09", "2026-12-08"]);
   assert.equal(daysToPrepare(Array.from({ length: 40 }, (_, i) => `2026-10-${String(i % 30 + 1).padStart(2, "0")}`), at("2026-12-09T20:00:00")).length <= PREPARE_DAYS, true);
 });
 
@@ -157,7 +163,10 @@ test("补数:尽力版还有效的日子算备过了,不反复重做", async () 
   const ctx = ctxOf();
   let viewRuns = 0;
   const deps = {
-    page: (async () => ({})) as never, fetch: (async () => ({})) as never,
+    page: (async (c: ServiceContext, req: { query: string; day?: string; blockArgs?: Record<string, { date: string }> }) => {
+      writeArchive(c, PAGE_ARCHIVE_IDS[req.query]!, { date: req.day ?? Object.values(req.blockArgs ?? {})[0]!.date }, {}, Date.now() + 3 * 24 * 3600_000); return {};
+    }) as never,
+    fetch: (async () => ({})) as never,
     view: (async (c: ServiceContext, id: string, q: Record<string, string>) => { viewRuns++; writeArchive(c, id, q, { date: q.date }, Date.now() + 3 * 24 * 3600_000); return {}; }) as never,
     windowOpen: () => true, tradingDates: ["2026-12-08"], now: () => at("2026-12-09T20:00:00"),
   };

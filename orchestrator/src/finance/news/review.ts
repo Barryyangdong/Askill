@@ -68,3 +68,13 @@ export async function newsReview(ctx: ServiceContext, query: Record<string, stri
   if (coverage && coverage > `${prevWeekday(day)} 20:00:00`) notes.push(`存档从 ${coverage.slice(5, 16)} 起，更早的消息没存到`);
   return { day, window: { from, to }, coverage_from: coverage, themes, matched: themes.filter((t) => t.news.length).length, notes };
 }
+
+/**
+ * 收盘消息复盘「齐了」(可以进数据仓):是给那一天的,而且没有任何缺口说明 ——
+ * 涨停池、涨停原因都取到了,窗口里有快讯存档,存档从上一个工作日晚上 20:00 以前就开始了(整段窗口都存到了)。
+ * 有缺口的(比如那晚电脑没开、快讯没存到)是尽力版:只有后台补数算出的才先存一阵,到期再看能不能补上。
+ */
+export function newsReviewComplete(result: unknown, query: Record<string, string>): boolean {
+  const r = result as Partial<NewsReview> | null;
+  return !!r && typeof r === "object" && r.day === query.date && Array.isArray(r.notes) && r.notes.length === 0 && Array.isArray(r.themes);
+}

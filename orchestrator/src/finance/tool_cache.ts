@@ -2,7 +2,6 @@
 import path from "node:path";
 import type { Plugin } from "../plugin.ts";
 import type { ServiceContext } from "../service.ts";
-import { chartOf, chartRequestOf } from "./shortline/kline_chart.ts";
 import { dateFormat } from "../intl_cache.ts";
 
 type Request = Parameters<NonNullable<Plugin["wrapToolRequest"]>>[0];
@@ -42,12 +41,19 @@ function complete(value: unknown, input: unknown): boolean {
     (k === "volume" || k === "change") && v === null || typeof v === "number" && Number.isFinite(v) && (k === "volume" || k === "change" || v > 0)));
 }
 
+// 不能写成文件顶部的静态 import:finance/plugin.ts 引了这个文件,kline_chart.ts 那条引用链会绕回来,FINANCE_PLUGIN 初始化前就被读到。
+// 模块一加载就开始取,通常第一次请求前就好了,请求里不多等一拍
+let klineChart: typeof import("./shortline/kline_chart.ts") | null = null;
+const klineChartReady = import("./shortline/kline_chart.ts").then((m) => (klineChart = m));
+
 export async function financeToolRequest(req: Request): Promise<unknown> {
   req.signal?.throwIfAborted();
   // 沪深个股的日 / 周 / 月 K 线不再起工具进程:走常驻取数进程池,整段结果放数据根,和个股抽屉的日 K 同一份(kline_chart.ts)。
   // 这里的 dataRoot 是本机数据根,只放公开行情
-  const chart = req.name === "kline" ? chartRequestOf(req.input) : null;
-  if (chart) {
+  const kline = req.name === "kline" ? klineChart ?? await klineChartReady : null;
+  const chartOf = kline?.chartOf;
+  const chart = kline ? kline.chartRequestOf(req.input) : null;
+  if (chart && chartOf) {
     const ctx: ServiceContext = { repoRoot: req.repoRoot, dataRoot: req.dataRoot, python: req.python, node: process.execPath };
     return chartOf(ctx, chart, { fresh: req.policy === "fresh", signal: req.signal });
   }
