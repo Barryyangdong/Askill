@@ -2,7 +2,7 @@
 回补完面板把变了的日子重算。不联网：通达信和东财都换成替身。"""
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 from backtest.tactics import panel
@@ -125,25 +125,82 @@ def test_capital_refresh_still_fetches_everything(tmp_path):
     assert store.read_json(capital.path(tmp_path))["full_at"] == "2026-12-02"
 
 
-def lhb_get(published: set[str]):
+def lhb_get(published: set[str], codes: tuple[str, ...] = ("600001", "000001"), asked: list | None = None):
     def get(_url: str, params: dict) -> dict:
         day = params["filter"].split("'")[1]
+        if asked is not None and params["reportName"] == lhb.REPORTS["total"][0]:
+            asked.append(day)
         if day not in published:
             return {"code": 9201, "success": False, "result": None}
         return {"success": True, "result": {"pages": 1, "data": [
-            {"SECURITY_CODE": "600001", "EXPLANATION": "日涨幅偏离值达7%", "BILLBOARD_NET_AMT": 100.0, "OPERATEDEPT_NAME": "机构专用"}]}}
+            {"SECURITY_CODE": code, "EXPLANATION": "日涨幅偏离值达7%", "BILLBOARD_NET_AMT": 100.0, "OPERATEDEPT_NAME": "机构专用"} for code in codes]}}
     return get
+
+
+LATE = lambda: datetime(2026, 12, 15, 20, 0, tzinfo=lhb.TZ_SH)   # noqa: E731 - 出全以后
 
 
 def test_lhb_does_not_store_empty_board_for_recent_days(tmp_path):
     days = ["2026-11-30", "2026-12-02", "2026-12-03"]
-    out = lhb.backfill(days, root=tmp_path, pause=0, get=lhb_get({"2026-12-02"}), sleep=lambda _s: None, today="2026-12-03")
+    out = lhb.backfill(days, root=tmp_path, pause=0, get=lhb_get({"2026-12-02"}), sleep=lambda _s: None, today="2026-12-03", now=LATE)
     # 12-03 是今天、查到空榜：当成还没发布，不落盘；11-30 是老日子，空榜照落（查过，没有）
     assert out["pending"] == ["2026-12-03"] and out["fetched"] == 2
     assert store.list_days("lhb", tmp_path) == ["2026-11-30", "2026-12-02"]
     assert store.read_day("lhb", "2026-11-30", tmp_path)["stocks"] == {}
-    later = lhb.backfill(days, root=tmp_path, pause=0, get=lhb_get({"2026-12-02", "2026-12-03"}), sleep=lambda _s: None, today="2026-12-03")
+    later = lhb.backfill(days, root=tmp_path, pause=0, get=lhb_get({"2026-12-02", "2026-12-03"}), sleep=lambda _s: None, today="2026-12-03", now=LATE)
     assert later["pending"] == [] and store.list_days("lhb", tmp_path)[-1] == "2026-12-03"
+
+
+def test_lhb_half_board_is_pending_and_an_old_half_board_is_refetched(tmp_path):
+    """🔴 深交所先出、上交所晚一个多小时：只有深市的半张榜不落盘、写明哪边没公布；以前落下的半张榜不因为文件在就跳过。"""
+    day = "2026-12-15"
+    out = lhb.backfill([day], root=tmp_path, pause=0, get=lhb_get({day}, codes=("000001", "920001")), sleep=lambda _s: None, today=day, now=LATE)
+    assert out["pending"] == [day] and out["pending_reasons"] == {day: "上交所龙虎榜还没公布"} and out["fetched"] == 0
+    assert store.list_days("lhb", tmp_path) == []
+    # 旧版本落下的半张榜（只有沪市）：下次回补照样重取；还是半张就撤掉，用到龙虎榜的条件这天按缺数据算
+    store.write_json(store.day_file("lhb", day, tmp_path), {"date": day, "stocks": {"600001": {"reasons": [], "seats": [], "hot": [], "net": 0.0}}})
+    assert not lhb.final(day, tmp_path)
+    asked: list[str] = []
+    out = lhb.backfill([day], root=tmp_path, pause=0, get=lhb_get({day}, codes=("600001",), asked=asked), sleep=lambda _s: None, today=day, now=LATE)
+    assert asked == [day] and out["pending_reasons"] == {day: "深交所龙虎榜还没公布"} and store.list_days("lhb", tmp_path) == []
+    out = lhb.backfill([day], root=tmp_path, pause=0, get=lhb_get({day}), sleep=lambda _s: None, today=day, now=LATE)
+    assert out["pending"] == [] and out["fetched"] == 1 and lhb.final(day, tmp_path)
+    assert set(lhb.load(day, tmp_path)) == {"600001", "000001"}
+
+
+def test_lhb_taken_before_settle_is_rechecked_without_touching_an_unchanged_file(tmp_path):
+    """当天 18:30 前取的（2026-12-14 17:31 那份上交所还差两只）：照样落盘给当晚用，下次回补再核对；
+    没变不重写 —— 文件时间一变，面板和模式账本会当成龙虎榜晚到、从那天起重算。"""
+    day = "2026-12-14"
+    early = lambda: datetime(2026, 12, 14, 17, 31, tzinfo=lhb.TZ_SH)   # noqa: E731
+    out = lhb.backfill([day], root=tmp_path, pause=0, get=lhb_get({day}), sleep=lambda _s: None, today=day, now=early)
+    assert out["fetched"] == 1 and out["provisional"] == [day] and not lhb.final(day, tmp_path)
+    path = store.day_file("lhb", day, tmp_path)
+    stamp = path.stat().st_mtime_ns
+    out = lhb.backfill([day], root=tmp_path, pause=0, get=lhb_get({day}), sleep=lambda _s: None, today="2026-12-15", now=LATE)
+    assert out["fetched"] == 0 and out["provisional"] == [] and path.stat().st_mtime_ns == stamp and lhb.final(day, tmp_path)
+    asked: list[str] = []
+    lhb.backfill([day], root=tmp_path, pause=0, get=lhb_get({day}, asked=asked), sleep=lambda _s: None, today="2026-12-15", now=LATE)
+    assert asked == [], "核对过的不再取"
+    # 晚到的上交所那两只：核对时变了就重写
+    other = "2026-12-11"
+    lhb.backfill([other], root=tmp_path, pause=0, get=lhb_get({other}), sleep=lambda _s: None, today=other,
+                 now=lambda: datetime(2026, 12, 11, 17, 31, tzinfo=lhb.TZ_SH))
+    out = lhb.backfill([other], root=tmp_path, pause=0, get=lhb_get({other}, codes=("600001", "603359", "000001")), sleep=lambda _s: None, today="2026-12-15", now=LATE)
+    assert out["fetched"] == 1 and set(lhb.load(other, tmp_path)) == {"600001", "603359", "000001"} and lhb.final(other, tmp_path)
+
+
+def test_lhb_legacy_file_without_fetch_time_goes_by_file_time(tmp_path):
+    import os
+    day = "2026-12-14"
+    path = store.day_file("lhb", day, tmp_path)
+    store.write_json(path, {"date": day, "stocks": {"600001": {}, "000001": {}}})
+    before = datetime(2026, 12, 14, 17, 31, tzinfo=lhb.TZ_SH).timestamp()
+    os.utime(path, (before, before))
+    assert not lhb.final(day, tmp_path)
+    after = datetime(2026, 12, 14, 18, 31, tzinfo=lhb.TZ_SH).timestamp()
+    os.utime(path, (after, after))
+    assert lhb.final(day, tmp_path)
 
 
 def raw_rows(prev_close: dict[str, float]) -> list[dict]:

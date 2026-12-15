@@ -376,6 +376,7 @@ def daily_dragon_tiger(trade_date: Optional[str] = None, min_net_buy: Optional[f
 
     翻页取全（之前只取一页 500 条，且下游只留净买额最大的 100 条 —— 净卖出居前的那批正好排在最后、全被丢掉）。
     取满 DRAGON_MAX_PAGES 页还没完时 truncated=True。金额单位 万元；源没给的数留 None，不写 0。
+    exchanges：各交易所上榜的 A 股只数（按 SECUCODE 的后缀，SH / SZ / BJ）—— 收盘后深交所先出、上交所最晚，只有半张榜时据此写明。
     """
     trade_date = trade_date or _today()
     data: list = []
@@ -391,6 +392,12 @@ def daily_dragon_tiger(trade_date: Optional[str] = None, min_net_buy: Optional[f
     if not data:
         return {"date": trade_date, "total_records": 0, "stocks": [], "note": "无数据(非交易日或盘后未更新)"}
     actual = str(data[0].get("TRADE_DATE", ""))[:10]
+    a_share = {"SH": ("6",), "SZ": ("0", "3"), "BJ": ("4", "8", "9")}
+    listed: dict[str, set] = {board: set() for board in a_share}
+    for r in data:
+        code, _, board = str(r.get("SECUCODE") or "").partition(".")
+        if board in a_share and code.startswith(a_share[board]):
+            listed[board].add(code)
     stocks = []
     for r in data:
         net_buy = _wan(r.get("BILLBOARD_NET_AMT"))
@@ -401,7 +408,8 @@ def daily_dragon_tiger(trade_date: Optional[str] = None, min_net_buy: Optional[f
                        "close": _num_or_none(r.get("CLOSE_PRICE")), "change_pct": None if chg is None else round(chg, 2),
                        "net_buy_wan": net_buy, "buy_wan": _wan(r.get("BILLBOARD_BUY_AMT")), "sell_wan": _wan(r.get("BILLBOARD_SELL_AMT")),
                        "turnover_pct": None if tr is None else round(tr, 2)})
-    return {"date": actual, "total_records": len(stocks), "stocks": stocks, "truncated": truncated}
+    return {"date": actual, "total_records": len(stocks), "stocks": stocks, "truncated": truncated,
+            "exchanges": {board: len(codes) for board, codes in listed.items()}}
 
 
 # ---------- 4.x 资金面 / 筹码(数据中心) ----------

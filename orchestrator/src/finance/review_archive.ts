@@ -56,9 +56,11 @@ function keyQuery(query: Record<string, string>): Record<string, string> {
 
 /**
  * 某一块单独改了口径时加一(只作废这一块的旧文件,不连带全部重算)。
- * review_dragon / review_dragon_trend 1 = 龙虎榜复盘改成保留净卖、抵消、多日榜和缺报的逐日披露路径,旧文件没有这些字段。
+ * review_dragon / review_dragon_trend 1 = 龙虎榜复盘改成保留净卖、抵消、多日榜和缺报的逐日披露路径,旧文件没有这些字段;
+ *  2 = 取数层加了「沪市或深市一只都没有 = 还没公布」的缺口(2026-12-15)。本机按 17:00 定稿,上交所龙虎榜有时更晚才出,
+ *      之前存下的可能是只有深市和北交所的半张榜,一并作废重算;席位明细不足五家 18:30 以后不再算缺口。
  */
-export const ID_VERSIONS: Readonly<Record<string, number>> = { review_dragon: 1, review_dragon_trend: 1 };
+export const ID_VERSIONS: Readonly<Record<string, number>> = { review_dragon: 2, review_dragon_trend: 2 };
 
 export function archiveFile(root: string, id: string, query: Record<string, string>): string | null {
   const day = query.date;

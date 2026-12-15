@@ -16,7 +16,7 @@ import { dateFormat } from "../intl_cache.ts";
 export const SCHEDULE_TZ = "Asia/Shanghai";
 
 interface Ev { field?: string; value?: unknown; period?: string; note?: string; record_key?: string; unit?: string }
-interface Env { status?: string; evidence?: Ev[]; errors?: { source?: string }[] }
+interface Env { status?: string; evidence?: Ev[]; errors?: { source?: string }[]; missing?: { reason?: unknown }[] }
 
 const evs = (env: unknown): Ev[] => (env && typeof env === "object" && Array.isArray((env as Env).evidence) ? (env as Env).evidence! : []);
 const numOf = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -135,8 +135,11 @@ export function closeDigestMessage(page: PageResult, indices: unknown, day: stri
   const dragon = usable("dragon");
   // 只数优先用取数层按全量去重的那个数(记录多时逐条只列净买额两头,从逐条数会少算)
   const listedN = scalarOf(dragon, "dragon_tiger_market_stocks") ?? new Set(evs(dragon).map((e) => e.record_key?.split("|")[0]).filter(Boolean)).size;
-  // 龙虎榜收盘后要等交易所公布:这时取到的是空表,不能写成「上榜 0 只」
-  lines.push(!dragon ? "龙虎榜:没取到" : listedN ? `龙虎榜 上榜 ${listedN} 只` : "龙虎榜:还没有数据(可能还没公布)");
+  // 龙虎榜收盘后要等交易所公布:这时取到的是空表,不能写成「上榜 0 只」;
+  // 深交所先出、上交所晚一个多小时,只有半张榜时取数层写明哪边还没公布 —— 只报已公布的只数,不当成全天上榜数
+  const notYet = (dragon as Env | undefined)?.missing?.map((m) => m.reason).filter((r): r is string => typeof r === "string" && r !== "") ?? [];
+  lines.push(!dragon ? "龙虎榜:没取到" : !listedN ? "龙虎榜:还没有数据(可能还没公布)"
+    : notYet.length ? `龙虎榜 已公布的上榜 ${listedN} 只(${[...new Set(notYet)].join("、")},全天上榜数要等公布全)` : `龙虎榜 上榜 ${listedN} 只`);
 
   const key = reviewDay ?? day;
   return { title: `收盘摘要 ${key}`, lines, link: `/shortline?date=${key}&reminder=close`, dedupeKey: `close_digest:${key}` };

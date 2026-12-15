@@ -101,6 +101,15 @@ test("收盘摘要:块没取到如实写「没取到」,不写成 0", () => {
   assert.ok(empty.lines.includes("龙虎榜:还没有数据(可能还没公布)"), empty.lines.join("\n"));
 });
 
+test("收盘摘要:上交所还没公布时只报已公布的只数,写明哪边还没出", () => {
+  const half = closeDigestMessage(reviewPage({ dragon: { status: "partial", envelope: {
+    evidence: [ev("dragon_tiger_market_net_buy", 3, { record_key: "300308|日涨幅偏离值达到7%" }), ev("dragon_tiger_market_stocks", 42)],
+    missing: [{ field: "dragon_tiger_market_stocks", period: "2026-10-08", reason: "上交所龙虎榜还没公布" }],
+  } } }), indices, "2026-10-08");
+  assert.ok(half.lines.includes("龙虎榜 已公布的上榜 42 只(上交所龙虎榜还没公布,全天上榜数要等公布全)"), half.lines.join("\n"));
+  assert.ok(!half.lines.some((l) => l === "龙虎榜 上榜 42 只"));
+});
+
 test("收盘摘要:复盘日不是今天时(盘中手动运行),标出资金流是今天的", () => {
   const m = closeDigestMessage(reviewPage({}, { review_date: "2026-09-30", review_reason: "今天还没收盘,显示上一个交易日" }), indices, "2026-10-08");
   assert.equal(m.title, "收盘摘要 2026-09-30");

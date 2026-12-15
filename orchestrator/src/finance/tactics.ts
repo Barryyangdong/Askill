@@ -1228,8 +1228,16 @@ export function summarizeSide(result: Record<string, unknown>): Pick<SideRun, "p
   const lhb = objOf(result.lhb), minute = objOf(result.minute), cap = objOf(result.capital), panel = objOf(result.panel);
   const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
   if (n(lhb.fetched)) notes.push(`龙虎榜补了 ${n(lhb.fetched)} 天`);
-  const pending = Array.isArray(lhb.pending) ? lhb.pending.filter((d): d is string => typeof d === "string") : [];
-  if (pending.length) notes.push(`${pending.join("、")} 的龙虎榜还没发布，下一趟再取；用到龙虎榜的条件这一天先按缺数据算`);
+  const days = (v: unknown) => (Array.isArray(v) ? v.filter((d): d is string => typeof d === "string") : []);
+  const pending = days(lhb.pending);
+  // 半张榜（沪市或深市还没公布）原因写在 pending_reasons；查到空榜的照旧说「还没发布」
+  const reasons = objOf(lhb.pending_reasons);
+  const half = pending.filter((d) => typeof reasons[d] === "string" && (reasons[d] as string).includes("龙虎榜还没公布"));
+  const empty = pending.filter((d) => !half.includes(d));
+  if (empty.length) notes.push(`${empty.join("、")} 的龙虎榜还没发布，下一趟再取；用到龙虎榜的条件这一天先按缺数据算`);
+  for (const d of half) notes.push(`${d} 的龙虎榜只有半张（${reasons[d] as string}），先不用，下一趟再取；用到龙虎榜的条件这一天先按缺数据算`);
+  const provisional = days(lhb.provisional);
+  if (provisional.length) notes.push(`${provisional.join("、")} 的龙虎榜是 18:30 前取的（上交所和席位明细可能还有晚到的），下一趟再核对一遍，变了面板会重算那天`);
   if (n(minute.fetched)) notes.push(`分钟线补了 ${n(minute.fetched)} 天`);
   if (n(minute.left)) notes.push(`分钟线还差 ${n(minute.left)} 天，下一趟接着补`);
   if (n(cap.failed)) problems.push(`股本有 ${n(cap.failed)} 只没取到`);

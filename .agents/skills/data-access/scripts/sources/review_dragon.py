@@ -2,7 +2,7 @@
 import math
 import re
 from collections import Counter, defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, time
 
 from requests import RequestException
 
@@ -19,6 +19,11 @@ _REPORTS = {
     "sell": "RPT_BILLBOARD_DAILYDETAILSSELL",
 }
 _PAGE_SIZE = 500
+# 当天的榜几点算出全：和注册表 cn_review_dragon 的 cache_settles_at、复盘数据仓的 DRAGON_HM（review_archive.ts）同一时刻。
+# 深交所先出、北交所其次、上交所最晚，席位明细比上榜汇总还晚（2026-12-09 实测 16:56 上交所才进来、买方席位 17:01 才补齐；
+# 2026-12-14 17:31 上交所还差两只 *ST 的十日偏离榜）。
+_SETTLE = time(18, 30)
+_EXCHANGES = (("SH", "上交所"), ("SZ", "深交所"))
 # 营业部全称匹配。Tushare 游资名录公开示例，属于来源标签，不是交易所披露的账户身份。
 # https://tushare.pro/document/2?doc_id=311
 _HOT_LABELS = {
@@ -196,9 +201,19 @@ def review_dragon(day: str | None = None) -> dict:
     rows = combine_dragon(total, *seats)
     if not rows:
         raise DataNotAvailable("该日暂未取得可核验的 A 股龙虎榜")
-    if any(not row["seat_complete"] for row in rows):
-        gaps.append("部分股票的前五买卖席位披露缺失")
-    return {"date": day, "rows": rows, "gaps": gaps}
+    return {"date": day, "rows": rows, "gaps": gaps + dragon_gaps(day, rows, now)}
+
+
+def dragon_gaps(day: str, rows: list[dict], now: datetime) -> list[str]:
+    """这张榜还缺什么：沪市或深市一只都没有 = 那个交易所还没公布（每个交易日两市都有上榜，只有半张榜就不能当全天的）；
+    北交所上榜少，没有不算缺。席位明细少于五家：当天出全之前多半是明细还没补齐；出全之后就是交易所本来只披露了这几家
+    （2026-11-30 603398 只有三家买方），不再算缺口，那一行仍标席位不全、游资和机构合计不算。"""
+    boards = {row["board"] for row in rows}
+    gaps = [f"{name}龙虎榜还没公布" for board, name in _EXCHANGES if board not in boards]
+    early = now < datetime.combine(date.fromisoformat(day), _SETTLE, tzinfo=TZ_SH)
+    if early and any(not row["seat_complete"] for row in rows):
+        gaps.append("部分股票的买卖席位明细还没公布全")
+    return gaps
 
 
 def review_dragon_map(result: dict, ctx: dict) -> dict:

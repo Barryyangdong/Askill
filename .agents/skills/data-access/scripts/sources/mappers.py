@@ -325,8 +325,14 @@ def em_daily_dragon_tiger(result: dict, ctx: dict) -> dict:
     evs.append(ev(ctx, "dragon_tiger_market_count", len(stocks), "条", day, currency="n/a", note=note))
     evs.append(ev(ctx, "dragon_tiger_market_stocks", len({s.get("code") for s in stocks if s.get("code")}), "只", day, currency="n/a",
                   note="按代码去重（同一只可能因几条理由各上榜一次）"))
+    # 收盘后深交所先出、上交所最晚：两市有一边一只都没有就是那边还没公布，这时的条数、只数只是已公布的那部分
+    listed = result.get("exchanges") or {}
+    missing = [{"field": "dragon_tiger_market_stocks", "period": day, "reason": f"{name}龙虎榜还没公布"}
+               for board, name in (("SH", "上交所"), ("SZ", "深交所")) if not listed.get(board)]
     if result.get("truncated"):
-        return out(evs, status="partial", degraded="上榜记录翻到上限还没取完：只取到按净买额从大到小的前面一部分，净卖出居前和上榜只数可能不全")
+        return out(evs, missing=missing, status="partial", degraded="上榜记录翻到上限还没取完：只取到按净买额从大到小的前面一部分，净卖出居前和上榜只数可能不全")
+    if missing:
+        return out(evs, missing=missing, status="partial", degraded="、".join(m["reason"] for m in missing))
     return out(evs)
 
 

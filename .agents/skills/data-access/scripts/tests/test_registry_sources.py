@@ -218,8 +218,9 @@ def test_em_dividend_is_per_10_shares_not_per_share():
     assert [(e["field"], e["value"], e["unit"], e["currency"]) for e in cash] == [("dividend_pretax_per_10_shares", 280.2423, "元/10股", "CNY")]
 
 
-def _dragon_row(i, net):
-    return {"TRADE_DATE": "2026-10-09 00:00:00", "SECURITY_CODE": f"{600000 + i:06d}", "SECURITY_NAME_ABBR": f"股{i}", "EXPLANATION": "日涨幅偏离值达到7%",
+def _dragon_row(i, net, code=None):
+    code = code or f"{600000 + i:06d}"
+    return {"TRADE_DATE": "2026-10-09 00:00:00", "SECURITY_CODE": code, "SECUCODE": f"{code}.{'SH' if code[0] == '6' else 'SZ'}", "SECURITY_NAME_ABBR": f"股{i}", "EXPLANATION": "日涨幅偏离值达到7%",
             "CLOSE_PRICE": 10.0, "CHANGE_RATE": 5.0, "BILLBOARD_NET_AMT": net, "BILLBOARD_BUY_AMT": None, "BILLBOARD_SELL_AMT": None, "TURNOVERRATE": None}
 
 
@@ -227,7 +228,8 @@ def test_daily_dragon_tiger_pages_through_and_keeps_both_ends(monkeypatch):
     """🔴 之前只取一页、下游只留净买额最大的 100 条：净卖出居前全被丢掉，「N 只上榜」也少算，状态还是正常。"""
     from sources import eastmoney, mappers
     # 520 条（一页 500 → 要翻第 2 页）：净额从 +519 万递减到 0 万；再加 1 条净额缺失、1 只因两条理由上榜
-    data = [_dragon_row(i, (519 - i) * 1e4) for i in range(520)] + [{**_dragon_row(9000, None)}, {**_dragon_row(519, -9e8), "EXPLANATION": "连续三个交易日"}]
+    data = [_dragon_row(i, (519 - i) * 1e4) for i in range(520)] + [{**_dragon_row(9000, None)}, {**_dragon_row(519, -9e8), "EXPLANATION": "连续三个交易日"},
+                                                                    _dragon_row(0, 1.5e4, code="000001")]
     data.sort(key=lambda r: -(r["BILLBOARD_NET_AMT"] if r["BILLBOARD_NET_AMT"] is not None else -1e18))
     pages = []
 
@@ -236,7 +238,8 @@ def test_daily_dragon_tiger_pages_through_and_keeps_both_ends(monkeypatch):
         return data[(page - 1) * page_size: page * page_size]
     monkeypatch.setattr(eastmoney, "eastmoney_datacenter", fake)
     res = eastmoney.daily_dragon_tiger("2026-10-09")
-    assert pages == [1, 2] and len(res["stocks"]) == 522 and res["truncated"] is False
+    assert pages == [1, 2] and len(res["stocks"]) == 523 and res["truncated"] is False
+    assert res["exchanges"] == {"SH": 521, "SZ": 1, "BJ": 0}
     miss = next(s for s in res["stocks"] if s["code"] == "609000")
     assert miss["net_buy_wan"] is None and miss["buy_wan"] is None and miss["turnover_pct"] is None, "源没给的数不写 0"
     got = mappers.em_daily_dragon_tiger(res, _ctx(market="CN", symbol=""))
@@ -244,9 +247,23 @@ def test_daily_dragon_tiger_pages_through_and_keeps_both_ends(monkeypatch):
     assert len(nets) == 100 and min(e["value"] for e in nets) == -90000.0, "净卖出最多的那条要在逐条里"
     assert max(e["value"] for e in nets) == 519.0
     one = {e["field"]: e for e in got["evidence"] if not e.get("record_key")}
-    assert one["dragon_tiger_market_count"]["value"] == 522 and "最大的 50 条和最小的 50 条" in one["dragon_tiger_market_count"]["note"]
-    assert one["dragon_tiger_market_stocks"]["value"] == 521 and one["dragon_tiger_market_stocks"]["unit"] == "只", "只数按全量去重"
+    assert one["dragon_tiger_market_count"]["value"] == 523 and "最大的 50 条和最小的 50 条" in one["dragon_tiger_market_count"]["note"]
+    assert one["dragon_tiger_market_stocks"]["value"] == 522 and one["dragon_tiger_market_stocks"]["unit"] == "只", "只数按全量去重"
     assert got.get("status") != "partial"
+
+
+def test_daily_dragon_tiger_half_board_is_partial_and_says_which_exchange(monkeypatch):
+    """🔴 收盘后深交所先出、上交所晚一个多小时：只有深市那半张榜时不能当成全天上榜数（北交所上榜少，没有不算缺）。"""
+    from sources import eastmoney, mappers
+    rows = [_dragon_row(0, 2e4, code="000001"), _dragon_row(0, 1e4, code="300001")]
+    monkeypatch.setattr(eastmoney, "eastmoney_datacenter", lambda report, **k: rows if k.get("page") == 1 else [])
+    res = eastmoney.daily_dragon_tiger("2026-10-09")
+    assert res["exchanges"] == {"SH": 0, "SZ": 2, "BJ": 0}
+    got = mappers.em_daily_dragon_tiger(res, _ctx(market="CN", symbol=""))
+    assert got["status"] == "partial" and got["degraded"] == "上交所龙虎榜还没公布"
+    assert [m["reason"] for m in got["missing"]] == ["上交所龙虎榜还没公布"]
+    one = {e["field"]: e for e in got["evidence"] if not e.get("record_key")}
+    assert one["dragon_tiger_market_stocks"]["value"] == 2, "已公布的那部分照样给，只是标成没取全"
 
 
 def test_daily_dragon_tiger_marks_partial_when_pages_run_out(monkeypatch):
