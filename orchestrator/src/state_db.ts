@@ -104,7 +104,9 @@ function open(dataRoot: string, sync: "FULL" | "NORMAL"): Handle {
   for (;;) {
     const db = new DatabaseSync(file);
     try {
-      db.exec(`PRAGMA busy_timeout=10000; PRAGMA journal_mode=WAL; PRAGMA synchronous=${sync}; PRAGMA foreign_keys=ON`);
+      // WAL 默认写满约 4MB(1000 页)才回写,回写后文件也不缩:网站版每人一份库,光这个文件就是每人 4MB。
+      // 256 页(约 1MB)就回写,回写后截回 0 —— 每人的日志文件不超过约 1MB
+      db.exec(`PRAGMA busy_timeout=10000; PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=256; PRAGMA journal_size_limit=0; PRAGMA synchronous=${sync}; PRAGMA foreign_keys=ON`);
       migrate(db, file);
       return { db, file, ino: inodeOf(file) ?? -1, depth: 0 };
     } catch (e) {

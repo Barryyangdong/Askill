@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { SNAPSHOT_SCHEMA, listSnapshots, readSnapshot, resetSnapshotMemory, snapshotKey, snapshotMemoryStats, snapshotUsable, writeSnapshot } from "../src/snapshot.ts";
+import { SNAPSHOT_SCHEMA, listSnapshots, pruneSnapshots, readSnapshot, resetSnapshotMemory, snapshotKey, snapshotMemoryStats, snapshotUsable, writeSnapshot } from "../src/snapshot.ts";
 
 const tmp = (): string => fs.mkdtempSync(path.join(os.tmpdir(), "vra-snap-"));
 const ok = () => true;
@@ -202,6 +202,63 @@ test("内存层不只涨不落:过期就删,总量有上限,超大的单份不�
     writeSnapshot(root, snapshotKey("ep", "s", { i: 5 }), META, { i: 5, big }, ok);
     writeSnapshot(root, snapshotKey("ep", "s", { i: 5 }), META, { i: 5, big }, ok);
     assert.equal(snapshotMemoryStats().bytes, before);
+  } finally {
+    resetSnapshotMemory();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("久不用的快照被清掉:读过的留着、读不改快照文件的修改时刻,别的文件不碰", async () => {
+  resetSnapshotMemory();
+  const root = tmp();
+  try {
+    const keys = ["a", "b", "c"].map((s) => snapshotKey("tx_kline", s, { day: s }));
+    for (const k of keys) writeSnapshot(root, k, META, { k }, ok);
+    const dir = path.join(root, "snapshots");
+    const old = new Date(Date.now() - 30 * 86400_000);
+    for (const k of keys) fs.utimesSync(path.join(dir, `${k}.json`), old, old);
+    fs.writeFileSync(path.join(dir, "theme_universe-2026-01-05.json"), "{}");
+    fs.utimesSync(path.join(dir, "theme_universe-2026-01-05.json"), old, old);
+    resetSnapshotMemory();
+    const before = fs.statSync(path.join(dir, `${keys[0]}.json`)).mtimeMs;
+    assert.ok(readSnapshot(root, keys[0]!), "读得到");
+    assert.equal(fs.statSync(path.join(dir, `${keys[0]}.json`)).mtimeMs, before, "读不能改快照文件的修改时刻(别处靠它判断数据变没变)");
+    assert.ok(fs.existsSync(path.join(dir, ".used", keys[0]!)), "用过记在旁边");
+
+    const r = await pruneSnapshots(root, { enabled: true, maxIdleDays: 7, maxTotalBytes: 0 });
+    assert.equal(r.removed, 2);
+    assert.ok(fs.existsSync(path.join(dir, `${keys[0]}.json`)), "最近读过的留着");
+    assert.ok(!fs.existsSync(path.join(dir, `${keys[1]}.json`)) && !fs.existsSync(path.join(dir, `${keys[2]}.json`)), "久不用的删掉");
+    assert.ok(fs.existsSync(path.join(dir, "theme_universe-2026-01-05.json")), "不是快照键命名的文件不碰");
+    assert.ok(!fs.existsSync(path.join(dir, ".used", keys[1]!)), "删掉的快照不留记号");
+    resetSnapshotMemory();
+    assert.equal(readSnapshot(root, keys[1]!), null, "删了就是没有,调用方会重新取");
+
+    const off = await pruneSnapshots(root, { enabled: false, maxIdleDays: 1, maxTotalBytes: 1 });
+    assert.equal(off.removed, 0, "关掉时什么都不删");
+  } finally {
+    resetSnapshotMemory();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("快照总量超过上限时从最久没用的删起", async () => {
+  resetSnapshotMemory();
+  const root = tmp();
+  try {
+    const dir = path.join(root, "snapshots");
+    const keys = [0, 1, 2].map((i) => snapshotKey("tx_board_series", "", { i }));
+    keys.forEach((k, i) => {
+      writeSnapshot(root, k, META, { pad: "x".repeat(1000) }, ok);
+      const t = new Date(Date.now() - (3 - i) * 3600_000);   // keys[0] 最久没用
+      fs.utimesSync(path.join(dir, `${k}.json`), t, t);
+    });
+    const size = fs.statSync(path.join(dir, `${keys[0]}.json`)).size;
+    const r = await pruneSnapshots(root, { enabled: true, maxIdleDays: 7, maxTotalBytes: size * 2 + 10 });
+    assert.equal(r.removed, 1);
+    assert.ok(!fs.existsSync(path.join(dir, `${keys[0]}.json`)), "最久没用的先删");
+    assert.ok(fs.existsSync(path.join(dir, `${keys[1]}.json`)) && fs.existsSync(path.join(dir, `${keys[2]}.json`)));
+    assert.ok(r.keptBytes <= size * 2 + 10);
   } finally {
     resetSnapshotMemory();
     fs.rmSync(root, { recursive: true, force: true });

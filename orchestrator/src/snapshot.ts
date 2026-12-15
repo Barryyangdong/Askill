@@ -158,6 +158,116 @@ export function snapshotFile(dataRoot: string, key: string): string {
   return fileOf(dataRoot, key);
 }
 
+// ---------------------------------------------------------------- 用过的记一笔、久不用的清掉
+
+/**
+ * 快照按「端点 + 主体 + 参数」分文件,参数里常带日期、代码清单,天天有新键,旧键再也没人读。
+ * 不清的话只涨不落(2026-12 线上每个工作日新增约 300 MB,还连带把它引用的原始响应钉住不能清)。
+ *
+ * 「最近一次用到」记在旁边的 `snapshots/.used/<键>`(空文件,看它的修改时刻),**不碰快照文件本身**:
+ * 别处拿快照文件的修改时刻判断「数据变没变」(day_inputs 的 stampOf、raw_retention 的引用缓存),
+ * 碰了会让它们白白重算。也不能看文件的访问时刻:清理原始响应时要把每份快照都读一遍,访问时刻永远是新的。
+ */
+const USED_DIR = ".used";
+/** 同一份快照多久记一次「用过」(进程内去重,免得每次读都写盘) */
+const USED_EVERY_MS = 6 * 3600_000;
+const USED_SEEN_MAX = 50_000;
+const usedSeen = new Map<string, number>();
+
+function noteUsed(file: string, now: number): void {
+  const last = usedSeen.get(file);
+  if (last !== undefined && now - last < USED_EVERY_MS) return;
+  if (usedSeen.size >= USED_SEEN_MAX) usedSeen.clear();
+  usedSeen.set(file, now);
+  const dir = path.join(path.dirname(file), USED_DIR);
+  const marker = path.join(dir, path.basename(file, ".json"));
+  try {
+    if (!linkFree(path.join(dir, "x")) || !linkFree(marker)) return;
+    const t = new Date(now);
+    try { fs.utimesSync(marker, t, t); } catch { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(marker, ""); }
+  } catch { /* 记不上只是少一笔「用过」,不影响读 */ }
+}
+
+/** 快照键生成的文件名(`<端点>-<12 位哈希>.json`)。同目录里别的文件(如按日期命名的题材体系)不归这里管 */
+const SNAPSHOT_FILE_RE = /^[\w.-]{1,40}-[0-9a-f]{12}\.json$/;
+
+export interface SnapshotRetentionPolicy {
+  enabled: boolean;
+  /** 多少天没用过就删;0 = 不按天删 */
+  maxIdleDays: number;
+  /** 总量上限(字节),超了从最久没用的删起;0 = 不限 */
+  maxTotalBytes: number;
+}
+
+export interface SnapshotPruneReport { scanned: number; removed: number; removedBytes: number; keptBytes: number; errors: number }
+
+/**
+ * 清掉久不用的取数快照。最近一次用到 = 快照写入时刻与 `.used` 记号时刻里较晚的那个。
+ * 只动快照键命名的普通文件;符号链接、子目录、别的文件一概不碰。删了的只是缓存:再有人要会重新取。
+ */
+export async function pruneSnapshots(dataRoot: string, policy: SnapshotRetentionPolicy, now = Date.now()): Promise<SnapshotPruneReport> {
+  const report: SnapshotPruneReport = { scanned: 0, removed: 0, removedBytes: 0, keptBytes: 0, errors: 0 };
+  if (!policy.enabled) return report;
+  const dir = path.resolve(dataRoot, "snapshots");
+  const usedDir = path.join(dir, USED_DIR);
+  if (!linkFree(path.join(dir, "x"))) return report;
+  let entries: fs.Dirent[];
+  try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return report; }
+  const files: { file: string; name: string; size: number; lastUse: number }[] = [];
+  const usedOk = linkFree(path.join(usedDir, "x"));
+  for (const e of entries) {
+    if (!e.isFile() || !SNAPSHOT_FILE_RE.test(e.name)) continue;
+    const file = path.join(dir, e.name);
+    try {
+      const st = await fs.promises.lstat(file);
+      if (!st.isFile()) continue;
+      let lastUse = st.mtimeMs;
+      if (usedOk) {
+        try { const u = await fs.promises.lstat(path.join(usedDir, e.name.slice(0, -5))); if (u.isFile()) lastUse = Math.max(lastUse, u.mtimeMs); } catch { /* 没记过 */ }
+      }
+      files.push({ file, name: e.name, size: st.size, lastUse });
+    } catch { /* 并发删除 */ }
+  }
+  report.scanned = files.length;
+  const remove = async (f: { file: string; name: string; size: number }): Promise<boolean> => {
+    try { await fs.promises.unlink(f.file); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") { report.errors++; return false; } }
+    forget(f.file);
+    usedSeen.delete(f.file);
+    if (usedOk) await fs.promises.unlink(path.join(usedDir, f.name.slice(0, -5))).catch(() => undefined);
+    report.removed++; report.removedBytes += f.size;
+    return true;
+  };
+  const left: typeof files = [];
+  for (const f of files) {
+    if (policy.maxIdleDays > 0 && now - f.lastUse > policy.maxIdleDays * 24 * 3600_000) {
+      if (!(await remove(f))) left.push(f);
+      continue;
+    }
+    left.push(f);
+  }
+  let total = left.reduce((a, f) => a + f.size, 0);
+  if (policy.maxTotalBytes > 0 && total > policy.maxTotalBytes) {
+    left.sort((a, b) => a.lastUse - b.lastUse);
+    for (const f of left) {
+      if (total <= policy.maxTotalBytes) break;
+      if (await remove(f)) total -= f.size;
+    }
+  }
+  report.keptBytes = total;
+  // 快照已经不在的记号:顺手删掉
+  if (usedOk) {
+    const alive = new Set(left.map((f) => f.name.slice(0, -5)));
+    let marks: fs.Dirent[] = [];
+    try { marks = await fs.promises.readdir(usedDir, { withFileTypes: true }); } catch { /* 还没有 */ }
+    for (const m of marks) {
+      if (!m.isFile() || alive.has(m.name)) continue;
+      if (fs.existsSync(path.join(dir, `${m.name}.json`))) continue;   // 清理期间刚写的新快照
+      await fs.promises.unlink(path.join(usedDir, m.name)).catch(() => undefined);
+    }
+  }
+  return report;
+}
+
 /**
  * 读快照。没有 / 结构版本对不上 → null(调用方去真取)。
  * `remember: false`:读完就丢,不进内存层(只读一次的大快照,免得挤掉常用的)。
@@ -166,11 +276,13 @@ export function readSnapshot<T = unknown>(dataRoot: string, key: string, opts: {
   const file = fileOf(dataRoot, key);
   if (!linkFree(file)) return null;
   const keep = opts.remember !== false;
-  sweep(Date.now());
+  const now = Date.now();
+  sweep(now);
   const hit = keep ? mem.get(file) : undefined;
-  if (hit) return hit.snap as Snapshot<T>;
+  if (hit) { noteUsed(file, now); return hit.snap as Snapshot<T>; }
   let text: string;
   try { text = fs.readFileSync(file, "utf8"); } catch { return null; }
+  noteUsed(file, now);
   let raw: Snapshot<T> | null;
   try { raw = JSON.parse(text) as Snapshot<T>; } catch { return null; }
   // ⚠️ 读的是产品自己写的文件,但仍要查形状:用户可能手改过,也可能是上一个版本写的

@@ -11,15 +11,21 @@
  * 3. 剩下的未引用文件总量仍超过容量上限(默认 2 GB)时,从最旧的开始删,直到降到上限以内。
  *
  * 研究运行目录(`runs/<id>/raw/`)是研究的磁盘契约,不在这里清理。
+ *
+ * 每天那一遍先清久不用的取数快照(snapshot.ts 的 pruneSnapshots),再清原始响应:
+ * 快照删了,它钉住的原始响应才放开,按上面的规则清。
  * 只处理普通文件;符号链接、子目录一概不跟随、不删除。全程异步 IO,不阻塞 HTTP 服务。
  *
  * 配置(环境变量):
  * - `VRA_RAW_RETENTION_DAYS`:保留天数,默认 7;设 0 关闭按天清理
  * - `VRA_RAW_MAX_MB`:容量上限(MB),默认 2048;设 0 关闭容量上限
- * - `VRA_RAW_RETENTION=off`:整体关闭
+ * - `VRA_SNAPSHOT_IDLE_DAYS`:取数快照多少天没用过就删,默认 7;设 0 关闭按天清理
+ * - `VRA_SNAPSHOT_MAX_MB`:取数快照总量上限(MB),默认 1024,超了从最久没用的删起;设 0 关闭
+ * - `VRA_RAW_RETENTION=off`:整体关闭(快照一起)
  */
 import fs from "node:fs";
 import path from "node:path";
+import { pruneSnapshots, type SnapshotRetentionPolicy } from "./snapshot.ts";
 
 export interface RawRetentionPolicy {
   enabled: boolean;
@@ -42,6 +48,17 @@ export function rawRetentionPolicy(env: NodeJS.ProcessEnv = process.env): RawRet
     enabled: (env.VRA_RAW_RETENTION ?? "").toLowerCase() !== "off",
     maxAgeDays: nonNegative(env.VRA_RAW_RETENTION_DAYS, DEFAULT_RAW_RETENTION_DAYS),
     maxTotalBytes: Math.floor(nonNegative(env.VRA_RAW_MAX_MB, DEFAULT_RAW_MAX_MB) * 1024 * 1024),
+  };
+}
+
+export const DEFAULT_SNAPSHOT_IDLE_DAYS = 7;
+export const DEFAULT_SNAPSHOT_MAX_MB = 1024;
+
+export function snapshotRetentionPolicy(env: NodeJS.ProcessEnv = process.env): SnapshotRetentionPolicy {
+  return {
+    enabled: (env.VRA_RAW_RETENTION ?? "").toLowerCase() !== "off",
+    maxIdleDays: nonNegative(env.VRA_SNAPSHOT_IDLE_DAYS, DEFAULT_SNAPSHOT_IDLE_DAYS),
+    maxTotalBytes: Math.floor(nonNegative(env.VRA_SNAPSHOT_MAX_MB, DEFAULT_SNAPSHOT_MAX_MB) * 1024 * 1024),
   };
 }
 
@@ -225,7 +242,10 @@ export function startRawRetention(dataRoot: string, opts: { env?: NodeJS.Process
   const run = () => {
     if (running) return;
     running = true;
-    pruneRawResponses(dataRoot, policy).then((r) => {
+    pruneSnapshots(dataRoot, snapshotRetentionPolicy(opts.env)).then((r) => {
+      if (r.removed || r.errors) log(`[snapshot-retention] 清理久不用的取数快照 ${r.removed} 份(${Math.round(r.removedBytes / 1024 / 1024)} MB),保留 ${Math.round(r.keptBytes / 1024 / 1024)} MB${r.errors ? `,${r.errors} 份删除失败` : ""}`);
+    }, (e) => log(`[snapshot-retention] 清理失败:${e instanceof Error ? e.message : String(e)}`))
+      .then(() => pruneRawResponses(dataRoot, policy)).then((r) => {
       if (r.removed || r.errors) log(`[raw-retention] 清理原始响应 ${r.removed} 个(${Math.round(r.removedBytes / 1024 / 1024)} MB),保留 ${Math.round(r.keptBytes / 1024 / 1024)} MB${r.errors ? `,${r.errors} 个删除失败` : ""}`);
     }, (e) => log(`[raw-retention] 清理失败:${e instanceof Error ? e.message : String(e)}`))
       .finally(() => { running = false; });
