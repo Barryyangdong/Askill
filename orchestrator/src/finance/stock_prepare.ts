@@ -134,10 +134,10 @@ export async function prepareStocks(ctx: ServiceContext, day: string, signal: Ab
     const r = await fetch(ctx, { endpoint: "cn_shortline_board_ladder", args: { date: day }, consistency: { mode: "prefer_cache" }, signal });
     const l = ladderDayOf(r.envelope, day);
     if (l.ok) limitUp = l.stocks.map((s) => s.code);
-  } catch (e) { if (signal.aborted) return false; }
+  } catch { if (signal.aborted) return false; }
   let dragon: string[] = [];
   try { dragon = (await (deps.dragon ?? readDaily)(ctx, day, false, signal)).rows.map((r) => String(r.symbol ?? "").slice(0, 6)); }
-  catch (e) { if (signal.aborted) return false; }
+  catch { if (signal.aborted) return false; }
   const stocks = stockSet(followed, limitUp, dragon);
   const eventCodes = followed.filter((s) => !isCnFundOrBond(s) && symbolOf(s)).slice(0, EVENTS_MAX);
   counts.stocks = stocks.length;
