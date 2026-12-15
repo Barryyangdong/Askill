@@ -663,6 +663,9 @@ export async function shortlineWatchBoard(ctx: ServiceContext, driveFetch: boole
   const { day, hm, hms } = clockOf(now);
   const phase = phaseOf(now);
   const st = stateOf(ctx);
+  // 全市场读数由别的进程备着(双进程形态的本机 API 进程)时,本进程只读不取:它的取数槽位平时就是空的,临时取一轮只会多起取数进程挤内存(2026-12-15 网站版)。
+  // 交易日历照取(轻,且要靠它知道是哪一天)
+  const pull = driveFetch && !marketDrivenElsewhere(ctx.dataRoot);
   const cal = driveFetch || (st.cal.day === day && st.cal.ok) ? await calendar(ctx, st, day, nowMs, fetch, signal) : st.cal.day === day ? st.cal.facts : null;
   const tradingDay = cal ? cal.is_today_trading_day : phase === "weekend" ? false : null;
   const quoteDay = cal?.last_trading_day ?? (tradingDay === null && phase !== "weekend" ? day : null);
@@ -680,9 +683,9 @@ export async function shortlineWatchBoard(ctx: ServiceContext, driveFetch: boole
   let breadthIdle: string | null = null;
   if (!quoteDay) breadthIdle = "交易日历没取到，不知道该看哪一天";
   else if (preOpen) breadthIdle = "09:15 集合竞价开始后才有今天的涨跌分布";
-  else if (driveFetch) drive(st.breadth, quoteDay, every(BREADTH_EVERY_MS), t, () => loadBreadth(ctx, quoteDay, fetch, bg));
+  else if (pull) drive(st.breadth, quoteDay, every(BREADTH_EVERY_MS), t, () => loadBreadth(ctx, quoteDay, fetch, bg));
   const prevDay = open ? cal?.previous_trading_day ?? null : null;
-  if (driveFetch && quoteDay && !preOpen) {
+  if (pull && quoteDay && !preOpen) {
     drive(st.trend, quoteDay, st.trend.data && st.trend.key === quoteDay ? Infinity : 120_000, t, () => loadTrend(ctx, fetch, bg));
     if (unsettled && prevDay) drive(st.minutes, prevDay, st.minutes.data && st.minutes.key === prevDay ? Infinity : 120_000, t, () => loadMinutes(ctx, prevDay, fetch, bg));
   }
@@ -707,7 +710,7 @@ export async function shortlineWatchBoard(ctx: ServiceContext, driveFetch: boole
   let themesIdle: string | null = null;
   if (!quoteDay) themesIdle = "交易日历没取到，不知道该看哪一天";
   else if (open && hm < "09:25") themesIdle = "09:25 集合竞价撮合后才有今天的涨停池";
-  else if (driveFetch) drive(st.themes, quoteDay, every(THEMES_EVERY_MS), t, () => loadThemes(ctx, st, quoteDay, fetch, bg));
+  else if (pull) drive(st.themes, quoteDay, every(THEMES_EVERY_MS), t, () => loadThemes(ctx, st, quoteDay, fetch, bg));
   const rawT = st.themes.key === quoteDay && !themesIdle ? st.themes.data : null;
 
   // ---- 综合排名（先算：题材涨停里个股的此刻涨幅也取自这份扫描）
@@ -728,7 +731,7 @@ export async function shortlineWatchBoard(ctx: ServiceContext, driveFetch: boole
   const sample = open ? cal?.previous_trading_day ?? null : rawT?.day.prev_date ?? null;
   let vaneIdle: string | null = null;
   if (!quoteDay || !sample) vaneIdle = !quoteDay ? "交易日历没取到，不知道昨日是哪天" : "还不知道上一个交易日是哪天（等题材涨停那一块取到）";
-  else if (driveFetch) drive(st.vane, `${sample}>${quoteDay}`, every(VANE_EVERY_MS), t, () => loadVane(ctx, st, sample, quoteDay, session, { fetch, bars }, bg));
+  else if (pull) drive(st.vane, `${sample}>${quoteDay}`, every(VANE_EVERY_MS), t, () => loadVane(ctx, st, sample, quoteDay, session, { fetch, bars }, bg));
   const rawV = sample && quoteDay && st.vane.key === `${sample}>${quoteDay}` ? st.vane.data : null;
   const vane: VaneData | null = rawV ? {
     sample_date: rawV.sample, quote_date: rawV.quoteDay,

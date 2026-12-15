@@ -186,7 +186,9 @@ test("落盘只由负责的进程做：10:30 / 14:30 开仓判定定格（不回
   const ctx = tmpCtx();
   try {
     const gateFile = path.join(ctx.dataRoot, "shortline", "gate", `${DAY}.json`);
-    await settled(ctx, deps({ owner: false }));
+    const notMine: string[] = [];
+    await settled(ctx, deps({ owner: false, calls: notMine }));
+    assert.deepEqual(notMine, [], "全市场读数在别的进程里备着:这个进程一样都不取(取了也出不来读数,只会多起取数进程)");
     assert.ok(!fs.existsSync(gateFile) && !fs.existsSync(replayFile(ctx.dataRoot, DAY)) && !fs.existsSync(eventsFile(ctx.dataRoot, DAY)) && !fs.existsSync(sealMinutesFile(ctx.dataRoot, DAY)), "持续监测在别的进程里跑时，这个进程只读不写");
     resetWatchThemes();
 

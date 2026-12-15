@@ -10,11 +10,16 @@
  * - 只在独立的后台进程里跑(workerOnly),且只跑一份(内核锁 watch-warm.owner);本机 API 进程看到 warmElsewhere 为真,就只读快照。
  *   单进程形态(直接跑 api.ts、测试)不起常备,照旧由页面请求带动取数。
  *
- * 用户自己改过盯盘规则(等级、风向标阈值等)时,题材读数和常备的那份口径不同,那个用户的请求退回现算(见 servedThemes)。
+ * 用户自己改过盯盘规则(等级、风向标阈值等)时,题材读数和常备的那份口径不同:本机 API 进程把这套规则登记进共用快照 `watch/lanes`,
+ *   后台进程每一轮另按它算一份、发布成 `watch/themes-<口径指纹>`(只算最近 5 分钟有人在用的,最多 8 套)。
+ *   双进程形态里本机 API 进程从不自己算全市场:它没有全市场扫描、没有取数槽位,现算既出不来读数(原来改过规则的人题材读数是空的)、
+ *   又多起取数进程挤内存(2026-12-15 网站版:后台进程一被系统杀掉、读数一停更,API 就按请求现取现算,内存更紧、后台进程又被杀,越挤越死)。
+ * - 后台进程暂时不在(崩溃、正在重启):API 照常回上一次的读数,各块标「后台正在恢复」;读数是不是新鲜只看后台进程在不在,不看发布时刻
+ *   (读数没变就不重新发布,午休、收盘后几十分钟不发布是常态)。
  */
 import crypto from "node:crypto";
 
-import { registerBackgroundService } from "../../background_services.ts";
+import { backgroundInSeparateProcess, registerBackgroundService } from "../../background_services.ts";
 import { tryAcquireOwnership } from "../../process_ownership.ts";
 import type { ServiceContext } from "../../service.ts";
 import { snapshots } from "../../snapshots.ts";
@@ -24,7 +29,7 @@ import { markLocalWarm, warmElsewhere, warmIsLocal, warmOwnerFile } from "./moni
 import { phaseOf, type Phase } from "./watch.ts";
 import { shortlineWatchBoard, type WatchBoardView } from "./watch_board.ts";
 import { watchConfig, type WatchConfig } from "./watch_config.ts";
-import { shortlineWatchThemes, THEMES_LIMIT, THEMES_PARTS, type ThemesOpts, type ThemesPart, type WatchThemesView } from "./watch_themes.ts";
+import { keepLanes, shortlineWatchThemes, THEMES_LIMIT, THEMES_PARTS, type ThemesOpts, type ThemesPart, type WatchThemesView } from "./watch_themes.ts";
 
 export interface WarmFile<T> {
   /** 写下的时刻(毫秒) */
@@ -34,7 +39,8 @@ export interface WarmFile<T> {
   view: T;
 }
 
-export type WarmName = "board" | "themes";
+/** themes-<口径指纹>:按某个用户改过的盯盘规则另算的那份题材读数 */
+export type WarmName = "board" | "themes" | `themes-${string}`;
 /** 两份读数的快照名 */
 export const warmSnapshotName = (name: WarmName) => `watch/${name}`;
 
@@ -43,8 +49,15 @@ export const WARM_SESSION_MS = 5_000;
 export const WARM_LUNCH_MS = 30_000;
 export const WARM_IDLE_MS = 60_000;
 export const WARM_CLOSED_DAY_MS = 10 * 60_000;
-/** 文件里的读数超过这么久没更新(后台进程停了),页面请求退回现算 */
+/** 单进程形态(没有独立的后台进程)下文件里的读数超过这么久没更新,页面请求退回现算;分角色部署里 API 进程不看这个(见文件头) */
 export const WARM_MAX_AGE_MS = 15 * 60_000;
+/** 改过的盯盘规则:最近这么久有人在用才替它算 */
+export const LANE_TTL_MS = 5 * 60_000;
+/** 同一套规则,一个 API 进程隔这么久才去续一次登记 */
+export const LANE_TOUCH_MS = 60_000;
+/** 最多替几套改过的规则算(多出来的按最近在用排) */
+export const LANES_MAX = 8;
+const LANES = "watch/lanes";
 /** 还有块在「正在取」(刚重启、刚换日):隔这么久再看一眼,不等满一个节拍 */
 export const WARM_PENDING_MS = 2_000;
 
@@ -107,6 +120,8 @@ export interface WarmDeps {
   board?: (ctx: ServiceContext, signal: AbortSignal) => Promise<WatchBoardView>;
   themes?: (ctx: ServiceContext, signal: AbortSignal) => Promise<WatchThemesView>;
   tick?: (ctx: ServiceContext, signal: AbortSignal) => Promise<void>;
+  /** 按改过的盯盘规则另算的那份;false = 这一轮不算(测试用) */
+  lanes?: false | ((ctx: ServiceContext, cfg: WatchConfig, lane: string, signal: AbortSignal) => Promise<WatchThemesView>);
   clock?: () => Date;
 }
 
@@ -125,6 +140,8 @@ export async function warmOnce(ctx: ServiceContext, signal: AbortSignal, deps: W
   const cfg = cfgKeyOf(wcfg);
   await publishIfChanged(root, "board", cfg, board);
   await publishIfChanged(root, "themes", cfg, themes);
+  // 改过盯盘规则的用户:按各自的规则另算一份(只读不取、不落盘,取到的数据和上面那份共用)
+  if (deps.lanes !== false && backgroundInSeparateProcess()) await warmLanes(ctx, signal, cfg, deps).catch(() => {});
   const pending = hasPending(board) || hasPending(themes);
   const delay = warmDelay(phase, trading);
   // 连着「正在取」最多快看一分钟(题材名单这种要一两分钟才建好的,之后照常节拍,不一直空转算)
@@ -134,6 +151,58 @@ export async function warmOnce(ctx: ServiceContext, signal: AbortSignal, deps: W
 }
 const pendingStreak = new Map<string, number>();
 const WARM_PENDING_TRIES = 30;
+
+// ---------------------------------------------------------------- 改过的盯盘规则
+
+interface LaneReq { cfg: WatchConfig; at: number }
+type LaneBook = Record<string, LaneReq>;
+async function readLanes(root: string): Promise<LaneBook> {
+  const got = await snapshots(root).read(LANES).catch(() => null);
+  if (!got) return {};
+  try {
+    const raw = JSON.parse(got.body) as unknown;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const out: LaneBook = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      const r = v as Partial<LaneReq> | null;
+      if (/^[0-9a-f]{16}$/.test(k) && r && typeof r.at === "number" && r.cfg && typeof r.cfg === "object") out[k] = { cfg: r.cfg, at: r.at };
+    }
+    return out;
+  } catch { return {}; }
+}
+/** 现在还有人在用的几套规则(最近在用的在前) */
+function liveLanes(book: LaneBook, now: number): [string, LaneReq][] {
+  return Object.entries(book).filter(([, r]) => now - r.at < LANE_TTL_MS && r.at - now < 60_000).sort((a, b) => b[1].at - a[1].at);
+}
+
+const touched = new Map<string, number>();
+/**
+ * API 进程:登记「有人在用这套规则」。同一套规则一个进程一分钟只续一次;几个进程同时写可能互相盖掉对方新加的一条,
+ * 下一分钟各自再续上,最多晚一分钟。
+ */
+export async function wantLane(root: string, key: string, cfg: WatchConfig, now = Date.now()): Promise<void> {
+  const at = `${root}\0${key}`;
+  if (now - (touched.get(at) ?? 0) < LANE_TOUCH_MS) return;
+  touched.set(at, now);
+  const book = await readLanes(root);
+  const next: LaneBook = Object.fromEntries(liveLanes(book, now).slice(0, LANES_MAX * 4));
+  next[key] = { cfg, at: now };
+  await snapshots(root).publish(LANES, JSON.stringify(next));
+}
+
+/** 后台进程:按还有人在用的几套规则各算一份、发布 */
+async function warmLanes(ctx: ServiceContext, signal: AbortSignal, defaultKey: string, deps: WarmDeps): Promise<void> {
+  const root = ctx.dataRoot;
+  const live = liveLanes(await readLanes(root), Date.now()).filter(([k, r]) => k !== defaultKey && cfgKeyOf(r.cfg) === k).slice(0, LANES_MAX);
+  keepLanes(ctx, live.map(([k]) => k));
+  const run = typeof deps.lanes === "function" ? deps.lanes
+    : (c: ServiceContext, cfg: WatchConfig, lane: string, s: AbortSignal) => shortlineWatchThemes(c, false, { themes_limit: 0 }, s, { cfg, lane, owner: () => false });
+  for (const [key, req] of live) {
+    if (signal.aborted) return;
+    try { await publishIfChanged(root, `themes-${key}`, key, await run(ctx, req.cfg, key, signal)); }
+    catch (e) { if (signal.aborted) return; console.error(`[warm] 按改过的盯盘规则(${key})算题材读数没算完:${e instanceof Error ? e.message.slice(0, 120) : String(e)}`); }
+  }
+}
 
 registerBackgroundService("finance-watch-warm", (ctx) => {
   const root = ctx.dataRoot;
@@ -165,7 +234,7 @@ registerBackgroundService("finance-watch-warm", (ctx) => {
  */
 export function warmStamp(ctx: ServiceContext, name: WarmName): string | null {
   const root = ctx.dataRoot;
-  if (!warmIsLocal(root) && !warmElsewhere(root)) return null;
+  if (!warmIsLocal(root) && !warmElsewhere(root) && !readsOnly(root)) return null;
   const snap = snapshots(root), key = warmSnapshotName(name);
   snap.track(key);
   return snap.stamp(key);
@@ -173,15 +242,18 @@ export function warmStamp(ctx: ServiceContext, name: WarmName): string | null {
 
 /** 本进程按指纹留一份解析好的:同一版只解析一次 */
 const parsed = new Map<string, { stamp: string; file: WarmFile<unknown> | null }>();
-export async function readWarm<T>(root: string, name: WarmName): Promise<{ stamp: string; file: WarmFile<T> } | null> {
+export async function readWarm<T>(root: string, name: WarmName, eager = false): Promise<{ stamp: string; file: WarmFile<T> } | null> {
   const snap = snapshots(root), key = warmSnapshotName(name), at = `${root}\0${name}`;
   snap.track(key);
   const known = snap.stamp(key);
   let hit = parsed.get(at);
-  if (!known) return null;
+  // 只读快照的进程刚启动、还不知道指纹时直接读已发布的内容
+  if (!known && !eager) return null;
   if (!hit || hit.stamp !== known) {
     const got = await snap.read(key);
     if (!got) return null;
+    // 指纹还不知道(刚启动)时每次都要读一遍;内容没变就不再解析
+    if (hit && hit.stamp === got.stamp) return hit.file ? { stamp: hit.stamp, file: hit.file as WarmFile<T> } : null;
     let file: WarmFile<unknown> | null = null;
     try {
       const raw = JSON.parse(got.body) as WarmFile<unknown>;
@@ -193,19 +265,55 @@ export async function readWarm<T>(root: string, name: WarmName): Promise<{ stamp
   return hit.file ? { stamp: hit.stamp, file: hit.file as WarmFile<T> } : null;
 }
 
-/** 还能直接回给页面:同一天算的,且没停更太久(后台进程停了就退回现算) */
-function usable(f: WarmFile<{ date?: string }> | null, nowMs: number): boolean {
-  if (!f) return false;
-  const age = nowMs - f.at;
-  return age >= -60_000 && age < WARM_MAX_AGE_MS && f.view.date === clockOf(new Date(nowMs)).day;
+/**
+ * 本进程只读快照、从不自己算全市场:全市场读数由独立的后台进程备着(双进程形态的本机 API)。
+ * 后台进程本身(常备在本进程跑)不算。
+ */
+export function readsOnly(root: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  return backgroundInSeparateProcess(env) && !warmIsLocal(root);
 }
 
-/** 盘中面板的现成结果(连同快照指纹):常备在别的进程里、快照可用才有 */
+/**
+ * 还能直接回给页面:同一天算的。只读快照的进程不看发布时刻(读数没变就不重新发布,停更与否看后台进程在不在);
+ * 单进程形态下太久没更新就退回现算。
+ */
+function usable(f: WarmFile<{ date?: string }> | null, nowMs: number, anyAge: boolean): boolean {
+  if (!f) return false;
+  const age = nowMs - f.at;
+  return age >= -60_000 && (anyAge || age < WARM_MAX_AGE_MS) && f.view.date === clockOf(new Date(nowMs)).day;
+}
+
+export const RECOVERING = "后台正在恢复,先显示上一次的读数";
+/** 后台进程暂时不在:有数的块标成停更(写明原因),页面照样看得到各块的取数时刻 */
+function recovering<V extends object>(view: V): V {
+  const out: Record<string, unknown> = { ...(view as Record<string, unknown>) };
+  for (const [k, v] of Object.entries(view)) {
+    if (typeof v === "object" && v !== null && !Array.isArray(v) && "data" in v && (v as { data: unknown }).data !== null) out[k] = { ...v, stale: true, reason: RECOVERING };
+  }
+  return out as V;
+}
+export const LANE_PENDING = "正在按你改过的盯盘规则算(几秒)";
+/** 按改过的规则那一份还没算出来:各块先空着、写明在算,页面两秒后再来 */
+function lanePending(view: WatchThemesView): WatchThemesView {
+  const out = { ...view, updating: true, poll_ms: 2_000 };
+  for (const part of THEMES_PARTS) if (out[part]) out[part] = { data: null, reason: LANE_PENDING, as_of: null, stale: false } as never;
+  return out;
+}
+
+/** 读一份能直接回的快照;只读快照的进程刚启动、还不知道指纹时直接读 */
+async function servable<T extends { date?: string }>(root: string, name: WarmName, nowMs: number): Promise<{ stamp: string; file: WarmFile<T>; live: boolean } | null> {
+  const only = readsOnly(root);
+  const live = warmElsewhere(root, nowMs);
+  if (!live && !only) return null;
+  const got = await readWarm<T>(root, name, only);
+  return got && usable(got.file, nowMs, only) ? { ...got, live } : null;
+}
+
+/** 盘中面板的现成结果(连同快照指纹):常备在别的进程里(或本进程只读快照)、快照可用才有;后台进程暂时不在时标出来 */
 export async function preparedBoard(ctx: ServiceContext, nowMs = Date.now()): Promise<{ etag: string; body: WatchBoardView } | null> {
-  const root = ctx.dataRoot;
-  if (!warmElsewhere(root, nowMs)) return null;
-  const got = await readWarm<WatchBoardView>(root, "board");
-  return got && usable(got.file, nowMs) ? { etag: got.stamp, body: got.file.view } : null;
+  const got = await servable<WatchBoardView>(ctx.dataRoot, "board", nowMs);
+  if (!got) return null;
+  return got.live ? { etag: got.stamp, body: got.file.view } : { etag: `${got.stamp}.r`, body: recovering(got.file.view) };
 }
 
 /** 盘中面板:常备在别的进程里、快照可用,就回快照 */
@@ -216,23 +324,34 @@ export async function servedBoard(ctx: ServiceContext, nowMs = Date.now()): Prom
 const sliced = new WeakMap<object, Map<string, WatchThemesView>>();
 /**
  * 题材面板的现成结果(连同快照指纹):只回要的那几块(和现算一样,没要的块是 null),二级题材按要的条数裁(默认最热的 300 个,0 = 全部)。
- * 指定了别的数据源,或用户改过盯盘规则(`cfg` 是调用方这次取到的规则),就没有(退回现算)。
+ * - 用户改过盯盘规则(`cfg` 是调用方这次取到的规则):只读快照的进程回后台按这套规则另算的那份,还没有就登记、先回「正在算」;
+ *   单进程形态下没有(退回现算)。
+ * - 指定了别的资金流数据源:只读快照的进程照回常备那份(按候补顺序取的,数据来源一栏写明用的谁);单进程形态下退回现算。
  */
 export async function preparedThemes(ctx: ServiceContext, opts: ThemesOpts, cfg: WatchConfig, nowMs = Date.now()): Promise<{ etag: string; body: WatchThemesView } | null> {
   const root = ctx.dataRoot;
-  if (!warmElsewhere(root, nowMs)) return null;
-  if (opts.flow_source !== undefined && opts.flow_source !== "auto") return null;
-  const got = await readWarm<WatchThemesView>(root, "themes");
-  if (!got || !usable(got.file, nowMs) || got.file.cfg !== cfgKeyOf(cfg)) return null;
+  const only = readsOnly(root);
+  if (!only && opts.flow_source !== undefined && opts.flow_source !== "auto") return null;
+  let got = await servable<WatchThemesView>(root, "themes", nowMs);
+  if (!got) return null;
+  const want = cfgKeyOf(cfg);
+  let pending = false;
+  if (got.file.cfg !== want) {
+    if (!only) return null;
+    void wantLane(root, want, cfg, nowMs).catch(() => {});
+    const lane = await servable<WatchThemesView>(root, `themes-${want}`, nowMs);
+    if (lane && lane.file.cfg === want) got = lane;
+    else pending = true;
+  }
   const view = got.file.view;
-  const want: ThemesPart[] = opts.parts?.length ? [...new Set(opts.parts)].sort() : [...THEMES_PARTS];
+  const parts: ThemesPart[] = opts.parts?.length ? [...new Set(opts.parts)].sort() : [...THEMES_PARTS];
   const limit = opts.themes_limit ?? THEMES_LIMIT;
-  const key = `${want.join(",")}|${limit}`;
+  const key = `${parts.join(",")}|${limit}`;
   let byKey = sliced.get(view);
   if (!byKey) { byKey = new Map(); sliced.set(view, byKey); }
   let out = byKey.get(key);
   if (!out) {
-    const keep = new Set<ThemesPart>(want);
+    const keep = new Set<ThemesPart>(parts);
     out = { ...view };
     for (const part of THEMES_PARTS) if (!keep.has(part)) out[part] = null;
     const t = out.themes?.data;
@@ -240,7 +359,9 @@ export async function preparedThemes(ctx: ServiceContext, opts: ThemesOpts, cfg:
     byKey.set(key, out);
   }
   // 同一版快照的不同裁法指纹不同
-  return { etag: `${got.stamp}.${crypto.createHash("sha256").update(key).digest("hex").slice(0, 8)}`, body: out };
+  const etag = `${got.stamp}.${crypto.createHash("sha256").update(key).digest("hex").slice(0, 8)}`;
+  if (pending) return { etag: `${etag}.p`, body: lanePending(out) };
+  return got.live ? { etag, body: out } : { etag: `${etag}.r`, body: recovering(out) };
 }
 
 /** 题材面板:能直接回快照就回(见 preparedThemes) */

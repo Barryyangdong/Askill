@@ -10,10 +10,10 @@ import "../src/finance/register_tasks.ts";
 import type { ServiceContext } from "../src/service.ts";
 import { runView, runViewAction, viewPrepared } from "../src/views.ts";
 import { clockOf } from "../src/finance/shortline/intraday.ts";
-import { watchConfig } from "../src/finance/shortline/watch_config.ts";
+import { watchConfig, type WatchConfig } from "../src/finance/shortline/watch_config.ts";
 import { resetMonitorState, warmOwnerFile, marketDrivenElsewhere } from "../src/finance/shortline/monitor_state.ts";
 import { snapshots } from "../src/snapshots.ts";
-import { servedBoard, servedThemes, warmDelay, warmOnce, WARM_CLOSED_DAY_MS, WARM_IDLE_MS, WARM_LUNCH_MS, WARM_MAX_AGE_MS, WARM_SESSION_MS, WARM_PENDING_MS } from "../src/finance/shortline/watch_warm.ts";
+import { cfgKeyOf, LANE_PENDING, LANE_TTL_MS, RECOVERING, servedBoard, servedThemes, warmDelay, warmOnce, WARM_CLOSED_DAY_MS, WARM_IDLE_MS, WARM_LUNCH_MS, WARM_MAX_AGE_MS, WARM_SESSION_MS, WARM_PENDING_MS } from "../src/finance/shortline/watch_warm.ts";
 import type { WatchBoardView } from "../src/finance/shortline/watch_board.ts";
 import { themesQueryOpts, type ThemesOpts, type WatchThemesView } from "../src/finance/shortline/watch_themes.ts";
 
@@ -174,6 +174,67 @@ test("API 进程:常备不在别的进程时照常现算;在别的进程时直�
     assert.equal(await servedBoard(user), null);
   } finally {
     await kill(holder);
+    resetMonitorState();
+  }
+});
+
+test("双进程形态的本机 API 进程只读快照:后台进程不在也回上一次的(标出来)、不看发布时刻、从不现取;改过规则的由后台按规则另算一份", async () => {
+  resetMonitorState();
+  const prevEnv = process.env.VRA_BACKGROUND_PROCESS;
+  process.env.VRA_BACKGROUND_PROCESS = "separate";
+  const { market, worker, user } = roots();
+  try {
+    const base = { board: async () => board(), themes: async () => themes(), tick: async () => {}, clock: () => new Date() };
+    await warmOnce(worker, signal, { ...base, lanes: false });
+    // 后台进程这会儿不在(被系统杀掉、正在重启;测试里就是没人拿着常备的锁):照回上一次的,有数的块标出来
+    const b = (await servedBoard(user)) as unknown as { mark: number };
+    assert.equal(b.mark, 1);
+    const t = (await servedThemes(user, {}, await watchConfig(user)))!;
+    assert.deepEqual([t.flow!.data, t.flow!.stale, t.flow!.reason], [block("f").data, true, RECOVERING]);
+    // 读数没变就不重新发布:发布时刻再早也照回(只读快照的进程不看它)
+    const f = warmViewFile(market, "board");
+    const raw = JSON.parse(fs.readFileSync(f, "utf8"));
+    await republish(market, "board", JSON.stringify({ ...raw, at: Date.now() - WARM_MAX_AGE_MS * 4 }));
+    assert.notEqual(await servedBoard(user), null);
+    // 经页面请求的入口:没有现成的那天也不现取(python 不存在,现取会起取数进程)
+    await republish(market, "board", JSON.stringify({ ...raw, view: { ...raw.view, date: "2020-01-02" } }));
+    assert.equal(await servedBoard(user), null, "换了日子:没有现成的");
+    await republish(market, "board", JSON.stringify(raw));
+
+    // 改过盯盘规则(本机 API 和后台进程读同一份规则):后台这一轮还是按旧规则算的,先登记、回「正在算」,不在 API 进程里现算
+    const cfgFile = path.join(user.dataRoot, "shortline", "watch-config.json");
+    fs.mkdirSync(path.dirname(cfgFile), { recursive: true });
+    fs.writeFileSync(cfgFile, JSON.stringify({ universe: { concept_min_members: 6 } }));
+    const mine = await watchConfig(user);
+    const key = cfgKeyOf(mine);
+    const pend = (await servedThemes(user, {}, mine))!;
+    assert.deepEqual([pend.flow!.data, pend.flow!.reason, pend.updating, pend.poll_ms], [null, LANE_PENDING, true, 2_000]);
+    await new Promise((r) => setTimeout(r, 20));
+    const book = JSON.parse((await snapshots(market).read("watch/lanes"))!.body) as Record<string, { at: number; cfg: unknown }>;
+    assert.deepEqual(Object.keys(book), [key], "登记的是这套规则的口径指纹");
+    // 后台下一轮读到的就是新规则:常备那份直接按它算,不再另算一份
+    const ran: string[] = [];
+    const lanes = async (_c: ServiceContext, cfg: WatchConfig, lane: string) => { ran.push(lane); assert.equal(cfgKeyOf(cfg), lane); return themes({ flow: block("按另一套规则") } as never); };
+    await warmOnce(worker, signal, { ...base, themes: async () => themes({ flow: block("按新规则") } as never), lanes });
+    assert.deepEqual(ran, [], "登记的规则就是后台这一轮用的,不重复算");
+    assert.deepEqual((await servedThemes(user, {}, mine))!.flow!.data, block("按新规则").data);
+    // 登记的规则和后台用的不是同一套(规则刚又改过、后台还在用上一套):后台另算一份,之后回那一份
+    const other = { ...mine, universe: { ...mine.universe, concept_min_members: 9 } } as WatchConfig;
+    const otherKey = cfgKeyOf(other);
+    assert.equal((await servedThemes(user, {}, other))!.flow!.reason, LANE_PENDING);
+    await new Promise((r) => setTimeout(r, 20));
+    await warmOnce(worker, signal, { ...base, lanes });
+    assert.deepEqual(ran, [otherKey]);
+    assert.deepEqual((await servedThemes(user, {}, other))!.flow!.data, block("按另一套规则").data);
+    // 5 分钟没人再用:后台不再替它算
+    const book2 = JSON.parse((await snapshots(market).read("watch/lanes"))!.body) as Record<string, { at: number; cfg: unknown }>;
+    await snapshots(market).publish("watch/lanes", JSON.stringify({ [otherKey]: { ...book2[otherKey], at: Date.now() - LANE_TTL_MS - 1000 } }));
+    ran.length = 0;
+    await warmOnce(worker, signal, { ...base, lanes });
+    assert.deepEqual(ran, []);
+    fs.rmSync(cfgFile);
+  } finally {
+    if (prevEnv === undefined) delete process.env.VRA_BACKGROUND_PROCESS; else process.env.VRA_BACKGROUND_PROCESS = prevEnv;
     resetMonitorState();
   }
 });

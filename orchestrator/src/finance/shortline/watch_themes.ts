@@ -271,6 +271,8 @@ export interface ThemesDeps extends BoardDeps {
   pool?: (ctx: ServiceContext) => FrameExtras["pool"] | Promise<FrameExtras["pool"]>;
   /** 这一次用的盯盘规则(调用方已经取过就传进来,不再读一遍);不给就读一次 */
   cfg?: WatchConfig;
+  /** 按另一套盯盘规则算(后台进程替改过规则的用户算,见 watch_warm.ts):计算缓存和「新题材」记录单独一份,取到的数据和默认那份共用 */
+  lane?: string;
 }
 
 interface AltFlow { date: string | null; rows: FlowRow[] }
@@ -310,8 +312,31 @@ const stateOf = (ctx: ServiceContext): State => {
   }
   return st;
 };
+/** 按另一套规则算时自己留一份的字段(都跟规则有关);其余(取数槽位、名单、分钟聚合)读写都落在默认那份上 */
+const LANE_OWN: ReadonlySet<PropertyKey> = new Set<keyof State>(["hist", "calc", "entered", "events", "defsBy", "merged", "frameAt", "recordDay", "sealAt"]);
+const lanes = new Map<string, State>();
+function laneOf(ctx: ServiceContext, lane: string): State {
+  const key = `${ctx.dataRoot}\u0000${lane}`;
+  let st = lanes.get(key);
+  if (!st) {
+    const base = stateOf(ctx);
+    const own: Record<PropertyKey, unknown> = { hist: null, calc: null, entered: { day: "", at: new Map(), seen: new Set(), primed: false }, events: { day: "", st: newEventState() },
+      defsBy: null, merged: null, frameAt: "", recordDay: "", sealAt: "" };
+    st = new Proxy(base, {
+      get: (target, p) => (LANE_OWN.has(p) ? own[p] : Reflect.get(target, p)),
+      set: (target, p, v) => (LANE_OWN.has(p) ? ((own[p] = v), true) : Reflect.set(target, p, v)),
+    });
+    lanes.set(key, st);
+  }
+  return st;
+}
+/** 只留这几套规则的计算缓存(其余的规则没人用了:放掉它们占的内存) */
+export function keepLanes(ctx: ServiceContext, keep: readonly string[]): void {
+  const prefix = `${ctx.dataRoot}\u0000`, want = new Set(keep);
+  for (const key of lanes.keys()) if (key.startsWith(prefix) && !want.has(key.slice(prefix.length))) lanes.delete(key);
+}
 /** 测试用 */
-export function resetWatchThemes(): void { states.clear(); dayCache.clear(); }
+export function resetWatchThemes(): void { states.clear(); dayCache.clear(); lanes.clear(); }
 export async function settleWatchThemes(ctx: ServiceContext): Promise<void> {
   const st = states.get(ctx.dataRoot);
   if (!st) return;
@@ -1128,7 +1153,7 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
   const clock = deps.clock ?? (() => new Date());
   const scanOf = deps.scan ?? defaultScan;
   const cfg = deps.cfg ?? await watchConfig(ctx);
-  const st = stateOf(ctx);
+  const st = deps.lane ? laneOf(ctx, deps.lane) : stateOf(ctx);
   const want = new Set<ThemesPart>(opts.parts?.length ? opts.parts : THEMES_PARTS);
   const bv = await (deps.board ?? ((c, d, s) => shortlineWatchBoard(c, d, s, deps)))(ctx, driveFetch, signal);
   const nowMs = clock().getTime(), t = () => clock().getTime();
@@ -1140,6 +1165,8 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
   const every = (base: number) => (session ? base : open && phase === "lunch" ? LUNCH_EVERY_MS : IDLE_EVERY_MS);
   const bg = new AbortController().signal;
   const owner = (deps.owner ?? defaultOwner)(ctx);
+  // 只有负责落盘的进程去取数:全市场读数在别的进程里备着时,本进程的槽位和全市场扫描都是空的,临时取一轮既出不来读数、又多起几个取数进程把内存挤爆(2026-12-15 网站版)
+  const pull = driveFetch && owner;
   const ymd = quoteDay?.replaceAll("-", "") ?? "";
   // 这一分钟可能要写回放帧:先读好自选和持仓(从这里到写帧不再有 await)
   const framePool = driveFetch && owner && session && quoteDay && hm >= REPLAY_START && st.frameAt !== `${quoteDay} ${hm}` ? await (deps.pool ?? defaultPool)(ctx) : null;
@@ -1149,7 +1176,7 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
   const emMap = emMapOf(ctx, st);
   const u = u0 && !deps.universe ? withEm(ctx, st, u0, emMap, cfg, owner) : u0;
   const uStale = !!u && !!quoteDay && u.date < quoteDay && closed;
-  if (driveFetch && quoteDay && !deps.universe && (!u || uStale)) kickUniverse(ctx, fetch, nowMs);
+  if (pull && quoteDay && !deps.universe && (!u || uStale)) kickUniverse(ctx, fetch, nowMs);
   // 东财补充：从没补过时随时补；补过的，收盘后名单换了新的一天再补
   if (driveFetch && owner && u0 && !deps.universe && !universeBuilding(ctx) && (!emMap.updated_at || (closed && (emMap.date ?? "") < u0.date))) kickEmMap(ctx, u0, () => {}, { fetch }, nowMs);
   const building = universeBuilding(ctx);
@@ -1161,7 +1188,7 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
 
   // ---- 各块的后台取数
   const preOpen = open && phase === "pre_open";
-  if (driveFetch && quoteDay && !preOpen) {
+  if (pull && quoteDay && !preOpen) {
     drive(st.idx, quoteDay, every(INDEX_EVERY_MS), t, () => loadIndices(ctx, session, fetch, bg));
     if (want.has("flow")) {
       const src = opts.flow_source ?? "auto";
@@ -1199,10 +1226,10 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
     const before = st.calc?.stamp;
     calc = compute(st, u, quoteDay, { quotes: scan.quotes, completed_at: scan.completed_at }, ladders.today, hist, cfg);
     const fresh = calc.stamp !== before;
-    if (hist.prevDay && driveFetch && !deps.ladders) wantSettledLadder(ctx, hist.prevDay.date, fetch);
+    if (hist.prevDay && pull && !deps.ladders) wantSettledLadder(ctx, hist.prevDay.date, fetch);
     // 昨日梯队（回放帧的 cohort）要的是日历上的上一个交易日：今天的涨停池带着它；和历史面板的最后一天不是同一天时（面板没补齐）单独取
     const cohortDay = prevLadderDay(ladders.today, quoteDay, hist.prevDay?.date ?? null);
-    if (cohortDay && cohortDay !== hist.prevDay?.date && driveFetch && !deps.ladders) wantSettledLadder(ctx, cohortDay, fetch);
+    if (cohortDay && cohortDay !== hist.prevDay?.date && pull && !deps.ladders) wantSettledLadder(ctx, cohortDay, fetch);
     if (fresh || st.entered.day !== calc.day) trackEntered(st, calc, hm, cfg.vane, continuous);
     if (fresh && driveFetch && owner) {
       const scanHm = dateFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(scan.completed_at));
