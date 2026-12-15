@@ -24,6 +24,10 @@ export interface JournalEntry {
   reading: PersonaReading; unverified: string[]; gaps: string[]; edition: string;
   /** 溯源(旧版手记没有):这一版用到的提示词版本与写稿的大脑标识(不含地址和 key) */
   promptRefs?: string[]; model?: string;
+  /** 这一版复盘的是哪一份更早的手记(只认最近一份的预案) */
+  reviewOf?: { date: string; id: string };
+  /** 「明日关注」里每只票在原始天梯里唯一匹配到的代码 */
+  watchCodes?: Record<string, string>;
 }
 export interface JournalDeps {
   run?: typeof lightChatTurn;
@@ -176,10 +180,10 @@ async function earlierJournals(ctx: ServiceContext, mentorId: string, date: stri
   const floor = new Date(Date.parse(date + "T00:00:00Z") - 7 * 86_400_000).toISOString().slice(0, 10);
   const days = (await savedDates(ctx, mentorId))
     .filter(d => d < date && (allowed ? allowed.includes(d) : d >= floor)).slice(0, EARLIER_DAYS).reverse();
-  const out: { date: string; journal: string; plan: JournalEntry["reading"]["plan"] }[] = [];
+  const out: { id:string; date: string; journal: string; plan: JournalEntry["reading"]["plan"] }[] = [];
   for (const d of days) {
     const last = (await versionsOf(ctx, mentorId, d)).at(-1);
-    if (last) out.push({ date: d, journal: last.reading.journal, plan: last.reading.plan });
+    if (last) out.push({ id:last.id, date: d, journal: last.reading.journal, plan: last.reading.plan });
   }
   return out;
 }
@@ -221,8 +225,11 @@ async function gather(ctx: ServiceContext, mentorId: string, persona: MentorPers
   }
 
   const earlier = await earlierJournals(ctx, mentorId, date, tradingDays);
-  if (earlier.length) input.earlier = earlier;
-  return { input, gaps: [...new Set([...gaps, ...frame.gaps])] };
+  // 只有最近一份手记给出预案。更早的只作背景，不拿最新版替换已引用的原稿。
+  const review=earlier.at(-1);
+  if (earlier.length) input.earlier=earlier.map(e=>({date:e.date,journal:e.journal,...(e===review?{plan:e.plan}:{})}));
+  const reviewOf=review ? {date:review.date,id:review.id} : undefined;
+  return { input, reviewOf, gaps: [...new Set([...gaps, ...frame.gaps])] };
 }
 
 // ---------------------------------------------------------------- 生成
@@ -235,7 +242,7 @@ function describe(e: unknown): string {
 
 async function generate(ctx: ServiceContext, mentorId: string, persona: MentorPersona, frame: ViewFrame, llm: Llm, deps: JournalDeps, now: Date) {
   const run = deps.run ?? lightChatTurn;
-  const { input, gaps } = await gather(ctx, mentorId, persona, frame, deps, now);
+  const { input, gaps, reviewOf } = await gather(ctx, mentorId, persona, frame, deps, now);
   const { context, message } = buildPersonaReadingPrompt(input);
   const outputSchema = z.toJSONSchema(personaReadingSchema);
   const brain = await brainLabelOf(ctx, llm);
@@ -257,7 +264,17 @@ async function generate(ctx: ServiceContext, mentorId: string, persona: MentorPe
       const raw = reply.trim().replace(/^\x60\x60\x60(?:json)?\s*/i, "").replace(/\s*\x60\x60\x60$/, "");
       const checked = checkPersonaReading(JSON.parse(raw), input);
       const generatedAt = new Date().toISOString();
+      // 只固定原始天梯中唯一匹配的代码，不用当前同名证券倒推历史。
+      const watchCodes:Record<string,string>={};
+      for(const watch of checked.reading.watch){
+        const codes=new Set((input.stocks??[]).flatMap(line=>{
+          const m=/^(.+?) (\d{6})(?:\.[A-Z]+)?｜/.exec(line);
+          return m&&[m[1],m[2],m[1]+" "+m[2]].includes(watch.stock)?[m[2]!]:[];
+        }));
+        if(codes.size===1)watchCodes[watch.stock]=[...codes][0]!;
+      }
       const entry: JournalEntry = {
+        ...(reviewOf&&{reviewOf}),watchCodes,
         id: sha256Text(JSON.stringify([mentorId, frame.id, generatedAt, checked.reading.journal])).slice(0, 32),
         mentorId, date: frame.date, slot: frame.slot, asOf: frame.asOf, frameId: frame.id, generatedAt,
         reading: checked.reading, unverified: checked.unverified, gaps, edition: persona.edition,

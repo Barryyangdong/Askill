@@ -159,3 +159,56 @@ test("路由：/mentors/board、/mentors/board/<日期>、/mentors/<id>/persona"
   const view = await call(["tuixue", "persona"]) as { available: boolean; persona: { name: string } };
   assert.equal(view.persona.name, "退学炒股");
 });
+
+test("定稿盲练先遮后验，重交不能覆盖初答，只看对照单列，缺日不连",async t=>{
+  const {trainingWindow}=await import("../src/finance/mentor_training.ts");
+  const ctx=setup(t),method=persona.modes[0]!.id;
+  const frame=await trainingWindow(ctx,"tuixue",method,{now,series:series(["2026-11-23","2026-11-24","2026-11-25","2026-11-26","2026-11-27","2026-11-30"],["2026-11-25"])});
+  const rows:import("../src/finance/mentor_training.ts").TrainingAnswer[]=[];
+  const question=frame.view(rows).scene!;
+  assert.ok(question.holdout);
+  assert.equal("actual" in question,false);
+  assert.equal("next" in question,false);
+  const answer={id:question.id,expectation:"负溢价",reason:"昨日样本弱",condition:"溢价转正"};
+  assert.throws(()=>frame.answer(rows,{...answer,condition:""}),/失效条件/);
+  const first=frame.answer(rows,answer);
+  assert.equal(first.matched,false);
+  assert.equal(frame.answer(rows,{...answer,expectation:"正溢价"}),first);
+  const next=frame.view(rows);
+  assert.equal(next.similar,1);
+  assert.equal(next.scene?.date,"2026-11-23");
+  assert.equal(frame.answer(rows,{id:next.scene!.id,expectation:"只看对照"}).matched,null);
+  assert.equal(frame.view(rows).scene,null);
+  assert.equal(rows.length,2);
+});
+
+test("对账绑定原稿，后补新版不能改变对照。未定稿与迟疑语句不认应验",async t=>{
+  const ctx=setup(t),days=["2026-11-27","2026-11-30"];
+  const file=(d:string)=>path.join(ctx.dataRoot,"mentor-journal","tuixue",d+".json");
+  save(ctx,"tuixue",days[0],reading(["差一步"]));
+  save(ctx,"tuixue",days[1],reading(["条件齐"],{review:"比预期强的那套兑现了。"}));
+  const orig=JSON.parse(fs.readFileSync(file(days[0]),"utf8"))[0];
+  const follow=JSON.parse(fs.readFileSync(file(days[1]),"utf8"))[0];
+  fs.writeFileSync(file(days[0]),JSON.stringify([orig,{...orig,id:"new",reading:reading(["条件齐"])}]));
+  fs.writeFileSync(file(days[1]),JSON.stringify([{...follow,reviewOf:{date:orig.date,id:orig.id}}]));
+  const ledger=await mentorLedger(ctx,"tuixue",{now,series:series(days)});
+  assert.ok(ledger.available);
+  assert.equal(ledger.days[1].entryId,orig.id);
+  assert.equal(ledger.days[1].next?.eligible,true);
+  assert.equal(scriptVerdicts("比预期强是否兑现还要看。").better,"还在走");
+  follow.generatedAt="2026-12-01T00:00:00Z";
+  fs.writeFileSync(file(days[1]),JSON.stringify([{...follow,reviewOf:{date:orig.date,id:orig.id}}]));
+  const late=await mentorLedger(ctx,"tuixue",{now,series:series(days)});
+  assert.ok(late.available);
+  assert.equal(late.days[1].next?.eligible,false);
+});
+
+test("人物子路由按版本读本人原稿，不串账号，训练子路由限定已知打法",async t=>{
+  const ctx=setup(t),other=setup(t),day="2026-11-27";
+  save(ctx,"tuixue",day,reading(["差一步"]));
+  const path=["tuixue","journal",day,day];
+  const read=(ctx:ReturnType<typeof setup>,parts:string[])=>mentorRoute(ctx,"GET",parts,async()=>({}));
+  assert.equal((await read(ctx,path) as {id:string}).id,day);
+  await assert.rejects(read(other,path),/暂不可用/);
+  await assert.rejects(read(ctx,["tuixue","training","unknown-mode"]),/找不到档案/);
+});

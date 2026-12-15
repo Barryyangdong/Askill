@@ -95,7 +95,7 @@ const SCRIPT_WORDS: Record<"better" | "asExpected" | "worse", RegExp> = {
 };
 const MISSED = /落空|没兑现|没有兑现|未兑现|没应验|没出现|没走出来|没走成|看错|错了|打脸/;
 const HIT = /兑现|应验|走出来了|走成了|说中|看对|对上了|就是这(?:一)?(?:套|条)/;
-const OPEN = /还在走|还没走完|没走完|继续看|还要看|待确认|还不能下结论/;
+const OPEN = /是否|会不会|尚未确认|未必|不一定|有待|还在走|还没走完|没走完|继续看|还要看|待确认|还不能下结论/;
 
 /**
  * 下一日手记的对账里，哪条剧本应验了。只认点了名的那条（「比预期强的那套兑现了」）：
@@ -109,9 +109,10 @@ export function scriptVerdicts(review: string | undefined): Record<"better" | "a
       if (out[key] !== "待对账" || !SCRIPT_WORDS[key].test(clause)) continue;
       // 一个分句里点了两条剧本（「不是比预期强，是和预期一样」）分不清各自的结论，不判
       if ((Object.keys(SCRIPT_WORDS) as (keyof typeof SCRIPT_WORDS)[]).filter(k => SCRIPT_WORDS[k].test(clause)).length > 1) continue;
-      if (MISSED.test(clause)) out[key] = "落空";
+      if (OPEN.test(clause)) out[key] = "还在走";
+      else if (/如果|假如|若|可能|一旦|能否|有没有|能不能|尚不|并非|不算/.test(clause)) continue;
+      else if (MISSED.test(clause)) out[key] = "落空";
       else if (HIT.test(clause)) out[key] = "应验";
-      else if (OPEN.test(clause)) out[key] = "还在走";
     }
   }
   return out;
@@ -127,17 +128,19 @@ const finite = (v: unknown): v is number => typeof v === "number" && Number.isFi
 const shown = (v: number, kind: "count" | "rate" | "pct") => kind === "rate" ? Number((v * 100).toFixed(1)) : kind === "pct" ? Number(v.toFixed(2)) : v;
 
 export interface LedgerNext {
+  eligible:boolean; exclusion?:string; entryId?:string;
   date: string; settled: boolean | null; readings: ReturnType<typeof readingCells>;
   journal: { stageName: string; core: string; review?: string } | null;
   verdicts: ReturnType<typeof scriptVerdicts>;
 }
 export interface LedgerDay {
+  entryId:string;generatedAt:string;edition:string;version:number;
   date: string; slot: string; versions: number; attitude: Attitude; stageId: string; stageName: string; core: string;
-  plan: JournalEntry["reading"]["plan"]; watch: { stock: string; need: string; drop: string }[];
+  plan: JournalEntry["reading"]["plan"]; watch: { stock: string; code?:string; need: string; drop: string }[];
   next: LedgerNext | null; nextWhy?: string;
 }
 
-function readingCells(row: DayRow, before: DayRow | undefined) {
+export function readingCells(row: DayRow, before: DayRow | undefined) {
   return LEDGER_READINGS.map(def => {
     const v = row.values[def.key], p = before?.values[def.key];
     return {
@@ -176,29 +179,40 @@ export async function mentorLedger(ctx: ServiceContext, mentorId: string, deps: 
   for (const date of dates) { const at = rows.findIndex(r => r.date === date); if (at >= 0 && rows[at + 1]) await journalOf(rows[at + 1]!.date); }
   const days = dates.flatMap((date): LedgerDay[] => {
     const all = journals.get(date)!;
-    const entry = all.at(-1);
-    if (!entry) return [];
     const at = rows.findIndex(r => r.date === date);
     const nextRow = at >= 0 ? rows[at + 1] : undefined;
+    const following=nextRow?journals.get(nextRow.date)??[]:[];
+    const nextEntry=following.find(e=>e.slot==="收盘"&&e.reviewOf?.date===date&&e.reading.review)??following.at(-1);
+    const pinned=nextEntry?.reviewOf?.date===date?all.find(v=>v.id===nextEntry.reviewOf!.id):undefined;
+    const entry = pinned??all.find(v=>v.slot==="收盘")??all[0];
+    if (!entry) return [];
     const r = entry.reading;
     const base = {
+      entryId:entry.id,generatedAt:entry.generatedAt,edition:entry.edition,version:all.indexOf(entry)+1,
       date, slot: entry.slot, versions: all.length, attitude: attitudeOf(r),
       stageId: r.stageId, stageName: stageName(persona, r.stageId), core: firstSentence(r.core),
-      plan: r.plan, watch: r.watch.map(w => ({ stock: w.stock, need: w.need, drop: w.drop })),
+      plan: r.plan, watch: r.watch.map(w => ({ stock: w.stock,...(entry.watchCodes?.[w.stock]&&{code:entry.watchCodes[w.stock]}), need: w.need, drop: w.drop })),
     };
     if (!nextRow) {
       const why = marketGap || (at < 0 ? (rows.length && date < rows[0]!.date ? `超出最近 ${WINDOW_DAYS} 个交易日，没取下一日读数` : "交易日序列里没有这一天")
         : "下一个交易日还没有盘面");
       return [{ ...base, next: null, nextWhy: why }];
     }
-    const nextEntry: JournalEntry | undefined = journals.get(nextRow.date)?.at(-1);
     const review = nextEntry?.reading.review;
+    const sameDay=(e:JournalEntry)=>Number.isFinite(Date.parse(e.generatedAt))&&localClock(new Date(e.generatedAt),"Asia/Shanghai").day===e.date;
+    const exclusion=!review||!nextEntry?"未见次日复核":!pinned?"旧稿未绑定原始版本":
+      entry.slot!=="收盘"||nextEntry.slot!=="收盘"||!sameDay(entry)||!sameDay(nextEntry)?"补写或非收盘手记":
+      rows[at]?.settled!==true||nextRow.settled!==true?"盘面未定稿":
+      !readingCells(nextRow,undefined).some(c=>c.value!=null)?"缺次日读数":
+      entry.unverified?.length||nextEntry.unverified?.length?"手记含未核实数字":"";
+
     return [{
       ...base,
       next: {
+        eligible:!exclusion,...(exclusion&&{exclusion}),entryId:nextEntry?.id,
         date: nextRow.date, settled: nextRow.settled, readings: readingCells(nextRow, rows[at]),
         journal: nextEntry ? { stageName: stageName(persona, nextEntry.reading.stageId), core: firstSentence(nextEntry.reading.core), ...(review && { review }) } : null,
-        verdicts: scriptVerdicts(review),
+        verdicts: scriptVerdicts(nextRow.settled===true?review:undefined),
       },
     }];
   });

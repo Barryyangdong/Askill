@@ -158,10 +158,12 @@ export function mentorDeeds(ctx: ServiceContext, mentorId: string) {
     if (!m) months.set(key, m = { month: key, deal: 0, inferred: 0, doubtful: 0, snapshots: 0, posts: 0 });
     return m;
   };
+  const sourceLevels={deal:{A:0,B:0,C:0},inferred:{A:0,B:0,C:0}};
   const byLevel = { A: 0, B: 0, C: 0 };
   let deal = 0, inferred = 0;
   for (const t of trades) {
     byLevel[t.level]++;
+    sourceLevels[t.source][t.level]++;
     if (t.source === "deal") deal++; else inferred++;
     const m = month(t.date);
     if (t.source === "inferred") m.inferred++;
@@ -177,6 +179,7 @@ export function mentorDeeds(ctx: ServiceContext, mentorId: string) {
     /** false：读的是公开精简表，原图只在资料包里 */
     rawImages: source.rawImages,
     ...personaBounds(ctx, mentorId),
+    sourceLevels,
     totals: { trades: trades.length, deal, inferred, byLevel, dealDays: tradeDays.size, snapshotDays: holdings.size, postDays: posts.size },
     span: list.length ? { from: list[0]!.month, to: list.at(-1)!.month } : null,
     months: list,
