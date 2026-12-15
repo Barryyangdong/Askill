@@ -444,6 +444,8 @@ async function fetchQuotes(ctx: ServiceContext, codes: string[], fresh: boolean,
 /** 此刻盘中情绪多久取一次:连续竞价和午休 20 秒(数据源自己缓存 15 秒),收盘后 2 分钟 */
 export const LIVE_NOW_EVERY_MS = 20_000;
 const LIVE_NOW_CLOSED_MS = 120_000;
+/** 收盘后这一路取数的时限:收盘后、17:00 定稿前各池取三次合并(东财请求跨进程排队),服务器上一次约 20 秒,15 秒会次次超时 */
+const LIVE_NOW_CLOSED_TIMEOUT_MS = 45_000;
 /** 东财三池只在这几个时段有当天的数:竞价和尾盘集合竞价没有,开盘前和休市日不取 */
 const LIVE_NOW_PHASES: ReadonlySet<Phase> = new Set(["morning", "lunch", "afternoon", "closing_auction", "closed"]);
 
@@ -456,7 +458,7 @@ function refreshLiveNow(ctx: ServiceContext, st: State, day: string, phase: Phas
   if (phase === "closing_auction" && st.liveNow?.counts) return;
   if (st.liveBusy || nowMs - st.liveAt < (phase === "closed" ? LIVE_NOW_CLOSED_MS : LIVE_NOW_EVERY_MS)) return;
   st.liveBusy = true; st.liveAt = nowMs;
-  void fetch(ctx, { endpoint: "cn_shortline_live", timeout_ms: 15_000, signal: new AbortController().signal })
+  void fetch(ctx, { endpoint: "cn_shortline_live", timeout_ms: phase === "closed" ? LIVE_NOW_CLOSED_TIMEOUT_MS : 15_000, signal: new AbortController().signal })
     .then((r) => liveOf(r.envelope, day))
     .catch((e: unknown) => ({ live: null, reason: `盘中情绪没取到(${e instanceof Error ? e.message.slice(0, 60) : ""})` }))
     .then(({ live, reason }) => {

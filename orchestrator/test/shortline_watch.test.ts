@@ -47,9 +47,9 @@ const BIG = Array.from({ length: 60 }, (_, i) => ({ code: String(600100 + i), na
 /** 假取数:行情按 prices 表回(prices 可随时改);记下调用 */
 function world(over: Partial<Record<string, unknown>> = {}) {
   const prices: Record<string, Q> = {};
-  const calls: { endpoint: string; args?: Record<string, unknown>; consistency?: unknown }[] = [];
-  const fetch = async (_ctx: ServiceContext, req: { endpoint: string; args?: Record<string, unknown>; consistency?: unknown }) => {
-    calls.push({ endpoint: req.endpoint, args: req.args, consistency: req.consistency });
+  const calls: { endpoint: string; args?: Record<string, unknown>; consistency?: unknown; timeout_ms?: number }[] = [];
+  const fetch = async (_ctx: ServiceContext, req: { endpoint: string; args?: Record<string, unknown>; consistency?: unknown; timeout_ms?: number }) => {
+    calls.push({ endpoint: req.endpoint, args: req.args, consistency: req.consistency, timeout_ms: req.timeout_ms });
     if (req.endpoint in over) {
       const v = over[req.endpoint];
       if (v instanceof Error) throw v;
@@ -593,3 +593,20 @@ test("此刻盘中情绪:中途启动也有全市场家数;另起一路取,20 �
     assert.equal(w.calls.filter((x) => x.endpoint === "cn_shortline_live").length, 0, "开盘前没有当天的涨停池");
   } finally { clean(pre); }
 });
+
+test("此刻盘中情绪收盘后给够时间:收盘后各池取三次合并、东财请求排队,一次要 20 秒上下,15 秒就掐会一直取不到", async () => {
+  // 线上 2026-12-15:15:00–17:00 盯盘这一路每次 15 秒超时,健康检查报 cn_shortline_live 连续失败;服务器上实测一次 19.4 秒
+  const live = { status: "ok", evidence: [], extra: { result: { date: DAY, live: { limit_up: 40, broken: 28, limit_down: 31, highest_board: 3, consec_count: 6, seal_rate: 0.59, broken_rate: 0.41, promotion_1to2: 0.14, promotion_all: 0.12 } } } };
+  const timeouts = async (hms: string) => {
+    const ctx = tmpCtx();
+    try {
+      const w = world({ cn_shortline_live: live });
+      await poll(ctx, w, dial(hms));
+      return w.calls.filter((x) => x.endpoint === "cn_shortline_live").map((x) => x.timeout_ms);
+    } finally { clean(ctx); }
+  };
+  const [closed] = await timeouts("15:30:00");
+  assert.ok(closed !== undefined && closed >= 45_000, `收盘后至少给 45 秒,实际 ${closed}`);
+  assert.deepEqual(await timeouts("10:30:00"), [15_000], "盘中照旧 15 秒(盘中只取一次,20 秒一轮)");
+});
+

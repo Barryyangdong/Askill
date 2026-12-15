@@ -88,6 +88,7 @@
 - 东财涨停池收盘后还会变（2026-12-09 好当家 15:00 回封，15:28 那份还没有它，复盘侧栏 52、盘面 53）。取数层 `eastmoney._em_zt_api` 过了 17:00（往日一律）把涨停 / 炸板 / 跌停 / 昨日涨停池按日期存进 `<数据根>/shortline/day-pools/`，所有进程共读；没定稿的进程内只复用 30 秒。
 - 统一定稿时刻 `orchestrator/src/finance/shortline/settle_clock.ts` 的 `POOL_FINAL_HM = "17:00"`：读池子的 15 个端点 `cache_settles_at`、复盘数据仓（本地统一的 `TODAY_SETTLED_HM` 16:00 → 17:00，`ARCHIVE_VERSION` 3）、战法面板合并快照、盯盘「收盘定稿进度」都按它；收盘取数 17:05、战法面板 17:30、模式账本 17:45。编排器把本机数据根经 `VRA_DATA_ROOT` 交给取数进程。
 - 网站版的「先回旧」时段边界（`stale_window.ts`）本地没有这一层，不搬。详见 `worklog/zt-pool-day-snapshot-done.md`。
+- 一并搬了网站 `c3ba31f1`：收盘后到 17:00 定稿前各池每次取三次合并（没定稿的只复用 30 秒），一次要近 20 秒，盯盘「此刻情绪」这一路收盘后的取数时限从 15 秒放到 45 秒（`watch.ts` 的 `LIVE_NOW_CLOSED_TIMEOUT_MS`），盘中照旧 15 秒。
 
 ## 用户的偏好（项目主人是产品经理，用中文沟通）
 - 界面气质：扁平、极简、高级、有科技感、带一点炫酷，参考苹果和谷歌的克制；不要 AI 味（渐变铺色、光晕堆叠、emoji、胶囊按钮、仪表盘或粒子装饰、营销腔文案）。详见 `design-brief.md`。
