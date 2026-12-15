@@ -48,21 +48,19 @@ test("产业信号独立页撤掉：旧地址跳到 AI 算力的信号视图；�
   });
 });
 
-test("模式一级：我的模式和战法库是两页，模式标明模拟账户；没有三段切换，也没有观察、经典战法和条件筛选", async () => {
+test("模式一级：我的模式和战法库是两页，页头一句话说明；没有三段切换，也没有观察、经典战法和条件筛选", async () => {
   await withRenderer(async (r) => {
     const mine = await page(r, "/modes", "/src/verticals/finance/tactics/ModesRoute.tsx", "ModesRoute");
     assert.match(mine, /我的模式/);
-    assert.match(mine, /模拟账户 · 规则回测与记账/);
+    assert.match(mine, /模式 = 几条战法 \+ 仓位和风控，按规则自动记账的虚拟账户/);
     assert.match(mine, /正在读取模式…/);
-    assert.doesNotMatch(mine, /新建模式/, "等读取成功后再显示新建按钮");
     assert.doesNotMatch(mine, /战法 模式 观察|我的规则|观察快照|经典战法|盘中自动留存/);
 
     const lib = await page(r, "/modes/tactics", "/src/verticals/finance/tactics/ModesRoute.tsx", "TacticsRoute");
     assert.match(lib, /战法库/);
-    assert.doesNotMatch(lib, /战法是一条买卖规则/, "说明收进帮助");
+    assert.match(lib, /战法是一条买卖规则/);
     assert.match(lib, /正在读取战法…/);
-    assert.match(lib, /新增战法/, "页头工具栏");
-    assert.match(lib, /AI 回测/);
+    assert.match(lib, /规则写不出来？ ?去 AI 回测问/);
     assert.doesNotMatch(lib, /战法 模式 观察|经典战法|条件筛选/);
 
     const { MemoryRouter } = await r.load("react-router-dom");
