@@ -1,6 +1,8 @@
-/** UI chart results only: no persistent or shared-account data, no shared processes. */
+/** UI chart results only: no persistent or shared-account data, no shared processes. 沪深个股日 / 周 / 月 K 线另走 kline_chart.ts(数据根里的文件缓存)。 */
 import path from "node:path";
 import type { Plugin } from "../plugin.ts";
+import type { ServiceContext } from "../service.ts";
+import { chartOf, chartRequestOf } from "./shortline/kline_chart.ts";
 import { dateFormat } from "../intl_cache.ts";
 
 type Request = Parameters<NonNullable<Plugin["wrapToolRequest"]>>[0];
@@ -42,6 +44,13 @@ function complete(value: unknown, input: unknown): boolean {
 
 export async function financeToolRequest(req: Request): Promise<unknown> {
   req.signal?.throwIfAborted();
+  // 沪深个股的日 / 周 / 月 K 线不再起工具进程:走常驻取数进程池,整段结果放数据根,和个股抽屉的日 K 同一份(kline_chart.ts)。
+  // 这里的 dataRoot 是本机数据根,只放公开行情
+  const chart = req.name === "kline" ? chartRequestOf(req.input) : null;
+  if (chart) {
+    const ctx: ServiceContext = { repoRoot: req.repoRoot, dataRoot: req.dataRoot, python: req.python, node: process.execPath };
+    return chartOf(ctx, chart, { fresh: req.policy === "fresh", signal: req.signal });
+  }
   const key = keyOf(req);
   if (!key) return req.run();
   const now = Date.now();

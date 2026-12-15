@@ -19,6 +19,7 @@ import { fetchEndpoint, ServiceError, type FetchResult, type ServiceContext } fr
 import { readSnapshot, snapshotKey } from "../../snapshot.ts";
 import { klineBars } from "../abnormal.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
+import { settledMaxAge } from "./settle_clock.ts";
 
 export type ReadingKind = "count" | "rate" | "pct";
 
@@ -261,7 +262,7 @@ export async function tradeWindow(ctx: ServiceContext, date: string, days: numbe
   const start = new Date(Date.parse(date + "T00:00:00Z") - (days * 2 + 21) * 86400_000).toISOString().slice(0,10);
   for (const args of [{count:100}, {start,end:date}] as Record<string,unknown>[]) {
     try {
-      const k = await fetchEndpoint(ctx, {endpoint:"tx_kline",symbol:"sh000002",args,consistency:{mode:"prefer_cache",max_age_ms:KLINE_MAX_AGE_MS},signal});
+      const k = await fetchEndpoint(ctx, {endpoint:"tx_kline",symbol:"sh000002",args,consistency:{mode:"prefer_cache",max_age_ms:settledMaxAge(new Date(),KLINE_MAX_AGE_MS,ctx.dataRoot)},signal});
       const dates = klineBars(ctx,k.envelope,k.out_dir).map(b => b.date);
       before = [...new Set([...before,...dates.filter(d => d < date)])].sort();
       targetPresent ||= dates.includes(date);

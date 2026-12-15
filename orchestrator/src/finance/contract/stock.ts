@@ -124,7 +124,7 @@ export interface MinutePoint {
 /** 一根日线（前复权）；成交量单位是手 */
 export interface DailyBar { date: string; open: number; high: number; low: number; close: number; volume: number | null }
 
-/** 个股日 K（视图 stock_daily）：腾讯前复权日线，最后一根盘中按此刻报价。给个股抽屉秒出用，更多周期、指标走 kline 工具 */
+/** 个股日 K（视图 stock_daily）：和完整个股页的 K 线同一份（腾讯不复权价按新浪因子等比前复权，最后一根盘中按此刻报价），取最后 120 根给个股抽屉；北交所走腾讯前复权日线 */
 export interface StockDaily {
   symbol: string;
   bars: DailyBar[];

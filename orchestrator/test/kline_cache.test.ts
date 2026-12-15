@@ -7,8 +7,9 @@ import "../src/finance/register.ts";
 import { runToolRequest, type ServiceContext } from "../src/service.ts";
 import { financeToolRequest } from "../src/finance/tool_cache.ts";
 
-const input = {symbol:"600519", period:"day", adjust:"qfq", charts:true};
-const result = (value: number) => ({ok:true,result:{symbol:"600519.SH",period:"day",bars:1,fetched_at:"2026-10-12T02:00:00Z",ui_only:{series:{dates:["2026-10-12"],open:[value],high:[value],low:[value],close:[value],volume:[100],change:[null]}}}});
+// 沪深个股的日 / 周 / 月线走 kline_chart.ts(见 kline_chart.test.ts),这里测的是其余走工具进程的那条路:用港股代码
+const input = {symbol:"00700.HK", period:"day", adjust:"qfq", charts:true};
+const result = (value: number) => ({ok:true,result:{symbol:"00700.HK",period:"day",bars:1,fetched_at:"2026-10-12T02:00:00Z",ui_only:{series:{dates:["2026-10-12"],open:[value],high:[value],low:[value],close:[value],volume:[100],change:[null]}}}});
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 test("实际工具请求：重载命中、强刷穿透、根与参数隔离", async () => {
