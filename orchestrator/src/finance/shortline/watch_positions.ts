@@ -17,7 +17,7 @@ import { healthRead, type HealthRead } from "./open_gate.ts";
 import { limitStateOf, mainThemeOf, symbolOf, vwapOf } from "./theme_calc.ts";
 import { watchConfig, type WatchConfig } from "./watch_config.ts";
 import { updatePersonal, type WatchEvent } from "./watch_events.ts";
-import { shortlineWatchThemes, themesSnapshot, type ThemesDeps } from "./watch_themes.ts";
+import { shortlineWatchThemes, themesSnapshot, type ThemesDeps, type ThemesLookup } from "./watch_themes.ts";
 import { marketDrivenElsewhere } from "./monitor_state.ts";
 import { myStocks, pnlPct } from "./watch.ts";
 import { dateFormat } from "../../intl_cache.ts";
@@ -44,14 +44,18 @@ export const POSITIONS_PRIVACY = "持仓、成本、市值只为你本人计算�
 /** 测试用（上一轮的状态标签存在各自的数据目录里，测试清目录即可） */
 export function resetWatchPositions(): void { /* 没有进程内状态 */ }
 
-/** `cfg`:这一次用的盯盘规则(调用方已经取过就传进来);不给就读一次 */
-export async function positionsRead(ctx: ServiceContext, now: Date = new Date(), cfgIn?: WatchConfig): Promise<PositionsView> {
+/**
+ * `cfg`:这一次用的盯盘规则(调用方已经取过就传进来);不给就读一次。
+ * `lookup`:报价和题材读数从哪儿查,不给 = 本进程最近一次算好的;只读快照的进程传按共用快照拼好的(null = 还没有)。
+ * 持仓、成本、股数只在这里和本人的台账一起算,不进任何快照。
+ */
+export async function positionsRead(ctx: ServiceContext, now: Date = new Date(), cfgIn?: WatchConfig, lookup?: ThemesLookup | null): Promise<PositionsView> {
   const base = { local_only: true as const, privacy: POSITIONS_PRIVACY };
   const none = (reason: string, quoteDay: string | null = null): PositionsView => ({ ...base, quote_day: quoteDay, as_of: null, rows: [], summary: null, reason, notes: [] });
   let mine: ReturnType<typeof myStocks>;
   try { const snap = await ledgerSnapshot(ctx); mine = myStocks(snap.records, snap.issues); } catch { return none("持仓没读出来（台账有问题，去「我的股票」看看）"); }
   if (!mine.holdings.length) return none("没有持仓");
-  const snap = themesSnapshot(ctx);
+  const snap = lookup === undefined ? themesSnapshot(ctx) : lookup;
   if (!snap) return none("还没有今天的题材读数（全市场扫描和题材名单都要先有）");
   const cfg = cfgIn ?? await watchConfig(ctx);
   const rows: PositionRow[] = mine.holdings.map((h) => {
@@ -101,16 +105,20 @@ export async function positionsRead(ctx: ServiceContext, now: Date = new Date(),
     },
     reason: null,
     notes: ["占比是占持仓市值合计的比例；这里没有账户总资产，所以不是占总资产的仓位", "健康分和状态标签按固定公式由读数算出，只陈述事实，不是操作建议",
-      ...(valued.length < rows.length ? [`${rows.length - valued.length} 只没有今日报价或股数，没算进市值`] : [])],
+      ...(valued.length < rows.length ? [`${rows.length - valued.length} 只没有今日报价或股数，没算进市值`] : []), ...snap.notes],
   };
 }
 
-/** GET：只读手上的；POST {action:"poll"}：先带动一轮题材读数（不等取数），再算 */
-export async function shortlineWatchPositions(ctx: ServiceContext): Promise<PositionsView> { return positionsRead(ctx); }
+/**
+ * GET：只读手上的；POST {action:"poll"}：先带动一轮题材读数（不等取数），再算。
+ * 给了 `deps.lookup`(只读快照的进程,见 ThemesDeps.lookup):直接按它算,不在本进程算题材读数。
+ */
+export async function shortlineWatchPositions(ctx: ServiceContext, deps: Pick<ThemesDeps, "cfg" | "lookup"> = {}): Promise<PositionsView> { return positionsRead(ctx, new Date(), deps.cfg, deps.lookup); }
 export async function shortlineWatchPositionsAct(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal, deps: ThemesDeps = {}): Promise<PositionsView> {
   if (body.action !== "poll") throw new ServiceError("bad_request", "action 只能是 poll");
-  // 全市场读数由后台进程推着时,这里只用手上的(扫描文件、题材名单)算一遍,不在本进程取数
   const cfg = deps.cfg ?? await watchConfig(ctx);
-  await shortlineWatchThemes(ctx, !marketDrivenElsewhere(ctx.dataRoot), { parts: ["themes"] }, signal, { ...deps, cfg });
-  return positionsRead(ctx, (deps.clock ?? (() => new Date()))(), cfg);
+  // 单进程形态:先带动一轮题材读数(全市场读数由别的进程推着时只用手上的算一遍,不在本进程取数);
+  // 只读快照的进程(双进程形态的本机 API)给了 lookup,直接按后台发布的共用读数算,不在本进程算全市场
+  if (deps.lookup === undefined) await shortlineWatchThemes(ctx, !marketDrivenElsewhere(ctx.dataRoot), { parts: ["themes"] }, signal, { ...deps, cfg });
+  return positionsRead(ctx, (deps.clock ?? (() => new Date()))(), cfg, deps.lookup);
 }
