@@ -30,7 +30,7 @@ export interface VerdictPoint {
 }
 export interface VerdictFact { text: string; ev: string[] }
 export interface VerdictNumber { value: string; label: string; favors: VerdictSide | "neutral"; ev: string[] }
-export interface VerdictWatch { what: string; metric: string; threshold: string; favors: VerdictSide; ev: string[] }
+export interface VerdictWatch { what: string; metric: string; threshold: string; favors: VerdictSide | "neutral"; ev: string[] }
 
 export interface DebateVerdict {
   lean: VerdictLean;
@@ -158,7 +158,7 @@ function repairJson(block: string): { text: string; gated: number } {
     if (l.trim() === GATE_MARK) { gated++; return false; }
     return true;
   });
-  const text = lines.join("\n").replace(/,\s*([\]}])/g, "$1").replace(/([}\]"])\s*\n(\s*)([{"])/g, (m, a: string, sp: string, b: string) => {
+  const text = lines.join("\n").replace(/,\s*([\]}])/g, "$1").replace(/([}\]"])\s*\n(\s*)([{"])/g, (_m, a: string, sp: string, b: string) => {
     // 删掉一行后,前后两项之间可能缺了逗号:`}` 换行 `{` / `"` 换行 `"`
     return `${a},\n${sp}${b}`;
   });
@@ -283,7 +283,7 @@ export function parseVerdict(text: string, check: VerdictCheck): VerdictParse {
     const ev = evOf(w.ev, what, metric, threshold);
     if (!ev) return [];
     keep(what, threshold);
-    return [{ what, metric, threshold, favors: favors === "con" ? "con" : "pro", ev }];
+    return [{ what, metric, threshold, favors: favors ?? "neutral", ev }];
   });
   const gaps = lines(o.gaps, 4);
   const confidence = o.confidence === "high" || o.confidence === "low" ? o.confidence : "medium";

@@ -253,3 +253,20 @@ test("汉字读数换回阿拉伯数字", () => {
   assert.equal(respell("两家"), "2 家");
   assert.equal(respell("一字板封死", ["板"]), "一字板封死");
 });
+
+test("观察方向缺失或无效时待确认，不自动归多方",()=>{
+  const out=parseVerdict(reply(verdictJson({watch:[{what:"等待披露",metric:"资料",threshold:"有更新",ev:[]},{what:"等待核实",favors:"bad",ev:[]}]})),check);
+  assert.deepEqual(out.verdict?.watch.map(w=>w.favors),["neutral","neutral"]);
+});
+test("复辩只比较上次同场分歧的核验状态，排除备注、其他场次和股票",async()=>{
+  const root=tmp(),symbol="600825";
+  const point={what:"上次原文",metric:"资料",threshold:"有更新",favors:"con",ev:[]};
+  const meta=JSON.stringify({verdict:{watch:[point]}});
+  await upsertRecord(root,"note",{category:"debate",title:`多空辩论 · ${symbol}`,body:`## 综合判断\n判断\n### 数字复核\n<!-- debate-data:${meta} -->\n<!-- run:d2 -->`});
+  for(const [code,session,status] of [[symbol,"d2","broken"],[symbol,"d1","met"],["000001","d2","met"]] as const){
+    await upsertRecord(root,"criterion",{symbol:code,type:"decision_point",status,statement:"私人记录",verdict_note:"私人说明",debate_source:{...point,session,point:0}});
+  }
+  const prior=await latestArchivedComparison({dataRoot:root} as ServiceContext,currentPlugin().debate!,symbol);
+  assert.match(prior!.text,/上次原文.*v1.*con.*broken/);
+  assert.doesNotMatch(prior!.text,/私人|met|v2/);
+});

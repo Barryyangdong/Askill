@@ -14,6 +14,7 @@ import { validDate } from "./history.ts";
 import { clockOf } from "./intraday.ts";
 import { isLate } from "./verification.ts";
 import { framesOf, type ReplayFrame } from "./watch_replay.ts";
+import { captureClock } from "./watch_trace.ts";
 
 interface Stock { code: string; name: string; boards: number }
 interface Fallen { code: string; outcome: string; ret: number | null }
@@ -82,13 +83,6 @@ async function nextBook(ctx: ServiceContext, date: string, now: Date, signal: Ab
     return book && book.prev_date === date ? book : null;
   }
   return null;
-}
-
-/** 回放帧实际记下的时刻(北京时间);回填帧、时刻对不上的不算 */
-function captureClock(frame: ReplayFrame, day: string) {
-  if (frame.rebuilt || !Number.isFinite(Date.parse(frame.at))) return null;
-  const c = clockOf(new Date(frame.at));
-  return c.day === day && c.hm >= frame.t ? c : null;
 }
 
 /** 对照只认代码;掉队、未知分别列示。竞价、早盘和尾盘仅取同一交易日实际留存的昨日梯队报价 */
