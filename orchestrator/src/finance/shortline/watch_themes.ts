@@ -32,7 +32,7 @@ import { marketQuotes, marketScanMeta, type MarketQuote } from "./market_scan.ts
 import { marketDrivenElsewhere, writePrivateJson } from "./monitor_state.ts";
 import { gateRead, type GateReadings, type GateRead } from "./open_gate.ts";
 import {
-  aggregateThemes, divergentThemes, limitStateOf, mainThemeOf, symbolOf, mainlineOf, marketBreadth, quoteMap, rolesOf, strongestThemes, themeDayCount, themeHistory, themeMembers, todays, withGrades,
+  aggregateThemes, divergentThemes, limitStateOf, mainThemeOf, sharesPerVolume, symbolOf, mainlineOf, marketBreadth, quoteMap, rolesOf, strongestThemes, themeDayCount, themeHistory, themeMembers, todays, withGrades,
   type DayRow, type LadderInfo, type LimitState, type MarketBreadth, type PanelDay, type QuoteMap, type ThemeDay, type ThemeMembers, type ThemeStat,
 } from "./theme_calc.ts";
 import { cooling, describeRecord, humanReason, noteFallback, recordSource, runChain, sourceRecords, SOURCE_LABEL, IFACE_LABEL, type SourceId, type SourceRecord, type Tried } from "./source_fallback.ts";
@@ -1570,10 +1570,11 @@ export async function watchDetail(ctx: ServiceContext, body: Record<string, unkn
       return d ? [{ code: tc, name: d.name, level: d.level as number, grade: x?.grade ?? null, grade_label: x?.grade_label ?? null, pct: x?.pct ?? null, limit_up: x?.limit_up ?? null, limit_down: x?.limit_down ?? null }] : []; })
       .sort((a, b) => (b.grade ?? 0) - (a.grade ?? 0) || (b.limit_up ?? 0) - (a.limit_up ?? 0)) : [];
     const sm = ser.got.minute;
-    // 北交所的成交量单位和沪深不一样，均价线只在算出来落在价格附近时给
+    // 成交量单位各板块不一样（科创板是股、多数是手），按当天数据判一次；判不出就不给均价线
+    const per = sm?.board.minute ? sharesPerVolume(sm.board.minute.points) : null;
     const minute: DetailSeries | null = sm?.board.minute ? { date: sm.board.minute.date, source: sm.source === "tencent" ? "腾讯分时" : "东财分时", points: sm.board.minute.points.map((p) => {
-      const avg = p.amount_cum && p.volume_cum && p.volume_cum > 0 ? p.amount_cum / (p.volume_cum * 100) : null;
-      return { time: p.time, price: p.price, pct: pctOf(p.price, sm.board.minute!.prev_close), avg: avg !== null && Math.abs(avg / p.price - 1) < 0.25 ? roundTo(avg, 3) : null };
+      const avg = per !== null && p.amount_cum && p.volume_cum && p.volume_cum > 0 ? p.amount_cum / (p.volume_cum * per) : null;
+      return { time: p.time, price: p.price, pct: pctOf(p.price, sm.board.minute!.prev_close), avg: avg !== null ? roundTo(avg, 3) : null };
     }) } : null;
     const sk = ser.got.kline, sf = ser.got.fund;
     return {

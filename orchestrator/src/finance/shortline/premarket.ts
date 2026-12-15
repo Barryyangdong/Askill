@@ -281,9 +281,7 @@ export async function shortlinePremarket(j: JobContext, deps: PremarketDeps = {}
   });
   const severeGaps: string[] = [];
   // 退市整理期不纳入计算(与自选的异动接近度同一个判断)
-  const cn = picked.filter((s) => { const b = boardOf(s.code); return b !== null && b !== "bse" && !/退$|^退市/.test(s.name.replace(/\s/g, "")); });
-  const bse = picked.filter((s) => boardOf(s.code) === "bse");
-  if (bse.length) severeGaps.push(`北交所 ${bse.map((s) => s.name).join("、")}:腾讯 K 线不支持,异常波动没算`);
+  const cn = picked.filter((s) => boardOf(s.code) !== null && !/退$|^退市/.test(s.name.replace(/\s/g, "")));
   const boards = [...new Set(cn.map((s) => boardOf(s.code)!))];
   const index = new Map<Board, Bar[]>();
   await pool(boards, CONCURRENCY, async (b) => { index.set(b, (await bars(BOARD_RULES[b].index.code, INDEX_COUNT)).bars); });

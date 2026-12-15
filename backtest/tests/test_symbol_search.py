@@ -107,6 +107,17 @@ def test_limit_and_dedupe(fake, monkeypatch):
     assert len(S.search("腾讯", limit=1)) == 1
 
 
+def test_digit_query_puts_code_prefix_first(fake, monkeypatch):
+    """东财把「688」排成 600688、601688… 在前，limit 一截科创板全没了（用户反映搜不到科创的票）"""
+    tail = [row(c, n, "1", "沪A") for c, n in [("600688", "上海石化"), ("601688", "华泰证券"), ("603688", "石英股份")]]
+    star = [row("688001", "华兴源创", "1", "科创板"), row("688002", "睿创微纳", "1", "科创板")]
+    monkeypatch.setitem(SAMPLES, "688", tail + star)
+    assert [m["symbol"] for m in S.search("688", limit=3)] == ["688001", "688002", "600688"]
+    assert [m["board"] for m in S.search("688", limit=2)] == ["科创板", "科创板"]
+    monkeypatch.setitem(SAMPLES, "华泰", tail + star)
+    assert S.search("华泰", limit=1)[0]["symbol"] == "600688", "名称搜索保持源站顺序"
+
+
 def test_api_failure_says_type_the_code(monkeypatch, capsys):
     def boom(*_a, **_k):
         raise ConnectionError("reset")

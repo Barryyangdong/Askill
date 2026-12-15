@@ -131,7 +131,7 @@ export interface ExcursionItem {
   bars: number; bars_inner: number; same_day: boolean; precision: string; give_back_pct: number; capture_rate: number | null; capture_note: string | null;
 }
 interface ExcursionBase {
-  scanned: number; counts: { not_closed: number; split: number; bj: number; failed: number }; cached: number;
+  scanned: number; counts: { not_closed: number; split: number; failed: number }; cached: number;
   failures: { key: string; symbol: string; name: string; date: string; why: string }[];
   intraday_note: string | null; not_counted_note: string | null;
 }

@@ -223,7 +223,32 @@ test("minutePoints:按时间对齐,均价 = 成交额 ÷ (手数 × 100)", () =>
   assert.match(noFund.gaps[0]!, /主力净流入没取到/);
   const stale = minutePoints({ minute: { date: "2026-12-04", points: [{ time: "09:30", price: 1 }] }, fund: { date: "2026-12-03", points: [{ time: "09:30", main_net_yuan: 1 }] } });
   assert.equal(stale.points[0]!.main_net, null);
-  assert.equal(stale.gaps.length, 1);
+  assert.deepEqual(stale.gaps, ["主力净流入是 2026-12-03 的，和分时（2026-12-04）不是同一天，没对上", "均价没画：源站分时没给成交额"]);
+});
+
+test("minutePoints:科创板成交量是股,均价不再小 100 倍;北交所没有成交额就不画均价", () => {
+  // 688981 2026-12-15 实测数字:按手算均价是 1.21,现价 121
+  const star = minutePoints({
+    code: "sh688981",
+    minute: { date: "2026-12-15", prev_close: 119.3, points: [
+      { time: "09:30", price: 119.2, volume_cum: 1_000_000, amount_cum: 119_200_000 },
+      { time: "15:00", price: 121.16, volume_cum: 28_501_431, amount_cum: 3_458_524_706.92 },
+    ] },
+    errors: { fund: "ValueError: 空的" },
+  });
+  assert.equal(star.points[0]!.avg, 119.2);
+  assert.equal(star.points[1]!.avg, 121.346);
+  assert.ok(!star.gaps.some((g) => g.startsWith("均价")));
+  const bse = minutePoints({
+    code: "bj920118",
+    minute: { date: "2026-12-15", prev_close: 15.9, points: [{ time: "09:30", price: 15.95, volume_cum: 100 }, { time: "15:00", price: 15.92, volume_cum: 2198 }] },
+    errors: { fund: "ValueError: 空的" },
+  });
+  assert.deepEqual(bse.points.map((p) => p.avg), [null, null]);
+  assert.ok(bse.gaps.includes("均价没画：源站分时没给成交额"));
+  const odd = minutePoints({ minute: { date: "2026-12-15", points: [{ time: "09:30", price: 10, volume_cum: 10, amount_cum: 5 }] }, errors: {} });
+  assert.equal(odd.points[0]!.avg, null);
+  assert.ok(odd.gaps.some((g) => g.includes("按手、按股算都不在")));
 });
 
 test("视图登记;代码不对直接拒绝", async () => {

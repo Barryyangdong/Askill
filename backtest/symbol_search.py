@@ -161,6 +161,9 @@ def _search(query: str, limit: int) -> tuple[List[Dict[str, Any]], str]:
         if m and m["symbol"] not in seen:
             seen.add(m["symbol"])
             out.append(m)
+    if query.isdigit():
+        # 东财把「688」排成 600688、601688… 在前，科创板 688xxx 被截掉；数字搜的是号段，代码开头一致的排前面（其余保持源站顺序）
+        out.sort(key=lambda m: not m["symbol"].startswith(query))
     return out[:limit], source
 
 

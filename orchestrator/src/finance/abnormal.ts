@@ -18,7 +18,6 @@
  *
  * 没算的(如实写进 gaps):
  *   - 沪深主板「连续 3 日日均换手率是前 5 日的 30 倍、且累计换手率达 20%」这一条:腾讯日 K 没有换手率。
- *   - 北交所:腾讯 K 线不支持北交所,北证50 也取不到。
  *   - 基金、债券、B 股、港股、美股:不适用这套股票标准,或基准不同。
  */
 import { localClock } from "../notify.ts";
@@ -284,12 +283,10 @@ export async function abnormalWatch(ctx: ServiceContext, query: Record<string, s
   const other = list.filter((m) => !/^\d{6}$/.test(m.symbol));
   const funds = list.filter((m) => /^\d{6}$/.test(m.symbol) && isCnFundOrBond(m.symbol));
   const bShares = list.filter((m) => /^\d{6}$/.test(m.symbol) && !isCnFundOrBond(m.symbol) && boardOf(m.symbol) === null);
-  const bse = list.filter((m) => /^\d{6}$/.test(m.symbol) && boardOf(m.symbol) === "bse");
-  let stocks = list.filter((m) => { const b = /^\d{6}$/.test(m.symbol) ? boardOf(m.symbol) : null; return b !== null && b !== "bse"; });
+  let stocks = list.filter((m) => /^\d{6}$/.test(m.symbol) && boardOf(m.symbol) !== null);
   if (other.length) gaps.push(`港股 / 美股 ${other.slice(0, 8).map(label).join("、")}${other.length > 8 ? ` 等 ${other.length} 只` : ""}:不适用 A 股的异常波动标准`);
   if (funds.length) gaps.push(`基金 / 债券 ${funds.slice(0, 8).map(label).join("、")}${funds.length > 8 ? ` 等 ${funds.length} 只` : ""}:不适用股票的异常波动标准,没算`);
   if (bShares.length) gaps.push(`${bShares.map(label).join("、")}:B 股或无法识别的代码,没算`);
-  if (bse.length) gaps.push(`北交所 ${bse.map(label).join("、")}:腾讯 K 线不支持北交所、北证50 也取不到,没算(标准是 3 日 ±40%)`);
   if (stocks.length > ABN_MAX) { gaps.push(`只算了前 ${ABN_MAX} 只 A 股,另有 ${stocks.length - ABN_MAX} 只没算`); stocks = stocks.slice(0, ABN_MAX); }
   if (stocks.some((m) => { const b = boardOf(m.symbol); return b === "sh_main" || b === "sz_main"; })) {
     gaps.push("沪深主板「换手率放大 30 倍且累计换手 20%」这一条没算:日 K 里没有换手率");

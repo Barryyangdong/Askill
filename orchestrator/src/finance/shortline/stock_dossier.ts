@@ -30,7 +30,7 @@ import { SETTLE_HM, beijingMs, freshEnough, inSession, settledMaxAge } from "./s
 import { readStockCache, writeStockCache } from "./stock_cache.ts";
 import { refreshInBackground } from "./stale_refresh.ts";
 import { clockOf } from "./intraday.ts";
-import { symbolOf } from "./theme_calc.ts";
+import { sharesPerVolume, symbolOf } from "./theme_calc.ts";
 import { ALERTS_STREAM, sourceLabels } from "./watch.ts";
 import { userStore } from "../../user_store.ts";
 
@@ -558,7 +558,7 @@ interface SeriesBoard {
   errors?: Record<string, unknown>;
 }
 
-/** 分时和逐分钟主力净流入按时间对齐。腾讯个股分时的累计成交量单位是手,均价 = 累计成交额 ÷ (累计手数 × 100) */
+/** 分时和逐分钟主力净流入按时间对齐。均价 = 累计成交额 ÷ 累计股数,成交量单位见 sharesPerVolume */
 export function minutePoints(board: SeriesBoard): { date: string | null; prev_close: number | null; points: MinutePoint[]; gaps: string[] } {
   const gaps: string[] = [];
   const errors = board.errors && typeof board.errors === "object" ? board.errors : {};
@@ -572,11 +572,15 @@ export function minutePoints(board: SeriesBoard): { date: string | null; prev_cl
   if (!fundRows.length) gaps.push(`主力净流入没取到${str(errors.fund) ? `（${str(errors.fund).slice(0, 60)}）` : ""}`);
   else if (date && fundDate && fundDate !== date) gaps.push(`主力净流入是 ${fundDate} 的，和分时（${date}）不是同一天，没对上`);
   else for (const f of fundRows) fund.set(str(f.time).slice(0, 5), num(f.main_net_yuan));
+  const per = sharesPerVolume(rows.map((p) => ({ price: num(p.price), volume_cum: num(p.volume_cum), amount_cum: num(p.amount_cum) })));
+  if (rows.length && per === null) {
+    gaps.push(rows.some((p) => num(p.amount_cum) !== null) ? "均价没画：成交额 ÷ 成交量按手、按股算都不在当天价格范围里" : "均价没画：源站分时没给成交额");
+  }
   const points: MinutePoint[] = rows.flatMap((p) => {
     const time = str(p.time).slice(0, 5);
     if (!/^\d{2}:\d{2}$/.test(time)) return [];
     const price = num(p.price), vol = num(p.volume_cum), amount = num(p.amount_cum);
-    const avg = amount !== null && vol !== null && vol > 0 ? Math.round((amount / (vol * 100)) * 1000) / 1000 : null;
+    const avg = per !== null && amount !== null && vol !== null && vol > 0 ? Math.round((amount / (vol * per)) * 1000) / 1000 : null;
     return [{ time, price, avg, main_net: fund.get(time) ?? null }];
   });
   return { date: date ?? fundDate, prev_close: num(minute?.prev_close), points, gaps };

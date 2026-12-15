@@ -1675,7 +1675,7 @@
       "enabled": true,
       "mapper_module": "mappers_astock",
       "id": "tx_kline",
-      "title": "腾讯 K 线(日 / 周 / 月前后复权 + 1~60 分钟;沪深个股 / ETF / 指数)",
+      "title": "腾讯 K 线(日 / 周 / 月前后复权 + 1~60 分钟;沪深京个股 / ETF / 指数)",
       "layer": "1 行情",
       "source": "tencent",
       "module": "astock_ported",
@@ -1694,7 +1694,7 @@
         "count": 320
       },
       "sample": "sz300308",
-      "notes": "代码原样传:个股 600519,指数带前缀 sh000001(不带前缀的 000001 是平安银行);period=day/week/month/m1/m5/m15/m30/m60;日周月默认前复权、分钟只有不复权;科创板成交量是股、其余是手;没有成交额(要成交额用 tdx_daily_package);不支持北交所。替代 2026-09 起失效的通达信 K 线。上游 a-stock-data §1.2"
+      "notes": "代码原样传:个股 600519,指数带前缀 sh000001(不带前缀的 000001 是平安银行);period=day/week/month/m1/m5/m15/m30/m60;日周月默认前复权、分钟只有不复权;科创板成交量是股、其余(含北交所)是手;没有成交额(要成交额用 tdx_daily_package);北交所只有日 / 周 / 月线,没有分钟线(腾讯分钟线对北交所是空的)。替代 2026-09 起失效的通达信 K 线。上游 a-stock-data §1.2"
     },
     {
       "market": [

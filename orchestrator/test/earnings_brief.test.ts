@@ -255,7 +255,7 @@ test("A 股:没有业绩预告就不取季报;预约日已过还没披露要写�
   } finally { cleanup(ctx); }
 });
 
-test("A 股:取不到的照实写进缺口,不编数;北交所不取日 K;发了财报但日 K 还没到 → 反应待定", async () => {
+test("A 股:取不到的照实写进缺口,不编数;北交所也取腾讯日 K;发了财报但日 K 还没到 → 反应待定", async () => {
   const ctx = fakeCtx();
   try {
     ctx.setCfg({ ...CN_CFG, fail: ["next_disclosure", "fetch_estimates"] });
@@ -266,12 +266,11 @@ test("A 股:取不到的照实写进缺口,不编数;北交所不取日 K;发了
 
     const b = fakeCtx();
     try {
-      b.setCfg({ ...CN_CFG, klines: {} });
+      b.setCfg({ ...CN_CFG, klines: { "920001": CN_CFG.klines["600519"] } });
       const rb = await run(b, { symbol: "920001" }, CN_NOW);
-      assert.ok(!b.calls().some((c) => c.ep === "tx_kline"), "北交所不取腾讯日 K");
-      assert.deepEqual(rb.gaps, ["北交所:腾讯日 K 不支持,财报后的涨跌没算"]);
-      assert.equal(rb.reaction, null);
-      assert.ok(rb.history.length === 5 && rb.history.every((h) => h.move === null && h.reaction_day === null));
+      assert.deepEqual(b.calls().find((c) => c.ep === "tx_kline")?.args, { count: 500 }, "北交所也取腾讯日 K");
+      assert.deepEqual(rb.gaps, []);
+      assert.deepEqual(rb.history.map((h) => h.move?.display), ["-5.00%", "6.00%", "6.00%", "-2.00%", "4.00%"]);
       assert.equal(rb.history[0]!.surprise?.display, "18.18%", "偏差照算");
     } finally { cleanup(b); }
 
