@@ -165,7 +165,7 @@ export async function prepareOnce(ctx: ServiceContext, signal: AbortSignal, deps
     if (tried >= MAX_DAY_ATTEMPTS) continue;
     state.attempts[day] = { on: today, n: tried + 1 };
     saveState(root, state);
-    // 子进程和战法数据的夜间两趟(21:00、02:00)排队,不同时跑(heavy_slot.ts)
+    // 子进程和个股预算(stock_prepare)、战法数据的夜间两趟(21:00、02:00)排队,不同时跑(heavy_slot.ts)
     const done = deps.inChild ? await inHeavySlot(() => prepareDayInChild(ctx, day, signal), ctx) : await prepareDay(ctx, day, signal, { ...deps, windowOpen: open });
     state.last_run_at = new Date().toISOString();
     state.last_note = `${day} ${done ? "已备齐" : `第 ${tried + 1} 次没备齐`}`;

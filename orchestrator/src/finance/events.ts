@@ -13,6 +13,10 @@
  *   宏观:macro_calendar(华尔街见闻全球宏观日历,只取最高重要度)
  *   宏观条目的题材:标题和说明按快讯同一套词表做确定性匹配(题材名单 + 最近一个交易日题材树的题材名),
  *     配上那天该题材的涨停家数(cn_shortline_themes);只说「提到了哪个题材、那天它有几家涨停」,不说会不会涨
+ *
+ * 盘后预算(stock_prepare.ts):后台在收盘后把自选、持仓里的 A 股股票合起来,每只的预约披露、解禁、分红各取一次(快照按代码存),
+ * 宏观日历取未来 90 天存一份。这里读的时候认「这一轮预算开始之后取到的」为新的,所以盘后、夜里、第二天盘中打开都只读缓存;
+ * 预算没覆盖到的股票(刚加的自选)照旧现取,取到的同样按代码存。
  */
 import { localClock } from "../notify.ts";
 import type { LedgerRecord } from "../ledger.ts";
@@ -21,6 +25,8 @@ import type { Consistency } from "../snapshot.ts";
 import { SCHEDULE_TZ, failedNote, pool, quoteCodeOf, symbolOfQuoteKey } from "./schedule.ts";
 import { heldFromLedger } from "./holdings.ts";
 import { buildDict, tagItem, type TagDict } from "./news/tag.ts";
+import { settledMaxAge } from "./shortline/settle_clock.ts";
+import { cachedNames, lastBatchAt, readStockCache, writeStockCache } from "./shortline/stock_cache.ts";
 // history.ts → abnormal.ts 又引用本文件:这两个只在取题材树时动态载入,避免模块初始化时的循环引用
 import type { ThemeRow } from "./shortline/stock_dossier.ts";
 import { latestUniverse } from "./shortline/theme_universe.ts";
@@ -323,7 +329,49 @@ const KIND_ORDER: EventKind[] = ["criterion", "review", "action", "disclosure", 
 export const sortEvents = (a: CalendarEvent, b: CalendarEvent) =>
   a.date.localeCompare(b.date) || KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || String(a.symbol ?? "").localeCompare(String(b.symbol ?? ""));
 
-/** 今天的题材树盘中会变,缓存最多用 5 分钟;往日的定了型 */
+/**
+ * 公告类读数(预约披露、解禁、分红)能用多旧的快照:平时 6 小时;最近一轮盘后预算之后取到的都算新的
+ * (预算一天一轮,覆盖到第二天收盘后的下一轮)。
+ */
+export function calMaxAge(ctx: ServiceContext, now: Date): number {
+  const batch = lastBatchAt(ctx, now.getTime());
+  return batch === null ? CAL_MAX_AGE_MS : Math.max(CAL_MAX_AGE_MS, now.getTime() - batch);
+}
+
+/** 宏观日历在个股缓存里的那一份:未来一段的最高重要度条目(还没配题材) */
+export interface MacroFile { from: string; to: string; events: CalendarEvent[] }
+/** 宏观日历端点自己只许缓存 30 分钟 */
+const MACRO_LIVE_MS = 30 * 60_000;
+export const MACRO_PREPARE_DAYS = 90;
+
+/** 缓存的那份宏观日历盖得住这段窗口、而且够新,就从里面挑;否则 null */
+export function macroFromCache(ctx: ServiceContext, from: string, to: string, now: Date): CalendarEvent[] | null {
+  const f = readStockCache<MacroFile>(ctx, null, "macro");
+  if (!f || !f.value || !Array.isArray(f.value.events) || f.value.from > from || f.value.to < to) return null;
+  const batch = lastBatchAt(ctx, now.getTime());
+  const fresh = now.getTime() - f.at < MACRO_LIVE_MS || (batch !== null && f.at >= batch);
+  return fresh ? f.value.events.filter((e) => e.date >= from && e.date <= to) : null;
+}
+
+/** 取一段宏观日历(最高重要度);取到了且比缓存那份盖得更远或那份旧了,就存进缓存 */
+export async function fetchMacro(ctx: ServiceContext, from: string, to: string, consistency: Consistency, signal: AbortSignal, now = new Date()): Promise<{ events: CalendarEvent[] } | { failed: string }> {
+  let env: unknown;
+  try {
+    env = (await fetchEndpoint(ctx, { endpoint: "macro_calendar", args: { start: from, end: to, min_importance: 3 }, consistency, signal })).envelope;
+  } catch (e) {
+    if (signal.aborted) throw e;
+    return { failed: e instanceof Error ? e.message : String(e) };
+  }
+  if (!env || (env as Env).status === "failed") return { failed: failedNote(env) };
+  const events = macroEvents(env, from, to);
+  const old = readStockCache<MacroFile>(ctx, null, "macro");
+  if (!old || old.value?.to <= to || old.value?.from !== from || now.getTime() - old.at >= MACRO_LIVE_MS) {
+    try { writeStockCache(ctx, null, "macro", { from, to, events } satisfies MacroFile, now.getTime()); } catch { /* 写不了下次照常现取 */ }
+  }
+  return { events };
+}
+
+/** 今天的题材树盘中会变,缓存最多用 5 分钟(收盘定稿后取到的一直用);往日的定了型 */
 const TREE_TODAY_MAX_AGE_MS = 5 * 60_000;
 
 /**
@@ -339,7 +387,7 @@ export async function latestThemeTree(ctx: ServiceContext, today: string, signal
   for (const day of days) {
     try {
       const r = await fetchEndpoint(ctx, { endpoint: "cn_shortline_themes", args: { date: day },
-        consistency: day >= today ? { mode: "prefer_cache", max_age_ms: TREE_TODAY_MAX_AGE_MS } : { mode: "prefer_cache" }, signal });
+        consistency: day >= today ? { mode: "prefer_cache", max_age_ms: settledMaxAge(new Date(), TREE_TODAY_MAX_AGE_MS, ctx.dataRoot) } : { mode: "prefer_cache" }, signal });
       const t = themeTreeOf(r.envelope, day);
       if (t.ok) return { date: day, tree: t.themes, gap: null };
       reason = t.reason;
@@ -354,7 +402,7 @@ export async function latestThemeTree(ctx: ServiceContext, today: string, signal
 export async function eventCalendar(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal, now = new Date()): Promise<CalendarResult> {
   const daysRaw = Number(query.days ?? DAYS_DEFAULT);
   const days = Number.isInteger(daysRaw) ? Math.min(DAYS_MAX, Math.max(DAYS_MIN, daysRaw)) : DAYS_DEFAULT;
-  const consistency: Consistency = query.refresh === "1" ? { mode: "fresh" } : { mode: "prefer_cache", max_age_ms: CAL_MAX_AGE_MS };
+  const consistency: Consistency = query.refresh === "1" ? { mode: "fresh" } : { mode: "prefer_cache", max_age_ms: calMaxAge(ctx, now) };
   const from = localClock(now, SCHEDULE_TZ).day;
   const to = addDays(from, days);
 
@@ -375,6 +423,9 @@ export async function eventCalendar(ctx: ServiceContext, query: Record<string, s
   }
   const nameOf: Named = (s) => symbols.get(s)?.name ?? "";
   const list = [...symbols.values()];
+  // 台账里没写名字的:先查缓存的名字表(后台预算时存的),还没有的才去取一次批量行情
+  const known = list.some((s) => !s.name) ? cachedNames(ctx) : {};
+  for (const s of list) if (!s.name && known[s.symbol]) s.name = known[s.symbol]!;
   const nameless = list.filter((s) => !s.name);
   if (nameless.length) {
     try {
@@ -434,9 +485,12 @@ export async function eventCalendar(ctx: ServiceContext, query: Record<string, s
   let catalystDate: string | null = null;
   if (query.macro !== "0") {
     jobs.push(async () => {
-      const env = await get("macro_calendar", undefined, { start: from, end: to, min_importance: 3 });
-      if (!env || env.status === "failed") { gaps.push(`宏观日历:没取到${failedNote(env) ? `(${failedNote(env)})` : ""}`); return; }
-      const macro = macroEvents(env, from, to);
+      let macro = query.refresh === "1" ? null : macroFromCache(ctx, from, to, now);
+      if (!macro) {
+        const got = await fetchMacro(ctx, from, to, consistency, signal, now);
+        if ("failed" in got) { gaps.push(`宏观日历:没取到${got.failed ? `(${got.failed})` : ""}`); return; }
+        macro = got.events;
+      }
       if (!macro.length) return;
       const heat = await latestThemeTree(ctx, from, signal);
       if (heat.gap) gaps.push(heat.gap);

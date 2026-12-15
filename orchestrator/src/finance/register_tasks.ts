@@ -7,6 +7,7 @@
  */
 import { archived, forDay, noGaps } from "./review_archive.ts";
 import "./review_prepare.ts";
+import "./stock_prepare.ts";
 import "./register.ts";
 import "./stale_window.ts";
 import "./shortline/monitor.ts";
