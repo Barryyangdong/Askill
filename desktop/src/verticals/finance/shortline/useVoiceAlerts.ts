@@ -21,11 +21,14 @@ interface VoiceStore {
   log: VoiceItem[];
   /** 浏览器拦住了出声时的说明 */
   blocked: string | null;
+  /** 最近一次试播用了哪个音色、中途换过哪些（写在「试播」旁边，念不出声时看得到原因） */
+  heard: string | null;
   update: (patch: Partial<Omit<VoiceSettings, "rules">>) => void;
   /** kind = 事件类型注册表里的 key */
   updateRule: (kind: string, patch: Partial<VoiceRule>) => void;
   record: (items: VoiceItem[]) => void;
   setBlocked: (why: string | null) => void;
+  setHeard: (note: string | null) => void;
 }
 
 const save = (settings: VoiceSettings) => { storageSet(VOICE_STORAGE_KEY, JSON.stringify(settings)); return settings; };
@@ -34,10 +37,12 @@ export const useVoiceStore = create<VoiceStore>((set) => ({
   settings: parseVoiceSettings(storageGet(VOICE_STORAGE_KEY)),
   log: [],
   blocked: null,
+  heard: null,
   update: (patch) => set(s => ({ settings: save({ ...s.settings, ...patch }) })),
   updateRule: (kind, patch) => set(s => ({ settings: save({ ...s.settings, rules: { ...s.settings.rules, [kind]: { ...s.settings.rules[kind]!, ...patch } } }) })),
   record: (items) => set(s => ({ log: appendVoiceLog(s.log, items) })),
   setBlocked: (blocked) => set({ blocked }),
+  setHeard: (heard) => set({ heard }),
 }));
 
 export const voiceSupported = (): boolean =>
@@ -48,7 +53,7 @@ let voiceCache: VoiceOption[] = [];
 const NO_VOICES: VoiceOption[] = [];
 function readVoices() {
   const list = voiceSupported() ? rankVoices(window.speechSynthesis.getVoices()) : [];
-  const next = list.map(v => ({ id: v.voiceURI, label: `${v.name}（${v.lang}）${naturalVoice(v.name) ? " · 自然" : ""}` }));
+  const next = list.map(v => ({ id: v.voiceURI, label: `${v.name}（${v.lang}）${naturalVoice(v.name) ? " · 自然" : ""}${v.localService ? "" : " · 在线"}` }));
   if (next.length !== voiceCache.length || next.some((v, i) => v.id !== voiceCache[i]!.id)) voiceCache = next;
   return voiceCache;
 }
@@ -65,24 +70,62 @@ let queue: VoiceItem[] = [];
 let speaking = false;
 let guard: ReturnType<typeof setTimeout> | undefined;
 
-function utter(speech: string, voiceId: string, done: () => void) {
-  const u = new window.SpeechSynthesisUtterance(speech);
-  u.lang = "zh-CN";
+/** 一个音色开念前最多等多久：在线音色连不上服务器时浏览器既不出声也不报错，等不到就换下一个 */
+export const VOICE_START_MS = 4_000;
+/** 这次打开页面期间念不出声的音色（报错或几秒没开念）：「自动」不再选它们，后面的播报不用每句都等 */
+const deadVoices = new Set<string>();
+/** 每次 stopVoice 加一：停了之后才轮到换音色重念的那句不再念 */
+let generation = 0;
+let startTimer: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * 念一句。选了音色先用它，「自动」按排序用第一个；这个音色报错、或几秒没开念，就换排在后面的下一个，
+ * 都念不出来才放弃并写明原因（不让一句话悄悄没声）。report 收到这一句最后用了哪个音色、中途换过哪些。
+ */
+function utter(speech: string, voiceId: string, done: () => void, report?: (note: string) => void) {
   const all = window.speechSynthesis.getVoices();
-  // 选了就用选的；「自动」用排第一的中文音色（自然音色优先），都没有才交给浏览器默认
-  const voice = (voiceId ? all.find(v => v.voiceURI === voiceId) : undefined) ?? rankVoices(all)[0];
-  if (voice) { u.voice = voice; u.lang = voice.lang; }
-  let finished = false;
-  const finish = () => { if (finished) return; finished = true; clearTimeout(guard); done(); };
-  u.onend = finish;
-  u.onerror = (e) => {
-    // 没有用户点击过页面时浏览器不让出声
-    if (e.error === "not-allowed") useVoiceStore.getState().setBlocked("浏览器要先在页面上点一下才允许出声。");
-    finish();
+  const chosen = voiceId ? all.find(v => v.voiceURI === voiceId) : undefined;
+  const ranked = rankVoices(all).filter(v => v !== chosen && !deadVoices.has(v.voiceURI));
+  const order: (SpeechSynthesisVoice | undefined)[] = chosen ? [chosen, ...ranked] : ranked.length ? ranked : [undefined];
+  const gen = generation;
+  const tried: string[] = [];
+  const attempt = (i: number) => {
+    if (gen !== generation) return;
+    const voice = order[i];
+    const name = voice ? `「${voice.name}」` : "浏览器默认音色";
+    const u = new window.SpeechSynthesisUtterance(speech);
+    u.lang = "zh-CN";
+    if (voice) { u.voice = voice; u.lang = voice.lang; }
+    let settled = false;
+    const settle = () => { if (settled) return false; settled = true; clearTimeout(guard); clearTimeout(startTimer); return true; };
+    const end = () => { if (!settle()) return; report?.([...tried, `用${name}念完`].join("；")); done(); };
+    const fail = (why: string) => {
+      if (!settle()) return;
+      if (voice) deadVoices.add(voice.voiceURI);
+      tried.push(`${name}${why}`);
+      if (gen !== generation) return;
+      window.speechSynthesis.cancel();
+      if (i + 1 < order.length) { setTimeout(() => attempt(i + 1), 60); return; }
+      useVoiceStore.getState().setBlocked(`浏览器自带的中文音色都没念出来（${tried.join("；")}）。谷歌在线音色在中国大陆连不上；Windows 可以在「设置 → 时间和语言 → 语音」里装中文语音。`);
+      report?.(tried.join("；"));
+      done();
+    };
+    u.onstart = () => clearTimeout(startTimer);
+    u.onend = end;
+    u.onerror = (e) => {
+      // 没有用户点击过页面时浏览器不让出声；被停掉、被下一句顶掉的不算这个音色的错
+      if (e.error === "not-allowed") { if (settle()) { useVoiceStore.getState().setBlocked("浏览器要先在页面上点一下才允许出声。"); done(); } return; }
+      if (e.error === "interrupted" || e.error === "canceled") { if (settle()) done(); return; }
+      fail(`报错（${e.error}）`);
+    };
+    startTimer = setTimeout(() => fail(`${VOICE_START_MS / 1000} 秒没出声`), VOICE_START_MS);
+    // 个别浏览器念完不回调：最多等 20 秒
+    guard = setTimeout(end, 20_000);
+    // Chrome 偶尔停在「暂停」状态，先恢复再念
+    window.speechSynthesis.resume?.();
+    window.speechSynthesis.speak(u);
   };
-  // 个别浏览器念完不回调：最多等 15 秒
-  guard = setTimeout(finish, 15_000);
-  window.speechSynthesis.speak(u);
+  attempt(0);
 }
 
 function drain() {
@@ -105,7 +148,9 @@ function speakItems(items: VoiceItem[]) {
 export function stopVoice() {
   queue = [];
   speaking = false;
+  generation++;
   clearTimeout(guard);
+  clearTimeout(startTimer);
   if (voiceSupported()) window.speechSynthesis.cancel();
 }
 
@@ -113,9 +158,17 @@ export function stopVoice() {
 export function testVoice() {
   if (!voiceSupported()) return;
   stopVoice();
-  useVoiceStore.getState().setBlocked(null);
+  const store = useVoiceStore.getState();
+  store.setBlocked(null);
+  store.setHeard("正在念…");
   speaking = true;
-  utter("语音播报试播。示例股份，三分钟急拉百分之三点二", useVoiceStore.getState().settings.voice, () => { speaking = false; drain(); });
+  const gen = generation;
+  // Chrome 在 cancel 之后马上 speak 偶尔会把这句吞掉：隔一小会儿再念
+  setTimeout(() => {
+    if (gen !== generation) return;
+    utter("语音播报试播。示例股份，三分钟急拉百分之三点二", useVoiceStore.getState().settings.voice, () => { speaking = false; drain(); },
+      note => useVoiceStore.getState().setHeard(note));
+  }, 80);
 }
 
 /**
