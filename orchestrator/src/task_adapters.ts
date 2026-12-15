@@ -11,6 +11,7 @@ import { reportText } from "./report_library.ts";
 import { currentPlugin } from "./plugin.ts";
 import { endpointsById, loadRegistry } from "./registry.ts";
 import { ServiceError, assertArgs, assertSymbol, fetchEndpoint, pageQuery, type ServiceContext } from "./service.ts";
+import { withSpawnSlot } from "./spawn_limit.ts";
 
 export interface TaskAdapterContext { readonly repoRoot: string; readonly dataRoot: string; readonly python: string }
 
@@ -149,6 +150,15 @@ function calcEnv(): NodeJS.ProcessEnv {
 
 function runCalcProcess(ctx: TaskAdapterContext, argv: readonly string[], signal?: AbortSignal): Promise<{ status: number | null; stdout: string }> {
   if (signal?.aborted) return Promise.reject(new ServiceError("cancelled", "确定性计算已取消"));
+  // 和取数的一次一进程共用子进程名额(spawn_limit.ts),排队最多等 30 秒
+  const wait = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(30_000)]);
+  return withSpawnSlot(() => spawnCalcProcess(ctx, argv, signal), wait).catch((e: unknown) => {
+    if (!(e instanceof Error) || e.name !== "AbortError") throw e;
+    throw signal?.aborted ? new ServiceError("cancelled", "确定性计算已取消") : new ServiceError("calc_unavailable", "确定性计算排队超时");
+  });
+}
+
+function spawnCalcProcess(ctx: TaskAdapterContext, argv: readonly string[], signal?: AbortSignal): Promise<{ status: number | null; stdout: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(ctx.python, argv, { cwd: ctx.repoRoot, env: calcEnv(), stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
     const chunks: Buffer[] = [];

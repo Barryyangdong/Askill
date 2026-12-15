@@ -34,6 +34,7 @@ UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"
 TZ_SH = timezone(timedelta(hours=8))
 EM_MIN_INTERVAL = 1.0  # 东财两次请求最小间隔(秒),跨进程生效
 EM_LOCK_PATH = os.path.join(tempfile.gettempdir(), "vibe-research-agent-eastmoney.lock")
+BS_LOCK_PATH = os.path.join(tempfile.gettempdir(), "vibe-research-agent-baostock.lock")
 
 _TICKER_RE = re.compile(r"^(?:(sh|sz|bj)(\d{6})|(\d{6})(?:\.(sh|sz|bj))?)$", re.IGNORECASE)
 
@@ -182,6 +183,83 @@ def _em_serial(fn):
                 lf.flush()
         finally:
             _unlock_em_file(lf)
+
+
+BS_RECV_TIMEOUT = 20.0
+
+
+def bs_harden() -> None:
+    """给 baostock 的收包循环补两道闸(只装一次;没装 baostock 时什么也不做)。
+
+    SDK 的 send_msg 是 `while True: recv(8192)`,只认结尾分隔符才退出:服务器把连接断了(另一个会话登录把它挤掉、
+    或网络中途断),recv 一直回空字节,循环原地空转、CPU 跑满、永远不返回 —— 进程只能等外面超时杀掉,
+    常驻取数进程池被它占着,排在后面的别的端点一起超时。这里换成同样的收包逻辑,另加:
+    连接断了(收到空字节)或 BS_RECV_TIMEOUT 秒没收到数据就返回 None,SDK 的调用方照常当「网络接收错误」处理。
+    不往标准输出打印(一次一进程的取数器靠标准输出交信封)。
+    """
+    try:
+        import zlib
+
+        import baostock.common.context as context
+        import baostock.common.contants as cons
+        import baostock.util.socketutil as su
+    except Exception:
+        return
+    if getattr(su, "_vra_hardened", False):
+        return
+
+    def send_msg(msg):
+        sock = getattr(context, "default_socket", None)
+        if sock is None:
+            return None
+        try:
+            sock.settimeout(BS_RECV_TIMEOUT)
+            sock.send(bytes(msg + "\n", encoding="utf-8"))
+            receive = b""
+            while True:
+                chunk = sock.recv(8192)
+                if not chunk:
+                    return None  # 连接被对方断了:不再空转
+                receive += chunk
+                if receive[-13:] == b"<![CDATA[]]>\n":
+                    break
+            head_str = bytes.decode(receive[0:cons.MESSAGE_HEADER_LENGTH])
+            head_arr = head_str.split(cons.MESSAGE_SPLIT)
+            if head_arr[1] in cons.COMPRESSED_MESSAGE_TYPE_TUPLE:
+                n = int(head_arr[2])
+                return head_str + bytes.decode(zlib.decompress(receive[cons.MESSAGE_HEADER_LENGTH:cons.MESSAGE_HEADER_LENGTH + n]))
+            return bytes.decode(receive)
+        except Exception:
+            return None
+
+    su.send_msg = send_msg
+    su._vra_hardened = True
+
+
+class bs_serial:
+    """baostock 会话跨进程**串行**:从登录到登出整段拿着一把文件锁。
+
+    baostock 用同一个匿名账号登录,另一个进程这时再登录会把前一个会话挤掉 —— 前一个的查询回「用户未登录」、
+    或翻页时悄悄断掉(见 bs_paging_error)。辩论资料包里技术指标(常驻取数进程)和公司资料(一次一进程)同时取时就撞上过。
+    用法:`with bs_serial(): bs.login() … bs.logout()`。锁随进程退出自动释放,超时被杀的进程不会把锁留下。
+    """
+
+    def __enter__(self):
+        bs_harden()
+        self._f = open(BS_LOCK_PATH, "a+")
+        try:
+            _lock_em_file(self._f)
+        except BaseException:
+            self._f.close()
+            raise
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            _unlock_em_file(self._f)
+        finally:
+            self._f.close()
+        return False
 
 
 def em_get(url: str, params: Optional[dict] = None, headers: Optional[dict] = None, timeout: int = 15):

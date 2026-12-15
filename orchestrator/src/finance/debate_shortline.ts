@@ -16,12 +16,15 @@
  * 🔴 不写方向、不写预测:这里只把已经发生的读数摆出来;怎么论证由提示词约束,合规 gate 照常查产出。
  */
 import crypto from "node:crypto";
+import fs from "node:fs";
 import { localClock } from "../notify.ts";
 import type { DebateDossierArgs, DebateDossierEnvelope, DebateDossierParts } from "../plugin.ts";
-import { fetchEndpoint, type ServiceContext } from "../service.ts";
+import { fetchEndpoint, safePath, type ServiceContext } from "../service.ts";
 import { BOARD_RULES, boardOf, critRatio, proximity, type Bar, type Proximity } from "./abnormal.ts";
 import { readRawDoc } from "./candidates.ts";
 import { SCHEDULE_TZ, failedNote } from "./schedule.ts";
+import { gateRead } from "./shortline/open_gate.ts";
+import { DEFAULT_WATCH_CONFIG } from "./shortline/watch_config.ts";
 import type { DossierTheme, StockDossier } from "./contract/stock.ts";
 
 /** 短线档案四块的名字(资料包里的小标题、页面「可信度」的来源名) */
@@ -408,6 +411,34 @@ export function dragonBlock(symbol: string, d: StockDossier | null): { block: Bl
   return { block, gaps };
 }
 
+export interface Tier { date: string; index: number; tier: string; from: "panel" | "readings"; used?: string }
+
+/**
+ * 面板里没有这天时的情绪指数:把资料包里的当日读数按开仓读数同一套公式(open_gate.ts 的 gateRead,默认配置)折算。
+ * 读数对应:涨停家数、炸板率(炸板 ÷(涨停 + 炸板))、连板晋级率(整体)、昨日涨停溢价(昨日涨停股今日中位涨跌幅)、上涨占比、跌停家数。
+ * 和面板的口径差在来源:面板按通达信日线自算,这里用东财池子的计数;有数的分项权重不到一半就不出分(同一条规则)。
+ */
+export function readingsTier(date: string, counts: MarketInput["counts"], emotion: MarketInput["emotion"], breadth: MarketInput["breadth"]): Tier | null {
+  const zb = counts && counts.limit_up !== null && counts.broken !== null && counts.limit_up + counts.broken > 0 ? r2((counts.broken / (counts.limit_up + counts.broken)) * 100) : null;
+  const all = breadth ? breadth.up + breadth.down + breadth.flat : 0;
+  const readings = {
+    zt_count: counts?.limit_up ?? null, zb_rate: zb, promote_rate: emotion?.promote_all === null || emotion?.promote_all === undefined ? null : pct2(emotion.promote_all),
+    zt_premium: emotion?.yzt_median ?? null, up_ratio: breadth && all ? r2((breadth.up / all) * 100) : null, dt_count: counts?.limit_down ?? null,
+  };
+  const read = gateRead(readings, DEFAULT_WATCH_CONFIG.gate);
+  if (read.score === null || !read.band_label) return null;
+  const used = read.items.filter((i) => i.score !== null).map((i) => `${i.label} ${i.raw}${i.unit}`).join("、");
+  return { date, index: read.score, tier: read.band_label, from: "readings", used };
+}
+
+/** 战法面板算好了这天没有:只读面板的 meta.json(没有面板、或没有这天就不去起 Python) */
+export function panelHasDay(ctx: Pick<ServiceContext, "dataRoot">, day: string): boolean {
+  try {
+    const meta = JSON.parse(fs.readFileSync(safePath(ctx, "tactics", "panel", "meta.json"), "utf8")) as { day_info?: Record<string, unknown> };
+    return !!meta.day_info && Object.hasOwn(meta.day_info, day);
+  } catch { return false; }
+}
+
 export interface MarketDay { date: string; values: Record<string, number | null>; status: string }
 export interface MarketInput {
   date: string;
@@ -418,7 +449,8 @@ export interface MarketInput {
   emotionWhy?: string;
   series: MarketDay[];
   seriesWhy?: string;
-  tiers: { date: string; index: number; tier: string }[];
+  /** from:panel = 战法面板(和战法页同一份);readings = 面板里没有这天,用本块的当日读数按同一公式现算 */
+  tiers: Tier[];
   tiersWhy?: string;
   breadth: { up: number; down: number; flat: number } | null;
   breadthWhy?: string;
@@ -456,7 +488,8 @@ export function marketBlock(symbol: string, m: MarketInput): { block: Block; gap
     if (all) add("上涨占比", r2((m.breadth.up / all) * 100), D, { unit: "%", source: "按涨跌分布算", note: `${m.breadth.up}÷${all}` });
   } else if (m.breadthWhy) gaps.push(`短线档案：${D} 涨跌家数没取到（${m.breadthWhy}）`);
   const tierToday = m.tiers.find((t) => t.date === D);
-  if (tierToday) add("情绪指数", tierToday.index, D, { unit: "分", source: "开仓读数面板（默认配置）", note: `五档：${tierToday.tier}；固定公式折算的已发生盘面` });
+  if (tierToday) add("情绪指数", tierToday.index, D, { unit: "分", source: tierToday.from === "panel" ? "开仓读数面板（默认配置）" : "开仓读数同一公式（默认配置），用上面的当日读数现算",
+    note: `五档：${tierToday.tier}；${tierToday.from === "readings" && tierToday.used ? `用了${tierToday.used}；` : ""}固定公式折算的已发生盘面` });
   else gaps.push(`短线档案：${D} 情绪指数与档位没有（${m.tiersWhy ?? "面板里没有这天"}）`);
   // 近 5 日走向
   const LABEL: [string, string, string, (v: number) => number][] = [
@@ -473,7 +506,7 @@ export function marketBlock(symbol: string, m: MarketInput): { block: Block; gap
   }
   const missing = m.series.filter((r) => r.status === "missing").map((r) => r.date);
   if (missing.length) gaps.push(`短线档案：近 5 日里 ${missing.map(mmdd).join("、")} 的情绪读数没取到`);
-  for (const t of m.tiers) if (t.date !== D) add("近5日·情绪指数", t.index, t.date, { unit: "分", key: mmdd(t.date), source: "开仓读数面板", note: `五档：${t.tier}` });
+  for (const t of m.tiers) if (t.date !== D) add("近5日·情绪指数", t.index, t.date, { unit: "分", key: mmdd(t.date), source: t.from === "panel" ? "开仓读数面板" : "开仓读数同一公式现算", note: `五档：${t.tier}` });
   return { block, gaps };
 }
 
@@ -661,11 +694,23 @@ export async function shortlineDebateDossier(args: DebateDossierArgs): Promise<D
     return e;
   });
   const seriesP = dateP.then(async (day) => (await dailySeries(ctx, day, 5, false, limit, now)).series.map((s) => ({ date: s.date, values: s.values, status: s.status })));
-  const tiersP = seriesP.then(async (rows) => {
-    const got = await Promise.all(rows.map(async (r) => ({ date: r.date, t: await emotionTierOf(ctx, r.date, limit) })));
-    const ok = got.flatMap((g) => ("index" in g.t ? [{ date: g.date, index: g.t.index, tier: g.t.tier }] : []));
-    if (!ok.length) throw new Error(got.map((g) => ("reason" in g.t ? g.t.reason : "")).find(Boolean) ?? "面板里没有这几天");
-    return ok;
+  // 情绪指数:面板里有的日子用面板(和战法页同一份),一天一天来、不同时起几个 Python;
+  // 资料日面板里没有(网站上面板还没建好、或当天还没补到)就用本块的当日读数按同一公式现算
+  const tiersP = Promise.all([seriesP.catch(() => [] as MarketDay[]), dateP]).then(async ([rows, day]) => {
+    const out: Tier[] = [];
+    const days = [...new Set([...rows.map((r) => r.date), day])].sort();
+    for (const d of days) {
+      if (limit.aborted || !panelHasDay(ctx, d)) continue;
+      const t = await emotionTierOf(ctx, d, limit);
+      if ("index" in t) out.push({ date: d, index: t.index, tier: t.tier, from: "panel" });
+    }
+    if (!out.some((t) => t.date === day)) {
+      const [c, e, b] = await Promise.all([countsP.catch(() => null), emotionP.catch(() => null), breadthP.catch(() => null)]);
+      const t = readingsTier(day, c, e, b);
+      if (t) out.push(t);
+    }
+    if (!out.length) throw new Error(panelHasDay(ctx, day) ? "面板这天的读数不够，情绪指数没出分" : "战法面板里没有这天，当日读数也不够折算");
+    return out.sort((a, b) => a.date.localeCompare(b.date));
   });
   const breadthP = dateP.then(async (day) => {
     const r = await fetchEndpoint(ctx, { endpoint: "em_market_breadth", consistency: { mode: "prefer_cache", max_age_ms: 60_000 }, signal: limit });
@@ -698,6 +743,7 @@ export async function shortlineDebateDossier(args: DebateDossierArgs): Promise<D
   });
   const parts = [stock, theme, dragon, market];
   const blocks = parts.map((p) => p.block).filter((b) => b.evidence.length);
+  // 网站上:括号里的原因带着进程、源站、本机这类实现细节的,换成给用户看的说法(本机版原样)
   const shortGaps = [...new Set(parts.flatMap((p) => p.gaps))];
   args.progress?.("shortline", blocks.length > 0);
 

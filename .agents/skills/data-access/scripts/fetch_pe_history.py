@@ -13,7 +13,7 @@ import sys
 from datetime import date, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import (base_parser, bs_code, bs_paging_error, evidence, finish, lib_versions, parse_symbol_or_exit, quiet_stdout,
+from common import (base_parser, bs_code, bs_paging_error, bs_serial, evidence, finish, lib_versions, parse_symbol_or_exit, quiet_stdout,
                     record_error, result_skeleton, save_raw, to_float)
 
 SCRIPT = "fetch_pe_history"
@@ -30,7 +30,7 @@ def main() -> None:
         import baostock as bs
         code = bs_code(digits, market)
         end, start = date.today(), date.today() - timedelta(days=365 * args.years)
-        with quiet_stdout():
+        with bs_serial(), quiet_stdout():
             lg = bs.login()
             if lg.error_code != "0":
                 raise RuntimeError(f"baostock 登录失败 {lg.error_code} {lg.error_msg}")

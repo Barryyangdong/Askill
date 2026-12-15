@@ -428,6 +428,21 @@ function auditStageText(text: string, known: number[]): DebateNumberAudit {
   };
 }
 
+/**
+ * 关键数字格里的一个数核不核得上。先走和正文同一套三级核对;
+ * 数字识别把「5板」「2家」这类小整数带量词的当计数跳过(total 为 0),这时改成对照它引用的证据:
+ * 写出来的每个数都要等于某条被引用证据里的数值,一条都没引用、或对不上,都不算核上。
+ */
+export function verdictNumberOk(value: string, ev: readonly string[], known: number[], meta: Record<string, DebateEvidenceMeta>): boolean {
+  const a = auditStageText(value, known);
+  if (a.loose > 0 || a.badMath.length > 0) return false;
+  if (a.total > 0) return true;
+  const nums = [...value.matchAll(/-?\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));
+  if (!nums.length) return false;
+  const cited = ev.flatMap((id) => [...String(meta[id]?.value ?? "").matchAll(/-?\d+(?:\.\d+)?/g)].map((m) => Number(m[0])));
+  return nums.every((n) => cited.some((c) => Math.abs(c - n) < 1e-9));
+}
+
 /** 开一场辩论。资料包在这一刻拉一次,之后所有角色**共用这一份**。 */
 export async function startDebate(req: {
   /** 发起者的数据目录:场次存在这里,上限也按它算 */
@@ -658,8 +673,8 @@ export async function advanceDebate(
     //    但**必须让人看见**,而不是让它混在正确的数字里。
     if (withVerdict) {
       // 🔴 结构化结论里的数字和正文同一套三级核对;关键数字格只收核得上的
-      const numberOk = (v: string) => { const a = auditStageText(v, s.dossierValues); return a.total > 0 && a.loose === 0 && a.badMath.length === 0; };
-      const parsed = parseVerdict(text, { ids: s.dossierIds, numberOk });
+      const numberOk = (v: string, ev: readonly string[]) => verdictNumberOk(v, ev, s.dossierValues, s.dossierMeta ?? {});
+      const parsed = parseVerdict(text, { ids: s.dossierIds, numberOk, ...(def.spelledUnits ? { spelledUnits: def.spelledUnits } : {}) });
       outcome = { kind: "done", text: parsed.prose, audit: auditStageText([parsed.prose, ...parsed.texts].join("\n"), s.dossierValues), verdict: { value: parsed.verdict, notes: parsed.notes } };
     } else outcome = { kind: "done", text, audit: auditStageText(text, s.dossierValues) };
   } catch (e) {

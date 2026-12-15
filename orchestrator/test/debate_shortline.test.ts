@@ -12,11 +12,11 @@ import { fileURLToPath } from "node:url";
 
 import "../src/finance/register.ts";
 import { advanceDebate, allotBudget, getDebate, renderDossier, resetDebates, startDebate } from "../src/debate.ts";
-import { DOCUMENT_LIMITS, partialNote, readPublicDocument } from "../src/debate_documents.ts";
+import { DOCUMENT_LIMITS, partialNote, readPublicDocument, resetRefusedDocuments } from "../src/debate_documents.ts";
 import { parseVerdict } from "../src/debate_verdict.ts";
 import { FINANCE_DEBATE } from "../src/finance/debate_policy.ts";
 import {
-  DOSSIER_ORDER, SHORTLINE_BLOCKS, dragonBlock, marketBlock, positionsFromRaw, shrinkAnnouncements, shrinkFinancials, stockBlock, themeBlock,
+  DOSSIER_ORDER, SHORTLINE_BLOCKS, dragonBlock, marketBlock, panelHasDay, positionsFromRaw, readingsTier, shrinkAnnouncements, shrinkFinancials, stockBlock, themeBlock,
   type DayBar, type MarketInput, type QuoteFacts, type RawTheme,
 } from "../src/finance/debate_shortline.ts";
 import type { DossierDay, StockDossier } from "../src/finance/contract/stock.ts";
@@ -157,7 +157,7 @@ const MARKET: MarketInput = {
   emotion: { promote_all: 0.268, promote_1: 0.256, promote_2: 0.429, highest: 5, yzt_avg: 2.19, yzt_median: 1.94, yzt_positive: 0.61, consec_median: 1.94 },
   series: [{ date: WINDOW[18]!, values: { limit_up: 61, highest_board: 5, broken_rate: 0.22, money_effect: 1.2, promotion_1to2: 0.3, deep_loss: 20 }, status: "ok" },
     { date: DATE, values: { limit_up: 57, highest_board: 5, broken_rate: 0.2083, money_effect: 1.94, promotion_1to2: 0.256, deep_loss: 25 }, status: "ok" }],
-  tiers: [{ date: WINDOW[18]!, index: 62, tier: "活跃" }],
+  tiers: [{ date: WINDOW[18]!, index: 62, tier: "活跃", from: "panel" }],
   tiersWhy: "面板还没算到这天",
   breadth: { up: 2817, down: 2403, flat: 166 },
 };
@@ -177,6 +177,30 @@ test("大环境块:计数、晋级率换成百分数、近 5 日走向;没有的
   assert.ok(cold.gaps.some((g) => /盘中读数，收盘前还会变/.test(g)));
   assert.ok(cold.gaps.includes("短线档案：2026-12-11 涨停 / 炸板 / 跌停家数没取到（东财池子拒连）"));
   assert.ok(cold.gaps.includes("短线档案：近 5 日情绪走向没取到（没在时限内取到）"));
+});
+
+test("情绪指数:战法面板里没有这天时,用本块的当日读数按开仓读数同一公式现算;网站上的缺口原因不出现「本机」这类说法", () => {
+  const t = readingsTier(DATE, MARKET.counts, MARKET.emotion, MARKET.breadth)!;
+  // 涨停 57 家、炸板率 20.83%、晋级率 26.8%、昨日涨停中位 1.94%、上涨占比 52.3%、跌停 6 家 → 按权重平均 63.8 分,落在「活跃」
+  assert.equal(t.from, "readings");
+  assert.ok(Math.abs(t.index - 63.8) <= 0.1, String(t.index));
+  assert.equal(t.tier, "活跃");
+  assert.match(t.used ?? "", /涨停家数 57家/);
+  const m = marketBlock(SYM, { ...MARKET, tiers: [t] });
+  const e = field(m.block, "情绪指数")!;
+  assert.equal(e.value, t.index);
+  assert.match(String((e as { source?: string }).source), /同一公式.*现算/);
+  assert.ok(!m.gaps.some((g) => /情绪指数/.test(g)));
+  // 读数太少(有数的分项权重不到一半)就不出分,照实写缺口
+  assert.equal(readingsTier(DATE, { limit_up: 57, broken: null, limit_down: null }, null, null), null);
+  // 面板只认 meta 里记着的日子;没有面板不起 Python
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "vra-panel-"));
+  made.push(root);
+  assert.equal(panelHasDay({ dataRoot: root }, DATE), false);
+  fs.mkdirSync(path.join(root, "tactics", "panel"), { recursive: true });
+  fs.writeFileSync(path.join(root, "tactics", "panel", "meta.json"), JSON.stringify({ day_info: { [DATE]: {} } }));
+  assert.equal(panelHasDay({ dataRoot: root }, DATE), true);
+  assert.equal(panelHasDay({ dataRoot: root }, WINDOW[18]!), false);
 });
 
 test("不带个人数据:四块里没有持仓、成本、自选这类字段;取数只用个股档案的公共部分", () => {
@@ -327,6 +351,38 @@ test("超过整份下载上限的 PDF 按区间只读前几页,缺口写清读�
     try {
       await assert.rejects(readPublicDocument(`http://127.0.0.1:${(plain.address() as { port: number }).port}/b.pdf`), /文档超过 8MB，按页读取也没成（文档不支持按区间读取/);
     } finally { plain.close(); }
+    // 分发节点头一次出错(503):隔一下再要一次就给了;请求头像浏览器、来源页是站点自己
+    let refused = 0;
+    const seen: { ua?: string; referer?: string }[] = [];
+    const picky = http.createServer((req, res) => {
+      seen.push({ ua: req.headers["user-agent"], referer: req.headers.referer });
+      const m = /bytes=(\d+)-(\d+)/.exec(req.headers.range ?? "");
+      if (!m) { res.writeHead(200, { "content-length": pdf.length }); res.end(pdf); return; }
+      if (refused++ === 0) { res.writeHead(503); res.end(); return; }
+      const a = Number(m[1]), b = Math.min(Number(m[2]), pdf.length - 1);
+      res.writeHead(206, { "content-range": `bytes ${a}-${b}/${pdf.length}`, "content-length": b - a + 1 });
+      res.end(pdf.subarray(a, b + 1));
+    });
+    await new Promise<void>((r2) => picky.listen(0, "127.0.0.1", r2));
+    try {
+      const port = (picky.address() as { port: number }).port;
+      const got = await readPublicDocument(`http://127.0.0.1:${port}/c.pdf`);
+      assert.equal(got.ranged, true);
+      assert.match(got.text, /第 1 页：Page 1 body text/);
+      assert.ok(refused >= 2);
+      assert.ok(seen.every((h) => /Mozilla/.test(h.ua ?? "") && h.referer === `http://127.0.0.1:${port}/`));
+    } finally { picky.close(); }
+    // 拒绝(403):不重试;同一个地址几个小时内不再去要,直接说没读
+    let hits = 0;
+    const deny = http.createServer((req, res) => { hits++; if (!req.headers.range) { res.writeHead(200, { "content-length": pdf.length }); res.end(pdf); return; } res.writeHead(403); res.end(); });
+    await new Promise<void>((r2) => deny.listen(0, "127.0.0.1", r2));
+    try {
+      const u = `http://127.0.0.1:${(deny.address() as { port: number }).port}/d.pdf`;
+      await assert.rejects(readPublicDocument(u), /按页读取也没成（文档站点拒绝读取（HTTP 403））/);
+      assert.equal(hits, 2, "整份一次、区间一次,403 不重试");
+      await assert.rejects(readPublicDocument(u), /拒绝读取/);
+      assert.equal(hits, 2, "记住了,不再去要");
+    } finally { deny.close(); resetRefusedDocuments(); }
   } finally { Object.assign(DOCUMENT_LIMITS, saved); server.close(); }
   assert.ok(whole >= 1);
   assert.equal(partialNote("年报", { pages: 5, readPages: 5 }), "年报：正文较长，只摘了一段，不代表全文核查");

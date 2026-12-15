@@ -51,8 +51,56 @@ export interface DebateVerdict {
 export interface VerdictCheck {
   /** 本场资料包里真有的证据编号 */
   ids: readonly string[];
-  /** 这段文字里的数字是否都有着落(对得上资料包,或写了算式且重算通过),且至少有一个数字 */
-  numberOk: (text: string) => boolean;
+  /**
+   * 这段文字里的数字是否都有着落(对得上资料包,或写了算式且重算通过),且至少有一个数字。
+   * ev 是这一格引用的证据编号:小整数带量词(数字识别按计数跳过的那种)要和它引用的证据值对上
+   */
+  numberOk: (text: string, ev: readonly string[]) => boolean;
+  /** 垂类补充的量词:汉字数字后面跟着它就算「把读数写成了汉字」(Core 已有亿、万、倍、元、家、只、次、名、百分点等) */
+  spelledUnits?: readonly string[];
+}
+
+const SPELLED_UNITS = ["亿", "万", "千", "百分点", "倍", "元", "家", "只", "次", "名"];
+const CN_DIGIT = "零〇一二两三四五六七八九十百千";
+/**
+ * 把读数写成汉字的片段(「三点七二亿」「零点七三亿」「两家」),给结构化结论核对用:这样写躲开了数字核对。
+ * 只认两种:带「点」的小数;汉字数字紧跟量词。单个「一」后面跟家 / 次 / 只 / 名不算(「一家独大」「一次性」是普通说法)。
+ */
+export function spelledNumbers(text: string, extraUnits: readonly string[] = []): string[] {
+  const units = [...SPELLED_UNITS, ...extraUnits].sort((a, b) => b.length - a.length).map((u) => u.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  const re = new RegExp(`[${CN_DIGIT}]+点[${CN_DIGIT}]+(?:${units})?|[${CN_DIGIT}]+(?:${units})`, "g");
+  return [...text.matchAll(re)].map((m) => m[0]).filter((x) => !/^一(?:家|次|只|名)$/.test(x));
+}
+
+const CN_VALUE: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+/** 汉字整数(到千位):「五」「十二」「二十」「一百零五」;认不出返回 null */
+function cnInt(t: string): number | null {
+  if (!t) return null;
+  if (/^[零〇一二两三四五六七八九]+$/.test(t) && t.length > 1) return Number([...t].map((c) => CN_VALUE[c]).join(""));
+  let total = 0, cur = 0;
+  for (const c of t) {
+    if (c in CN_VALUE) cur = CN_VALUE[c]!;
+    else if (c === "十" || c === "百" || c === "千") { total += (cur || 1) * (c === "十" ? 10 : c === "百" ? 100 : 1000); cur = 0; }
+    else return null;
+  }
+  return total + cur;
+}
+
+/**
+ * 把写成汉字的读数换回阿拉伯数字:「三点七二亿」→「3.72 亿」、「五板」→「5 板」。认不出的那段原样留着。
+ * 换回来以后照常过数字核对 —— 核得上才用,核不上就当没有出处。
+ */
+export function respell(text: string, extraUnits: readonly string[] = []): string {
+  let out = text;
+  for (const x of spelledNumbers(text, extraUnits)) {
+    const m = new RegExp(`^([${CN_DIGIT}]+)(?:点([${CN_DIGIT}]+))?(.*)$`).exec(x);
+    if (!m) continue;
+    const whole = cnInt(m[1]!);
+    const frac = m[2] ? [...m[2]].map((c) => CN_VALUE[c]) : [];
+    if (whole === null || frac.some((d) => d === undefined)) continue;
+    out = out.replace(x, ` ${whole}${frac.length ? `.${frac.join("")}` : ""} ${m[3]}`.replace(/ $/, ""));
+  }
+  return out.replace(/^ /, "").replace(/\s{2,}/g, " ");
 }
 
 export interface VerdictParse {
@@ -158,9 +206,16 @@ export function parseVerdict(text: string, check: VerdictCheck): VerdictParse {
   const keep = (...s: (string | undefined)[]) => { for (const x of s) if (x) texts.push(x); };
   const list = (v: unknown, max: number): unknown[] => (Array.isArray(v) ? v.slice(0, max) : []);
 
+  const spelled = (t: string) => spelledNumbers(t, check.spelledUnits).length > 0;
+  let respelled = 0;
   const headlineRaw = str(o.headline, 120);
   let headline = "";
-  if (headlineRaw && evOf([], headlineRaw)) {
+  // 一句话结论把读数写成汉字:换回阿拉伯数字后和资料核得上就用换后的,核不上整句不用(页面退回只按倾向写大字)
+  if (headlineRaw && spelled(headlineRaw)) {
+    respelled++;
+    const fixed = respell(headlineRaw, check.spelledUnits);
+    if (!spelled(fixed) && evOf([], fixed) && check.numberOk(fixed, [])) { headline = shorten(fixed, 40); keep(headline); }
+  } else if (headlineRaw && evOf([], headlineRaw)) {
     headline = shorten(headlineRaw, 40);
     keep(headline);
   }
@@ -175,13 +230,21 @@ export function parseVerdict(text: string, check: VerdictCheck): VerdictParse {
   const points = (v: unknown): VerdictPoint[] => list(v, 4).flatMap((x) => {
     if (!x || typeof x !== "object") return [];
     const p = x as Record<string, unknown>;
-    const title = str(p.title, 40);
+    let title = str(p.title, 40);
     if (!title) return [];
     const basis = str(p.basis, 160) ?? "";
     const status = asStatus(p.status);
     const rebuttal = status === "stands" ? undefined : str(p.rebuttal ?? p.refuted_by, 160) ?? undefined;
     const ev = evOf(p.ev, title, basis, rebuttal ?? "");
     if (!ev) return [];
+    // 标题把读数写成汉字(躲数字核对):先换回阿拉伯数字,和这条引用的证据核得上就用;
+    // 核不上换成依据句的头一个分句;依据里也没有合适的,就去掉写成汉字的那段
+    if (spelled(title)) {
+      respelled++;
+      const fixed = respell(title, check.spelledUnits);
+      title = !spelled(fixed) && check.numberOk(fixed, ev) ? fixed : plainTitle(title, basis, check.spelledUnits);
+      if (!title) return [];
+    }
     keep(title, basis, rebuttal);
     return [{ title, basis, status, ...(rebuttal ? { rebuttal } : {}), ev }];
   });
@@ -206,7 +269,7 @@ export function parseVerdict(text: string, check: VerdictCheck): VerdictParse {
     const ev = evOf(n.ev, value, label);
     if (!ev) return [];
     // 🔴 数字格里只放核得上的数:对得上资料包,或写了能重算的算式
-    if (!check.numberOk(value)) { unsourced.push(`${label} ${value}`); return []; }
+    if (!check.numberOk(value, ev)) { unsourced.push(`${label} ${value}`); return []; }
     return [{ value, label, favors: (asSide(n.favors, true) ?? "neutral"), ev }];
   }).slice(0, 6);
   const watch: VerdictWatch[] = list(o.watch, 4).flatMap((x) => {
@@ -225,10 +288,24 @@ export function parseVerdict(text: string, check: VerdictCheck): VerdictParse {
   const gaps = lines(o.gaps, 4);
   const confidence = o.confidence === "high" || o.confidence === "low" ? o.confidence : "medium";
 
+  if (respelled) notes.push(`有 ${respelled} 处把数字写成了汉字（这样写躲开了数字核对），已换回阿拉伯数字并核对，核不上的改用依据里的原话或去掉`);
   if (badRef) notes.push(`有 ${badRef} 条结论引用了本场资料里没有的证据编号，已去掉`);
   if (gated) notes.push(`有 ${gated} 条内容触发产出红线，已去掉`);
   if (unsourced.length) notes.push(`这些数字在资料里找不到出处，没有放进关键数字：${unsourced.join("、")}`);
   return { prose, verdict: { lean, confidence, headline, holds_if, breaks_if, pro, con, agreed, numbers, watch, gaps }, notes, texts };
+}
+
+/**
+ * 不合格标题的替代:依据句的头一个分句(去掉证据编号,2–16 字、没有汉字数字);不行就把标题里写成汉字的那段去掉,
+ * 剩下不到 2 个字返回空(这条论点不要了)
+ */
+export function plainTitle(title: string, basis: string, units: readonly string[] = []): string {
+  const head = basis.replace(/\s*[[【〔][^\]】〕]*\b(?:ev|calc)-[^\]】〕]*[\]】〕]/g, "").split(/[，,；;。：]/)[0]!.trim();
+  if (head.length >= 2 && head.length <= 16 && !spelledNumbers(head, units).length) return head;
+  let t = title;
+  for (const x of spelledNumbers(title, units)) t = t.replace(x, "");
+  t = t.replace(/[的为是达至近约共逾超]+$/, "").trim();
+  return t.length >= 2 ? t : "";
 }
 
 /** 一句话截到 max 字以内:优先在标点处断 */

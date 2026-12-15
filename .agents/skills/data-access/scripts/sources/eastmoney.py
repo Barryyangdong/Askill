@@ -413,7 +413,9 @@ def eastmoney_stock_news(code: str, page_size: int = 20) -> list[dict]:
             rows = _stock_news_request(digits, page_size, browser_profile=browser_profile)
         except (RequestException, ValueError) as exc:
             # 不把第三方异常正文（可能含代理凭据）送入报告。
-            outcomes.append(f"请求失败（{type(exc).__name__}）")
+            # 解析这一步抛的 ValueError 是本文件自己写的说明（如「返回非预期 JSONP」），带上它才查得出是哪一步不对
+            own = isinstance(exc, ValueError) and not isinstance(exc, RequestException) and str(exc).startswith("东财新闻")
+            outcomes.append(f"请求失败（{type(exc).__name__}{'：' + str(exc)[:40] if own else ''}）")
             failed = True
             continue
         if rows:

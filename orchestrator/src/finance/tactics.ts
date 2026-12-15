@@ -30,6 +30,7 @@ import { spawn } from "node:child_process";
 import { safePath, ServiceError, type ServiceContext } from "../service.ts";
 import { redact } from "../service_redact.ts";
 import { fetchEnv } from "../config.ts";
+import { withSpawnSlot } from "../spawn_limit.ts";
 import { type Coordination, coordination, type Release } from "../coordination.ts";
 import { registerView } from "../views.ts";
 import { declareDocKind, userStore } from "../user_store.ts";
@@ -174,6 +175,15 @@ function shapeReply(raw: unknown): PyReply | null {
  * 用 `close` 而不是 `exit`：`exit` 时 stdout 可能还没读完，会拿到截断的 JSON。
  */
 function spawnModule(ctx: PyCtx, module: string, args: string[], stdin: string | null, opts: PyOpts): Promise<PyReply> {
+  // 短调用(开仓读数、指标目录、面板状态这类 30 秒内的)和取数的一次一进程共用子进程名额(spawn_limit.ts):
+  // 一个长任务里同时起好几个 Python 会撞上小容器的内存上限。回测、面板更新这类长任务另有自己的名额上限,不在这里排
+  if (opts.timeoutMs > QUICK_TIMEOUT_MS) return runModule(ctx, module, args, stdin, opts);
+  const wait = AbortSignal.any([...(opts.signal ? [opts.signal] : []), AbortSignal.timeout(opts.timeoutMs)]);
+  return withSpawnSlot(() => runModule(ctx, module, args, stdin, opts), wait)
+    .catch((): PyReply => ({ ok: false, error: opts.signal?.aborted ? "已取消" : `排队超过 ${Math.round(opts.timeoutMs / 1000)} 秒没轮到，没跑` }));
+}
+
+function runModule(ctx: PyCtx, module: string, args: string[], stdin: string | null, opts: PyOpts): Promise<PyReply> {
   return new Promise((resolve) => {
     if (opts.signal?.aborted) { resolve({ ok: false, error: "已取消" }); return; }
     const child = spawn(ctx.python, ["-m", module, ...args], {

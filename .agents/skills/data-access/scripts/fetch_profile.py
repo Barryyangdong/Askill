@@ -16,7 +16,7 @@ import sys
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import (EM_PUSH2_HOSTS, UA, base_parser, bs_code, bs_paging_error, em_multi_host, em_secid, evidence, finish,
+from common import (EM_PUSH2_HOSTS, UA, base_parser, bs_code, bs_paging_error, bs_serial, em_multi_host, em_secid, evidence, finish,
                     lib_versions, parse_symbol_or_exit, quiet_stdout, record_error, result_skeleton, save_raw,
                     tencent_code, to_float, today_str)
 
@@ -61,7 +61,7 @@ def _bs_rows(rs, what: str) -> list:
 def part_baostock(digits, market, out_dir, timeout, res):
     import baostock as bs
     code = bs_code(digits, market)
-    with quiet_stdout():
+    with bs_serial(), quiet_stdout():
         lg = bs.login()
         if lg.error_code != "0":
             raise RuntimeError(f"baostock 登录失败 {lg.error_code} {lg.error_msg}")

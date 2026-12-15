@@ -5,8 +5,8 @@ import path from "node:path";
 import { after, test } from "node:test";
 
 import "../src/finance/register.ts";
-import { advanceDebate, getDebate, resetDebates, startDebate, type DebateState } from "../src/debate.ts";
-import { parseVerdict, splitVerdictBlock } from "../src/debate_verdict.ts";
+import { advanceDebate, getDebate, resetDebates, startDebate, verdictNumberOk, type DebateState } from "../src/debate.ts";
+import { parseVerdict, plainTitle, respell, spelledNumbers, splitVerdictBlock } from "../src/debate_verdict.ts";
 import { upsertRecord } from "../src/ledger.ts";
 import { debateArchiveData, latestArchivedComparison, type ServiceContext } from "../src/service.ts";
 import { currentPlugin } from "../src/plugin.ts";
@@ -179,4 +179,77 @@ test("归档数据行:藏在注释里,不打断比较基线的读取", async () 
   await upsertRecord(D, "note", { category: "debate", title: "多空辩论 · 000721", body });
   const prev = await latestArchivedComparison({ dataRoot: D } as ServiceContext, currentPlugin().debate!, "000721");
   assert.equal(prev!.text, "这一次的判断");
+});
+
+test("把读数写成汉字:带「点」的小数、汉字数字加量词都认出来;普通说法不误伤", () => {
+  assert.deepEqual(spelledNumbers("一字封单三点七二亿"), ["三点七二亿"]);
+  assert.deepEqual(spelledNumbers("三日榜净买零点七三亿"), ["零点七三亿"]);
+  assert.deepEqual(spelledNumbers("全市场最高五板", ["板", "连板"]), ["五板"]);
+  assert.deepEqual(spelledNumbers("题材只剩两家", []), ["两家"]);
+  assert.deepEqual(spelledNumbers("三连板晋级", ["板", "连板"]), ["三连板"]);
+  for (const ok of ["一字板封死", "一家独大", "三日榜净买入", "一进二成功", "首板换手", "十字星", "5 板为全市场最高连板"]) assert.deepEqual(spelledNumbers(ok, ["板", "连板"]), [], ok);
+});
+
+test("标题把数字写成汉字:换成依据的头一句;依据太长就去掉那段;一句话结论整句不用", () => {
+  assert.equal(plainTitle("全市场最高五板", "5 板为全市场最高连板，两个归因题材内按板数与首封时间均排第 1 [ev-x]", ["板"]), "5 板为全市场最高连板");
+  assert.equal(plainTitle("一字封单三点七二亿", "首封末封同为 09:25、开板 0 次，收盘封单 3.72 亿元，封成比 2.71 倍"), "一字封单");
+  assert.equal(plainTitle("三日榜净买零点七三亿", "12-11 三日榜买卖席位合计净额 +0.73 亿元，机构席位 +0.23 亿元"), "三日榜净买");
+  assert.equal(plainTitle("五板", "", ["板"]), "");
+  const json = verdictJson({
+    headline: "多方论据略占优，封单三点七二亿",
+    pro: [
+      { title: "一字封单三点七二亿", basis: "换手只有 2.93%，首封末封同为 09:25、开板 0 次", status: "stands", ev: ["ev-turn"] },
+      { title: "全市场最高五板", basis: "市净率 52.3 倍", status: "stands", ev: ["ev-pb"] },
+    ],
+  });
+  const r = parseVerdict(reply(json), { ...check, spelledUnits: ["板"] });
+  assert.equal(r.verdict?.headline, "");
+  assert.deepEqual(r.verdict?.pro.map((p) => p.title), ["换手只有 2.93%", "市净率 52.3 倍"]);
+  assert.ok(r.notes.some((n) => /3 处把数字写成了汉字/.test(n)), r.notes.join("\n"));
+});
+
+test("关键数字:「5板」「2家」这类小整数带量词,对照它引用的证据值核对", () => {
+  const meta = { "ev-top": { field: "最高连板", value: "5板" }, "ev-n": { field: "题材当日涨停家数", value: "2家" }, "ev-other": { field: "当日连板数", value: "4板" } };
+  const known = [5, 2, 4, 3.72];
+  assert.equal(verdictNumberOk("5板", ["ev-top"], known, meta), true);
+  assert.equal(verdictNumberOk("2家", ["ev-n"], known, meta), true);
+  assert.equal(verdictNumberOk("5板", ["ev-other"], known, meta), false);
+  assert.equal(verdictNumberOk("5板", [], known, meta), false);
+  assert.equal(verdictNumberOk("五板", ["ev-top"], known, meta), false);
+  // 大一些的数照旧走和正文同一套核对
+  assert.equal(verdictNumberOk("3.72亿元", ["ev-other"], known, meta), true);
+  assert.equal(verdictNumberOk("3.75亿元", ["ev-other"], known, meta), false);
+});
+
+test("真实一场(000721,脱敏)回放:「最高连板 5板」「题材涨停家数 2家」核得上;汉字写的数字标题换掉;关键数字不超过 6 个", () => {
+  const fx = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "..", "..", "desktop", "test", "fixtures", "debate-real-000721.json"), "utf8")) as {
+    state: { evidence: Record<string, { field: string; value: string }>; verdict: Record<string, unknown> & { numbers: unknown[] } };
+  };
+  const ev = fx.state.evidence;
+  const known = Object.values(ev).flatMap((e) => [...String(e.value).matchAll(/-?\d+(?:\.\d+)?/g)].map((m) => Number(m[0])));
+  const v = { ...fx.state.verdict, numbers: [
+    ...fx.state.verdict.numbers,
+    { value: "5板", label: "最高连板", favors: "pro", ev: ["ev-sl-de1ecebe6f87"] },
+    { value: "2家", label: "题材涨停家数", favors: "con", ev: ["ev-sl-fcd29faf0577"] },
+  ] };
+  const r = parseVerdict(reply(JSON.stringify(v)), { ids: Object.keys(ev), numberOk: (x, e) => verdictNumberOk(x, e, known, ev), spelledUnits: ["板", "连板"] });
+  const labels = r.verdict!.numbers.map((n) => n.label);
+  assert.ok(labels.includes("最高连板") && labels.includes("题材涨停家数"), labels.join("、"));
+  assert.ok(r.verdict!.numbers.length <= 6);
+  assert.ok(!r.notes.some((n) => /找不到出处/.test(n)), r.notes.join("\n"));
+  const titles = r.verdict!.pro.map((p) => p.title);
+  assert.ok(titles.every((t) => !spelledNumbers(t, ["板", "连板"]).length), titles.join("、"));
+  // 换回阿拉伯数字后和这条引用的证据核得上:用换后的
+  assert.deepEqual(titles, ["全市场最高 5 板", "一字封单 3.72 亿", "三日榜净买 0.73 亿"]);
+  assert.ok(r.notes.some((n) => /3 处把数字写成了汉字/.test(n)));
+});
+
+test("汉字读数换回阿拉伯数字", () => {
+  assert.equal(respell("一字封单三点七二亿"), "一字封单 3.72 亿");
+  assert.equal(respell("三日榜净买零点七三亿"), "三日榜净买 0.73 亿");
+  assert.equal(respell("全市场最高五板", ["板"]), "全市场最高 5 板");
+  assert.equal(respell("题材涨停十二家"), "题材涨停 12 家");
+  assert.equal(respell("一百零五名"), "105 名");
+  assert.equal(respell("两家"), "2 家");
+  assert.equal(respell("一字板封死", ["板"]), "一字板封死");
 });

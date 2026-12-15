@@ -3,6 +3,7 @@ import { backgroundInSeparateProcess } from "./background_services.ts";
 import { recordSource } from "./source_health.ts";
 import { cachedRunRow, forgetRun } from "./run_index.ts";
 import { PyWorkerError, PyWorkerPool, type PyWorkerReply, type PyWorkerStats } from "./pyworker.ts";
+import { withSpawnSlot } from "./spawn_limit.ts";
 import { pruneRawRing, rawRingPolicy } from "./raw_retention.ts";
 import { documentDossier } from "./debate_documents.ts";
 import {retrievalFocus} from "./retrieval_focus.ts";
@@ -439,7 +440,24 @@ const KILL_GRACE_MS = 2_000;
  * ③ 起不来(ENOENT / EACCES)要报 spawn_failed —— 与旧的 `p.error` 分支同一个错误码。
  * ⚠️ 用 `close` 而不是 `exit`:`exit` 时 stdout 可能还没读完,会拿到截断的 JSON。
  */
-function runFetchProcess(
+async function runFetchProcess(
+  cmd: string,
+  argv: string[],
+  opts: { cwd: string; env: Record<string, string>; timeout: number; input?: string; signal?: AbortSignal },
+): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  // 🔴 先占子进程名额(spawn_limit.ts):一个长任务同时起七八个 Python 会撞上小容器的内存上限。
+  //    排队时间也算进这次的时限,排不到就照实报,不无限等
+  const wait = AbortSignal.any([...(opts.signal ? [opts.signal] : []), AbortSignal.timeout(opts.timeout)]);
+  try {
+    return await withSpawnSlot(() => spawnFetchProcess(cmd, argv, opts), wait);
+  } catch (e) {
+    if (!(e instanceof Error) || e.name !== "AbortError") throw e;
+    if (opts.signal?.aborted) throw new ServiceError("cancelled", "取数已取消");
+    throw new ServiceError("spawn_failed", `排队等取数进程超过 ${Math.round(opts.timeout / 1000)} 秒，没起来`);
+  }
+}
+
+function spawnFetchProcess(
   cmd: string,
   argv: string[],
   opts: { cwd: string; env: Record<string, string>; timeout: number; input?: string; signal?: AbortSignal },
@@ -1481,41 +1499,88 @@ export async function debateDossier(ctx: ServiceContext, symbol: string, id: str
   return { envelopes: [...out.envelopes], gaps: [...out.gaps], sources: [...out.sources] };
 }
 
+/**
+ * 辩论资料包里端点取数的时间预算:每个端点首取 timeoutMs,没取到时只要离开始还没过 budgetMs、剩下的时间够 minRetryMs,就重试一次。
+ * 测试、评测可调。
+ */
+export const debateFetchLimits = { budgetMs: 75_000, timeoutMs: 25_000, minRetryMs: 6_000 };
+/**
+ * 主来源连续没取到几次之后,备用来源先上(本进程里记;过了 preferMs 再让主来源先试,好了就换回来)。
+ * 主来源在某台服务器上一直取不到时(比如源站对这台机器的出口返回的不是预期格式),每一场都先白等它一次没有意义。
+ */
+export const debateFallbackPolicy = { afterFails: 2, preferMs: 6 * 3600_000 };
+const primaryFails = new Map<string, { fails: number; at: number }>();
+/** 测试用:忘掉各主来源的连续失败记录 */
+export function resetDebateFallbacks(): void { primaryFails.clear(); }
+
 async function debateEndpointDossier(ctx: ServiceContext, def: NonNullable<ReturnType<typeof currentPlugin>["debate"]>, symbol: string, id: string, signal: AbortSignal | undefined, step: (title: string, ok: boolean) => void) {
   const envelopes: { script?: string; evidence?: unknown[] }[] = [];
   const gaps: string[] = [];
   /** 每类来源取得怎么样:页面「可信度」一栏据此写「用了几类资料、几类没取全」 */
   const sources: { name: string; status: "ok" | "partial" | "failed" }[] = [];
-  await Promise.all(def.dossierEndpoints.map(async (ep) => {
-    if (signal?.aborted) throw new ServiceError("cancelled", "辩论请求已取消");
+  const began = Date.now();
+  type Got = { env: { script?: string; evidence?: unknown[]; status?: unknown; extra?: { degraded?: unknown } } | null; why: string };
+  const cancelled = () => new ServiceError("cancelled", "辩论请求已取消");
+  /** 取一次:抛错和信封 failed 都算没取到(why 写原因) */
+  const once = async (endpoint: string, timeout: number): Promise<Got> => {
+    if (signal?.aborted) throw cancelled();
     try {
-      const r = await fetchEndpoint(ctx, { endpoint: ep, symbol, session: id, timeout_ms: 25000, consistency: { mode: "fresh" }, signal });
-      envelopes.push(r.envelope as { script?: string; evidence?: unknown[] });
-      // 端点自己的说明在 extra.degraded 里(信封顶层没有这个键)
-      const env = r.envelope as { status?: unknown; extra?: { degraded?: unknown } };
-      const why = env.extra?.degraded;
-      if (env.status !== "ok") gaps.push(`${ep}:${String(env.status)}${why ? ` — ${String(why)}` : ""}`);
+      const r = await fetchEndpoint(ctx, { endpoint, symbol, session: id, timeout_ms: timeout, consistency: { mode: "fresh" }, signal });
+      return { env: r.envelope as Got["env"] & object, why: "" };
     } catch (e) {
-      if (signal?.aborted) throw new ServiceError("cancelled", "辩论请求已取消");
-      gaps.push(`${ep}:取数失败 — ${redact(e instanceof Error ? e.message : String(e), 120)}`);
+      if (signal?.aborted) throw cancelled();
+      return { env: null, why: `取数失败 — ${redact(e instanceof Error ? e.message : String(e), 120)}` };
     }
+  };
+  const failedOf = (g: Got) => !g.env || g.env.status === "failed";
+  /** 取一次,没取到且预算还够就再取一次(并发、内存紧时偶发的失败,隔一会儿再取多半就有了) */
+  const withRetry = async (endpoint: string): Promise<Got> => {
+    const first = await once(endpoint, debateFetchLimits.timeoutMs);
+    const left = debateFetchLimits.budgetMs - (Date.now() - began);
+    if (!failedOf(first) || left < debateFetchLimits.minRetryMs) return first;
+    return once(endpoint, Math.min(debateFetchLimits.timeoutMs, left));
+  };
+  const hasRows = (g: Got) => !failedOf(g) && Array.isArray(g.env!.evidence) && g.env!.evidence.length > 0;
+  await Promise.all(def.dossierEndpoints.map(async (ep) => {
+    if (signal?.aborted) throw cancelled();
     const alternate = def.fallbackEndpoints?.[ep];
-    let recovered = false;
-    if (alternate && (gaps.some(g => g.startsWith(`${ep}:failed`) || g.startsWith(`${ep}:取数失败`)))) {
-      try {
-        const result = await fetchEndpoint(ctx, { endpoint: alternate, symbol, session: id, timeout_ms: 30000, consistency: { mode: "fresh" }, signal });
-        const alt = result.envelope as { script?: string; evidence?: unknown[]; status?: string };
-        envelopes.push(alt);
-        recovered = Boolean(alt.evidence?.length);
-        gaps.push(recovered ? `${ep}：主来源未完成，本轮改用备用来源 ${alternate}；不等于事实核实` : `${alternate}：备用来源未返回可用条目`);
-      } catch {
-        signal?.throwIfAborted();
-        gaps.push(`${alternate}：备用来源未完成`);
+    const streak = primaryFails.get(ep);
+    const preferAlternate = !!alternate && !!streak && streak.fails >= debateFallbackPolicy.afterFails && Date.now() - streak.at < debateFallbackPolicy.preferMs;
+    const notePrimary = (ok: boolean) => {
+      if (ok) primaryFails.delete(ep);
+      else primaryFails.set(ep, { fails: (primaryFails.get(ep)?.fails ?? 0) + 1, at: Date.now() });
+    };
+    let used: Got | null = null;
+    let viaAlternate = false;
+    // 主来源最近一直取不到:备用来源先上,取到了就不再去等主来源
+    if (preferAlternate) {
+      const alt = await once(alternate!, debateFetchLimits.timeoutMs);
+      if (hasRows(alt)) { used = alt; viaAlternate = true; }
+    }
+    if (!used) {
+      const main = await withRetry(ep);
+      notePrimary(!failedOf(main));
+      used = main;
+      if (failedOf(main) && alternate && !preferAlternate) {
+        const alt = await once(alternate, debateFetchLimits.timeoutMs);
+        if (hasRows(alt)) { used = alt; viaAlternate = true; }
       }
     }
-    const own = gaps.filter(g => g.startsWith(`${ep}:`));
-    sources.push({ name: ep, status: !own.length ? "ok" : recovered || own.every(g => /^[^:]+:partial/.test(g)) ? "partial" : "failed" });
-    step(ep, recovered || !gaps.some(g => g.startsWith(`${ep}:`)));
+    let status: "ok" | "partial" | "failed";
+    if (used.env && (viaAlternate || !failedOf(used))) {
+      envelopes.push(used.env);
+      // 换了备用来源、而且取到了:对使用者来说这类资料就是取到了,不算缺口(资料包里每条照旧写明来源)
+      const st = viaAlternate ? "ok" : String(used.env.status);
+      const why = used.env.extra?.degraded;
+      if (st !== "ok") gaps.push(`${ep}:${st}${why ? ` — ${String(why)}` : ""}`);
+      status = st === "ok" ? "ok" : st === "partial" ? "partial" : "failed";
+    } else {
+      if (used.env) envelopes.push(used.env);
+      gaps.push(alternate ? `${ep}:failed — 主来源和备用来源都没取到` : `${ep}:${used.env ? "failed" : used.why}`);
+      status = "failed";
+    }
+    sources.push({ name: ep, status });
+    step(ep, status !== "failed");
   }));
   envelopes.sort((a, b) => def.dossierEndpoints.indexOf(a.script ?? "") - def.dossierEndpoints.indexOf(b.script ?? ""));
   if (def.documents) {

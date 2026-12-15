@@ -10,22 +10,24 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from common import TZ_SH, bs_code, bs_paging_error, norm_ticker, quiet_stdout  # noqa: E402
+from common import TZ_SH, bs_code, bs_paging_error, bs_serial, norm_ticker, quiet_stdout  # noqa: E402
 from sources._http import dump_json_bytes, record_raw  # noqa: E402
 
 
 @contextmanager
 def bs_session():
     import baostock as bs
-    with quiet_stdout():
-        lg = bs.login()
-    if lg.error_code != "0":
-        raise RuntimeError(f"baostock 登录失败: {lg.error_code} {lg.error_msg}")
-    try:
-        yield bs
-    finally:
+    # 登录到登出整段跨进程串行:别的进程这时登录会把这个会话挤掉(见 common.bs_serial)
+    with bs_serial():
         with quiet_stdout():
-            bs.logout()
+            lg = bs.login()
+        if lg.error_code != "0":
+            raise RuntimeError(f"baostock 登录失败: {lg.error_code} {lg.error_msg}")
+        try:
+            yield bs
+        finally:
+            with quiet_stdout():
+                bs.logout()
 
 
 def _rs_rows(rs) -> list[dict]:

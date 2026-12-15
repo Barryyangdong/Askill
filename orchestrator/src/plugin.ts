@@ -420,6 +420,8 @@ export interface Plugin {
      * 结构化部分由 Core 解析、逐条核对证据编号、数字和产出红线;解析不了就只用正文,不让整场失败。
      */
     readonly verdictStage?: string;
+    /** 结构化结论里汉字数字后面跟着这些量词,就算「把读数写成了汉字」(Core 已认亿、万、倍、元、家、只、次、名等;垂类补自己的) */
+    readonly spelledUnits?: readonly string[];
     /** 「数据截至」取哪条证据的所属期:脚本名 + 字段名。不声明 = 不写截至日 */
     readonly asOf?: { readonly script: string; readonly field: string };
     readonly archive?: { kind: string; category: string; title: string; sourcePage?: string };
@@ -848,6 +850,7 @@ export const PLUGIN_SCHEMA = {
         outputLanguage: { enum: ["zh"] },
         comparisonStage: NONBLANK,
         verdictStage: NONBLANK,
+        spelledUnits: strArray({ maxItems: 12 }),
         asOf: { type: "object", additionalProperties: false, required: ["script", "field"], properties: { script: NONBLANK, field: NONBLANK } },
         archive: { type: "object", additionalProperties: false, required: ["kind", "category", "title"], properties: { kind: NONBLANK, category: NONBLANK, title: NONBLANK, sourcePage: {type:"string",pattern:"^/[a-z0-9-]+$"} } },
         fallbackEndpoints: { type: "object", additionalProperties: NONBLANK },

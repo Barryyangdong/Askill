@@ -56,10 +56,52 @@ export const DOCUMENT_LIMITS = { wholeBytes: 8 * 1024 * 1024, rangeBudgetBytes: 
 
 class DocumentTooLarge extends Error { constructor() { super("文档太大，整份下载放弃"); } }
 
+/**
+ * 取公开文档时带的请求头:浏览器常见的写法,来源页写成文档站点自己。
+ * 有的文档站点(及其分发节点)对不像浏览器的区间请求直接回 403;不带任何凭据、不跟随跳转照旧。
+ */
+export function documentHeaders(url: string, range?: string): Record<string, string> {
+  let origin = "";
+  try { origin = new URL(url).origin; } catch { /* 交给 fetch 报错 */ }
+  return {
+    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+    Accept: "application/pdf,*/*;q=0.8",
+    ...(origin ? { Referer: `${origin}/` } : {}),
+    ...(range ? { Range: range } : {}),
+  };
+}
+/** 文件大小的说法(约多少 MB);不到 1MB 或不知道就不写 */
+const sizeText = (bytes: number) => (Number.isFinite(bytes) && bytes >= 1024 * 1024 ? `约 ${Math.round(bytes / 1024 / 1024)}MB` : "");
+
+/**
+ * 拒过的文档(HTTP 403):记几个小时,这段时间不再去要。
+ * 分发节点对同一份大文件反复的区间请求会封掉这个地址(实测 403、带禁止码),越试封得越久;记下来直接说没读,不再白等。
+ */
+const refused = new Map<string, number>();
+export const REFUSED_MS = 6 * 3600_000;
+export function resetRefusedDocuments(): void { refused.clear(); }
+function wasRefused(url: string): boolean {
+  const at = refused.get(url);
+  if (at === undefined) return false;
+  if (Date.now() - at < REFUSED_MS) return true;
+  refused.delete(url);
+  return false;
+}
+function noteRefused(url: string, status: number): void { if (status === 403) refused.set(url, Date.now()); }
+
 /** 按字节区间取:只认 206 + 合法 Content-Range;总下载量有上限,超了就停 */
 async function rangeBytes(url: string, begin: number, end: number, signal: AbortSignal, spent: { bytes: number }) {
   if (spent.bytes + (end - begin) > DOCUMENT_LIMITS.rangeBudgetBytes) throw new Error("按页读取的下载量到了上限");
-  const response = await fetch(url, { signal, redirect: "error", credentials: "omit", headers: { Range: `bytes=${begin}-${end - 1}` } });
+  if (wasRefused(url)) throw new Error("文档站点拒绝读取（HTTP 403）");
+  // 区间请求偶尔碰上分发节点出错(5xx):隔一下换一次连接再试一次;403 是拒绝,再要只会封得更久,不重试
+  let response = await fetch(url, { signal, redirect: "error", credentials: "omit", headers: documentHeaders(url, `bytes=${begin}-${end - 1}`) });
+  noteRefused(url, response.status);
+  if (response.status >= 500) {
+    await response.body?.cancel().catch(() => {});
+    await new Promise(r => setTimeout(r, 400));
+    response = await fetch(url, { signal, redirect: "error", credentials: "omit", headers: { ...documentHeaders(url, `bytes=${begin}-${end - 1}`), Connection: "close" } });
+  }
+  if (response.status === 403) { await response.body?.cancel().catch(() => {}); throw new Error("文档站点拒绝读取（HTTP 403）"); }
   if (response.status !== 206) { await response.body?.cancel().catch(() => {}); throw new Error(`文档不支持按区间读取（HTTP ${response.status}）`); }
   const data = new Uint8Array(await response.arrayBuffer());
   spent.bytes += data.length;
@@ -92,12 +134,15 @@ async function openRanged(url: string, signal: AbortSignal) {
 
 export async function readPublicDocument(url: string, signal?: AbortSignal, focus:readonly string[]=[]) {
   const bounded = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(18000)]);
-  let task: ReturnType<typeof getDocument>; let ranged = false;
+  let task: ReturnType<typeof getDocument>; let ranged = false; let size = Number.NaN;
   let failed: Promise<never> = new Promise<never>(() => {});
   try {
-    const response = await fetch(url, { signal: bounded, redirect: "error", credentials: "omit" });
-    if (!response.ok || !response.body) throw new Error(`文档返回 HTTP ${response.status}`);
+    if (wasRefused(url)) throw new Error("文档站点拒绝读取（HTTP 403），几小时内不再去要");
+    const response = await fetch(url, { signal: bounded, redirect: "error", credentials: "omit", headers: documentHeaders(url) });
+    noteRefused(url, response.status);
+    if (!response.ok || !response.body) { await response.body?.cancel().catch(() => {}); throw new Error(`文档返回 HTTP ${response.status}`); }
     const declared = Number(response.headers.get("content-length") ?? Number.NaN);
+    size = declared;
     const reader = response.body.getReader();
     const chunks: Uint8Array[] = []; let bytes = 0;
     try {
@@ -116,7 +161,7 @@ export async function readPublicDocument(url: string, signal?: AbortSignal, focu
     if (!(error instanceof DocumentTooLarge)) throw error;
     // 太大的文件不整份下载,改成按区间只读前几页;服务器不支持区间读取就照实说没读
     try { ({ task, failed } = await openRanged(url, bounded)); ranged = true; }
-    catch (e) { bounded.throwIfAborted(); throw new Error(`文档超过 8MB，按页读取也没成（${e instanceof Error ? e.message : "未知原因"}）`); }
+    catch (e) { bounded.throwIfAborted(); throw new Error(`文档超过 8MB${sizeText(size) ? `（${sizeText(size)}）` : ""}，按页读取也没成（${e instanceof Error ? e.message : "未知原因"}）`); }
   }
   // 到点或区间取不到时不干等:pdf.js 的等待不跟 signal 走,自己比一比谁先到
   let onAbort: () => void = () => {};
@@ -125,7 +170,7 @@ export async function readPublicDocument(url: string, signal?: AbortSignal, focu
   bounded.addEventListener("abort", onAbort, { once: true });
   const guard = <T,>(p: Promise<T>) => Promise.race([p, stopped, failed]);
   // 按页读取一页都没读成:原因前面写明是大文件按页读取没成,页面才能说清
-  const rangedFail = (e: unknown) => new Error(`文档超过 8MB，按页读取也没成（${e instanceof Error ? e.message : "未知原因"}）`);
+  const rangedFail = (e: unknown) => new Error(`文档超过 8MB${sizeText(size) ? `（${sizeText(size)}）` : ""}，按页读取也没成（${e instanceof Error ? e.message : "未知原因"}）`);
   try {
     bounded.throwIfAborted();
     const doc = await guard(task.promise).catch((e: unknown) => { throw ranged ? rangedFail(e) : e; });
@@ -161,7 +206,9 @@ export function partialNote(title: string, r: { pages: number; readPages: number
 export async function documentDossier(envelopes: DossierEnvelope[], policy: DocumentPolicy, signal?: AbortSignal, focus:readonly string[]=[]) {
   const candidates = documentCandidates(envelopes, policy,focus);
   const gaps: string[] = [];
-  const results = await Promise.all(candidates.map(async item => {
+  // 一份一份读:几份大 PDF 同时在本进程里解析,内存会一下子涨上去(小内存容器里正是这一步和取数挤在一起)
+  const results: (DossierEnvelope | null)[] = [];
+  for (const item of candidates) results.push(await (async () => {
     try {
       const result = await readPublicDocument(item.url, signal,focus);
       const id = crypto.createHash("sha256").update(item.url+(focus.length?JSON.stringify(focus):"")).digest("hex").slice(0, 12);
@@ -173,7 +220,7 @@ export async function documentDossier(envelopes: DossierEnvelope[], policy: Docu
       gaps.push(`${item.title}：正文未读到（${error instanceof Error ? error.message : "提取失败"}）`);
       return null;
     }
-  }));
+  })());
   if (!candidates.length) gaps.push("未找到符合本轮条件的可读正文附件；不能据此认定没有相关事件");
   return { envelopes: results.filter((e): e is NonNullable<typeof e> => e !== null), gaps };
 }
