@@ -145,6 +145,30 @@ def test_broken_primary_uses_tencent_with_real_market_filters(monkeypatch):
         S.parse_tencent_suggestions('alert("not data")')
 
 
+def test_tencent_fallback_keeps_star_market(monkeypatch):
+    """腾讯把科创板标成 GP-A-KCB；只认 GP-A 时东财一不通，搜中芯国际只剩港股（用户反映搜不到科创的票）"""
+    payload = 'v_hint="sh~688981~\\u4e2d\\u82af\\u56fd\\u9645~zxgj~GP-A-KCB^hk~00981~\\u4e2d\\u82af\\u56fd\\u9645~zxgj~GP";'
+    def broken(*_a):
+        raise ConnectionError("reset")
+    monkeypatch.setattr(em, "suggest_rows", broken)
+    monkeypatch.setattr(S, "tencent_suggest_rows", lambda _q: S.parse_tencent_suggestions(payload))
+    got = S.build({"query": "中芯国际"})
+    assert [(m["symbol"], m["board"]) for m in got["matches"]] == [("688981", "科创板"), ("00981.HK", "港股")]
+
+
+def test_primary_retried_once_before_fallback(monkeypatch):
+    tries = []
+    def flaky(keyword, count=10):
+        tries.append(keyword)
+        if len(tries) == 1:
+            raise ConnectionError("reset")
+        return [{"Code": "688560", "Name": "明冠新材", "MktNum": "1", "SecurityTypeName": "科创板", "PinYin": "MGXC"}]
+    monkeypatch.setattr(em, "suggest_rows", flaky)
+    monkeypatch.setattr(S, "tencent_suggest_rows", lambda _q: pytest.fail("东财重试成功就不该换腾讯"))
+    got = S.build({"query": "明冠新材"})
+    assert got["source"] == "东财搜索联想" and [m["symbol"] for m in got["matches"]] == ["688560"] and len(tries) == 2
+
+
 @pytest.mark.parametrize("q, pick, reason", [
     ("AAPL", "AAPL", "代码一致"),
     ("gzmt", "600519", "拼音一致"),
