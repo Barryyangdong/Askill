@@ -269,7 +269,7 @@ class TestThemeTree:
 
     def test_top_bounds(self, monkeypatch):
         monkeypatch.setattr(S, "review_day", lambda d: "2026-10-09")
-        for bad in (2, 31):
+        for bad in (2, 201):
             with pytest.raises(ValueError, match="top"):
                 T.build_themes("2026-10-09", top=bad)
 

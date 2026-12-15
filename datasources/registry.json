@@ -579,6 +579,30 @@
       "market": [
         "CN"
       ],
+      "source": "sina",
+      "compliance": "cn-public",
+      "module": "sina",
+      "mapper_module": "mappers_cn",
+      "symbol_kind": "cn6",
+      "symbol_param": "code",
+      "stages": {},
+      "enabled": true,
+      "id": "sina_stock_news",
+      "cache_max_age_sec": 900,
+      "title": "新浪个股新闻(东财个股新闻的独立备源)",
+      "layer": "5 新闻",
+      "function": "sina_stock_news",
+      "mapper": "sina_stock_news_map",
+      "endpoint_label": "vip.stock.finance.sina.com.cn/corp/go.php/vCB_AllNewsStock",
+      "args": {
+        "page_size": 20
+      },
+      "notes": "只取列表页的标题、时间、原文链接,不读正文;媒体标题不是核实过的事实"
+    },
+    {
+      "market": [
+        "CN"
+      ],
       "source": "eastmoney",
       "compliance": "cn-public",
       "module": "eastmoney",
@@ -4189,9 +4213,10 @@
       "cache_settles_at": "15:00+08:00",
       "args": {
         "date": null,
-        "days": 5
+        "days": 5,
+        "tags": null
       },
-      "notes": "计算型端点:取数层确定性计算(非 calc DAG);信封结构同 cn_shortline_themes。题材按涨停原因串里的标签归组(滤掉国企改革、破净等属性词),同义不同名的标签分开算。某天涨停池或原因没取到按缺数(None)处理、标 partial,不当 0;东财涨停池只留约一个月,更早的日子会缺。days 3–10,默认 5(约 2×days 次请求)。已收盘的日子长期缓存;没收盘的那一天一律 partial"
+      "notes": "计算型端点:取数层确定性计算(非 calc DAG);信封结构同 cn_shortline_themes。题材按涨停原因串里的标签归组(滤掉国企改革、破净等属性词),同义不同名的标签分开算。某天涨停池或原因没取到按缺数(None)处理、标 partial,不当 0;东财涨停池只留约一个月,更早的日子会缺。days 3–10,默认 5(约 2×days 次请求)。tags 可点名最多 8 个题材,不在前几名里也列出。已收盘的日子长期缓存;没收盘的那一天一律 partial"
     },
     {
       "id": "em_market_trend",

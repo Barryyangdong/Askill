@@ -338,8 +338,9 @@ def theme_tree(date: str, prev: Optional[str] = None, top: int = 10) -> dict:
 def build_themes(date: Optional[str] = None, top: int = 10) -> dict:
     d = S.review_day(date)
     top = int(top)
-    if not 3 <= top <= 30:
-        raise ValueError("top 要在 3–30 之间")
+    # 页面默认列 10 个;多空辩论要找冷门题材里的票,一次列全(上限 200)
+    if not 3 <= top <= 200:
+        raise ValueError("top 要在 3–200 之间")
     prev = S.prev_trade_date(d)
     return {"date": d, "prev_date": prev, "settled": S.is_settled(d), "top": top, "tree": theme_tree(d, prev, top)}
 

@@ -264,3 +264,34 @@ def sina_board_flow(board_type: str = "industry") -> dict:
                      "net": _f(x.get("netamount")), "inflow": _f(x.get("inamount")), "outflow": _f(x.get("outamount")), "net_ratio": pct(x.get("ratioamount")),
                      "leader": str(x.get("ts_name") or ""), "leader_pct": pct(x.get("ts_changeratio")), "_raw": ref})
     return {"board_type": board_type, "rows": rows}
+
+
+# ---------- 个股新闻(东财个股新闻取不到时的独立备源) ----------
+_NEWS_ROW = re.compile(r"(\d{4}-\d{2}-\d{2})(?:&nbsp;|\s)+(\d{2}:\d{2})(?:&nbsp;|\s)*<a[^>]*href=['\"](https?://[^'\"\s]+)['\"][^>]*>(.*?)</a>", re.S)
+
+
+def sina_stock_news(code: str, page_size: int = 20) -> list[dict]:
+    """新浪个股资讯列表页:[{title, time(YYYY-MM-DD HH:MM 北京时间), url, source="新浪财经"}],最新在前。
+    只取列表页上的标题、时间、原文链接,不读正文;页面没有列表时报错,不当成没有新闻。"""
+    if type(page_size) is not int or not 1 <= page_size <= 60:
+        raise ValueError("page_size 必须为 1..60 的整数")
+    symbol = _sina_symbol(code)
+    r = http_get(f"https://vip.stock.finance.sina.com.cn/corp/go.php/vCB_AllNewsStock/symbol/{symbol}.phtml", headers=_HDR, timeout=15, encoding="gbk", ext="html")
+    r.raise_for_status()
+    return parse_stock_news_html(r.text, page_size, getattr(r, "_vra_raw_ref", None))
+
+
+def parse_stock_news_html(text: str, page_size: int = 20, raw_ref: Optional[str] = None) -> list[dict]:
+    from html import unescape
+    start = text.find('class="datelist"')
+    if start < 0:
+        raise RuntimeError("新浪个股资讯页没有新闻列表(页面结构变了或被拦截)")
+    end = text.find("</ul>", start)
+    rows = []
+    for day, hm, url, title in _NEWS_ROW.findall(text[start: end if end > 0 else None]):
+        title = unescape(re.sub(r"<[^>]+>", "", title)).strip()
+        if title:
+            rows.append({"title": title, "time": f"{day} {hm}", "url": url, "source": "新浪财经", "_raw": raw_ref})
+        if len(rows) >= page_size:
+            break
+    return rows

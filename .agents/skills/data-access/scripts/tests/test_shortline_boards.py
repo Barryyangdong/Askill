@@ -160,7 +160,7 @@ class TestBoardLadder:
 DATES = ["2026-09-28", "2026-09-29", "2026-09-30", "2026-10-08", "2026-10-09"]
 
 
-def _rotation(monkeypatch, per_day: dict, *, days: int = 5, settled: bool = True) -> dict:
+def _rotation(monkeypatch, per_day: dict, *, days: int = 5, settled: bool = True, tags=None) -> dict:
     """per_day: 日期 → ([(代码, 板数, 原因)...] 或 None = 池子没取到 或 "noreason")"""
     def zt_pool(d):
         v = per_day.get(d)
@@ -176,7 +176,7 @@ def _rotation(monkeypatch, per_day: dict, *, days: int = 5, settled: bool = True
     monkeypatch.setattr(S, "review_day", lambda d: DAY)
     monkeypatch.setattr(S, "trade_dates_ending_at", lambda end, n: DATES[-n:])
     monkeypatch.setattr(S, "is_settled", lambda d: settled)
-    return B.build_theme_rotation(DAY, days)
+    return B.build_theme_rotation(DAY, days, tags)
 
 
 def _day(**tags) -> list:
@@ -216,6 +216,15 @@ class TestThemeRotation:
         per = {d: _day(甲=(2, 1), 乙=(2, 1), 丙=(1, 1)) for d in DATES}
         th = {t["tag"]: t for t in _rotation(monkeypatch, per)["rotation"]["themes"]}
         assert th["甲"]["ranks"][-1] == th["乙"]["ranks"][-1] == 1 and th["丙"]["ranks"][-1] == 3
+
+    def test_named_tags_listed_beyond_top(self, monkeypatch):
+        many = {f"题{i:02d}": (2, 1) for i in range(B._ROTATION_TOP)}
+        per = {d: _day(**many, 冷门=(1, 1)) for d in DATES}
+        assert "冷门" not in [t["tag"] for t in _rotation(monkeypatch, per)["rotation"]["themes"]]
+        got = {t["tag"]: t for t in _rotation(monkeypatch, per, tags=["冷门", "不存在"])["rotation"]["themes"]}
+        assert got["冷门"]["series"] == [1, 1, 1, 1, 1] and "不存在" not in got
+        with pytest.raises(ValueError, match="tags"):
+            B.build_theme_rotation(DAY, 5, ["x"] * 9)
 
     def test_faded_needs_two_yesterday(self, monkeypatch):
         per = {d: _day(甲=(1, 1)) for d in DATES}

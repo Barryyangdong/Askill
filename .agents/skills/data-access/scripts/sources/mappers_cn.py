@@ -532,3 +532,13 @@ def news_flash_map(result: dict, ctx: dict) -> dict:
     st = "partial" if failures else "ok"
     return out(evs, extra={"items": items, "sources_ok": ok, "failures": failures}, status=st,
                degraded=(f"{'、'.join(str(f.get('source')) for f in failures)} 这次没取到" if failures else None))
+
+
+def sina_stock_news_map(result: list, ctx: dict) -> dict:
+    """新浪个股新闻 → 每条一条标题证据(record_key = 原文链接,note 带时间 / 来源 / 链接),和东财个股新闻同一字段名。
+    是媒体标题,不是核实过的事实;列表为空只说明这页没有条目。"""
+    if not result:
+        return empty("新浪个股资讯页没有返回条目;不代表该公司没有新闻")
+    evs = text_items(ctx, result, field="news_title", title_key="title", date_key="time", key_of=lambda r: str(r.get("url") or r.get("title"))[:160],
+                     limit=int(ctx["args"].get("limit", 30)), extra_keys=("time", "source", "url"))
+    return out(evs, extra={"count": len(result), "independent_of": "em_stock_news"})

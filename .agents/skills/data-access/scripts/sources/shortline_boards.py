@@ -203,7 +203,7 @@ def _status(series: list[Optional[int]]) -> tuple[str, Optional[int], bool]:
     return "窗口内首次出现", 1, False
 
 
-def theme_rotation(date: str, days: int) -> dict:
+def theme_rotation(date: str, days: int, tags: Optional[list[str]] = None) -> dict:
     if not S.is_settled(date):
         return {"available": False, "reason": f"{date} 还没收盘：题材轮动按收盘后的涨停池算，收盘后再看"}
     dates = S.trade_dates_ending_at(date, days)
@@ -244,9 +244,12 @@ def theme_rotation(date: str, days: int) -> dict:
     # 今天确定是 0 才算退下去(今天有票缺原因的,没出现的题材是 None,不补)
     faded = sorted((x for x in themes if x["series"][-1] == 0 and len(x["series"]) >= 2 and (x["series"][-2] or 0) >= _FADED_MIN),
                    key=lambda x: (-(x["series"][-2] or 0), x["tag"]))[:_ROTATION_FADED]
+    # 点名要看的题材(多空辩论里这只票所属的冷门题材):不在前几名里也列出
+    shown = {x["tag"] for x in active + faded}
+    extra = [x for x in themes if x["tag"] in set(tags or []) and x["tag"] not in shown]
     missing = [x["date"] for x in per if not x["available"]]
     return {
-        "available": True, "dates": dates, "days": [_day_head(x) for x in per], "themes": active + faded,
+        "available": True, "dates": dates, "days": [_day_head(x) for x in per], "themes": active + faded + extra,
         "tag_count": len(themes), "missing_days": missing,
         "partial_days": [x["date"] for x in per if x["available"] and x["unknown"]],
         "prev_available": bool(prev_day and prev_day["available"]),
@@ -259,13 +262,15 @@ def _day_head(x: dict) -> dict:
     return {"date": x["date"], "available": True, "limit_up": x["limit_up"], "covered": x["covered"], "top": x["top"], "unknown": x["unknown"]}
 
 
-def build_theme_rotation(date: Optional[str] = None, days: int = 5) -> dict:
-    """端点 `cn_shortline_theme_rotation` 的入口。"""
+def build_theme_rotation(date: Optional[str] = None, days: int = 5, tags: Optional[list[str]] = None) -> dict:
+    """端点 `cn_shortline_theme_rotation` 的入口。tags:另外点名要列出的题材(最多 8 个),不在前几名里也给。"""
     d = S.review_day(date)
     n = int(days)
     if not ROTATION_DAYS[0] <= n <= ROTATION_DAYS[1]:
         raise ValueError(f"days 要在 {ROTATION_DAYS[0]}–{ROTATION_DAYS[1]} 之间")
-    return {"date": d, "days": n, "settled": S.is_settled(d), "rotation": theme_rotation(d, n)}
+    if tags is not None and (not isinstance(tags, list) or len(tags) > 8 or not all(isinstance(t, str) and 0 < len(t) <= 40 for t in tags)):
+        raise ValueError("tags 要是最多 8 个题材名的列表")
+    return {"date": d, "days": n, "settled": S.is_settled(d), "rotation": theme_rotation(d, n, tags)}
 
 
 def render_theme_rotation(r: dict) -> str:
