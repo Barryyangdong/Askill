@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { SquareTerminal } from "lucide-react";
 import type { DigestVersion, DigestWindow } from "../../../../../orchestrator/src/finance/contract/news.ts";
@@ -8,6 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { Tabs } from "@/components/ui/Tabs";
 import { SaveNoteButton } from "@/components/ui/SaveNoteButton";
 import { beijingText } from "../../../core/lib/beijingTime.ts";
+import { digestsKey, digestsQuery } from "./queries";
 
 const WINDOWS: { key: DigestWindow; label: string }[] = [
   { key: "pre", label: "盘前" },
@@ -42,17 +44,17 @@ export function DigestView({ v }: { v: DigestVersion }) {
  */
 export function DigestPanel({ day }: { day: string }) {
   const [window, setWindow] = useState<DigestWindow>("all");
-  const [versions, setVersions] = useState<DigestVersion[]>([]);
+  const client = useQueryClient();
+  // 已存版本走统一查询层（本机生成的，只在内存里）：切走再回来直接摆出来；取不到当没有
+  const versions: DigestVersion[] = useQuery(digestsQuery(day)).data ?? [];
   const [pick, setPick] = useState(0);
   const [running, setRunning] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    const c = new AbortController();
-    setVersions([]); setPick(0); setErr(null);
-    backend.newsDigests(day, c.signal).then((r) => setVersions(r.versions)).catch(() => {});
-    return () => { c.abort(); abort.current?.abort(); };
+    setPick(0); setErr(null);
+    return () => { abort.current?.abort(); };
   }, [day]);
 
   const start = async () => {
@@ -63,7 +65,7 @@ export function DigestPanel({ day }: { day: string }) {
     setRunning(true); setErr(null);
     try {
       const v = await backend.newsDigestStart(day, window, c.signal);
-      setVersions((list) => [v, ...list]); setPick(0);
+      client.setQueryData<DigestVersion[]>(digestsKey(day), (list) => [v, ...(list ?? [])]); setPick(0);
     } catch (e) {
       if (!c.signal.aborted) setErr(e instanceof Error ? e.message : "生成失败");
     } finally { if (abort.current === c) setRunning(false); }

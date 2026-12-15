@@ -1,28 +1,23 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { RefreshCw, Loader2, ExternalLink, AlertCircle, Star } from "lucide-react";
-import { useArchiveThenRefresh } from "../../../core/data/useArchiveThenRefresh";
 import { Button } from "@/components/ui/Button";
 import { Tabs } from "@/components/ui/Tabs";
 import { StockLink } from "@/components/StockLink";
 import { api, ApiError, type Announcement, type NewsItem } from "@/lib/api";
-import { backend } from "@/lib/backend";
+import { refreshQueries, takeRefresh } from "@/lib/query/cached";
+import { queryKeys } from "@/lib/query/keys";
 import { allFailedMessage, gatherWatchFeed } from "@/lib/watchFeed";
 import { loadWatch, watchNameOf } from "@/lib/watchlist";
 import { ANN_CATEGORIES, annCategory, type AnnCategory } from "@/lib/newsDesk/filters";
 import { cn } from "@/lib/utils";
+import { holdingCodesQuery } from "./queries";
 
 interface FeedRow { code: string; name: string; when: string; title: string; meta?: string; url?: string; cat?: AnnCategory }
-interface Feed { rows: FeedRow[]; failed: string[] }
+interface Feed { rows: FeedRow[]; failed: string[]; depNote?: string | null }
 const MAX_ROWS = 80;
 
-/** 持仓里的 A 股代码。🔴 只在本机页面上用来汇总公告，不登记进页面上下文、不进 AI */
-async function holdingCodes(): Promise<string[]> {
-  try {
-    const v = await backend.holdings("average");
-    return v.holdings.map((h) => h.symbol).filter((s) => /^\d{6}$/.test(s));
-  } catch { return []; }
-}
 
 const ts = (s: string) => {
   const raw = (s || "").trim();
@@ -36,18 +31,17 @@ const ts = (s: string) => {
  * 只做公开信息聚合，标的都是用户自己的，不预置、不推荐。
  */
 export function MyStocksNews({ kind, focused, onKind }: { kind: "filings" | "news"; focused?: string; onKind: (k: "filings" | "news") => void }) {
+  const client = useQueryClient();
   const [watch, setWatch] = useState<string[]>(() => (focused ? [focused] : loadWatch()));
-  const [held, setHeld] = useState<string[]>([]);
+  // 持仓里的 A 股代码。🔴 只在本机页面上用来汇总公告，不登记进页面上下文、不进 AI；查询在 own 下，只在页面内存里
+  const heldRead = useQuery({ ...holdingCodesQuery, enabled: !focused });
+  const held = focused ? [] : heldRead.data ?? [];
   const [cat, setCat] = useState<AnnCategory | "全部">("全部");
-  const [depNote, setDepNote] = useState<string | null>(null);
-  useEffect(() => { if (!focused) void holdingCodes().then(setHeld); }, [focused]);
   const codes = focused ? [focused] : [...new Set([...watch, ...held])];
   const heldSet = new Set(held);
 
-  const load = useCallback(async (doRefresh: boolean): Promise<Feed> => {
-    const cs = codes;
+  const load = async (cs: string[], doRefresh: boolean): Promise<Feed> => {
     if (!cs.length) return { rows: [], failed: [] };
-    setDepNote(null);
     const nameOf: Record<string, string> = {};
     for (const c of cs) { const n = watchNameOf(c); if (n) nameOf[c] = n; }
     try {
@@ -67,7 +61,7 @@ export function MyStocksNews({ kind, focused, onKind }: { kind: "filings" | "new
     } else {
       const g = await gatherWatchFeed<NewsItem>(cs, (c) => api.news(c, doRefresh));
       const dep = g.errors.find((e): e is ApiError => e instanceof ApiError && e.status === 501);
-      if (dep && g.got.every((x) => !x.items.length)) { setDepNote(dep.message); return { rows: [], failed: [] }; }
+      if (dep && g.got.every((x) => !x.items.length)) return { rows: [], failed: [], depNote: dep.message };
       if (g.failed.length === cs.length) throw new Error(allFailedMessage(cs.length, "的新闻", g.errors));
       failed = g.failed;
       for (const { code: c, items } of g.got) for (const x of items) out.push({ code: c, name: nameOf[c] || c, when: x.发布时间 || "", title: x.新闻标题 || "", url: x.新闻链接 });
@@ -75,10 +69,25 @@ export function MyStocksNews({ kind, focused, onKind }: { kind: "filings" | "new
     // 按真实时间倒序：多新闻源的时间字符串格式不统一，字典序会排乱
     out.sort((p, q) => ts(q.when) - ts(p.when));
     return { rows: out.slice(0, MAX_ROWS), failed };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kind, codes.join(",")]);
+  };
 
-  const { data, err, loading, refreshing, staleNote, refresh: rerun } = useArchiveThenRefresh<Feed>(load, [kind, codes.join(",")]);
+  // 统一查询层（own 前缀：标的是自己的自选和持仓，只在页面内存里，不进浏览器存储）：
+  // 切走再回来、在公告和新闻之间来回切直接摆缓存里的；「刷新」带 refresh 让后端也重取
+  const queryKey = queryKeys.own.any("my-stocks-news", kind, codes.join(","));
+  const read = useQuery({
+    queryKey,
+    queryFn: ({ queryKey: key }) => load(codes, takeRefresh(key)),
+    enabled: codes.length > 0,
+    staleTime: 5 * 60_000,
+  });
+  const data = read.data ?? null;
+  const why = read.isError ? (read.error instanceof Error ? read.error.message : String(read.error)) : null;
+  const loading = codes.length > 0 && !data && read.isFetching;
+  const refreshing = Boolean(data) && read.isFetching;
+  const err = data ? null : why;
+  const staleNote = data && why ? `刷新没成功（${why}）——下面仍是上一次的存档` : null;
+  const depNote = data?.depNote ?? null;
+  const rerun = () => { void refreshQueries(client, { queryKey, exact: true }); };
   const all = data?.rows ?? [];
   const rows = kind === "filings" && cat !== "全部" ? all.filter((r) => r.cat === cat) : all;
   const failed = data?.failed ?? [];
@@ -86,7 +95,7 @@ export function MyStocksNews({ kind, focused, onKind }: { kind: "filings" | "new
   const refresh = () => {
     const cs = focused ? [focused] : loadWatch();
     if (cs.join(",") !== watch.join(",")) setWatch(cs); else rerun();
-    if (!focused) void holdingCodes().then(setHeld);
+    if (!focused) void client.invalidateQueries({ queryKey: holdingCodesQuery.queryKey, exact: true });
   };
   const counts = new Map<AnnCategory, number>();
   for (const r of all) if (r.cat) counts.set(r.cat, (counts.get(r.cat) ?? 0) + 1);

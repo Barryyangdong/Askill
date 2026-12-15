@@ -1,6 +1,8 @@
 import { RefreshCw, Loader2, ExternalLink } from "lucide-react";
-import { useArchiveThenRefresh } from "../../../core/data/useArchiveThenRefresh";
-import { backend, type Envelope } from "@/lib/backend";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { backend, withSignal, type Envelope } from "@/lib/backend";
+import { cachedQuery, refreshQueries, type CachedQuery } from "@/lib/query/cached";
+import { queryKeys } from "@/lib/query/keys";
 import { api, type MacroProbability } from "@/lib/api";
 import { Button } from "@/components/ui/Button";
 import { shortlineEvents, plainGuide, SHORTLINE_EVENT_TOPICS } from "@/lib/newsDesk/events";
@@ -109,14 +111,62 @@ export function EventsSection({ ev, today }: { ev: EventsState; today: string })
   );
 }
 
+const minute = 60_000;
+/**
+ * 政策与外围的三份公开读数：本机后台按节拍取好，这里读快照（进统一缓存、浏览器记住上一次，打开先摆出来再换新的）；
+ * 「刷新」= 带 refresh 让后端也重取。新鲜期比后台的节拍短一点：新闻联播 10 分钟、外围快讯 2 分钟、事件概率 10 分钟。
+ */
+export const cctvQuery = cachedQuery<{ day: string; lines: Line[] }, void>({
+  key: () => queryKeys.market.panel("cctv-news"),
+  id: () => "cctv",
+  fetch: (_, { signal, refresh }) => withSignal(signal, () => backend.fetch("cctv_news", { args: { with_content: true }, refresh })).then((x) => cctvLines(x.envelope)),
+  remember: () => true,
+  rememberValue: (v) => v.lines.length > 0,
+  acrossPeriods: true,
+  ttl: (v) => (v.lines.length ? 10 * minute : minute),
+});
+export const wscnQuery = cachedQuery<Line[], void>({
+  key: () => queryKeys.market.panel("wscn-global"),
+  id: () => "wscn",
+  fetch: (_, { signal, refresh }) => withSignal(signal, () => backend.fetch("wscn_lives", { args: { channel: "global-channel", limit: 40 }, refresh })).then((x) => wscnLines(x.envelope)),
+  remember: () => true,
+  rememberValue: (v) => v.length > 0,
+  acrossPeriods: true,
+  ttl: () => 2 * minute,
+});
+export const macroQuery = cachedQuery<MacroProbability, void>({
+  key: () => queryKeys.market.panel("macro-probability"),
+  id: () => "macro",
+  fetch: (_, { refresh }) => api.macroProbability(refresh),
+  remember: () => true,
+  acrossPeriods: true,
+  ttl: () => 10 * minute,
+});
+
+/** 查询 → 栏目要的几样（和原来 useArchiveThenRefresh 的形状一样）：已有内容时重取失败只另记一句，内容留着 */
+function useOutside<T>(query: CachedQuery<T, void>): Omit<EventsState, "data"> & { data: T | null } {
+  const client = useQueryClient();
+  const read = useQuery(query.options());
+  const why = read.isError ? (read.error instanceof Error ? read.error.message : String(read.error)) : null;
+  const has = read.data !== undefined;
+  return {
+    data: has ? read.data! : null,
+    err: has ? null : why,
+    loading: !has && read.isFetching,
+    refreshing: has && read.isFetching,
+    staleNote: has && why ? `刷新没成功（${why}）——下面仍是上一次的存档` : null,
+    refresh: () => { void refreshQueries(client, { queryKey: query.key(), exact: true }); },
+  };
+}
+
 /**
  * 政策与外围：新闻联播（次日政策题材的来源，每晚 20:05 后后台自动取）、隔夜外盘快讯、
  * 预测市场对利率 / 宏观数据 / 股指大宗的定价（只留未到结算日的）。只陈述原文和定价，不做解读。
  */
 export function OutsidePanel({ today }: { today: string }) {
-  const cctv = useArchiveThenRefresh((r) => backend.fetch("cctv_news", { args: { with_content: true }, refresh: r }).then((x) => cctvLines(x.envelope)), []);
-  const wscn = useArchiveThenRefresh((r) => backend.fetch("wscn_lives", { args: { channel: "global-channel", limit: 40 }, refresh: r }).then((x) => wscnLines(x.envelope)), []);
-  const ev = useArchiveThenRefresh<MacroProbability>((r) => api.macroProbability(r), []);
+  const cctv = useOutside(cctvQuery);
+  const wscn = useOutside(wscnQuery);
+  const ev = useOutside(macroQuery);
 
   return (
     <div className="grid gap-6 lg:grid-cols-2">

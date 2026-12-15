@@ -3,32 +3,40 @@
  * 这一条给出当天盘中的几个读数（涨停 / 炸板 / 跌停、上涨 / 下跌家数，取自后端的 review_pulse），
  * 并说明下面是哪一天的数据、给「去今日页」和「切到收盘」两个出口。交易时段每 60 秒取一次。
  */
-import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { JourneyLink as Link } from "@/components/JourneyLink";
 import { Num } from "@/components/ui/Num";
-import { backend, type PageResult } from "@/lib/backend";
+import { backend, withSignal, type PageResult } from "@/lib/backend";
+import { cachedQuery, staleRefetch } from "@/lib/query/cached";
+import { queryKeys } from "@/lib/query/keys";
 import { exchangeHeadline, parseReview } from "@/lib/marketReview";
 import { fallbackNotice } from "../tense";
 import { beijingText } from "../../../../core/lib/beijingTime.ts";
 
-type Pulse = { state: "loading" } | { state: "done"; page: PageResult } | { state: "failed"; why: string };
+/**
+ * 盘中读数：公开行情，进统一缓存（只在内存，按交易阶段隔开 —— 盘中读数过一个阶段就不算数，不记进浏览器）。
+ * 交易时段 30 秒内算新鲜、每 60 秒重取一次；不在交易时段 5 分钟。来回切页面直接摆缓存里的，不再从「还在取」开始。
+ */
+export const livePulseQuery = cachedQuery<PageResult, void>({
+  key: () => queryKeys.market.panel("review-pulse"),
+  id: () => "review-pulse",
+  fetch: (_, { signal, refresh }) => withSignal(signal, () => backend.page("review_pulse", { mode: "live", ...(refresh ? { refresh: true } : {}) })),
+  ttl: page => page.context?.live ? 30_000 : 5 * 60_000,
+});
 
 export function LivePulse({ day, onClose }: { day: string | null; onClose: () => void }) {
-  const [pulse, setPulse] = useState<Pulse>({ state: "loading" });
-  useEffect(() => {
-    let active = true;
-    let timer = 0;
-    const load = () => {
-      void backend.page("review_pulse", { mode: "live" }).then(page => {
-        if (!active) return;
-        setPulse({ state: "done", page });
-        // 只有交易时段才值得轮询
-        if (page.context?.live) timer = window.setTimeout(load, 60_000);
-      }).catch(e => { if (active) setPulse(prev => prev.state === "done" ? prev : { state: "failed", why: e instanceof Error ? e.message : String(e) }); });
-    };
-    load();
-    return () => { active = false; window.clearTimeout(timer); };
-  }, []);
+  const read = useQuery({
+    ...livePulseQuery.options(),
+    // 只有交易时段才值得轮询
+    refetchInterval: query => {
+      const own = (query.state.data as PageResult | undefined)?.context?.live ? 60_000 : false, retry = staleRefetch(query);
+      return own === false ? retry : retry === false ? own : Math.min(own, retry);
+    },
+  });
+  // 已有读数时重取失败不盖掉（照旧摆上一次的）
+  const pulse = read.data !== undefined ? { state: "done" as const, page: read.data }
+    : read.isError ? { state: "failed" as const, why: read.error instanceof Error ? read.error.message : String(read.error) }
+    : { state: "loading" as const };
 
   const page = pulse.state === "done" ? pulse.page : null;
   const liveNow = page ? Boolean(page.context?.live) : null;

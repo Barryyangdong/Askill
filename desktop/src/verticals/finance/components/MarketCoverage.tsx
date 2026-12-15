@@ -1,13 +1,20 @@
-import {useEffect,useState} from 'react';
+import {useState} from 'react';
+import {useQuery,useQueryClient} from '@tanstack/react-query';
+import {queryKeys} from '@/lib/query/keys';
 import {Link} from 'react-router-dom';
 import {MarketHealth} from './MarketHealth';
 import {backend} from '@/lib/backend';
 import type {MarketScanView} from '../lib/marketPatterns';
 import { beijingText } from '../../../core/lib/beijingTime.ts';
+/** 全市场行情覆盖（公开读数）：统一查询层、只在内存里；每 5 秒重读一次（页面在后台时不读），打开状态灯时直接摆上一次读到的 */
+export const marketScanKey=(q:string)=>queryKeys.market.panel('market-scan',q);
 export function MarketCoverage(){
- const [data,setData]=useState<MarketScanView|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[q,setQ]=useState('');
- useEffect(()=>{let alive=true;const load=()=>{if(document.hidden)return;void backend.marketScan(q).then(d=>{if(alive){setData(d);setError('');}}).catch(()=>{if(alive)setError('覆盖状态读取失败，已有数据可能过期');});};load();const timer=setInterval(load,5000);return()=>{alive=false;clearInterval(timer);};},[q]);
- const refresh=async()=>{setBusy(true);setError('');try{setData(await backend.marketScanRefresh());}catch{setError('补采未完成，请查看覆盖状态');}finally{setBusy(false);}};
+ const client=useQueryClient();
+ const [busy,setBusy]=useState(false),[q,setQ]=useState(''),[refreshError,setRefreshError]=useState('');
+ const read=useQuery({queryKey:marketScanKey(q),queryFn:()=>backend.marketScan(q),refetchInterval:5000,staleTime:4000,placeholderData:prev=>prev});
+ const data:MarketScanView|null=read.data??null;
+ const error=refreshError||(read.isError?'覆盖状态读取失败，已有数据可能过期':'');
+ const refresh=async()=>{setBusy(true);setRefreshError('');try{client.setQueryData(marketScanKey(q),await backend.marketScanRefresh());}catch{setRefreshError('补采未完成，请查看覆盖状态');}finally{setBusy(false);}};
  return <section className="mb-4 panel p-3"><div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-semibold">全市场行情覆盖</h2><button disabled={busy||data?.running} onClick={()=>void refresh()} className="h-7 rounded border border-line-strong px-2 text-caption text-1 hover:bg-layer disabled:opacity-50">{busy||data?.running?'正在分批采集…':'立即补采'}</button></div>
  {error&&<p role="alert" className="mt-2 text-xs text-warn">{error}</p>}{!data?<p role="status" className="mt-3 text-xs">正在读取覆盖状态…</p>:<><div className="my-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">{[['源名单',`${data.coverage.listed} / ${data.coverage.expected??'待确认'}`],['60秒内报价',data.coverage.fresh],['较早报价',data.coverage.stale],['缺价 / 时间未知',`${data.coverage.missing} / ${data.coverage.unknown}`]].map(([label,value])=><div key={label} className="rounded bg-layer p-3"><span className="text-muted-foreground">{label}</span><strong className="mt-1 block text-lg tabular-nums">{value}</strong></div>)}</div>
  <p className="text-caption text-3">{data.completed_at?`最近完成 ${beijingText(data.completed_at, 'time-sec')} · ${Math.round((data.duration_ms??0)/1000)}秒 · 补回${data.repaired}只`:'尚未完成全市场扫描'} · {data.coverage.inventory_complete?'名单总数已核对':'名单覆盖尚未确认'}</p>{data.coverage.markets&&<p className="mt-2 text-caption text-3">沪 {data.coverage.markets.sh} · 深 {data.coverage.markets.sz} · 京 {data.coverage.markets.bj} · 名单为源端当前在市范围</p>}{data.error&&<p className="mt-2 text-xs text-warn">{data.error}</p>}

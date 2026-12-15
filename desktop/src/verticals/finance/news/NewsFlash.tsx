@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, AlertCircle, Search } from "lucide-react";
 import type { NewsDesk } from "../../../../../orchestrator/src/finance/contract/news.ts";
-import { refreshQueries } from "@/lib/query/cached";
+import { refreshQueries, staleRefetch } from "@/lib/query/cached";
 import { loadWatch } from "@/lib/watchlist";
 import { IconButton } from "@/components/ui/IconButton";
 import { StatusChip } from "@/components/ui/StatusChip";
@@ -129,7 +129,10 @@ export function NewsFlash({ day, isToday,initial }: { day: string; isToday: bool
   // 统一查询层：记住的上一份先摆出来（首帧就有），同时去取新的；看今天时每分钟再拉一次（页面在后台时不拉）
   const read = useQuery({
     ...newsDeskQuery.options(day),
-    refetchInterval: isToday ? POLL_MS : false,
+    refetchInterval: (query) => {
+      const own = isToday ? POLL_MS : false, retry = staleRefetch(query);
+      return own === false ? retry : retry === false ? own : Math.min(own, retry);
+    },
   });
   const desk: NewsDesk | null = read.data?.day === day ? read.data : null;
   const loading = !desk && read.isFetching;
