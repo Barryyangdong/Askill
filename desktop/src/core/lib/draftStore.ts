@@ -4,8 +4,7 @@
  * - 平时只放在内存里：在站内换页再回来还在；提交成功或清空输入框就删。
  * - 页面要重开的那一刻（刷新、一键更新后重载）才写进本标签页的 sessionStorage；
  *   重开后第一次用到时全部读回内存并从 sessionStorage 删掉 —— 浏览器里不长期留着。关掉标签页就没了。
- * - 键名带「归属」（由上层用 configureDrafts 接上，本机版固定是 local）：没有归属时不读不写，
- *   换了账号读不到别人的草稿。
+ * - 键名带「归属」（由上层用 configureDrafts 接上，本机版固定是 local）：没有归属时不读不写。
  */
 type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
 

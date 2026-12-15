@@ -2,7 +2,7 @@
  * 下拉菜单：一个工具栏按钮 + 贴着它弹出的菜单。低频操作收在「更多」（OverflowMenu）里，别的入口（显示设置）用 MenuButton 换图标。
  * 菜单项右侧可以显示快捷键；check / radio 项左边留一格打勾。
  *
- * 键盘（和账号菜单一套）：Enter / 空格 / ↓ 打开并落到第一项，↑ 打开落到最后一项；↑↓ 在各项间走，Home / End 到头尾；
+ * 键盘：Enter / 空格 / ↓ 打开并落到第一项，↑ 打开落到最后一项；↑↓ 在各项间走，Home / End 到头尾；
  * Esc 关上、焦点回到按钮；Tab 离开就关。点菜单外面关上。
  */
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -34,7 +34,7 @@ export type MenuEntry =
 
 const ITEM_SELECTOR = '[role^="menuitem"]:not(:disabled)';
 
-/** 菜单本体（不带按钮）：账号菜单里的「显示」分组也用它画同样的项 */
+/** 菜单本体（不带按钮）：别的菜单要画同样的项时也用它 */
 export function MenuItems({ items, onClose }: { items: MenuEntry[]; onClose?: () => void }) {
   const marks = items.some(it => it.type === "check" || it.type === "radio");
   return <>

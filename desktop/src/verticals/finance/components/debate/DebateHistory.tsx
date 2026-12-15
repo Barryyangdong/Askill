@@ -60,7 +60,7 @@ export function DebateHistory({ notes, onChange, names }: { notes: Note[]; onCha
       <label className="dbt-history-search"><Search aria-hidden strokeWidth={1.75} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="搜代码或内容" aria-label="搜索辩论记录" /></label>
     </header>
     {error && <p role="alert" className="text-caption text-1 err-icon">{error}</p>}
-    {rows.length === 0 ? <p className="dbt-empty">{query ? "没有匹配的记录。" : "辩完一场，结论会存在这里，换台电脑也看得到。"}</p>
+    {rows.length === 0 ? <p className="dbt-empty">{query ? "没有匹配的记录。" : "辩完一场，结论会存在这里（只存在这台电脑上）。"}</p>
       : <ul className="dbt-hist-list">{rows.map(n => <DebateHistoryRow key={n.id} note={n} names={names} hide={hide} open={openId === n.id} deleting={deleting === n.id}
         onToggle={() => setOpenId(openId === n.id ? null : n.id)}
         onDelete={async () => { setDeleting(n.id); setError(""); try { onChange(await deleteNote(n.id)); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setDeleting(null); } }} />)}</ul>}

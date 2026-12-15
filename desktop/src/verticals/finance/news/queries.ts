@@ -3,7 +3,7 @@
  * 来回切栏目、从别的页面回来直接摆缓存里的，不再每次从「正在取」开始。
  *
  * - 快讯（news_desk）是全市场公开读数：浏览器记住上一次（remember），打开先摆出来再换新的（政策与外围的三份在 OutsidePanel.tsx）。
- * - 消息解读的版本是这个账号自己生成的：只在内存里。
+ * - 消息解读的版本是本机生成的：只在内存里。
  * - 持仓代码只用于本机筛「和我的票有关」：own 前缀，只在内存里，不进浏览器存储、不发给服务端、不进 AI。
  */
 import type { NewsDesk } from "../../../../../orchestrator/src/finance/contract/news.ts";
@@ -24,7 +24,7 @@ export const newsDeskQuery = cachedQuery<NewsDesk, string>({
   ttl: (desk, day) => desk.day !== day ? 0 : pastDay(day) ? 30 * minute : 30_000,
 });
 
-/** 消息解读已存版本：这个账号自己的，只在内存里；生成新的一版后由页面直接放进缓存 */
+/** 消息解读已存版本：只在内存里；生成新的一版后由页面直接放进缓存 */
 export const digestsKey = (day: string) => queryKeys.kb.any("news-digests", day);
 export const digestsQuery = (day: string) => ({
   queryKey: digestsKey(day),
