@@ -147,6 +147,7 @@ export function journalRisk(rows: readonly JournalRow[], s: JournalSettings, exc
   return {
     risk: {
       equity: equityCurve(rows),
+      closed_equity: equityCurve(rows.filter(r=>r.episode?.closed)),
       rolling: rolling(rows),
       discipline: discipline(rows),
       violations: violations(rows, s.rules, s.rules_default, s.equity_base),

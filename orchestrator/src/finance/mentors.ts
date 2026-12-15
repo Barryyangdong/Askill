@@ -25,7 +25,8 @@ import { itemsByDate, LEDGER_KIND, shortlineVerifyAct } from "./shortline/verifi
 import { ledgerList } from "../service.ts";
 import { askViewpoint, mentorViewpoint } from "./mentor_viewpoint.ts";
 import { reviewIntradayWatches, updateViewWatch } from "./mentor_view_observations.ts";
-import { hasMentorPersona, listMentorJournal, writeMentorJournal } from "./mentor_journal.ts";
+import { trainingWindow, type TrainingAnswer } from "./mentor_training.ts";
+import { hasMentorPersona, listMentorJournal, versionsOf, writeMentorJournal } from "./mentor_journal.ts";
 import { mentorBoard, mentorLedger, mentorPersonaView } from "./mentor_board.ts";
 import { mentorDeedImage, mentorDeeds, mentorDeedsMonth } from "./mentor_trades.ts";
 
@@ -122,7 +123,7 @@ interface Attempt extends Answer {
   caseId: string; evidenceType?: "author_post"; hintSources?: string[]; reveal: Reveal; feedback: string; revision?: string; revisionAt?: string; coach?: string;
 }
 interface Plan extends Answer { date: string; market?: MentorCase["market"]; asOf?: string; review?: string; reviewAt?: string }
-interface History { attempts: Attempt[]; plans: Plan[]; hintedCases: string[]; hintedDates: string[]; hintSources?: Record<string,string[]> }
+interface History { drills?:TrainingAnswer[]; attempts: Attempt[]; plans: Plan[]; hintedCases: string[]; hintedDates: string[]; hintSources?: Record<string,string[]> }
 function hintsFor(state:History, caseId:string):string[] {
   return state.hintSources && Object.hasOwn(state.hintSources,caseId) ? state.hintSources[caseId] : [];
 }
@@ -499,6 +500,25 @@ async function coachAction(body: SegmentRequest["body"], env: StudyEnv) {
  */
 const STUDY_ROUTES: readonly SegmentRoute<StudyEnv>[] = [
   {method:"POST", path:"viewpoint", handle: async ({body}, {ctx,pack,services}) => mentorViewpoint(ctx,pack,await body(),services.coach)},
+  {method:"GET", path:"training/:mode", handle: async ({params},{ctx,pack}) => {
+    const window=await trainingWindow(ctx,pack.id,params.mode!);
+    return window.view((await readHistory(ctx,pack.id)).drills??[]);
+  }},
+  {method:"POST", path:"training/:mode", handle: async ({params,body},{ctx,pack}) => {
+    const input=await body(), window=await trainingWindow(ctx,pack.id,params.mode!);
+    return updateHistory(ctx,pack.id,state=>{
+      const answers=state.drills??=[];
+      const count=answers.length;
+      const answer=window.answer(answers,input);
+      return {result:{...window.view(answers),answer},keep:answers.length===count};
+    });
+  }},
+  {method:"GET", path:"journal/:date/:entry", handle: async ({params},{ctx,pack}) => {
+    if(!isoDay.safeParse(params.date).success)invalid("手记日期无效");
+    const row=(await versionsOf(ctx,pack.id,params.date!)).find(v=>v.id===params.entry);
+    if(!row)throw new ServiceError("not_found","这版手记暂不可用。");
+    return row;
+  }},
   {method:"GET", path:"journal", handle: (_req, {ctx,pack}) => listMentorJournal(ctx,pack.id)},
   {method:"POST", path:"journal", handle: async ({body}, {ctx,pack,services}) => writeMentorJournal(ctx,pack.id,await body(),{run:services.coach})},
   {method:"*", path:"journal", handle: () => invalid("手记操作无效")},
@@ -575,8 +595,9 @@ const studyTable = segmentTable(STUDY_ROUTES);
 async function personRoute(req: SegmentRequest, env: MentorEnv) {
   const {ctx, dir} = env;
   const parts = req.parts;
-  const deeds = parts[1] === "deeds";
-  if (!parts[0] || parts.length > (deeds ? 4 : 2)) invalid("无效的人物路径");
+  const limit=parts[1]==="deeds" || (parts[1]==="journal"&&req.method==="GET"&&parts.length===4) ? 4 :
+    parts[1]==="training" ? 3 : 2;
+  if (!parts[0] || parts.length > limit) invalid("无效的人物路径");
   if (!idPattern.test(parts[0])) invalid("人物编号无效");
   const isCustom = !fs.existsSync(path.join(dir, parts[0]+".json"));
   const basePack = isCustom ? await loadCustomPack(ctx, parts[0]) : loadPack(dir, parts[0]);

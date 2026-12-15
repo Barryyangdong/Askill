@@ -128,7 +128,9 @@ test("后台触发:交易时段不做、30 分钟最多一次、同一时刻只�
   const ctx = ctxOf();
   const now = new Date();
   const today = clockOf(now).day;
-  const prev = new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+  const lastWeekday = new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000);
+  while ([0,6].includes(lastWeekday.getUTCDay())) lastWeekday.setUTCDate(lastWeekday.getUTCDate()-1);
+  const prev = lastWeekday.toISOString().slice(0, 10);
   const { fetch: snapFetch, calls } = fakeFetch(ctx);
   const fetch = async (c: ServiceContext, req: { endpoint: string; args?: Record<string, unknown> }) => {
     if (req.endpoint === "fetch_trade_calendar") {
@@ -187,4 +189,7 @@ test("情绪历史预热:只取保留期内还没快照的日子,从近到远,�
   const closed = fakeFetch(ctx2);
   assert.deepEqual(await warmShortlineHistory(ctx2, { today: "2026-11-30", tradingDates: dates, signal, fetch: closed.fetch, windowOpen: () => false }), []);
   assert.equal(closed.calls.length, 0);
+  const failed = fakeFetch(ctx2, new Set(["cn_shortline_daily"]));
+  for (let i=0;i<6;i++) await warmShortlineHistory(ctx2,{today:"2026-11-30",tradingDates:["2026-11-27","2026-11-28","2026-12-01"],signal,fetch:failed.fetch});
+  assert.deepEqual(failed.calls, Array(3).fill("cn_shortline_daily@2026-11-27"), "不重试休市、未来日期，预热失败有上限");
 });

@@ -26,10 +26,10 @@ import { loadJournalData, computeJournal } from "./view.ts";
 
 /** 四格。顺序别改,页面按 key 取 */
 export const QUADRANTS = {
-  right_win: "判对 + 赚钱",
-  right_lose: "判对 + 亏钱",
-  wrong_win: "判错 + 赚钱",
-  wrong_lose: "判错 + 亏钱",
+  right_win: "过半成立 + 赚钱",
+  right_lose: "过半成立 + 亏钱",
+  wrong_win: "不足一半 + 赚钱",
+  wrong_lose: "不足一半 + 亏钱",
 } as const;
 export type Quadrant = keyof typeof QUADRANTS;
 /** 少于这么多天,四格分布是噪声,不给倾向性描述 */
@@ -93,7 +93,7 @@ export function computeAttribution(rows: readonly JournalRow[], reads: ReadonlyM
     quadrants,
     cells,
     ...skipped,
-    note: "按入场日对齐:那天的操作依据是前一晚写给下一场的验证条件。判定了的条件过半成立算判对、不到一半算判错,正好一半的日子不算;盈亏为 0 的日子不进任何一格。",
+    note: "只看入场前已记录、已有结论的市场条件。命中恰好一半或损益持平的日期不计入。",
   };
 }
 

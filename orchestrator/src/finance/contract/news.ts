@@ -2,7 +2,10 @@
  * 消息台(news_desk / news_review / news_digest)的返回形状。前后端共用;纯类型,不许 import 别的模块。
  */
 
+export interface FlashVersion { time:string;title:string;content:string;url:string;source:string;captured_at?:string }
 export interface FlashItem {
+  captured_at?:string; revised_at?:string; original_time?:string; revision_count?:number;
+  previous?:FlashVersion; original?:FlashVersion; related?:{id:string;source:string;url:string;time:string}[];
   id: string; source: string; also: string[]; time: string; title: string; content: string; url: string;
   important: boolean; src_themes: string[]; src_stocks: string[];
 }

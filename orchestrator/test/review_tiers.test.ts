@@ -171,6 +171,9 @@ test("视图已注册;日期必须是真实的 YYYY-MM-DD,refresh 只认 1", asy
     for (const q of [{}, { date: "2026-1-8" }, { date: "2026-02-30" }, { date: "20260108" }, { date: "2026-01-08", refresh: "true" }] as Record<string, string>[]) {
       await assert.rejects(run(ctx, q, "2026-01-08T08:00:00Z"), (e: unknown) => e instanceof ServiceError && e.code === "bad_query", JSON.stringify(q));
     }
+    await assert.rejects(run(ctx, {date:"2026-01-08"}, "2026-01-08T01:24:59Z"), /竞价撮合前/);
+    await assert.rejects(run(ctx, {date:"2026-01-09"}, "2026-01-08T01:24:59Z"), /未来日期/);
+    await assert.rejects(run(ctx, {date:"2026-01-04"}, "2026-01-08T01:24:59Z"), /休市/);
     assert.deepEqual(ctx.calls(), [], "参数不对什么都不取");
   } finally { cleanup(ctx); }
 });

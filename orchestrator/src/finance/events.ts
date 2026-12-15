@@ -114,15 +114,17 @@ export function disclosureEvents(symbol: string, env: unknown, from: string, to:
   const out = { events: [] as CalendarEvent[], overdue: [] as CalendarEvent[] };
   for (const e of evsOf(env)) {
     if (e.field !== "next_report_appoint_date" || !isDay(e.value)) continue;
+    const initial = /首次预约\s*(\d{4}-\d{2}-\d{2})/.exec(e.note??"")?.[1];
+    const changes=initial&&isDay(initial)&&initial!==e.value?[`${initial<e.value?"推迟":"提前"} · 首次预约 ${initial} → 最新预约 ${e.value}`]:[];
     const ev: CalendarEvent = {
       date: e.value, kind: "disclosure", symbol, name: nameOf(symbol),
       title: `${reportName(str(e.period))}预约披露`,
-      detail: ["预约日可能提前或推迟,以公司公告为准"],
+      detail: [...changes,"预约日可能提前或推迟,以公司公告为准"],
       source: "东方财富 · 定期报告预约披露表", fetched_at: e.fetched_at ?? null,
     };
     // 「过了预约日还没披露」只在取表那天已经过了预约日时才说:预约日当天或更早取的表,看不到当天的披露;取数时间不明也不说
     const fetchedDay = typeof e.fetched_at === "string" && Number.isFinite(Date.parse(e.fetched_at)) ? localClock(new Date(e.fetched_at), SCHEDULE_TZ).day : "";
-    if (e.value < from) { if (fetchedDay > e.value) out.overdue.push({ ...ev, title: `${reportName(str(e.period))}已过预约披露日,还没披露`, detail: ["以公司公告为准;推迟披露会另发公告"] }); }
+    if (e.value < from) { if (fetchedDay > e.value) out.overdue.push({ ...ev, title: `${reportName(str(e.period))}已过预约披露日,还没披露`, detail: [...changes,"以公司公告为准;推迟披露会另发公告"] }); }
     else if (e.value <= to) out.events.push(ev);
   }
   return out;

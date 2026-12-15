@@ -198,11 +198,20 @@ export function readPlayerAnalysis(ctx:ServiceContext,q:Record<string,string>,wa
     const pin=[q.matchId,q.divisionId,date,asOf,date,version.revision];
     if (q.mode==="history" && q.playerId) {
       // 选手时间轴要整场，但只取这一人的一行：在 SQLite 里拆 JSON，不在 JS 里解析整场快照
-      const rows=db.prepare(`SELECT s.tradeDate AS date,p.value AS row FROM snapshots s JOIN (${pinned}) v
-        ON s.tradeDate=v.tradeDate AND s.revision=v.revision, json_each(s.payload,'$.players') p
-        WHERE s.matchId=? AND s.divisionId=? AND json_extract(p.value,'$.id')=? ORDER BY s.tradeDate`)
-        .all(...pin,q.matchId,q.divisionId,q.playerId);
-      return {...common,history:rows.map(r=>({date:String(r.date),...JSON.parse(String(r.row)) as PlayerImport["players"][number]}))};
+      const rows=db.prepare(`SELECT s.tradeDate AS date, s.revision AS revision,
+        json_extract(s.payload,'$.previousTradeDate') AS previousDate,
+        (SELECT p.value FROM json_each(s.payload,'$.players') p WHERE json_extract(p.value,'$.id')=? LIMIT 1) AS row
+        FROM snapshots s JOIN (${pinned}) v ON s.tradeDate=v.tradeDate AND s.revision=v.revision
+        WHERE s.matchId=? AND s.divisionId=? ORDER BY s.tradeDate`)
+        .all(q.playerId,...pin,q.matchId,q.divisionId);
+      // 缺席的日期保留断点，不能沿用前一日的名单和收益。
+      return {...common,history:rows.map(r=>({
+        ...(r.row ? JSON.parse(String(r.row)) as PlayerImport["players"][number] : {
+          id:q.playerId,name:"",rank:null,state:"unknown",dayReturn:null,totalReturn:null,
+          exposure:null,holdingsState:"unknown",symbols:[]
+        }),
+        date:String(r.date),revision:Number(r.revision),previousDate:r.previousDate==null?null:String(r.previousDate),
+      }))};
     }
     // 统计只用到近 20 日窗口、前一日迁移和连续领先（超出窗口按下限标注），一整年的比赛也只解析最近 61 个交易日
     // 点开股票详情、同期对比都要同一批快照：解析结果按版本缓存一份（快照只读，不会被统计函数改写）

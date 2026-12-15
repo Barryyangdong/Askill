@@ -137,3 +137,15 @@ test("同期比较以共同可判定日计算，净值缺口与遮挡不补零",
   assert.deepEqual(group.reportedIds,["乙"]);
   assert.deepEqual(group.ids,["甲","乙"]);
 });
+
+test("单日回撤不记零，区间按共同起点归一，峰谷可核对",()=>{
+  const first=day("2026-11-19",[player("甲",1,[],{totalReturn:.5}),player("乙",2,[],{totalReturn:.01})]);
+  const last=day("2026-11-20",[player("甲",1,[],{totalReturn:.4}),player("乙",2,[],{totalReturn:.10})]);
+  assert.equal(analyzePlayers([last],{date:last.date}).players[0].drawdown,null);
+  const pair=comparePlayers([first,last],{date:last.date},["甲","乙"]);
+  assert.ok(Math.abs(pair.members[0].periodReturn!-(1.4/1.5-1))<1e-9);
+  assert.ok(Math.abs(pair.members[1].periodReturn!-(1.1/1.01-1))<1e-9);
+  assert.deepEqual(pair.members[0].drawdownRange,[first.date,last.date]);
+  first.players[0].totalReturn=-1;
+  assert.equal(comparePlayers([first,last],{date:last.date},["甲","乙"]).members[0].periodReturn,null);
+});

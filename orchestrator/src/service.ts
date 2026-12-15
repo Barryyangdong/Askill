@@ -45,6 +45,7 @@ import { productVersion } from "./version.ts";
 import { DEFAULT_CONSISTENCY, preSettleSnapshot, readSnapshot, snapshotKey, snapshotUsable, writeSnapshot, type Consistency } from "./snapshot.ts";
 import { currentPlugin } from "./plugin.ts";
 import { ReportLibraryError, addReport, listReports as listStoredReports, removeReport, reportCitationErrors, reportCitations, reportContextAsync, reportFile, reportRecallPlan, reportText, type ReportRecord } from "./report_library.ts";
+import { detachRecords } from "./guided_records.ts";
 import { GuidedToolError, guidedToolTurn as guidedToolTurnCore, type GuidedToolReply } from "./guided_tool.ts";
 import { LocalAgentError, localSubscriptionEnv, probeClaude, probeCodeBuddy, probeCodex, saveCodeBuddyLocation, type LocalAgentStatus } from "./local_agent_runtime.ts";
 import { redact } from "./service_redact.ts";
@@ -1616,7 +1617,38 @@ export async function latestArchivedComparison(ctx:ServiceContext,def:NonNullabl
     if(start<0)continue;
     const end=lines.findIndex((line,i)=>i>start&&(/^(?:### |---)/.test(line)));
     const text=lines.slice(start+1,end<0?undefined:end).join("\n").trim();
-    if(text)return {text:text.slice(0,6000),at:record.created_at};
+    if(!text)continue;
+    const body=String(record.body??"");
+    const session=/<!-- run:([A-Za-z0-9][A-Za-z0-9._-]{0,63}) -->\s*$/.exec(body)?.[1];
+    const kind=Object.entries(ledgerKindDefs()).find(([,v])=>!v.hiddenFromAssistant && v.properties.debate_source)?.[0];
+    const summary:string[]=[];
+    // 只带同一场次的公开观察点原文、枚举与核验状态。草稿、备注、判定理由不进历史比较。
+    if(session && kind){
+      const raw=/<!-- debate-data:(\{[^\r\n]*\}) -->\s*<!-- run:/.exec(body)?.[1];
+      let points:unknown=null;
+      try { if(raw) points=JSON.parse(raw)?.verdict?.watch; } catch { /* 老归档只保留正文 */ }
+      if(Array.isArray(points)){
+        const linked=((await ledgerList(ctx,kind))[kind]??[]).filter(r=>r.symbol===symbol&&Date.parse(r.updated_at)<=Date.now())
+          .sort((a,b)=>b.created_at.localeCompare(a.created_at));
+        for(const [i,w] of points.slice(0,4).entries()){
+          if(!w||typeof w.what!=="string")continue;
+          const versions=linked.filter(r=>{
+            const source=r.debate_source as Record<string,unknown>|undefined;
+            return source?.session===session && source.point===i && source.what===w.what;
+          });
+          const row=versions[0];
+          if(!row)continue;
+          const source=row.debate_source as Record<string,unknown>;
+          const direction=source.favors==="pro"?"pro":source.favors==="con"?"con":"待确认";
+          const status=["pending","met","broken","dropped"].includes(String(row.status))?String(row.status):"未知";
+          const changed=source.metric!==w.metric||source.threshold!==w.threshold;
+          const day=typeof row.judged_at==="string"&&/^\d{4}-\d\d-\d\d$/.test(row.judged_at)?row.judged_at:"";
+          summary.push(`分歧 ${i+1} · ${w.what.slice(0,120)} · 原条件 ${String(w.metric??"").slice(0,24)} ${String(w.threshold??"").slice(0,60)} · v${versions.length}${changed?" 条件已修改，不能推断原条件":""} · 满足时支持 ${direction} · ${row.first_hit?"曾触达 · ":""}${status} ${day}`);
+        }
+      }
+    }
+    const extra=summary.length?`\n【上次观察记录，非本轮证据。请逐条比较新增佐证、冲突及缺口。触达不等于兑现。】\n${summary.join("\n")}`:"";
+    return {text:text.slice(0,6000-extra.length)+extra,at:record.created_at};
   }
 }
 
@@ -2534,6 +2566,7 @@ export async function guidedToolTurn(
   signal?: AbortSignal,
   onPhase?: (phase: "catalog"|"plan"|"execute"|"compose")=>void,
   onOutput?: (value:unknown)=>void,
+  taskId?: string,
 ): Promise<GuidedToolReply> {
   const spec = Object.prototype.hasOwnProperty.call(currentPlugin().tools ?? {}, name)
     ? currentPlugin().tools?.[name]
@@ -2563,7 +2596,10 @@ export async function guidedToolTurn(
         ...(llm ? { llm } : {}),
         ...(spec.uiArgs ? { uiArgs: spec.uiArgs } : {}),
       },
-      { onOutput, onPhase:phase=>{void progress(phase);onPhase?.(phase);}, chat: chatSendCore, runTool: (tool, body) => runTool(ctx, tool, body, signal) },
+      { onOutput, onPhase:phase=>{void progress(phase);onPhase?.(phase);}, chat: chatSendCore, runTool: async (tool, body) => {
+        const raw = await runTool(ctx, tool, body, signal);
+        return taskId ? detachRecords(ctx.dataRoot, taskId, raw) : raw;
+      } },
     );
     await progress(reply.status);
     return reply;

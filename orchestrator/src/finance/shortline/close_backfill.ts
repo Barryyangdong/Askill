@@ -85,7 +85,8 @@ export function missingCloseEndpoints(dataRoot: string, day: string): string[] {
 
 /** 今天之前的最近 n 个交易日(升序) */
 export function backfillCandidates(tradingDates: readonly string[], today: string, n = CLOSE_BACKFILL_DAYS): string[] {
-  return [...new Set(tradingDates)].filter((d) => d < today).sort().slice(-Math.max(0, n));
+  if (n <= 0) return [];
+  return [...new Set(tradingDates)].filter((d) => d < today && /^\d{4}-\d{2}-\d{2}$/.test(d) && ![0,6].includes(new Date(d).getUTCDay())).sort().slice(-n);
 }
 
 /** 检查并补取。tradingDates 为空(日历没取到 / 老版本取数器)时不补,如实说明 */
@@ -155,6 +156,8 @@ export async function closeBackfill(ctx: ServiceContext, opts: {
 
 /** 盘面的分位和「较昨日」要用近 20 个交易日的每日情绪读数;没缓存过的日子逐天现取,冷启动下整页要等一分多钟 */
 export const HISTORY_WARM_DAYS = 20;
+// 预热是收盘补取之外的另一条路径，不能在同一天对缺失日期无限重试。
+const warmFailures = new Map<string, { today: string; misses: Map<string, number> }>();
 
 /**
  * 情绪历史预热:把最近 20 个交易日里还没有 `cn_shortline_daily` 快照的日子在后台取一遍(保留期内才取),
@@ -167,18 +170,28 @@ export async function warmShortlineHistory(ctx: ServiceContext, opts: {
   const oldest = shiftDays(opts.today, -SOURCE_RETENTION_DAYS);
   const open = opts.windowOpen ?? (() => true);
   const warmed: string[] = [];
+  const root = ctx.dataRoot;
+  if (warmFailures.get(root)?.today !== opts.today) warmFailures.set(root, { today: opts.today, misses: new Map() });
+  const misses = warmFailures.get(root)!.misses;
+  const stop = loadBackfillState(root).gaps;
   // 从近到远:最近的日子对「较昨日」最要紧
   for (const day of backfillCandidates(opts.tradingDates, opts.today, opts.days ?? HISTORY_WARM_DAYS).reverse()) {
     opts.signal.throwIfAborted();
     if (day < oldest) break;
-    if (readSnapshot<FetchResult>(ctx.dataRoot, snapshotKey("cn_shortline_daily", "", { date: day }))) continue;
+    if ((misses.get(day) ?? 0) >= MAX_ATTEMPTS_PER_DAY || stop[day]) continue;
+    if (readSnapshot<FetchResult>(root, snapshotKey("cn_shortline_daily", "", { date: day }))) continue;
     if (!open()) break;
     try {
       await fetch(ctx, { endpoint: "cn_shortline_daily", args: { date: day }, consistency: { mode: "prefer_cache" }, signal: opts.signal });
-      warmed.push(day);
+      if (readSnapshot<FetchResult>(root, snapshotKey("cn_shortline_daily", "", { date: day }))) {
+        warmed.push(day);
+        misses.delete(day);
+        continue;
+      }
     } catch (e) {
       if (opts.signal.aborted) throw e;
     }
+    misses.set(day, (misses.get(day) ?? 0) + 1);
   }
   return warmed;
 }
@@ -233,4 +246,4 @@ export function kickCloseBackfill(ctx: ServiceContext, opts: { now?: Date; force
 }
 
 /** 测试用 */
-export function resetCloseBackfill(): void { running.clear(); lastKick.clear(); }
+export function resetCloseBackfill(): void { running.clear(); lastKick.clear(); warmFailures.clear(); }

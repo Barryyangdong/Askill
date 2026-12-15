@@ -11,6 +11,7 @@
  * 没做的:板块内「头号股贡献占比」(按市值的龙头集中度)—— 要板块成分和市值全表,东财列表接口 2026-09 起取不到。
  */
 import { localClock } from "../notify.ts";
+import { cachedCalendar } from "./shortline/calendar_cache.ts";
 import { fetchEndpoint, ServiceError, type ServiceContext } from "../service.ts";
 import { klineBars } from "./abnormal.ts";
 import { readRawDoc } from "./candidates.ts";
@@ -150,12 +151,22 @@ export async function reviewTiers(ctx: ServiceContext, query: Record<string, str
   }
   if (query.refresh !== undefined && query.refresh !== "1") throw new ServiceError("bad_query", "refresh 只能是 1");
   const clock = localClock(now, SCHEDULE_TZ);
+  const cal = cachedCalendar(ctx.dataRoot, clock.day, clock.hm);
+  if (date > clock.day) throw new ServiceError("bad_query", "不能读取未来日期的涨停池");
+  const weekend = [0, 6].includes(new Date(date).getUTCDay());
+  const inCalendar = cal && cal.tradingDates.length > 0 && date >= cal.tradingDates[0] && date <= cal.tradingDates.at(-1)!;
+  if (weekend || (inCalendar && !cal.tradingDates.includes(date)) || (date === clock.day && cal?.facts.is_today_trading_day === false))
+    throw new ServiceError("bad_query", `${date} 休市，无涨停池`);
+  if (date === clock.day && clock.hm < "09:25") throw new ServiceError("bad_query", "竞价撮合前暂无当日涨停池");
   const gaps: string[] = [];
   const fetchedAt: string[] = [];
   let cached = false;
 
   /** 取一个端点;缓存是那天收盘前取的(池还没定)就重新取 */
   const get = async (endpoint: string, args: Record<string, unknown>, day: string, symbol?: string) => {
+    // 东财仅保留约一个月，长窗口回查只读既有快照。
+    if (endpoint === "em_zt_pool" && Date.parse(clock.day) - Date.parse(day) > 28 * 86_400_000)
+      return fetchEndpoint(ctx, { endpoint, symbol, args, consistency: {mode:"cache_only"}, signal });
     const fresh = query.refresh === "1" && day === date;
     const live = day >= clock.day;
     const consistency = fresh ? { mode: "fresh" as const } : { mode: "prefer_cache" as const, max_age_ms: live ? TODAY_MAX_AGE_MS : PAST_MAX_AGE_MS };

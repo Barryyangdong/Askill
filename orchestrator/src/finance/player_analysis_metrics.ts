@@ -169,8 +169,23 @@ function holdings(ids: string[], day: DayIndex, prev?: DayIndex, onlySymbol?: st
   }
   return { stocks, get: (symbol: string) => stocks.get(symbol) ?? emptyHolding(denominator, comparable) };
 }
+/** 整个窗口只用一种尺度，不能把原始净值和 1 + 累计收益拼成一条曲线。 */
+function peakToTrough(points:{date:string;nav:number|null|undefined;totalReturn:number|null}[]) {
+  if (points.length<2) return null;
+  const direct=points.every(x=>numeric(x.nav));
+  let peak=0,peakDate="",value=0,from="",to="";
+  for (const point of points) {
+    const nav=direct ? point.nav : numeric(point.totalReturn) ? 1+point.totalReturn : null;
+    if (!numeric(nav) || nav<0 || (!peak && nav===0)) return null;
+    if (nav>=peak) { peak=nav; peakDate=point.date; }
+    const dip=1-nav/peak;
+    if (dip>value) {value=dip; from=peakDate; to=point.date;}
+  }
+  return {value,from,to};
+}
 function playerStat(row: PlayerRow, history: DayIndex[], followed: Set<string>) {
-  let peak = 0, drawdown = 0, rankDays = 0, topDays = 0, reportDays = 0, disclosedDays = 0, navDays = 0;
+  let rankDays = 0, topDays = 0, reportDays = 0, disclosedDays = 0;
+  const points:Parameters<typeof peakToTrough>[0]=[];
   const window = history.slice(0, 20);
   for (const d of [...window].reverse()) {
     const r = d.byId.get(row.id);
@@ -182,13 +197,9 @@ function playerStat(row: PlayerRow, history: DayIndex[], followed: Set<string>) 
     if (!disclosed(r)) continue;
     disclosedDays++;
     if (r.state==="reported") reportDays++;
-    const nav = r.nav ?? (numeric(r.totalReturn) ? 1 + r.totalReturn : null);
-    if (numeric(nav) && nav >= 0 && (peak > 0 || nav > 0)) {
-      navDays++;
-      peak = Math.max(peak, nav);
-      drawdown = Math.max(drawdown, 1 - nav / peak);
-    }
+    points.push({date:d.day.date,nav:r.nav,totalReturn:r.totalReturn});
   }
+  const dip=points.length===window.length ? peakToTrough(points) : null;
   const now = history[0].top, old = history[1]?.top;
   let migration: "new" | "stayed" | "out" | null = null;
   if (now && old) {
@@ -203,8 +214,9 @@ function playerStat(row: PlayerRow, history: DayIndex[], followed: Set<string>) 
   const streakIsLowerBound = streak > 0 && !history[streak]?.top;
   return { ...row, followed: followed.has(row.id), migration, streak: now ? streak : null, streakIsLowerBound,
     holdingsComparable: Boolean(complete(row) && complete(history[1]?.byId.get(row.id))),
-    rankDays, topDays, reportDays, disclosedDays, windowDays: window.length, drawdown: navDays === window.length ? drawdown : null,
-    eligible: rankDays === 20 && reportDays === 20 && navDays === 20 };
+    rankDays, topDays, reportDays, disclosedDays, windowDays: window.length, drawdown: dip?.value ?? null,
+    drawdownRange: dip?.from ? [dip.from,dip.to] : null,
+    eligible: rankDays === 20 && reportDays === 20 && dip!==null };
 }
 export function analyzePlayers(days: PlayerDay[], options: PlayerOptions) {
   const {today, previous, previousDate, rankBasis, rankDay, ids, history} = prepare(days, options);
@@ -250,7 +262,7 @@ export function comparePlayers(days:PlayerDay[], options:PlayerOptions, ids:stri
       const active = p && p.state !== "withdrawn";
       const totalReturn = active && disclosed(p) ? p.totalReturn : null;
       const nav = active && disclosed(p) ? p.nav ?? (numeric(totalReturn) ? 1+totalReturn : null) : null;
-      return {totalReturn, nav, top:active && numeric(p.rank) && d.tenth ? d.tenth.has(id) : null};
+      return {totalReturn, nav, rawNav:active && disclosed(p) ? p.nav : null, top:active && numeric(p.rank) && d.tenth ? d.tenth.has(id) : null};
     });
     return {date:d.day.date,values};
   });
@@ -261,15 +273,13 @@ export function comparePlayers(days:PlayerDay[], options:PlayerOptions, ids:stri
   const start = navDates[0]?.date;
   const end = navDates.at(-1)?.date;
   const members = ids.map((id,i) => {
-    let peak=0, drawdown=0;
     const continuous = start && end && rows.filter(r=>r.date>=start && r.date<=end).length===navDates.length;
-    const usable = continuous && navDates.length>=2 && navDates[0].values[i].nav!>0;
-    if(usable) for(const d of navDates){
-      const nav=d.values[i].nav!;
-      peak=Math.max(peak,nav);
-      drawdown=Math.max(drawdown,1-nav/peak);
-    }
-    return {id,totalReturn:lastReturn?.values[i].totalReturn??null,drawdown:usable?drawdown:null,
+    const dip=continuous ? peakToTrough(navDates.map(d=>({date:d.date,nav:d.values[i].rawNav,totalReturn:d.values[i].totalReturn}))) : null;
+    const first=returnDates[0]?.values[i].totalReturn, last=lastReturn?.values[i].totalReturn;
+    const periodReturn=returnDates.length>=2 && numeric(first) && first>-1 && numeric(last) && last>=-1
+      ? (1+last)/(1+first)-1 : null;
+    return {id,totalReturn:last??null,periodReturn,drawdown:dip?.value??null,
+      drawdownRange:dip?.from ? [dip.from,dip.to] : null,
       missingReturnDays:rows.filter(r=>r.values[i].totalReturn===null).length,
       topDays:rankDates.length?rankDates.filter(r=>r.values[i].top).length:null};
   });
