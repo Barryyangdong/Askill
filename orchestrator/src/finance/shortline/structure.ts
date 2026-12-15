@@ -12,11 +12,12 @@
  *   - 制度构成按当天的涨跌幅规则归类(端点里做);VA 老归档回退现行规则。
  *   - 字段清单变了会列出新增和消失的字段;VA 只说变了。
  *   - 制度事件可以登记未来日期(规则多是提前公布),标「还没施行」;VA 拒收未来日期。
- * 只读,不写盘。
+ * 往日那天定稿的结构读数经 day_inputs.ts 存成小文件、以后直接读;除此之外只读,不写盘。
  */
 import { localClock } from "../../notify.ts";
-import { ledgerList, ServiceError, type ServiceContext } from "../../service.ts";
+import { ledgerList, ServiceError, type FetchResult, type ServiceContext } from "../../service.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
+import { settledRow } from "./day_inputs.ts";
 import { consistencyFor, leadingUnreachable, monthDay, median, noteOf, onlyUnreachable, retentionFloor, roundTo, tradeWindow, validDate, fetchPastDay } from "./history.ts";
 
 export const RECENT = 10;
@@ -222,6 +223,13 @@ export async function withRegime(ctx: ServiceContext, market: StructureMarket, n
   };
 }
 
+/** 一天的结构读数(那天的 cn_shortline_structure → 读数和字段清单、收没收盘、没取到的原因) */
+function structureDay(d: string, r: FetchResult): { d: string; day: DayStructure | null; settled: boolean; note: string } {
+  const env = r.envelope as { status?: string; extra?: { settled?: unknown } };
+  if (env?.status === "failed") return { d, day: null, settled: false, note: failedNote(env) || "没取到" };
+  return { d, day: structureOf(d, env), settled: env?.extra?.settled === true, note: "" };
+}
+
 export async function structureMarket(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal, now = new Date()): Promise<StructureMarket> {
   const date = query.date ?? "";
   if (!validDate(date)) throw new ServiceError("bad_query", "date 要写成 YYYY-MM-DD");
@@ -235,11 +243,12 @@ export async function structureMarket(ctx: ServiceContext, query: Record<string,
   if (gap) gaps.push(gap);
   const oldest = retentionFloor(now);
   const fetched = await pool(window, CONCURRENCY, async (d) => {
+    const fresh = refresh && d === date;
+    // 那天定稿的快照算出的结构读数已经存着(往日读存档):直接用
+    const kept = fresh ? undefined : settledRow(ctx, "cn_shortline_structure", d, "structure", (r) => structureDay(d, r), import.meta.url);
+    if (kept) return kept;
     try {
-      const r = await fetchPastDay(ctx, "cn_shortline_structure", d, consistencyFor(d, oldest, refresh && d === date), signal);
-      const env = r.envelope as { status?: string; extra?: { settled?: unknown } };
-      if (env?.status === "failed") return { d, day: null, settled: false, note: failedNote(env) || "没取到" };
-      return { d, day: structureOf(d, env), settled: env?.extra?.settled === true, note: "" };
+      return structureDay(d, await fetchPastDay(ctx, "cn_shortline_structure", d, consistencyFor(d, oldest, fresh), signal));
     } catch (e) {
       if (signal.aborted) throw e;
       return { d, day: null, settled: false, note: noteOf(e) };

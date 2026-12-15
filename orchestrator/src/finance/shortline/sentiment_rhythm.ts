@@ -1,6 +1,6 @@
 import { localClock } from "../../notify.ts";
-import { fetchEndpoint, ServiceError, type FetchResult, type ServiceContext } from "../../service.ts";
-import { readSnapshot, snapshotKey } from "../../snapshot.ts";
+import { ServiceError, type FetchResult, type ServiceContext } from "../../service.ts";
+import { dayFetch, daySnapshot, noteClock } from "./day_inputs.ts";
 import { pool, SCHEDULE_TZ } from "../schedule.ts";
 import { shortlineLimitTrend, tradeWindow, validDate } from "./history.ts";
 
@@ -49,10 +49,11 @@ export async function reviewSentimentRhythm(ctx: ServiceContext, query: Record<s
 
   const [breadths, limits] = await Promise.all([
     pool(window, 3, async day => {
+      if (day === clock.day) noteClock("15:00", clock.hm < "15:00");
       if (day === clock.day && clock.hm < "15:00") return null;
       const endpoint = "cn_market_breadth_history";
       const args = { date: day };
-      const stored = readSnapshot<FetchResult>(ctx.dataRoot, snapshotKey(endpoint, "", args));
+      const stored = daySnapshot<FetchResult>(ctx, endpoint, args);
       const cached = stored && closingBreadth(stored.payload.envelope, day);
       const refresh = day === date && query.refresh === "1";
       if (cached && !refresh) return cached;
@@ -61,7 +62,7 @@ export async function reviewSentimentRhythm(ctx: ServiceContext, query: Record<s
       const missKey = `${ctx.dataRoot}\u0000${day}`;
       if (!refresh && !ctx.fetchTimeoutFloorMs && Date.now() - (recentMiss.get(missKey) ?? 0) < MISS_RETRY_MS) return cached;
       try {
-        const { envelope } = await fetchEndpoint(ctx, {
+        const { envelope } = await dayFetch(ctx, {
           endpoint, args, signal, timeout_ms: 15_000, consistency: { mode: "fresh" },
         });
         const got = closingBreadth(envelope, day);

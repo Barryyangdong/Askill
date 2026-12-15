@@ -32,7 +32,9 @@ export const LIVE_MAX_AGE_MS = 5 * 60_000;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ID_RE = /^[a-z][a-z0-9_-]{0,39}$/;
 
-export interface TodayFile { version: number; id: string; day: string; at: number; query: Record<string, string>; result: unknown }
+export interface TodayFile { version: number; id: string; day: string; at: number; query: Record<string, string>; result: unknown;
+  /** 算这一份时用到的输入(day_inputs.ts 的 Probe):下一轮核对没变就不重算,只续上 at */
+  probes?: unknown[] }
 
 /** 参与指纹的参数:去掉 refresh,按键排序 */
 function keyQuery(query: Record<string, string>): Record<string, string> {
@@ -80,10 +82,10 @@ export function todayBusy(root: string): boolean { return busy.has(path.resolve(
 /** 测试用 */
 export function resetTodayState(): void { localOwner.clear(); heldCache.clear(); busy.clear(); parsed.clear(); }
 
-export function writeToday(ctx: Pick<ServiceContext, "dataRoot">, id: string, query: Record<string, string>, result: unknown, now = Date.now()): boolean {
+export function writeToday(ctx: Pick<ServiceContext, "dataRoot">, id: string, query: Record<string, string>, result: unknown, now = Date.now(), probes?: unknown[]): boolean {
   const file = todayFile(ctx.dataRoot, id, query);
   if (!file) return false;
-  writePrivateJson(file, { version: TODAY_VERSION, id, day: query.date!, at: now, query: keyQuery(query), result } satisfies TodayFile);
+  writePrivateJson(file, { version: TODAY_VERSION, id, day: query.date!, at: now, query: keyQuery(query), result, ...(probes ? { probes } : {}) } satisfies TodayFile);
   return true;
 }
 

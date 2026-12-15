@@ -153,6 +153,11 @@ export function snapshotUsable(snap: Snapshot | null, c: Consistency, endpointMa
   return age <= Math.min(...limits);
 }
 
+/** 快照文件的位置(不读文件):只关心文件变没变的地方用它看修改时刻 */
+export function snapshotFile(dataRoot: string, key: string): string {
+  return fileOf(dataRoot, key);
+}
+
 /**
  * 读快照。没有 / 结构版本对不上 → null(调用方去真取)。
  * `remember: false`:读完就丢,不进内存层(只读一次的大快照,免得挤掉常用的)。

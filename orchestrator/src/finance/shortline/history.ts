@@ -10,17 +10,18 @@
  *   🔴 东财原生没有的日子,读后台补数(history_backfill.ts)用通达信盘后包推算的那份(`cn_shortline_daily_tdx` 的快照,
  *      只读、不现取);那一行标 origin = "tdx",页面写明是推算的、口径差在哪。东财原生有就只用东财的。
  *   上证A股指数日 K 只用来列出交易日(和异动接近度、涨停分档共用同一份缓存)。
- * 只读,不写盘(快照是取数服务自己写的)。
+ * 逐日读数经 day_inputs.ts:往日那天定稿的快照算出的一行存成小文件(review-archive/<日>/rows/),以后直接读这一行;
+ * 今天的常备一轮里同一份取数只取一次。除此之外不写盘(快照是取数服务自己写的)。
  */
 import fs from "node:fs";
 import path from "node:path";
 
 import { atomicWrite, readJsonIfExists } from "../../fsutil.ts";
 import { localClock } from "../../notify.ts";
-import { fetchEndpoint, ServiceError, type FetchResult, type ServiceContext } from "../../service.ts";
-import { readSnapshot, snapshotKey } from "../../snapshot.ts";
+import { ServiceError, type FetchResult, type ServiceContext } from "../../service.ts";
 import { klineBars } from "../abnormal.ts";
-import { backfillGaveUp, backfillPending, loadHistoryBackfillState } from "./backfill_state.ts";
+import { backfillGaveUp, backfillPending, historyBackfillStatePath, loadHistoryBackfillState } from "./backfill_state.ts";
+import { dayFetch, daySnapshot, noteClock, noteFile, settledRow } from "./day_inputs.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
 import { settledMaxAge } from "./settle_clock.ts";
 
@@ -276,7 +277,7 @@ export async function fetchPastDay(
   });
   const how = gone || (missed !== undefined && t - missed < PAST_MISS_MS) ? { mode: "cache_only" as const } : consistency;
   try {
-    const r = await fetchEndpoint(ctx, { endpoint, args: { date: day }, consistency: how, signal });
+    const r = await dayFetch(ctx, { endpoint, args: { date: day }, consistency: how, signal });
     if (past && how === consistency) writeMiss(ctx, key, r.envelope.status === "failed" ? t : null, t);
     return r;
   } catch (e) {
@@ -298,7 +299,7 @@ export async function tradeWindow(ctx: ServiceContext, date: string, days: numbe
   const start = new Date(Date.parse(date + "T00:00:00Z") - (days * 2 + 21) * 86400_000).toISOString().slice(0,10);
   for (const args of [{count:100}, {start,end:date}] as Record<string,unknown>[]) {
     try {
-      const k = await fetchEndpoint(ctx, {endpoint:"tx_kline",symbol:"sh000002",args,consistency:{mode:"prefer_cache",max_age_ms:settledMaxAge(new Date(),KLINE_MAX_AGE_MS,ctx.dataRoot)},signal});
+      const k = await dayFetch(ctx, {endpoint:"tx_kline",symbol:"sh000002",args,consistency:{mode:"prefer_cache",max_age_ms:settledMaxAge(new Date(),KLINE_MAX_AGE_MS,ctx.dataRoot)},signal}, "kline");
       const dates = klineBars(ctx,k.envelope,k.out_dir).map(b => b.date);
       before = [...new Set([...before,...dates.filter(d => d < date)])].sort();
       targetPresent ||= dates.includes(date);
@@ -320,6 +321,7 @@ export async function shortlineLimitTrend(ctx: ServiceContext, query: Record<str
   const oldest = retentionFloor(now);
   const series = await pool(window, CONCURRENCY, async day => {
     const missing = { date: day, up: null, down: null };
+    if (day === clock.day) noteClock("15:05", clock.hm < "15:05");
     if (day === clock.day && clock.hm < "15:05") return missing;
     const endpoint = "em_limit_up_sentiment";
     const args = { date: day.replace(/-/g, "") };
@@ -334,14 +336,14 @@ export async function shortlineLimitTrend(ctx: ServiceContext, query: Record<str
       const up = numberOf("limit_up_count");
       return up === null ? null : { date: day, up, down: numberOf("limit_down_count") };
     };
-    const stored = readSnapshot<FetchResult>(ctx.dataRoot, snapshotKey(endpoint, "", args));
+    const stored = daySnapshot<FetchResult>(ctx, endpoint, args);
     const cached = stored && parse(stored.payload);
     const refresh = query.refresh === "1" && day === date;
     if (cached && !refresh) return cached;
     if (day < oldest) return cached || missing;
     try {
       // An intraday cache entry cannot be used as the daily closing count.
-      const result = await fetchEndpoint(ctx, { endpoint, args, consistency: { mode: "fresh" }, signal });
+      const result = await dayFetch(ctx, { endpoint, args, consistency: { mode: "fresh" }, signal });
       return parse(result) ?? cached ?? missing;
     } catch (error) {
       if (signal.aborted) throw error;
@@ -362,12 +364,17 @@ export async function dailySeries(ctx: ServiceContext, date: string, days: numbe
   if (gap) gaps.push(gap);
 
   const state = loadHistoryBackfillState(ctx.dataRoot);
+  noteFile(historyBackfillStatePath(ctx.dataRoot));
   const series = await pool(window, CONCURRENCY, async (d): Promise<DayRow> => {
+    const fresh = refresh && d === date;
+    // 那天定稿的快照算出的那一行已经存着(往日读存档,和下面取快照再算逐字段一样):直接用,推算的那份也不用看(东财原生有就只用东财的)
+    const kept = fresh ? undefined : settledRow(ctx, "cn_shortline_daily", d, "daily", (r) => rowOf(d, r), import.meta.url);
+    if (kept && kept.status !== "missing") return kept;
     // 补数那份只读快照:有它说明后台已经确认过东财不给这天了,东财那边也只读缓存、不再白问
     const estimated = readEstimated(ctx, d);
     let native: DayRow;
     try {
-      const r = await fetchPastDay(ctx, "cn_shortline_daily", d, estimated || backfillGaveUp(state, d) ? { mode: "cache_only" } : consistencyFor(d, oldest, refresh && d === date), signal, now);
+      const r = await fetchPastDay(ctx, "cn_shortline_daily", d, estimated || backfillGaveUp(state, d) ? { mode: "cache_only" } : consistencyFor(d, oldest, fresh), signal, now);
       native = rowOf(d, r);
     } catch (e) {
       if (signal.aborted) throw e;
@@ -408,7 +415,7 @@ function rowOf(d: string, r: Pick<FetchResult, "envelope" | "cached" | "fetched_
 
 /** 后台补数存下的那份(通达信盘后包推算),只读快照、绝不现取;没有或没取到给 null */
 export function readEstimated(ctx: Pick<ServiceContext, "dataRoot">, d: string): FetchResult | null {
-  const snap = readSnapshot<FetchResult>(ctx.dataRoot, snapshotKey(BACKFILL_ENDPOINT, "", { date: d }));
+  const snap = daySnapshot<FetchResult>(ctx, BACKFILL_ENDPOINT, { date: d });
   const env = snap?.payload?.envelope as { status?: unknown; evidence?: unknown } | undefined;
   if (!snap || !env || env.status === "failed" || !Array.isArray(env.evidence) || !env.evidence.length) return null;
   return { ...snap.payload, cached: true, fetched_at: snap.fetched_at };

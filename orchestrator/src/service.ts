@@ -42,7 +42,7 @@ import { detectPython, loadProductConfig } from "./productConfig.ts";
 import { apiCapabilityOf, apiVerificationOf, loadProviderProfile, withOutputSchema } from "./providers.ts";
 import { REGISTRY_REL, buildStagePlan, fetchArgv, loadRegistry, type EndpointDef } from "./registry.ts";
 import { productVersion } from "./version.ts";
-import { DEFAULT_CONSISTENCY, noteStaleServed, outsideReadScope, preSettleSnapshot, readSnapshot, servedFromSnapshot, settledSnapshot, snapshotKey, snapshotUsable, staleAllowed, staleServable, writeSnapshot, type Consistency } from "./snapshot.ts";
+import { DEFAULT_CONSISTENCY, noteStaleServed, outsideReadScope, preSettleSnapshot, readSnapshot, servedFromSnapshot, settledSnapshot, snapshotFile, snapshotKey, snapshotUsable, staleAllowed, staleServable, writeSnapshot, type Consistency } from "./snapshot.ts";
 import { currentFetchPriority, fetchPriorityRank, withFetchPriority, type FetchPriority } from "./fetch_priority.ts";
 import { currentPlugin, type PageStoreRequest } from "./plugin.ts";
 import { ReportLibraryError, addReport, listReports as listStoredReports, removeReport, reportCitationErrors, reportCitations, reportContextAsync, reportFile, reportRecallPlan, reportText, type ReportRecord } from "./report_library.ts";
@@ -276,6 +276,18 @@ export function endpointDef(ctx: ServiceContext, id: unknown): EndpointDef {
   const ep = reg?.endpoints.find((e) => e.id === sid);
   if (!ep) throw new ServiceError("unknown_endpoint", `注册表无端点 ${show(id)}`);
   return ep;
+}
+
+/**
+ * 一份查询的快照文件在哪、那天几点定稿(和 fetchEndpoint 算同一把键、同一个目录;不读文件)。
+ * 给只认「文件变没变」的地方用:按文件的修改时刻判断能不能接着用从它算出来的东西。
+ */
+export function snapshotFileOf(ctx: ServiceContext, req: { endpoint: string; symbol?: string; args?: Record<string, unknown> }): { root: string; key: string; file: string; settlesAt: string | null } {
+  const ep = endpointDef(ctx, req.endpoint);
+  const needSymbol = ep.symbol_kind !== "none" || ep.module === "legacy";
+  const symbol = needSymbol ? assertSymbol(req.symbol, ep.symbol_kind === "none" ? "cn6" : ep.symbol_kind) : "";
+  const root = ctx.dataRoot, key = snapshotKey(ep.id, symbol, assertArgs(ep, req.args));
+  return { root, key, file: snapshotFile(root, key), settlesAt: typeof ep.cache_settles_at === "string" ? ep.cache_settles_at : null };
 }
 
 // ---------------- 取数(子进程,落 .local/mcp/<session>/) ----------------

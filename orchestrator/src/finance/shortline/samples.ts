@@ -15,11 +15,12 @@
  *   - 窗口截止到页面选的那天;那天还没收盘就不进统计(盘中的涨跌幅收盘前还会变)。
  *   - 是否再涨停按那一天的涨跌幅制度判(VA 按现行制度,主板 ST 7 月 6 日前后会判错)。
  *   - 涨停数前二行业并列时按行业名排(VA 按出现顺序,换个数据源排序结果就变)。
- * 只读,不写盘。
+ * 往日那天定稿的样本明细经 day_inputs.ts 存成小文件、以后直接读(一天的快照几百 KB,明细只有几十行);除此之外只读,不写盘。
  */
 import { localClock } from "../../notify.ts";
-import { ServiceError, type ServiceContext } from "../../service.ts";
+import { ServiceError, type FetchResult, type ServiceContext } from "../../service.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
+import { settledRow } from "./day_inputs.ts";
 import { consistencyFor, leadingUnreachable, monthDay, dailySeries, median, noteOf, onlyUnreachable, retentionFloor, roundTo, validDate, type DayRow, fetchPastDay } from "./history.ts";
 
 export const SAMPLE_DAYS_DEFAULT = 30;
@@ -245,6 +246,14 @@ export interface ShortlineSamplesResult {
   source: string;
 }
 
+/** 一天的样本明细(那天的 cn_shortline_settled → 逐只明细、收没收盘、没取到的原因) */
+function sampleDay(d: string, r: FetchResult): { d: string; rows: SampleRow[] | null; settled: boolean; note: string } {
+  const env = r.envelope as { status?: string; extra?: { settled?: unknown } };
+  if (env?.status === "failed") return { d, rows: null, settled: false, note: failedNote(env) || "没取到" };
+  const rows = rowsOf(env);
+  return { d, rows: rows.length ? rows : null, settled: env?.extra?.settled === true, note: rows.length ? "" : "明细是空的" };
+}
+
 export async function shortlineSamples(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal, now = new Date()): Promise<ShortlineSamplesResult> {
   const date = query.date ?? "";
   if (!validDate(date)) throw new ServiceError("bad_query", "date 要写成 YYYY-MM-DD");
@@ -263,12 +272,12 @@ export async function shortlineSamples(ctx: ServiceContext, query: Record<string
 
   const oldest = retentionFloor(now);
   const fetched = await pool(window, CONCURRENCY, async (d) => {
+    const fresh = refresh && d === date;
+    // 那天定稿的快照算出的明细已经存着(往日读存档):直接用
+    const kept = fresh ? undefined : settledRow(ctx, "cn_shortline_settled", d, "samples", (r) => sampleDay(d, r), import.meta.url);
+    if (kept) return kept;
     try {
-      const r = await fetchPastDay(ctx, "cn_shortline_settled", d, consistencyFor(d, oldest, refresh && d === date), signal);
-      const env = r.envelope as { status?: string; extra?: { settled?: unknown } };
-      if (env?.status === "failed") return { d, rows: null, settled: false, note: failedNote(env) || "没取到" };
-      const rows = rowsOf(env);
-      return { d, rows: rows.length ? rows : null, settled: env?.extra?.settled === true, note: rows.length ? "" : "明细是空的" };
+      return sampleDay(d, await fetchPastDay(ctx, "cn_shortline_settled", d, consistencyFor(d, oldest, fresh), signal));
     } catch (e) {
       if (signal.aborted) throw e;
       return { d, rows: null, settled: false, note: noteOf(e) };

@@ -1,6 +1,7 @@
 import { localClock } from "../../notify.ts";
-import { fetchEndpoint, ServiceError, type FetchResult, type ServiceContext } from "../../service.ts";
-import { readSnapshot, snapshotKey, type Consistency } from "../../snapshot.ts";
+import { ServiceError, type FetchResult, type ServiceContext } from "../../service.ts";
+import { type Consistency } from "../../snapshot.ts";
+import { dayFetch, daySnapshot } from "./day_inputs.ts";
 import { pool, SCHEDULE_TZ } from "../schedule.ts";
 import { retentionFloor, tradeWindow, validDate } from "./history.ts";
 
@@ -30,7 +31,7 @@ export async function reviewBoardMetrics(ctx: ServiceContext, query: Record<stri
       if (extra?.date === day && extra.values && (envelope.status === "ok" || envelope.status === "partial"))
         return { date: day, values: extra.values, complete: extra.complete === true };
     };
-    const snapshot = readSnapshot<FetchResult>(ctx.dataRoot, snapshotKey(endpoint, "", args));
+    const snapshot = daySnapshot<FetchResult>(ctx, endpoint, args);
     const previous = snapshot && parse(snapshot.payload.envelope);
     // Complete close data remains reusable. Partial close data is refreshed after its TTL, with a dated fallback.
     if (consistency.mode === "cache_only" || (previous?.complete && consistency.mode !== "fresh"))
@@ -40,7 +41,7 @@ export async function reviewBoardMetrics(ctx: ServiceContext, query: Record<stri
     if (consistency.mode !== "fresh" && !ctx.fetchTimeoutFloorMs && Date.now() - (recentMiss.get(missKey) ?? 0) < MISS_RETRY_MS)
       return previous || { date: day, values: null };
     try {
-      const { envelope } = await fetchEndpoint(ctx, {
+      const { envelope } = await dayFetch(ctx, {
         endpoint, args, signal, timeout_ms: 30_000,
         consistency,
       });

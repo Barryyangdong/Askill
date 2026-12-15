@@ -6,12 +6,13 @@
  *     所以 5 天最多 25 只走势,VA 那道「最多查 40 只」的闸用不上,去掉了。
  *   - 走势用腾讯前复权日 K;VA 用不复权,区间里有分红送转就会算出一段假跌幅。北交所腾讯不支持,如实说。
  *   - 窗口截止到页面选的那天,不是固定从今天往前数。
- * 只读,不写盘。
+ * 往日那天定稿的最高标经 day_inputs.ts 存成小文件、以后直接读;除此之外只读,不写盘。
  */
 import { localClock } from "../../notify.ts";
-import { fetchEndpoint, ServiceError, type ServiceContext } from "../../service.ts";
+import { ServiceError, type FetchResult, type ServiceContext } from "../../service.ts";
 import { klineBars } from "../abnormal.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
+import { dayFetch, settledRow } from "./day_inputs.ts";
 import { consistencyFor, dailySeries, noteOf, retentionFloor, roundTo, validDate, fetchPastDay } from "./history.ts";
 
 export const WEEKLY_DAYS = 5;
@@ -39,6 +40,13 @@ export function leadersOf(env: unknown): { leaders: Leader[]; total: number | nu
     leaders: [...by].map(([code, o]) => ({ code, name: str(o.leader_name), boards: typeof o.leader_boards === "number" ? o.leader_boards : null,
       sector: str(o.leader_sector), first_seal: str(o.leader_first_seal) })),
   };
+}
+
+/** 一天的最高标(那天的 cn_shortline_structure → 最高标、总数、没取到的原因) */
+function leadersDay(r: FetchResult): { leaders: Leader[]; total: number | null; note: string } {
+  const env = r.envelope as { status?: string };
+  if (env?.status === "failed") return { leaders: [], total: null, note: failedNote(env) || "没取到" };
+  return { ...leadersOf(env), note: "" };
 }
 
 export interface Point { date: string; cum_ret: number }
@@ -106,11 +114,12 @@ export async function shortlineWeekly(ctx: ServiceContext, query: Record<string,
   const { series, gaps } = await dailySeries(ctx, date, WEEKLY_DAYS, refresh, signal, now);
   const oldest = retentionFloor(now);
   const structures = await pool(series.map((s) => s.date), CONCURRENCY, async (d) => {
+    const fresh = refresh && d === date;
+    // 那天定稿的快照算出的最高标已经存着(往日读存档):直接用
+    const kept = fresh ? undefined : settledRow(ctx, "cn_shortline_structure", d, "leaders", leadersDay, import.meta.url);
+    if (kept) return kept;
     try {
-      const r = await fetchPastDay(ctx, "cn_shortline_structure", d, consistencyFor(d, oldest, refresh && d === date), signal);
-      const env = r.envelope as { status?: string };
-      if (env?.status === "failed") return { leaders: [], total: null, note: failedNote(env) || "没取到" };
-      return { ...leadersOf(env), note: "" };
+      return leadersDay(await fetchPastDay(ctx, "cn_shortline_structure", d, consistencyFor(d, oldest, fresh), signal));
     } catch (e) {
       if (signal.aborted) throw e;
       return { leaders: [], total: null, note: noteOf(e) };
@@ -138,7 +147,7 @@ export async function shortlineWeekly(ctx: ServiceContext, query: Record<string,
     const none = (why: string): LineageItem => ({ ...base, cum_return_since: null, series: [], series_warning: why, peak_cum_ret: null, drawdown_from_peak: null });
     if (isBj(l.code)) return none("腾讯 K 线不支持北交所,算不了走势");
     try {
-      const r = await fetchEndpoint(ctx, { endpoint: "tx_kline", symbol: l.code, args: { start: day, end: date }, consistency: kline, signal });
+      const r = await dayFetch(ctx, { endpoint: "tx_kline", symbol: l.code, args: { start: day, end: date }, consistency: kline, signal }, "kline");
       const pts = followthrough(klineBars(ctx, r.envelope, r.out_dir), day, date);
       if (!pts.length) return none("后续收盘行情没取到,算不了走势");
       const { peak, drawdown } = peakDrawdown(pts);

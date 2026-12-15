@@ -7,9 +7,11 @@
  * - 交易时段(09:30–11:30、13:00–15:00):复盘页盘中「看今天」的两屏(market_snapshot / review_pulse 的 live)90 秒一轮。
  *   复盘的其余各屏盘中默认看上一个交易日(已在数据仓里),今天的还不是复盘,不算。这一轮很轻,就在后台进程里做。
  * - 收盘后(15:00 起)到今天各块全部定稿进仓(最晚的龙虎榜一档 18:30)、最迟 20:00:今天的全部复盘任务(和往日补数同一张表,
- *   review_prepare.ts 的 dayTasks)一轮一轮算,15:40 前每 60 秒、之后每 2 分钟一轮;已经定稿进仓的块跳过,所以越往后越轻。
- *   这一轮要把多天的数据读进内存(情绪历史 60 天、样本 60 天……),放在子进程里做(堆上限同往日补数),做完退出、内存全还。
- *   这段时间往日补数让路(todayBusy),两边的子进程不叠在一起。
+ *   review_prepare.ts 的 dayTasks)一轮一轮看,15:40 前每 60 秒、之后每 2 分钟一轮;已经定稿进仓的块跳过,所以越往后越轻。
+ *   多日块(情绪历史、涨停样本、结构变化、近 5 天、明日验证的全市场序列、涨跌停趋势、情绪节奏、打板指标,见 TRACED_VIEWS)
+ *   只现算今天这一天:往日那些天读那天定稿时存下的逐日读数,同一份今天的取数一轮只取一次;定稿前今天的输入没变就不重算,
+ *   常备区那份只续上时间(都在 shortline/day_inputs.ts)。别的块照旧每轮算。
+ *   这一轮放在子进程里做(堆上限同往日补数),做完退出、内存全还。这段时间往日补数让路(todayBusy),两边的子进程不叠在一起。
  * - 20:00 以后、开盘前、休市日:不算。今天还有没齐的块,由往日补数在夜里接着补。
  * - 取数都走原来的端点缓存(prefer_cache):源站请求数跟端点自己的缓存期走,不随打开次数增长;
  *   逐日取数的那几块(炸板池、异动、分时……,页面直接按端点取)常备每 5 分钟最多刷新一次快照,页面来取时总有现成的。
@@ -25,8 +27,11 @@ import { inHeavySlot } from "./heavy_slot.ts";
 import { archivedComplete, daySettled, PARTIAL_TODAY_MS, readArchive, settleHmOf } from "./review_archive.ts";
 import { LIVE_MODE, liveKey, PAGE_LIVE_IDS } from "./review_page_store.ts";
 import { archiveSlot, dayArchived, dayTasks, PREPARE_HEAP_MB, PREPARE_TIMEOUT_FLOOR_MS, runDayInChild } from "./review_prepare.ts";
-import { markTodayLocal, pruneToday, setTodayBusy, TODAY_END_HM, TODAY_START_HM, todayOwnerFile, writeToday } from "./review_today.ts";
+import { markTodayLocal, pruneToday, readTodayFile, setTodayBusy, TODAY_END_HM, TODAY_START_HM, todayOwnerFile, writeToday } from "./review_today.ts";
+import { inTodayRound, probesHold, traceBlock } from "./shortline/day_inputs.ts";
 import { clockOf, fetchTodayCalendar } from "./shortline/intraday.ts";
+import { STRUCTURE_ARCHIVE_ID } from "./shortline/structure.ts";
+import { VERIFY_MARKET_ID } from "./shortline/verification.ts";
 
 export const TODAY_SESSION_MS = 90_000;
 export const TODAY_CLOSE_FAST_MS = 60_000;
@@ -41,6 +46,15 @@ export const TODAY_FETCH_REFRESH_MS = 5 * 60_000;
 export const TODAY_PARTIAL_RETRY_MS = 5 * 60_000;
 /** 一轮最多做多久 */
 const ROUND_LIMIT_MS = 15 * 60_000;
+
+/**
+ * 读数全部经由 shortline/day_inputs.ts 的块:定稿前按记下的输入核对,没变就不重算。
+ * 新加一块之前先确认它读的每一份数(取数、直接读快照、状态文件、按时刻分的支)都经那里记了 —— 漏记一份,输入变了也会被当成没变。
+ */
+export const TRACED_VIEWS: ReadonlySet<string> = new Set([
+  "shortline_history", "shortline_samples", VERIFY_MARKET_ID, STRUCTURE_ARCHIVE_ID, "shortline_weekly",
+  "shortline_limit_trend", "review_sentiment_rhythm", "review_board_metrics",
+]);
 
 export type TodayPhase = "session" | "settling" | "idle" | "closed_day";
 
@@ -69,8 +83,13 @@ export interface TodayDeps {
  * 其余的写进常备区。返回今天是不是各块都定稿进仓了。
  * 到了定稿时刻却没齐的块,算出的尽力版会先存 20 分钟(页面这期间读它);常备每 5 分钟重算一次看能不能补齐,
  * 不每轮都算(免得每分钟把几十天的数据读一遍)。
+ * 多日块(TRACED_VIEWS)定稿前:上一轮记下的输入都没变就不重算,常备区那份续上时间(页面照样读到最近算好的那份)。
  */
-export async function warmTodayRound(ctx: ServiceContext, day: string, signal: AbortSignal, deps: TodayDeps = {}): Promise<boolean> {
+export function warmTodayRound(ctx: ServiceContext, day: string, signal: AbortSignal, deps: TodayDeps = {}): Promise<boolean> {
+  return inTodayRound(day, () => todayRound(ctx, day, signal, deps));
+}
+
+async function todayRound(ctx: ServiceContext, day: string, signal: AbortSignal, deps: TodayDeps): Promise<boolean> {
   const slow: ServiceContext = { ...ctx, fetchTimeoutFloorMs: Math.max(ctx.fetchTimeoutFloorMs ?? 0, PREPARE_TIMEOUT_FLOOR_MS) };
   const page = deps.page ?? pageQuery, fetch = deps.fetch ?? fetchEndpoint, view = deps.view ?? runView;
   const now = deps.now ?? (() => new Date());
@@ -84,13 +103,19 @@ export async function warmTodayRound(ctx: ServiceContext, day: string, signal: A
       if (daySettled(day, now(), settleHmOf(slot.id)) && readArchive(ctx, slot.id, slot.query, now().getTime() + PARTIAL_TODAY_MS - TODAY_PARTIAL_RETRY_MS) !== undefined) continue;
     }
     try {
-      let result: unknown;
+      let result: unknown, probes: unknown[] | undefined;
       if (t.kind === "page") result = await page(slow, { query: t.query, blockArgs: Object.fromEntries(t.ids.map((id) => [id, { date: day }])), signal });
       else if (t.kind === "dayPage") result = await page(slow, { query: t.query, day, signal });
       else if (t.kind === "fetch") { await fetch(slow, { endpoint: t.endpoint, args: t.args(day), consistency: { mode: "prefer_cache", max_age_ms: TODAY_FETCH_REFRESH_MS }, signal }); continue; }
+      else if (slot && TRACED_VIEWS.has(t.id) && !daySettled(day, now(), settleHmOf(slot.id))) {
+        // 定稿前:上一轮记下的输入(往日的文件、今天的取数内容)都没变就不重算,常备区那份续上时间
+        const prev = readTodayFile(ctx, slot.id, slot.query);
+        if (prev && await probesHold(slow, prev.probes, clockOf(now()).hm, signal)) { writeToday(ctx, slot.id, slot.query, prev.result, now().getTime(), prev.probes); continue; }
+        ({ value: result, probes } = await traceBlock(() => view(slow, t.id, { ...t.query, date: day }, signal)));
+      }
       else result = await view(slow, t.id, { ...t.query, date: day }, signal);
       // 定稿进仓的那份(带定稿标记)不必再放常备区;其余的(包括整屏查询解析出的日子不是今天的 —— 不会命中,也无害)写进去
-      if (slot && !(result && typeof result === "object" && (result as { archive_final?: unknown }).archive_final === true)) writeToday(ctx, slot.id, slot.query, result, now().getTime());
+      if (slot && !(result && typeof result === "object" && (result as { archive_final?: unknown }).archive_final === true)) writeToday(ctx, slot.id, slot.query, result, now().getTime(), probes);
     } catch (e) {
       if (signal.aborted) throw e;
       // 这一块没取到:不挡别的块,下一轮再试(常备区里上一轮的那份留着)
