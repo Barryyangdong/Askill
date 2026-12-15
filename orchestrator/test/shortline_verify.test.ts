@@ -473,3 +473,43 @@ test("从同日 AI 复盘采用新条件，不能覆盖手动记录、伪造版�
     await assert.rejects(act(ctx,request,now),/已有相同/);
   }finally{cleanup(ctx);}
 });
+
+test("拆两半:60 天全市场序列进复盘数据仓(不含自己写的条件),再打开只读仓、条件现比对", async () => {
+  const ctx = fakeCtx();
+  const shared = ctx;
+  try {
+    const daily = Object.fromEntries(K.map((d, i) => [d, day(40 + i * 10)]));
+    ctx.setCfg({ klines: K, daily });
+    ctx.writeItems([{ date: "2026-10-08", metric: "limit_up_count", direction: "up", reason: "我的秘密理由", updated_at: at("2026-10-08", "21:00") }]);
+    const r1 = await shortlineVerify(shared, { date: "2026-10-09" }, new AbortController().signal, new Date("2026-10-10T08:00:00Z"));
+    assert.ok(r1.check.available && r1.check.results[0]!.verified === true);
+    const dir = path.join(shared.dataRoot, "review-archive", "2026-10-09");
+    const files = fs.readdirSync(dir).filter((f) => f.startsWith("shortline_verify_market-"));
+    assert.equal(files.length, 1, "全市场序列进了数据仓");
+    const text = fs.readFileSync(path.join(dir, files[0]!), "utf8");
+    assert.doesNotMatch(text, /我的秘密理由|"direction"|verification/, "仓里没有自己写的条件");
+    const stored = JSON.parse(text) as { result: { series: unknown[] } };
+    assert.equal(stored.result.series.length, K.length);
+
+    // 再打开:序列读仓,不再逐日取(只剩对账要的日历 / 日 K)
+    fs.rmSync(path.join(ctx.repoRoot, "calls.log"), { force: true });
+    ctx.writeItems([{ date: "2026-10-08", metric: "limit_up_count", direction: "down", updated_at: at("2026-10-08", "21:00") }]);
+    const r2 = await shortlineVerify(shared, { date: "2026-10-09" }, new AbortController().signal, new Date("2026-10-10T08:00:00Z"));
+    assert.equal(ctx.calls().filter((c) => c.ep === "cn_shortline_daily").length, 0, "60 天的逐日读数一个都没再取");
+    assert.equal(r2.check.available && r2.check.results[0]!.verified, false, "换了条件,比对按新的条件算");
+    assert.deepEqual(r2.track.from, r1.track.from);
+  } finally { cleanup(ctx); }
+});
+
+test("拆两半:那天还没定稿(今天 17:00 前)序列不进仓;某天没收盘的序列也不进仓", async () => {
+  const ctx = fakeCtx();
+  try {
+    const daily = Object.fromEntries(K.map((d, i) => [d, day(40 + i)]));
+    ctx.setCfg({ klines: K, daily, unsettled: ["2026-10-09"] });
+    await shortlineVerify(ctx, { date: "2026-10-09" }, new AbortController().signal, new Date("2026-10-09T06:00:00Z"));
+    assert.ok(!fs.existsSync(path.join(ctx.dataRoot, "review-archive", "2026-10-09")), "14:00 还没定稿");
+    await shortlineVerify(ctx, { date: "2026-10-09" }, new AbortController().signal, new Date("2026-10-10T08:00:00Z"));
+    const dir = path.join(ctx.dataRoot, "review-archive", "2026-10-09");
+    assert.ok(!fs.existsSync(dir) || fs.readdirSync(dir).every((f) => !f.startsWith("shortline_verify_market-")), "有一天没收盘:不算齐,不进仓");
+  } finally { cleanup(ctx); }
+});

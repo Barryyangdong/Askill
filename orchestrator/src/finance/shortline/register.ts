@@ -12,7 +12,7 @@ import { reviewSentimentRhythm } from "./sentiment_rhythm.ts";
 import { shortlineIntraday, shortlineIntradayAct } from "./intraday.ts";
 import { shortlineReview, shortlineReviewAct } from "./review.ts";
 import { shortlineSamples } from "./samples.ts";
-import { shortlineVerify, shortlineVerifyAct } from "./verification.ts";
+import { VERIFY_MARKET_ID, shortlineVerify, shortlineVerifyAct, verifyMarketSeries } from "./verification.ts";
 import { shortlineWatchAct, shortlineWatchAlerts } from "./watch.ts";
 import { shortlineWatchBoard, shortlineWatchBoardAct } from "./watch_board.ts";
 import { watchConfig, watchConfigAct, watchConfigView, type WatchConfig } from "./watch_config.ts";
@@ -45,6 +45,8 @@ registerView({ id: "review_dragon", label: "龙虎榜收盘详榜", run: archive
 registerView({ id: "review_dragon_trend", label: "龙虎榜收盘趋势", run: archived("review_dragon_trend", reviewDragonTrend, { ok: (r, q) => forDay(r, q) && noGaps(r) }) });
 registerView({ id: "review_sentiment_rhythm", label: "收盘情绪节奏", run: archived("review_sentiment_rhythm", reviewSentimentRhythm, { ok: (r, q) => forDay(r, q) && seriesFilledSince(r, ["score"], retentionFloor(new Date())) }) });
 registerView({ id: "shortline_verify", label: "明日验证", run: shortlineVerify, act: shortlineVerifyAct });
+// 明日验证的全市场那一半(60 天序列,不读任何人的台账):定稿的日子进复盘数据仓,后台补数也能拿它备仓
+registerView({ id: VERIFY_MARKET_ID, label: "明日验证(全市场部分)", run: (ctx, query, signal) => verifyMarketSeries(ctx, query.date ?? "", query.refresh === "1", signal) });
 registerView({ id: "shortline_samples", label: "涨停样本统计", run: archived("shortline_samples", (c, q, s) => shortlineSamples(c, q, s), { ok: settledComplete }) });
 // 结构变化:只有全市场那部分进仓(仓名换成 _market,旧仓文件里混着某个用户登记的制度事件,不再读),制度事件每次按当前用户现读
 const structureArchived = archived(STRUCTURE_ARCHIVE_ID, (c, q, s) => structureMarket(c, q, s), { ok: settledComplete });

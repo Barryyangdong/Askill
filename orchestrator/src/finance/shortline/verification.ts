@@ -13,6 +13,11 @@
  * - 同一晚同一个读数只能写一条(VA 允许重复,合并时后写的覆盖前面的)。
  * AI 从复盘里提炼的条件随五段式复盘一起移植。
  * run 只读;写条件走 act(整晚一起替换,没变的条目不重写,免得改理由也被当成事后改)。
+ *
+ * 拆成两半:
+ * - 全市场那一半:60 个交易日的六项读数序列(`verifyMarket`),和写了什么条件无关,定稿的日子进复盘数据仓
+ *   (`review-archive/`,仓名 `shortline_verify_market`),再打开读同一份,不再每次现拼 60 天;
+ * - 自己那一半:台账里的条件、事实表那两项(只取条件用得到的日子),在序列上逐条比对,结果不进数据仓。
  */
 import type { LedgerRecord } from "../../ledger.ts";
 import { localClock } from "../../notify.ts";
@@ -21,6 +26,7 @@ import { klineBars } from "../abnormal.ts";
 import { calendarFromEnvelope } from "../session.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
 import { DAYS_MAX, consistencyFor, dailySeries, noteOf, retentionFloor, roundTo, validDate, type DayRow, fetchPastDay } from "./history.ts";
+import { archived, forDay } from "../review_archive.ts";
 import { DIRECTIONS, DIRECTION_LABELS, VERIFY_METRICS, type Direction, type VerifyMetric } from "./verify_metrics.ts";
 
 export const LEDGER_KIND = "verification";
@@ -279,6 +285,38 @@ export function itemsByDate(records: LedgerRecord[]): { byDate: Map<string, Item
   return { byDate, skipped };
 }
 
+// ---------------------------------------------------------------- 全市场那一半(进复盘数据仓)
+
+export const VERIFY_MARKET_ID = "shortline_verify_market";
+
+/** 明日验证用的全市场序列:那天和之前 59 个交易日的六项读数。不含任何人的条件 */
+export interface VerifyMarket { date: string; series: DayRow[]; gaps: string[]; complete: boolean }
+
+export async function verifyMarket(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal, now = new Date()): Promise<VerifyMarket> {
+  const date = query.date ?? "";
+  if (!validDate(date)) throw new ServiceError("bad_query", "date 要写成 YYYY-MM-DD");
+  if (query.refresh !== undefined && query.refresh !== "1") throw new ServiceError("bad_query", "refresh 只能是 1");
+  if (date > localClock(now, SCHEDULE_TZ).day) throw new ServiceError("bad_query", `${date} 还没到`);
+  const { series, gaps, complete } = await dailySeries(ctx, date, BASELINE_DAYS, query.refresh === "1", signal, now);
+  return { date, series, gaps, complete };
+}
+
+/**
+ * 什么算齐:是那一天的、能补的日子都补齐了(超过东财保留期、当时又没存过的补不回来,不挡进仓),
+ * 而且取到的日子都已收盘(没收盘的那天进了仓,第二天的对账就永远是「暂定」)。
+ */
+export function verifyMarketComplete(result: unknown, query: Record<string, string>): boolean {
+  const r = result as Partial<VerifyMarket> | null;
+  return forDay(result, query) && r?.complete === true && Array.isArray(r.series)
+    && r.series.every((row) => row.status === "missing" || row.settled !== false);
+}
+
+/** 读全市场序列:定稿的日子先读仓,没有再现拼(拼齐了存进仓);今天 16:00 前照旧现拼 */
+export function verifyMarketSeries(ctx: ServiceContext, date: string, refresh: boolean, signal: AbortSignal, now = new Date()): Promise<VerifyMarket> {
+  const run = archived(VERIFY_MARKET_ID, (c, q, s) => verifyMarket(c, q, s, now), { ok: verifyMarketComplete }, () => now);
+  return run(ctx, { date, ...(refresh ? { refresh: "1" } : {}) }, signal) as Promise<VerifyMarket>;
+}
+
 // ---------------------------------------------------------------- 视图
 
 const usesFacts = (items: Item[] | undefined) => !!items?.some((it) => !BY_KEY.get(it.metric)?.reading);
@@ -290,7 +328,10 @@ export async function shortlineVerify(ctx: ServiceContext, query: Record<string,
   if (date > localClock(now, SCHEDULE_TZ).day) throw new ServiceError("bad_query", `${date} 还没到`);
   const refresh = query.refresh === "1";
   const { byDate, skipped } = itemsByDate((await ledgerList(ctx, LEDGER_KIND))[LEDGER_KIND] ?? []);
-  const { series, gaps } = await dailySeries(ctx, date, BASELINE_DAYS, refresh, signal, now);
+  // 全市场序列来自数据仓(定稿的日子);个人条件只在它上面比对。gaps 拷一份再往里加,不改仓里读出来的那份
+  const market = await verifyMarketSeries(ctx, date, refresh, signal, now);
+  const series = market.series;
+  const gaps = [...market.gaps];
   if (skipped) gaps.push(`台账里有 ${skipped} 条验证条件不合规或重复,没算进来`);
 
   // 事实表只取用得到的日子:写了那两项的晚上和它的下一场
