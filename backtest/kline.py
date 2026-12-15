@@ -8,7 +8,7 @@
    不为负时涨跌幅也被放大（茅台 2020 年初原始 1130、等差前复权 870.7）。
    ⇒ 取腾讯不复权价，再用新浪因子换算，换算公式就是取数层的 ``apply_adjust``，只有一份。
 🔴 成交量统一成「股」。腾讯 K 线科创板给股、其余给手 —— 按信封里证据写的单位换算，不按号段猜。
-🔴 北交所明说画不了：腾讯只给最新 1 根，baostock 不支持北交所，不拿一张空图冒充。
+🔴 北交所只有日 / 周 / 月线：腾讯分钟线对北交所是空的，分钟周期明说画不了，不拿一张空图冒充。
 🔴 只画 K 线、均线、成交量。不出买卖点、信号或任何「该不该买」的标记。
 
 用法::
@@ -51,7 +51,7 @@ FETCH_TIMEOUT = 60
 
 
 class KlineError(ValueError):
-    """业务上画不了（代码认不出、北交所、取数失败）—— 作为 ``ok: false`` 的原因原样给界面。"""
+    """业务上画不了（代码认不出、北交所分钟线、取数失败）—— 作为 ``ok: false`` 的原因原样给界面。"""
 
 
 def _num(v: Any, digits: int = 4) -> Optional[float]:
@@ -80,13 +80,13 @@ def _market_today(market: str) -> date:
 
 def _a_share(code: str, period: str, adjust: str, out_dir: Path) -> Dict[str, Any]:
     six, ex = bare(code), code.split(".")[-1]
-    if ex == "BJ":
-        raise KlineError("北交所暂时画不了 K 线：腾讯 K 线对北交所只返回最新一根，baostock 也不提供北交所")
+    minute = period in ("m5", "m15", "m60")
+    if ex == "BJ" and minute:
+        raise KlineError("北交所没有分钟 K 线：腾讯分钟线对北交所是空的。日线、周线、月线可以看")
     try:
         _, is_stock = _a_lookup(six)
     except LoaderError:
         is_stock = True
-    minute = period in ("m5", "m15", "m60")
     span = A_SHARE_SPAN_DAYS.get(period)
     today = _market_today("a_share")
     start = (today - timedelta(days=span)).isoformat() if span else A_SHARE_FIRST_DAY
@@ -278,10 +278,10 @@ def build(req: Dict[str, Any], out_dir: Path) -> Dict[str, Any]:
 
 CATALOG = {
     "description": "个股 K 线 + 收盘价均线（5/10/20/60）+ 成交量。A 股走腾讯不复权价再按新浪复权因子等比换算；"
-                   "港美股走 Yahoo（拆股已调整、不含分红）。不支持北交所。只给行情，不给买卖点。",
+                   "港美股走 Yahoo（拆股已调整、不含分红）。北交所只有日 / 周 / 月线。只给行情，不给买卖点。",
     "parameters": {
         "symbol": "600519 / 600519.SH / AAPL / 00700.HK",
-        "period": "day（近 5 年）/ week（近 10 年）/ month（全部）/ m5、m15、m60（沪深最近最多 320 根，只有不复权）",
+        "period": "day（近 5 年）/ week（近 10 年）/ month（全部）/ m5、m15、m60（沪深最近最多 320 根，只有不复权；北交所没有）",
         "adjust": "qfq 前复权 / hfq 后复权 / none 不复权（只对 A 股有效）",
         "charts": "true 时附整段序列（界面画图用）",
     },

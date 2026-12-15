@@ -94,11 +94,20 @@ def test_moving_averages_and_change(monkeypatch, tmp_path):
     assert r["window_low"] == {"value": s["low"][0], "date": s["dates"][0]}
 
 
-def test_beijing_rejected_before_any_fetch(monkeypatch, tmp_path):
+def test_beijing_daily_is_drawn_with_factors(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(K, "_run_fetch", _fake_fetch(calls, rows=_tx_rows("bj920819")))
+    r = K.build({"symbol": "920819", "period": "day", "adjust": "qfq", "charts": True}, tmp_path)
+    assert ("tx_kline", "920819.BJ") == next(c for c in calls if c[0] == "tx_kline")[:2]
+    assert ("sina_adjust_factor", "920819.BJ", {"kind": "qfq"}) in calls
+    assert r["adjust"] == "qfq" and r["ui_only"]["series"]["volume"][0] == 100_000, "北交所腾讯给的是手"
+
+
+def test_beijing_minute_rejected_before_any_fetch(monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(K, "_run_fetch", _fake_fetch(calls))
-    with pytest.raises(K.KlineError, match="北交所"):
-        K.build({"symbol": "920001"}, tmp_path)
+    with pytest.raises(K.KlineError, match="北交所没有分钟"):
+        K.build({"symbol": "920001", "period": "m5"}, tmp_path)
     assert calls == []
 
 
@@ -182,7 +191,7 @@ def test_main_catalog_and_error_are_json(monkeypatch, capsys):
     K.main()
     cat = json.loads(capsys.readouterr().out)
     assert cat["ok"] is True and "北交所" in cat["catalog"]["description"]
-    monkeypatch.setattr(sys, "stdin", io.StringIO('{"symbol":"920001"}'))
+    monkeypatch.setattr(sys, "stdin", io.StringIO('{"symbol":"920001","period":"m15"}'))
     K.main()
     out = json.loads(capsys.readouterr().out)
     assert out["ok"] is False and "北交所" in out["error"]

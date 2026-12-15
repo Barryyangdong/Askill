@@ -12,7 +12,7 @@
  *    `mfe_certain` = 确定至少赚到过这么多;`mae_certain` = 确定至少差到过这个程度(**可能是正数 = 那几天从未浮亏**)。
  * ⚠️ 用的是**不复权**日线对照成交成本(VA 同):期间有送转的整轮不算(价格腰斩会被读成深度浮亏),
  *    现金分红除息仍会让低点偏低,在说明里写明。
- * 🔴 和 VA 不同:只算**卖光了的**一轮(VA 部分卖出的也算,但那时「实际落袋」只是卖掉那部分);北交所腾讯 K 线取不到,不算。
+ * 🔴 和 VA 不同:只算**卖光了的**一轮(VA 部分卖出的也算,但那时「实际落袋」只是卖掉那部分)。
  * ⛔ 这些数据不进任何 AI 提示词。
  */
 import { ServiceError, fetchEndpoint, type ServiceContext } from "../../service.ts";
@@ -35,7 +35,6 @@ const CONCURRENCY = 4;
 /** 卖出那天 15:30(北京时间)以后取到的日线才算收盘定稿;之前取的只是盘中价 */
 const SETTLE_UTC = "T07:30:00.000Z";
 
-export const isBj = (symbol: string) => /^(4|8|92)/.test(symbol);
 
 export interface HLBar { date: string; high: number; low: number }
 
@@ -106,13 +105,12 @@ export function computeExcursion(t: ExcursionInput, rows: readonly HLBar[]): Exc
 }
 
 /** 一笔交易能不能算最大浮盈浮亏;不能的给原因分类 */
-export type Eligibility = { ok: true; input: ExcursionInput } | { ok: false; why: "not_closed" | "split" | "bj" };
+export type Eligibility = { ok: true; input: ExcursionInput } | { ok: false; why: "not_closed" | "split" };
 
 export function eligibility(r: JournalRow): Eligibility {
   const ep = r.episode;
   if (!ep || !ep.closed || !ep.last_sell || ep.realized_pct === null || !(ep.avg_cost > 0)) return { ok: false, why: "not_closed" };
   if (ep.has_split) return { ok: false, why: "split" };
-  if (isBj(r.symbol)) return { ok: false, why: "bj" };
   return { ok: true, input: { key: r.key, symbol: r.symbol, name: r.name, cost: ep.avg_cost, buy: ep.first_buy, sell: ep.last_sell, realized_pct: ep.realized_pct } };
 }
 
@@ -180,7 +178,7 @@ export function excursionSummary(items: readonly ExcursionItem[]) {
  */
 export async function computeExcursions(ctx: ServiceContext, rows: readonly JournalRow[], signal: AbortSignal, now: Date) {
   const recent = rows.slice(0, EXCURSION_LIMIT);
-  const counts = { not_closed: 0, split: 0, bj: 0, failed: 0 };
+  const counts = { not_closed: 0, split: 0, failed: 0 };
   const todo: ExcursionInput[] = [];
   for (const r of recent) {
     const el = eligibility(r);
@@ -218,7 +216,6 @@ export async function computeExcursions(ctx: ServiceContext, rows: readonly Jour
     not_counted_note: [
       counts.not_closed ? `${counts.not_closed} 笔还没卖光或没有成交明细` : "",
       counts.split ? `${counts.split} 笔期间有送转(不复权行情和成本不可比)` : "",
-      counts.bj ? `${counts.bj} 笔是北交所(腾讯 K 线取不到)` : "",
       counts.failed ? `${counts.failed} 笔行情没取到` : "",
     ].filter(Boolean).join(";") || null,
   };

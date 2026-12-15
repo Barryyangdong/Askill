@@ -124,7 +124,8 @@ def parse_tencent_suggestions(text: str) -> List[Dict[str, Any]]:
         exchange, code, name, pinyin, kind = fields
         mkt, board = "", ""
         if exchange in ("sh", "sz", "bj") and re.fullmatch(r"\d{6}", code):
-            if kind == "GP-A":
+            # 🔴 腾讯把科创板标成 GP-A-KCB（2026-12-15 实测 688981 / 688560 / 688256），只认 GP-A 会把科创板全丢掉
+            if kind == "GP-A" or kind.startswith("GP-A-"):
                 board = "京A" if exchange == "bj" else "科创板" if code.startswith("68") else "创业板" if code.startswith("30") else "沪A" if exchange == "sh" else "深A"
             elif kind in ("ETF", "LOF"):
                 board = "基金"
@@ -143,11 +144,14 @@ def parse_tencent_suggestions(text: str) -> List[Dict[str, Any]]:
 def _search(query: str, limit: int) -> tuple[List[Dict[str, Any]], str]:
     from sources.eastmoney import suggest_rows   # 延迟导入：入参校验不需要联网层
     rows, source, primary_ok = [], "东财搜索联想", False
-    try:
-        rows = suggest_rows(query, FETCH_COUNT)
-        primary_ok = True
-    except Exception:  # noqa: BLE001 — 单源异常交给独立备用源，不向用户暴露解析异常。
-        pass
+    # 东财偶尔一次请求失败；先重试一次再换腾讯 —— 腾讯联想不收北交所，能用东财就用东财
+    for _ in range(2):
+        try:
+            rows = suggest_rows(query, FETCH_COUNT)
+            primary_ok = True
+            break
+        except Exception:  # noqa: BLE001 — 单源异常交给独立备用源，不向用户暴露解析异常。
+            continue
     if not rows:
         try:
             rows, source = tencent_suggest_rows(query), "腾讯搜索联想"
@@ -161,6 +165,9 @@ def _search(query: str, limit: int) -> tuple[List[Dict[str, Any]], str]:
         if m and m["symbol"] not in seen:
             seen.add(m["symbol"])
             out.append(m)
+    if query.isdigit():
+        # 东财把「688」排成 600688、601688… 在前，科创板 688xxx 被截掉；数字搜的是号段，代码开头一致的排前面（其余保持源站顺序）
+        out.sort(key=lambda m: not m["symbol"].startswith(query))
     return out[:limit], source
 
 

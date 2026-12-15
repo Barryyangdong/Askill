@@ -433,7 +433,10 @@ TENCENT_KLINE_HOSTS = ["https://web.ifzq.gtimg.cn",
 _TENCENT_HOST_COOLDOWN = 120          # 某入口失败后暂停使用的秒数
 _tencent_host_down_until = {}
 _TENCENT_MINUTES = ("m1", "m5", "m15", "m30", "m60")
-_TENCENT_SPAN_DAYS = {"day": 700, "week": 3650, "month": 18250}   # 每段 < 640 根
+_TENCENT_PERIODS = ("day", "week", "month")
+_TENCENT_KLINE_PATH = "/appstock/app/newfqkline/get"
+_TENCENT_PAGE = 640                   # 每页最多取多少根
+_TENCENT_MAX_PAGES = 40               # 日线 40 页约 100 年，翻不完说明源站不按截止日截
 
 
 def _tencent_kline_call(path, param):
@@ -469,18 +472,19 @@ def tencent_kline(code, period="day", adjust=None, start=None, end=None, count=3
 
     period: day / week / month / m1 / m5 / m15 / m30 / m60
     adjust: None=日周月默认 qfq、分钟默认不复权；可显式传 'qfq' / 'hfq' / ''（不复权）
-    start/end: 仅日周月可用，'YYYY-MM-DD'；给了 start 会自动按段分页（单次最多 640 根）
+    start/end: 仅日周月可用，'YYYY-MM-DD'；给了 start 会从 end 往前逐页翻到 start（每页最多 640 根）
     count: 不给 start 时取最近 count 根；日周月 ≤ 640，分钟 ≤ 320
-    成交量单位：科创板（688/689）是股，其余是手；科创板以外，最近一个交易日的分钟量是整手、下一个交易日才回填成精确股数（见 §1.2 说明）。
+    成交量单位：科创板（688/689）是股，其余（含北交所）是手；科创板以外，最近一个交易日的分钟量是整手、下一个交易日才回填成精确股数（见 §1.2 说明）。
     本接口**没有成交额**，需要成交额用 §1.3 通达信盘后包。
-    不支持北交所：腾讯对北交所只返回最新 1 根日线，区间与分钟线为空（2026-09-20 实测），直接抛 ValueError。
+    日周月走 newfqkline：沪深京都回完整历史（2026-12-15 实测，北交所 920819 日线从 2020-07 起）；
+    旧的 fqkline 对北交所只回最新 1 根。newfqkline 不认 start、只认 end（取 end 及之前最近 n 根），所以按 end 往前翻页。
+    分钟线对北交所是空的（mkline 实测 0 根），直接抛 ValueError。
     """
     period = str(period).lower()
-    if get_prefix(code) == "bj":
-        raise ValueError("腾讯 K 线不支持北交所（只返回最新 1 根日线、分钟线为空）；"
-                         "北交所日线请用 §1.3 tdx_daily_package(date) 按交易日取")
     symbol = get_prefix(code) + norm_ticker(code)
     if period in _TENCENT_MINUTES:
+        if get_prefix(code) == "bj":
+            raise ValueError("腾讯分钟线对北交所是空的，北交所没有分钟 K 线")
         if adjust not in (None, ""):
             raise ValueError("分钟线只有不复权数据，adjust 请留空")
         if start or end:
@@ -513,66 +517,70 @@ def tencent_kline(code, period="day", adjust=None, start=None, end=None, count=3
         frame.insert(0, "code", symbol)
         return frame
 
-    if period not in _TENCENT_SPAN_DAYS:
+    if period not in _TENCENT_PERIODS:
         raise ValueError("period 只能是 day/week/month 或 m1/m5/m15/m30/m60")
     adjust = "qfq" if adjust is None else adjust
     if adjust not in ("qfq", "hfq", ""):
         raise ValueError("adjust 只能是 'qfq' / 'hfq' / ''")
+    first = last = None
     if start:
         first = datetime.strptime(_v39_date(start), "%Y-%m-%d").date()
         last = datetime.strptime(_v39_date(end), "%Y-%m-%d").date() if end else date.today()
         if first > last:
             raise ValueError("start 不能晚于 end")
-        windows, cursor = [], first
-        while cursor <= last:
-            stop = min(cursor + timedelta(days=_TENCENT_SPAN_DAYS[period] - 1), last)
-            windows.append((cursor.isoformat(), stop.isoformat(), 640))
-            cursor = stop + timedelta(days=1)
+        size = _TENCENT_PAGE
     else:
         if end:
             raise ValueError("只给 end 时请同时给 start")
-        if not 1 <= int(count) <= 640:
-            raise ValueError("日周月 count 范围 1–640")
-        windows = [("", "", int(count))]
+        if not 1 <= int(count) <= _TENCENT_PAGE:
+            raise ValueError(f"日周月 count 范围 1–{_TENCENT_PAGE}")
+        size = int(count)
 
     by_date, used_hosts = {}, []
-    for s, e, n in windows:
-        data, host = _tencent_kline_call("/appstock/app/fqkline/get",
-                                         f"{symbol},{period},{s},{e},{n},{adjust}")
+    cursor = last.isoformat() if last else ""
+    for _ in range(_TENCENT_MAX_PAGES):
+        data, host = _tencent_kline_call(_TENCENT_KLINE_PATH, f"{symbol},{period},,{cursor},{size},{adjust}")
         if host not in used_hosts:
             used_hosts.append(host)
         node = data.get(symbol)
         # 有除权的标的返回 qfqday / hfqweek…；从未除权的标的（以及指数）只返回 day/week/month，
         # 此时复权价与原始价相同。只认其中一个 key 会静默丢掉另一类标的（#52 补充）。
         # 复权 key 在就只用它：它为空而 day 有数据时，拿 day 顶上就是把原始价标成复权价，直接抛错。
-        # 空列表是正常的（上市前、长期停牌的区间，实测 688981 在 2019 年返回 day=[]）；
-        # 连这两个 key 都没有说明返回格式变了，不能把这一段当成 0 根跳过。
+        # 空列表是正常的（翻到上市之前）；连这两个 key 都没有说明返回格式变了，不能当成 0 根跳过。
         key = adjust + period
         if not isinstance(node, dict) or not isinstance(node.get(key, node.get(period)), list):
-            raise RuntimeError(f"腾讯 K 线 {symbol} {s or '最近'}~{e or ''} 的返回里没有 {key} / {period}，"
+            raise RuntimeError(f"腾讯 K 线 {symbol} 截至 {cursor or '最近'} 的返回里没有 {key} / {period}，"
                                "格式可能已变")
         items = node.get(key, node.get(period))
         if key != period and key in node and not items and node.get(period):
-            raise RuntimeError(f"腾讯 K 线 {symbol} {s}~{e} 的 {key} 为空、{period} 却有数据，"
+            raise RuntimeError(f"腾讯 K 线 {symbol} 截至 {cursor or '最近'} 的 {key} 为空、{period} 却有数据，"
                                "不能拿原始价冒充复权价")
+        page = []
         try:
             for item in items:
                 day = _v39_src_date(item[0])
-                # 每段只接受段内日期（实测腾讯按 K 线日期过滤，周 / 月线也不越界）；
-                # 越界说明拿到的是别的请求或缓存页，只按总区间过滤会把缺掉的几段静默吞掉
-                if s and not s <= day <= e:
-                    raise RuntimeError(f"腾讯 K 线 {symbol} 请求 {s}~{e} 却返回了 {day}，结果不可信")
-                if day in by_date:          # 各段互不重叠，同一天出现两次只能是源数据有问题
+                # 每页只接受截止日及之前的日期（实测腾讯按 K 线日期截，周 / 月线也不越界）；
+                # 越界说明拿到的是别的请求或缓存页，照收会把缺掉的几段静默吞掉
+                if cursor and day > cursor:
+                    raise RuntimeError(f"腾讯 K 线 {symbol} 请求截至 {cursor} 却返回了 {day}，结果不可信")
+                if day in by_date:          # 各页互不重叠，同一天出现两次只能是源数据有问题
                     raise RuntimeError(f"腾讯 K 线 {symbol} 日期 {day} 出现两次，结果不可信")
                 # 必填数值走 _v39_req_num：float() 会把 true 读成 1.0、把 'nan' 放进结果
                 by_date[day] = {"date": day, "open": _v39_req_num(item[1], "open"),
                                 "high": _v39_req_num(item[3], "high"), "low": _v39_req_num(item[4], "low"),
                                 "close": _v39_req_num(item[2], "close"), "volume": _v39_req_num(item[5], "volume")}
+                page.append(day)
         except (ValueError, TypeError, IndexError, KeyError) as exc:      # 源格式变了（行变短 / 变成对象），不是参数错
             raise RuntimeError(f"腾讯 K 线 {symbol} 行格式改变: {exc}") from exc
+        earliest = min(page) if page else None
+        if not first or len(page) < size or earliest <= first.isoformat():
+            break
+        cursor = (datetime.strptime(earliest, "%Y-%m-%d").date() - timedelta(days=1)).isoformat()
+    else:
+        raise RuntimeError(f"腾讯 K 线 {symbol} 翻了 {_TENCENT_MAX_PAGES} 页还没到 {first}，区间过长")
     rows = [by_date[k] for k in sorted(by_date)]
-    if start:
-        rows = [r for r in rows if windows[0][0] <= r["date"] <= windows[-1][1]]
+    if first:
+        rows = [r for r in rows if first.isoformat() <= r["date"] <= last.isoformat()]
     if not rows:
         raise RuntimeError(f"腾讯 K 线 {symbol} {period} 在所给区间内 0 根（未上市/停牌区间/代码有误）")
     # 腾讯 qfq 是「逐次减去每股分红」的等差口径（茅台 2020-01-02：原始 1130.00，qfq 870.741，
@@ -581,8 +589,8 @@ def tencent_kline(code, period="day", adjust=None, start=None, end=None, count=3
     if any(min(r["open"], r["high"], r["low"], r["close"]) <= 0 for r in rows):
         raise RuntimeError(f"腾讯 {adjust or '原始'} 价格出现 ≤0（等差复权口径的副作用）；"
                            "请改用 adjust='' 取不复权价，再用 §1.6 sina_adjust_factor + apply_adjust")
-    # 分段请求可能落在不同入口，source_url 列出实际用到的全部入口
-    frame = _v39_frame(rows, "tencent", " | ".join(h + "/appstock/app/fqkline/get" for h in used_hosts))
+    # 翻页可能落在不同入口，source_url 列出实际用到的全部入口
+    frame = _v39_frame(rows, "tencent", " | ".join(h + _TENCENT_KLINE_PATH for h in used_hosts))
     frame.insert(0, "code", symbol)
     frame.insert(1, "adjust", adjust or "none")
     return frame

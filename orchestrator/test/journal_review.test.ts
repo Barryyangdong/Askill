@@ -235,11 +235,11 @@ test("最大浮盈浮亏:全段与中间完整交易日分开;同日进出只给
   assert.match(s.capture_note!, /1 笔捕获率是负数/);
   assert.deepEqual(s.items.map((x) => x.date), ["2026-09-18", "2026-09-14", "2026-09-14"]);
 
-  // 能不能算:要卖光;期间送转、北交所不算
+  // 能不能算:要卖光;期间送转不算;北交所照算(腾讯日 K 有北交所)
   assert.deepEqual(eligibility(row({ date: "2026-09-14", ep: { closed: false, last_sell: "2026-09-15", realized_pct: 1 } })), { ok: false, why: "not_closed" });
   assert.deepEqual(eligibility(row({ ep: null })), { ok: false, why: "not_closed" });
   assert.deepEqual(eligibility(row({ date: "2026-09-14", ep: { closed: true, last_sell: "2026-09-15", realized_pct: 1, has_split: true } })), { ok: false, why: "split" });
-  assert.deepEqual(eligibility(row({ symbol: "830799", date: "2026-09-14", ep: { closed: true, last_sell: "2026-09-15", realized_pct: 1 } })), { ok: false, why: "bj" });
+  assert.ok(eligibility(row({ symbol: "920819", date: "2026-09-14", ep: { closed: true, last_sell: "2026-09-15", realized_pct: 1, avg_cost: 3 } })).ok);
   const ok = eligibility(row({ symbol: "600519", date: "2026-09-14", ep: { closed: true, last_sell: "2026-09-15", realized_pct: 1, avg_cost: 12 } }));
   assert.ok(ok.ok && ok.input.cost === 12 && ok.input.sell === "2026-09-15");
 
@@ -307,7 +307,7 @@ const fill = (symbol: string, type: string, date: string, shares: number, price:
 /**
  * 600519:1000 股 @10 买(09-14)、@11 卖(09-17),费 5+5 → 落袋 990 / 10000 = 9.9%;行情同纯计算用例 ⇒ 浮盈 25 / 浮亏 −10
  * 000001:同日 100 股 @10 买、@9.8 卖,费 5+5 → −30 / 1000 = −3%;当天最高 10.2 最低 9.7 ⇒ 浮盈 2 / 浮亏 −3
- * 600000 还没卖、300750 期间送转、830799 北交所、600036 行情取不到
+ * 600000 还没卖、300750 期间送转、600036 行情取不到
  * 汇总:捕获率只有 600519 一笔 0.396;回吐中位 (15.1 + 5) / 2 = 10.05;浮亏中位 (−10 − 3) / 2 = −6.5
  */
 test("最大浮盈浮亏视图:逐笔取不复权日 K(区间 = 买入到卖出),取到就缓存;没算的分类报;复查清单只读缓存", async () => {
@@ -327,17 +327,16 @@ test("最大浮盈浮亏视图:逐笔取不复权日 K(区间 = 买入到卖出)
       fill("000001", "buy", "2026-09-18", 100, 10), fill("000001", "sell", "2026-09-18", 100, 9.8),
       fill("600000", "buy", "2026-09-18", 100, 10),
       fill("300750", "buy", "2026-09-14", 100, 10), { symbol: "300750", type: "split", date: "2026-09-15", ratio: 2 }, fill("300750", "sell", "2026-09-17", 200, 5),
-      fill("830799", "buy", "2026-09-14", 100, 10), fill("830799", "sell", "2026-09-15", 100, 11),
       fill("600036", "buy", "2026-09-14", 100, 30), fill("600036", "sell", "2026-09-16", 100, 31),
     ] });
     const r = await journalExcursion(ctx, {}, sig, NOW);
     assert.ok(r.available, JSON.stringify(r));
     if (!r.available) return;
-    assert.deepEqual(r.counts, { not_closed: 1, split: 1, bj: 1, failed: 1 });
-    assert.equal(r.scanned, 6);
+    assert.deepEqual(r.counts, { not_closed: 1, split: 1, failed: 1 });
+    assert.equal(r.scanned, 5);
     assert.deepEqual(r.failures.map((f) => [f.symbol, f.date]), [["600036", "2026-09-14"]]);
     assert.match(r.failures[0]!.why, /502/);
-    assert.match(r.not_counted_note!, /1 笔还没卖光.*1 笔期间有送转.*1 笔是北交所.*1 笔行情没取到/);
+    assert.match(r.not_counted_note!, /1 笔还没卖光.*1 笔期间有送转.*1 笔行情没取到/);
     const by = Object.fromEntries(r.items.map((x) => [x.symbol, x]));
     assert.deepEqual([by["600519"]!.mfe_pct, by["600519"]!.mae_pct, by["600519"]!.realized_pct, by["600519"]!.capture_rate, by["600519"]!.bars], [25, -10, 9.9, 0.396, 4], "区间外的行不算");
     assert.deepEqual([by["000001"]!.mfe_pct, by["000001"]!.mae_pct, by["000001"]!.realized_pct, by["000001"]!.same_day], [2, -3, -3, true]);

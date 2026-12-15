@@ -4,7 +4,7 @@
  * 跟 VA 的不同:
  *   - 三项读数和情绪历史共用 dailySeries;最高标来自 `cn_shortline_structure`(同高按首封时间排、每天最多 5 只,总数另给)。
  *     所以 5 天最多 25 只走势,VA 那道「最多查 40 只」的闸用不上,去掉了。
- *   - 走势用腾讯前复权日 K;VA 用不复权,区间里有分红送转就会算出一段假跌幅。北交所腾讯不支持,如实说。
+ *   - 走势用腾讯前复权日 K;VA 用不复权,区间里有分红送转就会算出一段假跌幅。
  *   - 窗口截止到页面选的那天,不是固定从今天往前数。
  * 往日那天定稿的最高标经 day_inputs.ts 存成小文件、以后直接读;除此之外只读,不写盘。
  */
@@ -68,7 +68,6 @@ export function peakDrawdown(series: Point[]): { peak: number | null; drawdown: 
   return { peak: roundTo(peak, 2), drawdown: roundTo(Math.min(((1 + cur / 100) / (1 + peak / 100) - 1) * 100, 0), 2) || 0 };
 }
 
-const isBj = (code: string) => /^(4|8|92)/.test(code);
 
 export interface WeeklyDay {
   date: string;
@@ -145,7 +144,6 @@ export async function shortlineWeekly(ctx: ServiceContext, query: Record<string,
   const lineage = await pool(firsts, CONCURRENCY, async ({ leader: l, day }): Promise<LineageItem> => {
     const base = { code: l.code, name: l.name, sector: l.sector, appear_date: day, boards_then: l.boards, is_current_top: current.has(l.code) };
     const none = (why: string): LineageItem => ({ ...base, cum_return_since: null, series: [], series_warning: why, peak_cum_ret: null, drawdown_from_peak: null });
-    if (isBj(l.code)) return none("腾讯 K 线不支持北交所,算不了走势");
     try {
       const r = await dayFetch(ctx, { endpoint: "tx_kline", symbol: l.code, args: { start: day, end: date }, consistency: kline, signal }, "kline");
       const pts = followthrough(klineBars(ctx, r.envelope, r.out_dir), day, date);

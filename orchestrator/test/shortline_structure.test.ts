@@ -265,10 +265,11 @@ const weeklyCfg = (): Cfg => ({
     "600001": W5.map((d, i) => [d, [10, 11, 12.1, 11, 11.5][i]!]),
     "600002": W5.map((d, i) => [d, [9, 10, 9, 8, 8][i]!]),
     "600003": W5.map((d) => [d, 20]),
+    "920001": W5.map((d, i) => [d, [5, 5, 4, 4.4, 5][i]!]),
   },
 });
 
-test("近 5 天热度与龙头谱系:每天三项读数 + 最高标;谱系按上榜先后去重、累计从上榜那天收盘算;北交所和取不到的如实说", async () => {
+test("近 5 天热度与龙头谱系:每天三项读数 + 最高标;谱系按上榜先后去重、累计从上榜那天收盘算;北交所照算", async () => {
   const ctx = fakeCtx();
   try {
     ctx.setCfg(weeklyCfg());
@@ -281,10 +282,10 @@ test("近 5 天热度与龙头谱系:每天三项读数 + 最高标;谱系按上
     assert.deepEqual(r.lineage.map((x) => [x.code, x.appear_date]), [["600001", W5[0]], ["600002", W5[1]], ["920001", W5[2]], ["600003", W5[4]]]);
     assert.deepEqual([by["600001"]!.cum_return_since, by["600001"]!.peak_cum_ret, by["600001"]!.drawdown_from_peak, by["600001"]!.boards_then], [15, 21, -4.96, 2]);
     assert.deepEqual([by["600002"]!.cum_return_since, by["600002"]!.series.length], [-20, 4]);
-    assert.ok(by["920001"]!.series_warning.includes("不支持北交所") && by["920001"]!.cum_return_since === null);
+    assert.deepEqual([by["920001"]!.cum_return_since, by["920001"]!.series.length, by["920001"]!.series_warning], [25, 3, ""], "北交所从上榜那天 4 元算到 5 元");
     assert.deepEqual([by["600003"]!.cum_return_since, by["600003"]!.peak_cum_ret, by["600003"]!.is_current_top, by["600001"]!.is_current_top], [0, null, true, false]);
     const kl = ctx.calls().filter((c) => c.ep === "tx_kline" && c.sym !== "sh000002");
-    assert.deepEqual(kl.map((c) => [c.sym, c.args.start, c.args.end]).sort(), [["600001", W5[0], "2026-10-09"], ["600002", W5[1], "2026-10-09"], ["600003", W5[4], "2026-10-09"]]);
+    assert.deepEqual(kl.map((c) => [c.sym, c.args.start, c.args.end]).sort(), [["600001", W5[0], "2026-10-09"], ["600002", W5[1], "2026-10-09"], ["600003", W5[4], "2026-10-09"], ["920001", W5[2], "2026-10-09"]]);
     assert.equal(r.gaps.length, 0);
   } finally { cleanup(ctx); }
 });

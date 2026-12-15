@@ -12,11 +12,11 @@
  *     2026-08-14 20:41 发出的半年报,正式日期 2026-08-15),所以按「盘前」传正式日期。
  *   - 美股 / 港股按 Yahoo 记录的发布时刻换算到交易所时区:开盘前 → 当天;收盘后 → 下一个交易日;盘中 → 当天。
  *     时刻恰好是当地 00:00 的当作时刻不明,不算这一次的反应。
- * 没做的:北交所(腾讯日 K 不支持);扣除大盘涨跌(涨跌含当天大盘);营收 / 毛利趋势(个股页的财务卡已有)。
+ * 没做的:扣除大盘涨跌(涨跌含当天大盘);营收 / 毛利趋势(个股页的财务卡已有)。
  */
 import { localClock } from "../notify.ts";
 import { fetchEndpoint, runTool, ServiceError, type FetchResult, type ServiceContext } from "../service.ts";
-import { boardOf, klineBars } from "./abnormal.ts";
+import { klineBars } from "./abnormal.ts";
 import { readRawDoc } from "./candidates.ts";
 import { failedNote } from "./schedule.ts";
 
@@ -261,13 +261,11 @@ export async function earningsBrief(ctx: ServiceContext, query: Record<string, s
     market = "CN";
     sources = ["东财预约披露表", "同花顺一致预期", "东财业绩预告", "季报累计归母净利", "腾讯前复权日 K"];
     const today = localClock(now, EXCHANGE.CN.tz).day;
-    const bse = boardOf(symbol) === "bse";
-    if (bse) gap("北交所:腾讯日 K 不支持,财报后的涨跌没算");
     const [disc, est, fc, kl] = await Promise.all([
       get("预约披露日", "next_disclosure", undefined, SLOW_MAX_AGE_MS),
       asOf ? null : get("一致预期", "fetch_estimates", undefined, SLOW_MAX_AGE_MS),
       asOf ? null : get("业绩预告", "earnings_forecast", undefined, SLOW_MAX_AGE_MS),
-      bse ? Promise.resolve(null) : get("日 K", "tx_kline", { count: CN_KLINE_COUNT }, KLINE_MAX_AGE_MS),
+      get("日 K", "tx_kline", { count: CN_KLINE_COUNT }, KLINE_MAX_AGE_MS),
     ]);
     const appoint = disc ? parseAppoint(readRawDoc(ctx, disc.out_dir, rawRefOf(disc))) : [];
     if (disc && !appoint.length) gap("预约披露表的原始文件读不到,财报日没列");

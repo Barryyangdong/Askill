@@ -60,6 +60,18 @@ export function vwapOf(q: Pick<MarketQuote, "amount" | "volume" | "high" | "low"
   return null;
 }
 
+/**
+ * 个股分时的累计成交量：沪深多数是手、科创板是股（腾讯 688981 实测：累计成交额 34.6 亿、累计量 2850 万，按手算均价 1.21、现价 121）。
+ * 不按号段猜：用当天最后一个有量有额的点试「手」再试「股」，均价落在当天价格范围里的那个就是这一天的单位（每单位多少股）；都不在给 null。
+ */
+export function sharesPerVolume(points: readonly { price: number | null; volume_cum: number | null; amount_cum?: number | null }[]): number | null {
+  const prices = points.map((p) => p.price).filter((x): x is number => x !== null && x > 0);
+  const last = [...points].reverse().find((p) => (p.volume_cum ?? 0) > 0 && (p.amount_cum ?? 0) > 0);
+  if (!prices.length || !last) return null;
+  const lo = Math.min(...prices), hi = Math.max(...prices);
+  return [100, 1].find((per) => { const v = last.amount_cum! / (last.volume_cum! * per); return v >= lo * 0.995 && v <= hi * 1.005; }) ?? null;
+}
+
 export interface LadderInfo { boards: number; label: string; first_seal: string | null }
 
 // ---------------------------------------------------------------- 全市场广度

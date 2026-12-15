@@ -576,9 +576,7 @@ async function loadVane(ctx: ServiceContext, st: State, sample: string, quoteDay
   const { quotes, failedBatches } = await quotesFor(ctx, codes, fresh, deps.fetch, signal);
   if (failedBatches) notes.push(`行情有 ${failedBatches} 批没取到，题材平均只算取到的`);
   const shown = [...new Set(picks.flatMap((p) => p.picks.map((x) => x.stock.code)))];
-  const bse = shown.filter((c) => boardOf(c) === "bse");
-  if (bse.length) notes.push(`北交所 ${bse.length} 只没有日线来源，昨日涨幅和近 3 日不给`);
-  const need = shown.filter((c) => boardOf(c) !== "bse" && !st.bars.has(`${sample}|${c}`));
+  const need = shown.filter((c) => !st.bars.has(`${sample}|${c}`));
   let missed = 0;
   await pool(need, 3, async (code) => {
     const got = async (cons: { consistency?: { mode: "fresh" } }) => {
