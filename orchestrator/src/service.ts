@@ -2691,7 +2691,9 @@ export async function fetchEndpoint(ctx: ServiceContext, req: Parameters<typeof 
     recordSource(ctx.dataRoot,req.endpoint,result.envelope.status !== "failed",result.cached,Date.now()-started,(result.envelope as { extra?: SourceExtra }).extra);
     return result;
   } catch(error) {
-    if (!req.signal?.aborted) recordSource(ctx.dataRoot,String(req.endpoint).slice(0,80),false,false,Date.now()-started);
+    // 只读缓存没命中没有联网,不是数据源失败:记进去会让健康检查把「缓存里没有」当成「源站连着失败」
+    const cacheMiss = error instanceof ServiceError && error.code === "no_snapshot";
+    if (!req.signal?.aborted && !cacheMiss) recordSource(ctx.dataRoot,String(req.endpoint).slice(0,80),false,false,Date.now()-started);
     throw error;
   }
 }
