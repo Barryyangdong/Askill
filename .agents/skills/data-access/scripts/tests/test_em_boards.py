@@ -62,7 +62,7 @@ def merged(*names, extra=None):
 
 
 def test_board_list_relay_first_one_request_all_fields(monkeypatch):
-    """服务器上 push2 的 clist 连接几乎全被断开(2026-12-15 线上逐个试过),转发能取到:默认先走转发,一次请求带上全部列,不碰 push2。"""
+    """网站版服务器上 push2 的 clist 连接几乎全被断开(2026-12-15 线上逐个试过),转发能取到:默认先走转发,一次请求带上全部列,不碰 push2。"""
     first = RELAY["relay_concept_f62"]["data"]["diff"][0]
     stamp = RELAY["relay_concept_f124"]["data"]["diff"][0]["f124"]   # 实测的行情时间
     body = merged("relay_concept_f62", "relay_concept_f3", extra={first["f12"]: {"f6": 5123456789, "f124": stamp}})

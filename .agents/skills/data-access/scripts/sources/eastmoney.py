@@ -266,7 +266,7 @@ def _bkzj_json(params: dict) -> dict:
 
 def _bkzj_items(fs: str, fields: list[str]) -> tuple[list, int]:
     """东财数据页「板块资金流」用的接口:一次回全部板块,按 key 的第一列降序,只回 key 里列出的字段。
-    🔴 服务器上 push2 / push2delay 的 clist 几乎全被重置(2026-12-15 线上 272 次只成 14 次),这条照常能取,所以排在前面。"""
+    🔴 网站版服务器上 push2 / push2delay 的 clist 几乎全被重置(2026-12-15 线上 272 次只成 14 次),这条照常能取,所以排在前面。"""
     d = _bkzj_json({"key": ",".join(fields), "code": fs})
     if not isinstance(d, dict) or not isinstance(d.get("data"), dict):
         raise RuntimeError(f"东财板块资金接口返回异常:rc={d.get('rc') if isinstance(d, dict) else type(d).__name__}")

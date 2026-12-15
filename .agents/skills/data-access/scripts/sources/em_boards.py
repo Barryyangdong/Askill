@@ -28,7 +28,7 @@ from common import EM_PUSH2_HOSTS, EM_PUSH2HIS_HOSTS, TZ_SH, UA  # noqa: E402
 from sources._http import em  # noqa: E402
 from sources.mappers import ev, extracted, out  # noqa: E402
 
-# 转发排在前面:服务器上 push2 / push2delay 的 clist 连接几乎全被断开(2026-12-15 线上逐个试过:板块榜、成分、逐只主力净额走 push2 全断,
+# 转发排在前面:网站版服务器上 push2 / push2delay 的 clist 连接几乎全被断开(2026-12-15 线上逐个试过:板块榜、成分、逐只主力净额走 push2 全断,
 # 走转发都取到),转发一次就能带上全部字段,口径和 push2 一样。push2 留作候补
 ROUTES = ("relay", "push2")
 ROUTE_LABEL = {"push2": "东财 push2", "relay": "东财数据页转发"}

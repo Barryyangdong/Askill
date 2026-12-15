@@ -411,7 +411,7 @@ async function loadAltFlow(ctx: ServiceContext, fetch: Fetch, signal: AbortSigna
 interface EmFlowResult { rows: { code: string; mkt: number | null; name: string; main_net_yuan: number | null }[]; source_time: string; expected: number | null }
 const bjHm = (d: Date) => dateFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
 /**
- * 东财逐只主力净额（数据页转发 → push2：服务器上 push2 的列表接口几乎全被断开，2026-12-15；冷却中的那条跳过）。代码按东财市场号 + 题材名单里有没有这只换成带前缀的（不按代码首位猜）；
+ * 东财逐只主力净额（数据页转发 → push2：网站版服务器上 push2 的列表接口几乎全被断开，2026-12-15；冷却中的那条跳过）。代码按东财市场号 + 题材名单里有没有这只换成带前缀的（不按代码首位猜）；
  * 数据日期不是 quoteDay 的不用。
  */
 export async function loadEmFlow(ctx: ServiceContext, quoteDay: string, u: Universe | null, fetch: Fetch, signal: AbortSignal, now: () => Date = () => new Date()): Promise<{ data: EmFlowRaw } | { none: string }> {

@@ -153,7 +153,7 @@ const emFetch = (calls: string[] = [], down = false) => fetchOf((endpoint, args)
   return fail("测试里没有这个端点");
 }, calls);
 
-test("东财板块榜、成分先走数据页转发、再走 push2（服务器上 push2 的列表接口几乎全被断开，2026-12-15 线上逐个试过）", async () => {
+test("东财板块榜、成分先走数据页转发、再走 push2（网站版服务器上 push2 的列表接口几乎全被断开，2026-12-15 线上逐个试过）", async () => {
   const ctx = tmpCtx();
   try {
     const routes: [string, unknown][] = [];

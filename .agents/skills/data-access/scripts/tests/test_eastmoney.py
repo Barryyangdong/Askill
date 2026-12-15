@@ -113,7 +113,7 @@ def _bkzj_down(params):
 
 
 def test_board_fund_flow_reads_data_page_api_first(monkeypatch):
-    """服务器上 push2 / push2delay 的 clist 几乎全被重置(2026-12-15 线上 272 次只成 14 次),
+    """网站版服务器上 push2 / push2delay 的 clist 几乎全被重置(2026-12-15 线上 272 次只成 14 次),
     数据页「板块资金流」接口照常能取:先走它,一次回全部板块,不必翻页。
     它不认 fltt:涨跌幅、主力净占比是乘了 100 的整数(实测同一时刻 push2 给 1.82,它给 182)。"""
     seen = {}

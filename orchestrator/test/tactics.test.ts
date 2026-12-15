@@ -1006,7 +1006,7 @@ test("夜里两趟和复盘补数这些大活共用重活名额：别的进程�
   heavySlotPoll.ms = 10;
   try {
     fakePython({}, "2026-12-03");   // 面板已经到当天：夜间补齐只补旁路数据
-    // 另一个进程（网站版 market 容器里的复盘补数）占着重活名额
+    // 另一个进程（双进程形态下后台进程里的复盘补数）占着重活名额
     const other = await coordination(root).tryHold(HEAVY_SLOT_HOLD);
     assert.ok(other);
     const calls = fakeBackfill();
