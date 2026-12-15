@@ -53,6 +53,7 @@ test("定稿时刻:每块按自己的,龙虎榜那一档最晚;没登记的按 1
     if (slot) assert.ok(SETTLE_HM[slot.id], `${slot.id} 没登记定稿时刻`);
   }
   assert.ok(dayTasks().some((t) => t.kind === "view" && t.id === "news_review"), "收盘消息复盘进了每天要备的任务");
+  assert.ok(dayTasks().some((t) => t.kind === "view" && t.id === "shortline_verify_market"), "明日验证的全市场序列进了每天要备的任务");
   assert.equal(daySettled("2026-12-09", at("2026-12-09T15:31:00"), "15:30"), true);
   assert.equal(daySettled("2026-12-09", at("2026-12-09T15:29:00"), "15:30"), false);
   assert.equal(daySettled("2026-12-08", at("2026-12-09T09:00:00"), DRAGON_HM), true, "往日都算定稿");

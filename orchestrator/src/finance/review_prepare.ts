@@ -30,6 +30,7 @@ import { archivedComplete, daySettled, ID_VERSIONS, LAST_SETTLE_HM, purgeArchive
 import { PAGE_ARCHIVE_IDS, pageKey } from "./review_page_store.ts";
 import { todayBusy, TODAY_END_HM, TODAY_START_HM } from "./review_today.ts";
 import { STRUCTURE_ARCHIVE_ID } from "./shortline/structure.ts";
+import { VERIFY_MARKET_ID } from "./shortline/verification.ts";
 import { cachedCalendar } from "./shortline/calendar_cache.ts";
 import { backfillWindowOpen } from "./shortline/close_backfill.ts";
 import { clockOf, fetchTodayCalendar } from "./shortline/intraday.ts";
@@ -64,6 +65,8 @@ export function dayTasks(): Task[] {
     ...["5", "20", "10", "30", "60"].map((days) => ["shortline_history", { days }] as [string, Record<string, string>]),
     ...["10", "20", "30", "60"].map((days) => ["shortline_samples", { days }] as [string, Record<string, string>]),
     [STRUCTURE_ARCHIVE_ID, {}], ["shortline_weekly", {}], ["news_review", {}],
+    // 明日验证的全市场那一半(60 个交易日的六项读数,不含任何人的条件):复盘页、今日速览一打开就要,备进仓才不现拼
+    [VERIFY_MARKET_ID, {}],
   ];
   return [
     { kind: "page", query: "shortline", ids: ["emotion"] },

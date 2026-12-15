@@ -60,6 +60,8 @@ export const SETTLE_HM: Readonly<Record<string, string>> = {
   review_tiers: CLOSE_HM, shortline_limit_trend: CLOSE_HM, review_sentiment_rhythm: CLOSE_HM, review_board_metrics: CLOSE_HM,
   shortline_history: CLOSE_HM, shortline_samples: CLOSE_HM, shortline_structure_market: CLOSE_HM, shortline_weekly: CLOSE_HM,
   news_review: CLOSE_HM,
+  // 明日验证的全市场序列和情绪历史同一套逐日读数
+  shortline_verify_market: CLOSE_HM,
   review_dragon: DRAGON_HM, review_dragon_trend: DRAGON_HM,
   page_shortline: CLOSE_HM, page_shortline_facts: CLOSE_HM, page_shortline_cycle: CLOSE_HM, page_shortline_ladder: CLOSE_HM,
   page_shortline_themes: CLOSE_HM, page_shortline_rotation: CLOSE_HM,
