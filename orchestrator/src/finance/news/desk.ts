@@ -4,7 +4,8 @@
  * 🔴 全部是程序算的事实:命中了哪个词、这只票此刻涨跌多少、有没有涨停、消息后几分钟封板。
  *    不判断利好利空,不预测,不推荐。
  * 存档:<dataRoot>/news/flash-<YYYY-MM-DD>.json,只存公开快讯;后台每分钟(交易时段)取一轮并进来,
- *    页面打开时也会取一轮。没开机的时段没有存档,页面写明存档从几点起。
+ *    顺手把当天整份消息台算好写进 news/desk-today.json,当天的请求只读它(warmDesk / servedDesk);
+ *    后台循环没在跑时页面打开才自己取一轮。没开机的时段没有存档,页面写明存档从几点起。
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -16,6 +17,7 @@ import { marketQuotes, type MarketQuote } from "../shortline/market_scan.ts";
 import { phaseOf } from "../shortline/watch.ts";
 import { clockOf,fetchTodayCalendar } from "../shortline/intraday.ts";
 import { writePrivateJson } from "../shortline/monitor_state.ts";
+import { ownershipHeld } from "../../process_ownership.ts";
 import type { DeskItem, NewsDesk } from "../contract/news.ts";
 import { buildDict, mergeInto, minutesToSeal, tagItem, type FlashItem, type TagDict } from "./tag.ts";
 
@@ -165,22 +167,8 @@ export function pullOnce(ctx: ServiceContext, signal: AbortSignal, fresh: boolea
   return p;
 }
 
-export async function newsDesk(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal): Promise<NewsDesk> {
-  const today = clockOf(new Date()).day;
-  const day = query.day ?? today;
-  if (!DAY.test(day) || day > today) throw new ServiceError("bad_query", "day 要写成 YYYY-MM-DD,且不能是未来的日子");
-  if (query.refresh !== undefined && query.refresh !== "1") throw new ServiceError("bad_query", "refresh 只能是 1");
-  const notes: string[] = [];
-  let status = readStatus(ctx);
-  // 后台每分钟在取:最近一轮还新鲜就直接读存档;旧了在后台补一轮,页面下次轮询就能看到;只有点刷新或存档还空着才等它取完
-  if (day === today && (query.refresh === "1" || pullStale(status, Date.now()))) {
-    const refresh = query.refresh === "1";
-    const p = pullOnce(ctx, AbortSignal.timeout(90_000), refresh);
-    if (refresh || !readArchive(ctx, day).length) {
-      try { status = await p; }
-      catch (e) { if (signal.aborted) throw e; notes.push(`这一轮快讯没取到（${e instanceof Error ? e.message.slice(0, 80) : "未知原因"}），下面是存档`); }
-    } else p.catch(() => {});
-  }
+/** 算一份消息台:读存档、配盘面、打标签(后台常备和现算共用这一份) */
+export async function buildDesk(ctx: ServiceContext, day: string, today: string, status: Status | null, notes: string[], signal: AbortSignal): Promise<NewsDesk> {
   const items = readArchive(ctx, day).slice(0, 400);
   if (!items.length) notes.push(day === today ? "今天还没有存到快讯" : "这天没有快讯存档：只存工作台开着时取到的快讯");
   const market = await marketOf(ctx, day, signal);
@@ -197,4 +185,116 @@ export async function newsDesk(ctx: ServiceContext, query: Record<string, string
     hot_themes: market.hot,
     notes,
   };
+}
+
+// ---------------------------------------------------------------- 后台常备的当天消息台
+
+/**
+ * 后台取数循环(register.ts)每取完一轮快讯,顺手把当天的消息台(配好盘面、打好标签)整份算好写进数据根:
+ * 用户打开快讯页、题材页的消息栏只读这份,不再每个请求各配一次盘面(原来每分钟第一个请求会去取涨停池、涨停原因,
+ * 每个请求都要把 400 条快讯重新打一遍标签)。只放公开快讯和全市场读数,不含任何人的自选、持仓。
+ */
+interface DeskFile { at: number; view: NewsDesk }
+export const deskFile = (ctx: Pick<ServiceContext, "dataRoot">) => path.join(ctx.dataRoot, "news", "desk-today.json");
+export const newsOwnerFile = (ctx: Pick<ServiceContext, "dataRoot">) => path.join(path.resolve(ctx.dataRoot), "news-loop.owner");
+
+/** 后台算一份当天的消息台写进数据根 */
+export async function warmDesk(ctx: ServiceContext, signal: AbortSignal, now = new Date()): Promise<NewsDesk> {
+  const today = clockOf(now).day;
+  const view = await buildDesk(ctx, today, today, readStatus(ctx), [], signal);
+  writePrivateJson(deskFile(ctx), { at: Date.now(), view } satisfies DeskFile);
+  return view;
+}
+
+/** 常备的那份旧过这个就不用(后台停了):节拍的三倍再宽两分钟(盘中 5 分钟、其余 32 分钟) */
+export const deskMaxAge = (delayMs: number) => delayMs * 3 + 2 * 60_000;
+
+const deskRead = new Map<string, { stamp: string; value: DeskFile | null }>();
+function readDesk(file: string): DeskFile | null {
+  let stamp: string;
+  try { const st = fs.statSync(file); stamp = `${st.mtimeMs}:${st.size}`; } catch { return null; }
+  const hit = deskRead.get(file);
+  if (hit && hit.stamp === stamp) return hit.value;
+  let value: DeskFile | null = null;
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, "utf8")) as DeskFile;
+    if (raw && typeof raw.at === "number" && raw.view && typeof raw.view.day === "string" && Array.isArray(raw.view.items)) value = raw;
+  } catch { value = null; }
+  deskRead.set(file, { stamp, value });
+  return value;
+}
+
+const loopCache = new Map<string, { at: number; value: boolean }>();
+/** 后台取数循环在跑(本进程或别的进程拿着 news-loop.owner);探测结果缓存 2 秒 */
+function newsLoopRunning(ctx: ServiceContext, now: number): boolean {
+  const file = newsOwnerFile(ctx);
+  const hit = loopCache.get(file);
+  if (hit && now - hit.at >= 0 && now - hit.at < 2_000) return hit.value;
+  let value = false;
+  try { value = ownershipHeld(file); } catch { value = false; }
+  loopCache.set(file, { at: now, value });
+  return value;
+}
+
+/** 常备的当天消息台:循环在跑、是今天的、没停更太久才给 */
+export function servedDesk(ctx: ServiceContext, today: string, delayMs: number, now = Date.now()): NewsDesk | null {
+  if (!newsLoopRunning(ctx, now)) return null;
+  const f = readDesk(deskFile(ctx));
+  if (!f || f.view.day !== today) return null;
+  const age = now - f.at;
+  return age >= -60_000 && age < deskMaxAge(delayMs) ? f.view : null;
+}
+
+/** 往日的消息台定了型(存档不再进新快讯、盘面取一天内的缓存):同一份存档 5 分钟内算过就直接给;最多记 8 天(一份几百 KB) */
+const pastDesk = new Map<string, { at: number; view: NewsDesk }>();
+const PAST_TTL_MS = 5 * 60_000;
+function pastKey(ctx: ServiceContext, day: string): string {
+  let stamp = "none";
+  try { const st = fs.statSync(archiveFile(ctx, day)); stamp = `${st.mtimeMs}:${st.size}`; } catch { /* 没存档 */ }
+  return `${ctx.dataRoot}\u0000${day}\u0000${stamp}`;
+}
+
+const ACTIVE = new Set(["pre_open", "auction", "morning", "lunch", "afternoon", "closing_auction"]);
+/** 后台取数循环的节拍:盘前 08:30 起到收盘每分钟(隔夜和早间消息是开盘前要看的),其余 10 分钟 */
+export function newsLoopDelay(now: Date): number {
+  const p = phaseOf(now);
+  const { hm } = clockOf(now);
+  return ACTIVE.has(p) && hm >= "08:30" ? 60_000 : 10 * 60_000;
+}
+const defaultDelay = newsLoopDelay;
+
+/** 测试用 */
+export function resetDeskState(): void { deskRead.clear(); loopCache.clear(); pastDesk.clear(); }
+
+export async function newsDesk(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal, deps: { delayMs?: (now: Date) => number } = {}): Promise<NewsDesk> {
+  const today = clockOf(new Date()).day;
+  const day = query.day ?? today;
+  if (!DAY.test(day) || day > today) throw new ServiceError("bad_query", "day 要写成 YYYY-MM-DD,且不能是未来的日子");
+  if (query.refresh !== undefined && query.refresh !== "1") throw new ServiceError("bad_query", "refresh 只能是 1");
+  // 后台循环在跑:当天的整份读常备文件,「刷新」也只是重读(后台每分钟一轮,源站请求不随看的人数增长)
+  if (day === today) {
+    const served = servedDesk(ctx, today, (deps.delayMs ?? defaultDelay)(new Date()));
+    if (served) return served;
+  } else {
+    const key = pastKey(ctx, day);
+    const hit = pastDesk.get(key);
+    if (hit && Date.now() - hit.at < PAST_TTL_MS) return hit.view;
+  }
+  const notes: string[] = [];
+  let status = readStatus(ctx);
+  // 后台每分钟在取:最近一轮还新鲜就直接读存档;旧了在后台补一轮,页面下次轮询就能看到;只有点刷新或存档还空着才等它取完
+  if (day === today && (query.refresh === "1" || pullStale(status, Date.now()))) {
+    const refresh = query.refresh === "1";
+    const p = pullOnce(ctx, AbortSignal.timeout(90_000), refresh);
+    if (refresh || !readArchive(ctx, day).length) {
+      try { status = await p; }
+      catch (e) { if (signal.aborted) throw e; notes.push(`这一轮快讯没取到（${e instanceof Error ? e.message.slice(0, 80) : "未知原因"}），下面是存档`); }
+    } else p.catch(() => {});
+  }
+  const view = await buildDesk(ctx, day, today, status, notes, signal);
+  if (day !== today) {
+    pastDesk.set(pastKey(ctx, day), { at: Date.now(), view });
+    if (pastDesk.size > 8) pastDesk.delete(pastDesk.keys().next().value!);
+  }
+  return view;
 }

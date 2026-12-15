@@ -214,6 +214,30 @@ export function listSnapshots(dataRoot: string): { key: string; endpoint: string
   return out.sort((a, b) => (a.fetched_at < b.fetched_at ? 1 : -1));
 }
 
+/**
+ * 由后台定时备好的查询:插件登记一条规则,告诉取数层「这份查询(按快照键认)此刻由后台按节拍在取」。
+ * 命中时请求只回快照 —— 「要最新的」也一样,快照超过端点有效期也一样(后台的节拍就是它的新鲜度);
+ * 源站请求只由后台发,不随看的人数增长。快照比规则给的 `max_age_ms` 还旧(后台停了、卡住了),退回平常的取数。
+ * 规则在**发请求的进程**里判断「后台在别的进程里跑」,后台自己取数时不能命中,否则它永远取不到新的。
+ */
+export type ServedRule = (snapRoot: string, key: string) => { max_age_ms: number } | null;
+const servedRules = new Set<ServedRule>();
+export function registerServedFromSnapshot(rule: ServedRule): () => void {
+  servedRules.add(rule);
+  return () => { servedRules.delete(rule); };
+}
+/** 这份查询的快照还够不够直接回(规则命中且快照没旧过规则给的上限) */
+export function servedFromSnapshot(snap: Snapshot | null, snapRoot: string, key: string, now = Date.now()): boolean {
+  if (!snap) return false;
+  const at = Date.parse(snap.fetched_at);
+  if (!Number.isFinite(at)) return false;
+  for (const rule of servedRules) {
+    const hit = rule(snapRoot, key);
+    if (hit && now - at <= hit.max_age_ms) return true;
+  }
+  return false;
+}
+
 /** 测试用:清空内存层(磁盘层不动) */
 export function resetSnapshotMemory(): void {
   mem.clear();
