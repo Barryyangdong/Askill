@@ -218,6 +218,11 @@ test("取不到的日子不补零:不进分位、说明原因;那天本身取不
     assert.ok(miss.every((s) => Object.values(s.values).every((v) => v === null)), "没取到写 null,不是 0");
     assert.ok(r.context.available && r.context.sample_days === 16);
     assert.match(r.gaps.join(""), /2 个交易日没取到读数/);
+    assert.equal(r.complete, false, "没取到的日子还在保留期里,还能补:不算齐");
+    // 过了一阵,那两天落到保留期以外、永远补不回来了:缺口照写,但算齐(可以永久进仓)
+    const later = await run(ctx, { date: "2026-10-09", days: "19" }, "2026-10-25T08:00:00Z");
+    assert.match(later.gaps.join(""), /2 个交易日没取到读数/);
+    assert.equal(later.complete, true);
     ctx.setCfg({ klines: K, daily, fail: ["2026-10-09"] });
     const r2 = await run(ctx, { date: "2026-10-09", days: "19", refresh: "1" }, "2026-10-10T08:00:00Z");
     assert.deepEqual(r2.context, { available: false, reason: "2026-10-09 的读数没取到" });

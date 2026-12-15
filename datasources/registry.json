@@ -572,6 +572,7 @@
       },
       "enabled": true,
       "id": "em_stock_news",
+      "cache_max_age_sec": 900,
       "title": "东财个股新闻",
       "layer": "5 新闻",
       "function": "eastmoney_stock_news",
@@ -747,6 +748,7 @@
     },
     {
       "id": "cn_review_abnormal",
+      "cache_settles_at": "16:00+08:00",
       "title": "复盘严重异常波动与监控",
       "layer": "8 打板",
       "market": ["CN"],
@@ -1217,6 +1219,7 @@
       "enabled": true,
       "mapper_module": "mappers_cn",
       "id": "cninfo_announcements",
+      "cache_max_age_sec": 1800,
       "title": "巨潮公告(全文检索,动态 orgId)",
       "layer": "7 公告",
       "source": "cninfo",
@@ -2753,6 +2756,7 @@
     },
     {
       "id": "rss_news",
+      "cache_max_age_sec": 1800,
       "title": "RSS 新闻雷达(106 个 tier-1 策展源 × 12 行业,红线关键词标记)",
       "layer": "5 新闻",
       "market": [
@@ -2927,6 +2931,7 @@
     },
     {
       "id": "gpu_rent_thermometer",
+      "cache_max_age_sec": 3600,
       "title": "产业温度计 · GPU 租金(近一年逐日中位 + 现货 + Kalshi 远期概率):算力缺不缺的一根线",
       "layer": "13 产业温度计",
       "market": [
@@ -3187,6 +3192,7 @@
     },
     {
       "id": "macro_probability",
+      "cache_max_age_sec": 1800,
       "title": "宏观概率 · 预测市场对宏观事件的定价概率(Kalshi + Polymarket,零鉴权)",
       "layer": "18 宏观概率",
       "market": [

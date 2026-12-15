@@ -108,6 +108,27 @@ export function writeArchive(ctx: ServiceContext, id: string, query: Record<stri
   return true;
 }
 
+/**
+ * 删掉数据仓里某个面板的全部旧文件(面板改名、旧文件不该再留时用)。
+ * 例:旧的 shortline_structure 文件里混着当时某个用户登记的制度事件,不能留在共用数据区。
+ */
+export function purgeArchived(root: string, id: string): number {
+  if (!/^[a-z][a-z0-9_-]{0,39}$/.test(id)) return 0;
+  const base = path.join(root, "review-archive");
+  let removed = 0;
+  let days: string[] = [];
+  try { days = fs.readdirSync(base).filter((d) => DAY_RE.test(d)); } catch { return 0; }
+  for (const day of days) {
+    let files: string[] = [];
+    try { files = fs.readdirSync(path.join(base, day)); } catch { continue; }
+    for (const f of files) {
+      if (!new RegExp(`^${id}-[0-9a-f]{16}\\.json$`).test(f)) continue;
+      try { fs.unlinkSync(path.join(base, day, f)); removed++; } catch { /* 下次再删 */ }
+    }
+  }
+  return removed;
+}
+
 type Run = (ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal) => Promise<unknown>;
 
 /**
@@ -120,20 +141,33 @@ export function archived(id: string, run: Run, rule: ArchiveRule, now: () => Dat
     const settled = DAY_RE.test(day) && daySettled(day, now());
     const at = now();
     if (settled && query.refresh !== "1") {
+      const raw = readFile(ctx, id, query);
+      if (raw && raw.complete !== false) return final(raw.result);
       // 后台补数只认齐了的:尽力版要重算,看这次能不能补齐
-      const hit = ctx.fetchTimeoutFloorMs ? (archivedComplete(ctx, id, query) ? readArchive(ctx, id, query, at.getTime()) : undefined) : readArchive(ctx, id, query, at.getTime());
-      if (hit !== undefined) return hit;
+      if (!ctx.fetchTimeoutFloorMs) {
+        const hit = readArchive(ctx, id, query, at.getTime());
+        if (hit !== undefined) return hit;
+      }
     }
     const result = await run(ctx, query, signal);
     if (settled) {
       try {
-        if (rule.ok(result, query)) writeArchive(ctx, id, query, result);
+        if (rule.ok(result, query)) { writeArchive(ctx, id, query, result); return final(result); }
         // 后台补数(放宽了时限)尽力算出来的:先存一阵
-        else if (ctx.fetchTimeoutFloorMs) writeArchive(ctx, id, query, result, at.getTime() + (day < clockOf(at).day ? PARTIAL_PAST_MS : PARTIAL_TODAY_MS));
+        if (ctx.fetchTimeoutFloorMs) writeArchive(ctx, id, query, result, at.getTime() + (day < clockOf(at).day ? PARTIAL_PAST_MS : PARTIAL_TODAY_MS));
       } catch { /* 存不下也照常返回 */ }
     }
     return result;
   };
+}
+
+/**
+ * 定稿标记:这份结果是那天收盘定稿、齐了的(进仓的那份),以后不会再变。
+ * 页面按它决定新鲜期(长期有效、跨交易阶段、记在本机),不用再各自猜「齐不齐」—— 前后端口径从此一致。
+ */
+export const ARCHIVE_FINAL = "archive_final";
+function final(result: unknown): unknown {
+  return result && typeof result === "object" && !Array.isArray(result) ? { ...(result as Record<string, unknown>), [ARCHIVE_FINAL]: true } : result;
 }
 
 // ---------------------------------------------------------------- 「齐了」的常用判断
@@ -162,7 +196,7 @@ export function seriesFilled(result: unknown, fields: string[]): boolean {
 
 /**
  * 同上,但早于 floor 的日子允许空着:那些日子源站已经不给了(东财只留约 28 天),
- * 这台服务器上线前没存到的就永远补不回来 —— 不能因为它们,近处的读数永远不进仓。
+ * 本机开始用之前没存到的就永远补不回来 —— 不能因为它们,近处的读数永远不进仓。
  */
 export function seriesFilledSince(result: unknown, fields: string[], floor: string): boolean {
   const s = rec(result)?.series;

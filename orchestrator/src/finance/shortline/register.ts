@@ -12,7 +12,6 @@ import { reviewSentimentRhythm } from "./sentiment_rhythm.ts";
 import { shortlineIntraday, shortlineIntradayAct } from "./intraday.ts";
 import { shortlineReview, shortlineReviewAct } from "./review.ts";
 import { shortlineSamples } from "./samples.ts";
-import { shortlineStructure } from "./structure.ts";
 import { shortlineVerify, shortlineVerifyAct } from "./verification.ts";
 import { shortlineWatchAct, shortlineWatchAlerts } from "./watch.ts";
 import { shortlineWatchBoard, shortlineWatchBoardAct } from "./watch_board.ts";
@@ -30,9 +29,13 @@ const isThemesPart = (x: unknown): x is ThemesPart => typeof x === "string" && (
 import { stockThemes } from "./stock_themes.ts";
 import { stockDaily, stockMinute, stockShortline } from "./stock_dossier.ts";
 import { shortlineWeekly } from "./weekly.ts";
+import { STRUCTURE_ARCHIVE_ID, structureMarket, withRegime, type StructureMarket } from "./structure.ts";
 import { shortlineWeeklyReview, shortlineWeeklyReviewAct } from "./weekly_review.ts";
 
-registerView({ id: "shortline_history", label: "情绪历史", run: archived("shortline_history", shortlineHistory, { ok: (r, q) => forDay(r, q) && noGaps(r) }) });
+// 情绪历史、涨停样本、结构变化的窗口(默认 30 天)比东财的保留期长:保留期以外、本机开始用之前没存过的日子永远补不回来,
+// 所以「齐了」看 complete(能补的都补齐了),不看 gaps 是否为空 —— 否则这三块永远进不了仓、每次打开都现算几十天
+const settledComplete = (r: unknown, q: Record<string, string>) => forDay(r, q) && (r as { complete?: unknown }).complete === true;
+registerView({ id: "shortline_history", label: "情绪历史", run: archived("shortline_history", shortlineHistory, { ok: settledComplete }) });
 registerView({ id: "review_board_metrics", label: "打板指标", run: archived("review_board_metrics", reviewBoardMetrics, {
   ok: (r) => noGaps(r) && seriesFilledSince(r, ["values"], retentionFloor(new Date())) && ((r as { series?: { complete?: boolean; date?: string }[] }).series ?? [])
     .every((row) => row.complete === true || (row.date ?? "") < retentionFloor(new Date())),
@@ -42,10 +45,12 @@ registerView({ id: "review_dragon", label: "龙虎榜收盘详榜", run: archive
 registerView({ id: "review_dragon_trend", label: "龙虎榜收盘趋势", run: archived("review_dragon_trend", reviewDragonTrend, { ok: (r, q) => forDay(r, q) && noGaps(r) }) });
 registerView({ id: "review_sentiment_rhythm", label: "收盘情绪节奏", run: archived("review_sentiment_rhythm", reviewSentimentRhythm, { ok: (r, q) => forDay(r, q) && seriesFilledSince(r, ["score"], retentionFloor(new Date())) }) });
 registerView({ id: "shortline_verify", label: "明日验证", run: shortlineVerify, act: shortlineVerifyAct });
-registerView({ id: "shortline_samples", label: "涨停样本统计", run: archived("shortline_samples", (c, q, s) => shortlineSamples(c, q, s), { ok: (r, q) => forDay(r, q) && noGaps(r) }) });
-registerView({ id: "shortline_structure", label: "结构变化", run: archived("shortline_structure", (c, q, s) => shortlineStructure(c, q, s), {
-  ok: (r, q) => forDay(r, q) && noGaps(r) && (r as { missing_days?: unknown[] }).missing_days?.length === 0 && (r as { unsettled_days?: unknown[] }).unsettled_days?.length === 0,
-}) });
+registerView({ id: "shortline_samples", label: "涨停样本统计", run: archived("shortline_samples", (c, q, s) => shortlineSamples(c, q, s), { ok: settledComplete }) });
+// 结构变化:只有全市场那部分进仓(仓名换成 _market,旧仓文件里混着某个用户登记的制度事件,不再读),制度事件每次按当前用户现读
+const structureArchived = archived(STRUCTURE_ARCHIVE_ID, (c, q, s) => structureMarket(c, q, s), { ok: settledComplete });
+registerView({ id: "shortline_structure", label: "结构变化", run: async (ctx, query, signal) => withRegime(ctx, await structureArchived(ctx, query, signal) as StructureMarket) });
+// 只有全市场那部分(不读任何人的台账):后台补数用它备仓
+registerView({ id: STRUCTURE_ARCHIVE_ID, label: "结构变化(全市场部分)", run: structureArchived });
 registerView({ id: "shortline_review", label: "AI 复盘", run: shortlineReview, act: shortlineReviewAct });
 registerView({ id: "shortline_weekly", label: "近 5 天热度与龙头谱系", run: archived("shortline_weekly", (c, q, s) => shortlineWeekly(c, q, s), { ok: (r, q) => forDay(r, q) && noGaps(r) }) });
 registerView({ id: "stock_shortline", label: "个股短线档案", run: (ctx, query, signal) => stockShortline(ctx, query, signal) });

@@ -33,6 +33,16 @@ export function marketPeriod(now: number) {
   return Math.floor(local / dayMs) * 10 + sessionStarts.filter(start => minutes >= start).length;
 }
 
+/**
+ * 服务器的定稿标记（后端 review_archive.ts 的 ARCHIVE_FINAL）：这份是那天收盘定稿、齐了、进了复盘数据仓的结果，以后不会再变。
+ * 带它的内容一律按定稿对待（FINAL_TTL、跨交易阶段），页面不再各自猜「齐不齐」——前后端口径一致。
+ */
+export function isFinal(value: unknown): boolean {
+  return !!value && typeof value === "object" && (value as { archive_final?: unknown }).archive_final === true;
+}
+export const FINAL_TTL = 7 * dayMs;
+
+
 /** 已收盘的历史日 30 分钟，当天或没收稳的 1 分钟 */
 export function reviewTtl(date: string | null | undefined, settled = true) {
   const today = new Date(Date.now() + 8 * hour).toISOString().slice(0, 10);
@@ -227,6 +237,12 @@ export function cachedQuery<T, P>(def: CachedQueryDefinition<T, P>): CachedQuery
       const value = init?.initialData();
       if (value === undefined) return undefined;
       lastTime = init!.initialDataUpdatedAt();
+      // 服务器标了定稿的（进了复盘数据仓、以后不会变）：按当初取到的时刻算新鲜期，期内直接用、不重取。
+      // 其余的照旧先摆出来再去取新的 —— 「齐不齐、能不能跨标签复用」各查询自有更细的规矩（如涨停分档只认收盘后取得的），不能在这里绕过
+      if (!isFinal(value)) return { value, expires: 0 };
+      const ttl = lastTime === undefined ? 0 : def.ttl(value, params);
+      const expires = ttl > 0 ? lastTime! + ttl : 0;
+      if (expires > Date.now()) { expiries.set(hash, expires); return { value, expires: -expires }; }
       return { value, expires: 0 };
     })());
     const built: CachedQueryOptions<T> = {
@@ -257,7 +273,8 @@ export function cachedQuery<T, P>(def: CachedQueryDefinition<T, P>): CachedQuery
         initialDataUpdatedAt: () => {
           const hit = snapshot();
           if (!hit) return undefined;
-          return hit.expires === 0 ? lastTime : Math.min(Date.now(), hit.expires - 1);
+          // 0 / 负数 = 记住的那份，用当初存的时刻；正数 = 本机快照，按剩余有效期倒推
+          return hit.expires <= 0 ? lastTime : Math.min(Date.now(), hit.expires - 1);
         },
       } : {}),
     };

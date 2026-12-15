@@ -240,6 +240,7 @@ test("链路:取不到的日子剔除并说明;没收盘的那天不进统计;�
       "2026-10-09 还没收盘,不进统计",
       "1 天的入场日情绪读数没取到,归「环境未覆盖」",
     ]);
+    assert.equal(r.complete, false, "缺的日子还在保留期里、还有没收盘的:不算齐");
     const first = r.strategies.find((x) => x.name === "首板打板")!;
     assert.equal(first.daily.find((x) => x.date === "2026-09-23")!.regime, "环境未覆盖");
     assert.equal(first.by_regime["环境未覆盖"].sample, 4);

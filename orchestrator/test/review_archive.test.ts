@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import type { ServiceContext } from "../src/service.ts";
-import { archived, daySettled, noGaps, readArchive, seriesFilledSince, writeArchive } from "../src/finance/review_archive.ts";
+import { archived, daySettled, noGaps, purgeArchived, readArchive, seriesFilledSince, writeArchive } from "../src/finance/review_archive.ts";
 import { prepareDayInChild, prepareWindowOpen, dayArchived, dayTasks, daysToPrepare, MAX_DAY_ATTEMPTS, prepareDay, prepareOnce, PREPARE_DAYS, PREPARE_TIMEOUT_FLOOR_MS } from "../src/finance/review_prepare.ts";
 
 const signal = new AbortController().signal;
@@ -26,13 +26,36 @@ test("数据仓:定稿的日子第一次现算、齐了就存,之后直接读;�
   gaps = [];
   await view(ctx, q, signal);
   assert.equal(runs, 2);
-  assert.deepEqual(await view(ctx, q, signal), { date: "2026-12-08", n: 2, gaps: [] }, "齐了:之后读仓");
+  assert.deepEqual(await view(ctx, q, signal), { date: "2026-12-08", n: 2, gaps: [], archive_final: true }, "齐了:之后读仓,带定稿标记");
   assert.equal(runs, 2, "没再现算");
   assert.equal((await view(ctx, { ...q, refresh: "1" }, signal) as { n: number }).n, 3, "刷新:现算并覆盖");
   assert.equal((await view(ctx, q, signal) as { n: number }).n, 3);
   // 参数不同各存各的
   assert.equal((await view(ctx, { ...q, days: "20" }, signal) as { n: number }).n, 4);
   assert.equal((await view(ctx, { days: "20", date: "2026-12-08" }, signal) as { n: number }).n, 4, "参数顺序不同是同一份");
+});
+
+test("定稿标记:只有齐了、进了仓的那份才带;不齐的、盘中的、尽力版都不带", async () => {
+  const ctx = ctxOf();
+  let gaps: string[] = ["龙虎榜还没公布"];
+  const view = archived("demo", async (_c, q) => ({ date: q.date, gaps }), { ok: noGaps }, () => at("2026-12-09T10:00:00"));
+  assert.equal((await view(ctx, { date: "2026-12-08" }, signal) as Record<string, unknown>).archive_final, undefined, "不齐");
+  assert.equal((await view(ctx, { date: "2026-12-09" }, signal) as Record<string, unknown>).archive_final, undefined, "盘中");
+  writeArchive(ctx, "demo", { date: "2026-12-05" }, { date: "2026-12-05", gaps }, Date.now() + 60_000);
+  assert.equal((await view(ctx, { date: "2026-12-05" }, signal) as Record<string, unknown>).archive_final, undefined, "尽力版");
+  gaps = [];
+  assert.equal((await view(ctx, { date: "2026-12-08" }, signal) as Record<string, unknown>).archive_final, true, "第一次算齐就带");
+  assert.equal(JSON.stringify(readArchive(ctx, "demo", { date: "2026-12-08" })).includes("archive_final"), false, "标记不写进仓文件");
+});
+
+test("清旧仓文件:只删这个面板的,别的面板、别的日子不动", () => {
+  const ctx = ctxOf();
+  writeArchive(ctx, "shortline_structure", { date: "2026-12-08" }, { date: "2026-12-08" });
+  writeArchive(ctx, "shortline_structure", { date: "2026-12-05", days: "30" }, { date: "2026-12-05" });
+  writeArchive(ctx, "shortline_structure_market", { date: "2026-12-08" }, { date: "2026-12-08" });
+  assert.equal(purgeArchived(ctx.dataRoot, "shortline_structure"), 2);
+  assert.equal(readArchive(ctx, "shortline_structure", { date: "2026-12-08" }), undefined);
+  assert.ok(readArchive(ctx, "shortline_structure_market", { date: "2026-12-08" }));
 });
 
 test("数据仓:今天要到 17:00(涨停池定稿)以后才存,盘中和收盘后池子还在变的读数不进仓", async () => {

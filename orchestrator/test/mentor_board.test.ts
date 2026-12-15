@@ -34,7 +34,7 @@ function save(ctx: { dataRoot: string }, mentorId: string, date: string, body: R
   }]));
 }
 const series = (days: string[], missing: string[] = []): NonNullable<BoardDeps["series"]> => async () => ({
-  gaps: [],
+  gaps: [], complete: true,
   series: days.map((d, i) => missing.includes(d)
     ? { date: d, status: "missing" as const, settled: null, note: "还没开盘", cached: false, fetched_at: null, values: { limit_up: null, highest_board: null, broken_rate: null, money_effect: null } }
     : { date: d, status: "ok" as const, settled: true, note: "", cached: true, fetched_at: null, values: { limit_up: 200 + i, highest_board: 5, broken_rate: 0.131, money_effect: 3.456 } }),

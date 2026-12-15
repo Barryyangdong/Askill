@@ -9,7 +9,7 @@ import { usePalette } from "@/components/ui/chartPalette";
 import { backend, withSignal } from "@/lib/backend";
 import { shortTime } from "@/lib/chatSources";
 import { cn } from "@/lib/utils";
-import { cachedQuery } from "@/lib/query/cached";
+import { cachedQuery, FINAL_TTL, isFinal, pastDay } from "@/lib/query/cached";
 import { queryKeys } from "@/lib/query/keys";
 import { ReviewBadge } from "./ReviewBadge";
 import { signClass } from "@/components/ui/numFormat";
@@ -42,23 +42,27 @@ const scopes: { id: Scope; label: string }[] = [
 export const dragonQuery = cachedQuery<Dragon, string>({
   key: day => queryKeys.market.panel("dragon-v2", day),
   id: day => day,
+  remember: () => true,
+  acrossPeriods: pastDay,
   fetch: async (day, { signal, refresh }) => {
     const data = await withSignal(signal, () => backend.shortlineView<Dragon>("review_dragon", { date: day, refresh }));
     if (data.date !== day) throw new Error("龙虎榜披露日期与所选复盘日不一致。");
     return data;
   },
-  ttl: data => data.rows.length && !data.gaps.length ? closeTtl : partialTtl,
+  ttl: data => isFinal(data) ? FINAL_TTL : data.rows.length && !data.gaps.length ? closeTtl : partialTtl,
 });
 
 export const trendQuery = cachedQuery<Trend, string>({
   key: day => queryKeys.market.panel("dragon-trend-v2", day),
   id: day => day,
+  remember: () => true,
+  acrossPeriods: pastDay,
   fetch: async (day, { signal, refresh }) => {
     const data = await withSignal(signal, () => backend.shortlineView<Trend>("review_dragon_trend", { date: day, refresh }));
     if (data.date !== day) throw new Error("龙虎榜趋势日期与所选复盘日不一致。");
     return { ...data, series: data.series.filter(point => point.date <= day).sort((a, b) => a.date.localeCompare(b.date)) };
   },
-  ttl: data => data.series.length && !data.gaps.length ? closeTtl : partialTtl,
+  ttl: data => isFinal(data) ? FINAL_TTL : data.series.length && !data.gaps.length ? closeTtl : partialTtl,
 });
 
 /** 本机有没有这一天的龙虎榜可以直接摆（信息流按它决定要不要等滚到附近才挂） */

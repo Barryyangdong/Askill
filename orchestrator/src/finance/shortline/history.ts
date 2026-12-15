@@ -105,6 +105,11 @@ export interface ShortlineHistoryResult {
   diff: HistoryDiff;
   generated_at: string;
   gaps: string[];
+  /**
+   * 能补的都补齐了:窗口完整、没取到的日子全在东财保留期以外(那些日子源站不再给、本机开始用之前也没存过,永远补不回来)。
+   * 复盘数据仓按它决定能不能永久存;缺口说明照样留在 gaps 里给页面写明。
+   */
+  complete: boolean;
   source: string;
 }
 
@@ -313,7 +318,7 @@ export async function shortlineLimitTrend(ctx: ServiceContext, query: Record<str
  * 那天和它之前 days−1 个交易日的六项读数(升序;取不到的日子也列出来,值是 null)。情绪历史和明日验证共用。
  * `refresh` 只重取那一天。
  */
-export async function dailySeries(ctx: ServiceContext, date: string, days: number, refresh: boolean, signal: AbortSignal, now: Date): Promise<{ series: DayRow[]; gaps: string[] }> {
+export async function dailySeries(ctx: ServiceContext, date: string, days: number, refresh: boolean, signal: AbortSignal, now: Date): Promise<{ series: DayRow[]; gaps: string[]; complete: boolean }> {
   const oldest = retentionFloor(now);
   const gaps: string[] = [];
   const { window, gap } = await tradeWindow(ctx, date, days, signal);
@@ -341,7 +346,12 @@ export async function dailySeries(ctx: ServiceContext, date: string, days: numbe
   if (older) gaps.push(`${older} 个交易日没取到读数(东财这几张池只留最近一个月左右,更早又没缓存过的日子取不到),不进统计`);
   const target = series[series.length - 1]!;
   if (target.status === "missing") gaps.unshift(`${date} 的读数没取到${target.note ? `(${target.note})` : ""}`);
-  return { series, gaps };
+  return { series, gaps, complete: !gap && onlyUnreachable(series.filter((s) => s.status === "missing").map((s) => s.date), oldest) };
+}
+
+/** 没取到的日子是不是全都早于保留期(补不回来);有一天还在保留期里就说明还能补 */
+export function onlyUnreachable(missing: string[], oldest: string): boolean {
+  return missing.every((d) => d < oldest);
 }
 
 export async function shortlineHistory(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal, now = new Date()): Promise<ShortlineHistoryResult> {
@@ -351,7 +361,7 @@ export async function shortlineHistory(ctx: ServiceContext, query: Record<string
   const days = query.days === undefined ? DAYS_DEFAULT : Number(query.days);
   if (!Number.isInteger(days) || days < DAYS_MIN || days > DAYS_MAX) throw new ServiceError("bad_query", `days 要是 ${DAYS_MIN}–${DAYS_MAX} 的整数`);
   if (date > localClock(now, SCHEDULE_TZ).day) throw new ServiceError("bad_query", `${date} 还没到`);
-  const { series, gaps } = await dailySeries(ctx, date, days, query.refresh === "1", signal, now);
+  const { series, gaps, complete } = await dailySeries(ctx, date, days, query.refresh === "1", signal, now);
   const rows = series.filter((s) => s.status !== "missing");
   return {
     date, days,
@@ -361,6 +371,7 @@ export async function shortlineHistory(ctx: ServiceContext, query: Record<string
     diff: diffFor(date, rows),
     generated_at: now.toISOString(),
     gaps,
+    complete,
     source: HISTORY_SOURCE,
   };
 }

@@ -17,7 +17,7 @@
 import { localClock } from "../../notify.ts";
 import { ledgerList, ServiceError, type ServiceContext } from "../../service.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
-import { consistencyFor, median, noteOf, retentionFloor, roundTo, tradeWindow, validDate, fetchPastDay } from "./history.ts";
+import { consistencyFor, median, noteOf, onlyUnreachable, retentionFloor, roundTo, tradeWindow, validDate, fetchPastDay } from "./history.ts";
 
 export const RECENT = 10;
 export const PRIOR = 20;
@@ -170,6 +170,8 @@ export interface ShortlineStructureResult {
   regime_note: string;
   missing_days: string[];
   unsettled_days: string[];
+  /** 能补的都补齐了(见情绪历史的同名字段):窗口完整、没取到的日子都在保留期以外、没有没收盘的日子 */
+  complete: boolean;
   summary: string;
   note: string;
   generated_at: string;
@@ -192,7 +194,35 @@ export function summarize(fieldChanged: string[], structure: ShortlineStructureR
   return bits.join(";") + "。";
 }
 
+/** 结构变化全市场那部分在复盘数据仓里的名字(旧名 shortline_structure 的文件混着用户的制度事件,已弃用并清掉) */
+export const STRUCTURE_ARCHIVE_ID = "shortline_structure_market";
+
+/** 全市场那部分(两窗结构比较、字段漂移):公开读数,可以进共用的复盘数据仓 */
+export type StructureMarket = Omit<ShortlineStructureResult, "regime_events" | "summary" | "available">;
+
+/**
+ * 结构变化 = 全市场那部分 + 当前用户自己登记的制度事件。
+ * 制度事件来自用户台账,绝不能跟着全市场读数存进共用数据仓(否则一个人登记的事件会给所有人看),
+ * 所以视图拆成两半:`structureMarket` 可以进仓,`withRegime` 每次按当前用户现读台账再拼上。
+ */
 export async function shortlineStructure(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal, now = new Date()): Promise<ShortlineStructureResult> {
+  return await withRegime(ctx, await structureMarket(ctx, query, signal, now), now);
+}
+
+/** 把当前用户的制度事件拼到全市场读数上;旧数据仓里存过的 regime_events / summary 一律以这次现读的为准 */
+export async function withRegime(ctx: ServiceContext, market: StructureMarket, now = new Date()): Promise<ShortlineStructureResult> {
+  const { events, skipped } = await regimeEvents(ctx, localClock(now, SCHEDULE_TZ).day);
+  const gaps = skipped ? [...market.gaps, `${skipped} 条制度事件日期或标题不对,没列出`] : market.gaps;
+  const marketAvailable = market.structure.available || market.field_drift.some((d) => d.days > 0);
+  return {
+    ...market, gaps,
+    available: marketAvailable || events.length > 0,
+    regime_events: events,
+    summary: summarize(market.field_changed, market.structure, events),
+  };
+}
+
+export async function structureMarket(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal, now = new Date()): Promise<StructureMarket> {
   const date = query.date ?? "";
   if (!validDate(date)) throw new ServiceError("bad_query", "date 要写成 YYYY-MM-DD");
   if (query.refresh !== undefined && query.refresh !== "1") throw new ServiceError("bad_query", "refresh 只能是 1");
@@ -243,16 +273,15 @@ export async function shortlineStructure(ctx: ServiceContext, query: Record<stri
   }
   const drift = fieldDrift([...usable.values()]);
   const changed = drift.filter((d) => d.changed).map((d) => d.label);
-  const { events, skipped } = await regimeEvents(ctx, today);
-  if (skipped) gaps.push(`${skipped} 条制度事件日期或标题不对,没列出`);
 
   return {
-    date, available: structure.available || drift.some((d) => d.days > 0) || events.length > 0,
+    date,
     recent_window: info(recentDates, recent), prior_window: info(priorDates, prior),
     structure, thresholds: { share_abs: SHIFT_ABS, count_rel: SHIFT_RATIO, min_days: MIN_DAYS },
-    field_drift: drift, field_changed: changed, regime_events: events, regime_note: REGIME_NOTE,
+    field_drift: drift, field_changed: changed, regime_note: REGIME_NOTE,
     missing_days: missing, unsettled_days: unsettled,
-    summary: summarize(changed, structure, events), note: STRUCTURE_NOTE,
+    complete: !gap && onlyUnreachable(missing, oldest) && unsettled.length === 0,
+    note: STRUCTURE_NOTE,
     generated_at: now.toISOString(), gaps, source: STRUCTURE_SOURCE,
   };
 }

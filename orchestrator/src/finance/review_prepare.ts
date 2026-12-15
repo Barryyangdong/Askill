@@ -25,7 +25,8 @@ import { atomicWrite, readJsonIfExists } from "../fsutil.ts";
 import { fetchEndpoint, pageQuery, type ServiceContext } from "../service.ts";
 import { runView } from "../views.ts";
 import { inHeavySlot } from "./heavy_slot.ts";
-import { archivedComplete, daySettled, readArchive } from "./review_archive.ts";
+import { archivedComplete, daySettled, purgeArchived, readArchive } from "./review_archive.ts";
+import { STRUCTURE_ARCHIVE_ID } from "./shortline/structure.ts";
 import { cachedCalendar } from "./shortline/calendar_cache.ts";
 import { backfillWindowOpen } from "./shortline/close_backfill.ts";
 import { clockOf, fetchTodayCalendar } from "./shortline/intraday.ts";
@@ -60,7 +61,7 @@ export function dayTasks(): Task[] {
     ["review_sentiment_rhythm", {}], ["review_board_metrics", { days: "1" }], ["review_board_metrics", { days: "15" }],
     ...["5", "20", "10", "30", "60"].map((days) => ["shortline_history", { days }] as [string, Record<string, string>]),
     ...["10", "20", "30", "60"].map((days) => ["shortline_samples", { days }] as [string, Record<string, string>]),
-    ["shortline_structure", {}], ["shortline_weekly", {}],
+    [STRUCTURE_ARCHIVE_ID, {}], ["shortline_weekly", {}],
   ];
   return [
     { kind: "page", query: "shortline", ids: ["emotion"] },
@@ -205,6 +206,8 @@ export async function warmDefaultReview(ctx: ServiceContext, signal: AbortSignal
 }
 
 registerBackgroundService("finance-review-prepare", (ctx) => {
+  // 旧的结构变化仓文件混着自己登记的制度事件,起来就清掉(新的叫 shortline_structure_market,只有全市场读数)
+  try { purgeArchived(ctx.dataRoot, "shortline_structure"); } catch { /* 下次起来再清 */ }
   const controller = new AbortController();
   let closed = false;
   let timer: ReturnType<typeof setTimeout> | undefined, warmTimer: ReturnType<typeof setTimeout> | undefined;

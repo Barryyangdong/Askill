@@ -11,7 +11,7 @@ import { compareWindows, fieldDrift, shortlineStructure, structureOf, type DaySt
 import { followthrough, leadersOf, peakDrawdown, shortlineWeekly } from "../src/finance/shortline/weekly.ts";
 import { detectPython } from "../src/init.ts";
 import { ServiceError, ledgerInsertMany, type ServiceContext } from "../src/service.ts";
-import { listViews } from "../src/views.ts";
+import { listViews, runView } from "../src/views.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PY = process.env.VRA_PYTHON ?? detectPython(REPO) ?? detectPython(path.join(REPO, "..")) ?? "python3";
@@ -211,6 +211,7 @@ test("结构变化:最近 10 天 vs 之前 20 天;字段变化列出明细;制�
     assert.ok(r.summary.includes("1 张池子的上游字段变过(涨停池)") && r.summary.includes("涨停家数、20% 制度占比、10% 制度占比明显移位"));
     assert.ok(r.summary.includes("已登记 1 条制度事件,另有 1 条还没施行"));
     assert.deepEqual(r.missing_days, PRIOR_D.slice(0, 3), "当时就没取到、又过了保留期的,剔除");
+    assert.equal(r.complete, true, "没取到的都在保留期以外、补不回来:算齐了,可以进仓");
     assert.ok(r.gaps.some((g) => g.startsWith("3 个交易日的涨停结构没取到")));
     assert.deepEqual(ctx.calls().filter((c) => c.ep === "cn_shortline_structure").map((c) => c.args.date).sort(), RECENT_D.filter((d) => d > "2026-09-25"),
       "9 月 26 日那次取到的日子读缓存;过了保留期的不再去取");
@@ -300,5 +301,22 @@ test("近 5 天:最后一天没取到最高标、没收盘都要说;个股 K 线
     const by = Object.fromEntries(r.lineage.map((x) => [x.code, x]));
     assert.ok(by["600002"]!.series_warning.startsWith("后续收盘行情没取到") && by["600001"]!.cum_return_since === 15);
     assert.ok(r.lineage.every((x) => !x.is_current_top));
+  } finally { cleanup(ctx); }
+});
+
+test("结构变化进仓只存全市场那部分:自己登记的制度事件不写进数据仓,每次现读台账再拼上", async () => {
+  const ctx = fakeCtx();
+  try {
+    ctx.setCfg({ klines: WEEKDAYS, structure: structureCfg(0) });
+    ledgerInsertMany(ctx, { kind: "regime_event", records: [{ date: "2026-07-06", title: "自己登记的事件" }] });
+    const first = await runView(ctx, "shortline_structure", { date: "2026-10-09" }, sig()) as { regime_events: { title: string }[] };
+    assert.deepEqual(first.regime_events.map((e) => e.title), ["自己登记的事件"]);
+    const dir = path.join(ctx.dataRoot, "review-archive", "2026-10-09");
+    const files = fs.readdirSync(dir);
+    assert.ok(files.length > 0 && files.every((f) => f.startsWith("shortline_structure_market-")), "仓里只有全市场那部分");
+    for (const f of files) assert.equal(fs.readFileSync(path.join(dir, f), "utf8").includes("自己登记的事件"), false);
+    const again = await runView(ctx, "shortline_structure", { date: "2026-10-09" }, sig()) as { regime_events: { title: string }[]; archive_final?: boolean };
+    assert.equal(again.archive_final, true, "第二次读的是仓里的定稿");
+    assert.deepEqual(again.regime_events.map((e) => e.title), ["自己登记的事件"], "事件照样现读拼上");
   } finally { cleanup(ctx); }
 });

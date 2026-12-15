@@ -5,13 +5,12 @@
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { backend, withSignal, type ShortlineViewId } from "@/lib/backend";
-import { cachedQuery, refreshQueries, reviewTtl } from "@/lib/query/cached";
+import { cachedQuery, FINAL_TTL, isFinal, pastDay, refreshQueries, reviewTtl } from "@/lib/query/cached";
 import { queryKeys } from "@/lib/query/keys";
 import { cleanReason } from "./api";
 import type { HistoryResult, SamplesResult, WeeklyResult } from "./viewTypes";
 
 type Statistics = HistoryResult | SamplesResult | WeeklyResult;
-const STATISTICS = new Set<ShortlineViewId>(["shortline_weekly", "shortline_history", "shortline_samples"]);
 
 function hasReadings(view: Statistics) {
   if ("series" in view) {
@@ -26,20 +25,29 @@ function hasReadings(view: Statistics) {
 
 type ViewParams = { id: ShortlineViewId; day: string; days: number | undefined };
 
+/** 有新鲜期、往日跨交易阶段的视图(结构变化带着用户自己登记的制度事件,只缓存在内存,不记进浏览器存储) */
+const PUBLIC = new Set<ShortlineViewId>(["shortline_weekly", "shortline_history", "shortline_samples", "shortline_structure"]);
+/** 纯全市场读数:浏览器记住上一次,打开先摆出来 */
+const REMEMBERED = new Set<ShortlineViewId>(["shortline_weekly", "shortline_history", "shortline_samples"]);
+
 /**
- * 统计类视图(近 5 天 / 情绪历史 / 涨停样本)有读数才算新鲜(有缺口 30 秒,收稳的历史日 30 分钟);
- * 明日验证、结构变化、AI 复盘这类会被写动作改掉的视图不留新鲜期,每次打开都重读。
+ * 新鲜期按服务器说的算:带定稿标记(进了复盘数据仓)的 7 天、跨交易阶段;统计类没定稿的看有没有读数和缺口;
+ * 明日验证、AI 复盘这类会被写动作改掉的视图不留新鲜期,每次打开都重读(写完以后 reload 照常强制重取)。
  */
 export const shortlineViewQuery = cachedQuery<unknown, ViewParams>({
   key: ({ id, day, days }) => queryKeys.market.view(id, day, days),
   id: ({ id, day, days }) => JSON.stringify([id, day, days]),
   fetch: ({ id, day, days }, { signal, refresh }) => withSignal(signal, () => backend.shortlineView(id, { date: day, days, refresh })),
-  // 统计类是公开行情读数,浏览器记住上一次;明日验证(自己的判据)、AI 复盘这些不记
-  remember: ({ id }) => STATISTICS.has(id),
+  remember: ({ id }) => REMEMBERED.has(id),
+  // 往日的收盘读数不随交易阶段变:不按阶段换 key(否则一天换 6 次 key、内存缓存跟着作废)
+  acrossPeriods: ({ id, day }) => PUBLIC.has(id) && pastDay(day),
   ttl: (value, { id, day }) => {
-    if (!STATISTICS.has(id)) return 0;
+    if (!PUBLIC.has(id)) return 0;
+    if ((value as { date?: unknown }).date !== day) return 0;
+    if (isFinal(value)) return FINAL_TTL;
+    if (id === "shortline_structure") return reviewTtl(day, false);
     const view = value as Statistics;
-    if (view.date !== day || !Array.isArray(view.gaps) || !hasReadings(view)) return 0;
+    if (!Array.isArray(view.gaps) || !hasReadings(view)) return 0;
     return view.gaps.length ? 30_000 : reviewTtl(day);
   },
 });

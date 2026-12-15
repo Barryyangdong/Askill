@@ -20,7 +20,7 @@
 import { localClock } from "../../notify.ts";
 import { ServiceError, type ServiceContext } from "../../service.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
-import { consistencyFor, dailySeries, median, noteOf, retentionFloor, roundTo, validDate, type DayRow, fetchPastDay } from "./history.ts";
+import { consistencyFor, dailySeries, median, noteOf, onlyUnreachable, retentionFloor, roundTo, validDate, type DayRow, fetchPastDay } from "./history.ts";
 
 export const SAMPLE_DAYS_DEFAULT = 30;
 export const SAMPLE_DAYS_MIN = 10;
@@ -240,6 +240,8 @@ export interface ShortlineSamplesResult {
   strategies: StrategyResult[];
   generated_at: string;
   gaps: string[];
+  /** 能补的都补齐了(见情绪历史的同名字段):没取到的样本日、没情绪读数的入场日都在东财保留期以外,也没有没收盘的日子 */
+  complete: boolean;
   source: string;
 }
 
@@ -254,7 +256,7 @@ export async function shortlineSamples(ctx: ServiceContext, query: Record<string
   const gaps: string[] = [];
 
   // 多取一天:窗口第一天的入场日是它前一个交易日
-  const { series } = await dailySeries(ctx, date, days + 1, refresh, signal, now);
+  const { series, complete: seriesComplete } = await dailySeries(ctx, date, days + 1, refresh, signal, now);
   if (series.length < 2) gaps.push("上证A股指数日 K 没取到,列不出之前的交易日,只统计这一天");
   const window = series.slice(-days).map((s) => s.date);
   const entryOf = new Map(series.slice(1).map((s, i) => [s.date, series[i]!] as const));
@@ -292,8 +294,10 @@ export async function shortlineSamples(ctx: ServiceContext, query: Record<string
     days_used: used.length, date_from: used[0] ?? null, date_to: used[used.length - 1] ?? null,
     missing_days: missing, unsettled_days: unsettled, generated_at: now.toISOString(), source: SAMPLES_SOURCE,
   };
+  // 入场日(前一个交易日)的情绪读数缺了,只要缺的那天在保留期以外就补不回来:由 dailySeries 的 complete 判断
+  const complete = series.length >= 2 && seriesComplete && onlyUnreachable(missing, oldest) && unsettled.length === 0;
   if (used.length < MIN_DAYS) {
-    return { ...base, available: false, reason: `取到样本的交易日不足(${used.length}/${window.length},至少 ${MIN_DAYS} 天)`, regime_cuts: { low: null, high: null }, seal_curve: [], strategies: [], gaps };
+    return { ...base, available: false, reason: `取到样本的交易日不足(${used.length}/${window.length},至少 ${MIN_DAYS} 天)`, regime_cuts: { low: null, high: null }, seal_curve: [], strategies: [], gaps, complete };
   }
 
   const scores = new Map(used.map((d) => [d, entryScore(entryOf.get(d)?.values)] as const));
@@ -308,5 +312,6 @@ export async function shortlineSamples(ctx: ServiceContext, query: Record<string
     seal_curve: sealCurve(perDay),
     strategies: STRATEGIES.map((s) => runStrategy(s, perDay, regimes)),
     gaps,
+    complete,
   };
 }

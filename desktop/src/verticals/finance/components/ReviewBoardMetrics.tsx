@@ -8,7 +8,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { usePalette } from "@/components/ui/chartPalette";
 import { backend, withSignal } from "@/lib/backend";
 import { cn } from "@/lib/utils";
-import { cachedQuery, type CachedQuery } from "@/lib/query/cached";
+import { cachedQuery, FINAL_TTL, isFinal, pastDay, type CachedQuery } from "@/lib/query/cached";
 import { queryClient } from "@/lib/query/client";
 import { queryKeys } from "@/lib/query/keys";
 import { ReviewBadge } from "./ReviewBadge";
@@ -40,7 +40,8 @@ function metricsQuery(days: 1 | 15, namespace: string, limit: number, valid: (va
       return { ...result, series: result.series.filter(point => point.date <= day)
         .map(point => point.values ? point : previousByDate.get(point.date) ?? point) };
     },
-    ttl: r => r.series.length === days && r.series.every(row => row.complete) ? 30 * 60_000 : 90_000,
+    acrossPeriods: pastDay,
+    ttl: r => isFinal(r) ? FINAL_TTL : r.series.length === days && r.series.every(row => row.complete) ? 30 * 60_000 : 90_000,
   });
   return query;
 }

@@ -10,7 +10,7 @@ import { usePalette } from "@/components/ui/chartPalette";
 import { backend, num, rows, withSignal } from "@/lib/backend";
 import { parseChartSettings } from "@/lib/chartAnnotations";
 import { useLocalPreference } from "../hooks/useLocalPreference";
-import { cachedQuery, snapshotStore } from "@/lib/query/cached";
+import { cachedQuery, isFinal, snapshotStore } from "@/lib/query/cached";
 import { queryKeys } from "@/lib/query/keys";
 import { clipOutliers, clipSegments } from "../review/outlier";
 
@@ -30,7 +30,10 @@ type LimitPoint = { date: string; up: number | null; down: number | null; broken
 type MinutePoint = { price: number | null; amount: number | null };
 type MinuteView = { day: string; points: MinutePoint[]; baseline: number | null; complete: boolean };
 
-/** 近 15 日涨跌停：15 天都齐的本机归档 7 天，否则 90 秒 */
+/** 服务器说已定稿（进了复盘数据仓）的日子 */
+const finalLimits = new Set<string>();
+
+/** 近 15 日涨跌停：服务器定稿的、或 15 天都齐的本机归档 7 天，否则 90 秒 */
 export const limitsQuery = cachedQuery<LimitPoint[], string>({
   key: day => queryKeys.market.panel("limit-trend", day),
   id: day => day,
@@ -38,9 +41,11 @@ export const limitsQuery = cachedQuery<LimitPoint[], string>({
   fetch: async (day, { signal, refresh }) => {
     const result = await withSignal(signal, () => backend.shortlineView<{ date: string; series: LimitPoint[] }>("shortline_limit_trend", { date: day, refresh }));
     if (result.date !== day) throw new Error("涨跌停趋势返回的日期与所选复盘日不一致。");
+    if (isFinal(result)) finalLimits.add(day); else finalLimits.delete(day);
     return result.series.filter(s => s.date <= day);
   },
-  ttl: points => points.length === trendDays && points.every(p => p.up !== null && p.down !== null) ? archiveTtl : 90_000,
+  // 保留期以外的日子源站不再给，服务器定稿时允许它们空着；只看「15 天都非空」的话这类日子永远只算 90 秒
+  ttl: (points, day) => finalLimits.has(day) || (points.length === trendDays && points.every(p => p.up !== null && p.down !== null)) ? archiveTtl : 90_000,
 });
 
 export function readLimits(day: string, refresh: boolean) {

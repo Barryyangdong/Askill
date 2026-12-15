@@ -11,6 +11,11 @@
  *    抹掉用户本来能看的东西 —— 而且他不会知道刚才那些去哪了。
  * 🔴 **第一次打开可能连存档都没有**（新机器）。那种情况下确实要等，界面要照实说在取，
  *    而不是显示"暂无数据"（那是把"还没取"说成"没有"）。
+ *
+ * 存档读到了就**不再自动强制刷新**（2026-12-09）：`load(false)` 走后端的「有快照先用」，快照过了端点的
+ * 有效期（注册表 cache_max_age_sec）后端自己会重取，读到的已经够新。原来每次打开都再发一次 refresh=1，
+ * 等于每个用户每次打开都去打源站（海外线索一次 106 个源），还占住取数进程拖慢别的页面。
+ * 调用方能从内容看出它太旧时给 `stale`，那时才在后台刷；手动「刷新」照旧强制。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -36,6 +41,8 @@ export function useArchiveThenRefresh<T>(
   load: (refresh: boolean) => Promise<T>,
   /** 这些变了就重来一遍（比如换了查询对象、换了栏目） */
   deps: readonly unknown[] = [],
+  /** 存档读到以后要不要在后台再刷一次（默认不刷：存档已在端点有效期内） */
+  options: { stale?: (archived: T) => boolean } = {},
 ): ArchiveThenRefresh<T> {
   const [data, setData] = useState<T | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -46,6 +53,8 @@ export function useArchiveThenRefresh<T>(
   // load 通常是行内箭头函数，每次渲染都是新的 —— 放进依赖会无限重来
   const loadRef = useRef(load);
   loadRef.current = load;
+  const staleRef = useRef(options.stale);
+  staleRef.current = options.stale;
   // 卸载 / 换 deps 之后到达的结果一律丢弃：否则会写进已经不属于它的那一屏
   const runRef = useRef(0);
   /**
@@ -104,7 +113,9 @@ export function useArchiveThenRefresh<T>(
           setData(archived);
           if (refreshState.current.failure) { setErr(null); setStaleNote(`刷新没成功（${refreshState.current.failure}）——下面仍是上一次的存档`); }
         }
-        setLoading(false); // 存档已经能看了，剩下的在后台刷
+        setLoading(false); // 存档已经能看了
+        // 存档够新就到此为止；调用方说它太旧了才在后台刷
+        if (!staleRef.current?.(archived)) return;
       } catch {
         // 没有存档（新机器 / 上游从没成功过）：继续走下面那次真取，界面保持"正在取"
         if (runRef.current !== run) return;

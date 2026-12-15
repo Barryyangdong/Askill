@@ -339,7 +339,8 @@ async function fetchEndpointCore(
   const epMaxAge = typeof ep.cache_max_age_sec === "number" ? ep.cache_max_age_sec * 1000 : null;
   const hit = readSnapshot<FetchResult>(ctx.dataRoot, snapKey);
   // 定稿时刻之前取的(盘中版本)不拿来充当那天定稿后的数据;只读缓存时照旧给(总比没有强,调用方自己标)
-  const preSettle = consistency.mode !== "cache_only" && preSettleSnapshot(hit, args.date, ep.cache_settles_at);
+  // 按日取的端点参数叫 date 或 day(复盘异动、炸板池用 day)
+  const preSettle = consistency.mode !== "cache_only" && preSettleSnapshot(hit, args.date ?? args.day, ep.cache_settles_at);
   if (!preSettle && snapshotUsable(hit, consistency, epMaxAge)) {
     return { ...(hit as NonNullable<typeof hit>).payload, cached: true, fetched_at: (hit as NonNullable<typeof hit>).fetched_at };
   }

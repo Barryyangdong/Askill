@@ -75,7 +75,7 @@ test("复盘首页按所选日复用表头和四组市场数据，手动刷新�
   });
 });
 
-test("复盘公开统计按窗口复用，报告和个人验证每次读取", async () => {
+test("复盘公开统计和结构变化按窗口复用，报告和个人验证每次读取", async () => {
   await withRenderer(async renderer => {
     const { backend } = await renderer.load("/src/verticals/finance/lib/backend.ts");
     const { readShortlineView } = await renderer.load("/src/verticals/finance/shortline/useView.ts");
@@ -93,10 +93,13 @@ test("复盘公开统计按窗口复用，报告和个人验证每次读取", as
       gaps = ["数据缺失"];
       assert.equal((await read("shortline_history", 5, true)).call, 3);
       assert.equal((await read("shortline_history")).call, 4);
-      for (const id of ["shortline_review", "shortline_weekly_review", "shortline_verify", "shortline_structure"]) {
+      for (const id of ["shortline_review", "shortline_weekly_review", "shortline_verify"]) {
         const first = await read(id);
         assert.equal((await read(id)).call, first.call + 1);
       }
+      // 结构变化:公开那部分有新鲜期(往日 30 分钟、定稿 7 天),回访复用;登记制度事件后由页面 reload 强制重读
+      const structure = await read("shortline_structure");
+      assert.equal((await read("shortline_structure")).call, structure.call);
     } finally { backend.shortlineView = original; }
   });
 });

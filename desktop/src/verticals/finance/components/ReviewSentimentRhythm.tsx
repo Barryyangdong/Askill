@@ -7,7 +7,7 @@ import { ReviewPlot, wash } from "@/components/ReviewPlot";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { usePalette } from "@/components/ui/chartPalette";
 import { backend, withSignal } from "@/lib/backend";
-import { cachedQuery } from "@/lib/query/cached";
+import { cachedQuery, FINAL_TTL, isFinal, pastDay } from "@/lib/query/cached";
 import { queryKeys } from "@/lib/query/keys";
 import { ReviewBadge } from "./ReviewBadge";
 
@@ -15,7 +15,7 @@ type DayPoint = { date: string; up: number | null; total: number | null; score: 
 type Rhythm = { date: string; series: DayPoint[] };
 
 const emptyReason = "所选日期暂无可核验的收盘情绪节奏。";
-/** 近 15 日情绪节奏：15 天都齐 30 分钟，否则 90 秒 */
+/** 近 15 日情绪节奏：服务器定稿的 7 天、跨交易阶段；15 天都齐 30 分钟，否则 90 秒 */
 export const rhythmQuery = cachedQuery<Rhythm, string>({
   key: day => queryKeys.market.panel("sentiment-rhythm", day),
   id: day => day,
@@ -26,9 +26,10 @@ export const rhythmQuery = cachedQuery<Rhythm, string>({
   fetch: async (day, { signal, refresh }) => {
     const result = await withSignal(signal, () => backend.shortlineView<Rhythm>("review_sentiment_rhythm", { date: day, refresh }));
     if (result.date !== day || !Array.isArray(result.series)) throw new Error(emptyReason);
-    return { date: day, series: result.series.filter(point => point.date <= day) };
+    return { date: day, series: result.series.filter(point => point.date <= day), ...(isFinal(result) ? { archive_final: true } : {}) };
   },
-  ttl: result => result.series.length === 15 && result.series.every(point => point.up !== null && point.score !== null)
+  acrossPeriods: pastDay,
+  ttl: result => isFinal(result) ? FINAL_TTL : result.series.length === 15 && result.series.every(point => point.up !== null && point.score !== null)
     ? 30 * 60_000 : 90_000,
 });
 

@@ -100,3 +100,95 @@ test("复盘读数记住上一次:不限当天;新鲜快照过期后先摆上次
   assert.equal((def(false).options("2026-12-02").initialData as () => unknown)(), undefined, "不记的查询不存");
   clearLastSeen();
 });
+
+/** 够 lastSeen.ts 用的 IndexedDB 替身:一个库、一张表,请求异步回调,事务做完回调 oncomplete */
+function fakeIndexedDB() {
+  const tables = new Map<string, Map<string, unknown>>();
+  const later = (f: () => void) => setTimeout(f, 0);
+  const request = <T>(run: () => T) => {
+    const req: { result?: T; error?: unknown; onsuccess?: () => void; onerror?: () => void } = {};
+    later(() => { try { req.result = run(); req.onsuccess?.(); } catch (e) { req.error = e; req.onerror?.(); } });
+    return req;
+  };
+  const db = {
+    transaction(name: string) {
+      const t = tables.get(name)!;
+      const tx: { oncomplete?: () => void; onerror?: () => void; onabort?: () => void; objectStore: () => unknown } = {
+        objectStore: () => ({
+          getAllKeys: () => request(() => [...t.keys()]),
+          getAll: () => request(() => [...t.values()].map((v) => structuredClone(v))),
+          put: (v: unknown, k: string) => request(() => { t.set(k, structuredClone(v)); }),
+          delete: (k: string) => request(() => { t.delete(k); }),
+          clear: () => request(() => { t.clear(); }),
+        }),
+      };
+      later(() => later(() => tx.oncomplete?.()));
+      return tx;
+    },
+    createObjectStore(name: string) { tables.set(name, new Map()); },
+  };
+  return {
+    tables,
+    api: {
+      open() {
+        const req: { result?: unknown; onupgradeneeded?: () => void; onsuccess?: () => void; onerror?: () => void } = { result: db };
+        later(() => { if (!tables.size) req.onupgradeneeded?.(); req.onsuccess?.(); });
+        return req;
+      },
+    },
+  };
+}
+
+test("IndexedDB:启动时读进内存、老 localStorage 的搬过来;大份也存得下;退出登录清空;重开能读回", async () => {
+  const s = fresh();
+  clearLastSeen();
+  s.setItem("askill:lastseen:v1:old", JSON.stringify({ at: 1, value: { date: beijingToday(), n: 9 } }));
+  const idb = fakeIndexedDB();
+  Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: idb.api });
+  const mod = await import(`../src/verticals/finance/lib/query/lastSeen.ts?idb=${Date.now()}`) as typeof import("../src/verticals/finance/lib/query/lastSeen.ts");
+  await mod.hydrateLastSeen(2_000);
+  assert.equal(s.getItem("askill:lastseen:v1:old"), null, "localStorage 的搬走了");
+  const big = mod.lastSeen<{ date: string; pad: string }>(["big"]);
+  big.save({ date: beijingToday(), pad: "z".repeat(1_500_000) });
+  assert.equal(mod.lastSeen<{ date: string; pad: string }>(["big"]).initial().initialData()!.pad.length, 1_500_000, "1.5MB 的也存得下");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(idb.tables.get("entries")!.size, 2, "写进了 IndexedDB(搬来的 + 新存的)");
+  assert.equal(Object.keys(s).length, 0, "localStorage 不再占");
+  const reopened = await import(`../src/verticals/finance/lib/query/lastSeen.ts?idb2=${Date.now()}`) as typeof import("../src/verticals/finance/lib/query/lastSeen.ts");
+  await reopened.hydrateLastSeen(2_000);
+  assert.equal(reopened.lastSeen<{ date: string; pad: string }>(["big"]).initial().initialData()!.pad.length, 1_500_000, "重开页面能读回");
+  await mod.clearLastSeen();
+  assert.equal(idb.tables.get("entries")!.size, 0, "退出登录清空 IndexedDB");
+  assert.equal(mod.lastSeen<{ date: string }>(["big"]).initial().initialData(), undefined);
+  Reflect.deleteProperty(globalThis, "indexedDB");
+});
+
+test("服务器标了定稿的记住内容:新开标签直接用、不重取,跨交易阶段同一份;没定稿的照旧先摆再取", async () => {
+  const s = new MemStorage();
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { localStorage: s, sessionStorage: new MemStorage() } });
+  clearLastSeen();
+  const { cachedQuery, FINAL_TTL, isFinal, pastDay } = await import("../src/verticals/finance/lib/query/cached.ts");
+  const { QueryClient } = await import("@tanstack/react-query");
+  let calls = 0, final = true;
+  const make = () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const q = cachedQuery<{ date: string; archive_final?: boolean; n: number }, string>({
+      client, key: (day) => ["test-final", day], id: (day) => day, remember: () => true, acrossPeriods: pastDay,
+      fetch: async (day) => ({ date: day, n: ++calls, ...(final ? { archive_final: true } : {}) }),
+      ttl: (v) => isFinal(v) ? FINAL_TTL : 30 * 60_000,
+    });
+    return { client, q };
+  };
+  const tab1 = make();
+  await tab1.client.fetchQuery(tab1.q.options("2026-11-20"));
+  assert.equal(calls, 1);
+  assert.equal(tab1.q.key("2026-11-20").length, 2, "往日不带交易阶段");
+  const tab2 = make();
+  const hit = await tab2.client.fetchQuery(tab2.q.options("2026-11-20"));
+  assert.deepEqual([hit.n, calls], [1, 1], "定稿的:新标签直接用");
+  final = false;
+  await tab2.client.fetchQuery(tab2.q.options("2026-11-21"));
+  const tab3 = make();
+  await tab3.client.fetchQuery(tab3.q.options("2026-11-21"));
+  assert.equal(calls, 3, "没定稿的:新标签照旧去取");
+});

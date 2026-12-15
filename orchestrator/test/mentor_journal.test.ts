@@ -60,7 +60,7 @@ const sources = (date: string, calls: string[] = []): typeof fetchEndpoint => as
   return { envelope: { status: "ok", extra, evidence: [] }, cached: true, fetched_at: date + "T16:00:00+08:00" } as unknown as Awaited<ReturnType<typeof fetchEndpoint>>;
 };
 const series = (days: string[]): NonNullable<JournalDeps["series"]> => async (_ctx, date) => ({
-  gaps: [],
+  gaps: [], complete: true,
   series: [...days, date].map(d => ({ date: d, status: "ok" as const, settled: true, note: "", cached: true, fetched_at: null,
     values: { limit_up: 417, highest_board: 6, broken_rate: 0.092, money_effect: 6.27, deep_loss: 2, promotion_1to2: 0.43 } })),
 });
