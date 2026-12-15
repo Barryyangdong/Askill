@@ -3026,3 +3026,16 @@ def bse_quote_backup(trade_date, code=None):
                 row[f"{dest}_{level}"] = _official_number(rec.get(f"{src}{level}"), required=True)
         rows.append(row)
     return _official_frame(rows, ["date", "code"], "bse", url)
+
+
+
+def tdx_daily_package_unsaved(day):
+    """取通达信盘后包,但原文(约 2.7MB 的 zip)不落盘:只回 (DataFrame, 出处列表[{url, sha256}])。
+
+    引用它的快照是逐日永久留的,原文跟着永久留,一天两三个包一年就是一两 GB。调用方用完以后把推算用到的那部分
+    存一份小摘录当原文(_http.record_raw(..., kind="extracted")),写明出处(下载地址和哈希),事后能对着复算。
+    """
+    from sources._http import capture
+    with capture(None, "tdx", "daily_package") as cap:
+        frame = tdx_daily_package(day)
+    return frame, [{"url": r.get("url"), "sha256": r.get("sha256")} for r in cap.raws]

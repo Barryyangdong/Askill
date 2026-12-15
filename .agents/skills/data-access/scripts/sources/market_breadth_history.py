@@ -6,7 +6,7 @@ from pathlib import Path
 
 from common import TZ_SH
 from sources import astock_ported, eastmoney
-from sources._http import DataNotAvailable, capture, current_capture, last_raw_ref
+from sources._http import DataNotAvailable, capture, current_capture, dump_json_bytes, record_raw
 from sources.shortline import review_day
 from sources.shortline_watch import is_a_share
 
@@ -51,7 +51,7 @@ def historical_breadth(date=None, out_dir=None):
         raise DataNotAvailable(f"{day} 尚未收盘")
     distribution = archived_distribution(day, out_dir)
     try:
-        frame = astock_ported.tdx_daily_package(day)
+        frame, sources = astock_ported.tdx_daily_package_unsaved(day)
         if set(frame["date"]) != {day}:
             raise DataNotAvailable("盘后包与所选日期不一致")
     except (ValueError, RuntimeError, DataNotAvailable):
@@ -70,7 +70,8 @@ def historical_breadth(date=None, out_dir=None):
         return {"date": day, "distribution_date": day, "buckets": distribution, "exchanges": [],
                 "notes": ["该日盘后包未取得，交易所家数和成交额暂缺。"]}
 
-    ref = last_raw_ref()
+    # 盘后包原文不落盘(这份快照永久留着),统计完把用到的结果和出处存一份小摘录当原文
+    ref = None
     bins = dict.fromkeys(range(-10, 11), 0)
     exchanges = {}
     for row in frame.itertuples(index=False):
@@ -90,6 +91,12 @@ def historical_breadth(date=None, out_dir=None):
         bins[side * min(10, int(abs(pct).to_integral_value(rounding=ROUND_CEILING)))] += 1
     if not exchanges:
         raise DataNotAvailable(f"{day} 无可核验的 A 股收盘记录")
+    ref = record_raw(dump_json_bytes({
+        "date": day, "sources": sources, "bins": {str(k): v for k, v in bins.items()},
+        "exchanges": [{k: rec[k] for k in ("market", "up", "down", "flat", "amount")} for rec in exchanges.values()],
+    }), "json", url="tdx_daily_package", kind="extracted")
+    for rec in exchanges.values():
+        rec["_raw"] = ref
     if not distribution:
         distribution = [{"key": k, "label": ("涨超 9%" if k == 10 else "跌超 9%" if k == -10 else eastmoney._zdfb_label(k)),
                          "count": bins[k], "source": "tdx", "_raw": ref} for k in range(10, -11, -1)]
