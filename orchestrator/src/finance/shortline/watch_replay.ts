@@ -28,6 +28,7 @@ import type { BreadthData, RanksData, ThemeLimitsData, VaneData } from "./watch_
 import { loadEvents, type WatchEvent } from "./watch_events.ts";
 import { loadAlerts, type Alert } from "./watch.ts";
 import { enrichRebuilt } from "./replay_minute_pool.ts";
+import { ByteLru, Inflight, readTextAsync, yieldLoop } from "./byte_lru.ts";
 import type { BoardFetch } from "./watch_board.ts";
 
 export interface ReplayThemeRow { code: string; name: string; level: 1 | 2; pct: number | null; limit_up: number | null; limit_down: number | null; up_ratio: number | null; grade: number | null; amount_yuan: number | null }
@@ -102,28 +103,87 @@ export const replayFile = (dataRoot: string, day: string) => path.join(dir(dataR
 /** 换日后压好的那一份 */
 export const replayGzFile = (dataRoot: string, day: string) => `${replayFile(dataRoot, day)}.gz`;
 
-interface DayIndex { stamp: number; frames: ReplayFrame[] }
-const cache = new Map<string, DayIndex>();
-function readDay(dataRoot: string, day: string): ReplayFrame[] {
-  let file = replayFile(dataRoot, day);
-  let stamp: number, gz = false;
-  try { stamp = fs.statSync(file).mtimeMs; } catch {
-    file = replayGzFile(dataRoot, day); gz = true;
-    try { stamp = fs.statSync(file).mtimeMs; } catch { return []; }
+/**
+ * 读帧的缓存(盯盘回看):
+ * - 页面来看回放走异步读(`readDayAsync`):.gz 在线程池里解压、逐行解析时每 20 行让出一次事件循环 ——
+ *   一天十几 MB 的帧文件原来同步解压、同步解析,那几百毫秒里 API 进程收不下别的请求;
+ * - 解析好的帧按「文本长度 × 3」估算占用,总共封顶 64 MB(约一两天的完整帧)、最多 3 天,超了丢最久没看的那天;
+ * - 同一天同时只解析一份(几个人同时打开同一天的回放只解压一次);
+ * - 列日子只要帧数和首末时刻:另存一份很小的概要,不为它把每天的帧都留在内存;
+ * - 盯盘每分钟追加一帧时原地更新缓存(appendFrame),不必每分钟把当天整个文件重读一遍。
+ */
+const HEAP_PER_CHAR = 3;
+const REPLAY_CACHE_BYTES = 64 * 1024 * 1024;
+const cache = new ByteLru<ReplayFrame[]>(REPLAY_CACHE_BYTES, 3);
+const loading = new Inflight<ReplayFrame[]>();
+interface DaySummary { stamp: number; frames: number; first: string | null; last: string | null; rebuilt: number }
+const summaries = new Map<string, DaySummary>();
+const PARSE_BATCH = 20;
+/** 缓存里每天的帧对应的文本长度(追加一帧时累加,用来估算占用) */
+const charsOf = new WeakMap<ReplayFrame[], number>();
+
+/** 那天的帧文件在哪(没压的优先)、修改时间;都没有就是 null */
+function locate(dataRoot: string, day: string): { file: string; stamp: number } | null {
+  for (const file of [replayFile(dataRoot, day), replayGzFile(dataRoot, day)]) {
+    try { return { file, stamp: fs.statSync(file).mtimeMs }; } catch { /* 下一个 */ }
   }
-  const hit = cache.get(file);
-  if (hit && hit.stamp === stamp) return hit.frames;
-  const by = new Map<string, ReplayFrame>();
-  let text = "";
-  try { text = gz ? zlib.gunzipSync(fs.readFileSync(file)).toString("utf8") : fs.readFileSync(file, "utf8"); } catch { return []; }
-  for (const line of text.split("\n")) {
-    if (!line) continue;
-    try { const f = JSON.parse(line) as ReplayFrame; if (f && HM.test(f.t) && !by.has(f.t)) by.set(f.t, f); } catch { /* 坏行跳过 */ }
-  }
-  const frames = [...by.values()].sort((a, b) => a.t.localeCompare(b.t));
-  cache.set(file, { stamp, frames });
-  if (cache.size > 3) cache.delete(cache.keys().next().value!);
+  return null;
+}
+
+function framesFrom(by: Map<string, ReplayFrame>): ReplayFrame[] {
+  return [...by.values()].sort((a, b) => a.t.localeCompare(b.t));
+}
+function addLine(by: Map<string, ReplayFrame>, line: string): void {
+  if (!line) return;
+  try { const f = JSON.parse(line) as ReplayFrame; if (f && HM.test(f.t) && !by.has(f.t)) by.set(f.t, f); } catch { /* 坏行跳过 */ }
+}
+function remember(file: string, stamp: number, frames: ReplayFrame[], chars: number, keep: boolean): ReplayFrame[] {
+  summaries.set(file, { stamp, frames: frames.length, first: frames[0]?.t ?? null, last: frames[frames.length - 1]?.t ?? null, rebuilt: frames.filter((f) => f.rebuilt).length });
+  if (summaries.size > 100) summaries.delete(summaries.keys().next().value!);
+  if (keep) { cache.set(file, stamp, frames, chars * HEAP_PER_CHAR); charsOf.set(frames, chars); }
   return frames;
+}
+
+/** 同步读(落帧、回填这些后台写路径用;页面看回放走 readDayAsync) */
+function readDay(dataRoot: string, day: string): ReplayFrame[] {
+  const at = locate(dataRoot, day);
+  if (!at) return [];
+  const hit = cache.get(at.file, at.stamp);
+  if (hit) return hit;
+  let text = "";
+  try { text = at.file.endsWith(".gz") ? zlib.gunzipSync(fs.readFileSync(at.file)).toString("utf8") : fs.readFileSync(at.file, "utf8"); } catch { return []; }
+  const by = new Map<string, ReplayFrame>();
+  for (const line of text.split("\n")) addLine(by, line);
+  return remember(at.file, at.stamp, framesFrom(by), text.length, true);
+}
+
+/** 异步读:不卡事件循环。`keep` = 解析好的帧留不留在缓存里(列日子时只要概要,不留) */
+async function readDayAsync(dataRoot: string, day: string, keep = true): Promise<ReplayFrame[]> {
+  const at = locate(dataRoot, day);
+  if (!at) return [];
+  const hit = cache.get(at.file, at.stamp);
+  if (hit) return hit;
+  return loading.run(`${at.file}\u0000${at.stamp}`, async () => {
+    let text = "";
+    try { text = await readTextAsync(at.file); } catch { return []; }
+    const by = new Map<string, ReplayFrame>();
+    const lines = text.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      addLine(by, lines[i]!);
+      if ((i + 1) % PARSE_BATCH === 0) await yieldLoop();
+    }
+    return remember(at.file, at.stamp, framesFrom(by), text.length, keep);
+  });
+}
+
+/** 列日子用的概要:有新鲜的概要就不读文件 */
+async function summaryOf(dataRoot: string, day: string): Promise<Omit<DaySummary, "stamp">> {
+  const at = locate(dataRoot, day);
+  if (!at) return { frames: 0, first: null, last: null, rebuilt: 0 };
+  const hit = summaries.get(at.file);
+  if (hit && hit.stamp === at.stamp) return { frames: hit.frames, first: hit.first, last: hit.last, rebuilt: hit.rebuilt };
+  const frames = await readDayAsync(dataRoot, day, cache.peek(at.file) !== undefined);
+  return { frames: frames.length, first: frames[0]?.t ?? null, last: frames[frames.length - 1]?.t ?? null, rebuilt: frames.filter((f) => f.rebuilt).length };
 }
 
 export function replayDays(dataRoot: string): string[] {
@@ -133,7 +193,8 @@ export function replayDays(dataRoot: string): string[] {
 /** 落一帧：这一分钟已经有帧就不写（返回 false）。写完顺手清掉超出保留天数的旧文件 */
 export function appendFrame(dataRoot: string, day: string, frame: ReplayFrame, keepDays: number): boolean {
   if (!DATE.test(day) || !HM.test(frame.t) || frame.t < REPLAY_START) return false;
-  if (readDay(dataRoot, day).some((f) => f.t === frame.t)) return false;
+  const frames = readDay(dataRoot, day);
+  if (frames.some((f) => f.t === frame.t)) return false;
   const file = replayFile(dataRoot, day);
   const fresh = !fs.existsSync(file);
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -142,7 +203,21 @@ export function appendFrame(dataRoot: string, day: string, frame: ReplayFrame, k
     fs.writeFileSync(file, zlib.gunzipSync(fs.readFileSync(replayGzFile(dataRoot, day))), { mode: 0o600 });
     fs.rmSync(replayGzFile(dataRoot, day), { force: true });
   }
-  fs.appendFileSync(file, `${JSON.stringify(frame)}\n`, { mode: 0o600 });
+  const line = `${JSON.stringify(frame)}\n`;
+  fs.appendFileSync(file, line, { mode: 0o600 });
+  // 缓存里那份就是追加前的这个文件:原地插进这一帧、换上新的修改时间,下一分钟不用整个重读
+  const kept = cache.peek(file);
+  if (!fresh && kept && kept.value === frames) {
+    try {
+      const stamp = fs.statSync(file).mtimeMs;
+      const i = frames.findIndex((f) => f.t > frame.t);
+      if (i < 0) frames.push(frame); else frames.splice(i, 0, frame);
+      const chars = (charsOf.get(frames) ?? 0) + line.length;
+      charsOf.set(frames, chars);
+      cache.update(file, stamp, chars * HEAP_PER_CHAR);
+      remember(file, stamp, frames, chars, false);
+    } catch { cache.delete(file); }
+  } else cache.delete(file);
   if (fresh) {
     const days = replayDays(dataRoot);
     const drop = new Set(days.slice(0, Math.max(0, days.length - Math.max(1, keepDays))));
@@ -154,13 +229,21 @@ export function appendFrame(dataRoot: string, day: string, frame: ReplayFrame, k
       }
     }
     cache.clear();
+    summaries.clear();
   }
   return true;
 }
 
+
 export const framesOf = (dataRoot: string, day: string): ReplayFrame[] => readDay(dataRoot, day);
+export const framesOfAsync = (dataRoot: string, day: string): Promise<ReplayFrame[]> => readDayAsync(dataRoot, day);
 export function frameAt(dataRoot: string, day: string, hm: string): { frame: ReplayFrame; exact: boolean } | null {
-  const frames = readDay(dataRoot, day);
+  return pickFrame(readDay(dataRoot, day), hm);
+}
+export async function frameAtAsync(dataRoot: string, day: string, hm: string): Promise<{ frame: ReplayFrame; exact: boolean } | null> {
+  return pickFrame(await readDayAsync(dataRoot, day), hm);
+}
+function pickFrame(frames: ReplayFrame[], hm: string): { frame: ReplayFrame; exact: boolean } | null {
   if (!frames.length) return null;
   let hit: ReplayFrame | null = null;
   for (const f of frames) { if (f.t <= hm) hit = f; else break; }
@@ -189,11 +272,16 @@ export async function watchReplay(ctx: ServiceContext, query: Record<string, str
   if (time !== undefined && !HM.test(time)) throw new ServiceError("bad_query", "time 要写成 HH:MM");
   if (date === undefined) {
     return {
-      days: replayDays(ctx.dataRoot).map((d) => { const fs_ = readDay(ctx.dataRoot, d); return { date: d, frames: fs_.length, first: fs_[0]?.t ?? null, last: fs_[fs_.length - 1]?.t ?? null, rebuilt: fs_.filter((f) => f.rebuilt).length }; }).reverse(),
+      // 一天一天地读(不并发):首次列日子要把每天解一遍,并发解十几个大文件会一下子占掉很多内存
+      days: await (async () => {
+        const out: ReplayIndexView["days"] = [];
+        for (const d of replayDays(ctx.dataRoot)) out.push({ date: d, ...(await summaryOf(ctx.dataRoot, d)) });
+        return out.reverse();
+      })(),
       panels: REPLAY_PANELS, start: REPLAY_START,
     };
   }
-  const frames = readDay(ctx.dataRoot, date);
+  const frames = await readDayAsync(ctx.dataRoot, date);
   if (time === undefined) {
     // 迟到的帧到真正采集那一分钟才可见；时间轴与按分钟读帧遵循同一边界
     const start = Date.parse(`${date}T00:00:00+08:00`);
@@ -205,16 +293,15 @@ export async function watchReplay(ctx: ServiceContext, query: Record<string, str
     return { date, times, rebuilt: frames.filter((f) => f.rebuilt).length, panels: REPLAY_PANELS,
       reason: frames.length ? null : `${date} 没有留下回放帧（那天盯盘页和持续监测都没开着；最近一个交易日可以回填）` };
   }
-  const visible = frames.filter((f) => visibleAt(f, date, time));
-  const last = visible.at(-1);
-  if (!last) throw new ServiceError("not_found", `${date} 没有回放帧`);
+  const hit = pickFrame(frames.filter((f) => visibleAt(f, date, time)), time);
+  if (!hit) throw new ServiceError("not_found", `${date} 没有回放帧`);
   const upto = `${time}:59`;
   const cutoff = Date.parse(`${date}T${upto}.999+08:00`);
   const auction = time >= "09:25" ? readAuction(ctx.dataRoot, date) : null;
   // 回填帧：昨日梯队、题材涨停、昨日风向标逐只的报价用分钟池补上（见 replay_minute_pool.ts）
-  const frame = await enrichRebuilt(ctx, last, date, deps.fetch);
+  const frame = await enrichRebuilt(ctx, hit.frame, date, deps.fetch);
   return {
-    date, time: last.t, exact: last.t === time, frame, panels: REPLAY_PANELS,
+    date, time: hit.frame.t, exact: hit.exact, frame, panels: REPLAY_PANELS,
     // 按时刻排好再截前 200 条：尾盘一阵密集的异动不把上午的挤掉
     alerts: (await loadAlerts(ctx.dataRoot, date, upto)).slice(0, 200),
     // 持仓那一类不进回放（个人的事件本来也不写进当天的公共事件文件，这里再挡一道）
@@ -224,4 +311,6 @@ export async function watchReplay(ctx: ServiceContext, query: Record<string, str
   };
 }
 /** 测试用 */
-export function resetReplay(): void { cache.clear(); }
+export function resetReplay(): void { cache.clear(); summaries.clear(); loading.clear(); }
+/** 测试用:缓存现在占多少(估算字节)、几天 */
+export function replayCacheStats(): { bytes: number; days: number } { return { bytes: cache.bytes, days: cache.size }; }

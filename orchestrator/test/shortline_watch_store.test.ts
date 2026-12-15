@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import zlib from "node:zlib";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -13,7 +14,8 @@ import { auctionCandidates, auctionFixed, auctionMatching, auctionRebuilt, readA
 import { DEFAULT_WATCH_CONFIG as CFG, watchConfig, watchConfigAct, watchConfigView } from "../src/finance/shortline/watch_config.ts";
 import { PERSONAL_KIND, appendEvents, detectEvents, eventsFile, loadEvents, newEventState, pushPersonalEvents, resetWatchEvents, updatePersonal, watchEvents, type EventSnap, type WatchEvent } from "../src/finance/shortline/watch_events.ts";
 import { docKind, setUserStoreBackend, userStore } from "../src/user_store.ts";
-import { REPLAY_PANELS, appendFrame, frameAt, framesOf, replayDays, replayFile, resetReplay, watchReplay, type ReplayFrame } from "../src/finance/shortline/watch_replay.ts";
+import { REPLAY_PANELS, appendFrame, frameAt, framesOf, framesOfAsync, replayCacheStats, replayDays, replayFile, resetReplay, watchReplay, type ReplayFrame } from "../src/finance/shortline/watch_replay.ts";
+import { ByteLru } from "../src/finance/shortline/byte_lru.ts";
 import {
   BUILTIN_ID, BUILTIN_LAYOUT, LAYOUTS_MAX, LOCK_RECORDS_KEEP, UNLOCK_PHRASE, CALENDAR_UNKNOWN_NOTE, PICKS_MAX, lockStateOf, normalizeDoc, resetLockCalendar, scheduleAt, segmentEnd, watchLayout, watchLayouts, watchLayoutsAct, watchLock, watchLockAct, watchPicks, watchPicksAct,
 } from "../src/finance/shortline/watch_store.ts";
@@ -354,6 +356,63 @@ test("回放视图：不带参数列有帧的日子和每个面板支不支持�
     await assert.rejects(watchReplay(ctx, { date: "20261012" }), bad(/YYYY-MM-DD/));
     await assert.rejects(watchReplay(ctx, { date: "2026-10-12", time: "945" }), bad(/HH:MM/));
   } finally { clean(ctx); }
+});
+
+test("回放解压不卡事件循环:压好的那天异步解开、边解析边让出;缓存按字节封顶、按最近使用丢;追加一帧原地更新缓存", async () => {
+  const ctx = tmpCtx();
+  try {
+    // 一天 300 帧、每帧约 20 KB 的压好的文件(换日后的样子)
+    const pad = "x".repeat(20_000);
+    const lines = Array.from({ length: 300 }, (_, i) => JSON.stringify(frame(`${String(9 + Math.floor((30 + i) / 60)).padStart(2, "0")}:${String((30 + i) % 60).padStart(2, "0")}`, { approx: [pad] }))).join("\n") + "\n";
+    fs.mkdirSync(path.dirname(replayFile(ctx.dataRoot, "2026-10-12")), { recursive: true });
+    fs.writeFileSync(`${replayFile(ctx.dataRoot, "2026-10-12")}.gz`, zlib.gzipSync(lines));
+    let ticks = 0;
+    const timer = setInterval(() => { ticks++; }, 0);
+    const pending = watchReplay(ctx, { date: "2026-10-12", time: "11:00" }) as Promise<{ time: string; exact: boolean }>;
+    const hit = await pending;
+    clearInterval(timer);
+    assert.deepEqual([hit.time, hit.exact], ["11:00", true]);
+    assert.ok(ticks >= 3, `解压和解析期间别的回调照常跑(跑了 ${ticks} 次)`);
+    const stats = replayCacheStats();
+    assert.equal(stats.days, 1);
+    assert.ok(stats.bytes >= lines.length * 3 * 0.9, "按文本长度估算占用");
+
+    // 同时打开同一天:只解一份(第二个请求直接命中缓存或等同一个结果)
+    resetReplay();
+    const [a, b] = await Promise.all([framesOfAsync(ctx.dataRoot, "2026-10-12"), framesOfAsync(ctx.dataRoot, "2026-10-12")]);
+    assert.equal(a, b, "同一份解析结果");
+
+    // 列日子只要概要:不为它把帧留在内存
+    resetReplay();
+    const idx = await watchReplay(ctx, {}) as { days: { frames: number }[] };
+    assert.equal(idx.days[0]!.frames, 300);
+    assert.equal(replayCacheStats().days, 0, "列日子不留帧");
+
+    // 今天的未压文件:追加一帧原地更新缓存,下一次读不重读文件
+    appendFrame(ctx.dataRoot, "2026-10-13", frame("09:30"), 20);
+    const before = framesOf(ctx.dataRoot, "2026-10-13");
+    appendFrame(ctx.dataRoot, "2026-10-13", frame("09:31"), 20);
+    const after = framesOf(ctx.dataRoot, "2026-10-13");
+    assert.equal(after, before, "还是缓存里那一份(原地插进去了)");
+    assert.deepEqual(after.map((f) => f.t), ["09:30", "09:31"]);
+    resetReplay();
+    assert.deepEqual(framesOf(ctx.dataRoot, "2026-10-13").map((f) => f.t), ["09:30", "09:31"], "文件里也是两帧");
+  } finally { clean(ctx); }
+});
+
+test("回放缓存的封顶:超过字节上限从最久没用的那份丢,单份超上限也留着最近这一份", () => {
+  const lru = new ByteLru<string>(100, 3);
+  lru.set("a", 1, "A", 40);
+  lru.set("b", 1, "B", 40);
+  assert.equal(lru.get("a", 1), "A", "a 刚用过");
+  lru.set("c", 1, "C", 40);
+  assert.equal(lru.get("b", 1), undefined, "超了 100:丢最久没用的 b");
+  assert.equal(lru.get("a", 1), "A");
+  assert.equal(lru.get("a", 2), undefined, "修改时间变了就不认");
+  lru.set("big", 1, "BIG", 500);
+  assert.deepEqual([lru.size, lru.get("big", 1)], [1, "BIG"]);
+  lru.update("big", 2, 50);
+  assert.deepEqual([lru.bytes, lru.get("big", 2)], [50, "BIG"]);
 });
 
 // ---------------------------------------------------------------- 事件源

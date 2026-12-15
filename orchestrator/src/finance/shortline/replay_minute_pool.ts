@@ -28,6 +28,7 @@ import { limitRate } from "./theme_calc.ts";
 import type { WQuote } from "./watch.ts";
 import { settledLadderFor, themeColumns, vanePicks, vaneThemes, type BoardFetch, type LadderDay, type ThemeLimitsData, type VaneData } from "./watch_board.ts";
 import type { ReplayCohortRow, ReplayFrame } from "./watch_replay.ts";
+import { ByteLru, Inflight, readTextAsync } from "./byte_lru.ts";
 
 export interface PoolBars { auc?: [number, number] | null; t: number[]; c: number[] }
 export interface MinutePool { date: string; codes: Record<string, PoolBars>; facts?: Record<string, { first_seal?: number; sealed_close?: boolean }>; bad?: Record<string, string> }
@@ -37,36 +38,65 @@ const minuteDir = (dataRoot: string) => path.join(dataRoot, "tactics", "side", "
 export const minutePoolFile = (dataRoot: string, day: string) => path.join(minuteDir(dataRoot), day.slice(0, 4), `${day}.json.gz`);
 export const panelDayFile = (dataRoot: string, day: string) => path.join(dataRoot, "tactics", "panel", day.slice(0, 4), `${day}.json.gz`);
 
-const cache = new Map<string, { mtime: number; data: unknown }>();
+/**
+ * 解开的分钟池、面板日文件按「解压后文本长度 × 3」估算占用，总共封顶 48 MB、最多 10 份，超了丢最久没用的（原来只按 10 份封顶，
+ * 全市场的面板日文件几份就能占掉上百 MB）。取帧走异步读：解压在线程池里做，不卡 API 进程。
+ */
+const HEAP_PER_CHAR = 3;
+const cache = new ByteLru<unknown>(48 * 1024 * 1024, 10);
+const loading = new Inflight<unknown>();
 function readGz<T>(file: string, ok: (x: unknown) => T | null): T | null {
   let mtime: number;
   try { mtime = fs.statSync(file).mtimeMs; } catch { return null; }
-  const hit = cache.get(file);
-  if (hit && hit.mtime === mtime) return hit.data as T;
+  const hit = cache.get(file, mtime);
+  if (hit !== undefined) return hit as T;
   try {
-    const data = ok(JSON.parse(zlib.gunzipSync(fs.readFileSync(file)).toString("utf8")));
+    const text = zlib.gunzipSync(fs.readFileSync(file)).toString("utf8");
+    const data = ok(JSON.parse(text));
     if (data === null) return null;
-    cache.set(file, { mtime, data });
-    if (cache.size > 10) cache.delete(cache.keys().next().value!);
+    cache.set(file, mtime, data, text.length * HEAP_PER_CHAR);
     return data;
   } catch { return null; }
 }
+async function readGzAsync<T>(file: string, ok: (x: unknown) => T | null): Promise<T | null> {
+  let mtime: number;
+  try { mtime = (await fs.promises.stat(file)).mtimeMs; } catch { return null; }
+  const hit = cache.get(file, mtime);
+  if (hit !== undefined) return hit as T;
+  return loading.run(`${file}\u0000${mtime}`, async () => {
+    try {
+      const text = await readTextAsync(file);
+      const data = ok(JSON.parse(text));
+      if (data === null) return null;
+      cache.set(file, mtime, data, text.length * HEAP_PER_CHAR);
+      return data;
+    } catch { return null; }
+  }) as Promise<T | null>;
+}
+const asPool = (x: unknown) => (x && typeof (x as MinutePool).codes === "object" ? x as MinutePool : null);
 /** 读某天的分钟池（没有这个文件、读坏了都是 null）；按修改时间缓存最近几天 */
 export function readMinutePool(dataRoot: string, day: string): MinutePool | null {
-  return readGz(minutePoolFile(dataRoot, day), (x) => (x && typeof (x as MinutePool).codes === "object" ? x as MinutePool : null));
+  return readGz(minutePoolFile(dataRoot, day), asPool);
+}
+export function readMinutePoolAsync(dataRoot: string, day: string): Promise<MinutePool | null> {
+  return readGzAsync(minutePoolFile(dataRoot, day), asPool);
 }
 /** 面板日文件里每只票的昨收、涨停价、跌停价、收盘价（列名见 backtest/tactics/CONTRACT.md 第 4 节：pc / up / dn / c） */
 export interface DayRef { pc: number | null; up: number | null; dn: number | null; c: number | null }
 export function readPanelDay(dataRoot: string, day: string): Map<string, DayRef> | null {
-  return readGz(panelDayFile(dataRoot, day), (x) => {
-    const d = x as { cols?: string[]; rows?: unknown[][] };
-    if (!Array.isArray(d?.cols) || !Array.isArray(d.rows)) return null;
-    const at = (k: string) => d.cols!.indexOf(k);
-    const [ci, pi, ui, di, cl] = [at("code"), at("pc"), at("up"), at("dn"), at("c")];
-    if (ci < 0 || pi < 0) return null;
-    const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
-    return new Map(d.rows.map((r) => [String(r[ci]), { pc: num(r[pi]), up: ui < 0 ? null : num(r[ui]), dn: di < 0 ? null : num(r[di]), c: cl < 0 ? null : num(r[cl]) }]));
-  });
+  return readGz(panelDayFile(dataRoot, day), asPanel);
+}
+export function readPanelDayAsync(dataRoot: string, day: string): Promise<Map<string, DayRef> | null> {
+  return readGzAsync(panelDayFile(dataRoot, day), asPanel);
+}
+function asPanel(x: unknown): Map<string, DayRef> | null {
+  const d = x as { cols?: string[]; rows?: unknown[][] };
+  if (!Array.isArray(d?.cols) || !Array.isArray(d.rows)) return null;
+  const at = (k: string) => d.cols!.indexOf(k);
+  const [ci, pi, ui, di, cl] = [at("code"), at("pc"), at("up"), at("dn"), at("c")];
+  if (ci < 0 || pi < 0) return null;
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
+  return new Map(d.rows.map((r) => [String(r[ci]), { pc: num(r[pi]), up: ui < 0 ? null : num(r[ui]), dn: di < 0 ? null : num(r[di]), c: cl < 0 ? null : num(r[cl]) }]));
 }
 /** 分钟池或面板日文件里比 day 早的那几个交易日（新的在后） */
 export function poolDaysBefore(dataRoot: string, day: string, n: number): string[] {
@@ -172,21 +202,24 @@ export async function enrichRebuilt(ctx: ServiceContext, frame: ReplayFrame, dat
   const key = `${ctx.dataRoot}|${date}|${frame.t}|${frame.at}`;
   const hit = done.get(key);
   if (hit) return hit;
-  const pool = readMinutePool(ctx.dataRoot, date);
+  const root = ctx.dataRoot;
+  const pool = await readMinutePoolAsync(root, date);
   const lad = async (d: string | null) => { if (!d) return null; try { const r = await settledLadderFor(ctx, d, fetch); return typeof r === "string" ? null : r; } catch { return null; } };
   const today = pool ? await lad(date) : null;
   const before = poolDaysBefore(ctx.dataRoot, date, 3);
   const prevDay = today?.prev_date ?? before[before.length - 1] ?? null;
   const prev = pool ? await lad(prevDay) : null;
-  const prevPool = prevDay ? readMinutePool(ctx.dataRoot, prevDay) : null;
-  const history: CloseDay[] = before.flatMap((d) => {
-    const panel = readPanelDay(ctx.dataRoot, d), p = readMinutePool(ctx.dataRoot, d);
-    return panel || p ? [{ date: d, close: (code: string) => panel?.get(code)?.c ?? closeOf(p?.codes[code]) }] : [];
-  });
-  const out = poolEnrich(frame, date, pool, prevPool, today, prev, history, readPanelDay(ctx.dataRoot, date));
+  const prevPool = prevDay ? await readMinutePoolAsync(root, prevDay) : null;
+  // 一天一天地读(不并发解压几个大文件)
+  const history: CloseDay[] = [];
+  for (const d of before) {
+    const panel = await readPanelDayAsync(root, d), p = await readMinutePoolAsync(root, d);
+    if (panel || p) history.push({ date: d, close: (code: string) => panel?.get(code)?.c ?? closeOf(p?.codes[code]) });
+  }
+  const out = poolEnrich(frame, date, pool, prevPool, today, prev, history, await readPanelDayAsync(root, date));
   // 天梯没取到（多半是网络一时不通）时不缓存，下次再试
   if (!pool || (today && prev)) { done.set(key, out); if (done.size > 400) done.delete(done.keys().next().value!); }
   return out;
 }
 /** 测试用 */
-export function resetPoolCache(): void { cache.clear(); done.clear(); }
+export function resetPoolCache(): void { cache.clear(); loading.clear(); done.clear(); }
