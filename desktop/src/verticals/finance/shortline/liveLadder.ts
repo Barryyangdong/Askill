@@ -5,9 +5,9 @@
  * 口径：
  * - 已封板：后端给了 at_limit（连续竞价、收盘后按涨停价判）就用它；后端不判的时段（集合竞价、午休等，at_limit = null）
  *   按板块涨跌停幅度和现价推算。跌停后端没有字段，一律推算。
- * - 缺价（没有今天的报价）的票不上图，只计数，不当成 0%。
+ * - 没有对应行情日涨跌幅的票不上图，只计数，不当成 0%。
  */
-import type { LadderWatchRow } from "./watchTypes";
+import type { LadderWatchRow, WatchView } from "./watchTypes";
 
 export type BoardTag = "" | "创" | "科" | "北";
 
@@ -82,7 +82,7 @@ export interface LadderLane {
   more: LadderMore[];
   /** 折叠起来的翻绿票（展开后为空） */
   greens: LadderItem[];
-  /** 没有今天报价的只数 */
+  /** 没有对应行情日涨跌幅的只数 */
   missing: number;
 }
 export interface LiveLadderLayout {
@@ -92,9 +92,27 @@ export interface LiveLadderLayout {
   sealedBy: "field" | "inferred" | "mixed" | null;
 }
 
+/** 休市时，昨日梯队相对的是最近交易日。只在此处认这一天的行情，不改全局的 today 标识。 */
+export function ladderSession(v: WatchView | null) {
+  const day = v?.quote_day;
+  if (!v?.ladder || !day || !/^\d{4}-\d{2}-\d{2}$/.test(day) || day !== v.ladder.quote_date || !v.ladder.sample_date || v.ladder.sample_date >= day) return null;
+  const frozen = v.trading_day === false || v.phase === "weekend";
+  if (frozen ? day >= v.date : day !== v.date) return null;
+  return { date: day, frozen, preOpen: !frozen && v.phase === "pre_open" };
+}
+
+/** 天梯和首屏速览用同一口径。无论报价是不是上一场的，都不能拿它冒充本场涨幅。 */
+export function hasLadderChange(row: LadderWatchRow, session: LiveLadderOptions): row is LadderWatchRow & { pct: number } {
+  if (session.preOpen || (!session.frozen && !row.today) || !fin(row.pct)) return false;
+  const stamp = row.quote_time;
+  return !!stamp && /^\d{8}(?:[01]\d|2[0-3])[0-5]\d[0-5]\d$/.test(stamp) && stamp.startsWith(session.date.replaceAll("-", ""));
+}
+
 export interface LiveLadderOptions {
   /** 行情日期（判主板 ST 的幅度用） */
   date: string;
+  frozen?: boolean;
+  preOpen?: boolean;
   /** 最多几条赛道；多出来的最高几档并成一条（默认 6） */
   maxLanes?: number;
   /** 两个标签竖向至少隔几个百分点才不算重叠（默认 1.3，约等于 320px 高的图上一个标签的高度） */
@@ -153,11 +171,12 @@ export function liveLadderLayout(rows: LadderWatchRow[], options: LiveLadderOpti
     const sealed: LadderItem[] = [], down: LadderItem[] = [], floats: LadderItem[] = [];
     let missing = 0;
     for (const r of list) {
-      if (!r.today || !fin(r.pct)) { missing += 1; continue; }
+      if (!hasLadderChange(r, options)) { missing += 1; continue; }
       const item: LadderItem = { code: r.code, name: r.name, boards: r.boards, sector: r.sector, tag: boardTag(r.code), pct: r.pct };
       const guess = inferLimit(r, date);
-      if (r.at_limit === null) fromInfer += 1; else fromField += 1;
-      const up = r.at_limit === null ? guess === "up" : r.at_limit;
+      const atLimit = options.frozen ? null : r.at_limit;
+      if (atLimit === null) fromInfer += 1; else fromField += 1;
+      const up = atLimit === null ? guess === "up" : atLimit;
       if (up) sealed.push(item);
       else if (guess === "down") down.push(item);
       else floats.push(item);

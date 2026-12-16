@@ -94,7 +94,7 @@ test("日报页:AI 复盘在上,明日验证嵌在下面,两份各自加载", as
     const { ReviewTab } = await r.load(FILE);
     const { AiPageProvider } = await r.load("/src/core/ai/pageContext.tsx");
     const t = textOf(r.html(() => createElement(AiPageProvider, {}, createElement(ReviewTab, { day: "2026-10-09", refreshNonce: 0, onBusy: noop })), {}));
-    assert.match(t, /AI 复盘加载中… .*明日验证 原名单验证 明日验证加载中…/);
+    assert.match(t, /AI 复盘加载中… .*明日验证 涨停次日跟踪 明日验证加载中…/);
   });
 });
 

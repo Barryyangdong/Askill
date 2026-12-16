@@ -1,6 +1,6 @@
 /**
  * 实时连板天梯图：昨日梯队按「晋级几板」分赛道（高板在左），纵轴是此刻涨跌幅（+10% 到 -10%，2% 一格），
- * 每只票一个小标签按涨跌幅浮动；已封板的在顶部一栏，跌停的在底部一栏；缺价的不画，只在表头计数。
+ * 每只票一个小标签按涨跌幅浮动；已封板的在顶部一栏，跌停的在底部一栏；盘前先看上一交易日的板位分布。
  * 布局（分赛道、定高度、错开、折叠）在 liveLadder.ts；这里只管画。点标签打开全站个股抽屉（StockLink）。
  * 标签只用 1px 描边和文字色分涨跌，不铺底色。
  */
@@ -11,8 +11,8 @@ import { DataState } from "@/components/ui/DataState";
 import { Panel } from "@/components/ui/Panel";
 import { cn } from "@/lib/utils";
 import { BoardTip } from "./watchBoardBits";
-import { LADDER_AXIS_PX, LADDER_TICKS, fitLiveLadder, ladderTickLabels, ladderY, liveLadderLayout, type LadderItem, type LadderLane, type LiveLadderLayout } from "./liveLadder";
-import type { WatchView } from "./watchTypes";
+import { LADDER_AXIS_PX, LADDER_TICKS, fitLiveLadder, ladderGroups, ladderSession, ladderTickLabels, ladderY, liveLadderLayout, type LadderItem, type LadderLane, type LiveLadderLayout } from "./liveLadder";
+import type { LadderWatchRow, WatchView } from "./watchTypes";
 
 /** 还没量到容器时（首屏、服务端渲染）先按这个宽度和图高排 */
 const DEFAULT_BOX = { width: 1000, plot: 320 };
@@ -25,14 +25,15 @@ const shortPct = (pct: number) => `${pct > 0 ? "+" : ""}${pct.toFixed(1)}`;
 const toneOf = (pct: number) => (pct > 0 ? "up" : pct < 0 ? "down" : "flat");
 
 export function ladderCaliber(layout: LiveLadderLayout | null, v: WatchView | null): string {
+  if (!layout?.priced) return "样本取自行情日的上一交易日，包含首板。天梯只画行情日有有效涨跌幅的个股，盘前不沿用上日涨幅。";
   const now = layout?.sealedBy === "field" ? "这一刻的已封板取自后端按涨停价的判断。"
-    : layout?.sealedBy === "inferred" ? `这一刻（${v?.phase_label ?? "当前时段"}）后端不判封板，已封板是按涨跌停幅度推算的。`
+    : layout?.sealedBy === "inferred" ? `当前时段（${v?.phase_label ?? "当前时段"}）按涨跌停幅度推算是否达到涨停价。`
     : layout?.sealedBy === "mixed" ? "这一刻部分票后端没给封板判断，那几只是按涨跌停幅度推算的。" : "";
-  return "昨日涨停股按昨日板位分赛道：昨日 N 板的在「晋级 N+1 板」，最高几档并成一条；高度是此刻涨跌幅，跟着行情刷新。"
+  return "行情日的上一交易日涨停股按板位分赛道，昨日 N 板的在「晋级 N+1 板」，最高几档并成一条。高度表示行情日涨跌幅。"
     + "已封板：连续竞价和收盘后用后端按涨停价判的结果；集合竞价、午休等后端不判的时段按涨跌停幅度和现价推算。"
     + "跌停没有现成字段，一律推算。推算用的幅度：主板 10%、创业板和科创板 20%、北交所 30%（主板 ST 在 2026-07-06 之前 5%）；"
     + "新股上市头几天不设涨跌幅等特殊情形可能不准。" + now
-    + "超出 ±10% 的贴在刻度顶部或底部并标真实涨幅。没有今天报价的票不画，记在「缺价」，不当成 0%。"
+    + "超出 ±10% 的贴在刻度顶部或底部并标真实涨幅。没有对应行情日有效涨跌幅的票不画，也不计入涨跌停统计。"
     + "同高度放不下的收成「另有 N 只」，翻绿多的收成「另有 N 只翻绿」，都能点开。客观读数，不是买卖建议。";
 }
 
@@ -60,14 +61,14 @@ function Zone({ lane, items, tone, label, onMore }: { lane: LadderLane; items: L
   </ul>;
 }
 
-function LaneDetail({ lane, onClose }: { lane: LadderLane; onClose: () => void }) {
+function LaneDetail({ lane, sealedLabel, onClose }: { lane: LadderLane; sealedLabel: string; onClose: () => void }) {
   const groups: [string, LadderItem[]][] = [
-    ["已封板", lane.sealed], ["未封板", [...lane.chips, ...lane.more.flatMap(m => m.items), ...lane.greens].sort((a, b) => b.pct - a.pct)], ["跌停", lane.down],
+    [sealedLabel, lane.sealed], ["其他", [...lane.chips, ...lane.more.flatMap(m => m.items), ...lane.greens].sort((a, b) => b.pct - a.pct)], ["跌停", lane.down],
   ];
   return <div className="live-ladder-detail" role="region" aria-label={`${lane.title}全部个股`}>
     <div className="flex items-center gap-2">
       <span className="text-caption font-medium text-1">{lane.title}</span>
-      <span className="num text-caption text-3">{lane.from} · {lane.total} 只{lane.missing ? ` · 缺价 ${lane.missing} 只` : ""}</span>
+      <span className="num text-caption text-3">{lane.from} · {lane.total} 只{lane.missing ? ` · ${lane.missing} 只暂无有效涨跌幅` : ""}</span>
       <button type="button" onClick={onClose} aria-label="收起" className="ml-auto inline-flex h-6 w-6 items-center justify-center rounded text-2 hover:bg-layer hover:text-1"><X size={14} strokeWidth={1.75} /></button>
     </div>
     {groups.filter(([, items]) => items.length).map(([name, items]) => <div key={name} className="mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -106,7 +107,8 @@ export function LiveLadderChart({ v, initialExpanded = [], box: initialBox = DEF
     return () => observer.disconnect();
   }, []);
   const rows = v.ladder?.rows;
-  const fit = useMemo(() => rows ? fitLiveLadder(rows, { date: v.date, expanded, width: box.width, plotHeight: box.plot }) : null, [rows, v.date, expanded, box]);
+  const session = useMemo(() => ladderSession(v), [v]);
+  const fit = useMemo(() => rows && session ? fitLiveLadder(rows, { ...session, expanded, width: box.width, plotHeight: box.plot }) : null, [rows, session, expanded, box]);
   if (!fit) return null;
   const { layout, sizes } = fit;
   const { lanes } = layout;
@@ -125,8 +127,9 @@ export function LiveLadderChart({ v, initialExpanded = [], box: initialBox = DEF
         {lanes.map((l, i) => <div key={l.key} className="live-ladder-head" style={{ gridColumn: i + 2, gridRow: 1 }}>
           <p className="truncate text-caption font-semibold text-1">{l.title}</p>
           <p className="num text-micro text-3">
-            {l.from} · {l.total} 只 · {sealedLabel} <span className={l.sealed.length ? "text-up" : undefined}>{l.sealed.length}</span>
-            {l.missing > 0 && <span className="text-warn"> · 缺价 {l.missing} 只</span>}
+            {l.from} · {l.total} 只
+            {l.total > l.missing && <> · {sealedLabel} <span className={l.sealed.length ? "text-up" : undefined}>{l.sealed.length}</span></>}
+            {l.missing > 0 && <span className="text-warn"> · {l.missing} 只暂无涨跌幅</span>}
           </p>
         </div>)}
 
@@ -168,28 +171,58 @@ export function LiveLadderChart({ v, initialExpanded = [], box: initialBox = DEF
           </div>;
         })}
       </div>
-      {opened && <LaneDetail lane={opened} onClose={() => setDetail(null)} />}
+      {opened && <LaneDetail lane={opened} sealedLabel={sealedLabel} onClose={() => setDetail(null)} />}
     </div>
   );
 }
 
-/** 面板：标题行写总数（已封板 / 跌停 / 缺价），ⓘ 里是口径 */
+/** 盘前只展示已确定的样本分布，各栏的长度按占样本总数的比例绘制。 */
+function LadderPreview({ rows, day, sample }: { rows: LadderWatchRow[]; day: string; sample: string }) {
+  const groups = ladderGroups(rows, Infinity);
+  return <div className="px-3 py-2.5 text-caption">
+    <p className="text-2">{day} 等待当日报价，暂不显示涨跌幅。</p>
+    <p className="num mb-2 mt-4 font-medium text-1">上一交易日样本 · {sample} 涨停 {rows.length} 只</p>
+    <ul className="space-y-1.5" aria-label="上一交易日涨停板位分布">
+      {groups.map(g => <li className="num flex items-center gap-3 text-2" key={g.key}>
+        <span className="w-10 shrink-0">{g.boards === 1 ? "首板" : `${g.boards} 板`}</span>
+        <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-accent/10" aria-hidden="true">
+          <span className="block h-full min-w-0.5 rounded-full bg-accent/70" style={{ width: g.rows.length * 100 / rows.length + "%" }} />
+        </span>
+        <span className="w-12 shrink-0 text-right font-medium text-1">{g.rows.length} 只</span>
+      </li>)}
+    </ul>
+  </div>;
+}
+
 export function LiveLadder({ v }: { v: WatchView | null }) {
   const rows = v?.ladder?.rows;
-  const layout = useMemo(() => v && rows ? liveLadderLayout(rows, { date: v.date }) : null, [v, rows]);
+  const session = useMemo(() => ladderSession(v), [v]);
+  const layout = useMemo(() => rows && session ? liveLadderLayout(rows, session) : null, [rows, session]);
   const title = "实时连板天梯";
   const tip = <BoardTip label={title + "的口径"}>{ladderCaliber(layout, v)}</BoardTip>;
   if (!v) return <Panel title={title}><DataState loading skeleton="chart" /></Panel>;
-  if (!v.ladder || !layout) return <Panel title={title} actions={tip}><DataState status="empty" emptyText="昨日梯队这次没取到。" /></Panel>;
+  if (!v.ladder) return <Panel title={title} actions={tip}><DataState status="empty" emptyText="昨日梯队这次没取到。" /></Panel>;
+  if (!session || !layout) return <Panel title={title} actions={tip}><DataState status="empty" emptyText="无法核对梯队与行情日期，暂不显示。" /></Panel>;
+  if (!layout.total) {
+    // 联动只过滤 rows，原样本的最高板位保留。
+    const message = v.ladder.highest > 0 ? "当前题材没有匹配的涨停股，清除联动可查看全部样本。" : "上一交易日暂无可用涨停样本。";
+    return <Panel title={title} actions={tip}><DataState status="empty" emptyText={message} /></Panel>;
+  }
+  if (session.preOpen || (!session.frozen && v.phase === "auction" && !layout.priced)) {
+    return <Panel title={title} actions={tip} dense meta={session.preOpen ? "盘前" : "集合竞价"}>
+      <LadderPreview rows={v.ladder.rows} day={session.date} sample={v.ladder.sample_date} />
+    </Panel>;
+  }
   const sealedLabel = layout.sealedBy === "field" ? "已封板" : "涨停价";
   return (
     <Panel title={title} dense actions={tip} className="live-ladder-panel"
       meta={<span className="num">{v.ladder.sample_date} 涨停 {layout.total} 只
-        {layout.priced > 0 && <> · {sealedLabel} {layout.sealed}{layout.sealedBy !== "field" && "（推算）"} · 跌停 {layout.down}</>}
-        {layout.missing > 0 && <span className="text-warn"> · 缺价 {layout.missing} 只</span>}</span>}>
-      {layout.priced === 0
-        ? <p className="p-3 text-body text-3">今天还没取到这 {layout.total} 只的行情；有了今天的报价就按涨跌幅画上来。</p>
-        : <LiveLadderChart v={v} />}
+        {layout.priced > 0 && !session.frozen && <> · {sealedLabel} {layout.sealed}{layout.sealedBy !== "field" && "（推算）"} · 跌停 {layout.down}</>}</span>}>
+      {session.frozen && <p className="num px-3 py-1 text-caption text-2">休市 · {session.date} 行情
+        {layout.priced > 0 && <> · 涨停价 {layout.sealed}（推算） · 跌停 {layout.down}（推算）</>}</p>}
+      {layout.missing > 0 && <p className="num px-3 py-1 text-caption text-warn">
+        {layout.missing} 只暂无有效涨跌幅{layout.priced ? "，未计入涨跌停统计。" : "，暂不绘制天梯。"}</p>}
+      {layout.priced > 0 && <LiveLadderChart key={session.date} v={v} />}
     </Panel>
   );
 }

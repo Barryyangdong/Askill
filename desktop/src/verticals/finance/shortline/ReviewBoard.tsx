@@ -41,7 +41,8 @@ import { FeedChapter, type FeedItem } from "../review/feed/FeedChapter";
 import { ConclusionParts, FeedHero, conclusionOf } from "../review/feed/FeedHero";
 import { LivePulse } from "../review/feed/LivePulse";
 import { useFeedReadings } from "../review/feed/useFeedReadings";
-import { useFold } from "../review/useFold";
+import { createPortal } from "react-dom";
+import { DayComparison } from "../review/DayComparison";
 import type { Panel } from "./api";
 import { ConsecPremiumCard, CycleCard, MoneyEffectCard } from "./EmotionCards";
 import { BoardSystemSection, Ledger, LossEffectSection, Matrix, SealQualitySection, ThemeTreeView, Themes } from "./FactsPanels";
@@ -105,18 +106,12 @@ type BoardProps = {
   onVerify: () => void;
   /** 吸顶条右侧附加的操作（如「沉浸式」入口） */
   actions?: ReactNode;
-  /** 「只看变化」由页头的开关管（页面传进来）；不传就用自己的状态，开关画在章节条右侧 */
-  onlyChanges?: boolean;
+  comparisonSlot?: HTMLElement | null;
 };
 
-/** 「只看变化」记在哪（页头开关和信息流读同一个键） */
-export const ONLY_CHANGES_KEY = "feed:only-changes";
-
-export function ReviewBoard({ panelLayout, heading, day, date, recentDay, mode, panels, onThemes, onVerify, actions, onlyChanges: onlyChangesProp }: BoardProps) {
+export function ReviewBoard({ panelLayout, heading, day, date, recentDay, mode, panels, onThemes, onVerify, actions, comparisonSlot }: BoardProps) {
   const { data } = useMarketReview({ day: date, recentDay, mode, section: "overview", lazyDetails: true, hintDay: day });
-  const { readings, pending, band } = useFeedReadings(data, panels);
-  const [ownOnlyChanges, setOnlyChanges] = useFold(ONLY_CHANGES_KEY, false);
-  const onlyChanges = onlyChangesProp ?? ownOnlyChanges;
+  const { readings, pending, band, comparisonLoading } = useFeedReadings(data, panels);
   const td = useTradingDay();
 
   // 右上角 AI 聊的就是这一页（原来由今日情绪那一块登记）
@@ -225,19 +220,21 @@ export function ReviewBoard({ panelLayout, heading, day, date, recentDay, mode, 
   // 当日题材（公开读数）：交给联动选择
   const themeRows = themes.state === "done" && themes.result?.tree?.available !== false ? themes.result?.tree?.themes ?? [] : [];
   const showLadderLink = arrangement.order.includes("relay.ladder");
-  const overview = arrangement.overview && day && day === shown && !onlyChanges ? <TopicExplorer key={day} day={day} panels={panels} onThemes={onThemes} showLadderLink={showLadderLink} /> : null;
+  const overview = arrangement.overview && day && day === shown ? <TopicExplorer key={day} day={day} panels={panels} onThemes={onThemes} showLadderLink={showLadderLink} /> : null;
 
   // tabIndex=-1：点一下正文焦点就落进信息流，J / K 才换章；没点过时字母都交给键盘精灵
   return <ReviewSelection day={shown ?? ""} themes={themes.state === "done" && themes.result?.date === shown ? themeRows : []}>
-  <div className="review-feed" tabIndex={-1} data-only-changes={onlyChanges || undefined} onClick={revealLadder}>
+  <div className="review-feed" tabIndex={-1} onClick={revealLadder}>
+    {comparisonSlot && createPortal(<DayComparison key={shown} readings={readings} day={shown} live={live || unsettled}
+      loading={comparisonLoading} />, comparisonSlot)}
     {data.fellBack && <LivePulse day={shown} onClose={() => td.setMode("close")} />}
     <FeedHero heading={heading} readings={readings} loading={heroLoading} meta={meta} map={overview}>
-      {arrangement.band !== false && <MetricBand data={data} extra={band} onlyChanges={onlyChanges} showLadderLink={showLadderLink} />}
+      {arrangement.band !== false && <MetricBand data={data} extra={band} readings={readings} live={live || unsettled} showLadderLink={showLadderLink} />}
     </FeedHero>
     {!chapters.some(c => c.section.id === "market") && nodeOf(FEED_PANELS["market.notices"]!)}
-    <FeedBar chapters={nav} core={coreReadings(readings)} onlyChanges={onlyChanges} onToggleChanges={onlyChangesProp == null ? () => setOnlyChanges(!onlyChanges) : undefined} extra={<><SelectionChip />{actions}</>}
+    <FeedBar chapters={nav} core={coreReadings(readings)} extra={<><SelectionChip />{actions}</>}
       conclusion={conclusion.length ? <ConclusionParts parts={conclusion} compact /> : <span className="text-3">{shown ?? "盘面"}</span>} />
     {chapters.map(({ section, items }, index) => <FeedChapter key={section.anchor} anchor={section.anchor} wide={arrangement.wide} id={section.id as ReviewSectionId} index={index} title={section.title}
-      items={items} readings={readings} onlyChanges={onlyChanges} pending={pending[section.id as FeedSectionId]} />)}
+      items={items} readings={readings} onlyChanges={false} pending={pending[section.id as FeedSectionId]} />)}
   </div></ReviewSelection>;
 }

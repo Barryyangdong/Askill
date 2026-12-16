@@ -713,7 +713,9 @@ export async function shortlineWatchBoard(ctx: ServiceContext, driveFetch: boole
   const rawT = st.themes.key === quoteDay && !themesIdle ? st.themes.data : null;
 
   // ---- 综合排名（先算：题材涨停里个股的此刻涨幅也取自这份扫描）
-  const ranks = ranksBlock(ctx, st, { quoteDay, continuous, session, nowMs, drive: driveFetch }, { scan, tick });
+  const ranks: BoardBlock<RanksData> = preOpen
+    ? { data: null, reason: "09:15 起采集今日报价，样本足够后显示综合排名", as_of: null, stale: false }
+    : ranksBlock(ctx, st, { quoteDay, continuous, session, nowMs, drive: driveFetch }, { scan, tick });
   let themes: ThemeLimitsData | null = null;
   if (rawT) {
     const ymd = rawT.day.date.replaceAll("-", "");

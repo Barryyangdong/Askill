@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Activity, ArrowDownRight, Clock3, ChartColumn, ChartNoAxesCombined, Coins, Flame, Layers, LayoutGrid, Rows3, type LucideIcon } from "lucide-react";
 import { StockLink } from "@/components/StockLink";
 import { MarketSelection } from "@/components/MarketSelection";
+import { hasLadderChange, ladderSession } from "../liveLadder";
 import { useDeckSelection, type WatchData } from "./WatchData";
 import { sortItems } from "./grid";
 import type { BoardPanelItem } from "./templates";
@@ -73,7 +74,9 @@ export function MarketDeck({ data, items = [] }: { data: WatchData; items?: read
   const netPeak = maxAbs(cash.map(row => row.net_yuan));
   const limits = board?.themes.data?.themes.slice().sort((a, b) => b.limit_up - a.limit_up || b.highest - a.highest).slice(0, 6) ?? [];
   const ladder = data.poll.data?.ladder;
-  const tiers = ladder?.rows.slice().sort((a, b) => b.boards - a.boards || pctDesc(a, b)).slice(0, 6) ?? [];
+  const session = ladderSession(data.poll.data);
+  const feedback = ladder && session ? ladder.rows.filter(row => hasLadderChange(row, session)).sort(pctDesc) : [];
+  const tiers = feedback.slice().sort((a, b) => b.boards - a.boards || pctDesc(a, b)).slice(0, 6);
   const full = board?.ranks.data?.boards.all;
   const ranks = full ?? frame?.ranks;
   const speed = full?.speed;
@@ -85,7 +88,6 @@ export function MarketDeck({ data, items = [] }: { data: WatchData; items?: read
   const volume = board?.breadth.data?.volume;
   const stocks = [...new Map((board?.themes.data?.themes ?? []).flatMap(t => t.stocks.map(r => [r.code, r] as const))).values()];
   const first = stocks.filter(t => t.first_seal && (!frame || t.first_seal.replaceAll(":", "").slice(0, 4) <= frame.t.replace(":", ""))).sort((a, b) => a.first_seal!.localeCompare(b.first_seal!)).slice(0, 6);
-  const feedback = (ladder?.rows ?? []).filter(t => t.pct != null).sort(pctDesc);
   const sample = feedback.length > 12 ? [...feedback.slice(0, 6), ...feedback.slice(-6)] : feedback;
   const levels = [...new Set(stocks.map(t => t.boards))].sort((a, b) => b - a).slice(0, 6);
   const indices = frame?.indices ?? themes?.vane?.data?.market.indices;

@@ -28,6 +28,9 @@ export { stageOf };
 
 /** 盘中指标带：此刻（或最新一张时点快照）的全市场读数 + 昨日涨停股此刻的强弱（3 秒一刷，数值变化闪一下） */
 export function LiveBand({ v, r, replayFrame }: { v: WatchView | null; r: IntradayResult | null; replayFrame?: ReplayFrame }) {
+  if (!replayFrame && v?.trading_day && v.phase === "pre_open") {
+    return <p className="p-3 text-caption text-2" role="status">等待今日行情。09:15 起采集竞价报价，09:30 起更新盘中情绪指标。</p>;
+  }
   const { live, label, median, up_rate } = nowReading(v, r);
   const ls = v?.ladder ? ladderStats(v.ladder.rows) : null;
   // 部分历史日只保留分钟帧，没有当日定时快照。上方已显示全市场家数，这里补充同帧指数，保留昨涨停股反馈。

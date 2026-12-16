@@ -10,16 +10,15 @@
 import { BandTrace } from "./BandTrace";
 import { useEffect, useState, type ReactNode } from "react";
 import { exchangeHeadline, yiText, BREADTH_RULE } from "@/lib/marketReview";
-import { formatNum } from "@/components/ui/numFormat";
 import { Num } from "@/components/ui/Num";
 import { Skeleton } from "@/components/ui/DataState";
 import { cn } from "@/lib/utils";
 import type { ReviewData } from "../../pages/DailyReview";
-import { CHANGE_DEFS, type ChangeKey } from "../readingRules";
-import { percentileOf, previousValue } from "../percentile";
+import { readingChange, type FeedReadings, type ReadingChange } from "../readingRules";
+import { collectReadings } from "../feed/readings";
+import { percentileOf } from "../percentile";
 import { historyReading, useLimitSeries, useReviewHistory } from "../useReviewExtras";
 
-type Kind = "count" | "rate" | "pct" | "amount";
 interface Cell {
   key: string; label: string; hint?: string;
   value: ReactNode;
@@ -27,34 +26,20 @@ interface Cell {
   has: boolean;
   /** 还有来源没回来（没数时画骨架；有数时不管） */
   pending: boolean;
-  /** 「较昨日」对应的判定（只看变化时用） */
-  change?: ChangeKey;
-  cur: number | null; prev: number | null; kind: Kind;
-  /** 数值变高算转热吗；null = 变化不着色 */
-  higherHotter: boolean | null;
+  change?: ReadingChange;
   percentile: number | null;
   sub?: ReactNode;
   href?: string;
   trace?: (number | null | undefined)[];
 }
 
-function deltaText(cur: number, prev: number, kind: Kind): string {
-  const d = cur - prev;
-  if (kind === "rate") return `${formatNum(d * 100, { digits: 1, signed: true })}点`;
-  if (kind === "pct") return `${formatNum(d, { digits: 2, signed: true })}点`;
-  if (kind === "amount") return prev ? `${formatNum((cur / prev - 1) * 100, { digits: 1, signed: true })}%` : "—";
-  return formatNum(d, { digits: Number.isInteger(d) ? 0 : 1, signed: true });
-}
-
-function BandDelta({ c, waiting }: { c: Cell; waiting: boolean }) {
-  if (c.cur == null || c.prev == null) return waiting
+function BandDelta({ change, waiting }: { change: ReadingChange; waiting: boolean }) {
+  const { delta, hotter, text } = change;
+  if (delta == null) return waiting
     ? <span className="skeleton inline-block h-2.5 w-14 align-middle" aria-label="较昨日还在取" />
     : <span className="text-3">较昨日 —</span>;
-  const d = c.cur - c.prev;
-  const flat = Math.abs(d) < 1e-9;
-  const hot = flat || c.higherHotter == null ? null : (d > 0) === c.higherHotter;
-  return <span className={cn("num", hot == null ? "text-2" : hot ? "text-up" : "text-down")}>
-    {deltaText(c.cur, c.prev, c.kind)}{flat ? "" : d > 0 ? " ▲" : " ▼"}
+  return <span className={cn("num", hotter == null ? "text-2" : hotter ? "text-up" : "text-down")}>
+    {text}{hotter == null ? "" : delta > 0 ? " ▲" : " ▼"}
   </span>;
 }
 
@@ -101,7 +86,7 @@ function BandCell({ c, deltaWaiting, onRetry }: { c: Cell; deltaWaiting: boolean
       <div className={cn("mt-1 truncate text-metric font-semibold leading-tight", c.has ? "text-1" : "text-4")}>{c.has ? c.value : "—"}</div>
       <div className="mt-0.5 flex items-baseline justify-between gap-2 text-caption">
         {c.has
-          ? <span className="min-w-0 truncate">{c.sub && c.cur == null ? c.sub : <BandDelta c={c} waiting={deltaWaiting} />}</span>
+          ? <span className="min-w-0 truncate">{c.change ? <BandDelta change={c.change} waiting={deltaWaiting} /> : c.sub}</span>
           : <span className="flex min-w-0 items-center gap-1.5 text-micro text-3">没取到{retry}</span>}
         <PercentileTag p={c.percentile} />
       </div>
@@ -114,68 +99,51 @@ function BandCell({ c, deltaWaiting, onRetry }: { c: Cell; deltaWaiting: boolean
     : <div className="metric-strip-cell relative" data-cell={c.key} data-state={waiting ? "loading" : c.has ? "ready" : "empty"}>{body}</div>;
 }
 
-/** 这一格和前一交易日比是否显著变化（阈值同 readingRules.CHANGE_DEFS） */
-function cellChanged(c: Cell): boolean {
-  if (!c.change || c.cur == null || c.prev == null) return false;
-  const def = CHANGE_DEFS[c.change];
-  const delta = def.kind === "relative" ? (c.prev === 0 ? 0 : c.cur / c.prev - 1) : c.cur - c.prev;
-  return Math.abs(delta) >= def.eps - 1e-12;
-}
-
-export function MetricBand({ data, extra, onlyChanges = false, showLadderLink = true }: { data: ReviewData; showLadderLink?: boolean; extra?: BandFallback; onlyChanges?: boolean }) {
+export function MetricBand({ data, extra, readings, live = false, showLadderLink = true }: {
+  data: ReviewData; showLadderLink?: boolean; extra?: BandFallback; readings?: FeedReadings; live?: boolean;
+}) {
   const { day, R, breadth: B, parts } = data;
   const history = useReviewHistory(day);
   const limits = useLimitSeries(day);
-  const S = R.short, T = R.trend;
+  const T = R.trend;
   const h = history.value;
   const hr = (key: string) => historyReading(h, day, key);
   const headline = exchangeHeadline(B) ?? B;
   const waitingFor = (part: keyof typeof parts) => parts[part].state === "loading";
   const histWaiting = !history.done, limWaiting = Boolean(day) && !limits.done, extraWaiting = Boolean(extra?.pending);
-  // 涨跌停趋势：当天和前一天，跌停补算分位
+  // 独立看板没有复盘面板传入的读数，复用同一个归一化函数。
   const lim = limits.value ?? [];
+  const source = readings ?? collectReadings({ day, R, breadth: B, history: h, limits: lim });
+  const r = live ? { ...source, amountCmp: null } : source;
+  const { limitUp, limitDown, highest, brokenRate: broken, moneyMedian: money, promotion12, amount } = r;
   const li = lim.findIndex(p => p.date === day);
-  const limitDown = S?.dt ?? (li >= 0 ? lim[li]!.down : null);
-  const limitDownPrev = li >= 0 ? previousValue(lim, li, p => p.down) : null;
   const limitDownPct = li >= 0 ? percentileOf(limitDown, lim.slice(Math.max(0, li - 20), li).map(p => p.down)) : null;
-  // 成交额：三所口径优先；前一日和分位用两市成交额序列
   const amounts = T?.amounts ?? [];
-  const ai = amounts.findIndex(a => a.date === (T?.amountDate ?? ""));
-  const amount = headline?.amount ?? T?.lastAmount ?? null;
-  const twoMarket = T?.lastAmount ?? null;
-  const twoMarketPrev = ai > 0 ? amounts[ai - 1]!.total : null;
-  const amountPct = ai >= 0 && !T?.partial ? percentileOf(twoMarket, amounts.slice(Math.max(0, ai - 20), ai).map(a => a.total)) : null;
-
+  const ai = amounts.findIndex(a => a.date === day);
+  const amountPct = ai >= 0 ? percentileOf(r.amountCmp, amounts.slice(Math.max(0, ai - 20), ai).map(a => a.total)) : null;
   const zt = hr("limit_up"), top = hr("highest_board"), br = hr("broken_rate"), me = hr("money_effect"), p12 = hr("promotion_1to2");
-  const limitUp = S?.zt ?? extra?.limitUp ?? zt.value ?? (li >= 0 ? lim[li]!.up : null);
-  const limitUpPrev = zt.prev ?? (li >= 0 ? previousValue(lim, li, p => p.up) : null);
-  const highest = S?.maxBoards ?? extra?.highest ?? top.value;
-  const broken = br.value ?? extra?.brokenRate ?? null;
-  const money = me.value ?? extra?.moneyMedian ?? S?.yesterday?.median ?? null;
-  const promotion12 = p12.value ?? extra?.promotion12 ?? S?.promotion?.find(t => t.from === 1)?.rate ?? null;
 
   const cells: Cell[] = [
     { key: "breadth", label: "上涨 / 下跌", hint: BREADTH_RULE, has: Boolean(headline), pending: waitingFor("breadth"),
       value: headline ? <><Num value={headline.up} digits={0} colorBy="up" /><span className="mx-0.5 text-3">/</span><Num value={headline.down} digits={0} colorBy="down" /></> : "—",
-      cur: null, prev: null, kind: "count", higherHotter: null, percentile: null,
+      percentile: null,
       sub: headline ? <span className="text-2">上涨 {headline.upShare == null ? "—" : `${(headline.upShare * 100).toFixed(1)}%`}{headline.label && <> · <span className="text-1">{headline.label}</span></>}</span> : undefined },
-    { key: "amount", label: "成交额", has: amount != null, pending: waitingFor("breadth") || waitingFor("trend"), change: "amount",
+    { key: "amount", label: "成交额", has: amount != null, pending: waitingFor("breadth") || waitingFor("trend"), change: readingChange("amount", r),
       value: <span className="num">{amount == null ? "—" : yiText(amount).replace(" 亿", "")}<span className="ml-0.5 text-caption font-normal text-3">{amount == null ? "" : "亿"}</span></span>,
-      cur: twoMarket, prev: T?.partial ? null : twoMarketPrev, kind: "amount", higherHotter: true, percentile: amountPct,
+      percentile: amountPct,
       hint: `${headline?.amount != null ? "沪深京三所成交额" : "沪深两市成交额"}；变化和分位按沪深两市成交额算（上证 + 深证综指），盘中没收完不比` },
-    { key: "limitUp", label: "涨停", has: limitUp != null, pending: waitingFor("limits") || extraWaiting || histWaiting || limWaiting, change: "limitUp",
-      value: <Num value={limitUp} digits={0} colorBy="up" />, cur: limitUp, prev: limitUpPrev, kind: "count", higherHotter: true, percentile: zt.percentile },
-    { key: "limitDown", label: "跌停", has: limitDown != null, pending: waitingFor("limits") || limWaiting, change: "limitDown",
-      value: <Num value={limitDown} digits={0} colorBy="down" />, cur: limitDown, prev: limitDownPrev, kind: "count", higherHotter: false, percentile: limitDownPct },
-    { key: "broken", label: "炸板率", hint: "真炸板率 = 炸板未回封 ÷(涨停 + 炸板未回封);封板率 = 涨停 ÷(涨停 + 炸板)", has: broken != null, pending: histWaiting || extraWaiting, change: "brokenRate",
-      value: <Num value={broken == null ? null : broken * 100} digits={1} unit="%" />, cur: broken, prev: br.prev, kind: "rate", higherHotter: false, percentile: br.percentile,
-      sub: S?.sealRate != null ? <span className="text-3">封板率 {(S.sealRate * 100).toFixed(1)}%</span> : undefined },
-    { key: "highest", label: "最高连板", has: highest != null, pending: waitingFor("limits") || extraWaiting || histWaiting, href: showLadderLink ? "#review-ladder" : undefined, change: "highest",
-      value: <Num value={highest} digits={0} unit=" 板" />, cur: highest, prev: top.prev, kind: "count", higherHotter: true, percentile: top.percentile },
-    { key: "money", label: "昨涨停今中位", hint: "昨天涨停的那批今天逐只算涨跌幅的中位数(赚钱效应)", has: money != null, pending: histWaiting || extraWaiting, change: "moneyMedian",
-      value: <Num value={money} unit="%" signed colorBy="sign" />, cur: money, prev: me.prev, kind: "pct", higherHotter: true, percentile: me.percentile },
-    { key: "p12", label: "1进2", hint: "昨天首板今天又涨停的比例", has: promotion12 != null, pending: histWaiting || extraWaiting || waitingFor("limits"), change: "promotion12",
-      value: <Num value={promotion12 == null ? null : promotion12 * 100} digits={0} unit="%" />, cur: promotion12, prev: p12.prev, kind: "rate", higherHotter: true, percentile: p12.percentile },
+    { key: "limitUp", label: "涨停", has: limitUp != null, pending: waitingFor("limits") || extraWaiting || histWaiting || limWaiting, change: readingChange("limitUp", r),
+      value: <Num value={limitUp} digits={0} colorBy="up" />, percentile: zt.percentile },
+    { key: "limitDown", label: "跌停", has: limitDown != null, pending: waitingFor("limits") || limWaiting, change: readingChange("limitDown", r),
+      value: <Num value={limitDown} digits={0} colorBy="down" />, percentile: limitDownPct },
+    { key: "broken", label: "炸板率", hint: "真炸板率 = 炸板未回封 ÷(涨停 + 炸板未回封);封板率 = 涨停 ÷(涨停 + 炸板)", has: broken != null, pending: histWaiting || extraWaiting, change: readingChange("brokenRate", r),
+      value: <Num value={broken == null ? null : broken * 100} digits={1} unit="%" />, percentile: br.percentile },
+    { key: "highest", label: "最高连板", has: highest != null, pending: waitingFor("limits") || extraWaiting || histWaiting, href: showLadderLink ? "#review-ladder" : undefined, change: readingChange("highest", r),
+      value: <Num value={highest} digits={0} unit=" 板" />, percentile: top.percentile },
+    { key: "money", label: "昨涨停今中位", hint: "昨天涨停的那批今天逐只算涨跌幅的中位数(赚钱效应)", has: money != null, pending: histWaiting || extraWaiting, change: readingChange("moneyMedian", r),
+      value: <Num value={money} unit="%" signed colorBy="sign" />, percentile: me.percentile },
+    { key: "p12", label: "1进2", hint: "昨天首板今天又涨停的比例", has: promotion12 != null, pending: histWaiting || extraWaiting || waitingFor("limits"), change: readingChange("promotion12", r),
+      value: <Num value={promotion12 == null ? null : promotion12 * 100} digits={0} unit="%" />, percentile: p12.percentile },
   ];
   if (day) {
     const fields: Record<string,string> = { broken:"broken_rate", highest:"highest_board", money:"money_effect", p12:"promotion_1to2" };
@@ -187,14 +155,12 @@ export function MetricBand({ data, extra, onlyChanges = false, showLadderLink = 
   const retry = () => { data.onRetryParts(); history.retry(); limits.retry(); };
   // 「较昨日」来自情绪历史（先 5 日后 20 日）；成交额 / 跌停的前一日在各自序列里，跟着序列走
   const deltaWaiting = (c: Cell) => c.key === "amount" ? waitingFor("trend") : c.key === "limitDown" ? limWaiting : histWaiting;
-  const shown = onlyChanges ? cells.filter(c => c.key === "breadth" || cellChanged(c)) : cells;
 
   return (
     <div className="review-band-wrap mb-2">
-    <div className="panel metric-strip review-band" role="group" aria-label="收盘指标带" data-only-changes={onlyChanges || undefined}>
-      {shown.map(c => <BandCell key={c.key} c={c} deltaWaiting={deltaWaiting(c)} onRetry={retry} />)}
+    <div className="panel metric-strip review-band" role="group" aria-label="收盘指标带">
+      {cells.map(c => <BandCell key={c.key} c={c} deltaWaiting={deltaWaiting(c)} onRetry={retry} />)}
     </div>
-    {onlyChanges && shown.length < cells.length && <p className="mt-1 text-micro text-3">只看变化：另 {cells.length - shown.length} 项读数较昨日没有显著变化，已收起。</p>}
     </div>
   );
 }

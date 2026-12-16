@@ -12,6 +12,11 @@
 .wd-detail .watch-grid-item[data-detail=band] .watch-panel {height:auto}
 .wd-detail .wd-row {display:flex;gap:8px;min-width:0}
 .wd-detail [data-row=liveLadder] {--h:clamp(345px,42vh,505px)}
+.wd-detail[data-preopen] [data-row=liveLadder] {--h:clamp(224px,26vh,318px)}
+.wd-detail[data-preopen] [data-row=path] {--h:clamp(154px,19vh,238px)}
+@container watch-shell (max-width:839px) {
+ .wd-detail[data-preopen] [data-detail=breadth] {--h:130px}
+}
 .wd-detail [data-row=themes] {--h:clamp(190px,23vh,340px)}
 .wd-detail [data-row=flow] {--h:clamp(265px,34vh,430px)}
 .wd-detail [data-row=close] {--h:120px}

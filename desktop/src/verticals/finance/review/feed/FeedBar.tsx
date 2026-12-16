@@ -12,7 +12,6 @@ import { ArrowUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { isImeComposing, useHotkey } from "../../../../core/lib/hotkeys";
 import type { CoreReading, FeedSectionId } from "../readingRules";
-import { Switch } from "@/components/ui/Switch";
 import { ChangeTag } from "./FeedPanel";
 import { activeChapter, feedHasFocus, scrollProgress, stepChapter } from "./nav";
 
@@ -22,11 +21,10 @@ const STATE_LABEL = { loading: "还在取", ready: "已就绪", changed: "较昨
 
 /**
  * 盘面、今日、历史与统计共用。T = 章节 id（章节的 DOM id 是 `review-<id>`，退出沉浸式时按它对位）。
- * onToggleChanges 不给就不画「只看变化」；target 变了（地址里指定了章节）就跳过去；onPick = 用户点了哪一章。
+ * target 变了（地址里指定了章节）就跳过去；onPick = 用户点了哪一章。
  */
-export function FeedBar<T extends string = FeedSectionId>({ chapters, conclusion, core, onlyChanges = false, onToggleChanges, extra, label = "盘面目录", group = "盘面", target, onPick }: {
+export function FeedBar<T extends string = FeedSectionId>({ chapters, conclusion, core, extra, label = "盘面目录", group = "盘面", target, onPick }: {
   chapters: NavChapter<T>[]; conclusion: ReactNode; core: CoreReading[];
-  onlyChanges?: boolean; onToggleChanges?: () => void;
   /** 右侧附加的操作（如沉浸式入口） */
   extra?: ReactNode;
   /** 目录的无障碍名、快捷键速查里的分组 */
@@ -163,7 +161,6 @@ export function FeedBar<T extends string = FeedSectionId>({ chapters, conclusion
           })}
         </nav>
         <div className="feed-bar-tools">
-          {onToggleChanges && <Switch on={onlyChanges} onChange={onToggleChanges} title="只显示与前一交易日相比有显著变化的读数和面板">只看变化</Switch>}
           {extra}
         </div>
       </div>

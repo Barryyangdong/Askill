@@ -1,124 +1,265 @@
-import { useEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, ArrowRight, CheckCircle2, Clock3, ListChecks, X } from "lucide-react";
 import { callBackend } from "@/lib/backend";
 import { useDraft } from "@/lib/useDraft";
 import { beijingText } from "../../../core/lib/beijingTime";
 import "./observation.css";
 
-interface Stock {code:string; name:string; boards:number}
-interface Group {id:string; name:string; members:Stock[]; definition?:string[]}
-const criteria={original:"原名单续板",leader:"最高板晋级",expansion:"题材新增"};
-type Criterion=keyof typeof criteria;
-interface Frozen extends Group {criterion:Criterion; written:string; reason:string}
+interface Stock { code: string; name: string; boards: number }
+interface Group { id: string; name: string; members: Stock[]; definition?: string[] }
+const criteria = { original: "原名单续板", leader: "最高板晋级", expansion: "题材新增涨停" };
+type Criterion = keyof typeof criteria;
+interface Frozen extends Group { criterion: Criterion; written: string; reason: string }
 interface Outcome {
-  date:string;late:boolean|null;times:(string|null)[];
-  rows:(Stock & {high:boolean;phases:(number|null)[];next:number|null;outcome:string;ret:number|null})[];
-  more:Stock[]|null;
+  date: string;
+  late: boolean | null;
+  times: (string | null)[];
+  rows: (Stock & { high: boolean; phases: (number | null)[]; next: number | null; outcome: string; ret: number | null })[];
+  more: Stock[] | null;
 }
-interface Cohorts {date:string;groups:Group[];items:Frozen[];previous:string|null;prior:{id:string;name:string}[];available:boolean;result?:Outcome|null}
-const pct=(n:number|null)=>n==null?"—":(n>0?"+":"")+n.toFixed(2)+"%";
-const style=(n:number|null)=>n==null||n===0?"":n>0?"text-up":"text-down";
+interface Cohorts {
+  date: string; groups: Group[]; items: Frozen[]; previous: string | null;
+  prior: { id: string; name: string }[]; available: boolean; result?: Outcome | null;
+}
+interface Props { day: string; initial?: string; custom?: Group }
+const endpoint = "/view/shortline_cohorts";
+const pct = (n: number | null | undefined) => n == null ? "—" : (n > 0 ? "+" : "") + n.toFixed(2) + "%";
+const tone = (n: number | null | undefined) => !n ? "" : n > 0 ? "text-up" : "text-down";
+const phases = ["竞价", "早盘", "尾盘"] as const;
+const filters = ["全部", "晋级", "未晋级", "待核"] as const;
+type Filter = typeof filters[number];
 
-export function CohortResult({result:r,criterion}:{result:Outcome;criterion:Criterion}){
-  const promoted=r.rows.filter(x=>x.next!==null).length;
-  const missing=r.rows.filter(x=>x.outcome==="待核").length;
-  const high=r.rows.filter(x=>x.high);
-  return <section className="ob-result">
-    <div className="ob-line"><b>{r.date} 收盘核对</b>
-      <span>{r.late===null?"历史对照 · 未保存判断":r.late?"事后补记 · 不计入事前判断":"事前记录 · 已锁定"}</span>
+export function cohortBuckets(rows: Outcome["rows"]) {
+  const groups: Record<Filter, Outcome["rows"]> = { 全部: rows, 晋级: [], 未晋级: [], 待核: [] };
+  for (const row of rows) {
+    const group = row.next != null ? "晋级" : row.outcome === "待核" ? "待核" : "未晋级";
+    groups[group].push(row);
+  }
+  return groups;
+}
+
+export function CohortResult({ result: r, criterion, level }: { result: Outcome; criterion: Criterion; level?: boolean }) {
+  const [filter, setFilter] = useState<Filter>("全部");
+  const groups = cohortBuckets(r.rows);
+  const high = r.rows.filter(s => s.high);
+  const status = r.late === null ? "历史对照 · 未保存观察" : r.late ? "事后补记 · 不计入事前判断" : "事前记录 · 已锁定";
+  return <section className="co-result" aria-label="次日收盘结果">
+    <header className="co-line"><h3>{r.date} 收盘核对</h3><span className="co-badge">{status}</span></header>
+    <div className="co-stats">
+      <span data-active={criterion === "original"}>原名单续板 <b>{groups.晋级.length} / {r.rows.length}</b></span>
+      <span data-active={criterion === "leader"}>最高板晋级 <b>{high.filter(s => s.next != null).length} / {high.length}</b></span>
+      {!level && <span data-active={criterion === "expansion"}>题材新增涨停 <b>{r.more?.length ?? "—"}</b></span>}
     </div>
-    <div className="ob-counts">
-      <span data-hit={criterion==="original"}>原名单续板<b>{promoted} / {r.rows.length}</b></span>
-      <span data-hit={criterion==="leader"}>高标晋级<b>{high.filter(x=>x.next!=null).length} / {high.length}</b></span>
-      <span>未续板<b>{r.rows.length-promoted-missing}</b></span>
-      <span>待核<b>{missing}</b></span>
-      <span data-hit={criterion==="expansion"}>另增<b>{r.more?.length??"—"}</b></span>
+    <div className="co-filters" role="group" aria-label="筛选收盘结果">
+      {filters.map(f => <button type="button" key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{f} <b>{groups[f].length}</b></button>)}
     </div>
-    <div className="ob-result-table"><table>
-      <thead><tr><th>原名单</th><th>当日</th>{["竞价","早盘","尾盘"].map((t,i)=><th key={t}>{t}<small>{r.times[i]??"未留存"}</small></th>)}<th>收盘核对</th></tr></thead>
-      <tbody>{r.rows.map(s=><tr key={s.code}><td><b>{s.name}</b><small>{s.code}</small></td><td>{s.boards} 板</td>
-        {s.phases.map((n,i)=><td className={style(n)} key={i}>{pct(n)}</td>)}
-        <td>{s.next!=null?<b className="text-up">续至 {s.next} 板</b>:<>{s.outcome} <span className={style(s.ret)}>{pct(s.ret)}</span></>}</td></tr>)}</tbody>
-    </table></div>
-    {r.more && r.more.length>0 && <p>新增（不进入原分母）　{r.more.map(x=>x.name+" "+x.code).join("、")}</p>}
-    <p className="text-3">按股票代码核对。盘中取昨日梯队留存报价，收盘取定稿天梯。— 表示缺读数或不适用。涨跌幅不代表可成交收益。</p>
+    <div className="co-table" tabIndex={0} role="region" aria-label="逐股核对明细" key={filter}>
+      {groups[filter].length ? <table>
+        <thead><tr><th scope="col">股票</th><th scope="col">复盘日</th>
+          {phases.map((name, i) => <th scope="col" key={name}>{name}<small>{r.times[i] ?? "未留存"}</small></th>)}
+          <th scope="col">次日收盘</th>
+        </tr></thead>
+        <tbody>{groups[filter].map(s => <tr key={s.code}>
+          <th scope="row">{s.name}<small>{s.code}</small></th>
+          <td>{s.boards} 板</td>
+          {phases.map((name, i) => <td key={name} className={tone(s.phases[i])}>
+            <small className="co-mobile">{name} {r.times[i] ?? "未留存"}</small>{pct(s.phases[i])}
+          </td>)}
+          <td>{s.next != null ? <strong className="text-up">晋级至 {s.next} 板</strong>
+            : s.outcome === "待核" ? <strong className="text-warn">待核</strong>
+              : <>{s.outcome} <span className={tone(s.ret)}>{pct(s.ret)}</span></>}</td>
+        </tr>)}</tbody>
+      </table> : <p className="co-empty" role="status">没有符合「{filter}」的股票。</p>}
+    </div>
+    {groups.待核.length > 0 && <p className="co-note">待核表示收盘资料不全，未计入「未晋级」。</p>}
+    {!level && (r.more === null ? <p className="co-note">题材归因资料不全，暂不能确认新增涨停数量。</p>
+      : r.more.length > 0 && <p>题材新增（不计入原名单）　{r.more.map(s => s.name + " " + s.code).join("、")}</p>)}
+    <p className="co-note">按股票代码与下一交易日的定稿天梯核对。盘中涨跌幅来自留存报价，— 表示缺少读数或不适用。涨跌幅不代表可成交收益。</p>
   </section>;
 }
 
-const endpoint="/view/shortline_cohorts";
-function Freeze({day,g}:{day:string;g:Group}){
-  const client=useQueryClient();
-  const [criterion,choose]=useState<Criterion>("original");
-  const [reason,write]=useDraft("cohort:"+day+":"+g.id);
-  const [busy,setBusy]=useState(false);
-  const [error,setError]=useState("");
-  const freeze=async()=>{
-    if(!reason.trim()||busy)return;
-    setBusy(true);setError("");
-    try{
-      await callBackend(endpoint,{method:"POST",body:JSON.stringify({action:"freeze",date:day,id:g.id,name:g.name,codes:g.definition,criterion,reason})});
-      write("");
-      await client.invalidateQueries({queryKey:["shortline_cohorts"]});
-    } catch(e){setError(e instanceof Error?e.message:"保存失败，请重试");}
-    finally{setBusy(false);}
+function Freeze({ day, group }: { day: string; group: Group }) {
+  const client = useQueryClient();
+  const [criterion, choose] = useState<Criterion>("original");
+  const [reason, write, clear] = useDraft("cohort:" + day + ":" + group.id);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const noteId = useId();
+  const freeze = async () => {
+    if (!reason.trim() || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const item = await callBackend<Frozen>(endpoint, { method: "POST", body: JSON.stringify({
+        action: "freeze", date: day, id: group.id, name: group.name, codes: group.definition, criterion, reason: reason.trim(),
+      }) });
+      clear();
+      const queryKey = ["shortline_cohorts", day];
+      await client.cancelQueries({ queryKey });
+      client.setQueryData<Cohorts>(queryKey, data => data && ({ ...data, items: [...data.items.filter(g => g.id !== item.id), item] }));
+      void client.invalidateQueries({ queryKey: ["shortline_cohorts"], refetchType: "none" });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "保存失败，请重试。");
+    } finally {
+      setBusy(false);
+    }
   };
-  return <>
-    <div className="ob-line">{(Object.keys(criteria) as Criterion[]).filter(k=>k!=="expansion"||!g.id.startsWith("level:")).map(k=>
-      <button key={k} aria-pressed={criterion===k} onClick={()=>choose(k)}>{criteria[k]}</button>)}</div>
-    <textarea rows={2} maxLength={400} value={reason} aria-label="原始理由" placeholder="预计会发生什么？写下核对理由…" onChange={e=>write(e.target.value)}/>
-    <div className="ob-line"><button disabled={busy||!reason.trim()} onClick={()=>void freeze()}>{busy?"正在固定…":"固定名单与理由"}</button>
-      <span>保存后锁定 · 次日 09:15 起写入只作事后记录</span></div>
+  return <form className="co-write" onSubmit={e => { e.preventDefault(); void freeze(); }}>
+    <div className="co-line">
+      <h3>记录观察</h3>
+      <div className="co-filters" role="group" aria-label="观察重点">
+        {(Object.keys(criteria) as Criterion[]).filter(k => k !== "expansion" || !group.id.startsWith("level:")).map(k =>
+          <button type="button" key={k} disabled={busy} aria-pressed={criterion === k} onClick={() => choose(k)}>{criteria[k]}</button>)}
+      </div>
+    </div>
+    <label className="co-label">观察理由
+      <textarea rows={2} maxLength={400} required disabled={busy} value={reason} onChange={e => write(e.target.value)}
+        placeholder="例如，想核对今天的首板股中，有几只次日继续涨停。" />
+    </label>
+    <div className="co-line co-save">
+      <p id={noteId} className="co-note">保存后名单和理由锁定，不能修改。<br />下一交易日北京时间 09:15 前保存算事前记录，09:15 起算事后补记。</p>
+      <button type="submit" className="co-button" aria-describedby={noteId} disabled={busy || !reason.trim()}>{busy ? "保存中…" : "保存名单和理由"}</button>
+    </div>
     {error && <p role="alert" className="text-warn">{error}</p>}
+  </form>;
+}
+
+function GroupReview({ day, group, saved, revealInitially }: { day: string; group: Group; saved?: Frozen; revealInitially: boolean }) {
+  const [reveal, show] = useState(revealInitially);
+  // 自建题材在保存前没有可供服务端核对的名单。普通题材和板位可按定稿名单直接查。
+  const canCompare = !group.definition || !!saved;
+  const level = group.id.startsWith("level:");
+  const query = useQuery({
+    queryKey: ["shortline_cohorts", day, group.id, saved?.written ?? ""],
+    enabled: canCompare && reveal, retry: false,
+    queryFn: ({ signal }) => callBackend<Cohorts>(endpoint + "?" + new URLSearchParams({ date: day, id: group.id }), { signal }),
+  });
+  const result = query.data?.result;
+  const regionId = useId();
+  if (!group.members.length) return <p className="co-empty">这组股票在复盘日的定稿天梯中没有涨停记录，请换个题材或板位。</p>;
+  return <>
+    <div className="co-line co-actions">
+      <p>{saved ? <span role="status" className="co-saved"><CheckCircle2 size={15} aria-hidden />已保存 · {criteria[saved.criterion]}</span>
+        : canCompare ? "回看历史日期，可直接查看结果，无需先保存。" : "自建题材请先保存名单和理由，再核对次日结果。"}</p>
+      {canCompare && <button type="button" className="co-button" aria-expanded={reveal} aria-controls={regionId} onClick={() => show(!reveal)}>
+        {reveal ? "收起次日结果" : <>查看次日结果 <ArrowRight size={14} aria-hidden /></>}
+      </button>}
+    </div>
+    {saved && <div className="co-record"><small>{beijingText(saved.written, "datetime")} 记录 · 北京时间</small><p>{saved.reason}</p></div>}
+    <div id={regionId} hidden={!reveal}>
+      {reveal && (query.isPending ? <p role="status">正在核对下一交易日的收盘名单…</p>
+        : query.isError ? <p role="alert">{query.error.message} <button type="button" className="co-retry" onClick={() => void query.refetch()}>重试</button></p>
+          : result ? <CohortResult result={result} criterion={saved?.criterion ?? "original"} level={level} />
+            : <div className="co-pending" role="status"><Clock3 size={17} aria-hidden />
+              <div><b>等待下一交易日的定稿天梯</b><p>收盘后取得相邻交易日的定稿数据才能确认晋级。暂未取到时会保留原名单。</p></div>
+              <button type="button" className="co-retry" disabled={query.isFetching} onClick={() => void query.refetch()}>{query.isFetching ? "核对中…" : "重新核对"}</button>
+            </div>)}
+    </div>
+    <div hidden={reveal && !!result}>
+      <div className="co-roster" role="region" aria-label="复盘日涨停股" tabIndex={0}>
+        {group.members.map(s => <span key={s.code}>{s.name} <small>{s.code}</small> <b>{s.boards} 板</b></span>)}
+      </div>
+      {saved ? <p className="co-note">名单和理由已锁定。次日结果会标明事前记录或事后补记，以下一交易日北京时间 09:15 为界。</p>
+        : <Freeze day={day} group={group} />}
+    </div>
   </>;
 }
-function ReviewGroups({day,initial,custom,back,prior}:{day:string;initial?:string;custom?:Group;back?:()=>void;prior:(d:string,id:string)=>void}){
-  const [id,choose]=useState(initial??"");
-  const [reveal,show]=useState(Boolean(back));
-  const url=(key:string)=>endpoint+"?"+new URLSearchParams({date:day,...(key?{id:key}:{})});
-  const q=useQuery({queryKey:["shortline_cohorts",day],queryFn:({signal})=>callBackend<Cohorts>(url(""),{signal}),retry:false});
-  const data=q.data;
-  const all=new Map<string,Group>();
-  if(custom)all.set(custom.id,custom);
-  for(const group of [...(data?.items??[]),...(data?.groups??[])])if(!all.has(group.id))all.set(group.id,group);
-  const items=data?.items??[];
-  const selected=items.find(x=>x.id===id)??all.get(id)??(id?undefined:all.values().next().value);
-  const frozen=items.find(x=>x.id===selected?.id);
-  const g=frozen??selected;
-  const result=useQuery({queryKey:["shortline_cohorts",day,g?.id],enabled:!!g&&reveal,queryFn:({signal})=>callBackend<Cohorts>(url(g!.id),{signal}),retry:false});
-  return <div className="observation">
-    {back && <button className="ob-open" onClick={back}>返回原复盘日</button>}
-    {q.isPending?<p>读取定稿名单…</p>:q.isError?<p role="alert">{q.error.message} <button onClick={()=>void q.refetch()}>重试</button></p>:<>
-      {!back && data?.previous && data.prior.length>0 && <div className="ob-line"><strong>核对 {data.previous} 的观察</strong>{data.prior.map(p=><button key={p.id} onClick={()=>prior(data.previous!,p.id)}>{p.name} →</button>)}</div>}
-      {g ? <>
-        <div className="ob-line"><b>{day}</b>
-          <select value={g.id} aria-label="观察题材或梯队" onChange={e=>{choose(e.target.value);show(false);}}>
-            {[...all.values()].map(x=><option value={x.id} key={x.id}>{items.some(t=>t.id===x.id)?"已存 · ":""}{items.find(t=>t.id===x.id)?.name??x.name}　{x.members.length} 只</option>)}
-          </select>
-          <strong>原名单 {g.members.length} 只</strong>
-        </div>
-        <div className="ob-roster">{g.members.map(s=><span key={s.code}>{s.name} <small>{s.code}　{s.boards} 板</small></span>)}</div>
-        {frozen?<div className="ob-detail"><b>{criteria[frozen.criterion]} · {beijingText(frozen.written)} 记录</b><p>{frozen.reason}</p></div>
-          :g.members.length>0 && data?.available?<Freeze key={g.id} day={day} g={g}/>:<p>没有可固定的已定稿涨停股。</p>}
-        {(!g.definition || frozen) && <div className="ob-line"><button aria-pressed={reveal} onClick={()=>show(!reveal)}>{reveal?"收起次日结果":"揭晓次日结果 →"}</button></div>}
-        {reveal && (result.isPending?<p>核对次日归档…</p>:result.isError?<p role="alert">{result.error.message} <button onClick={()=>void result.refetch()}>重试</button></p>:
-          result.data.result?<CohortResult result={result.data.result} criterion={frozen?.criterion??"original"}/>:<p>暂无能确认相邻交易日的定稿天梯，尚不能判定。</p>)}
-      </>:<p>该组还没有定稿的涨停名单，无法进行原名单验证。</p>}
-    </>}
+
+interface ReviewProps extends Props {
+  back?: () => void;
+  prior: (date: string, id: string, from: string) => void;
+}
+export function ReviewGroups({ day, initial, custom, back, prior }: ReviewProps) {
+  const [id, choose] = useState(initial ?? "");
+  const q = useQuery({
+    queryKey: ["shortline_cohorts", day], retry: false,
+    queryFn: ({ signal }) => callBackend<Cohorts>(endpoint + "?" + new URLSearchParams({ date: day }), { signal }),
+  });
+  const data = q.data;
+  const items = data?.items ?? [];
+  const groups = data?.groups ?? [];
+  const choices = new Map<string, Group>();
+  if (custom && data?.available) {
+    const codes = new Set(custom.definition);
+    const members = groups.filter(g => g.id.startsWith("level:")).flatMap(g => g.members).filter(s => codes.has(s.code));
+    choices.set(custom.id, { ...custom, members });
+  }
+  for (const group of [...items, ...groups]) if (!choices.has(group.id)) choices.set(group.id, group);
+  const activeId = id || choices.keys().next().value || "";
+  const saved = items.find(g => g.id === activeId);
+  const group = saved ?? choices.get(activeId);
+  const sets = [
+    { title: "已保存", entries: items },
+    { title: "自建题材", entries: [] as Group[] },
+    { title: "连板梯队", entries: [] as Group[] },
+    { title: "题材", entries: [] as Group[] },
+  ] as const;
+  const locked = new Set(items.map(x => x.id));
+  for (const g of choices.values()) if (!locked.has(g.id)) {
+    const section = g.definition ? sets[1] : g.id.startsWith("level:") ? sets[2] : sets[3];
+    section.entries.push(g);
+  }
+  return <div className="co-body">
+    {back && <button type="button" className="co-retry" onClick={back}><ArrowLeft size={14} aria-hidden />返回原复盘日</button>}
+    {q.isPending ? <p role="status">正在读取 {day} 的定稿名单…</p>
+      : q.isError ? <p role="alert">{q.error.message} <button type="button" className="co-retry" onClick={() => void q.refetch()}>重试</button></p>
+        : <>
+          {!back && data?.previous && data.prior.length > 0 && <div className="co-line co-prior">
+            <span>核对 {data.previous} 的记录</span>
+            {data.prior.map(p => <button type="button" className="co-retry" key={p.id} onClick={() => prior(data.previous!, p.id, activeId)}>{p.name} →</button>)}
+          </div>}
+          <div className="co-line co-pick">
+            <span>复盘日 <b>{day}</b></span>
+            {choices.size > 0 && <label>题材或板位
+              <select aria-label="观察题材或板位" value={group?.id ?? ""} onChange={e => choose(e.target.value)}>
+                {!group && <option value="" disabled>请选择其他分组</option>}
+                {sets.map(set => set.entries.length > 0 && <optgroup key={set.title} label={set.title}>
+                  {set.entries.map(x => <option key={x.id} value={x.id}>{x.name} · {x.members.length} 只</option>)}
+                </optgroup>)}
+              </select>
+            </label>}
+            {group && <strong>涨停 {group.members.length} 只</strong>}
+          </div>
+          {group ? <GroupReview key={group.id} day={day} group={group} saved={saved} revealInitially={!!back && activeId === initial} />
+            : !data?.available ? <div className="co-pending" role="status">
+              <Clock3 size={17} aria-hidden /><div><b>等待复盘日的定稿天梯</b><p>当日名单尚未定稿或暂未取到。数据齐备后即可查看和保存。</p></div>
+              <button type="button" className="co-retry" disabled={q.isFetching} onClick={() => void q.refetch()}>重新读取</button>
+            </div> : <p className="co-empty">{choices.size ? "该组没有定稿的涨停名单，请选择其他题材或板位。" : "这一天没有可跟踪的涨停名单。"}</p>}
+        </>}
   </div>;
 }
 
-interface Props { day:string; initial?:string; custom?:Group }
-function ObservationDialog({day,initial,custom,close}:Props&{close:()=>void}){
-  const ref=useRef<HTMLDialogElement>(null);
-  useEffect(()=>{const dialog=ref.current;dialog?.showModal();return ()=>dialog?.close();},[]);
-  const [older,set]=useState<{day:string;id:string}|null>(null);
-  return <dialog ref={ref} className="ob-dialog" data-overlay-open onCancel={close} aria-label="原名单验证">
-    <div className="ob-line"><strong className="text-sm">原名单验证</strong><span>题材 · 连板梯队</span><button className="ml-auto" onClick={close}>关闭</button></div>
-    <ReviewGroups key={older?.day??day} day={older?.day??day} initial={older?.id??initial} custom={older?undefined:custom} prior={(day,id)=>set({day,id})} back={older?()=>set(null):undefined}/>
-  </dialog>;
+function ObservationDialog({ day, initial, custom, close }: Props & { close: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [older, setOlder] = useState<{ day: string; id: string } | null>(null);
+  const from = useRef(initial);
+  const title = useId();
+  // 在 React 移除弹窗节点前调用 close，让浏览器将键盘焦点还给打开它的按钮。
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return createPortal(<dialog ref={ref} className="co-dialog" data-overlay-open onCancel={close} aria-labelledby={title}
+    onClick={e => e.stopPropagation()}>
+    <header className="co-heading">
+      <div><h2 id={title}><ListChecks size={19} aria-hidden />涨停次日跟踪</h2>
+        <p>按题材或板位查看复盘日的涨停股，下一交易日收盘后核对谁继续涨停。</p></div>
+      <button type="button" className="co-close" onClick={close} aria-label="关闭"><X size={18} aria-hidden /></button>
+    </header>
+    <ReviewGroups key={older?.day ?? day} day={older?.day ?? day} initial={older?.id ?? from.current}
+      custom={older ? undefined : custom} back={older ? () => setOlder(null) : undefined}
+      prior={(day, id, previous) => { from.current = previous; setOlder({ day, id }); }} />
+  </dialog>, document.fullscreenElement ?? document.body);
 }
-export function CohortButton(props:Props){
-  const [open,set]=useState(false);
-  return <><button type="button" className="ob-open" onClick={() => set(true)}>原名单验证</button>
-    {open&&<ObservationDialog key={props.day} {...props} close={()=>set(false)}/>}</>;
+
+export function CohortButton(props: Props) {
+  const [open, set] = useState(false);
+  return <><button type="button" className="ob-open co-open" aria-haspopup="dialog"
+    title="跟踪复盘日的涨停股，查看下一交易日的晋级结果" onClick={() => set(true)}>
+    <ListChecks size={14} aria-hidden />涨停次日跟踪
+  </button>
+    {open && <ObservationDialog key={props.day} {...props} close={() => set(false)} />}</>;
 }

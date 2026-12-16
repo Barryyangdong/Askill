@@ -11,7 +11,7 @@ const done = <T,>(p: Panel<T>): T | null => (p.state === "done" ? p.result : nul
 
 /** 这一屏已经取到的数 → 信息流的读数；外加每章「还有来源没回来」的标记和指标带的现成读数 */
 export function useFeedReadings(data: ReviewData, panels: TodayPanels): {
-  readings: FeedReadings; pending: Record<FeedSectionId, boolean>; band: BandFallback;
+  readings: FeedReadings; pending: Record<FeedSectionId, boolean>; band: BandFallback; comparisonLoading: boolean;
 } {
   const history = useReviewHistory(data.day);
   const limits = useLimitSeries(data.day);
@@ -25,6 +25,7 @@ export function useFeedReadings(data: ReviewData, panels: TodayPanels): {
   const e = done(panels.emotion), f = done(panels.facts);
   return {
     readings,
+    comparisonLoading: !data.day || !history.done || !limits.done || part("trend") || waiting(panels.emotion) || waiting(panels.facts),
     pending: {
       market: part("breadth") || part("trend"),
       emotion: waiting(panels.emotion),

@@ -3,6 +3,7 @@
  * 昨天在下一层、今天没接上的（断板）放在它没够到的那一层，灰色加删除线，悬停看去向（跌停 / 炸板 / 没涨停）和涨跌幅。
  * 下面接晋级漏斗。口径和 BoardLadderPanel 同一套（东财连板数，反包从 1 重新数）。
  */
+import { CohortButton } from "@/shortline/CohortReview";
 import type { Panel as DataPanel } from "@/shortline/api";
 import type { BoardLadderResult, LadderFell, LadderLevel, LadderStock } from "@/shortline/types";
 import { hhmm, safeArray, signed, yi } from "@/shortline/format";
@@ -132,6 +133,7 @@ export function LadderBoard({ p }: { p: DataPanel<BoardLadderResult> }) {
   return (
     <Panel id="review-ladder" className="mb-2 scroll-mt-24" dense
       title={<span className="inline-flex items-center gap-1">连板天梯 <InfoTip label="天梯口径">{CALIBER}</InfoTip></span>}
+      actions={r?.date && lad?.available && levels.length > 0 && r.settled !== false ? <CohortButton day={r.date} /> : undefined}
       meta={lad?.available ? `涨停 ${lad.total_limit_up ?? "—"} · 连板 ${lad.consec_count ?? "—"} · 最高 ${lad.highest ?? "—"} 板${r?.prev_date ? ` · 对比 ${r.prev_date.slice(5)}` : ""}` : undefined}>
       {p.state === "loading" ? <div className="p-3"><DataState loading skeleton="table" rows={4} /></div>
         : !r ? <div className="p-3"><DataState error={p.why || "原因不明"} errorTitle="连板天梯没取到" /></div>

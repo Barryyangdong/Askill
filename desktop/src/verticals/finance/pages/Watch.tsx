@@ -1,3 +1,4 @@
+import { WatchSession } from "@/shortline/watch/WatchSession";
 import { MarketTrace } from "@/shortline/watch/MarketTrace";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
@@ -118,7 +119,7 @@ export function Watch({ date: dateProp, stage: stageProp }: WatchProps = {}) {
     <WatchStatusChip chip={chip} detail={v
       ? <WatchStatusDetail v={v} paused={!livePoll.live} error={livePoll.error} onRetry={livePoll.refresh} onOpenData={openData} headline={status.text} />
       : <p>{status.text}</p>} />
-    <DataInfoButton notes={v?.notes.length ?? 0} stale={v ? quoteFreshness(v, Date.now()).stale : 0} onClick={openData} />
+    <DataInfoButton notes={v?.notes.length ?? 0} stale={v?.detecting ? quoteFreshness(v, Date.now()).stale : undefined} onClick={openData} />
   </>;
 
   const shellRef = useRef<HTMLDivElement>(null);
@@ -157,6 +158,7 @@ export function Watch({ date: dateProp, stage: stageProp }: WatchProps = {}) {
         <WatchDataProvider value={data}>
           {replay && <><ReplayBar replay={replay} /><ReplaySnapshot replay={replay} frame={data.frame} /></>}
           <TemplateBar />
+          {!date && template.items.length > 0 && <WatchSession data={data} refresh={refresh} />}
           <div ref={captureRef} className="watch-capture" data-watch-capture>
             {(template.deck ?? template.builtin) && <MarketDeck data={data} items={template.items} />}
             <WatchBoardView />

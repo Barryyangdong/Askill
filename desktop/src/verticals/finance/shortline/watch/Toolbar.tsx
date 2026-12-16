@@ -115,9 +115,9 @@ export function WatchStatusChip({ chip, detail, defaultOpen }: { chip: WatchChip
   return <StatusChip tone={chip.tone} text={chip.text} detailLabel="盯盘状态" defaultOpen={defaultOpen} className="watch-status-chip">{detail}</StatusChip>;
 }
 
-export function DataInfoButton({ notes = 0, stale = 0, onClick }: { notes?: number; stale?: number; onClick: () => void }) {
+export function DataInfoButton({ notes = 0, stale, onClick }: { notes?: number; stale?: number; onClick: () => void }) {
   return (
-    <Tooltip label="数据与口径" hint={`提示 ${notes} 条 · 报价超过一分钟或缺价 ${stale} 只`}>
+    <Tooltip label="数据与口径" hint={stale == null ? `提示 ${notes} 条 · 查看报价日期与覆盖范围` : `提示 ${notes} 条 · 报价超过一分钟或缺价 ${stale} 只`}>
       <button type="button" className="info-btn" aria-label={notes ? `数据与口径，${notes} 条提示` : "数据与口径"} aria-haspopup="dialog" onClick={onClick}>
         <Info aria-hidden="true" />
         {notes > 0 && <span className="icon-btn-dot" data-tone="warn" aria-hidden="true" />}

@@ -1,4 +1,3 @@
-import { CohortButton } from "@/shortline/CohortReview";
 import { WorkspaceJourney } from "@/components/WorkspaceJourney";
 import { useEffect, useState } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
@@ -8,15 +7,12 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import type { PageTab } from "@/components/ui/PageTabs";
 import { Disclaimer } from "@/components/ui/Disclaimer";
 import { IconButton } from "@/components/ui/IconButton";
-import { Switch } from "@/components/ui/Switch";
 import { ToolbarGroup } from "@/components/ui/Toolbar";
-import { Tooltip } from "@/components/ui/Tooltip";
 import { useFeedStudio } from "@/shortline/customize/FeedStudio";
-import { useFold } from "../review/useFold";
 import { useMarketRefresh, useReviewDay } from "@/shortline/useReviewDay";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 import { ThemeWorkspace, prefetchThemes } from "@/shortline/ThemeWorkspace";
-import { ONLY_CHANGES_KEY, ReviewBoard } from "@/shortline/ReviewBoard";
+import { ReviewBoard } from "@/shortline/ReviewBoard";
 import { ReviewTab } from "@/shortline/ReviewTab";
 import { WeeklyReviewTab } from "@/shortline/WeeklyReviewTab";
 import { StatsFeed, prefetchStats } from "@/shortline/StatsFeed";
@@ -151,8 +147,8 @@ function ReviewWorkspace() {
   // needs the calendar check before choosing the current or historical view.
   const marketReady = !date || Boolean(day);
   const themeView = tab === "themes";
-  // 「只看变化」的开关在页头工具栏里，状态交给信息流（章节条一行只留章节）
-  const [onlyChanges, setOnlyChanges] = useFold(ONLY_CHANGES_KEY, false);
+  // 比较入口复用盘面已经拿到的读数，不再改变或记住面板可见性。
+  const [comparisonSlot, setComparisonSlot] = useState<HTMLDivElement | null>(null);
   const boardShown = tab === "today" && marketReady && !bad && !noDay;
   const themeShown = themeView && viewProps && !bad && !noDay && params.get("themeView") !== "manage";
   const studio = useFeedStudio(boardShown ? "market" : themeShown ? "theme" : statistics && viewProps && !bad && !noDay ? "stats" : null);
@@ -164,10 +160,7 @@ function ReviewWorkspace() {
   /* 日期、「同日盘中」「回到默认」已由顶栏交易日条接管（◀ ▶ / 盘中｜收盘 / 最新） */
   const reviewActions = <>
     {studio.button}
-    {boardShown && <ToolbarGroup>
-      {day && <CohortButton day={day}/>}
-      <Tooltip label="只看变化" hint="只显示与前一交易日相比有显著变化的读数和面板"><Switch on={onlyChanges} onChange={setOnlyChanges}>只看变化</Switch></Tooltip>
-    </ToolbarGroup>}
+    {boardShown && <div ref={setComparisonSlot} className="toolbar-group" />}
     <ToolbarGroup>{refreshButton}</ToolbarGroup>
     {boardShown && <ToolbarGroup><ImmersiveEntry primary /></ToolbarGroup>}
     {/* 历史与统计的全屏看板入口：和盘面、题材一样是页头的主按钮（原来是章节条右角的一个小图标） */}
@@ -212,7 +205,7 @@ function ReviewWorkspace() {
       {bad ? <BadDay why={bad} onReset={date ? resetDay : null} />
         : noDay ? <p role="status" className="panel p-6 text-body text-2">没拿到复盘日（{noDay}），先不取数。在顶栏交易日条上选一个日期再看，或点右上角刷新重试。</p>
         : tab === "today" && marketReady ? <ReviewBoard actions={stickyCustomize} panelLayout={studio.layout} heading={reviewSlot} day={day} date={date} recentDay={live ? null : defaultDay ?? td.latest} mode={live ? "live" : "close"} panels={panels}
-            onThemes={tag => pickTab("themes", false, tag)} onVerify={() => pickTab("verify", true)} onlyChanges={onlyChanges} />
+            onThemes={tag => pickTab("themes", false, tag)} onVerify={() => pickTab("verify", true)} comparisonSlot={comparisonSlot} />
         : !viewProps ? <p role="status" className="panel p-6 text-body text-3">正在确定复盘日…</p>
         : tab === "themes" ? <ThemeWorkspace panelLayout={studio.layout} key={day} {...viewProps} />
         : tab === "review" ? <ReviewTab key={day} {...viewProps} />

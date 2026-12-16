@@ -272,7 +272,7 @@ export function WatchStatusDetail({ v, paused = false, error = null, onRetry, on
       <dt>北京时间</dt><dd className="num">{v.clock}</dd>
       <dt>刷新</dt><dd>{paused ? "页面在后台，已暂停" : v.detecting ? "每 3 秒刷新" : `每 ${Math.round(v.poll_ms / 1000)} 秒刷新`}</dd>
       <dt>最后报价</dt><dd className="num">{latestText}</dd>
-      <dt>报价时效</dt><dd>超过一分钟或缺价 <span className="num">{stale}</span> 只</dd>
+      {v.detecting && <><dt>报价时效</dt><dd>超过一分钟或缺价 <span className="num">{stale}</span> 只</dd></>}
     </dl>
     {paused && <p role="status" className="text-warn">页面在后台，已暂停刷新（北京时间 {v.clock} 的读数）；切回来就接着取</p>}
     {!v.detecting && !paused && <p>{idleLine(v)}</p>}

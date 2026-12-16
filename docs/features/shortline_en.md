@@ -6,7 +6,8 @@
 
 The market and theme pages each offer two views, built from the same panel list and arranged differently:
 
-- **Feed** (default): scroll top to bottom. The chapter bar stays pinned and highlights where you are; Shift+↓ / ↑ jumps chapters, and "changes only" keeps just the readings that moved noticeably from the day before. At 1440 px wide a full day reads in about four screens.
+- **Feed** (default): scroll top to bottom. The chapter bar stays pinned and highlights where you are. Shift+↓ / ↑ jumps chapters. In the market header, 较前日变化 compares eight metrics with the previous trading day. Check the values, differences, thresholds and missing data, or filter to significant changes without rearranging panels.
+- **涨停次日跟踪** opens from the ladder, a theme, or next-day checks. Save a group of limit-up stocks and an observation, then see which stocks continued after the next trading day’s close. You can also inspect historical results for a theme or ladder level without saving an observation.
 - **Immersive board** (press F or click 沉浸式): horizontal scenes, each a full screen of tiles. Seven scenes for the market (overview, market, sentiment, relay, themes, risk, background) and four for themes (overview, rotation, detail, news and expectations). Number keys jump between scenes, cruise mode rotates them on a timer, and true full screen is one click away. Zoom any tile into its full panel; Esc steps back one layer at a time. Date and theme changes go into the URL, and exiting returns you to where you were.
 
 ## Keyboard and interface

@@ -213,10 +213,11 @@ test("天梯图渲染：赛道表头、封板栏、跌停栏、缺价计数、�
     const html = render(LiveLadder, { v: VIEW });
     const text = textOf(html);
     assert.match(text, /实时连板天梯/);
-    assert.match(text, /2026-12-02 涨停 13 只 · 已封板 1 · 跌停 1 · 缺价 1 只/);
+    assert.match(text, /2026-12-02 涨停 13 只 · 已封板 1 · 跌停 1/);
+    assert.match(text, /1 只暂无有效涨跌幅，未计入涨跌停统计/);
     assert.match(text, /晋级 4 板 昨日 3 板 · 1 只 · 已封板 1/);
     assert.match(text, /晋级 3 板 昨日 2 板 · 2 只 · 已封板 0/);
-    assert.match(text, /晋级 2 板 昨日 1 板 · 10 只 · 已封板 0 · 缺价 1 只/);
+    assert.match(text, /晋级 2 板 昨日 1 板 · 10 只 · 已封板 0 · 1 只暂无涨跌幅/);
     assert.match(text, /创板乙 创 \+15\.4 /, "20cm 超出刻度，标真实涨幅");
     assert.match(text, /科板丙 科 -3\.2 /);
     assert.match(text, /另有 2 只翻绿/, "8 只翻绿，留最深的 6 只");
@@ -241,13 +242,76 @@ test("天梯图渲染：赛道表头、封板栏、跌停栏、缺价计数、�
     const guess = textOf(render(LiveLadder, { v: auction }));
     assert.match(guess, /涨停价 1（推算）/);
     assert.match(guess, /晋级 4 板 昨日 3 板 · 1 只 · 涨停价 1/);
-    assert.match(guess, /集合竞价）后端不判封板，已封板是按涨跌停幅度推算的/);
+    assert.match(guess, /集合竞价）按涨跌停幅度推算是否达到涨停价/);
 
     // 今天一只都没取到：不画图，不写 0%
     const none = { ...VIEW, ladder: { ...VIEW.ladder, rows: VIEW.ladder.rows.map((x: Row) => ({ ...x, pct: null, price: null, today: false })) } };
     const empty = textOf(render(LiveLadder, { v: none }));
-    assert.match(empty, /今天还没取到这 13 只的行情/);
+    assert.match(empty, /13 只暂无有效涨跌幅，暂不绘制天梯/);
     assert.doesNotMatch(empty, /已封板 0/);
     assert.match(textOf(render(LiveLadder, { v: { ...VIEW, ladder: null } })), /昨日梯队这次没取到/);
+  });
+});
+
+test("盘前展示上一交易日涨停分布，竞价首笔之前不把上日价拿来排名，筛空和无样本分开提示", async () => {
+  await withRenderer(async r => {
+    const { LiveLadder } = await r.load("/src/verticals/finance/shortline/LiveLadderPanel.tsx");
+    const { MarketDeck } = await r.load("/src/verticals/finance/shortline/watch/MarketDeck.tsx");
+    const { EMPTY_WATCH } = await r.load("/src/verticals/finance/shortline/watch/WatchData.tsx");
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const render = (v: object) => textOf(r.html(() => createElement(MemoryRouter, null,
+      createElement(LiveLadder, { v }), createElement(MarketDeck, { data: { ...EMPTY_WATCH, poll: { data: v } } })), {}));
+    const rows = Array.from({ length: 32 }, (_, i) => row(String(600000 + i), i < 3 ? 2 : 1, 10, {
+      today: false, quote_time: "20261202150000", price: 11, name: `昨日股${i}`,
+    }));
+    const v = { ...VIEW, phase: "pre_open", clock: "08:30:00", ladder: { ...VIEW.ladder, highest: 2, rows } };
+    for (const data of [v, { ...v, phase: "auction", clock: "09:15:00" }]) {
+      const text = render(data);
+      assert.match(text, /2026-12-03 等待当日报价/);
+      assert.match(text, /上一交易日样本 · 2026-12-02 涨停 32 只/);
+      assert.match(text, /2 板 3 只 首板 29 只/);
+      assert.doesNotMatch(text, /缺价|暂无有效涨跌幅|昨日股|已封板|跌停|0%|昨板反馈|昨板分化/);
+    }
+    assert.doesNotMatch(render({ ...VIEW, phase: "pre_open" }), /高标甲|昨板反馈|昨板分化/, "盘前不采用即使标为当日的预填行情");
+    const morning = render({ ...v, phase: "morning", clock: "10:00:00" });
+    assert.match(morning, /32 只暂无有效涨跌幅/);
+    assert.doesNotMatch(morning, /等待当日报价|昨日股|昨板反馈|昨板分化/);
+    assert.match(render({ ...v, ladder: { ...v.ladder, rows: [] } }), /清除联动可查看全部样本/);
+    assert.match(render({ ...v, ladder: { ...v.ladder, rows: [], highest: 0 } }), /上一交易日暂无可用涨停样本/);
+  });
+});
+
+test("休市天梯和速览只用行情日一致的报价，按行情日推算，切回交易日或回放不沿用旧价", async () => {
+  await withRenderer(async r => {
+    const { LiveLadder } = await r.load("/src/verticals/finance/shortline/LiveLadderPanel.tsx");
+    const { MarketDeck } = await r.load("/src/verticals/finance/shortline/watch/MarketDeck.tsx");
+    const { EMPTY_WATCH } = await r.load("/src/verticals/finance/shortline/watch/WatchData.tsx");
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const render = (v: object) => textOf(r.html(() => createElement(MemoryRouter, null,
+      createElement(LiveLadder, { v }), createElement(MarketDeck, { data: { ...EMPTY_WATCH, poll: { data: v } } })), {}));
+    const rows = [
+      row("600001", 2, 10, { name: "行情日甲", price: 11, today: false, quote_time: "20261203150002" }),
+      row("600002", 1, 8, { name: "错日乙", quote_time: "20261202150000" }),
+      row("600003", 1, 7, { name: "缺时丙", quote_time: null }),
+      row("600004", 1, 6, { name: "错时丁", quote_time: "20261203300000" }),
+      row("600005", 1, null, { name: "无涨幅戊", price: 10, quote_time: "20261203150000" }),
+    ];
+    const v = { ...VIEW, date: "2026-12-05", phase: "weekend", phase_label: "周末休市", trading_day: false, ladder: { ...VIEW.ladder, highest: 2, rows } };
+    for (const holiday of [v, { ...v, phase: "pre_open", phase_label: "今天休市" }]) {
+      const text = render(holiday);
+      assert.match(text, /休市 · 2026-12-03 行情 · 涨停价 1（推算）/);
+      assert.match(text, /4 只暂无有效涨跌幅/);
+      assert.match(text, /行情日甲.*昨板分化.*行情日甲.*昨板反馈.*行情日甲/);
+      assert.doesNotMatch(text, /错日乙|缺时丙|错时丁|无涨幅戊|等待当日报价/);
+    }
+    assert.equal(rows[0]!.today, false, "不修改全局行情的 today");
+    for (const bad of [{ ...v, quote_day: null }, { ...v, quote_day: "2026-12-04" }, { ...v, trading_day: true, phase: "morning" }]) {
+      const text = render(bad);
+      assert.match(text, /无法核对梯队与行情日期/);
+      assert.doesNotMatch(text, /行情日甲|昨板反馈|昨板分化/);
+    }
+    const replay = render({ ...VIEW, phase_label: "回放", ladder: { ...v.ladder, rows: [{ ...rows[0], today: true, at_limit: true }, rows[1]] } });
+    assert.match(replay, /已封板 1/);
+    assert.doesNotMatch(replay, /休市|错日乙/);
   });
 });

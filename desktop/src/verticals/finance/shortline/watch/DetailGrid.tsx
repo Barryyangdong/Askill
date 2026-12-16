@@ -84,8 +84,11 @@ export function DetailGrid({ items, label, renderItem }: {
     <div key={item.i} className="watch-grid-item" data-item={item.i} data-detail={item.panel}
       style={{"--weight":widths[item.panel] ?? 1} as CSSProperties}>{renderItem(item)}</div>;
   const band = items.find(it=>it.panel==="band");
-  return <div className="watch-grid wd-detail" role="group" aria-label={label} ref={root}>
-    {band && card(band)}
+  const v = data.poll.data;
+  // 盘前首屏由时段说明和上日样本接替空指标带，不触碰用户自定义的网格。
+  const preOpen = !data.replay && v?.phase === "pre_open" && v.trading_day === true;
+  return <div className="watch-grid wd-detail" role="group" aria-label={label} ref={root} data-preopen={preOpen || undefined}>
+    {band && !preOpen && card(band)}
     <nav className="watch-detail-nav" aria-label="盯盘明细" data-capture-skip ref={rail}>
       <ArrowUpDown size={14} aria-hidden />
       <div className="wd-section-links">{parts.map((g,i)=><button key={g.title} type="button" onClick={()=>jump(i)} aria-current={active===i?"location":undefined}>{g.title}</button>)}</div>

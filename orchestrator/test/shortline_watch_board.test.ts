@@ -315,6 +315,8 @@ test("时段：开盘前不取今天的池子并写明几点有；已收盘不�
     await settleWatchBoard(ctx);
     assert.match(pre.breadth.reason!, /09:15 集合竞价开始后/);
     assert.match(pre.themes.reason!, /09:25 集合竞价撮合后/);
+    assert.match(pre.ranks.reason!, /09:15.*报价.*排名/);
+    assert.equal(pre.ranks.data, null);
     assert.deepEqual([w.count("em_market_breadth"), w.calls.filter((c) => c.endpoint === "cn_shortline_board_ladder" && c.args!.date === DAY).length], [0, 0]);
     assert.equal(pre.poll_ms, 2000, "风向标（昨日名单 + 报价）开盘前就取");
     const auction = await shortlineWatchBoardAct(ctx, { action: "poll" }, signal, w.deps(sh("09:20")));

@@ -419,6 +419,7 @@ test("数据状态条：写清此刻是实时、定格、回放还是没取到",
   assert.deepEqual(watchStatus(v, { paused: true }), { kind: "idle", text: "上午连续竞价 10:31:07 · 页面在后台，已暂停刷新" });
   assert.deepEqual(watchStatus(v, { error: "超时" }), { kind: "error", text: "上午连续竞价 10:31:07 · 这次没取到，显示上一次的" });
   assert.deepEqual(watchStatus({ ...v, phase: "closed", detecting: false }), { kind: "settled", text: "最近交易日 2026-12-03 收盘定格" });
+  assert.equal(watchStatus({ ...v, phase: "closed", detecting: false }, { error: "超时" }).kind, "error");
   assert.deepEqual(watchStatus({ ...v, trading_day: false, quote_day: "2026-12-04" }), { kind: "settled", text: "最近交易日 2026-12-04 收盘定格" });
   assert.deepEqual(watchStatus(null), { kind: "loading", text: "正在取行情" });
   assert.deepEqual(watchStatus(null, { error: "连不上" }), { kind: "error", text: "行情没取到：连不上" });

@@ -17,6 +17,8 @@ export type FeedSectionId = "market" | "emotion" | "relay" | "themes" | "risk" |
 /** 信息流用到的全部读数（一份扁平的数；缺的为 null） */
 export interface FeedReadings {
   day: string | null;
+  /** 来自按交易日排列的源数据；无日期时不从自然日推算。 */
+  previousDay?: string | null;
   /* 市场全景 */
   up: number | null; down: number | null; upShare: number | null; breadthLabel: string | null;
   /** 成交额（元）与前一交易日（两市口径） */
@@ -113,8 +115,10 @@ export interface ReadingChange {
 export function readingChange(key: ChangeKey, r: FeedReadings): ReadingChange {
   const def = CHANGE_DEFS[key];
   const cur = finite(def.cur(r)), prev = finite(def.prev(r));
-  if (cur == null || prev == null) return { key, label: def.label, delta: null, significant: false, hotter: null, text: "" };
-  const delta = def.kind === "relative" ? (prev === 0 ? 0 : cur / prev - 1) : cur - prev;
+  if (cur == null || prev == null || (def.kind === "relative" && prev === 0)) {
+    return { key, label: def.label, delta: null, significant: false, hotter: null, text: "" };
+  }
+  const delta = def.kind === "relative" ? cur / prev - 1 : cur - prev;
   const significant = Math.abs(delta) >= def.eps - 1e-12;
   const text = def.kind === "rate" ? `${signed(delta * 100, 1)}点`
     : def.kind === "pct" ? `${signed(delta, 2)}点`

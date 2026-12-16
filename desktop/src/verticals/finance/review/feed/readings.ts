@@ -6,7 +6,6 @@ import { exchangeHeadline, type Breadth, type MarketReview } from "../../lib/mar
 import type { HistoryResult } from "@/shortline/viewTypes";
 import type { BoardLadderResult, CycleResult, EmotionResult, FactsResult, FirstBoardResult, ThemesResult } from "@/shortline/types";
 import { EMPTY_READINGS, type FeedReadings } from "../readingRules.ts";
-import { historyReading, previousValue } from "../percentile.ts";
 
 /** 涨跌停序列的一天（同 ReviewMarketCharts 的 readLimits） */
 export interface LimitPoint { date: string; up: number | null; down: number | null }
@@ -33,24 +32,37 @@ const on = <T extends { available?: boolean }>(v: T | null | undefined): T | nul
 
 export function collectReadings(src: ReadingSources): FeedReadings {
   const { day, R, breadth: B, history: h, limits } = src;
-  const S = R.short, T = R.trend;
-  const hr = (key: string) => historyReading(h, day, key);
+  const S = R.short?.date && R.short.date !== day ? null : R.short, T = R.trend;
   const head = exchangeHeadline(B) ?? B;
-  const e = src.emotion ?? null, f = src.facts ?? null;
+  const e = src.emotion?.date === day ? src.emotion : null, f = src.facts?.date === day ? src.facts : null;
   const money = on(e?.money_effect), promo = on(e?.promotion), gap = on(e?.ladder_gap), premium = on(e?.consec_premium);
   const seal = on(f?.seal_quality), loss = on(f?.loss_effect), ledger = on(f?.events);
-  const ladder = src.ladder?.ladder.available ? src.ladder.ladder : null;
+  const ladder = src.ladder?.date === day && src.ladder.ladder.available ? src.ladder.ladder : null;
   const tree = on(src.themes?.tree);
   const cycle = on(src.cycle?.cycle);
 
   const lim = limits ?? [];
   const li = lim.findIndex(p => p.date === day);
+  const amounts = T?.amounts ?? [];
+  const ai = amounts.findIndex(a => a.date === day);
+  // 历史和涨跌停序列按交易日保留空行。逐日比较必须取相邻行，不能把更早的非空值当成前一交易日。
+  const rows = h?.series ?? [];
+  const hi = rows.findIndex(p => p.date === day);
+  const today = rows[hi];
+  const prior = rows[hi - 1];
+  const previousDay = [prior?.date, lim[li - 1]?.date, e?.prev_date, f?.prev_date, promo?.prev_date, amounts[ai - 1]?.date]
+    .filter((d): d is string => !!day && !!d && d < day).sort().at(-1);
+  const sameSource = prior && prior.date === previousDay && prior.origin === today?.origin;
+  const hr = (key: string) => ({
+    value: today?.values[key],
+    prev: sameSource ? prior.values[key] ?? null : null,
+  });
+  const priorLimits = lim[li - 1]?.date === previousDay ? lim[li - 1] : null;
+  const priorPromo = promo?.prev_date ?? e?.prev_date;
   const zt = hr("limit_up"), top = hr("highest_board"), br = hr("broken_rate"), me = hr("money_effect"), p12 = hr("promotion_1to2"), deep = hr("deep_loss");
   const tier12 = promo?.tiers?.["1进2"];
   const s12 = S?.promotion?.find(t => t.from === 1);
 
-  const amounts = T?.amounts ?? [];
-  const ai = amounts.findIndex(a => a.date === (T?.amountDate ?? ""));
   const sh = T?.indices.find(i => i.code === "000001" || i.name.includes("上证")) ?? T?.indices[0] ?? null;
   const idx = T?.indices ?? [];
   const above = (pick: (i: typeof idx[number]) => number | null) => idx.length ? idx.filter(i => i.close != null && pick(i) != null && i.close >= pick(i)!).length : null;
@@ -64,15 +76,16 @@ export function collectReadings(src: ReadingSources): FeedReadings {
   return {
     ...EMPTY_READINGS,
     day,
+    ...(previousDay && { previousDay }),
     up: head?.up ?? null, down: head?.down ?? null, upShare: head?.upShare ?? null, breadthLabel: head?.label || null,
     amount: first(head && "amount" in head ? head.amount : null, B?.amount, T?.lastAmount),
-    amountCmp: T?.partial ? null : T?.lastAmount ?? null,
-    amountPrev: ai > 0 ? amounts[ai - 1]!.total : null,
+    amountCmp: day && T?.amountDate === day && !T.partial ? T.lastAmount : null,
+    amountPrev: previousDay ? amounts.find(a => a.date === previousDay)?.total ?? null : null,
     indexName: sh?.name ?? null, indexPct: sh?.chg ?? null,
     limitUp: first(S?.zt, promo?.limit_up_count, ladder?.total_limit_up, zt.value, li >= 0 ? lim[li]!.up : null),
-    limitUpPrev: first(zt.prev, promo?.prev_limit_up_count, li >= 0 ? previousValue(lim, li, p => p.up) : null),
+    limitUpPrev: first(zt.prev, !priorPromo || priorPromo === previousDay ? promo?.prev_limit_up_count : null, priorLimits?.up),
     limitDown: first(S?.dt, li >= 0 ? lim[li]!.down : null, loss?.market_limit_down),
-    limitDownPrev: li >= 0 ? previousValue(lim, li, p => p.down) : null,
+    limitDownPrev: first(priorLimits?.down),
     moneyMedian: first(me.value, money?.median, S?.yesterday?.median), moneyMedianPrev: me.prev,
     moneyRedRate: first(money?.positive_rate, S?.yesterday?.upShare),
     premiumMedian: premium?.median ?? null,

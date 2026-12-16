@@ -145,6 +145,11 @@
 }
 
 /* 仅在常规复盘按板数排横行，股票名和首次封板时间不受梯队数影响。 */
+.feed-depth #review-ladder > header .panel-actions {flex:none}
+.feed-depth #review-ladder > header .co-open {min-height:26px;padding-block:3px}
+@media (max-width:540px) {
+  .feed-depth #review-ladder > header:has(.co-open) > span {display:none}
+}
 .feed-depth [data-panel="relay.ladder"] .ladder-grid {display:grid;grid-template-columns:minmax(0,1fr);overflow:visible}
 .feed-depth [data-panel="relay.ladder"] .ladder-col {
   grid-column:1;display:grid;grid-template-columns:clamp(160px,13cqi,215px) minmax(0,1fr);

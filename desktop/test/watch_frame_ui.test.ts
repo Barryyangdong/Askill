@@ -21,19 +21,41 @@ async function app(run: (x: { wrap: (node: ReactNode) => string; text: (node: Re
   });
 }
 
-test("页头可直接自定义面板，更多菜单保留编辑和新建入口", async () => {
+test("只有内置模版时页头直接自定义面板，更多菜单保留编辑和新建入口", async () => {
   await app(async ({ wrap, load }) => {
     const { TemplateBar, TemplatePicker } = await load(`${DIR}/WatchBoardView.tsx`);
     const html = wrap(createElement(TemplatePicker, {}));
-    assert.match(textOf(html), /^当前模版 默认模版 自定义面板$/);
+    assert.equal(textOf(html), "自定义面板");
     assert.match(html, /role="group" aria-label="看板模版"/);
-    assert.match(html, /aria-label="当前模版"/);
+    assert.doesNotMatch(html, /<select|当前模版/);
     // 编辑 / 新建：菜单项（内置模版保存为副本，说明写在菜单项下面）
     const T = await load(`${DIR}/Toolbar.tsx`);
     const { useTemplateActions } = await load(`${DIR}/WatchBoardView.tsx`);
     const Menu = () => createElement(T.WatchMoreMenu, { onCollapse: noop, capture: { target: { current: null }, parts: [] }, extra: useTemplateActions(), defaultOpen: true });
     assert.match(textOf(wrap(createElement(Menu, {}))), /^编辑模版 保存时创建副本，保留内置模版 新建模版 照当前这套抄一份，接着改 折叠导航/);
     assert.doesNotMatch(textOf(wrap(createElement(TemplateBar, {}))), /添加面板|完成/, "不在编辑态时不出编辑工具");
+  });
+});
+
+test("模版切换只在有选择时出现，页头显示正在看的名称，列表单独标明内置和默认", async () => {
+  await app(async ({ wrap, load }) => {
+    const { TemplateSwitch } = await load(`${DIR}/WatchBoardView.tsx`);
+    const builtin = { ...defaultTemplate("t"), id: "builtin", builtin: true };
+    const mine = { ...defaultTemplate("t"), id: "mine", name: "盘中跟踪" };
+    const doc = { version: 2, templates: [builtin, mine], defaultId: mine.id };
+    const render = (activeId: string, templates = doc.templates) => wrap(createElement(TemplateSwitch, {
+      doc: { ...doc, templates }, activeId, onChange: noop, disabled: false,
+    }));
+    assert.equal(render(mine.id, []), "");
+    assert.equal(render(mine.id, [mine]), "");
+    const html = render(builtin.id);
+    assert.match(html, /<select aria-label="当前模版"/);
+    assert.match(textOf(html), /^当前 默认模版 默认模版（内置） 盘中跟踪（默认）$/);
+    assert.match(html, /<option value="builtin" selected="">默认模版（内置）<\/option>/);
+    const personal = render(mine.id);
+    assert.match(textOf(personal), /^当前 盘中跟踪 /);
+    assert.match(personal, /<option value="mine" selected="">盘中跟踪（默认）<\/option>/);
+    assert.equal(render("old"), personal, "当前模版已删除时回到指定的默认模版");
   });
 });
 
@@ -181,8 +203,7 @@ test("盯盘页：只有看板（信息流已去掉），打开就画模版条�
     const { Watch } = await load("/src/verticals/finance/pages/Watch.tsx");
     const html = wrap(createElement(Watch, { date: null, stage: "live" }));
     assert.doesNotMatch(textOf(html), /信息流/);
-    // 页头一行：标题 + 状态芯片 ｜ 模版下拉 ｜ 回放、封盘；图标按钮（编辑 / 新建模版、语音、沉浸式、更多、刷新）不占字
-    assert.match(textOf(html), /^盯盘 正在取行情 当前模版 默认模版 自定义面板 十分钟变化 回放 封盘 沉浸式/);
+    assert.match(textOf(html), /^盯盘 正在取行情 自定义面板 十分钟变化 回放 封盘 沉浸式/);
     assert.equal((html.match(/data-primary="true"/g) ?? []).length, 1, "页头只有一个主按钮");
     for (const name of ["数据与口径", "沉浸式", "更多", "刷新"]) assert.match(html, new RegExp(`aria-label="${name}"`), name);
     assert.match(html, /aria-label="语音：已关"|aria-label="语音（浏览器不支持语音）"/);

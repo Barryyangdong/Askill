@@ -65,7 +65,7 @@ registerView({ id: "verdicts", label: "判据回看", run: verdictReview });
 registerView({ id: "candidates", label: "候选池", run: candidatePool });
 registerView({ id: "abnormal", label: "异动接近度", run: abnormalWatch });
 registerView({ id: "review_tiers", label: "涨停分档", run: archived("review_tiers", reviewTiers, { ok: (r, q) => forDay(r, q) && noGaps(r) }) });
-registerView({ id: "shortline_cohorts", label: "复盘 · 原名单验证", run: (c, q, s) => reviewCohorts(c, q, s), act: (c, b, s) => saveCohort(c, b, s) });
+registerView({ id: "shortline_cohorts", label: "复盘 · 涨停次日跟踪", run: (c, q, s) => reviewCohorts(c, q, s), act: (c, b, s) => saveCohort(c, b, s) });
 registerView({ id: "earnings_brief", label: "财报前瞻与复盘", run: earningsBrief });
 registerView({ id: "share_card", label: "研究分享卡", run: shareCard });
 registerView({ id: "holdings", label: "持仓", run: holdingsView, act: holdingsAct });

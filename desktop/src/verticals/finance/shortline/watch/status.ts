@@ -16,11 +16,11 @@ export function watchStatus(v: Pick<WatchView, "date" | "clock" | "phase" | "pha
   opts: { replay?: { date: string | null; clock: string } | null; error?: string | null; paused?: boolean } = {}): WatchStatus {
   if (opts.replay) return { kind: "replay", text: `回放 ${opts.replay.date ?? ""} ${opts.replay.clock}`.replace(/\s+/g, " ").trim() };
   if (!v) return opts.error ? { kind: "error", text: `行情没取到：${opts.error}` } : { kind: "loading", text: "正在取行情" };
+  if (opts.error && !opts.paused) return { kind: "error", text: `${v.phase_label} ${v.clock.slice(0, 8)} · 这次没取到，显示上一次的` };
   if (v.trading_day === false || v.phase === "weekend") return { kind: "settled", text: `最近交易日 ${v.quote_day ?? "—"} 收盘定格` };
   if (v.phase === "closed") return { kind: "settled", text: `最近交易日 ${v.date} 收盘定格` };
   const clock = v.clock.slice(0, 8);
   if (opts.paused) return { kind: "idle", text: `${v.phase_label} ${clock} · 页面在后台，已暂停刷新` };
-  if (opts.error) return { kind: "error", text: `${v.phase_label} ${clock} · 这次没取到，显示上一次的` };
   return { kind: v.detecting ? "live" : "idle", text: `${v.phase_label} ${clock}` };
 }
 
