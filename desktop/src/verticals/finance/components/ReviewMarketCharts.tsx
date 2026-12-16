@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Info } from "lucide-react";
 import { Panel } from "@/components/ui/Panel";
 import { DataState, Freshness } from "@/components/ui/DataState";
+import { fallbackNotesOf } from "../lib/fallbackNotes";
 import { Num } from "@/components/ui/Num";
 import { Delta } from "@/components/ui/Delta";
 import { ReviewPlot, wash } from "@/components/ReviewPlot";
@@ -98,7 +99,7 @@ function useReviewChart<T>(options: ReturnType<typeof limitsQuery.options> | Ret
     data: query.data as T | undefined,
     error: query.isError ? (query.error instanceof Error ? query.error.message : "数据暂时未取到。") : "",
     loading: query.isFetching,
-    fresh: <Freshness at={query.dataUpdatedAt} fetching={query.isFetching && query.data !== undefined} error={query.isError ? "重取失败" : ""} onRetry={() => void query.refetch()} />,
+    fresh: <Freshness at={query.dataUpdatedAt} fetching={query.isFetching && query.data !== undefined} error={query.isError ? "重取失败" : ""} onRetry={() => void query.refetch()} notes={fallbackNotesOf(query.data)} />,
   };
 }
 

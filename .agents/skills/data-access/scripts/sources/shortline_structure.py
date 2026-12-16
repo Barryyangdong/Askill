@@ -78,9 +78,14 @@ def build_structure(date: Optional[str] = None) -> dict:
         fields[kind] = f
         if f is None:
             unknown[kind] = why
-    return {**base, "available": True, "limit_up": n, "mix": mix,
-            "share_20cm": round(mix["20%"] / n, 4), "share_10cm": round(mix["10%"] / n, 4), "share_bj": round(mix["北交所"] / n, 4),
-            "highest_board": highest, "leader_total": len(tops), "leaders": leaders, "fields": fields, "fields_unknown": unknown}
+    out: dict = {**base, "available": True, "limit_up": n, "mix": mix,
+           "share_20cm": round(mix["20%"] / n, 4), "share_10cm": round(mix["10%"] / n, 4), "share_bj": round(mix["北交所"] / n, 4),
+           "highest_board": highest, "leader_total": len(tops), "leaders": leaders, "fields": fields, "fields_unknown": unknown}
+    if S.hs_scope(d, ("zt",)):
+        # 用的同花顺名单(只有沪深):北交所几只、占比没算(不是 0),20% / 10% 的占比是占沪深涨停的比例
+        why = "用的同花顺名单,不含北交所:北交所几只、占比没算,20% / 10% 的占比按沪深涨停算"
+        out.update(mix={**mix, "北交所": None}, share_bj=None, lacks={"structure_share_bj": why})
+    return out
 
 
 def render_structure(d: dict) -> str:

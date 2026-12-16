@@ -15,9 +15,9 @@
 import { localClock } from "../../notify.ts";
 import { fetchEndpoint, type ServiceContext } from "../../service.ts";
 import { readRawDoc } from "../candidates.ts";
-import { UNCLASSIFIED, parsePool, type ZtStock } from "../review_tiers.ts";
+import { UNCLASSIFIED, isBse, parsePool, poolMeta, type ZtStock } from "../review_tiers.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
-import { consistencyFor, fetchPastDay, noteOf, retentionFloor, valuesOf } from "../shortline/history.ts";
+import { consistencyFor, emPoolsSaved, fetchPastDay, noteOf, retentionFloor, thsPoolsNote, valuesOf } from "../shortline/history.ts";
 import { MIN_REGIME_DAYS, REGIMES, entryScore, regimeCuts, regimeOf, type Regime } from "../shortline/samples.ts";
 import type { JournalRow } from "./rows.ts";
 import { groupBy } from "./stats.ts";
@@ -44,6 +44,8 @@ export interface DayEnv {
   /** 炸板池;null = 没取到 */
   zb: ZtStock[] | null;
   pool_note: string;
+  /** 这天的池子用的同花顺(只有沪深):北交所的票板位没算 */
+  hs_only?: boolean;
 }
 
 export interface EnvRow {
@@ -65,9 +67,9 @@ export type BoardInfo = Pick<EnvRow, "boards" | "first_seal" | "broken_times" | 
 const NONE = { boards: null, first_seal: null, broken_times: null, industry: null } as const;
 const industryOf = (s: ZtStock) => (s.industry && s.industry !== UNCLASSIFIED ? s.industry : null);
 
-/** 这只票入场那天的板位。涨停池里没给连板数的按首板(VA 同) */
-export function boardOf(symbol: string, zt: readonly ZtStock[] | null, zb: readonly ZtStock[] | null): BoardInfo {
-  if (!zt) return { board: "没取到", ...NONE };
+/** 这只票入场那天的板位。涨停池里没给连板数的按首板(VA 同)。那天的名单只有沪深(同花顺)时北交所的票算没取到,不算「没碰涨停」 */
+export function boardOf(symbol: string, zt: readonly ZtStock[] | null, zb: readonly ZtStock[] | null, hsOnly = false): BoardInfo {
+  if (!zt || (hsOnly && isBse(symbol))) return { board: "没取到", ...NONE };
   const hit = zt.find((s) => s.symbol === symbol);
   if (hit) {
     const b = hit.boards ?? 1;
@@ -98,7 +100,7 @@ export function computeEnvironment(rows: readonly JournalRow[], days: ReadonlyMa
       continue;
     }
     const regime = regimeOf(d.score, cuts);
-    const b = boardOf(r.symbol, d.zt, d.zb);
+    const b = boardOf(r.symbol, d.zt, d.zb, d.hs_only === true);
     out.push({ key: r.key, date: r.date, regime, score: d.score, money_effect: d.money_effect, ...b });
     settled.push({ r, regime, board: b.board });
   }
@@ -130,10 +132,10 @@ function readPool(ctx: ServiceContext, r: { envelope: unknown; out_dir: string }
   return { failed: null, doc, lost: Boolean(ref) && doc === null };
 }
 
-async function poolOf(ctx: ServiceContext, endpoint: "em_zt_pool" | "em_zb_pool", day: string, oldest: string, signal: AbortSignal): Promise<{ stocks: ZtStock[] | null; note: string }> {
+async function poolOf(ctx: ServiceContext, endpoint: "em_zt_pool" | "em_zb_pool", day: string, oldest: string, signal: AbortSignal): Promise<{ stocks: ZtStock[] | null; note: string; hs?: boolean }> {
   try {
     const args = { date: day.replaceAll("-", "") };
-    let r = await fetchEndpoint(ctx, { endpoint, args, consistency: consistencyFor(day, oldest, false), signal });
+    let r = await fetchEndpoint(ctx, { endpoint, args, consistency: consistencyFor(day, oldest, false, day < oldest && emPoolsSaved(ctx, day)), signal });
     if (r.cached && !afterClose(r.fetched_at, day)) {
       // 缓存的是那天收盘前的池子:保留期内重取;超出保留期取不回来,只能算没取到
       if (day < oldest) return { stocks: null, note: "本机只存了那天盘中的池子" };
@@ -151,7 +153,7 @@ async function poolOf(ctx: ServiceContext, endpoint: "em_zt_pool" | "em_zb_pool"
     const stocks = parsePool(got.doc);
     // 东财超过保留期或日期不对时回空池、不报错:空池一律按没取到
     if (!stocks?.length) return { stocks: null, note: "池是空的(超过东财保留期或不是交易日时如此)" };
-    return { stocks, note: "" };
+    return { stocks, note: "", hs: poolMeta(got.doc).scope === "hs" };
   } catch (e) {
     if (signal.aborted) throw e;
     return { stocks: null, note: noteOf(e) };
@@ -160,10 +162,13 @@ async function poolOf(ctx: ServiceContext, endpoint: "em_zt_pool" | "em_zb_pool"
 
 async function emotionOf(ctx: ServiceContext, day: string, oldest: string, signal: AbortSignal, now: Date = new Date()): Promise<{ score: number | null; money_effect: number | null; note: string }> {
   try {
-    const r = await fetchPastDay(ctx, "cn_shortline_daily", day, consistencyFor(day, oldest, false), signal, now);
+    const r = await fetchPastDay(ctx, "cn_shortline_daily", day, consistencyFor(day, oldest, false, day < oldest && emPoolsSaved(ctx, day)), signal, now);
     // ⚠️ 端点自己的说明(settled)在 extra 里
     const env = r.envelope as { status?: string; extra?: { settled?: unknown } };
     if (env?.status === "failed") return { score: null, money_effect: null, note: failedNote(env) || "没取到" };
+    // 情绪分要和别的日子比高低(分档):用了同花顺名单(只有沪深)的那天不混进来
+    const ths = thsPoolsNote(env);
+    if (ths) return { score: null, money_effect: null, note: ths };
     if (env?.extra?.settled === false) return { score: null, money_effect: null, note: "读数是那天收盘前的" };
     const v = valuesOf(env);
     const score = entryScore(v);
@@ -196,7 +201,8 @@ export async function journalEnvironment(ctx: ServiceContext, _query: Record<str
     const zt = await poolOf(ctx, "em_zt_pool", day, oldest, signal);
     // 涨停池没取到,板位整天都是「没取到」,炸板池不必再取(少一次东财请求)
     const zb = zt.stocks ? await poolOf(ctx, "em_zb_pool", day, oldest, signal) : { stocks: null, note: "" };
-    return { day, env: { score: emo.score, money_effect: emo.money_effect, emotion_note: emo.note, zt: zt.stocks, zb: zb.stocks, pool_note: zt.note } satisfies DayEnv, zbNote: zb.note };
+    return { day, env: { score: emo.score, money_effect: emo.money_effect, emotion_note: emo.note, zt: zt.stocks, zb: zb.stocks, pool_note: zt.note,
+      ...(zt.hs || zb.hs ? { hs_only: true } : {}) } satisfies DayEnv, zbNote: zb.note };
   });
   const days = new Map(fetched.map((f) => [f.day, f.env] as const));
   const c = computeEnvironment(rows, days);
@@ -206,6 +212,8 @@ export async function journalEnvironment(ctx: ServiceContext, _query: Record<str
   if (c.regime_cuts.low === null) gaps.push(`取到情绪读数的交易日只有 ${c.scored_days} 天,不足 ${MIN_REGIME_DAYS} 天,不分强中弱`);
   gaps.push(...gapLines(fetched.filter((f) => !f.env.zt).map((f) => ({ day: f.day, note: f.env.pool_note })), "涨停池"));
   gaps.push(...gapLines(fetched.filter((f) => f.env.zt && !f.env.zb).map((f) => ({ day: f.day, note: f.zbNote })), "炸板池"));
+  const hsDays = fetched.filter((f) => f.env.hs_only).map((f) => f.day);
+  if (hsDays.length) gaps.push(`${hsDays.length} 天用的同花顺名单(只有沪深),那几天北交所的票板位没算:${hsDays.slice(0, 3).join("、")}${hsDays.length > 3 ? " 等" : ""}`);
   return {
     available: true as const,
     ...c,

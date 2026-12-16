@@ -393,13 +393,14 @@ class TestScope:
         assert notes and all(n.startswith("600002 股600002 行业缺") and "来源 同花顺" in n for n in notes)
         attempts = {(a["source"], a["outcome"]) for a in res["extra"]["source_attempts"]}
         assert {(LP.EM, "broken"), (LP.THS, "ok")} <= attempts
+        assert res["extra"]["fallback_notes"] == ["2026-12-09 涨停池:东财没取到:东财挂了,用的同花顺(只有沪深,不含北交所)"], "页面更新时间那里的一句"
 
     def test_single_scope_is_left_alone(self, w, tmp_path):
         w.em[("getTopicZTPool", "20261209")] = [_em_zt("600001"), _em_zt("920001")]
         w.ths[("limit_up_pool", "20261209")] = [_ths("600001", "2026-12-09")]
         res = FE.run_request("em_zt_pool", "MARKET", json.dumps({"date": "20261209"}), str(tmp_path))
         assert res["status"] == "ok" and {e["record_key"] for e in res["evidence"] if e["field"] == "pool_change_pct"} == {"600001", "920001"}
-        assert "pool_notes" not in res["extra"] and res["used_sources"] == ["eastmoney"]
+        assert "pool_notes" not in res["extra"] and "fallback_notes" not in res["extra"] and res["used_sources"] == ["eastmoney"]
 
 
 # ---------------------------------------------------------------- 读数:候补缺的列写缺,不当 0

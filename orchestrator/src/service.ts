@@ -1,6 +1,7 @@
 import {beginProgress} from "./guided_progress.ts";
 import { backgroundInSeparateProcess } from "./background_services.ts";
 import { recordSource, type SourceExtra } from "./source_health.ts";
+import { noteFallbacks } from "./fallback_notes.ts";
 import { cachedRunRow, forgetRun } from "./run_index.ts";
 import { PyWorkerError, PyWorkerPool, type PyWorkerReply, type PyWorkerStats } from "./pyworker.ts";
 import { withSpawnSlot } from "./spawn_limit.ts";
@@ -2714,6 +2715,7 @@ export async function fetchEndpoint(ctx: ServiceContext, req: Parameters<typeof 
   try {
     const result = await fetchEndpointCore(ctx,req);
     recordSource(ctx.dataRoot,req.endpoint,result.envelope.status !== "failed",result.cached,Date.now()-started,(result.envelope as { extra?: SourceExtra }).extra);
+    noteFallbacks(result.envelope);
     return result;
   } catch(error) {
     // 只读缓存没命中没有联网,不是数据源失败:记进去会让健康检查把「缓存里没有」当成「源站连着失败」

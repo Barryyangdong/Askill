@@ -1,12 +1,14 @@
 /**
  * 顶栏数据状态灯：● 实时 10:32:15。点开是原来盯盘页底下的「数据状态」（监控状态 + 行情覆盖）。
  * 灯只用状态色（实时绿点、延迟琥珀、离线 / 休市灰），不发光、不闪。判定见 lib/connectivity.ts。
+ * 这一屏有读数用了候补来源（主来源没取到）时，时间后面写「用了候补」，点开第一段列出哪份数据改用了谁；没用就不写。
  */
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 
 import { cn } from "@/lib/utils";
 import { LIGHT_LABEL, dataLight, useConnectivity, type LightState } from "@/lib/connectivity";
 import { useTradingDay } from "@/lib/tradingDay";
+import { useFallbackNotes } from "../lib/fallbackNotes";
 import { sessionPhaseNow } from "@/lib/tradingCalendar";
 import { isImeComposing } from "../../../core/lib/hotkeys";
 
@@ -30,6 +32,7 @@ export function DataStatusLight({ compact = false }: { compact?: boolean }) {
   const c = useConnectivity();
   const { calendar } = useTradingDay();
   const light = dataLight(c, sessionPhaseNow(calendar));
+  const notes = useFallbackNotes();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -52,6 +55,7 @@ export function DataStatusLight({ compact = false }: { compact?: boolean }) {
         <span className="status-dot" style={{ background: `hsl(var(${DOT[light]}))` }} aria-hidden="true" />
         <span className={light === "delayed" ? "text-warn" : "text-2"}>{LIGHT_LABEL[light]}</span>
         {!compact && c.lastOk && <span className="num text-3">{clock(c.lastOk)}</span>}
+        {notes.length > 0 && <span className="text-3">{compact ? "候补" : "· 用了候补"}</span>}
       </button>
       {open && (
         <div role="dialog" aria-label="数据状态" className="floating absolute right-0 top-full z-50 mt-1 max-h-[70vh] w-96 max-w-[calc(100vw-1rem)] overflow-auto p-3 text-caption">
@@ -59,6 +63,12 @@ export function DataStatusLight({ compact = false }: { compact?: boolean }) {
             <span className="status-dot" style={{ background: `hsl(var(${DOT[light]}))` }} aria-hidden="true" />
             {title}
           </p>
+          {notes.length > 0 && (
+            <section aria-label="用了候补来源" className="mb-3">
+              <p className="mb-1 text-1">这一屏有读数用了候补来源</p>
+              <ul className="space-y-0.5 text-2">{notes.map((n) => <li key={n}>{n}</li>)}</ul>
+            </section>
+          )}
           <Suspense fallback={<div className="skeleton h-16" />}>
             <div className="space-y-3"><MonitorStatus /><MarketCoverage /></div>
           </Suspense>

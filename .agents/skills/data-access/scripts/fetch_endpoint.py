@@ -186,23 +186,31 @@ def _pool_notes(res: dict, cap: Any) -> bool:
     seen: set = set()
     short = False
     notes: list[str] = []
+    fallback: list[str] = []      # 给页面「更新时间」那里的一句一句:只写用了候补的(东财原文的不写)
     for p in cap.pools:
         key = (p["kind"], p["date"], p["source"], p["complete"])
         if key in seen:
             continue
         seen.add(key)
         text = ";".join(p.get("notes") or [])
+        hs = "(只有沪深,不含北交所)" if p.get("scope") == "hs" else ""
         if not p["complete"]:
             short = True
-            res["missing"].append({"field": f"{p['kind']}_pool", "period": p["date"], "reason": f"{p['label']}不齐" + (f":{text}" if text else "")})
+            res["missing"].append({"field": f"{p['kind']}_pool", "period": p["date"], "reason": f"{p['label']}不齐{hs}" + (f":{text}" if text else "")})
         elif p["source"] != "em_push2ex" or text:
-            notes.append(f"{p['date']} {p['label']}:{text}" if text else f"{p['date']} {p['label']}")
-        if p["source"] != "em_push2ex" and p["source"] not in res["used_sources"]:
-            res["used_sources"].append(p["source"])
+            notes.append(f"{p['date']} {p['label']}{hs}:{text}" if text else f"{p['date']} {p['label']}{hs}")
+        if p["source"] != "em_push2ex":
+            first = (p.get("notes") or [""])[0]
+            fallback.append(f"{p['date']} {p['label']}:{first or '用的' + p['source']}{hs}")
+            if p["source"] not in res["used_sources"]:
+                res["used_sources"].append(p["source"])
     if cap.hs_only:
         notes.append("用到的池子有的是同花顺的(不含北交所),这次整份按沪深算,北交所的票都去掉了")
+        fallback.append("这次整份按沪深算(用到的名单有的只有沪深),北交所的票没算")
     if notes:
         res["extra"]["pool_notes"] = notes
+    if fallback:
+        res["extra"]["fallback_notes"] = list(dict.fromkeys(fallback))
     if cap.pools:
         res["extra"]["pools"] = [p for p in cap.pools]
     return short

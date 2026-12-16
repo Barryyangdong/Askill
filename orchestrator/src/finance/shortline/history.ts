@@ -211,11 +211,35 @@ export function retentionFloor(now: Date): string {
 }
 
 /**
- * 取某天的取数方式:超过保留期的只读缓存(刷新也一样:源站早就不给了,现取只会拿回空的);显式刷新的那天现取;
+ * 取某天的取数方式:超过保留期的只读缓存(刷新也一样:源站早就不给了,现取只会拿回空的);
+ * 但本机存过那天东财原生的定稿名单(`saved`,见 emPoolsSaved)就照常取,取数层从存档重算;显式刷新的那天现取;
  * 其余优先缓存(没收盘的那天快照层本来就不存)。
  */
-export function consistencyFor(d: string, oldest: string, fresh: boolean) {
-  return d < oldest ? { mode: "cache_only" as const } : fresh ? { mode: "fresh" as const } : { mode: "prefer_cache" as const };
+export function consistencyFor(d: string, oldest: string, fresh: boolean, saved = false) {
+  return d < oldest && !saved ? { mode: "cache_only" as const } : fresh ? { mode: "fresh" as const } : { mode: "prefer_cache" as const };
+}
+
+/** 本机存过这一天东财原生的定稿名单(涨停 / 炸板 / 昨日涨停池三份都在、来源是东财):过了东财保留期也能从存档重算 */
+export function emPoolsSaved(ctx: Pick<ServiceContext, "dataRoot">, d: string): boolean {
+  const d8 = d.replaceAll("-", "");
+  return ["getTopicZTPool", "getTopicZBPool", "getYesterdayZTPool"].every((ep) => {
+    const doc = readJsonIfExists<{ version?: unknown; source?: unknown; endpoint?: unknown; date?: unknown }>(
+      path.join(ctx.dataRoot, "shortline", "day-pools", d8.slice(0, 4), `${d8}-${ep}.json`));
+    return !!doc && doc.endpoint === ep && doc.date === d8 && (doc.version === 1 || (doc.version === 2 && doc.source === "em_push2ex"));
+  });
+}
+
+/**
+ * 这份读数用了同花顺的涨停 / 炸板 / 跌停池(东财没取到或过了它的保留期)→ 一句原因;没用 = null。
+ * 同花顺的名单只有沪深、缺几列:逐日比的序列(情绪历史、结构变化、交易环境的情绪分)不混进去,这一天当没取到(取数路由表第 1 条)。
+ */
+export function thsPoolsNote(envelope: unknown): string | null {
+  const pools = (envelope as { extra?: { pools?: unknown } } | null)?.extra?.pools;
+  if (!Array.isArray(pools)) return null;
+  const hit = pools.find((p): p is { label?: unknown; notes?: unknown } => !!p && typeof p === "object" && (p as { source?: unknown }).source === "ths");
+  if (!hit) return null;
+  const first = Array.isArray(hit.notes) && typeof hit.notes[0] === "string" ? hit.notes[0] : "用的同花顺";
+  return `${typeof hit.label === "string" ? hit.label : "涨停池"}${first.startsWith("东财") ? ":" : "用的同花顺:"}${first};同花顺名单只有沪深,逐日比的序列不混进来`;
 }
 
 /**
@@ -374,7 +398,7 @@ export async function dailySeries(ctx: ServiceContext, date: string, days: numbe
     const estimated = readEstimated(ctx, d);
     let native: DayRow;
     try {
-      const r = await fetchPastDay(ctx, "cn_shortline_daily", d, estimated || backfillGaveUp(state, d) ? { mode: "cache_only" } : consistencyFor(d, oldest, fresh), signal, now);
+      const r = await fetchPastDay(ctx, "cn_shortline_daily", d, estimated || backfillGaveUp(state, d) ? { mode: "cache_only" } : consistencyFor(d, oldest, fresh, d < oldest && emPoolsSaved(ctx, d)), signal, now);
       native = rowOf(d, r);
     } catch (e) {
       if (signal.aborted) throw e;
@@ -406,6 +430,8 @@ function rowOf(d: string, r: Pick<FetchResult, "envelope" | "cached" | "fetched_
   const env = r.envelope as { status?: string; extra?: { degraded?: unknown; settled?: unknown } };
   const settled = typeof env?.extra?.settled === "boolean" ? env.extra.settled : null;
   if (env?.status === "failed") return { date: d, values: valuesOf(null), status: "missing", settled: null, note: failedNote(env) || "没取到", cached: r.cached, fetched_at: r.fetched_at };
+  const ths = thsPoolsNote(env);
+  if (ths) return { date: d, values: valuesOf(null), status: "missing", settled: null, note: ths, cached: r.cached, fetched_at: r.fetched_at };
   const values = valuesOf(env);
   const lacks = READINGS.filter((x) => values[x.key] === null).map((x) => x.label);
   const note = [typeof env?.extra?.degraded === "string" ? env.extra.degraded : "", lacks.length ? `缺 ${lacks.join("、")}` : ""].filter(Boolean).join(";");

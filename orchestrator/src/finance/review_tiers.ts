@@ -6,6 +6,8 @@
  *
  * 来源:东财涨停池(push2ex,每只带东财行业 hybk、连板数 lbc)、同花顺强势股题材标签(只取今天涨停的那几只)、
  *      上证A股指数日 K(只用来找前两个交易日)。
+ * 东财没取到(或过了它一个月左右的保留期)时取数层改用同花顺的涨停名单:只有沪深、没有行业(名单原文的 pool_meta 写明)。
+ * 没有行业的那天分不了档 / 数不出前一天各行业几只,写进缺口;三天里有一天只有沪深,三天都去掉北交所再比(不混范围)。
  * 每个行业里的个股按 连板数 → 首次封板时间 → 代码 排,排第一的就是这个行业今天的「最高板」(固定规则,不是推荐);
  * 界面另按连板数数出梯队(几只首板、几只 2 板…),看这个行业是只有一只孤零零的高标,还是有一层层跟着的。
  * 没做的:板块内「头号股贡献占比」(按市值的龙头集中度)—— 要板块成分和市值全表,东财列表接口 2026-09 起取不到。
@@ -84,6 +86,21 @@ function poolRows(doc: unknown): unknown {
   if (d?.version === 1 && typeof d.endpoint === "string" && typeof d.date === "string" && Array.isArray(d.pool)) return d.pool;
   return null;
 }
+
+/** 取数层记在名单原文里的来源说明(pool_meta):哪家的、只有沪深(hs)还是含北交所(all)、缺哪几列(东财字段名)、说明、齐不齐。
+ *  没有 pool_meta 的(东财原文、12-16 以前的存档)就是东财的全市场名单 */
+export interface PoolMeta { source: string; scope: "all" | "hs"; missing_fields: string[]; notes: string[]; complete: boolean }
+
+export function poolMeta(doc: unknown): PoolMeta {
+  const m = (doc as { pool_meta?: Record<string, unknown> } | null)?.pool_meta;
+  const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  if (!m || typeof m !== "object") return { source: "em_push2ex", scope: "all", missing_fields: [], notes: [], complete: true };
+  return { source: typeof m.source === "string" ? m.source : "em_push2ex", scope: m.scope === "hs" ? "hs" : "all",
+    missing_fields: strs(m.missing_fields), notes: strs(m.notes), complete: m.complete !== false };
+}
+
+/** 北交所代码(43 / 83 / 87 / 88 / 92 开头) */
+export const isBse = (symbol: string) => /^(43|83|87|88|92)/.test(symbol);
 
 /** 东财涨停池原始文件 → 每只;池是 null(盘前 / 休市 / 日期不对)返回 null */
 export function parsePool(doc: unknown): ZtStock[] | null {
@@ -172,11 +189,8 @@ export async function reviewTiers(ctx: ServiceContext, query: Record<string, str
   const fetchedAt: string[] = [];
   let cached = false;
 
-  /** 取一个端点;缓存是那天收盘前取的(池还没定)就重新取 */
+  /** 取一个端点;缓存是那天收盘前取的(池还没定)就重新取。东财过了保留期的日子取数层读存下的定稿或改用同花顺,照样取 */
   const get = async (endpoint: string, args: Record<string, unknown>, day: string, symbol?: string) => {
-    // 东财仅保留约一个月，长窗口回查只读既有快照。
-    if (endpoint === "em_zt_pool" && Date.parse(clock.day) - Date.parse(day) > 28 * 86_400_000)
-      return dayFetch(ctx, { endpoint, symbol, args, consistency: {mode:"cache_only"}, signal }, "raw");
     const fresh = query.refresh === "1" && day === date;
     const live = day >= clock.day;
     const consistency = fresh ? { mode: "fresh" as const } : { mode: "prefer_cache" as const, max_age_ms: live ? TODAY_MAX_AGE_MS : PAST_MAX_AGE_MS };
@@ -188,18 +202,22 @@ export async function reviewTiers(ctx: ServiceContext, query: Record<string, str
     return r;
   };
   const docOf = (r: { envelope: unknown; out_dir: string }) => firstRawDoc(ctx, r);
-  const pool = async (day: string): Promise<{ stocks: ZtStock[] | null; note: string }> => {
+  type DayPool = { stocks: ZtStock[] | null; note: string; meta: PoolMeta | null };
+  const pool = async (day: string): Promise<DayPool> => {
     try {
       const r = await get("em_zt_pool", { date: compact(day) }, day);
       const env = r.envelope as { status?: string };
-      if (env?.status === "failed") return { stocks: null, note: failedNote(env) };
+      if (env?.status === "failed") return { stocks: null, note: failedNote(env), meta: null };
       if (day === date) { fetchedAt.push(r.fetched_at); cached ||= r.cached; }
-      return { stocks: parsePool(docOf(r)), note: "" };
+      const doc = docOf(r);
+      return { stocks: parsePool(doc), note: "", meta: poolMeta(doc) };
     } catch (e) {
       if (signal.aborted) throw e;
-      return { stocks: null, note: e instanceof Error ? e.message.slice(0, 60) : "" };
+      return { stocks: null, note: e instanceof Error ? e.message.slice(0, 60) : "", meta: null };
     }
   };
+  /** 名单里没有行业(用的同花顺)→ 一句原因;有 = null */
+  const noIndustry = (p: DayPool) => (p.stocks && p.meta?.missing_fields.includes("hybk") ? `${p.meta.notes[0] ?? "用的候补来源"}，名单里没有行业` : null);
 
   const [todayPool, reasonDoc, prevDates] = await Promise.all([
     pool(date),
@@ -211,20 +229,34 @@ export async function reviewTiers(ctx: ServiceContext, query: Record<string, str
   ]);
   const prevDays: [string | null, string | null] = [prevDates[0] ?? null, prevDates[1] ?? null];
   if (!prevDays[0] || !prevDays[1]) gaps.push("前两个交易日没找到(上证A股指数日 K 没取到),「连续集中」分不出来");
-  const prevPools = await Promise.all(prevDays.map((d) => (d ? pool(d) : Promise.resolve({ stocks: null, note: "" }))));
-  prevDays.forEach((d, i) => { if (d && !prevPools[i]!.stocks) gaps.push(`${d} 的涨停池没取到${prevPools[i]!.note ? `(${prevPools[i]!.note})` : ""},「连续集中」分不出来`); });
+  const prevPools = await Promise.all(prevDays.map((d): Promise<DayPool> => (d ? pool(d) : Promise.resolve({ stocks: null, note: "", meta: null }))));
+  prevDays.forEach((d, i) => {
+    const p = prevPools[i]!;
+    const why = noIndustry(p);
+    if (d && why) gaps.push(`${d} ${why},「连续集中」分不出来`);
+    else if (d && !p.stocks) gaps.push(`${d} 的涨停池没取到${p.note ? `(${p.note})` : ""},「连续集中」分不出来`);
+  });
   const reasons = parseReasons(reasonDoc);
   if (!reasonDoc) gaps.push("同花顺题材标签没取到,只按东财行业分");
+  // 三天里拿来比的名单有一份只有沪深:三天都按沪深比,北交所的票去掉,不然北交所那几只会被算成「前两天没有」
+  const all = [todayPool, ...prevPools];
+  const hsOnly = all.some((p) => p.stocks && !noIndustry(p) && p.meta?.scope === "hs");
+  const scoped = (p: DayPool) => (noIndustry(p) ? null : hsOnly && p.stocks ? p.stocks.filter((s) => !isBse(s.symbol)) : p.stocks);
+  if (hsOnly) gaps.push("有一天用的同花顺名单(只有沪深),三天都按沪深比,北交所的票没算");
+  if (todayPool.stocks && todayPool.meta && !todayPool.meta.complete && !noIndustry(todayPool))
+    gaps.push(`${date} 的涨停池不齐${todayPool.meta.notes.length ? `:${todayPool.meta.notes.join(";")}` : ""}`);
 
   let groups: TierGroup[] = [];
+  const todayWhy = noIndustry(todayPool);
   if (!todayPool.stocks) gaps.unshift(todayPool.note ? `${date} 的涨停池没取到(${todayPool.note}),没法分档` : `${date} 的涨停池是空的(盘前、休市日或日期不对时如此),没法分档`);
-  else groups = buildTiers(todayPool.stocks, [prevPools[0]!.stocks, prevPools[1]!.stocks], reasons);
+  else if (todayWhy) gaps.unshift(`${date} ${todayWhy},没法按行业分档`);
+  else groups = buildTiers(scoped(todayPool)!, [scoped(prevPools[0]!), scoped(prevPools[1]!)], reasons);
 
   fetchedAt.sort();
   return {
     date,
     prev_dates: prevDays,
-    total: todayPool.stocks ? todayPool.stocks.length : null,
+    total: todayPool.stocks ? (scoped(todayPool) ?? todayPool.stocks).length : null,
     groups,
     tiers: TIERS.map((t) => {
       const g = groups.filter((x) => x.tier === t.id);

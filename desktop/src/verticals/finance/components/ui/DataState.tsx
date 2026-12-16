@@ -127,13 +127,18 @@ export function keptTime(at: number): string {
  * 一块读数的新鲜度（放在面板标题行）：重取中「更新中」；重取失败「没更新上 · 几点的数据」带重试；
  * 内容是半小时前取的，淡淡标一下几点的；刚取的什么都不标。没有内容时不显示（那时由 DataState 说状态）。
  */
-export function Freshness({ at, fetching, error, onRetry, className }: { at?: number; fetching?: boolean; error?: string; onRetry?: () => void; className?: string }) {
+export function Freshness({ at, fetching, error, onRetry, className, notes }: { at?: number; fetching?: boolean; error?: string; onRetry?: () => void; className?: string;
+  /** 这块读数用了候补来源的说明（视图结果的 fallback_notes）：有就写「用了候补」，悬停看是哪份、改用了谁 */
+  notes?: string[] }) {
   if (!at || at <= 0) return null;
   const old = Date.now() - at > 30 * 60_000;
-  const tag = fetching ? "更新中" : error ? `没更新上 · ${keptTime(at)} 的数据` : old ? `${keptTime(at)} 的数据` : "";
+  const base = fetching ? "更新中" : error ? `没更新上 · ${keptTime(at)} 的数据` : old ? `${keptTime(at)} 的数据` : "";
+  const fallback = notes && notes.length ? "用了候补" : "";
+  const tag = [base, fallback].filter(Boolean).join(" · ");
   if (!tag) return null;
+  const title = [error, ...(notes ?? [])].filter(Boolean).join("\n");
   return (
-    <span role={error && !fetching ? "status" : undefined} title={error || undefined} data-freshness={fetching ? "updating" : error ? "failed" : "old"}
+    <span role={error && !fetching ? "status" : undefined} title={title || undefined} data-freshness={fetching ? "updating" : error ? "failed" : old ? "old" : "fallback"}
       className={cn("num inline-flex items-center gap-1 rounded-xs bg-layer px-1.5 text-micro", error && !fetching ? "text-warn" : "text-3", className)}>
       {tag}
       {error && !fetching && onRetry && (

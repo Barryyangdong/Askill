@@ -1,6 +1,7 @@
 import { type ReactNode, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { DataState, Freshness } from "@/components/ui/DataState";
+import { fallbackNotesOf } from "../lib/fallbackNotes";
 import { ArrowDownUp, ChartNoAxesCombined, ListFilter } from "lucide-react";
 import { ContextHelp } from "@/components/ui/ContextHelp";
 import { ReviewPlot } from "@/components/ReviewPlot";
@@ -74,7 +75,7 @@ function useDragonData<T>(options: ReturnType<typeof dragonQuery.options> | Retu
     data: query.data as T | undefined,
     loading: query.isFetching,
     error: query.isError ? (query.error instanceof Error ? query.error.message : "暂未取得数据。") : "",
-    fresh: <Freshness at={query.dataUpdatedAt} fetching={query.isFetching && query.data !== undefined} error={query.isError ? "重取失败" : ""} onRetry={() => void query.refetch()} />,
+    fresh: <Freshness at={query.dataUpdatedAt} fetching={query.isFetching && query.data !== undefined} error={query.isError ? "重取失败" : ""} onRetry={() => void query.refetch()} notes={fallbackNotesOf(query.data)} />,
   };
 }
 
