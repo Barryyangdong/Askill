@@ -34,7 +34,7 @@ function stockTitle(s: LadderStock): string {
   const tags = safeArray<string>(s.tags).filter(Boolean);
   return [
     `${s.name} ${s.code} · ${s.label}${s.board && s.board !== "10cm" ? ` · ${s.board}` : ""}`,
-    `首封 ${hhmm(s.first_seal)} · 最后封板 ${hhmm(s.last_seal)} · 炸板 ${s.broken_times} 次`,
+    `首封 ${hhmm(s.first_seal)} · 最后封板 ${hhmm(s.last_seal)} · ${s.broken_times === null ? "开板次数缺" : `炸板 ${s.broken_times} 次`}`,
     `封单 ${yi(s.seal_fund)} · 成交额 ${yi(s.amount)} · 流通市值 ${yi(s.float_cap)}`,
     ...(tags.length ? [`题材 ${tags.join(" · ")}`] : []),
     `涨停原因:${s.reason || (s.board === "北交所" ? "同花顺不收录北交所" : "没取到")}`,
@@ -48,7 +48,7 @@ function StockChip({ s }: { s: LadderStock }) {
       <div className="flex flex-wrap items-baseline gap-x-1.5 text-micro">
         <span className="font-mono text-2">{hhmm(s.first_seal)}</span>
         {s.board && s.board !== "10cm" && <span className="text-3">{s.board}</span>}
-        {s.broken_times > 0 && <span className="text-warn">炸{s.broken_times}</span>}
+        {(s.broken_times ?? 0) > 0 && <span className="text-warn">炸{s.broken_times}</span>}
       </div>
       <div className="flex flex-wrap items-baseline gap-x-1 text-caption">
         <StockLink code={s.code} name={s.name} meta={{ boards: s.boards, reason: s.reason || null }} />

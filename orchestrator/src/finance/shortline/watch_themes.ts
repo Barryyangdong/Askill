@@ -695,10 +695,11 @@ function saveDayRecord(ctx: ServiceContext, st: State, c: Calc): void {
  * 只记涨停池里此刻有的票（开板掉出涨停池的那一分钟就没有它）；一分钟一行，先到的留下；封单金额源站没给时是 null，不写 0。不清理旧文件。
  */
 export const sealMinutesFile = (dataRoot: string, day: string) => path.join(dataRoot, "shortline", "seal-minutes", `${day}.jsonl`);
-export type SealRow = [code: string, seal_fund_yuan: number | null, boards: number, first_seal: string | null, last_seal: string | null, broken_times: number];
+/** 最后一列开板次数:候补来源(同花顺)没有这一列时是 null,不当 0 */
+export type SealRow = [code: string, seal_fund_yuan: number | null, boards: number, first_seal: string | null, last_seal: string | null, broken_times: number | null];
 export function appendSealMinute(dataRoot: string, day: string, hm: string, at: string, ladder: LadderDay): boolean {
   if (ladder.date !== day) return false;
-  const rows: SealRow[] = ladder.levels.flatMap((lv) => lv.stocks.map((s): SealRow => [s.code, s.seal_fund ?? null, s.boards, s.first_seal, s.last_seal ?? null, s.broken_times ?? 0]));
+  const rows: SealRow[] = ladder.levels.flatMap((lv) => lv.stocks.map((s): SealRow => [s.code, s.seal_fund ?? null, s.boards, s.first_seal, s.last_seal ?? null, s.broken_times ?? null]));
   if (!rows.length) return false;
   const file = sealMinutesFile(dataRoot, day);
   fs.mkdirSync(path.dirname(file), { recursive: true });

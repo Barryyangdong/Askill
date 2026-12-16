@@ -78,7 +78,8 @@ export interface VolumeRead {
 }
 export interface BreadthData { date: string; dist: Distribution | null; dist_reason: string | null; volume: VolumeRead; notes: string[] }
 
-export interface ThemeStock { code: string; name: string; boards: number; label: string; first_seal: string | null; broken_times: number; pct: number | null; board: string }
+/** broken_times:开板次数;候补来源(同花顺)没有这一列时是 null,写缺,不当 0 */
+export interface ThemeStock { code: string; name: string; boards: number; label: string; first_seal: string | null; broken_times: number | null; pct: number | null; board: string }
 export interface ThemeColumn { tag: string; limit_up: number; limit_down: number | null; highest: number; stocks: ThemeStock[] }
 export interface ThemeLimitsData {
   date: string; prev_date: string | null; settled: boolean;
@@ -201,7 +202,7 @@ export function volumeRead(v: {
 
 // ---------------------------------------------------------------- 纯计算：题材涨停
 
-export interface LadderStockIn { code: string; name: string; board?: string; boards: number; label: string; first_seal: string | null; broken_times?: number; tags: string[];
+export interface LadderStockIn { code: string; name: string; board?: string; boards: number; label: string; first_seal: string | null; broken_times?: number | null; tags: string[];
   /** 涨停池给的封单金额（元）和最后封板时间；源站没给是 null */
   seal_fund?: number | null; last_seal?: string | null }
 export interface LadderLevelIn { boards: number; stocks: LadderStockIn[]; fell?: { code: string; outcome: string }[] }
@@ -219,7 +220,7 @@ export function themeColumns(levels: readonly LadderLevelIn[], prevTags: Readonl
     const g = groups.get(tag) ?? { tag, limit_up: 0, limit_down: prevTags ? 0 : null, highest: 0, stocks: [] };
     g.limit_up += 1;
     g.highest = Math.max(g.highest, s.boards);
-    g.stocks.push({ code: s.code, name: s.name, boards: s.boards, label: s.label, first_seal: s.first_seal, broken_times: s.broken_times ?? 0, pct: pct.get(s.code) ?? null, board: s.board ?? "" });
+    g.stocks.push({ code: s.code, name: s.name, boards: s.boards, label: s.label, first_seal: s.first_seal, broken_times: s.broken_times ?? null, pct: pct.get(s.code) ?? null, board: s.board ?? "" });
     groups.set(tag, g);
   }
   if (prevTags) {
@@ -497,7 +498,7 @@ function ladderOf(env: unknown): LadderDay | string {
       const code = str(s.code);
       return /^\d{6}$/.test(code) ? [{
         code, name: str(s.name) || code, board: str(s.board), boards: num(s.boards) ?? boards, label: str(s.label) || `${boards}板`,
-        first_seal: /^\d{6}$/.test(str(s.first_seal)) ? str(s.first_seal) : null, broken_times: num(s.broken_times) ?? 0,
+        first_seal: /^\d{6}$/.test(str(s.first_seal)) ? str(s.first_seal) : null, broken_times: num(s.broken_times),
         seal_fund: num(s.seal_fund), last_seal: /^\d{6}$/.test(str(s.last_seal)) ? str(s.last_seal) : null,
         tags: Array.isArray(s.tags) ? s.tags.filter((t): t is string => typeof t === "string" && !!t) : [],
       }] : [];

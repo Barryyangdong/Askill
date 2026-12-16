@@ -99,7 +99,7 @@ export interface VolumeRead {
   closed: boolean; reason: string | null;
 }
 export interface BreadthData { date: string; dist: Distribution | null; dist_reason: string | null; volume: VolumeRead; notes: string[] }
-export interface ThemeStock { code: string; name: string; boards: number; label: string; first_seal: string | null; broken_times: number; pct: number | null; board: string }
+export interface ThemeStock { code: string; name: string; boards: number; label: string; first_seal: string | null; broken_times: number | null; pct: number | null; board: string }
 export interface ThemeColumn { tag: string; limit_up: number; limit_down: number | null; highest: number; stocks: ThemeStock[] }
 export interface ThemeLimitsData {
   date: string; prev_date: string | null; settled: boolean;
@@ -360,7 +360,7 @@ export interface StockDetail {
   fund: ThemeDetail["fund"]; fund_reason: string | null;
   tried?: DetailTried;
 }
-export type SealRow = [code: string, seal_fund_yuan: number | null, boards: number, first_seal: string | null, last_seal: string | null, broken_times: number];
+export type SealRow = [code: string, seal_fund_yuan: number | null, boards: number, first_seal: string | null, last_seal: string | null, broken_times: number | null];
 
 // ---- 盯盘轮询（shortline_watch 的 POST {action:"poll"}）返回里新增的 events 字段：WatchEvent[]（后端 watch_events.ts）
 export type WatchEventKind = "vane_limit" | "market" | "grade" | "new_theme" | "position";

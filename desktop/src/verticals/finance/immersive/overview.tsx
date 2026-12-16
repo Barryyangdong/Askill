@@ -292,7 +292,7 @@ function EventColumn({ title, list, kind, date }: { title: string; list: LedgerE
             {kind === "loss"
               ? <span className={cn("num shrink-0", signClass(e.ret))}>{signed(e.ret)}</span>
               : <span className={cn("num shrink-0", kind === "gain" ? "text-up" : "text-2")}>{e.boards > 0 ? `${e.boards}板` : signed(e.ret)}</span>}
-            <span className="ml-auto truncate text-micro text-3">{kind === "split" && e.broken_times > 0 ? `炸 ${e.broken_times} 次` : e.tag}</span>
+            <span className="ml-auto truncate text-micro text-3">{kind === "split" && (e.broken_times ?? 0) > 0 ? `炸 ${e.broken_times} 次` : e.tag}</span>
           </div>
         ))}
       </div>

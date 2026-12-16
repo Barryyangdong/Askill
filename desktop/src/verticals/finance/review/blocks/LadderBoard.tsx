@@ -28,7 +28,7 @@ function stockTitle(s: LadderStock): string {
   const tags = safeArray<string>(s.tags).filter(Boolean);
   return [
     `${s.name} ${s.code} · ${s.label}${s.board && s.board !== "10cm" ? ` · ${s.board}` : ""}`,
-    `首封 ${hhmm(s.first_seal)} · 最后封板 ${hhmm(s.last_seal)} · 炸板 ${s.broken_times} 次`,
+    `首封 ${hhmm(s.first_seal)} · 最后封板 ${hhmm(s.last_seal)} · ${s.broken_times === null ? "开板次数缺" : `炸板 ${s.broken_times} 次`}`,
     `封单 ${yi(s.seal_fund)} · 成交额 ${yi(s.amount)}`,
     ...(tags.length ? [`题材 ${tags.join(" · ")}`] : []),
     `涨停原因:${s.reason || "没取到"}`,
@@ -40,7 +40,7 @@ function StockBadge({ s }: { s: LadderStock }) {
     <li className="ladder-chip" title={stockTitle(s)}>
       <StockLink code={s.code} name={s.name} className="truncate" meta={{ boards: s.boards, reason: s.reason || null, themes: safeArray<string>(s.tags).filter(Boolean) }} />
       <span className="num shrink-0 text-micro text-3">{hhmm(s.first_seal)}</span>
-      {s.broken_times > 0 && <span className="shrink-0 text-micro text-warn">炸{s.broken_times}</span>}
+      {(s.broken_times ?? 0) > 0 && <span className="shrink-0 text-micro text-warn">炸{s.broken_times}</span>}
       {s.rebound && <span className="shrink-0 text-micro text-warn">{s.label}</span>}
     </li>
   );
