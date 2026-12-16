@@ -106,6 +106,7 @@ scripts/start --remote --no-open --public-url https://<平台给页面端口(默
 | 让你自己的 Agent 直接调取数与研究(MCP 8 个工具、本机 HTTP API) | [`orchestrator/README.md`](orchestrator/README.md)「服务层与接口」 |
 | 模型接入、provider 模板、兼容性测试 | [`docs/model-access.md`](docs/model-access.md)、[`providers/README.md`](providers/README.md) |
 | 取数脚本、端点与数据源 | [`.agents/skills/data-access/SKILL.md`](.agents/skills/data-access/SKILL.md) |
+| 取数路由(哪份数据走哪家、坏了换谁、换了以后读数怎么写);来源健康、自检与演练 | [`docs/data-routing.md`](docs/data-routing.md) |
 | 确定性计算函数契约 | [`calc/SPEC.md`](calc/SPEC.md) |
 | 研究运行的磁盘契约(manifest / evidence / calculations / report) | [`methodology/constitution.md`](methodology/constitution.md) §4 |
 | 开发期验证 | [`docs/development-validation.md`](docs/development-validation.md) |

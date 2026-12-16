@@ -11,7 +11,8 @@
 - 「主力」是腾讯的口径:逐笔成交里单笔 ≥ 20 万元或 ≥ 6 万股的算主力(= 超大单 + 大单),和东财的「主力净额」不是同一个算法,不能互相比较。
 - 板块指数的点位是腾讯自己编的指数,不是成分股流通市值加权的涨跌幅(那个由上层用成分股报价自己算)。
 
-只取数,不排名打分;取不到就抛错或标缺,不写成 0。
+只取数,不排名打分;取不到就抛错或标缺,不写成 0。源站回得好好的、只是没有这只 / 这一天的序列(代码不对、停牌、北交所没有分钟主力资金)
+抛 DataNotAvailable,和被拦、超时、格式不对分开:上层据此不把源站记成坏了。
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ import time
 from typing import Any, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from sources._http import http_get  # noqa: E402
+from sources._http import DataNotAvailable, http_get  # noqa: E402
 from sources.mappers import ev, extracted, out  # noqa: E402
 
 _HDR = {"User-Agent": "Mozilla/5.0", "Referer": "https://gu.qq.com/"}
@@ -68,11 +69,14 @@ def _json(url: str, params: dict) -> dict:
 
 
 def _ifzq(path: str, params: dict) -> dict:
-    """分时 / 日线：按主机顺序试，前一个报错(被拦、超时、不是 JSON)才换下一个。"""
+    """分时 / 日线：按主机顺序试，前一个报错(被拦、超时、不是 JSON、接口回 code 不为 0)才换下一个。"""
     last: Optional[Exception] = None
     for host in _IFZQ_HOSTS:
         try:
-            return _json(host + path, params)
+            j = _json(host + path, params)
+            if j.get("code") not in (None, 0, "0"):
+                raise ValueError(f"腾讯分时 / 日线接口返回 code={j.get('code')} {str(j.get('msg') or '')[:60]}")
+            return j
         except Exception as e:  # noqa: BLE001 —— 换主机再试,全败才抛最后一个
             last = e
     assert last is not None
@@ -239,7 +243,7 @@ def _minute(code: str) -> dict:
             points.append(point)
     qt = ((node.get("qt") or {}).get(code) or []) if isinstance(node, dict) else []
     if not re.fullmatch(r"\d{8}", date) or not points:
-        raise ValueError("板块分时是空的")
+        raise DataNotAvailable("分时是空的")
     return {"date": f"{date[:4]}-{date[4:6]}-{date[6:]}", "prev_close": _f(qt[4]) if len(qt) > 4 else None, "points": points}
 
 
@@ -253,7 +257,7 @@ def _fund(code: str) -> dict:
             points.append({"time": f"{t[8:10]}:{t[10:]}", "main_net_yuan": _f(x.get("MainNetInflow")), "super_net_yuan": _f(x.get("SuperNetInflow")),
                            "big_net_yuan": _f(x.get("BigNetInflow")), "date": f"{t[:4]}-{t[4:6]}-{t[6:8]}"})
     if not points:
-        raise ValueError("板块分钟主力净流入是空的")
+        raise DataNotAvailable("分钟主力净流入是空的")
     date = points[-1]["date"]
     return {"date": date, "points": [{k: v for k, v in p.items() if k != "date"} for p in points if p["date"] == date]}
 
@@ -268,7 +272,7 @@ def _kline(code: str, count: int) -> dict:
             if None not in (o, c, h, lo):
                 bars.append({"date": r[0], "open": o, "close": c, "high": h, "low": lo, "volume": v})
     if not bars:
-        raise ValueError("板块日线是空的")
+        raise DataNotAvailable("日线是空的")
     return {"bars": bars}
 
 
@@ -277,6 +281,7 @@ def board_series(codes: Any, parts: Any = None, count: int = 120) -> dict:
 
     返回 {boards: [{code, minute?: {date, prev_close, points:[{time, price, volume_cum}]}, fund?: {date, points:[{time, main_net_yuan(累计), super_net_yuan, big_net_yuan}]},
     kline?: {bars:[{date, open, close, high, low, volume}]}, errors: {part: 原因}}]}。
+    原因以 `DataNotAvailable:` 开头的是源站没有这只 / 这一天的这样(不是源站坏了);要的全没有数据时整个抛 DataNotAvailable,有别的错抛 ValueError。
     """
     if not isinstance(codes, list) or not 1 <= len(codes) <= SERIES_CODES_MAX or any(not isinstance(c, str) or not (_CODE.fullmatch(c) or _STOCK.fullmatch(c)) for c in codes):
         raise ValueError(f"codes 须为 1..{SERIES_CODES_MAX} 个板块代码(pt 开头)或带市场前缀的个股代码")
@@ -302,7 +307,11 @@ def board_series(codes: Any, parts: Any = None, count: int = 120) -> dict:
                 b["errors"][p] = f"{type(e).__name__}: {str(e)[:120]}"
         boards.append(b)
     if all(len(b["errors"]) == len(set(want)) for b in boards):
-        raise ValueError(f"板块序列一样都没取到:{next(iter(boards[0]['errors'].values()))}")
+        errs = [x for b in boards for x in b["errors"].values()]
+        real = [x for x in errs if not x.startswith("DataNotAvailable:")]
+        if not real:
+            raise DataNotAvailable(errs[0].split(": ", 1)[-1])
+        raise ValueError(f"板块序列一样都没取到:{real[0]}")
     return {"boards": boards, "parts": list(dict.fromkeys(want))}
 
 

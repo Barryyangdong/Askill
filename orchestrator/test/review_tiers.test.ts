@@ -131,6 +131,8 @@ if ep=='em_zt_pool':
   pool=cfg.get('pools',{}).get(d)
   if pool is not None and d in cfg.get('saved_shape',[]): doc={'version':1,'endpoint':'getTopicZTPool','date':d,'saved_at':'2026-01-08T17:05:00+08:00','pool':pool}
   elif pool is not None and d in cfg.get('merged_shape',[]): doc={'data':{'pool':pool},'pool_meta':{'endpoint':'getTopicZTPool','date':d,'source':'eastmoney','how':'day_pool','tries':1}}
+  elif pool is not None and d in cfg.get('ths_shape',[]): doc={'data':{'pool':pool},'pool_meta':{'endpoint':'getTopicZTPool','date':d,'source':'ths','how':'fallback','scope':'hs','final':False,'complete':False,'missing_fields':['amount','hybk','zbc','zttj'],'notes':['东财没取到:连接超时,用的同花顺']}}
+  elif pool is not None and d in cfg.get('hs_shape',[]): doc={'data':{'pool':pool},'pool_meta':{'endpoint':'getTopicZTPool','date':d,'source':'ths','how':'day_pool','scope':'hs','final':True,'complete':True,'missing_fields':[],'notes':[]}}
   else: doc={'data':None if pool is None else {'pool':pool}}
   ref=raw('em_zt_pool',doc)
   if pool is None: done({'status':'partial','degraded':'池为空','evidence':[{'field':'zt_count','value':0,'raw_ref':ref}]})
@@ -152,7 +154,7 @@ done({'status':'failed','reason':'unknown','evidence':[]})
 
 type Row = { c: string; n: string; hybk: string; lbc: number };
 interface Cfg { pools?: Record<string, Row[] | null>; reasons?: Record<string, { code: string; reason: string }[]>; klines?: Record<string, string[]>; fail?: string[]; ths_fail?: string[];
-  saved_shape?: string[]; merged_shape?: string[] }
+  saved_shape?: string[]; merged_shape?: string[]; ths_shape?: string[]; hs_shape?: string[] }
 type Call = { ep: string; sym: string; args: { date?: string; count?: number } };
 
 function fakeCtx(): ServiceContext & { setCfg(c: Cfg): void; calls(): Call[] } {
@@ -344,4 +346,35 @@ test("没取到的如实写:前一天的池、同花顺标签、指数日 K;当�
       assert.deepEqual(r.tiers.map((t) => t.industries + t.stocks), [0, 0, 0, 0]);
     } finally { cleanup(ctx); }
   }
+});
+
+test("同花顺候补的名单:没有行业的那天写缺口(当天不分档、前一天不数);拿来比的有一份只有沪深时三天都去掉北交所", async () => {
+  const D = "2026-01-08";
+  const KL = { sh000002: ["2026-01-05", "2026-01-06", "2026-01-07", D] };
+  let ctx = fakeCtx();
+  try {
+    ctx.setCfg({ klines: KL, pools: { "20260108": many("6001", "", 3), "20260107": many("6011", "半导体", 2), "20260106": many("6021", "半导体", 2) }, ths_shape: ["20260108"] });
+    const r = await run(ctx, { date: D }, "2026-01-08T03:00:00Z");
+    assert.deepEqual([r.total, r.groups], [3, []]);
+    assert.equal(r.gaps[0], `${D} 东财没取到:连接超时,用的同花顺，名单里没有行业,没法按行业分档`);
+    assert.ok(!r.gaps.some((g) => g.includes("北交所")), "没拿来比的同花顺名单不连累其余几天的范围");
+  } finally { cleanup(ctx); }
+
+  ctx = fakeCtx();
+  try {
+    ctx.setCfg({ klines: KL, pools: { "20260108": [...many("6001", "半导体", 3), zt("920001", "半导体")], "20260107": many("6011", "", 2), "20260106": many("6021", "半导体", 2) },
+      ths_shape: ["20260107"] });
+    const r = await run(ctx, { date: D }, "2026-01-08T09:30:00Z");
+    assert.deepEqual(r.groups.map((g) => [g.industry, g.tier, g.today, g.prev]), [["半导体", "today", 4, [null, 2]]]);
+    assert.deepEqual(r.gaps, ["2026-01-07 东财没取到:连接超时,用的同花顺，名单里没有行业,「连续集中」分不出来"]);
+  } finally { cleanup(ctx); }
+
+  ctx = fakeCtx();
+  try {
+    ctx.setCfg({ klines: KL, pools: { "20260108": [...many("6001", "半导体", 3), zt("920001", "半导体")], "20260107": many("6011", "半导体", 2), "20260106": many("6021", "半导体", 2) },
+      hs_shape: ["20260106"] });
+    const r = await run(ctx, { date: D }, "2026-01-08T09:30:00Z");
+    assert.deepEqual([r.total, r.groups.map((g) => [g.industry, g.tier, g.today, g.prev])], [3, [["半导体", "mainline", 3, [2, 2]]]]);
+    assert.deepEqual(r.gaps, ["有一天用的同花顺名单(只有沪深),三天都按沪深比,北交所的票没算"]);
+  } finally { cleanup(ctx); }
 });

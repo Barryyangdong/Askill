@@ -61,6 +61,19 @@ export const ReviewStage = z.object({
   unknown_cites: z.array(z.string()).optional(),
 });
 
+/**
+ * 已存的一版生成以后,它用到的数据哪儿变了(后端 shortline/review_fingerprint.ts 比出来;没变就是空数组)。
+ * name 是数据的中文名(周报带上是哪几天);filled = 补全了,appeared = 生成时没取到、现在取到了,updated = 更新过;
+ * more / unit = 多了几(负数是少了几)、量词,说不出条数变化就不给。
+ */
+export const ReviewDataChange = z.object({
+  name: z.string(),
+  what: z.enum(["filled", "updated", "appeared"]),
+  more: z.number().optional(),
+  unit: z.string().optional(),
+});
+export type ReviewDataChange = z.infer<typeof ReviewDataChange>;
+
 /** 开工 / 取消的响应,也是视图里 runs[] 的元素 */
 export const ReviewRun = z.object({
   id: z.string(), date: z.string(), settled: z.boolean().nullable(), ai: z.string(),

@@ -1,7 +1,7 @@
 """短线复盘的公共底座:涨跌幅制度、三池明细、昨日涨停股的定稿表现、交易日历。
 
 移植自 Vibe AStock v2.0.0 的 duanxian/market_facts.py、data.py、trade_calendar.py,改了三处:
-- 取数从 akshare 换成本仓库的东财 push2ex 源(`eastmoney._em_zt_api`,原文照常落盘);字段口径与 akshare 一致(同一个接口),
+- 取数从 akshare 换成本仓库的池子层(`limit_pools.get`:东财 push2ex 为主,同花顺核对和候补,原文照常落盘);字段口径与 akshare 一致(同一个接口),
   涨跌幅保留原始精度,不先四舍五入 —— 赚钱效应的均值是逐只平均出来的,先截两位再平均会和旧版对不上。
 - 交易日历用深交所官方日历(`astock_ported.trading_calendar`),不再拿参考股 K 线推。
 - 主板 ST 的涨跌幅按 2026 年修订版交易规则:**2026-07-06 起 10%**,之前 5%(VA 原来一律 5%,新规施行后会把
@@ -25,7 +25,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import TZ_SH  # noqa: E402
 from sources import astock_ported as P  # noqa: E402
 from sources import eastmoney as em  # noqa: E402
-from sources._http import DataNotAvailable  # noqa: E402
+from sources import limit_pools as LP  # noqa: E402
+from sources._http import DataNotAvailable, current_capture  # noqa: E402
 from sources.tencent import tencent_quotes  # noqa: E402
 
 ST_10PCT_FROM = "2026-07-06"
@@ -300,17 +301,26 @@ def _base(p: dict) -> Optional[dict]:
     if not code.strip("0"):
         return None
     name = str(p.get("n") or "")
+    sector = p.get("hybk")
     return {"code": code, "name": name, "board": board_of(code, name), "ret": _num(p.get("zdp")),
-            "close": _price(p.get("p")), "turnover": _num(p.get("hs")), "sector": str(p.get("hybk") or "")}
+            "close": _price(p.get("p")), "turnover": _num(p.get("hs")), "sector": None if sector is None else str(sector)}
 
 
+def _at_least_one(v: Any) -> Optional[int]:
+    """连板数一类的计数:东财给 0 当 1;没有(候补来源缺这一列)= None,不当首板。"""
+    n = _int(v)
+    return None if n is None else (n or 1)
+
+
+# 🔴 候补来源(同花顺、本机推算)没有的列是 None,这里不补 0 / 1:开板次数缺了算成「一次没炸过」、连板数缺了算成首板,
+#    读出来像真的。哪几列缺见 limit_pools.THS_MISSING,用到它们的读数自己写「缺」。
 def _zt_row(p: dict) -> Optional[dict]:
     r = _base(p)
     if r is None:
         return None
     r.update({"amount": _num(p.get("amount")), "float_cap": _num(p.get("ltsz")), "seal_fund": _num(p.get("fund")),
-              "first_seal": hhmmss(p.get("fbt")), "last_seal": hhmmss(p.get("lbt")), "broken_times": _int(p.get("zbc")) or 0,
-              "boards": _int(p.get("lbc")) or 1, "zt_stat": _stat(p)})
+              "first_seal": hhmmss(p.get("fbt")), "last_seal": hhmmss(p.get("lbt")), "broken_times": _int(p.get("zbc")),
+              "boards": _at_least_one(p.get("lbc")), "zt_stat": _stat(p)})
     return r
 
 
@@ -318,7 +328,7 @@ def _zb_row(p: dict) -> Optional[dict]:
     r = _base(p)
     if r is None:
         return None
-    r.update({"limit_price": _price(p.get("ztp")), "first_seal": hhmmss(p.get("fbt")), "broken_times": _int(p.get("zbc")) or 0,
+    r.update({"limit_price": _price(p.get("ztp")), "first_seal": hhmmss(p.get("fbt")), "broken_times": _int(p.get("zbc")),
               "amplitude": _num(p.get("zf")), "zt_stat": _stat(p)})
     return r
 
@@ -327,55 +337,24 @@ def _dt_row(p: dict) -> Optional[dict]:
     r = _base(p)
     if r is None:
         return None
-    r.update({"seal_fund": _num(p.get("fund")), "last_seal": hhmmss(p.get("lbt")), "consec_dt": _int(p.get("days")) or 1,
-              "open_times": _int(p.get("oc")) or 0})
+    r.update({"seal_fund": _num(p.get("fund")), "last_seal": hhmmss(p.get("lbt")), "consec_dt": _at_least_one(p.get("days")),
+              "open_times": _int(p.get("oc"))})
     return r
 
 
-_API = {"zt": ("getTopicZTPool", "fbt:asc", _zt_row), "zb": ("getTopicZBPool", "fbt:asc", _zb_row), "dt": ("getTopicDTPool", "fund:asc", _dt_row)}
-# 这些列缺了就整池不用(当取数失败):缺开板次数会被算成「一次没炸过」,缺连板数会被算成首板(10-11 实测这几列都在)
-_REQUIRED = {"zt": ("zbc", "lbc"), "zb": ("zbc",), "dt": (), "yzt": ("ylbc",)}
+_ROW = {"zt": _zt_row, "zb": _zb_row, "dt": _dt_row}
 
 
-def _check_required(kind: str, raw: list[dict]) -> None:
-    for f in _REQUIRED[kind]:
-        bad = sum(1 for p in raw if p.get(f) in (None, "", "-") and _base(p) is not None)   # 代码无效的行本来就丢
-        if bad:
-            raise RuntimeError(f"东财{kind}池有 {bad} 行缺「{f}」,上游格式可能变了;不按默认值补")
-_POOL: dict[tuple[str, str], tuple[list[dict], float, bool]] = {}   # (kind, 日期) → (行, 取到的时刻, 是否定稿)
+# ---------------------------------------------------------------- 池子:同一交易日所有面板读同一份名单
+# 名单都经 limit_pools.get(东财为主,同花顺核对和候补,定稿后所有进程读同一份存档;没定稿的在进程里只复用几十秒;
+# 东财原文缺关键列也在那里拦下、改用候补)。这里只把东财原文口径的行整理成各读数用的字段;同一份名单只整理一次。
+_MAPPED: dict[tuple[str, str], tuple[LP.Pool, list[dict]]] = {}
 _FIELDS: dict[tuple[str, str], list[str]] = {}
-
-# ---------------------------------------------------------------- 定稿池子:同一交易日所有面板读同一份名单
-# 🔴 2026-12-09 实测:复盘侧栏涨停 52、盘面 53,差的是好当家(600467,炸板 8 次后 15:00:00 收盘那一刻回封)。
-#    东财 15:28 的涨停池里还没有它(还在炸板池),之后才挪进涨停池;常驻取数进程把 15:28 那份一直缓存到晚上,
-#    天梯用的是那份,盘面用的是后来另一个进程取的那份。
-#    现在:定稿的日子(往日,或今天过了 eastmoney._FINAL_AFTER)由 eastmoney._em_zt_api 按日期存一份、所有进程共读;
-#    没定稿的池子在进程里只复用 _LIVE_TTL 秒(一次请求里各面板读同一份,下一轮重新取),跨过定稿时刻立即作废。
-_LIVE_TTL = 30.0
-_KINDS = {"zt": ("getTopicZTPool", "fbt:asc"), "zb": ("getTopicZBPool", "fbt:asc"), "dt": ("getTopicDTPool", "fund:asc"),
-          "yzt": ("getYesterdayZTPool", "zs:desc")}
 
 
 def pool_is_final(day: str) -> bool:
-    """这一天的池子是否已定稿(定稿后所有面板读同一份存档)。"""
+    """这一天的池子是否到了定稿时刻(定稿后所有面板读同一份存档)。"""
     return em.pool_is_final(compact(day))
-
-
-def _day_raw(kind: str, d: str) -> tuple[list, bool]:
-    """某一天某一池的上游原始行 → (行, 是否定稿)。是否定稿在取数之前判定:取的那一刻还没定稿,就不当定稿缓存。"""
-    final = pool_is_final(d)
-    api, sort = _KINDS[kind]
-    return em._em_zt_api(api, sort, d), final
-
-
-def _cached(key: tuple[str, str]) -> Optional[list[dict]]:
-    hit = _POOL.get(key)
-    if hit is None:
-        return None
-    rows, at, final = hit
-    if final or (time.monotonic() - at < _LIVE_TTL and not pool_is_final(key[1])):
-        return rows
-    return None
 
 
 def _keys(raw: list) -> list[str]:
@@ -391,25 +370,70 @@ def _keys(raw: list) -> list[str]:
 
 
 def raw_fields(kind: str, day: str) -> Optional[list[str]]:
-    """本进程里取过的某张池子的上游原始字段清单(zt / zb / dt / yzt 昨日涨停);没取过或池子为空 = None(不知道)。"""
+    """本进程里取过的某张池子的东财原始字段清单(zt / zb / dt / yzt 昨日涨停);没取过、池子为空或用的候补 = None(不知道)。"""
     return _FIELDS.get((kind, compact(day)))
 
 
-def pool(kind: str, day: str) -> list[dict]:
-    """某日某一池的明细(zt 涨停 / zb 炸板 / dt 跌停)。取数失败照样抛出,空池返回 [](由调用方决定空意味着什么)。
-    定稿的日子所有进程读同一份存档(见上面「定稿池子」)。"""
-    d = compact(day)
-    key = (kind, d)
-    rows = _cached(key)
-    if rows is None:
-        raw, final = _day_raw(kind, d)
-        if raw:
-            _FIELDS[key] = _keys(raw)
-        _check_required(kind, raw)
-        row = _API[kind][2]
-        rows = [r for r in (row(p) for p in raw) if r is not None]
-        _POOL[key] = (rows, time.monotonic(), final)
+def _scoped(p: LP.Pool, rows: list[dict]) -> list[dict]:
+    """这次取数要整份按沪深算(用到的池子有的不含北交所)时去掉北交所(见 fetch_endpoint 的重算)。"""
+    cap = current_capture()
+    if cap is not None and cap.hs_only and p.scope == "all":
+        return [r for r in rows if r["board"] != "北交所"]
     return rows
+
+
+def pool_info(kind: str, day: str) -> LP.Pool:
+    """某天某一池的名单和它的来源、缺哪些列、齐不齐(取不到照样抛出)。"""
+    return LP.get(kind, compact(day))
+
+
+def _known_pool(kind: str, day: str) -> Optional[LP.Pool]:
+    """本进程里读过的那一份(读数的行就是从它整理出来的);没读过 = None。只看,不取数。"""
+    d = compact(day)
+    hit = _SETTLED.get(d) if kind == "yzt" else _MAPPED.get((kind, d))
+    return hit[0] if hit is not None else LP.cached(kind, d)
+
+
+def missing_of(kind: str, day: str) -> tuple[str, ...]:
+    """某天某一池缺的列(东财原文字段名,如 zbc 开板次数、hybk 行业);东财原文的 = ()。没读过 = ()(只看读过的那份,不取数)。"""
+    p = _known_pool(kind, day)
+    return p.missing_fields if p is not None else ()
+
+
+def lacks(kind: str, day: str, *fields: str) -> Optional[str]:
+    """这几列里有缺的 → 一句「东财没取到,用的同花顺:没有开板次数」式的原因;都有 = None。读了池子、用这几列之前问一句,缺了就写缺。"""
+    p = _known_pool(kind, day)
+    gone = [f for f in fields if p is not None and f in p.missing_fields]
+    if p is None or not gone:
+        return None
+    head = p.notes[0] if p.notes else f"用的{LP.SOURCE_LABEL.get(p.source, p.source)}"
+    return f"{head}:没有{'、'.join(dict.fromkeys(LP.FIELD_LABEL.get(f, f) for f in gone))}"
+
+
+def opt_int(v: Any) -> Optional[int]:
+    """计数列(开板次数、连续跌停天数):缺 = None,不当 0。"""
+    return None if v is None else int(v)
+
+
+def hs_scope(day: str, kinds: tuple[str, ...] = ("zt", "zb", "dt")) -> bool:
+    """这一天这几张池子是不是只有沪深(用的同花顺,或这次取数整份按沪深算):北交所那一档要写「没算」,不能写 0。"""
+    cap = current_capture()
+    if cap is not None and cap.hs_only:
+        return True
+    return any((p := _known_pool(k, day)) is not None and p.scope == "hs" for k in kinds)
+
+
+def pool(kind: str, day: str) -> list[dict]:
+    """某日某一池的明细(zt 涨停 / zb 炸板 / dt 跌停)。取数失败照样抛出,空池返回 [](由调用方决定空意味着什么)。"""
+    d = compact(day)
+    p = LP.get(kind, d)
+    hit = _MAPPED.get((kind, d))
+    if hit is None or hit[0] is not p:
+        if p.source == LP.EM and p.rows:
+            _FIELDS[(kind, d)] = _keys(p.rows)
+        hit = (p, [r for r in (_ROW[kind](x) for x in p.rows) if r is not None])
+        _MAPPED[(kind, d)] = hit
+    return _scoped(p, hit[1])
 
 
 def pools(day: str) -> Optional[dict]:
@@ -431,12 +455,11 @@ def zt_pool(day: str) -> Optional[list[dict]]:
         return None
 
 
-_SETTLED: dict[str, tuple[list[dict], float, bool]] = {}   # 日期 → (行, 取到的时刻, 是否定稿)
-_SETTLED_NORET: dict[str, list[dict]] = {}   # 代码有效、但当天涨跌幅缺的行(只用来算覆盖率)
+_SETTLED: dict[str, tuple[LP.Pool, list[dict], list[dict]]] = {}   # 日期 → (名单, 有涨跌幅的行, 代码有效但当天涨跌幅缺的行)
 
 
 def settled_pool(day: str) -> Optional[list[dict]]:
-    """`day` 那一场的定稿记录:昨日涨停股在 `day` 当天的表现(东财「昨日涨停」池)。
+    """`day` 那一场的定稿记录:昨日涨停股在 `day` 当天的表现(东财「昨日涨停」池;东财没取到时按上一交易日定稿的涨停名单本机算)。
 
     每行自带 ret(该股在 day 的涨跌幅)、prev_boards、close、limit_price —— 「昨天进去的人赚不赚钱」这一整段
     不需要实时行情也算得出,而且任何历史日期都取得到。🔴 复盘类指标必须优先走这条路:实时行情一开盘就变成
@@ -444,38 +467,34 @@ def settled_pool(day: str) -> Optional[list[dict]]:
     ⚠️ 只覆盖昨日**涨停**那批,不含昨日炸板股。
     """
     d = compact(day)
+    try:
+        p = LP.get("yzt", d)
+    except Exception:  # noqa: BLE001
+        return None
     hit = _SETTLED.get(d)
-    if hit is None or not (hit[2] or (time.monotonic() - hit[1] < _LIVE_TTL and not pool_is_final(d))):
-        try:
-            raw, final = _day_raw("yzt", d)
-        except Exception:  # noqa: BLE001
-            return None
-        if raw:
-            _FIELDS[("yzt", d)] = _keys(raw)
-        try:
-            _check_required("yzt", raw)
-        except RuntimeError:
-            return None
+    if hit is None or hit[0] is not p:
+        if p.source == LP.EM and p.rows:
+            _FIELDS[("yzt", d)] = _keys(p.rows)
         rows: list[dict] = []
         noret: list[dict] = []
-        for p in raw:
-            r = _base(p)
+        for x in p.rows:
+            r = _base(x)
             if r is None:
                 continue
-            r.update({"prev_boards": _int(p.get("ylbc")) or 1, "seal_time": hhmmss(p.get("yfbt")),
-                      "limit_price": _price(p.get("ztp")), "zt_stat": _stat(p)})
+            r.update({"prev_boards": _at_least_one(x.get("ylbc")), "seal_time": hhmmss(x.get("yfbt")),
+                      "limit_price": _price(x.get("ztp")), "zt_stat": _stat(x)})
             (rows if r["ret"] is not None else noret).append(r)
-        if not rows:
-            return None
-        _SETTLED[d], _SETTLED_NORET[d] = (rows, time.monotonic(), final), noret
-        return rows
-    return hit[0]
+        hit = (p, rows, noret)
+        _SETTLED[d] = hit
+    rows = _scoped(hit[0], hit[1])
+    return rows or None
 
 
 def settled_cov(day: str, n: int, scope: Optional[Callable[[dict], bool]] = None) -> dict:
     """定稿记录算出的指标的样本说明:`n` 只有涨跌幅;同一范围里缺涨跌幅的也算进名单。
     🔴 缺的行原来被悄悄丢掉、却报覆盖率 100%(partial=False 会进长期缓存)。"""
-    miss = sum(1 for r in _SETTLED_NORET.get(compact(day), []) if scope is None or scope(r))
+    hit = _SETTLED.get(compact(day))
+    miss = sum(1 for r in (_scoped(hit[0], hit[2]) if hit else []) if scope is None or scope(r))
     total = n + miss
     return {"sample": n, "coverage": n, "expected_sample": total,
             "coverage_rate": round(n / total, 3) if total else None, "partial": miss > 0}

@@ -17,7 +17,7 @@ import { StockLink } from "@/components/StockLink";
 export function firstBoardPrompt(date: string, s: FirstBoardStock): string {
   return `交易日(${date})A 股首板涨停股「${s.name}(${s.code})」的客观数据:\n` +
     `收盘价 ${finite(s.close) ?? "未知"} 元,当日涨幅 ${signed(s.ret)},首次封板时间 ${hhmm(s.first_seal)},` +
-    `炸板 ${s.broken_times} 次,成交额 ${yi(s.amount)},流通市值 ${yi(s.float_cap)},` +
+    `${s.broken_times === null ? "开板次数缺(用的候补来源没有这一列)" : `炸板 ${s.broken_times} 次`},成交额 ${yi(s.amount)},流通市值 ${yi(s.float_cap)},` +
     `所属行业 ${s.sector || "未知"},涨停原因题材:${s.reason || "(暂缺,需要自查)"}。\n\n` +
     "请深入分析这只股票在该交易日涨停的原因:\n" +
     "1. 查询该交易日及之前的新闻研报,结合题材串说明可能驱动;源站归因不是公司确认事实,不得用之后的新闻倒推当天原因;没有查到就直接说「新闻研报尚未核实」。\n" +
@@ -56,7 +56,7 @@ export function FirstBoardPanel({ fb, embedded, stockNotes }: { fb: FirstBoardRe
           "「行业」经常只有四个字 —— 是上游把名字截到四字，不是这里显示不全；怕猜错所以不替它补全称。"
         } />
         <span className="text-xs text-muted-foreground">
-          涨停 {fb.total_limit_up ?? "—"} 家 · 首板 {fb.first_count ?? "—"} 家{(fb.rebound_count ?? 0) > 0 && `（其中反包 ${fb.rebound_count}）`} · 客观公开榜单，非推荐 / 非预测
+          涨停 {fb.total_limit_up ?? "—"} 家 · 首板 {fb.first_count ?? "—"} 家{fb.rebound_count === null ? "（反包判断不了：缺涨停统计）" : (fb.rebound_count ?? 0) > 0 && `（其中反包 ${fb.rebound_count}）`} · 客观公开榜单，非推荐 / 非预测
         </span>
       </div>
       {fb.reason_note && !selected && (
@@ -99,7 +99,7 @@ export function FirstBoardPanel({ fb, embedded, stockNotes }: { fb: FirstBoardRe
                     {s.rebound && <span className="ml-1 rounded bg-warn/15 px-1 text-micro font-bold text-warn">反包</span>}
                   </td>
                   <td className="whitespace-nowrap px-2 py-1.5 font-mono text-3">{hhmm(s.first_seal)}</td>
-                  <td className="num whitespace-nowrap px-2 py-1.5">{s.broken_times > 0 ? <span className="text-warn">{s.broken_times} 次</span> : <span className="text-3">0</span>}</td>
+                  <td className="num whitespace-nowrap px-2 py-1.5">{s.broken_times === null ? <span className="text-3" title="用的候补来源没有开板次数">缺</span> : s.broken_times > 0 ? <span className="text-warn">{s.broken_times} 次</span> : <span className="text-3">0</span>}</td>
                   <td className="px-2 py-1.5 num">{finite(s.close) ?? "—"}</td>
                   <td className={cn("px-2 py-1.5 num", pctColor(s.ret))}>{signed(s.ret)}</td>
                   <td className="whitespace-nowrap px-2 py-1.5 num text-muted-foreground" style={selected && s.amount != null ? {

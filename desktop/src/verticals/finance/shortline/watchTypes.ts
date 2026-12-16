@@ -99,7 +99,7 @@ export interface VolumeRead {
   closed: boolean; reason: string | null;
 }
 export interface BreadthData { date: string; dist: Distribution | null; dist_reason: string | null; volume: VolumeRead; notes: string[] }
-export interface ThemeStock { code: string; name: string; boards: number; label: string; first_seal: string | null; broken_times: number; pct: number | null; board: string }
+export interface ThemeStock { code: string; name: string; boards: number; label: string; first_seal: string | null; broken_times: number | null; pct: number | null; board: string }
 export interface ThemeColumn { tag: string; limit_up: number; limit_down: number | null; highest: number; stocks: ThemeStock[] }
 export interface ThemeLimitsData {
   date: string; prev_date: string | null; settled: boolean;
@@ -360,7 +360,7 @@ export interface StockDetail {
   fund: ThemeDetail["fund"]; fund_reason: string | null;
   tried?: DetailTried;
 }
-export type SealRow = [code: string, seal_fund_yuan: number | null, boards: number, first_seal: string | null, last_seal: string | null, broken_times: number];
+export type SealRow = [code: string, seal_fund_yuan: number | null, boards: number, first_seal: string | null, last_seal: string | null, broken_times: number | null];
 
 // ---- 盯盘轮询（shortline_watch 的 POST {action:"poll"}）返回里新增的 events 字段：WatchEvent[]（后端 watch_events.ts）
 export type WatchEventKind = "vane_limit" | "market" | "grade" | "new_theme" | "position";
@@ -556,7 +556,7 @@ export interface ThemePick { code: string; name: string }
 export interface PicksView { themes: ThemePick[]; version: number; updated_at: string | null; limits: { themes: number } }
 
 // ---- 取数候补（后端 source_fallback.ts、theme_em_supplement.ts；shortline_watch_themes 的 data_sources / sources_status / flow.tried / detail.tried）
-export type SourceId = "tencent" | "em_push2" | "em_relay" | "sina" | "local";
+export type SourceId = "tencent" | "em_push2" | "em_relay" | "em_push2ex" | "em_datacenter" | "em_search" | "ths" | "sina" | "szse" | "sse" | "local";
 /** 候补顺序里的一个源这一次的情况：used 用了它；failed 试了没取到；cooling 上次失败还在冷却、这次没试；skipped 没轮到或不适用 */
 export interface TriedSource { source: SourceId; label: string; state: "used" | "failed" | "cooling" | "skipped"; reason: string | null }
 export interface DetailTried { minute: TriedSource[]; kline: TriedSource[]; fund: TriedSource[] }

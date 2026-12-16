@@ -210,7 +210,7 @@ test("落盘只由负责的进程做：10:30 / 14:30 开仓判定定格（不回
     // 涨停股逐分钟封单金额：一分钟一行，追加写
     const seal = fs.readFileSync(sealMinutesFile(ctx.dataRoot, DAY), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { t: string; n: number; pool_date: string; rows: unknown[][] });
     assert.deepEqual(seal.map((x) => [x.t, x.n, x.pool_date]), [["10:29", 3, DAY], ["10:31", 3, DAY], ["10:45", 3, DAY], ["14:40", 3, DAY]]);
-    assert.deepEqual(seal[0]!.rows, [["000001", 320_000_000, 3, "094000", "101500", 1], ["000002", null, 1, "093100", null, 0], ["000003", null, 1, "100500", null, 0]], "[代码, 封单金额(元), 连板数, 首封, 最后封板, 炸板次数]；源站没给封单金额是 null，不是 0");
+    assert.deepEqual(seal[0]!.rows, [["000001", 320_000_000, 3, "094000", "101500", 1], ["000002", null, 1, "093100", null, null], ["000003", null, 1, "100500", null, null]], "[代码, 封单金额(元), 连板数, 首封, 最后封板, 炸板次数]；源站没给封单金额、炸板次数（同花顺候补没有这一列）是 null，不是 0");
     assert.equal(appendSealMinute(ctx.dataRoot, "2026-10-13", "10:00", "x", LADDER), false, "涨停池不是这一天的不记");
     assert.equal(appendSealMinute(ctx.dataRoot, DAY, "10:00", "x", { ...LADDER, levels: [] }), false, "涨停池是空的不记");
     const none = freezeGate(ctx.dataRoot, "2026-10-13", "10:31:00", "x", { ...m.read, score: null }, CFG.gate);

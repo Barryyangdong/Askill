@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fetchEndpoint, ServiceError, type ServiceContext } from "../../service.ts";
 import { readRawDoc } from "../candidates.ts";
-import { parsePool, parseReasons, type ZtStock } from "../review_tiers.ts";
+import { parsePool, parseReasons, poolMeta, type ZtStock } from "../review_tiers.ts";
 import { dayFetch, noteValue, registerDayValue, stampOf } from "../shortline/day_inputs.ts";
 import { latestUniverse, universeDates, universeFile } from "../shortline/theme_universe.ts";
 import { marketQuotes, type MarketQuote } from "../shortline/market_scan.ts";
@@ -114,6 +114,7 @@ export async function marketOf(ctx: ServiceContext, day: string, signal: AbortSi
   ]);
   const stocks = parsePool(poolDoc);
   if (!stocks) notes.push("涨停池没取到（盘前、休市日如此），涨停和封板时间这次标不出来");
+  else if (poolMeta(poolDoc).scope === "hs") notes.push("涨停池这次用的同花顺（只有沪深），北交所的票标不出涨停");
   const pool = new Map((stocks ?? []).map((s) => [s.symbol, s]));
   const reasons = parseReasons(reasonDoc);
   if (!reasonDoc) notes.push("涨停原因没取到，题材词表只用题材名单");

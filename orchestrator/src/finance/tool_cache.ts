@@ -1,4 +1,4 @@
-/** UI chart results only: no persistent or shared-account data, no shared processes. 沪深个股日 / 周 / 月 K 线另走 kline_chart.ts(数据根里的文件缓存)。 */
+/** UI chart results only: no persistent or shared-account data, no shared processes. 沪深京个股日 / 周 / 月 K 线另走 kline_chart.ts(数据根里的文件缓存)。 */
 import path from "node:path";
 import type { Plugin } from "../plugin.ts";
 import type { ServiceContext } from "../service.ts";

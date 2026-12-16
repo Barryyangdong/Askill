@@ -7,6 +7,9 @@
       → mappers.<mapper>(result, ctx) 产出 evidence / extra / missing → 状态与退出码(0 ok / 2 partial / 3 failed)。
 端点级守卫:enabled=false 或需鉴权而环境变量缺失 → failed + 明确原因(不静默);上游函数抛 DataNotAvailable → failed(该日无数据);
           抛 NotYetPublished(它的子类:当天数据源站还没到发布时刻)→ 同样 failed,另标 extra.not_yet_published。
+失败的原因分类(给编排器按原因记来源健康):extra.fail_kind = bad_params(端点名 / 代码 / 参数不对、端点停用或缺鉴权配置)
+          或 not_available(该日 / 该标的没有数据、还没发布);别的失败不标,按来源坏了算。
+演练:这次取数里被演练开关(source_drill.py)拦下的来源进 extra.drill_blocked,来源尝试里这些来源的「坏了」改记 disabled。
 """
 from __future__ import annotations
 
@@ -26,6 +29,7 @@ from common import atomic_write_json, finish, lib_versions, norm_ticker, now_iso
 from sources._http import DataNotAvailable, NotYetPublished, assert_us_ticker, capture, norm_hk  # noqa: E402
 from core.stdio_utf8 import force_utf8_stdio  # noqa: E402
 import shared_throttle  # noqa: E402
+import source_drill  # noqa: E402
 
 REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
 REGISTRY_PATH = os.path.join(REPO_ROOT, "datasources", "registry.json")
@@ -71,22 +75,26 @@ def run_request(endpoint: str, symbol_in: str = "MARKET", args_text: str = "{}",
     if not ep:
         res = result_skeleton(endpoint, str(symbol_in), "")
         record_error(res, "registry", endpoint, KeyError(f"注册表无端点 {endpoint}"))
+        res["extra"]["fail_kind"] = "bad_params"
         return res
     try:
         symbol, market = resolve_symbol(ep, symbol_in)
     except ValueError as e:
         res = result_skeleton(ep["id"], str(symbol_in), "")
         record_error(res, "input", "symbol", e)
+        res["extra"]["fail_kind"] = "bad_params"
         return res
     res = result_skeleton(ep["id"], symbol, market)
     res["extra"]["endpoint"] = {"layer": ep.get("layer"), "source": ep.get("source"), "compliance": ep.get("compliance"), "title": ep.get("title")}
     if not ep.get("enabled", True):
         record_error(res, ep.get("source", "?"), ep["id"], RuntimeError(f"端点默认禁用({ep.get('disabled_reason', '见 registry')})"))
+        res["extra"]["fail_kind"] = "bad_params"
         return res
     need = ep.get("auth_env")
     if need and not os.environ.get(need):
         where = ";桌面版可在「接入 AI」页填 SEC 联系方式(英文姓名和邮箱)" if need == "VRA_SEC_CONTACT" else ""
         record_error(res, ep.get("source", "?"), ep["id"], RuntimeError(f"端点需要环境变量 {need}(未设置{where})"))
+        res["extra"]["fail_kind"] = "bad_params"
         return res
     try:
         cli_args = json.loads(args_text or "{}")
@@ -97,6 +105,7 @@ def run_request(endpoint: str, symbol_in: str = "MARKET", args_text: str = "{}",
         extra_args.update(cli_args)
     except ValueError as e:
         record_error(res, "input", "args", e)
+        res["extra"]["fail_kind"] = "bad_params"
         return res
 
     mod_name, fn_name = ep["module"], ep["function"]
@@ -116,8 +125,10 @@ def run_request(endpoint: str, symbol_in: str = "MARKET", args_text: str = "{}",
 
     ctx: dict[str, Any] = {"script": ep["id"], "symbol": symbol, "market": market, "source": ep.get("source", mod_name),
                            "endpoint": ep.get("endpoint_label", fn_name), "as_of": None, "timeout": timeout, "ep": ep, "args": extra_args}
+    source_drill.take_blocked()   # 清掉上一次取数里拦下的记录(常驻进程依次处理多个请求)
     try:
         with capture(out_dir, ctx["source"], ctx["endpoint"]) as cap:
+            ctx["attempts"] = cap.attempts   # 同一个列表:源函数中途抛错,已经记下的尝试照样进信封
             call_args = dict(extra_args)
             if ep.get("symbol_kind", "cn6") != "none":
                 call_args[ep.get("symbol_param", "code")] = symbol
@@ -130,6 +141,11 @@ def run_request(endpoint: str, symbol_in: str = "MARKET", args_text: str = "{}",
                 # 只读、且只读编排器自己的确定性产物;端点必须在注册表显式声明 pass_out_dir。
                 call_args["out_dir"] = out_dir
             result = fn(**call_args)
+            if not cap.hs_only and _mixed_scope(cap.pools):
+                # 用到的池子有的不含北交所(同花顺候补),有的含:整份按沪深重算一遍(池子都在进程里记着,不再取数)。
+                # 一份读数里各池子范围不一样,晋级率、炸板率这类比值就是错的(取数路由表第 1 条:同一窗口不混来源)
+                cap.hs_only = True
+                result = fn(**call_args)
             ctx["raw_ref"] = cap.last_raw_ref
             ctx["raws"] = cap.raws
             mapped = mapper(result, ctx)  # mapper 也在 capture 内:extracted() / record_raw() 仍能落盘
@@ -139,9 +155,12 @@ def run_request(endpoint: str, symbol_in: str = "MARKET", args_text: str = "{}",
         res["missing"].extend(mapped.get("missing", []))
         res["primary_source"] = ctx["source"]
         res["used_sources"].append(ctx["source"])
+        short = _pool_notes(res, cap)
         status = mapped.get("status")
         if status is None:
             status = "ok" if res["evidence"] and not res["missing"] else ("partial" if res["evidence"] else "failed")
+        elif status == "ok" and short:
+            status = "partial"
         res["status"] = status
         if status != "ok" and mapped.get("degraded"):
             res["extra"]["degraded"] = mapped["degraded"]
@@ -151,16 +170,68 @@ def run_request(endpoint: str, symbol_in: str = "MARKET", args_text: str = "{}",
         record_error(res, ctx["source"], ctx["endpoint"], e)
         res["extra"]["degraded"] = "该日数据源站还没发布(非错误,到点再取)"
         res["extra"]["not_yet_published"] = True
+        res["extra"]["fail_kind"] = "not_available"
     except DataNotAvailable as e:
         record_error(res, ctx["source"], ctx["endpoint"], e)
         res["extra"]["degraded"] = "该日 / 该标的无数据(非错误)"
+        res["extra"]["fail_kind"] = "not_available"
     except Exception as e:  # noqa: BLE001
         record_error(res, ctx["source"], ctx["endpoint"], e)
         res["extra"]["traceback_tail"] = redact_text(traceback.format_exc()[-600:])
     res["extra"]["raw_files"] = [r.get("raw_ref") for r in ctx.get("raws", []) if r.get("raw_ref")]
+    blocked = source_drill.take_blocked()
+    if blocked:
+        res["extra"]["drill_blocked"] = blocked
+        for a in ctx.get("attempts") or []:
+            if a.get("outcome") == "broken" and source_drill.group_of(str(a.get("source", ""))) in blocked:
+                a["outcome"] = "disabled"
+    if ctx.get("attempts"):
+        res["extra"]["source_attempts"] = ctx["attempts"]
     res["extra"]["provenance"] = lib_versions(*ep.get("libs", []))
     res["fetched_at"] = now_iso()
     return res
+
+
+def _mixed_scope(pools: list) -> bool:
+    scopes = {p.get("scope") for p in pools}
+    return "hs" in scopes and "all" in scopes
+
+
+def _pool_notes(res: dict, cap: Any) -> bool:
+    """这次用到的涨停 / 炸板 / 跌停 / 昨日涨停池:不齐的(候补、核对对不上、还没核对)写进缺口(整份就是 partial,
+    快照和复盘数据仓都不当定稿);齐的但不是东财原文的(过了东财保留期按同花顺定稿)写进说明;实际来源进 used_sources。
+    返回有没有不齐的。"""
+    seen: set = set()
+    short = False
+    notes: list[str] = []
+    fallback: list[str] = []      # 给页面「更新时间」那里的一句一句:只写用了候补的(东财原文的不写)
+    for p in cap.pools:
+        key = (p["kind"], p["date"], p["source"], p["complete"])
+        if key in seen:
+            continue
+        seen.add(key)
+        text = ";".join(p.get("notes") or [])
+        hs = "(只有沪深,不含北交所)" if p.get("scope") == "hs" else ""
+        if not p["complete"]:
+            short = True
+            res["missing"].append({"field": f"{p['kind']}_pool", "period": p["date"], "reason": f"{p['label']}不齐{hs}" + (f":{text}" if text else "")})
+        elif p["source"] != "em_push2ex" or text:
+            notes.append(f"{p['date']} {p['label']}{hs}:{text}" if text else f"{p['date']} {p['label']}{hs}")
+        if p["source"] != "em_push2ex":
+            first = (p.get("notes") or [""])[0]
+            fallback.append(f"{p['date']} {p['label']}:{first or '用的' + p['source']}{hs}")
+            if p["source"] not in res["used_sources"]:
+                res["used_sources"].append(p["source"])
+    if cap.hs_only:
+        notes.append("用到的池子有的是同花顺的(不含北交所),这次整份按沪深算,北交所的票都去掉了")
+        fallback.append("这次整份按沪深算(用到的名单有的只有沪深),北交所的票没算")
+    if notes:
+        res["extra"]["pool_notes"] = notes
+    if fallback:
+        res["extra"]["fallback_notes"] = list(dict.fromkeys(fallback))
+    if cap.pools:
+        res["extra"]["pools"] = [p for p in cap.pools]
+    return short
 
 
 def exit_code_of(res: dict) -> int:

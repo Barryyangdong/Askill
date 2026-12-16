@@ -9,6 +9,7 @@
  * 用于这一屏自己的整理动作(比如把旧格式的台账记录转成新格式,先备份)。
  * 🔴 读(run)永远不写盘;要写就走 act —— 写操作与台账写入同一套防护(只认 POST + JSON + Bearer)。
  */
+import { withFallbackNotes } from "./fallback_notes.ts";
 import { ServiceError, type ServiceContext } from "./service.ts";
 import { snapshots } from "./snapshots.ts";
 
@@ -68,7 +69,8 @@ export function listViews(): { id: string; label: string }[] {
 export async function runView(ctx: ServiceContext, id: string, query: Record<string, string>, signal: AbortSignal): Promise<unknown> {
   const v = views.get(id);
   if (!v) throw new ServiceError("not_found", `没有这个视图:${id}`);
-  return v.run(ctx, query, signal);
+  // 这一屏用了候补来源的说明挂在结果上(fallback_notes),页面在更新时间那里写明
+  return withFallbackNotes(() => v.run(ctx, query, signal));
 }
 
 export async function runViewAction(ctx: ServiceContext, id: string, body: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {

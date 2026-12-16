@@ -247,17 +247,16 @@ def nbs_pmi_map(result: dict, ctx: dict) -> dict:
 
 # ---------- 交易所备源 ----------
 def dragon_tiger_backup_map(result: dict, ctx: dict) -> dict:
-    day = (result or {}).get("date") or today_str()
-    sz = (result or {}).get("szse") or []
-    sse = (result or {}).get("sse_raw") or ""
-    evs = [ev(ctx, "dragon_tiger_szse_count", len(sz), "条", day, currency="n/a", raw_ref=result.get("_raw_sz"), note="深交所交易公开信息" + ("" if result.get("tls_verified", True) else ";TLS 证书未校验(VRA_ALLOW_INSECURE_TLS 已开)")),
-           ev(ctx, "dragon_tiger_sse_text_lines", len([ln for ln in sse.split("\n") if ln.strip()]), "行", day, currency="n/a", raw_ref=result.get("_raw_sse"), note="上交所交易公开信息全文(见 raw)")]
-    for r in sz:
-        rk = f"{r.get('code')}|{str(r.get('reason', ''))[:30]}"
-        evs.append(ev(ctx, "dragon_tiger_szse_member", f"{r.get('code')} {r.get('name')}", "text", day, currency="n/a", record_key=rk, raw_ref=r.get("_raw"),
-                      note=f"{str(r.get('reason', ''))[:80]};成交金额原值={r.get('amount')}(深交所 cjje 字段,单位以其表头为准,见 raw)"))
-    st = None if (sz or sse.strip()) else "partial"
-    return out(evs, status=st, degraded=None if st is None else "两所当日均无公开信息(非交易日或未发布)")
+    """交易所龙虎榜原文:每只股票每个上榜原因一条证据(值 = 个股成交额,元);深交所 / 上交所没取到或还没公布写进缺口。"""
+    day = result["date"]
+    rows = result["rows"]
+    evs = [ev(ctx, "dragon_tiger_member_amount", r["amount"], "元", day, as_of=day, raw_ref=r["_raw"],
+              source={"SZ": "szse", "SH": "sse"}[r["board"]], record_key=f'{r["board"]}:{r["symbol"]}|{r["reason"][:40]}',
+              note=f'{r["name"]} · {r["reason"]}') for r in rows if r["amount"] is not None]
+    gaps = list(result["gaps"])
+    return out(evs, extra={"date": day, "rows": [{k: v for k, v in r.items() if k != "_raw"} for r in rows], "gaps": gaps},
+               missing=[{"field": "dragon_tiger_member", "period": day, "reason": gap} for gap in gaps],
+               status="partial" if evs and gaps else None, reason="；".join(gaps) or "两所这一天都没有交易公开信息(非交易日或还没公布)")
 
 
 def announcements_backup_map(result: list, ctx: dict) -> dict:

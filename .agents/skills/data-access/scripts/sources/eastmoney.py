@@ -11,8 +11,8 @@ from datetime import datetime, timedelta
 from typing import Any, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from common import EM_PUSH2_HOSTS, EM_PUSH2HIS_HOSTS, TZ_SH, UA, atomic_write_json, em_secid, norm_ticker  # noqa: E402
-from sources._http import current_capture, em, em_json, last_raw_ref, urlopen_bytes  # noqa: E402
+from common import EM_PUSH2_HOSTS, EM_PUSH2HIS_HOSTS, TZ_SH, UA, em_secid, norm_ticker  # noqa: E402
+from sources._http import em, em_json, last_raw_ref, urlopen_bytes  # noqa: E402
 
 
 def _multi_json(hosts: tuple, path: str, **kw):
@@ -593,14 +593,13 @@ def _settled_day(date: str) -> bool:
 
 # 🔴 收盘后上游还在改池子:2026-12-09 好当家(600467)炸板 8 次后 15:00:00 收盘那一刻回封,15:28 的涨停池里还没有它
 #    (还在炸板池),16:07 进了涨停池、开板次数记 7,17:32 再看成了 8。各进程各取各的,复盘侧栏(52)和盘面(53)就差了这一只。
-#    过了 _FINAL_AFTER(往日一律)这一天定稿:第一次取到的合并名单按日期存进共用数据区,之后所有进程、所有面板
-#    (盘面、天梯、近 5 天热度、情绪历史、每日复盘的涨停池)都读这一份,不再各取各的。
+#    过了 _FINAL_AFTER(往日一律)这一天定稿:核对过的合并名单按日期存进共用数据区,之后所有进程、所有面板读这一份
+#    (取数、核对、候补、存档都在 limit_pools.py)。
 _FINAL_AFTER = "17:00"   # 必须和编排器 settle_clock.ts 的 POOL_FINAL_HM 同值(有测试守着):快照、复盘数据仓都按它定稿
-_DAY_POOL_VERSION = 1
 
 
 def pool_is_final(date: str) -> bool:
-    """这一天的池子是否已定稿:往日,或今天过了 _FINAL_AFTER。"""
+    """这一天的池子是否到了定稿时刻:往日,或今天过了 _FINAL_AFTER。"""
     now = _now_sh()
     want, today = str(date).replace("-", ""), now.strftime("%Y%m%d")
     return want < today or (want == today and now.strftime("%H:%M") >= _FINAL_AFTER)
@@ -618,73 +617,24 @@ def day_pool_file(endpoint: str, date: str) -> str:
     return os.path.join(day_pool_dir(), d[:4], f"{d}-{endpoint}.json")
 
 
-def _read_day_pool(endpoint: str, date: str) -> Optional[dict]:
-    """存下的定稿 → 整份存档(pool、saved_at);没有、读不了、版本或日期对不上 = None。"""
-    path = day_pool_file(endpoint, date)
-    try:
-        with open(path, "rb") as f:
-            doc = json.loads(f.read())
-    except (OSError, ValueError):
-        return None
-    d = str(date).replace("-", "")
-    if not isinstance(doc, dict) or doc.get("version") != _DAY_POOL_VERSION or doc.get("endpoint") != endpoint or doc.get("date") != d:
-        return None
-    if not isinstance(doc.get("pool"), list):
-        return None
-    return doc
-
-
-def _record_pool(endpoint: str, date: str, pool: list, *, how: str, tries: int = 1, saved_at: Optional[str] = None) -> None:
-    """把这次交出去的名单原样记进本次运行的 raw/(标成中间产物,不冒充上游响应),外形和东财原文一样(data.pool)。
-    🔴 2026-12-16 查出:涨停分档、消息台的收盘消息复盘、交易日志的市场环境都按第一条证据读原文里的 data.pool。
-       原来定稿日记的是存档本身(顶层 pool),三处一律读成「池是空的」,网站从 12-10 前后起分档空了一周;
-       收盘后到定稿前记的是三次里最后那一次上游响应,恰好是少给的那次就少算。现在记的就是交出去的这份:
-       定稿日是存档,收盘后是三次的并集。"""
-    cap = current_capture()
-    if cap is None:
-        return
-    d = str(date).replace("-", "")
-    meta: dict[str, Any] = {"endpoint": endpoint, "date": d, "source": "eastmoney", "how": how, "tries": tries}
-    if saved_at:
-        meta["saved_at"] = saved_at
-    body = json.dumps({"data": {"pool": pool}, "pool_meta": meta}, ensure_ascii=False).encode("utf-8")
-    cap.record(body, "json", url=f"{'day-pool' if how == 'day_pool' else 'merged'}:{endpoint}/{d}", kind="extracted")
-
-
-def _day_pool_worth_saving(endpoint: str, date: str, pool: list) -> bool:
+def empty_pool_worth_saving(endpoint: str, date: str) -> bool:
     """空池不一定是真空:涨停池 / 昨日涨停池空 = 非交易日或数据还没出,不存;
-    炸板 / 跌停池真可能没有票,只在同一天的涨停池已经存过时才存空池。"""
-    if pool:
-        return True
+    炸板 / 跌停池真可能没有票,只在同一天的涨停池已经定稿时才存空池。"""
     return endpoint in ("getTopicZBPool", "getTopicDTPool") and os.path.exists(day_pool_file("getTopicZTPool", date))
 
 
-def _save_day_pool(endpoint: str, date: str, pool: list) -> None:
-    """原子写:并发的两个进程谁后写都是完整的一份(定稿后上游不再变,两份相同)。写不进去不影响这次取数。"""
-    try:
-        atomic_write_json(day_pool_file(endpoint, date), {"version": _DAY_POOL_VERSION, "endpoint": endpoint, "date": str(date).replace("-", ""),
-                                                          "saved_at": _now_sh().isoformat(timespec="seconds"), "pool": pool})
-    except OSError:
-        pass
+class PoolNotYet(RuntimeError):
+    """这一天的池子上游还没有(还没开盘、非交易日、数据还没出):不是故障,也不该去找候补。"""
 
 
-def _em_zt_api(endpoint: str, sort: str, date: str) -> list[dict]:
-    final = pool_is_final(date)   # 取数之前判定:取的那一刻还没定稿的名单不存
-    if final:
-        saved = _read_day_pool(endpoint, date)
-        if saved is not None:
-            _record_pool(endpoint, date, saved["pool"], how="day_pool", saved_at=saved.get("saved_at"))
-            return saved["pool"]
+def fetch_pool(endpoint: str, sort: str, date: str) -> list[dict]:
+    """东财某天某一池的原文行:收盘后取 _SETTLED_TRIES 次按代码合并,盘中取一次。只管东财,核对 / 候补 / 存档在 limit_pools.py。"""
     if not _settled_day(date):
         return _em_zt_api_once(endpoint, sort, date)
     merged: list = []
     for _ in range(_SETTLED_TRIES):
         merged.extend(_em_zt_api_once(endpoint, sort, date))
-    pool = _dedupe_pool(merged)
-    if final and _day_pool_worth_saving(endpoint, date, pool):
-        _save_day_pool(endpoint, date, pool)
-    _record_pool(endpoint, date, pool, how="merged", tries=_SETTLED_TRIES)
-    return pool
+    return _dedupe_pool(merged)
 
 
 def _em_zt_api_once(endpoint: str, sort: str, date: str) -> list[dict]:
@@ -692,7 +642,7 @@ def _em_zt_api_once(endpoint: str, sort: str, date: str) -> list[dict]:
     #    09:25 之前当天的池子必然是空的,直接报还没开盘(请求也不发)。
     now = _now_sh()
     if str(date).replace("-", "") == now.strftime("%Y%m%d") and now.strftime("%H:%M") < _POOL_FIRST_MATCH:
-        raise RuntimeError(f"东财{endpoint}:还没到 {_POOL_FIRST_MATCH} 集合竞价撮合,今天的池子还不可能有票")
+        raise PoolNotYet(f"东财{endpoint}:还没到 {_POOL_FIRST_MATCH} 集合竞价撮合,今天的池子还不可能有票")
     d = em_json(f"https://push2ex.eastmoney.com/{endpoint}", params={"ut": ZTB_UT, "dpt": "wz.ztzt", "Pageindex": 0, "pagesize": 10000, "sort": sort, "date": date}, headers=_REF, timeout=10)
     # 🔴 业务失败(参数错 / 令牌失效)是 HTTP 200 + rc 非 0 + data null(10-11 实测 rc=102 / 205):不能读成空池,否则炸板、跌停被写成 0 家
     rc = d.get("rc")
@@ -704,9 +654,10 @@ def _em_zt_api_once(endpoint: str, sort: str, date: str) -> list[dict]:
     # 🔴 上游对还没有数据的日子(周末 / 节假日 / 开盘前的今天)不报错,而是回最近一个交易日的池子(10-10 周六实测回 10-09 的 69 只)。
     #    qdate 是上游当前的行情日:请求日期晚于它 = 这一天上游还没数据。抛错而不是回空池:空池会被读成「0 家」。
     #    ⚠️ 历史日期的 qdate 照样是最新行情日(请求 0930 回的是 0930 的池子、qdate 却是 1009),不能拿它核对历史场次。
+    #    ⚠️ 过了保留期(约一个月)的往日回空池、rc=0(2026-12-16 实测 11-03 起都是空的),由 limit_pools 按日期判断、改用同花顺。
     q, want = str(data.get("qdate") or ""), str(date).replace("-", "")
     if len(q) == 8 and q.isdigit() and len(want) == 8 and want > q:
-        raise RuntimeError(f"东财还没有 {want} 的{endpoint}数据(上游最新行情日 {q}):非交易日、还没开盘或数据还没出")
+        raise PoolNotYet(f"东财还没有 {want} 的{endpoint}数据(上游最新行情日 {q}):非交易日、还没开盘或数据还没出")
     pool = data.get("pool")
     if pool is not None and not isinstance(pool, list):
         raise RuntimeError(f"东财{endpoint}返回格式不对(pool 不是列表)")
@@ -738,46 +689,75 @@ def _seal_at(p: dict) -> int:
         return 0
 
 
-def _zt_stat(p: dict) -> str:
+def _zt_stat(p: dict) -> Optional[str]:
     z = p.get("zttj") or {}
-    return f"{z.get('days', '?')}天{z.get('ct', '?')}板"
+    days, ct = z.get("days"), z.get("ct")
+    return f"{days}天{ct}板" if days is not None and ct is not None else None
+
+
+def _pool_rows(kind: str, date: str) -> list[dict]:
+    """四个池子端点共用:经 limit_pools 拿名单(东财为主,同花顺核对和候补),这次要整份按沪深算时去掉北交所。"""
+    from sources import limit_pools as LP   # 延迟导入:limit_pools 导入本模块
+    return LP.view(LP.get(kind, date)).rows
+
+
+def _ref_src(kind: str, date: str) -> tuple[Optional[str], str]:
+    """这张池子这次记进 raw/ 的那份(证据的 _raw)、东财以外的来源名(东财的不写)。"""
+    from sources import limit_pools as LP
+    pool = LP.cached(kind, date)
+    src = LP.SOURCE_LABEL.get(pool.source, "") if pool is not None and pool.source != LP.EM else ""
+    return LP.raw_ref_of(kind, date), src
+
+
+def _t(v) -> Optional[str]:
+    return _fmt_zt_time(v) if v not in (None, "", 0) else None
+
+
+def _div(v, by: float) -> Optional[float]:
+    return v / by if isinstance(v, (int, float)) else None
+
+
+def _r2(v) -> Optional[float]:
+    return round(v, 2) if isinstance(v, (int, float)) else None
 
 
 def em_zt_pool(date: Optional[str] = None) -> list[dict]:
-    """涨停池(date=YYYYMMDD):code/name/price/pct/amount/float_cap/turnover/limit_days/first_seal/last_seal/seal_fund(元)/break_times/industry/zt_stat"""
+    """涨停池(date=YYYYMMDD):code/name/price/pct/amount/float_cap/turnover/limit_days/first_seal/last_seal/seal_fund(元)/break_times/industry/zt_stat;
+    候补来源没有的列是 None,source 写明用了哪家(东财以外才写)。"""
     date = date or datetime.now(TZ_SH).strftime("%Y%m%d")
-    rows = [{"code": p["c"], "name": p["n"], "price": p["p"] / 1000, "pct": round(p["zdp"], 2), "amount": p["amount"], "float_cap": p["ltsz"], "turnover": round(p["hs"], 2),
-             "limit_days": p["lbc"], "first_seal": _fmt_zt_time(p["fbt"]), "last_seal": _fmt_zt_time(p["lbt"]), "seal_fund": p["fund"], "break_times": p["zbc"],
-             "industry": p.get("hybk", ""), "zt_stat": _zt_stat(p)} for p in _em_zt_api("getTopicZTPool", "fbt:asc", date)]
-    ref = last_raw_ref()
-    return [{**r, "_raw": ref} for r in rows]
+    rows = [{"code": p["c"], "name": p["n"], "price": _div(p.get("p"), 1000), "pct": _r2(p.get("zdp")), "amount": p.get("amount"), "float_cap": p.get("ltsz"),
+             "turnover": _r2(p.get("hs")), "limit_days": p.get("lbc"), "first_seal": _t(p.get("fbt")), "last_seal": _t(p.get("lbt")), "seal_fund": p.get("fund"),
+             "break_times": p.get("zbc"), "industry": p.get("hybk") or "", "zt_stat": _zt_stat(p)} for p in _pool_rows("zt", date)]
+    ref, src = _ref_src("zt", date)
+    return [{**r, "_raw": ref, "source": src} for r in rows]
 
 
 def em_zb_pool(date: Optional[str] = None) -> list[dict]:
     date = date or datetime.now(TZ_SH).strftime("%Y%m%d")
-    rows = [{"code": p["c"], "name": p["n"], "price": p["p"] / 1000, "limit_price": p["ztp"] / 1000, "pct": round(p["zdp"], 2), "turnover": round(p["hs"], 2),
-             "first_seal": _fmt_zt_time(p["fbt"]), "break_times": p["zbc"], "amplitude": round(p["zf"], 2), "speed": round(p["zs"], 2), "industry": p.get("hybk", ""), "zt_stat": _zt_stat(p)}
-            for p in _em_zt_api("getTopicZBPool", "fbt:asc", date)]
-    ref = last_raw_ref()
-    return [{**r, "_raw": ref} for r in rows]
+    rows = [{"code": p["c"], "name": p["n"], "price": _div(p.get("p"), 1000), "limit_price": _div(p.get("ztp"), 1000), "pct": _r2(p.get("zdp")), "turnover": _r2(p.get("hs")),
+             "first_seal": _t(p.get("fbt")), "break_times": p.get("zbc"), "amplitude": _r2(p.get("zf")), "speed": _r2(p.get("zs")), "industry": p.get("hybk") or "",
+             "zt_stat": _zt_stat(p)} for p in _pool_rows("zb", date)]
+    ref, src = _ref_src("zb", date)
+    return [{**r, "_raw": ref, "source": src} for r in rows]
 
 
 def em_dt_pool(date: Optional[str] = None) -> list[dict]:
     date = date or datetime.now(TZ_SH).strftime("%Y%m%d")
-    rows = [{"code": p["c"], "name": p["n"], "price": p["p"] / 1000, "pct": round(p["zdp"], 2), "turnover": round(p["hs"], 2), "pe": p.get("pe"), "seal_fund": p["fund"],
-             "last_seal": _fmt_zt_time(p["lbt"]), "board_amount": p.get("fba"), "dt_days": p.get("days"), "open_times": p.get("oc"), "industry": p.get("hybk", "")}
-            for p in _em_zt_api("getTopicDTPool", "fund:asc", date)]
-    ref = last_raw_ref()
-    return [{**r, "_raw": ref} for r in rows]
+    rows = [{"code": p["c"], "name": p["n"], "price": _div(p.get("p"), 1000), "pct": _r2(p.get("zdp")), "turnover": _r2(p.get("hs")), "pe": p.get("pe"), "seal_fund": p.get("fund"),
+             "last_seal": _t(p.get("lbt")), "board_amount": p.get("fba"), "dt_days": p.get("days"), "open_times": p.get("oc"), "industry": p.get("hybk") or ""}
+            for p in _pool_rows("dt", date)]
+    ref, src = _ref_src("dt", date)
+    return [{**r, "_raw": ref, "source": src} for r in rows]
 
 
 def em_yzt_pool(date: Optional[str] = None) -> list[dict]:
     """昨日涨停池。⚠️ yfbt 实测是昨日**最后**封板时间(见 shortline_emotion.py),不是首封,字段叫 y_last_seal。"""
     date = date or datetime.now(TZ_SH).strftime("%Y%m%d")
-    rows = [{"code": p["c"], "name": p["n"], "price": p["p"] / 1000, "pct": round(p["zdp"], 2), "turnover": round(p["hs"], 2), "amplitude": round(p["zf"], 2), "speed": round(p["zs"], 2),
-             "y_last_seal": _fmt_zt_time(p["yfbt"]), "y_limit_days": p["ylbc"], "industry": p.get("hybk", ""), "zt_stat": _zt_stat(p)} for p in _em_zt_api("getYesterdayZTPool", "zs:desc", date)]
-    ref = last_raw_ref()
-    return [{**r, "_raw": ref} for r in rows]
+    rows = [{"code": p["c"], "name": p["n"], "price": _div(p.get("p"), 1000), "pct": _r2(p.get("zdp")), "turnover": _r2(p.get("hs")), "amplitude": _r2(p.get("zf")),
+             "speed": _r2(p.get("zs")), "y_last_seal": _t(p.get("yfbt")), "y_limit_days": p.get("ylbc"), "industry": p.get("hybk") or "", "zt_stat": _zt_stat(p)}
+            for p in _pool_rows("yzt", date)]
+    ref, src = _ref_src("yzt", date)
+    return [{**r, "_raw": ref, "source": src} for r in rows]
 
 
 def limit_up_sentiment(date: Optional[str] = None) -> dict:

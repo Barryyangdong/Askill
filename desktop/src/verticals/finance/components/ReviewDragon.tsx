@@ -1,6 +1,7 @@
 import { type ReactNode, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { DataState, Freshness } from "@/components/ui/DataState";
+import { fallbackNotesOf } from "../lib/fallbackNotes";
 import { ArrowDownUp, ChartNoAxesCombined, ListFilter } from "lucide-react";
 import { ContextHelp } from "@/components/ui/ContextHelp";
 import { ReviewPlot } from "@/components/ReviewPlot";
@@ -21,11 +22,14 @@ type Flow = Balance & { seats: Seat[] };
 type Board = "BJ" | "SZ" | "SH";
 type DragonRow = {
   symbol: string; name: string; board?: Board; pct: number | null; span?: 1 | 3 | null; reason?: string; seat_complete?: boolean;
+  /** 个股成交额（元）：单日榜是当天，多日榜是异常期间累计 */
+  amount?: number | null;
   total: Balance | null; hot: Flow | null; institution: Flow | null;
 };
 type PathPoint = {date:string;span:number|null;net:number|null;status:string;seats:Seat[]};
 type Estimate = { path?:PathPoint[];  name: string; symbol: string; stock: string; board?: Board; net: number | null; last_date: string; days: number };
-type Dragon = { date: string; rows: DragonRow[]; estimates: Estimate[]; gaps: string[]; source: string; fetched_at?: string };
+/** via = exchange：东财没取到，这一天用的交易所公开信息（只有名单、原因和成交额） */
+type Dragon = { date: string; rows: DragonRow[]; estimates: Estimate[]; gaps: string[]; source: string; fetched_at?: string; via?: "exchange" };
 type Scope = "total" | "hot" | "institution";
 type Metric = "turnover" | "net";
 type TrendPoint = { date: string } & Record<Scope, Record<Metric, number | null> | null>;
@@ -74,7 +78,7 @@ function useDragonData<T>(options: ReturnType<typeof dragonQuery.options> | Retu
     data: query.data as T | undefined,
     loading: query.isFetching,
     error: query.isError ? (query.error instanceof Error ? query.error.message : "暂未取得数据。") : "",
-    fresh: <Freshness at={query.dataUpdatedAt} fetching={query.isFetching && query.data !== undefined} error={query.isError ? "重取失败" : ""} onRetry={() => void query.refetch()} />,
+    fresh: <Freshness at={query.dataUpdatedAt} fetching={query.isFetching && query.data !== undefined} error={query.isError ? "重取失败" : ""} onRetry={() => void query.refetch()} notes={fallbackNotesOf(query.data)} />,
   };
 }
 
@@ -194,6 +198,9 @@ function DragonList({ day, trend }: PageProps & { trend: TrendState }) {
       </label>
     </div>
     {error && tab !== "estimates" && <p role="status" className="mb-2 text-xs text-warning">{error}</p>}
+    {data?.via === "exchange" && <p role="status" className="mb-2 text-xs text-warning">
+      东财龙虎榜没取到，这一天用的是深交所、上交所的交易公开信息：只有上榜名单、原因和成交额，在「总榜」里看；席位明细、买卖额和涨跌幅缺，不含北交所。
+    </p>}
     {tab === "estimates" ? <>
         <p className="mb-2 text-xs text-muted-foreground">近 15 个交易日 · 仅累计单日榜已识别的营业部披露。多日榜旁列，缺报不补零。标签不等于个人，净额不能推断持仓。</p>
         {!trend.data && estimates.length > 0 && <p role="status" className="mb-2 text-xs text-muted-foreground">
@@ -214,6 +221,7 @@ function DragonList({ day, trend }: PageProps & { trend: TrendState }) {
               {institution && <Sortable field="institution">机构净买</Sortable>}
               {tab === "joint" && <Sortable field="net">合计净买</Sortable>}
               {tab === "total" && <>
+                <th scope="col" className="px-2 py-2 text-right font-medium" title="个股成交额；多日榜是异常期间累计">成交额</th>
                 <th scope="col" className="px-2 py-2 text-right font-medium">买入额</th>
                 <th scope="col" className="px-2 py-2 text-right font-medium">卖出额</th>
                 <Sortable field="net">总净买入</Sortable>
@@ -237,6 +245,7 @@ function DragonList({ day, trend }: PageProps & { trend: TrendState }) {
                   {amount(combined(row), true)}
                 </td>}
                 {tab === "total" && <>
+                  <td className="px-2 py-2 text-right tabular-nums">{amount(row.amount)}</td>
                   <td className="px-2 py-2 text-right tabular-nums">{amount(row.total?.buy)}</td>
                   <td className="px-2 py-2 text-right tabular-nums">{amount(row.total?.sell)}</td>
                   <td className={cn("rv-scale px-2 py-2 text-right font-semibold tabular-nums", signColor(row.total?.net))}>

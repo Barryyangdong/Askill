@@ -13,7 +13,10 @@
 - 板块是东财自己的分类(概念 / 行业一二三级,BK 开头)。盯盘的题材名单只用腾讯那一套,东财板块只按名称映射过去补成分、当对照。
 - 市场:只给东财的市场号 f13(1 = 沪,0 = 深或北),不在这里按代码猜沪深北;上层用题材名单里带前缀的代码去对。
 
-只取数;取不到就抛错或标缺,不写成 0。
+个股分时(trends2)2026-12-16 开发机连得上 push2his,和腾讯分时逐分钟比过(沪主板、深主板、创业板、科创板、北交所):价、昨收一致;
+均价用东财自己给的 f58(和腾讯按累计成交额 ÷ 累计股数算的逐分钟差不过 0.001 元);成交量东财一律按手给(腾讯的科创板按股)。
+
+只取数;取不到就抛错或标缺,不写成 0。源站回得好好的、只是没有这只 / 这一天的序列,抛 DataNotAvailable,和被拦、超时分开。
 """
 from __future__ import annotations
 
@@ -25,7 +28,7 @@ from typing import Any, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import EM_PUSH2_HOSTS, EM_PUSH2HIS_HOSTS, TZ_SH, UA  # noqa: E402
-from sources._http import em  # noqa: E402
+from sources._http import DataNotAvailable, em  # noqa: E402
 from sources.mappers import ev, extracted, out  # noqa: E402
 
 # 转发排在前面:网站版服务器上 push2 / push2delay 的 clist 连接几乎全被断开(2026-12-15 线上逐个试过:板块榜、成分、逐只主力净额走 push2 全断,
@@ -400,9 +403,13 @@ def _minute(code: str) -> dict:
         point = {"time": p[0][11:], "price": price, "volume_cum": vol}
         if not _BK.fullmatch(code):
             point["amount_cum"] = amt
+            # f58:东财自己算的当日均价(累计成交额 ÷ 累计股数)。不用上面逐分钟按手取整的成交量累加了再除 —— 成交少的票(北交所)会差到 0.2%
+            avg = _f(p[7]) if len(p) > 7 else None
+            if avg is not None and avg > 0:
+                point["avg"] = avg
         points.append(point)
     if not points:
-        raise ValueError("东财分时是空的")
+        raise DataNotAvailable("分时是空的")
     return {"date": date, "prev_close": _f(d.get("preClose")), "points": points}
 
 
@@ -417,7 +424,7 @@ def _kline(code: str, count: int) -> dict:
             if None not in (o, c, h, lo):
                 bars.append({"date": p[0], "open": o, "close": c, "high": h, "low": lo, "volume": _f(p[5])})
     if not bars:
-        raise ValueError("东财日线是空的")
+        raise DataNotAvailable("日线是空的")
     return {"bars": bars[-count:]}
 
 
@@ -432,16 +439,17 @@ def _fund(code: str) -> dict:
             # f52 主力净流入、f55 大单净流入、f56 超大单净流入,当日累计,元
             points.append({"time": p[0][11:], "main_net_yuan": _f(p[1]), "super_net_yuan": _f(p[5]), "big_net_yuan": _f(p[4])})
     if not points:
-        raise ValueError("东财分钟资金流是空的")
+        raise DataNotAvailable("分钟资金流是空的")
     return {"date": date, "points": points}
 
 
 def board_series(codes: Any, parts: Any = None, count: int = 120) -> dict:
     """东财板块指数(BK 开头)或个股(sh600519 这种)的当日分时、日线、逐分钟主力净流入。只有 push2 这一路(转发接口没有序列)。
 
-    返回形状和 tx_board_series 一样:{boards: [{code, minute?: {date, prev_close, points:[{time, price, volume_cum, amount_cum?}]},
+    返回形状和 tx_board_series 一样:{boards: [{code, minute?: {date, prev_close, points:[{time, price, volume_cum, amount_cum?, avg?}]},
     fund?: {date, points:[{time, main_net_yuan, super_net_yuan, big_net_yuan}]}, kline?: {bars}, errors}], parts}。
-    分时的成交量、成交额东财给的是逐分钟的,这里累加成当日累计,和腾讯同一个形状。
+    分时的成交量(手)、成交额东财给的是逐分钟的,这里累加成当日累计,和腾讯同一个形状;个股另带东财自己算的均价 avg。
+    errors 里以 `DataNotAvailable:` 开头的是没有这只 / 这一天的这样;要的全没有数据时整个抛 DataNotAvailable,有别的错抛 ValueError。
     """
     if not isinstance(codes, list) or not 1 <= len(codes) <= SERIES_CODES_MAX or any(not isinstance(c, str) or not (_BK.fullmatch(c) or _STOCK.fullmatch(c)) for c in codes):
         raise ValueError(f"codes 须为 1..{SERIES_CODES_MAX} 个东财板块代码(BK 开头)或带市场前缀的个股代码")
@@ -462,7 +470,11 @@ def board_series(codes: Any, parts: Any = None, count: int = 120) -> dict:
                 b["errors"][p] = _why(e)
         boards.append(b)
     if all(len(b["errors"]) == len(set(want)) for b in boards):
-        raise ValueError(f"东财序列一样都没取到:{next(iter(boards[0]['errors'].values()))}")
+        errs = [x for b in boards for x in b["errors"].values()]
+        real = [x for x in errs if not x.startswith("DataNotAvailable:")]
+        if not real:
+            raise DataNotAvailable(errs[0].split(": ", 1)[-1])
+        raise ValueError(f"东财序列一样都没取到:{real[0]}")
     return {"boards": boards, "parts": list(dict.fromkeys(want))}
 
 

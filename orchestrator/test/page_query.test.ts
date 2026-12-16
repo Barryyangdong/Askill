@@ -255,7 +255,10 @@ test("复盘各查询只有收盘口径(带 live 被拒);盘中脉搏认 live,�
     ] : [{ id: "ev-9", field: "limit_up_count", value: 41, unit: "家", period: "2026-08-27", raw_ref: null, source: "test" }];
     return { envelope: { status: "ok", evidence, errors: [], missing: [] }, duration_ms: 1, cached: false, fetched_at: "2026-08-27T02:30:00.000Z" };
   }) as never;
-  const page = await pageQuery(ctx(), { query: "review_pulse", mode: "live" }, { fetch });
+  // 上下文先走垂类的 probe(真取交易日历、按此刻北京时间算时段):收盘后真取到就不是盘中,这条测试跟着钟点变。
+  // 给一个起不来的 Python,让 probe 取不到,走上面换掉的取数
+  const offline = { ...ctx(), python: path.join(os.tmpdir(), "vra-no-such-python") } as ServiceContext;
+  const page = await pageQuery(offline, { query: "review_pulse", mode: "live" }, { fetch });
   assert.equal(page.context?.live, true);
   assert.equal(page.context?.review_date, "2026-08-27", "盘中看今天");
   assert.deepEqual(page.blocks.map(block => [block.id, block.status]), [["sentiment", "ok"], ["breadth", "ok"]]);

@@ -15,9 +15,9 @@ import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { cleanReason } from "./api";
 import { safeArray } from "./format";
-import { POLL_MS, ReportLayout, RunControls, VersionBar, clock, unsavedNote, useRunActions } from "./ReviewTab";
+import { DataChangeNote, POLL_MS, ReportLayout, RunControls, VersionBar, clock, dataChangeNote, unsavedNote, useRunActions } from "./ReviewTab";
 import { useShortlineView } from "./useView";
-import type { ReviewRun, ReviewStage, SavedWeekly, WeeklyReviewResult } from "./viewTypes";
+import type { ReviewDataChange, ReviewRun, ReviewStage, SavedWeekly, WeeklyReviewResult } from "./viewTypes";
 import { ViewSlot } from "./ViewBits";
 import type { ViewTabProps } from "./WeeklyTab";
 
@@ -101,7 +101,7 @@ function useJournalOnce(): JournalView | null {
 }
 
 // ---------------------------------------------------------------- 周报正文
-type Shown = { date: string; settled: boolean | null; ai: string; gaps: string[]; stages: ReviewStage[]; when: string; days: string[] };
+type Shown = { date: string; settled: boolean | null; ai: string; gaps: string[]; stages: ReviewStage[]; when: string; days: string[]; changes?: ReviewDataChange[] };
 
 export function WeeklyBody({ v }: { v: Shown }) {
   return (
@@ -109,6 +109,7 @@ export function WeeklyBody({ v }: { v: Shown }) {
       <p className="flex flex-wrap items-center gap-x-2 text-micro text-3">
         <span>{[v.ai && `${v.ai} 写`, v.when, v.days.length ? `算进来的交易日 ${v.days.map(md).join("、")}` : ""].filter(Boolean).join(" · ")}</span>
       </p>
+      <DataChangeNote changes={v.changes} noun="周报" />
       {v.settled === false && (
         <p role="status" className="warn-icon text-caption text-warn">写的时候 {v.date} 还没收盘，那天的数字后来可能变了；收盘后可以再写一版。</p>
       )}
@@ -119,7 +120,7 @@ export function WeeklyBody({ v }: { v: Shown }) {
 }
 
 const fromRun = (x: ReviewRun, days: string[]): Shown => ({ ...x, days, when: `${clock(x.started_at)} 开始` });
-const fromSaved = (x: SavedWeekly): Shown => ({ ...x, stages: safeArray<ReviewStage>(x.sections), days: safeArray<string>(x.days), when: `${clock(x.finished_at || x.created_at)} 写完` });
+const fromSaved = (x: SavedWeekly): Shown => ({ ...x, stages: safeArray<ReviewStage>(x.sections), days: safeArray<string>(x.days), when: `${clock(x.finished_at || x.created_at)} 写完`, changes: safeArray<ReviewDataChange>(x.data_changes) });
 
 /** 页面显示哪一份(见 ReviewTab.shownReview):Agent 面板的上下文用同一个函数取 */
 export function shownWeekly(r: WeeklyReviewResult, pick: string | null): { running: ReviewRun | null; saved: SavedWeekly | null; index: number } {
@@ -169,8 +170,9 @@ export function weeklySummary(r: WeeklyReviewResult, pick: string | null = null)
   if (!v) return `${r.week_start} 起这一周还没写过 AI 周报。`;
   const n = safeArray<SavedWeekly>(r.versions).length;
   const which = n > 1 ? `;这一周写过 ${n} 版,这是${index === 0 ? "最新一版" : "用户选的较早一版,不是最新"}` : "";
+  const changed = dataChangeNote(v.data_changes, "周报");
   return [`${r.week_start} 起这一周的 AI 周报(截至 ${v.date},${clock(v.finished_at || v.created_at)} 写完${which}):`,
-    ...stageLines(safeArray<ReviewStage>(v.sections))].join("\n");
+    ...(changed ? [changed] : []), ...stageLines(safeArray<ReviewStage>(v.sections))].join("\n");
 }
 
 export function WeeklyReviewTab({ day }: ViewTabProps) {

@@ -96,7 +96,8 @@ export interface ThemeRow {
   sector: string; limit_up: number; first_boards: number; consec_boards: number;
   highest: number; broken: number; broken_rate: number | null;
   first_seal: string | null; last_seal: string | null;
-  names: { code: string; name: string; boards: number; first_seal: string; broken_times: number }[];
+  /** broken_times:开板次数;用了候补来源(同花顺,没有这一列)时是 null,写缺 */
+  names: { code: string; name: string; boards: number; first_seal: string; broken_times: number | null }[];
 }
 export interface ThemeStructure extends Base {
   themes?: ThemeRow[]; theme_count?: number; concentration?: number | null;
@@ -105,7 +106,7 @@ export interface ThemeStructure extends Base {
 export interface LedgerEvent {
   tag: string; code: string; name: string; board: string; boards: number;
   sector: string; ret: number | null; first_seal: string | null; last_seal: string | null;
-  broken_times: number; turnover?: number | null; note: string; prev_boards?: number;
+  broken_times: number | null; turnover?: number | null; note: string; prev_boards?: number;
 }
 export interface EventLedger extends Base {
   events?: LedgerEvent[]; count?: number;
@@ -138,7 +139,7 @@ export interface ThemeNode {
   first_seal: string | null; last_seal: string | null;
   prev_members: number; prev_still_up: number; prev_broken_or_down: number;
   continuation_rate: number | null;
-  members: { code: string; name: string; boards: number; label?: string; first_seal: string | null; broken_times: number }[];
+  members: { code: string; name: string; boards: number; label?: string; first_seal: string | null; broken_times: number | null }[];
 }
 export interface ThemeTree extends Base {
   source_note?: string;
@@ -153,13 +154,14 @@ export interface ThemesResult { date: string; prev_date?: string | null; settled
 export interface FirstBoardStock {
   code: string; name: string; board: string;
   close: number | null; ret: number | null; amount: number | null; float_cap: number | null;
-  sector: string; first_seal: string; broken_times: number;
-  label: string; rebound: boolean; reason: string;
+  sector: string; first_seal: string; broken_times: number | null;
+  /** 反包:涨停统计缺(用了候补来源)时是 null,判断不了 */
+  label: string; rebound: boolean | null; reason: string;
 }
 export interface FirstBoardResult {
   date: string; settled?: boolean;
   available: boolean; reason?: string;
-  total_limit_up?: number; first_count?: number; rebound_count?: number;
+  total_limit_up?: number; first_count?: number; rebound_count?: number | null;
   reason_available?: boolean; reason_covered?: number; reason_note?: string;
   stocks?: FirstBoardStock[];
 }
@@ -168,8 +170,8 @@ export interface FirstBoardResult {
 export interface LadderStock {
   code: string; name: string; board: string; boards: number;
   /** 「4板」或「5天4板」(反包) */
-  label: string; rebound: boolean;
-  first_seal: string; last_seal: string; broken_times: number;
+  label: string; rebound: boolean | null;
+  first_seal: string; last_seal: string; broken_times: number | null;
   seal_fund: number | null; amount: number | null; float_cap: number | null; turnover: number | null;
   reason: string; tags: string[];
 }

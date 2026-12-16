@@ -315,8 +315,10 @@ export const FINANCE_SCHEDULE: ScheduleDef = {
   // 短线的盘中快照:每一拍看一次是否到了快照时点(09:25 / 09:35 / 10:00 / 11:30 / 14:00 / 15:00)。
   // 动态导入:intraday.ts 反过来要用本文件的 pool / rowsOf,静态互相导入容易在加载顺序上出事
   // 每拍顺带检查最近 5 个交易日的收盘定稿是否存齐(后台进行、30 分钟最多一次、交易时段不做;程序启动后的第一拍就会查)
+  // 每拍顺带看是否到了已知答案自检的时刻(交易日 09:20 / 09:35 / 13:05 / 15:10 / 17:30,后台进行,见 self_check.ts)
   beat: async (b) => {
     (await import("./shortline/close_backfill.ts")).kickCloseBackfill(b.ctx, { now: b.now });
+    (await import("./self_check.ts")).kickSelfCheck(b.ctx, { now: b.now });
     return (await import("./shortline/intraday.ts")).intradayBeat(b);
   },
   jobs: [

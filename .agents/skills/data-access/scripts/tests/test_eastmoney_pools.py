@@ -1,4 +1,4 @@
-"""东财涨停 / 炸板 / 跌停池取数(`_em_zt_api`)和旧端点映射的失败语义。全程不联网。
+"""东财涨停 / 炸板 / 跌停池取数(`fetch_pool`,只管东财;核对、候补、定稿在 limit_pools)和旧端点映射的失败语义。全程不联网。
 
 和 Vibe AStock 同一套修正(2026-10-11 审计):上游回落到别的交易日、开盘前、业务错误都不能读成空池,
 涨停池为空不写成「0 只」。
@@ -24,11 +24,11 @@ def test_upstream_fallback_to_an_earlier_session_is_not_a_pool(monkeypatch):
     monkeypatch.setattr(em, "_now_sh", lambda: datetime(2026, 10, 11, 12, 0, tzinfo=TZ_SH))
     for day in ("20261010", "2026-10-12"):
         with pytest.raises(RuntimeError, match="还没有"):
-            em._em_zt_api("getTopicZTPool", "fbt:asc", day)
-    assert len(em._em_zt_api("getTopicZTPool", "fbt:asc", "20261009")) == 1
-    assert len(em._em_zt_api("getYesterdayZTPool", "zs:desc", "20260930")) == 1, "历史日期的 qdate 也是最新行情日,不能拦"
+            em.fetch_pool("getTopicZTPool", "fbt:asc", day)
+    assert len(em.fetch_pool("getTopicZTPool", "fbt:asc", "20261009")) == 1
+    assert len(em.fetch_pool("getYesterdayZTPool", "zs:desc", "20260930")) == 1, "历史日期的 qdate 也是最新行情日,不能拦"
     resp["data"].pop("qdate")
-    assert len(em._em_zt_api("getTopicZTPool", "fbt:asc", "20261010")) == 1, "没有 qdate 时不猜"
+    assert len(em.fetch_pool("getTopicZTPool", "fbt:asc", "20261010")) == 1, "没有 qdate 时不猜"
 
 
 @pytest.mark.parametrize("hm, blocked", [((9, 0), True), ((9, 24), True), ((9, 25), False), ((15, 0), False)])
@@ -41,11 +41,11 @@ def test_today_before_call_auction_match_is_refused_without_asking(monkeypatch, 
     monkeypatch.setattr(em, "_now_sh", lambda: datetime(2026, 10, 12, *hm, tzinfo=TZ_SH))
     if blocked:
         with pytest.raises(RuntimeError, match="09:25"):
-            em._em_zt_api("getTopicZTPool", "fbt:asc", "2026-10-12")
+            em.fetch_pool("getTopicZTPool", "fbt:asc", "2026-10-12")
         assert seen == []
     else:
-        assert len(em._em_zt_api("getTopicZTPool", "fbt:asc", "20261012")) == 1
-    assert len(em._em_zt_api("getTopicZTPool", "fbt:asc", "20261009")) == 1, "别的日子不受影响"
+        assert len(em.fetch_pool("getTopicZTPool", "fbt:asc", "20261012")) == 1
+    assert len(em.fetch_pool("getTopicZTPool", "fbt:asc", "20261009")) == 1, "别的日子不受影响"
 
 
 def test_business_error_is_a_failure_not_an_empty_pool(monkeypatch):
@@ -54,15 +54,15 @@ def test_business_error_is_a_failure_not_an_empty_pool(monkeypatch):
     monkeypatch.setattr(em, "em_json", lambda url, params=None, **k: resp)
     monkeypatch.setattr(em, "_now_sh", lambda: datetime(2026, 10, 11, 12, 0, tzinfo=TZ_SH))
     with pytest.raises(RuntimeError, match="rc=205"):
-        em._em_zt_api("getTopicZBPool", "fbt:asc", "20261009")
+        em.fetch_pool("getTopicZBPool", "fbt:asc", "20261009")
     resp.update(rc=0, data="坏")
     with pytest.raises(RuntimeError, match="格式不对"):
-        em._em_zt_api("getTopicZBPool", "fbt:asc", "20261009")
+        em.fetch_pool("getTopicZBPool", "fbt:asc", "20261009")
     resp.update(rc=0, data={"qdate": 20261009, "pool": "坏"})
     with pytest.raises(RuntimeError, match="格式不对"):
-        em._em_zt_api("getTopicZBPool", "fbt:asc", "20261009")
+        em.fetch_pool("getTopicZBPool", "fbt:asc", "20261009")
     resp.update(rc=0, data={"qdate": 20261009, "pool": []})
-    assert em._em_zt_api("getTopicDTPool", "fund:asc", "20261009") == []
+    assert em.fetch_pool("getTopicDTPool", "fund:asc", "20261009") == []
 
 
 def test_legacy_pool_endpoints_never_write_zero_limit_ups():
@@ -81,7 +81,8 @@ def test_yesterday_pool_seal_time_is_named_last_seal(monkeypatch):
     """审查 D #18:东财昨日涨停池的 yfbt 实测是前一天的**最后**封板时间。字段名和给 AI 的证据说明都不能写成「首封」,
     否则「14:50 首封」会被读成尾盘偷袭首板。今天涨停池的 fbt 才是首封。"""
     pool = [{"c": "600000", "n": "甲", "p": 11000, "zdp": 3.2, "hs": 5.0, "zf": 6.0, "zs": 0.1, "yfbt": 145000, "ylbc": 1, "hybk": "银行"}]
-    monkeypatch.setattr(em, "_em_zt_api", lambda *a, **k: pool)
+    monkeypatch.setattr(em, "fetch_pool", lambda *a, **k: pool)
+    monkeypatch.setattr(em, "_now_sh", lambda: datetime(2026, 10, 9, 18, 0, tzinfo=TZ_SH))
     rows = em.em_yzt_pool("20261009")
     assert rows[0]["y_last_seal"] == "14:50:00" and "y_first_seal" not in rows[0]
     r = MP.em_zt_pools(rows, _ctx(symbol="MARKET", market="CN", source="eastmoney", ep={"id": "em_yzt_pool"}, args={"date": "20261009"}))
@@ -105,12 +106,12 @@ def test_settled_day_merges_several_reads_so_a_short_reply_is_not_kept(monkeypat
 
     monkeypatch.setattr(em, "em_json", fake)
     monkeypatch.setattr(em, "_now_sh", lambda: datetime(2026, 12, 9, 14, 0, tzinfo=TZ_SH))
-    assert len(em._em_zt_api("getTopicZTPool", "fbt:asc", "20261204")) == 5, "往日:三次合并,缺的补回来"
+    assert len(em.fetch_pool("getTopicZTPool", "fbt:asc", "20261204")) == 5, "往日:三次合并,缺的补回来"
     assert len(calls) == 3
     calls.clear()
-    assert len(em._em_zt_api("getTopicZTPool", "fbt:asc", "20261209")) == 3, "今天盘中:只取一次"
+    assert len(em.fetch_pool("getTopicZTPool", "fbt:asc", "20261209")) == 3, "今天盘中:只取一次"
     assert len(calls) == 1
     calls.clear()
     monkeypatch.setattr(em, "_now_sh", lambda: datetime(2026, 12, 9, 15, 10, tzinfo=TZ_SH))
-    assert len(em._em_zt_api("getTopicZTPool", "fbt:asc", "20261209")) == 5, "今天收盘后:也合并"
+    assert len(em.fetch_pool("getTopicZTPool", "fbt:asc", "20261209")) == 5, "今天收盘后:也合并"
     assert len(calls) == 3

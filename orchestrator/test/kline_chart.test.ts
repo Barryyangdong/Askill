@@ -47,12 +47,13 @@ test("pyRound 和 Python 的 round 一致:恰好落在正中间时取偶数,其�
   assert.equal(pyRound(1532.88 / 1.0236675985693, 4), 1497.4392);
 });
 
-test("chartRequestOf:只接沪深个股的日 / 周 / 月线画图请求", () => {
+test("chartRequestOf:只接沪深京个股的日 / 周 / 月线画图请求;北交所老代码照旧交给 kline 工具", () => {
   assert.deepEqual(chartRequestOf({ symbol: "600519", period: "day", adjust: "qfq", charts: true }), { six: "600519", exchange: "SH", period: "day", adjust: "qfq" });
   assert.deepEqual(chartRequestOf({ symbol: "300308.sz", charts: true }), { six: "300308", exchange: "SZ", period: "day", adjust: "qfq" });
+  assert.deepEqual(chartRequestOf({ symbol: "920819.BJ", period: "week", charts: true }), { six: "920819", exchange: "BJ", period: "week", adjust: "qfq" });
   for (const bad of [
     { symbol: "600519", period: "m5", adjust: "none", charts: true }, { symbol: "600519", charts: false }, { symbol: "00700.HK", charts: true },
-    { symbol: "830799", charts: true }, { symbol: "510300", charts: true }, { symbol: "600519.SZ", charts: true }, { symbol: "600519", charts: true, extra: 1 },
+    { symbol: "830799", charts: true }, { symbol: "510300", charts: true }, { symbol: "600519.SZ", charts: true }, { symbol: "920819.SH", charts: true }, { symbol: "600519", charts: true, extra: 1 },
   ]) assert.equal(chartRequestOf(bad), null, JSON.stringify(bad));
 });
 
@@ -62,10 +63,11 @@ test("parseFactorJs:读新浪 js 原文,尾巴上的注释不碍事", () => {
   assert.throws(() => parseFactorJs("没有对象"));
 });
 
-test("一致性:同一份数据,这里和 backtest/kline.py 算出的整段 K 线逐字段一样", { skip: !fs.existsSync(PY) && "没有 .venv" }, () => {
+for (const [six, exchange] of [["600519", "SH"], ["920819", "BJ"]] as const)
+test(`一致性:同一份数据,这里和 backtest/kline.py 算出的整段 K 线逐字段一样(${six}.${exchange})`, { skip: !fs.existsSync(PY) && "没有 .venv" }, () => {
   const { rows, factors } = fixture(320);
   const adjusted = applyAdjust(rows, factors, "qfq");
-  const req: ChartRequest = { six: "600519", exchange: "SH", period: "day", adjust: "qfq" };
+  const req: ChartRequest = { six, exchange, period: "day", adjust: "qfq" };
   const mine = buildChart({ req, bars: adjusted, volumeScale: 100, adjusted: true, adjustLabel: "前复权（等比，按新浪复权因子）", notes: [], fetchedAt: "2026-12-09T16:00:00+08:00", today: "2099-01-01" });
   const script = `
 import json, sys
@@ -78,10 +80,10 @@ inp = json.load(sys.stdin)
 adj = apply_adjust(inp["rows"], inp["factors"], kind="qfq")
 k._a_share = lambda code, period, adjust, out: {"rows": adj, "volume_scale": 100, "source": "腾讯 K 线、新浪复权因子", "endpoint": "tx_kline",
   "fetched_at": "2026-12-09T16:00:00+08:00", "adjust_label": "前复权（等比，按新浪复权因子）", "adjust": "qfq", "notes": []}
-out = k.build({"symbol": "600519", "period": "day", "adjust": "qfq", "charts": True}, Path("."))
+out = k.build({"symbol": inp["six"], "period": "day", "adjust": "qfq", "charts": True}, Path("."))
 print(json.dumps({"adjusted": [{kk: r[kk] for kk in ("date", "open", "high", "low", "close")} for r in adj], "result": out}, ensure_ascii=False))
 `;
-  const r = spawnSync(PY, ["-c", script], { input: JSON.stringify({ rows, factors }), encoding: "utf8", cwd: REPO });
+  const r = spawnSync(PY, ["-c", script], { input: JSON.stringify({ rows, factors, six }), encoding: "utf8", cwd: REPO });
   assert.equal(r.status, 0, r.stderr);
   const theirs = JSON.parse(r.stdout) as { adjusted: unknown[]; result: Record<string, unknown> };
   assert.deepEqual(adjusted.map((b) => ({ date: b.date, open: b.open, high: b.high, low: b.low, close: b.close })), theirs.adjusted);

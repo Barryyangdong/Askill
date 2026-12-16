@@ -1,7 +1,7 @@
 /**
  * **状态数据库**(Core):`<dataRoot>/state/app.db`,`node:sqlite`(Node 内置,零新依赖)+ WAL。
  *
- * 放什么:用户台账、数据源健康统计、研究运行列表的索引缓存。研究运行目录本身(manifest / evidence /
+ * 放什么:用户台账、数据源健康统计(按端点累计 + 按小时按原因)、研究运行列表的索引缓存。研究运行目录本身(manifest / evidence /
  * report …)仍是文件 —— 那是研究的磁盘契约,validator 与防篡改登记都逐文件核对,不进数据库。
  *
  * 为什么:本地服务现在是两个常驻进程(API + 后台进程)共用一个数据目录,原来的「JSON 整份读改写 + 自制文件锁」
@@ -58,6 +58,19 @@ const MIGRATIONS: readonly string[] = [
      run_id TEXT PRIMARY KEY,
      stamp  TEXT NOT NULL,
      row    TEXT NOT NULL CHECK(json_valid(row))
+   ) WITHOUT ROWID;`,
+  // 4:数据源按小时、按原因的次数(source_health.ts;留 8 天)。hour 是产品时区(UTC+8)的「YYYY-MM-DD HH」;
+  //    iface 为空串 = 端点登记的来源(整次取数),否则是来源尝试 / 候补链里的接口编号
+  `CREATE TABLE source_hourly(
+     hour          TEXT NOT NULL,
+     source        TEXT NOT NULL,
+     iface         TEXT NOT NULL,
+     ok            INTEGER NOT NULL DEFAULT 0,
+     broken        INTEGER NOT NULL DEFAULT 0,
+     incomplete    INTEGER NOT NULL DEFAULT 0,
+     not_available INTEGER NOT NULL DEFAULT 0,
+     bad_params    INTEGER NOT NULL DEFAULT 0,
+     PRIMARY KEY(hour, source, iface)
    ) WITHOUT ROWID;`,
 ];
 

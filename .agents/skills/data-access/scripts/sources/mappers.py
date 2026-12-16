@@ -429,6 +429,22 @@ _POOL_FIELDS = {"em_zt_pool": ("limit_up_pool", [("pct", "pool_change_pct", "%")
                 "em_yzt_pool": ("yesterday_limit_up_pool", [("pct", "pool_change_pct", "%"), ("y_limit_days", "pool_y_limit_days", "板"), ("turnover", "pool_turnover", "%")])}
 
 
+def _pool_note(r: dict) -> str:
+    """池子逐只的说明:「代码 名称 行业 几天几板 首封 …」。前三段的位置页面按空格拆(desktop marketReview.ts 的 POOL_NOTE),
+    行业没有(候补来源)写「行业缺」占住位置;用了候补的写明来源。"""
+    parts = [str(r.get("code")), str(r.get("name") or "-"), str(r.get("industry") or "行业缺")]
+    if r.get("zt_stat"):
+        parts.append(str(r["zt_stat"]))
+    if "y_last_seal" in r:
+        if r.get("y_last_seal"):
+            parts.append(f"昨日最后封板 {r['y_last_seal']}")
+    elif r.get("first_seal"):
+        parts.append(f"首封 {r['first_seal']}")
+    if r.get("source"):
+        parts.append(f"来源 {r['source']}")
+    return " ".join(parts)
+
+
 def em_zt_pools(result: list, ctx: dict) -> dict:
     prefix, specs = _POOL_FIELDS[ctx["ep"]["id"]]
     date = str(ctx["args"].get("date") or today_str().replace("-", ""))
@@ -442,8 +458,7 @@ def em_zt_pools(result: list, ctx: dict) -> dict:
     # 🔴 逐只明细默认放全(上限 1000)。原来默认 150:行情火热的日子涨停两三百只,复盘页拿今天涨停池和昨日涨停池
     #    对"谁晋级了",被截掉的那些会被算成"没晋级",数字偏低还不报错。真被截了就标 partial 说出来。
     limit = int(ctx["args"].get("limit", 1000))
-    evs += rows_fields(ctx, result, specs, period_of=lambda r: period, key_of=lambda r: str(r.get("code")), note_of=lambda r: f"{r.get('code')} {r.get('name')} {r.get('industry','')} {r.get('zt_stat','')} " + (f"昨日最后封板 {r['y_last_seal']}" if "y_last_seal" in r else f"首封 {r.get('first_seal', '')}"),
-                       limit=limit)
+    evs += rows_fields(ctx, result, specs, period_of=lambda r: period, key_of=lambda r: str(r.get("code")), note_of=_pool_note, limit=limit)
     if len(result) > limit:
         return out(evs, extra={"pool": prefix, "date": period, "rows_total": len(result), "rows_returned": limit}, status="partial",
                    missing=[{"field": specs[0][1], "period": period, "reason": f"池里 {len(result)} 只,只放了前 {limit} 只的明细"}])

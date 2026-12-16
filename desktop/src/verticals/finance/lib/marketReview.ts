@@ -230,7 +230,8 @@ export function parseShortTerm(page: PageResult | null, reasons = parseReasons(b
     .map((r) => {
       const m = POOL_NOTE.exec(r.note.trim());
       return {
-        code: r.key, name: m?.[2] ?? "", industry: m?.[3] ?? "",
+        // 「行业缺」= 取数层用的候补名单没有行业(占位,保住说明里的顺序),当没有行业
+        code: r.key, name: m?.[2] ?? "", industry: m?.[3] && m[3] !== "行业缺" ? m[3] : "",
         boards: num(r.fields.pool_limit_days), pct: num(r.fields.pool_change_pct), price: num(r.fields.pool_price),
         amount: num(r.fields.pool_amount), floatCap: num(r.fields.pool_float_cap), turnover: num(r.fields.pool_turnover),
         sealFund: num(r.fields.pool_seal_fund), breakTimes: num(r.fields.pool_break_times),

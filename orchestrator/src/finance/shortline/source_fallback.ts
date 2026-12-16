@@ -7,21 +7,32 @@
  * - 记录落在 `<数据根>/shortline/source-status.json`：本机 API 进程和后台进程各自写自己那几条（按「源 + 接口」合并，新的覆盖旧的），
  *   冷却判断也读它 —— 一个进程撞到 502，另一个进程也跟着歇。`scripts/doctor` 和盯盘「数据与口径」读的都是这份。
  * - 只是观测与调度：记录写不进去不影响取数本身。
+ * - 结果分四类（见 Core 的 source_health.ts）：ok 取到；broken 坏了（进冷却）；incomplete 内容不全（记失败、不进冷却 —— 来源是通的）；
+ *   not_available 数据还没有、bad_params 参数不对（都不算失败，状态不变）。每一次都按小时记进 Core 的统计。
+ * - 取数层 / 工具报来的来源尝试（信封 extra.source_attempts、工具输出的 source_attempts）经 noteAttempts 记进这里。
+ * - 演练（../source_drill.ts）关掉的来源：cooling() 当它暂时不可用，不去请求；演练造成的失败不记。
  */
 import fs from "node:fs";
 import path from "node:path";
 
 import { writePrivateJson } from "./monitor_state.ts";
 import { dateFormat } from "../../intl_cache.ts";
+import { recordSourceHour, type SourceAttempt, type SourceOutcome } from "../../source_health.ts";
+import { DRILL_MARK, drillGroupOf, drillOf, drillText } from "../source_drill.ts";
 
-export type SourceId = "tencent" | "em_push2" | "em_relay" | "sina" | "local";
-export const SOURCE_LABEL: Record<SourceId, string> = { tencent: "腾讯", em_push2: "东财 push2", em_relay: "东财数据页转发", sina: "新浪", local: "本机聚合" };
+// 取数层(Python)也按这套编号记来源尝试(sources/_http.py 的 note_source,进信封 extra.source_attempts),
+// 并读 source-status.json 里的冷却:row.source / row.iface / row.ok / row.cool_until 这四个字段是两边共用的约定,改名要连带改 Python。
+export type SourceId = "tencent" | "em_push2" | "em_relay" | "em_push2ex" | "em_datacenter" | "em_search" | "ths" | "sina" | "szse" | "sse" | "local";
+export const SOURCE_LABEL: Record<SourceId, string> = { tencent: "腾讯", em_push2: "东财 push2", em_relay: "东财数据页转发", em_push2ex: "东财涨停池接口",
+  em_datacenter: "东财数据中心", em_search: "东财搜索联想", ths: "同花顺", sina: "新浪", szse: "深交所", sse: "上交所", local: "本机聚合" };
 
-export type Iface = "quotes" | "board_rank" | "stock_flow" | "minute" | "kline" | "fund" | "auction" | "em_boards";
+export type Iface = "quotes" | "board_rank" | "stock_flow" | "minute" | "kline" | "fund" | "auction" | "em_boards" | "limit_pools" | "dragon" | "search";
 export const IFACE_LABEL: Record<Iface, string> = {
   quotes: "全市场报价", board_rank: "板块资金流榜", stock_flow: "逐只主力净额", minute: "分时", kline: "日线", fund: "分钟主力净流入",
-  auction: "竞价成交", em_boards: "东财板块与成分（补充题材名单）",
+  auction: "竞价成交", em_boards: "东财板块与成分（补充题材名单）", limit_pools: "涨停 / 炸板 / 跌停池", dragon: "龙虎榜", search: "股票搜索",
 };
+export const isSourceId = (x: string): x is SourceId => Object.prototype.hasOwnProperty.call(SOURCE_LABEL, x);
+export const isIface = (x: string): x is Iface => Object.prototype.hasOwnProperty.call(IFACE_LABEL, x);
 export const COOLDOWN_MS = 5 * 60_000;
 
 // ---------------------------------------------------------------- 原因：给人看的中文
@@ -60,7 +71,7 @@ const hostLabel = (t: string): string | null => {
 const RAW_HINT = /Error\b|Exception|Traceback|Timeout|timed out|\bHTTP\s*\d{3}|errno|ECONN|ETIMEDOUT|RemoteDisconnected|Connection aborted|取数进程超时/i;
 /** 还带着原始错误吗：中文括号里的「（HTTP 502）」这类是已经转过的说明，不算 */
 const isRaw = (t: string) => RAW_HINT.test(t.replace(/（[^）]*）/g, ""));
-const PREFIX = /^\s*(腾讯|东财 push2|东财数据页转发|新浪|本机聚合|东财)\s*[：:]\s*/;
+const PREFIX = /^\s*(腾讯|东财 push2|东财数据页转发|东财涨停池接口|东财搜索联想|同花顺|新浪|本机聚合|东财)\s*[：:]\s*/;
 
 /** 一段（同一个来源）的原始错误：按主机分段，各段归类，同一主机标签的合成一句 */
 function humanBody(body: string): string {
@@ -102,7 +113,7 @@ export function humanReason(raw: string | null | undefined): string | null {
   const text = String(raw).replace(/\s+/g, " ").trim();
   if (!text) return null;
   if (!isRaw(text)) return text.slice(0, 240);
-  const chunks = text.split(/[；;](?=\s*(?:腾讯|东财 push2|东财数据页转发|新浪|本机聚合|东财)\s*[：:])/);
+  const chunks = text.split(/[；;](?=\s*(?:腾讯|东财 push2|东财数据页转发|东财涨停池接口|东财搜索联想|同花顺|新浪|本机聚合|东财)\s*[：:])/);
   return chunks.map((c) => {
     const pm = PREFIX.exec(c);
     let body = pm ? c.slice(pm[0].length) : c;
@@ -136,11 +147,15 @@ export interface SourceRecord {
   /** 连续失败次数 */
   fails: number;
   last_ok_at: string | null;
-  /** 冷却到什么时候（ISO）；没在冷却是 null */
+  /** 冷却到什么时候（ISO）；没在冷却是 null（内容不全的失败不进冷却） */
   cool_until: string | null;
   /** 这次失败后实际改用了哪个源（同一接口后面的候补成功时补上） */
   fallback_to: SourceId | null;
+  /** 失败是哪一类：broken 坏了 / incomplete 内容不全（成功时没有这个字段） */
+  fault?: "broken" | "incomplete";
 }
+/** cooling() 的结果：演练关掉的来源也当作暂时不可用，drill 为 true、cool_until 是演练到期时间 */
+export type Unavailable = SourceRecord & { drill?: boolean };
 interface Store { mem: Map<string, SourceRecord>; fileStamp: number; file: Map<string, SourceRecord>; savedAt: number; dirty: boolean }
 
 const stores = new Map<string, Store>();
@@ -181,20 +196,55 @@ function save(dataRoot: string, s: Store, nowMs: number, force = false): void {
   } catch { /* 观测写不进去不影响取数 */ }
 }
 
-/** 记一次成败。成功清掉冷却；失败进冷却（COOLDOWN_MS）。状态翻转时立刻落盘，否则至多 10 秒落一次 */
-export function recordSource(dataRoot: string, source: SourceId, iface: Iface, ok: boolean, reason: string | null = null, nowMs = Date.now()): SourceRecord {
+/**
+ * 记一次结果，并按小时记进 Core 的统计。ok 清掉冷却；broken 记失败、进冷却（COOLDOWN_MS）；incomplete 记失败、不进冷却；
+ * not_available / bad_params 不算失败，状态不变（返回原来那条）。原因带演练标记的失败（演练关掉的来源）什么都不记。
+ * 状态翻转时立刻落盘，否则至多 10 秒落一次。
+ */
+export function recordSource(dataRoot: string, source: SourceId, iface: Iface, outcome: SourceOutcome, reason: string | null = null, nowMs = Date.now()): SourceRecord | null {
+  if ((outcome === "broken" || outcome === "incomplete") && reason?.includes(DRILL_MARK)) return merged(storeOf(dataRoot)).get(keyOf(source, iface)) ?? null;
+  recordSourceHour(dataRoot, source, iface, outcome, new Date(nowMs));
+  return updateRecord(dataRoot, source, iface, outcome, reason, nowMs);
+}
+
+/** 只改来源状态，不记按小时的统计（来源尝试的那份 Core 已经记过） */
+function updateRecord(dataRoot: string, source: SourceId, iface: Iface, outcome: SourceOutcome, reason: string | null, nowMs: number): SourceRecord | null {
   const s = storeOf(dataRoot);
   const prev = merged(s).get(keyOf(source, iface));
+  if (outcome === "not_available" || outcome === "bad_params") return prev ?? null;
+  const ok = outcome === "ok";
   const at = new Date(nowMs).toISOString();
   if (!ok && reason && humanReason(reason) !== reason) logRaw(dataRoot, source, iface, reason, nowMs);
   const rec: SourceRecord = ok
     ? { source, iface, ok: true, at, reason: null, fails: 0, last_ok_at: at, cool_until: null, fallback_to: null }
-    : { source, iface, ok: false, at, reason: humanReason(reason) ?? "原因不明", fails: (prev && !prev.ok ? prev.fails : 0) + 1, last_ok_at: prev?.last_ok_at ?? null,
-      cool_until: new Date(nowMs + COOLDOWN_MS).toISOString(), fallback_to: null };
+    : { source, iface, ok: false, at, reason: humanReason(reason) ?? (outcome === "incomplete" ? "内容不全" : "原因不明"), fails: (prev && !prev.ok ? prev.fails : 0) + 1, last_ok_at: prev?.last_ok_at ?? null,
+      cool_until: outcome === "broken" ? new Date(nowMs + COOLDOWN_MS).toISOString() : null, fallback_to: null, fault: outcome === "incomplete" ? "incomplete" : "broken" };
   s.mem.set(keyOf(source, iface), rec);
   s.dirty = true;
   save(dataRoot, s, nowMs, !prev || prev.ok !== ok);
   return rec;
+}
+
+/**
+ * 取数层 / 工具报来的来源尝试（Core 的 source_health.ts 转来，按小时的统计 Core 已经记过）记进这里的来源状态：
+ * ok 记成功，同一接口排在它前面没取到的（坏了、内容不全、冷却中、演练关掉）补上「已改用它」；broken 记失败并进冷却；
+ * incomplete 记失败、不进冷却；not_available / bad_params 不算失败、cooling / disabled 没去取，状态都不变。编号不认识的只留在按小时的统计里。
+ */
+export function noteAttempts(dataRoot: string, attempts: readonly SourceAttempt[], now: Date = new Date()): void {
+  const nowMs = now.getTime();
+  const before = new Map<Iface, SourceId[]>();
+  const push = (iface: Iface, s: SourceId) => { const a = before.get(iface) ?? []; if (!a.includes(s)) a.push(s); before.set(iface, a); };
+  for (const a of attempts) {
+    if (!isSourceId(a.source) || !isIface(a.iface)) continue;
+    const { source, iface } = a;
+    if (a.outcome === "ok") {
+      updateRecord(dataRoot, source, iface, "ok", null, nowMs);
+      for (const f of before.get(iface) ?? []) if (f !== source) noteFallback(dataRoot, f, iface, source, nowMs);
+    } else if (a.outcome === "broken" || a.outcome === "incomplete") {
+      if (!a.note.includes(DRILL_MARK)) updateRecord(dataRoot, source, iface, a.outcome, a.note || null, nowMs);
+      push(iface, source);
+    } else if (a.outcome === "cooling" || a.outcome === "disabled") push(iface, source);
+  }
 }
 
 /** 失败的源后来由谁顶上：只改还在失败状态的那条 */
@@ -207,8 +257,13 @@ export function noteFallback(dataRoot: string, failed: SourceId, iface: Iface, u
   save(dataRoot, s, nowMs, true);
 }
 
-/** 这个源的这个接口此刻在不在冷却 */
-export function cooling(dataRoot: string, source: SourceId, iface: Iface, nowMs = Date.now()): SourceRecord | null {
+/** 这个源的这个接口此刻能不能用：在冷却里返回那条记录；演练关掉了返回一条 drill 为 true 的（不落盘） */
+export function cooling(dataRoot: string, source: SourceId, iface: Iface, nowMs = Date.now()): Unavailable | null {
+  const group = drillGroupOf(source);
+  const drill = group ? drillOf(dataRoot, group, nowMs) : null;
+  if (drill) {
+    return { source, iface, ok: false, at: new Date(nowMs).toISOString(), reason: drillText(drill), fails: 0, last_ok_at: null, cool_until: drill.until, fallback_to: null, drill: true };
+  }
   const r = merged(storeOf(dataRoot)).get(keyOf(source, iface));
   return r && !r.ok && r.cool_until && Date.parse(r.cool_until) > nowMs ? r : null;
 }
@@ -226,8 +281,10 @@ const hm = (iso: string | null) => {
 export function describeRecord(r: SourceRecord, nowMs = Date.now()): string {
   const head = `${SOURCE_LABEL[r.source]} · ${IFACE_LABEL[r.iface]}`;
   if (r.ok) return `${head}：可用（${hm(r.at)} 取到）`;
+  const used = r.fallback_to ? `；已改用${SOURCE_LABEL[r.fallback_to]}` : "";
+  if (r.fault === "incomplete") return `${head}：内容不全，${humanReason(r.reason) ?? "原因不明"}（${hm(r.at)} 那次）${used}`;
   const cool = r.cool_until && Date.parse(r.cool_until) > nowMs ? `；${hm(r.at)} 起冷却到 ${hm(r.cool_until)}` : `；${hm(r.at)} 那次没取到`;
-  return `${head}：不可用，${humanReason(r.reason) ?? "原因不明"}${cool}${r.fallback_to ? `；已改用${SOURCE_LABEL[r.fallback_to]}` : ""}`;
+  return `${head}：不可用，${humanReason(r.reason) ?? "原因不明"}${cool}${used}`;
 }
 
 // ---------------------------------------------------------------- 按顺序试
@@ -263,7 +320,7 @@ export async function runChain<T>(dataRoot: string, iface: Iface, steps: Step<T>
     const allowed: SourceId[] = [];
     for (const s of step.sources) {
       const c = cooling(dataRoot, s, iface, nowMs());
-      if (c) tried.push({ source: s, label: SOURCE_LABEL[s], state: "cooling", reason: `${humanReason(c.reason) ?? "上次没取到"}；冷却到 ${hm(c.cool_until)}` });
+      if (c) { tried.push({ source: s, label: SOURCE_LABEL[s], state: "cooling", reason: c.drill ? c.reason : `${humanReason(c.reason) ?? "上次没取到"}；冷却到 ${hm(c.cool_until)}` }); failedSources.push(s); }
       else allowed.push(s);
     }
     if (!allowed.length) continue;
@@ -273,7 +330,7 @@ export async function runChain<T>(dataRoot: string, iface: Iface, steps: Step<T>
       const errs = e instanceof SourceStepError ? e.errors : {};
       for (const s of allowed) {
         const r0 = errs[s] ?? why(e);
-        recordSource(dataRoot, s, iface, false, r0, nowMs());
+        recordSource(dataRoot, s, iface, "broken", r0, nowMs());
         const r = humanReason(r0) ?? "原因不明";
         tried.push({ source: s, label: SOURCE_LABEL[s], state: "failed", reason: r });
         failedSources.push(s);
@@ -282,17 +339,17 @@ export async function runChain<T>(dataRoot: string, iface: Iface, steps: Step<T>
     }
     for (const [s, r] of Object.entries(res.errors ?? {}) as [SourceId, string][]) {
       if (!allowed.includes(s)) continue;
-      recordSource(dataRoot, s, iface, false, r, nowMs());
+      recordSource(dataRoot, s, iface, "broken", r, nowMs());
       tried.push({ source: s, label: SOURCE_LABEL[s], state: "failed", reason: humanReason(r) });
       failedSources.push(s);
     }
     if ("none" in res) {
       const left = allowed.filter((s) => !(s in (res.errors ?? {})));
-      // 取到了但不能用（日期不对之类）：不算源坏了，不进冷却
-      for (const s of left) tried.push({ source: s, label: SOURCE_LABEL[s], state: "failed", reason: res.none });
+      // 取到了但不能用（日期不对之类）：不算源坏了，不进冷却（按小时记成「数据还没有」）
+      for (const s of left) { recordSource(dataRoot, s, iface, "not_available", res.none, nowMs()); tried.push({ source: s, label: SOURCE_LABEL[s], state: "failed", reason: res.none }); }
       continue;
     }
-    recordSource(dataRoot, res.used, iface, true, null, nowMs());
+    recordSource(dataRoot, res.used, iface, "ok", null, nowMs());
     for (const f of failedSources) noteFallback(dataRoot, f, iface, res.used, nowMs());
     tried.push({ source: res.used, label: SOURCE_LABEL[res.used], state: "used", reason: null });
     return { data: res.data, used: res.used, tried, reason: null };

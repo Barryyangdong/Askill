@@ -34,15 +34,15 @@ def _no_reason(zt: list[dict], reasons: dict) -> list[str]:
 
 
 # ---------------------------------------------------------------- 连板天梯
-def _stock(r: dict, reason: str) -> dict:
+def _stock(r: dict, reason: str, stat_known: bool = True) -> dict:
     stat, b = r.get("zt_stat"), int(r.get("boards") or 1)
     label = S.board_label(b, stat)
     return {
         "code": r["code"], "name": r["name"], "board": r["board"], "boards": b,
-        # 「N天M板」= 中间断过(反包 / 回流),和一路连上来的分开标
-        "label": label, "rebound": label != f"{b}板",
+        # 「N天M板」= 中间断过(反包 / 回流),和一路连上来的分开标;候补的涨停池没有「几天几板」:不知道是不是反包(None)
+        "label": label, "rebound": label != f"{b}板" if stat_known else None,
         "first_seal": r.get("first_seal") or None, "last_seal": r.get("last_seal") or None,
-        "broken_times": int(r.get("broken_times") or 0), "seal_fund": r.get("seal_fund"), "amount": r.get("amount"),
+        "broken_times": S.opt_int(r.get("broken_times")), "seal_fund": r.get("seal_fund"), "amount": r.get("amount"),
         "float_cap": r.get("float_cap"), "turnover": r.get("turnover"), "reason": reason, "tags": T.tags_of(reason),
     }
 
@@ -61,8 +61,9 @@ def board_ladder(date: str, prev: Optional[str]) -> dict:
     def level(h: int) -> dict:
         return levels.setdefault(h, {"boards": h, "stocks": [], "fell": [], "base": None, "promoted": None, "rate": None})
 
+    stat_known = S.lacks("zt", date, "zttj") is None
     for r in zt:   # 池子按首封时间升序取回:每一档里早封的在前
-        level(int(r.get("boards") or 1))["stocks"].append(_stock(r, reasons.get(r["code"], "")))
+        level(int(r.get("boards") or 1))["stocks"].append(_stock(r, reasons.get(r["code"], ""), stat_known))
 
     prev_zt = S.zt_pool(prev) if prev else None
     prev_note = ""

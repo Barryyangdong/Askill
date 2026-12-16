@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import json
 import os
@@ -16,11 +17,16 @@ import sys
 import threading
 import urllib.request
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import UA, em_get as _em_get, save_raw  # noqa: E402
 from shared_throttle import interval_wait  # noqa: E402
+import source_drill  # noqa: E402
+
+# 演练开关(source_drill.py):每次请求前看演练中关掉了哪些来源。下面几个 http_* 在发请求前先查一遍(不排东财串行锁、立即失败);
+# install() 再挂到 requests / urllib 的发送口上,不经这里、自己直接发请求的源函数也一样拦
+source_drill.install()
 
 
 @dataclass
@@ -29,6 +35,10 @@ class Capture:
     source: str
     endpoint: str
     raws: list = field(default_factory=list)  # [{raw_ref, sha256, url, kind}]
+    attempts: list = field(default_factory=list)  # [{source, iface, outcome, note}],见 note_source
+    pools: list = field(default_factory=list)  # 这次用到的涨停 / 炸板 / 跌停池各自的来源和齐不齐,见 limit_pools._record
+    hs_only: bool = False  # 用到的池子有的不含北交所:整份按沪深算(fetch_endpoint 重算一遍时置上)
+    memo: dict = field(default_factory=dict)  # 这次取数里的小账本(如每张池子记进 raw/ 的那份的 raw_ref,同一份只记一次)
 
     def record(self, content: bytes, ext: str, url: str = "", kind: str = "raw") -> Optional[str]:
         info = save_raw(self.out_dir, self.source, self.endpoint, content, ext, kind)
@@ -60,6 +70,38 @@ class capture:
 
 def current_capture() -> Optional[Capture]:
     return _current.get()
+
+
+@contextlib.contextmanager
+def aside() -> Iterator[Capture]:
+    """这一段里的请求不记进本次取数的原文(比如定稿前拿来核对的另一家名单:它不是这份数据的证据);来源尝试照样记进本次取数。"""
+    outer = _current.get()
+    cap = Capture(None, outer.source if outer else "aside", outer.endpoint if outer else "aside")
+    if outer is not None:
+        cap.attempts = outer.attempts
+    token = _current.set(cap)
+    try:
+        yield cap
+    finally:
+        _current.reset(token)
+
+
+# 一次取数里各来源各接口的尝试结果(进信封 extra.source_attempts,编排器记进全站共用的来源状态)。
+# outcome 只认这几种:ok 取到了;broken 来源坏了(连不上、超时、被拦、返回错误);incomplete 取到了但内容不全(如和核对来源对不上);
+# not_available 数据还没有或超出保留期(不算故障);bad_params 参数不对(不算故障);cooling 来源在冷却里没去取;disabled 演练时关掉了。
+SOURCE_OUTCOMES = ("ok", "broken", "incomplete", "not_available", "bad_params", "cooling", "disabled")
+
+
+def note_source(source: str, iface: str, outcome: str, note: str = "") -> None:
+    """记一次来源尝试。source / iface 用编排器 source_fallback.ts 里的编号(如 em_push2ex / ths、limit_pools)。
+    不在取数上下文里(单测直接调源函数)时什么都不做。演练关掉造成的「坏了」(报错带演练标记)记成 disabled。"""
+    if outcome not in SOURCE_OUTCOMES:
+        raise ValueError(f"未知的来源尝试结果 {outcome}")
+    if outcome == "broken" and source_drill.MARK in str(note or ""):
+        outcome = "disabled"
+    cap = _current.get()
+    if cap is not None:
+        cap.attempts.append({"source": source, "iface": iface, "outcome": outcome, "note": str(note or "")[:300]})
 
 
 def last_raw_ref() -> Optional[str]:
@@ -121,6 +163,7 @@ def _session(trust_env: bool = True):
 def http_get(url: str, params: Optional[dict] = None, headers: Optional[dict] = None, timeout: int = 15,
              encoding: Optional[str] = None, ext: Optional[str] = None, **kw):
     """GET → requests.Response;响应原文自动落盘。encoding 指定解码(如 gbk)。"""
+    source_drill.check(url)
     r = _session(True).get(url, params=params, headers=headers, timeout=timeout, **kw)
     if encoding:
         r.encoding = encoding
@@ -132,6 +175,7 @@ def http_get(url: str, params: Optional[dict] = None, headers: Optional[dict] = 
 def http_post(url: str, data: Optional[dict] = None, json_body: Optional[Any] = None, params: Optional[dict] = None, headers: Optional[dict] = None,
               timeout: int = 15, ext: Optional[str] = None, **kw):
     """POST(表单 data 或 JSON body)→ requests.Response;响应原文自动落盘。"""
+    source_drill.check(url)
     r = _session(True).post(url, data=data, json=json_body, params=params, headers=headers, timeout=timeout, **kw)
     cap = _current.get()
     r._vra_raw_ref = cap.record(r.content, ext or _guess_ext(r.headers.get("Content-Type", ""), r.url, r.content), r.url) if cap is not None else None  # type: ignore[attr-defined]
@@ -158,6 +202,7 @@ def http_json(url: str, **kw) -> Any:
 
 def em(url: str, params: Optional[dict] = None, headers: Optional[dict] = None, timeout: int = 15, ext: Optional[str] = None):
     """东财系:走 common.em_get(跨进程串行 + 代理回退),响应落盘。"""
+    source_drill.check(url)
     r = _em_get(url, params=params, headers=headers, timeout=timeout)
     cap = _current.get()
     r._vra_raw_ref = cap.record(r.content, ext or _guess_ext(r.headers.get("Content-Type", ""), r.url, r.content), r.url) if cap is not None else None  # type: ignore[attr-defined]
@@ -172,6 +217,7 @@ def em_json(url: str, **kw) -> Any:
 
 def urlopen_bytes(url: str, headers: Optional[dict] = None, timeout: int = 15, ext: str = "txt") -> bytes:
     """标准库取原文(上游若干脚本用 urllib),同样落盘。"""
+    source_drill.check(url)
     req = urllib.request.Request(url, headers={"User-Agent": UA, **(headers or {})})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         data = resp.read()
@@ -258,6 +304,7 @@ def official_get(url: str, params: Optional[dict] = None, headers: Optional[dict
     else:
         h = {"User-Agent": UA}
     h.update(headers or {})
+    source_drill.check(url)
     _limiter_for(url).wait()
     try:
         r = _session(True).get(url, params=params, headers=h, timeout=timeout)
@@ -304,6 +351,7 @@ def yahoo_session():
 
 
 def yahoo_get(url: str, params: Optional[dict] = None, timeout: int = 15) -> Any:
+    source_drill.check(url)
     s, crumb = yahoo_session()
     r = s.get(url, params={**(params or {}), "crumb": crumb}, timeout=timeout)
     cap = _current.get()

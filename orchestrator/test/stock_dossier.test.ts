@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import type { DragonRow } from "../src/finance/shortline/dragon_review.ts";
 import {
-  alertVisible, assembleDossier, dayMemo, ladderDay, resetDossierCache, dossierSentence, ladderDayOf, minutePoints, sealTime, stockMinute, stockShortline, themeTreeOf, dailyBars, stockDaily,
+  alertVisible, assembleDossier, dayMemo, ladderDay, resetDossierCache, dossierSentence, ladderDayOf, sealTime, stockMinute, stockShortline, themeTreeOf, stockDaily, settledDragon,
   type DossierInputs, type LadderDay, type LadderRow,
 } from "../src/finance/shortline/stock_dossier.ts";
 import type { ServiceContext } from "../src/service.ts";
@@ -199,58 +199,6 @@ test("ladderDayOf / themeTreeOf:解析信封,日期对不上算没取到", () =>
   assert.equal(t.themes[0]!.members[0]!.code, SYM);
 });
 
-test("minutePoints:按时间对齐,均价 = 成交额 ÷ (手数 × 100)", () => {
-  const r = minutePoints({
-    code: "sz300308",
-    minute: { date: "2026-12-04", prev_close: 494.61, points: [
-      { time: "09:30", price: 489.2, volume_cum: 3264, amount_cum: 159674880 },
-      { time: "09:31", price: 493.13, volume_cum: 11083, amount_cum: 543557577.01 },
-      { time: "09:32", price: 493, volume_cum: 12000 },
-    ] },
-    fund: { date: "2026-12-04", points: [{ time: "09:30", main_net_yuan: 100 }, { time: "09:31", main_net_yuan: -50 }] },
-    errors: {},
-  });
-  assert.equal(r.date, "2026-12-04");
-  assert.equal(r.prev_close, 494.61);
-  assert.deepEqual(r.points[0], { time: "09:30", price: 489.2, avg: 489.2, main_net: 100 });
-  assert.equal(r.points[1]!.avg, 490.443);
-  assert.equal(r.points[1]!.main_net, -50);
-  assert.deepEqual(r.points[2], { time: "09:32", price: 493, avg: null, main_net: null });
-  assert.deepEqual(r.gaps, []);
-  const noFund = minutePoints({ minute: { date: "2026-12-04", points: [{ time: "09:30", price: 1, volume_cum: 1, amount_cum: 100 }] }, errors: { fund: "ValueError: 空的" } });
-  assert.equal(noFund.points[0]!.main_net, null);
-  assert.equal(noFund.gaps.length, 1);
-  assert.match(noFund.gaps[0]!, /主力净流入没取到/);
-  const stale = minutePoints({ minute: { date: "2026-12-04", points: [{ time: "09:30", price: 1 }] }, fund: { date: "2026-12-03", points: [{ time: "09:30", main_net_yuan: 1 }] } });
-  assert.equal(stale.points[0]!.main_net, null);
-  assert.deepEqual(stale.gaps, ["主力净流入是 2026-12-03 的，和分时（2026-12-04）不是同一天，没对上", "均价没画：源站分时没给成交额"]);
-});
-
-test("minutePoints:科创板成交量是股,均价不再小 100 倍;北交所没有成交额就不画均价", () => {
-  // 688981 2026-12-15 实测数字:按手算均价是 1.21,现价 121
-  const star = minutePoints({
-    code: "sh688981",
-    minute: { date: "2026-12-15", prev_close: 119.3, points: [
-      { time: "09:30", price: 119.2, volume_cum: 1_000_000, amount_cum: 119_200_000 },
-      { time: "15:00", price: 121.16, volume_cum: 28_501_431, amount_cum: 3_458_524_706.92 },
-    ] },
-    errors: { fund: "ValueError: 空的" },
-  });
-  assert.equal(star.points[0]!.avg, 119.2);
-  assert.equal(star.points[1]!.avg, 121.346);
-  assert.ok(!star.gaps.some((g) => g.startsWith("均价")));
-  const bse = minutePoints({
-    code: "bj920118",
-    minute: { date: "2026-12-15", prev_close: 15.9, points: [{ time: "09:30", price: 15.95, volume_cum: 100 }, { time: "15:00", price: 15.92, volume_cum: 2198 }] },
-    errors: { fund: "ValueError: 空的" },
-  });
-  assert.deepEqual(bse.points.map((p) => p.avg), [null, null]);
-  assert.ok(bse.gaps.includes("均价没画：源站分时没给成交额"));
-  const odd = minutePoints({ minute: { date: "2026-12-15", points: [{ time: "09:30", price: 10, volume_cum: 10, amount_cum: 5 }] }, errors: {} });
-  assert.equal(odd.points[0]!.avg, null);
-  assert.ok(odd.gaps.some((g) => g.includes("按手、按股算都不在")));
-});
-
 test("视图登记;代码不对直接拒绝", async () => {
   const ids = listViews().map((v) => v.id);
   assert.ok(ids.includes("stock_shortline"));
@@ -263,21 +211,6 @@ test("视图登记;代码不对直接拒绝", async () => {
   await assert.rejects(stockShortline(ctx, { symbol: SYM, date: "2099-01-01" }, signal), { code: "bad_query" });
   await assert.rejects(stockMinute(ctx, { symbol: "abc" }, signal), { code: "bad_query" });
   await assert.rejects(stockDaily(ctx, { symbol: "abc" }, signal), { code: "bad_query" });
-});
-
-test("dailyBars:日期升序去重，开高低收缺一样或不是正数的整根丢掉，成交量缺了记 null", () => {
-  const bars = dailyBars({ kline: { bars: [
-    { date: "2026-12-04", open: 10, close: 10.5, high: 10.8, low: 9.9, volume: 1200 },
-    { date: "2026-12-03", open: 9.8, close: 10, high: 10.1, low: 9.7, volume: 900 },
-    { date: "2026-12-04", open: 10, close: 10.6, high: 10.8, low: 9.9, volume: 1300 },
-    { date: "2026-12-05", open: 0, close: 10, high: 10.1, low: 9.7, volume: 1 },
-    { date: "坏日期", open: 1, close: 1, high: 1, low: 1, volume: 1 },
-    { date: "2026-12-07", open: 10.6, close: 11, high: 11.2, low: 10.5, volume: null },
-  ] } });
-  assert.deepEqual(bars.map((b) => b.date), ["2026-12-03", "2026-12-04", "2026-12-07"]);
-  assert.equal(bars[1]!.close, 10.6, "同一天后来的那根为准");
-  assert.equal(bars[2]!.volume, null);
-  assert.deepEqual(dailyBars({}), []);
 });
 
 test("ladderDay:过去的日子没取到记 30 分钟不重取;今天没取到每次都重取;取到了就清掉记录", async () => {
@@ -309,4 +242,13 @@ test("dayMemo:过去的日子记 30 分钟,今天的每次都取", async () => {
   assert.equal(await dayMemo(memo, "/r", "2026-11-30", "2026-12-05", new Date(t0.getTime() + 31 * 60_000), load), 2);
   await dayMemo(memo, "/r", "2026-12-05", "2026-12-05", t0, load);
   assert.equal(await dayMemo(memo, "/r", "2026-12-05", "2026-12-05", t0, load), 4);
+});
+
+test("龙虎榜:东财没取到、用交易所原文顶上的那天列得出上榜,但不当定稿存(东财恢复后换成带席位的那份)", () => {
+  const rows = [{ symbol: "600001", name: "甲", board: "SH", pct: null, span: 1, total: { buy: null, sell: null, net: null, turnover: null },
+    hot: { buy: null, sell: null, net: null, turnover: null, seats: [] }, institution: { buy: null, sell: null, net: null, turnover: null, seats: [] } }];
+  assert.equal(settledDragon({ date: "2026-12-15", rows, verified: true, settled: false }), false);
+  assert.equal(settledDragon({ date: "2026-12-15", rows, verified: true, settled: true }), true);
+  assert.equal(settledDragon({ date: "2026-12-15", rows, verified: true }), true, "没写 settled 的跟 verified 一样");
+  assert.equal(settledDragon({ date: "2026-12-15", rows: [], verified: false }), false);
 });

@@ -453,7 +453,8 @@
       "args": {"day": null},
       "mapper_module": "review_dragon",
       "mapper": "review_dragon_map",
-      "endpoint_label": "东财数据中心龙虎榜与营业部明细"
+      "endpoint_label": "东财数据中心龙虎榜与营业部明细",
+      "notes": "东财没取到时用深交所、上交所交易公开信息顶上(extra.via = exchange,extra.fallback_notes 写明用了候补):只有上榜名单、原因和个股成交额,席位明细、买卖额、涨跌幅写缺;不含北交所"
     },
     {
       "market": [
@@ -1417,17 +1418,17 @@
       "enabled": true,
       "mapper_module": "mappers_cn",
       "id": "exchange_dragon_tiger",
-      "title": "龙虎榜官方备源(深交所结构化 + 上交所全文)",
+      "title": "龙虎榜交易所公开信息(深交所翻页取全 + 上交所主板、科创板)",
       "layer": "3 信号",
       "source": "szse+sse",
       "module": "exchange",
       "function": "dragon_tiger_backup",
       "mapper": "dragon_tiger_backup_map",
-      "endpoint_label": "szse ShowReport 1842_xxpl + sse showTradePublicFile",
+      "endpoint_label": "szse ShowReport 1842_xxpl(逐页) + sse queryAllTradeOpenDate / queryKCBTradeInfo",
       "args": {
         "trade_date": null
       },
-      "notes": "--args {\"trade_date\":\"YYYY-MM-DD\"},默认北京时间当天"
+      "notes": "--args {\"trade_date\":\"YYYY-MM-DD\"},默认北京时间当天;每只股票每个上榜原因一行,金额是个股成交额(元),没有席位明细;不含北交所。cn_review_dragon 在东财没取到时用它顶上"
     },
     {
       "market": [
@@ -4901,7 +4902,7 @@
       },
       "cache_max_age_sec": 30,
       "endpoint_label": "web.ifzq.gtimg.cn minute/query + newfqkline/get; proxy.finance.qq.com fundflow/hsfundtab",
-      "notes": "parts = minute / fund / kline 的子集(不给 = 全取)。codes 可以是板块代码(pt 开头)或带市场前缀的个股代码(个股分时另带累计成交额)。板块点位是腾讯编的板块指数;分钟主力净流入是当日累计值(元)。"
+      "notes": "parts = minute / fund / kline 的子集(不给 = 全取)。codes 可以是板块代码(pt 开头)或带市场前缀的个股代码(个股分时另带累计成交额,北交所没有;累计成交量科创板是股、别的是手)。板块点位是腾讯编的板块指数;分钟主力净流入是当日累计值(元),北交所没有。某样没有数据(代码不对、停牌、北交所资金)记成 DataNotAvailable,和源站出错分开。"
     },
     {
       "id": "tx_auction_open",
@@ -5044,7 +5045,7 @@
       },
       "cache_max_age_sec": 30,
       "endpoint_label": "push2his trends2/get、kline/get;push2 fflow/kline/get",
-      "notes": "返回形状与 tx_board_series 相同。只有 push2 这一路(转发接口没有序列);开发机访问不到 push2,只用夹具验证过解析。"
+      "notes": "返回形状与 tx_board_series 相同,个股分时另带东财自己算的均价 avg(f58);累计成交量一律是手。只有 push2 这一路(转发接口没有序列)。个股分时 2026-12-16 开发机连上 push2his 和腾讯逐分钟比过:价、昨收、均价对得上;分钟主力净流入两家口径不同(差 1%–15%),不能互相候补。"
     },
     {
       "id": "em_quotes_batch",

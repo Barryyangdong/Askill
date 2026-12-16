@@ -43,12 +43,12 @@ symbol_kind:cn6 = A 股 6 位码;us = 美股 ticker;hk = 港股 5 位;global = �
 | `cn_market_quotes` | 全市场扫描批量报价（腾讯） | CN | tencent | cn-public | none | - | 仅该端点允许最多200只；严格市场前缀代码、保留源时间戳及逐行证据；不改变其他端点限制。 |
 | `tx_board_rank` | 腾讯板块实时榜(申万一级 / 二级行业、概念:涨跌幅、成交额、主力净流入 / 流入 / 流出、上涨家数 / 成分股数、领涨股) | CN | tencent | cn-public | none | - | board_type = hy / hy2 / gn / all。成交额与主力净流入单位万元、市值亿元;主力 = 超大单 + 大单(单笔 ≥ 20 万元或 ≥ 6 万股),和东财主力净额不是同一口径;只有当日,信封 extra.result 是整张榜。 |
 | `tx_board_members` | 腾讯板块成分股(一批板块逐个翻完:代码、名称、现价、涨跌幅、流通 / 总市值、成交额) | CN | tencent | cn-public | none | - | 一次最多 40 个板块;某个板块取不到只记在它自己名下并标 partial。成分股是源站此刻的名单,不认日期。 |
-| `tx_board_series` | 腾讯板块序列(板块指数或个股的当日分时、日线、当日逐分钟主力净流入) | CN | tencent | cn-public | none | - | parts = minute / fund / kline 的子集(不给 = 全取)。codes 可以是板块代码(pt 开头)或带市场前缀的个股代码(个股分时另带累计成交额)。板块点位是腾讯编的板块指数;分钟主力净流入是当日累计值(元)。 |
+| `tx_board_series` | 腾讯板块序列(板块指数或个股的当日分时、日线、当日逐分钟主力净流入) | CN | tencent | cn-public | none | - | parts = minute / fund / kline 的子集(不给 = 全取)。codes 可以是板块代码(pt 开头)或带市场前缀的个股代码(个股分时另带累计成交额,北交所没有;累计成交量科创板是股、别的是手)。板块点位是腾讯编的板块指数;分钟主力净流入是当日累计值(元),北交所没有。某样没有数据(代码不对、停牌、北交所资金)记成 DataNotAvailable,和源站出错分开。 |
 | `tx_auction_open` | 集合竞价成交(一批个股当日 09:25 撮合的那一笔:价、量、额) | CN | tencent | cn-public | none | - | 只有当日,不认日期;第一笔不在 09:25 的票(停牌、没有竞价成交)记缺。盘中全市场的竞价榜由全市场扫描在 09:25 定格,这个端点是收盘后按候选名单补算用的。 |
 | `em_board_list` | 东财板块榜(概念 / 行业一二三级的涨跌幅、主力净额) | CN | eastmoney | cn-public | none | - | 东财自己的板块分类(BK 开头),盯盘只按名称映射到题材名单当对照、补成分。主力净额元(= 超大单 + 大单,东财阈值)。转发那一路一次只给一个字段:没有成交额;with_counts=true 时另取上涨 / 下跌 / 平盘家数估成分股数(停牌不计)。routes = push2 / relay 的子集,按给的顺序试(不给 = 先 push2 后 relay);每一路的失败原因写在 result.route_errors,盯盘据此记健康、进冷却。 |
 | `em_board_members` | 东财板块成分股(代码、东财市场号、名称、主力净额;push2 另带价格与市值) | CN | eastmoney | cn-public | none | - | codes 为 1..40 个 BK 开头的东财板块代码。只给东财市场号 mkt(1 沪 / 0 深或北),不按代码猜市场。routes = push2 / relay 的子集,按给的顺序试(不给 = 先 push2 后 relay);每一路的失败原因写在 result.route_errors,盯盘据此记健康、进冷却。 |
 | `em_stock_flow` | 东财沪深京 A 股逐只今日主力净额 | CN | eastmoney | cn-public | none | - | 元;主力 = 超大单 + 大单,按东财的大小单阈值(和腾讯逐笔单笔 ≥ 20 万元或 ≥ 6 万股的口径不同,不能拼接)。盯盘用它 × 题材成分名单自己汇总题材资金流。routes = push2 / relay 的子集,按给的顺序试(不给 = 先 push2 后 relay);每一路的失败原因写在 result.route_errors,盯盘据此记健康、进冷却。 |
-| `em_board_series` | 东财板块指数或个股的当日分时、日线、当日逐分钟主力净流入(push2) | CN | eastmoney | cn-public | none | - | 返回形状与 tx_board_series 相同。只有 push2 这一路(转发接口没有序列);开发机访问不到 push2,只用夹具验证过解析。 |
+| `em_board_series` | 东财板块指数或个股的当日分时、日线、当日逐分钟主力净流入(push2) | CN | eastmoney | cn-public | none | - | 返回形状与 tx_board_series 相同,个股分时另带东财自己算的均价 avg(f58);累计成交量一律是手。只有 push2 这一路(转发接口没有序列)。个股分时 2026-12-16 开发机连上 push2his 和腾讯逐分钟比过:价、昨收、均价对得上;分钟主力净流入两家口径不同(差 1%–15%),不能互相候补。 |
 | `em_quotes_batch` | 东财批量报价(全市场扫描腾讯失败时的候补) | CN | eastmoney | cn-public | none | - | 最多 100 只;字段名与 cn_market_quotes 相同,成交额换成万元、流通市值换成亿元与腾讯对齐。只有 push2 这一路;开发机访问不到,只用夹具验证过解析。 |
 | `em_auction_open` | 东财集合竞价成交(逐笔第一笔;tx_auction_open 的候补) | CN | eastmoney | cn-public | none | - | 返回形状与 tx_auction_open 相同;逐笔只给价和量,额 = 价 × 量 × 100。参数照 akshare stock_intraday_em。只有 push2 这一路;开发机访问不到,只用夹具验证过解析。 |
 
@@ -83,11 +83,11 @@ symbol_kind:cn6 = A 股 6 位码;us = 美股 ticker;hk = 港股 5 位;global = �
 | `cn_review_industry_members` | 复盘日沪深 A 股证监会行业成分 | CN | baostock | cn-public | none | - | 按指定日期查询历史行业归属，剔除发布日期晚于所选日的记录。 |
 | `cn_review_industry_close` | 申万一级行业收盘资金净额高低各八 | CN | yyqyx | cn-public | none | - | 按申万一级汇总有数据成分股的大单和超大单净额，来源为大波浪收盘后二次统计，只收录净额最高与最低各八个行业。 |
 | `sina_board_flow` | 板块资金流·新浪(行业 / 概念,当日;东财板块资金流的备源) | CN | sina | cn-public | none | - | 口径是新浪的「流入 − 流出」、板块是新浪自己的分类(行业约 48 个),和东财「主力净额」不能互相比较或接起来画趋势;只有当日。 |
-| `cn_review_dragon` | 龙虎榜公开披露与席位明细 | CN | eastmoney | cn-public | none | - |  |
+| `cn_review_dragon` | 龙虎榜公开披露与席位明细 | CN | eastmoney | cn-public | none | - | 东财没取到时用深交所、上交所交易公开信息顶上(extra.via = exchange,extra.fallback_notes 写明用了候补):只有上榜名单、原因和个股成交额,席位明细、买卖额、涨跌幅写缺;不含北交所 |
 | `em_daily_dragon_tiger` | 全市场龙虎榜 | CN | eastmoney | cn-public | none | - |  |
 | `ths_hot_reason` | 同花顺当日强势股 + 题材归因 | CN | ths | cn-public | none | - | --args {"date":"YYYY-MM-DD"} |
 | `ths_hsgt_realtime` | 沪深股通分钟累计净买入(亿元) | CN | ths | cn-public | none | - |  |
-| `exchange_dragon_tiger` | 龙虎榜官方备源(深交所结构化 + 上交所全文) | CN | szse+sse | cn-public | none | - | --args {"trade_date":"YYYY-MM-DD"},默认北京时间当天 |
+| `exchange_dragon_tiger` | 龙虎榜交易所公开信息(深交所翻页取全 + 上交所主板、科创板) | CN | szse+sse | cn-public | none | - | --args {"trade_date":"YYYY-MM-DD"},默认北京时间当天;每只股票每个上榜原因一行,金额是个股成交额(元),没有席位明细;不含北交所。cn_review_dragon 在东财没取到时用它顶上 |
 
 ## 4 资金筹码(12)
 

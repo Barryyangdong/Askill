@@ -3,7 +3,7 @@
 给「我的持仓」页用，不需要模型。按**现在的持仓比例**，把几段历史大跌期重放一遍：
 组合涨跌、期间最大回撤、最差单日，和同期对照指数并排，再列每只的涨跌和贡献。
 
-价格走回测取数层（``VibeLoader``）：A 股 baostock 前复权日线（能回到 2015 年），港美股 Yahoo 日线
+价格走回测取数层（``VibeLoader``）：A 股 baostock 前复权日线（能回到 2015 年；北交所走腾讯不复权 + 新浪复权因子，2021-11-15 开市起），港美股 Yahoo 日线
 （只能取到约 10 年前，更早的时期标「取不到日线」）。持仓体检用的 K 线工具只有近 5 年，回放不了这些时期。
 
 🔴 不同币种**分别回放**，和持仓体检一样不做汇率换算。
@@ -35,7 +35,7 @@ from backtest.portfolio_xray import GROUPS, XrayError, _parse
 from backtest.stdio_utf8 import force_utf8_stdio
 
 #: 界面上的「来源」写看得懂的名字（端点名 → 名字）；没列的照原样
-SOURCE_NAMES = {"bs_kline_qfq": "baostock 前复权日线", "tx_kline": "腾讯 K 线", "yahoo_kline": "Yahoo 日线", "eastmoney": "东方财富", "hkex": "港交所披露易", "sec": "SEC EDGAR"}
+SOURCE_NAMES = {"bs_kline_qfq": "baostock 前复权日线", "tx_kline": "腾讯 K 线", "sina_adjust_factor": "新浪复权因子", "yahoo_kline": "Yahoo 日线", "eastmoney": "东方财富", "hkex": "港交所披露易", "sec": "SEC EDGAR"}
 
 
 def source_names(endpoints: Any) -> List[str]:
@@ -71,6 +71,8 @@ PRICE_NOTES = {
     "us_equity": "美股价格只做了拆股调整、没有含分红，除息日会多出一个小跌幅",
     "hk_equity": "港股价格只做了拆股调整、没有含分红，除息日会多出一个小跌幅",
 }
+
+BSE_PRICE_NOTE = "；北交所（baostock 没有）用腾讯不复权日线按新浪复权因子换算的前复权价，口径和 baostock 前复权相同"
 
 #: 有价格的持仓至少要占这一组市值的这么多，才给组合数字
 MIN_COVERAGE = 0.5
@@ -289,6 +291,7 @@ def _group(market: str, positions: List[Dict[str, Any]], out_dir: Path) -> Tuple
         "benchmark_label": INDEX_BENCHMARKS[market].label, "scenarios": [], "notes": [], "sources": [],
     }
     paths: Dict[str, Any] = {}
+    bse = False
     if scns:
         lo = (min(date.fromisoformat(s["start"]) for s in scns) - timedelta(days=LEAD_DAYS)).isoformat()
         hi = max(s["end"] for s in scns)
@@ -308,6 +311,10 @@ def _group(market: str, positions: List[Dict[str, Any]], out_dir: Path) -> Tuple
             else:
                 series[p["symbol"]] = ser
                 sources.add(endpoint or "")
+        # 个股里只有北交所走腾讯（baostock 没有北交所）：腾讯不复权 + 新浪复权因子；对照指数下面另记
+        bse = "tx_kline" in sources
+        if bse:
+            sources.add("sina_adjust_factor")
         if bench is not None:
             sources.add(INDEX_BENCHMARKS[market].endpoint)
         result["sources"] = source_names(sources)
@@ -326,7 +333,7 @@ def _group(market: str, positions: List[Dict[str, Any]], out_dir: Path) -> Tuple
     result["notes"] = [
         "按现在的持仓比例回看这几段历史行情，不是你当时的真实持仓，也不预测下一次会怎样",
         f"时期的起止取{INDEX_BENCHMARKS[market].label}这段时间收盘价的最高点和最低点",
-        PRICE_NOTES[market],
+        PRICE_NOTES[market] + (BSE_PRICE_NOTE if bse else ""),
         INDEX_BASIS,
     ]
     return result, paths

@@ -192,12 +192,12 @@ class TestRows:
             "getTopicZBPool": [{"c": "920627", "n": "力王股份", "p": 12340, "zdp": 24.1, "ztp": 12900, "fbt": 105812, "zbc": 2, "zf": 30.0, "hybk": "电池"}],
             "getTopicDTPool": [{"c": "603073", "n": "彩蝶实业", "p": 9000, "zdp": -10.01, "fund": 1e7, "lbt": 0, "days": 2, "oc": 1}],
         }
-        S._POOL.clear()
-        monkeypatch.setattr(S.em, "_em_zt_api", lambda api, sort, d: raw[api])
+        S._MAPPED.clear(); S.LP._CACHE.clear()
+        monkeypatch.setattr(S.em, "fetch_pool", lambda api, sort, d: raw[api])
         try:
             zt, zb, dt = S.pool("zt", "20261009"), S.pool("zb", "2026-10-09"), S.pool("dt", "20261009")
         finally:
-            S._POOL.clear()
+            S._MAPPED.clear(); S.LP._CACHE.clear()
         assert len(zt) == 1, "空代码行要丢掉"
         r = zt[0]
         assert r["close"] == 8.8 and r["ret"] == 10.012 and r["boards"] == 9 and r["zt_stat"] == "9天9板"
@@ -213,8 +213,8 @@ class TestRows:
         other = {"c": "600825", "n": "新华传媒", "p": 8800, "zdp": 10.0, "hs": 4.7, "amount": 1e9, "ltsz": 9e9, "fund": 2e8,
                  "fbt": 92500, "lbt": 92500, "zbc": 0, "lbc": 1, "hybk": "出版", "zttj": {"days": 1, "ct": 1}}
         raw = [zt(93500, 1), other, zt(94133, 2)]
-        S._POOL.clear()
-        # 走真实的 _em_zt_api(去重在那里),只替换网络这一层
+        S._MAPPED.clear(); S.LP._CACHE.clear()
+        # 走真实的东财取数(去重在那里),只替换网络这一层
         monkeypatch.setattr(S.em, "em_json", lambda url, **kw: {"rc": 0, "data": {"qdate": "20261208", "pool": raw}})
         monkeypatch.setattr(W.S, "prev_trade_date", lambda d: "2026-12-07")
         monkeypatch.setattr(W.S, "today_sh", lambda: "2026-12-08")
@@ -223,7 +223,7 @@ class TestRows:
             rows = S.pool("zt", "2026-12-07")
             ladder = W.build_ladder()
         finally:
-            S._POOL.clear()
+            S._MAPPED.clear(); S.LP._CACHE.clear()
         assert [r["code"] for r in rows] == ["000521", "600825"]
         assert rows[0]["boards"] == 2 and rows[0]["last_seal"] == "094133"
         assert ladder["total"] == 2 and ladder["highest"] == 2
@@ -236,11 +236,11 @@ class TestRows:
         monkeypatch.setattr(S.em, "_now_sh", lambda: datetime(2026, 10, 11, 12, 0, tzinfo=S.TZ_SH))
         for day in ("20261010", "2026-10-12"):
             with pytest.raises(RuntimeError, match="还没有"):
-                S.em._em_zt_api("getTopicZTPool", "fbt:asc", day)
-        assert len(S.em._em_zt_api("getTopicZTPool", "fbt:asc", "20261009")) == 1
-        assert len(S.em._em_zt_api("getYesterdayZTPool", "zs:desc", "20260930")) == 1, "历史日期的 qdate 也是最新行情日,不能拦"
+                S.em.fetch_pool("getTopicZTPool", "fbt:asc", day)
+        assert len(S.em.fetch_pool("getTopicZTPool", "fbt:asc", "20261009")) == 1
+        assert len(S.em.fetch_pool("getYesterdayZTPool", "zs:desc", "20260930")) == 1, "历史日期的 qdate 也是最新行情日,不能拦"
         resp["data"].pop("qdate")
-        assert len(S.em._em_zt_api("getTopicZTPool", "fbt:asc", "20261010")) == 1, "没有 qdate 时不猜"
+        assert len(S.em.fetch_pool("getTopicZTPool", "fbt:asc", "20261010")) == 1, "没有 qdate 时不猜"
 
     @pytest.mark.parametrize("hm, blocked", [((9, 0), True), ((9, 24), True), ((9, 25), False), ((15, 0), False)])
     def test_today_before_call_auction_match_is_refused_without_asking(self, monkeypatch, hm, blocked):
@@ -252,37 +252,37 @@ class TestRows:
         monkeypatch.setattr(S.em, "_now_sh", lambda: datetime(2026, 10, 12, *hm, tzinfo=S.TZ_SH))
         if blocked:
             with pytest.raises(RuntimeError, match="09:25"):
-                S.em._em_zt_api("getTopicZTPool", "fbt:asc", "2026-10-12")
+                S.em.fetch_pool("getTopicZTPool", "fbt:asc", "2026-10-12")
             assert seen == []
         else:
-            assert len(S.em._em_zt_api("getTopicZTPool", "fbt:asc", "20261012")) == 1
-        assert len(S.em._em_zt_api("getTopicZTPool", "fbt:asc", "20261009")) == 1, "别的日子不受影响"
+            assert len(S.em.fetch_pool("getTopicZTPool", "fbt:asc", "20261012")) == 1
+        assert len(S.em.fetch_pool("getTopicZTPool", "fbt:asc", "20261009")) == 1, "别的日子不受影响"
 
     def test_business_error_is_a_failure_not_an_empty_pool(self, monkeypatch):
         """HTTP 200 + rc 非 0 + data null(10-11 实测 rc=102 / 205)= 失败;只有 rc=0 的空列表才是空池。"""
         resp: dict = {"rc": 205, "data": None}
         monkeypatch.setattr(S.em, "em_json", lambda url, params=None, **k: resp)
         with pytest.raises(RuntimeError, match="rc=205"):
-            S.em._em_zt_api("getTopicZBPool", "fbt:asc", "20261009")
+            S.em.fetch_pool("getTopicZBPool", "fbt:asc", "20261009")
         resp.update(rc=0, data="坏")
         with pytest.raises(RuntimeError, match="格式不对"):
-            S.em._em_zt_api("getTopicZBPool", "fbt:asc", "20261009")
+            S.em.fetch_pool("getTopicZBPool", "fbt:asc", "20261009")
         resp.update(rc=0, data={"qdate": 20261009, "pool": []})
-        assert S.em._em_zt_api("getTopicDTPool", "fund:asc", "20261009") == []
+        assert S.em.fetch_pool("getTopicDTPool", "fund:asc", "20261009") == []
 
     def test_missing_board_or_break_columns_drop_the_whole_pool(self, monkeypatch):
-        """缺 zbc 会被算成「一次没炸过」、缺 lbc 会被算成首板 ⇒ 整池当取数失败,不按默认值补。"""
+        """缺 zbc 会被算成「一次没炸过」、缺 lbc 会被算成首板 ⇒ 东财这份当坏了(改用候补,测试里候补也没有),不按默认值补。"""
         row = {"c": "600825", "n": "新华传媒", "p": 8800, "zdp": 10.0, "fbt": 92500, "lbt": 92500, "zbc": 0, "lbc": 2}
         for drop, val in (("zbc", None), ("lbc", "-")):
             bad = {**row, drop: val}
-            S._POOL.clear()
-            monkeypatch.setattr(S.em, "_em_zt_api", lambda api, sort, d, bad=bad: [row, bad])
+            S._MAPPED.clear(); S.LP._CACHE.clear(); S.LP._DOWN.clear()
+            monkeypatch.setattr(S.em, "fetch_pool", lambda api, sort, d, bad=bad: [row, bad])
             try:
                 with pytest.raises(RuntimeError, match=drop):
                     S.pool("zt", "20261009")
                 assert S.pools("20261009") is None and S.zt_pool("20261009") is None
             finally:
-                S._POOL.clear()
+                S._MAPPED.clear(); S.LP._CACHE.clear()
 
     def test_settled_rows_without_ret_lower_coverage_and_mark_partial(self, monkeypatch):
         """昨日涨停池里缺当天涨跌幅的行:不进样本,但算进名单 ⇒ 覆盖率 < 1、partial(不进长期缓存)。"""
@@ -290,9 +290,9 @@ class TestRows:
                {"c": "600002", "n": "乙", "p": 900, "zdp": None, "ylbc": 3, "ztp": 1000},
                {"c": "600003", "n": "丙", "p": 950, "zdp": -5.0, "ylbc": 2, "ztp": 1045},
                {"c": "600004", "n": "丁", "p": 900, "zdp": None, "ylbc": 1, "ztp": 990}]
-        monkeypatch.setattr(S.em, "_em_zt_api", lambda api, sort, d: raw)
+        monkeypatch.setattr(S.em, "fetch_pool", lambda api, sort, d: raw)
         monkeypatch.setattr(S, "zt_pool", lambda d: None)
-        S._SETTLED.clear(); S._SETTLED_NORET.clear()
+        S._SETTLED.clear(); S.LP._CACHE.clear()
         try:
             rows = S.settled_pool("2026-10-09")
             assert [r["code"] for r in rows] == ["600001", "600003"]
@@ -305,7 +305,7 @@ class TestRows:
                                            "promotion": {}, "consec_premium": cp, "ladder_gap": {}}, _mctx("cn_shortline_emotion"))
             assert out["status"] == "partial" and "样本不全（2/4）" in (out.get("degraded") or "")
         finally:
-            S._SETTLED.clear(); S._SETTLED_NORET.clear()
+            S._SETTLED.clear(); S.LP._CACHE.clear()
 
     def test_legacy_pool_endpoints_never_write_zero_limit_ups(self):
         """旧端点 em_zt_pool / em_limit_up_sentiment:涨停池空(超出保留期 / 非交易日)不出「0 只」证据;跌停池空照旧记 0 并标 partial。"""

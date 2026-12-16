@@ -1,6 +1,7 @@
 import {beginProgress} from "./guided_progress.ts";
 import { backgroundInSeparateProcess } from "./background_services.ts";
-import { recordSource, type SourceExtra } from "./source_health.ts";
+import { envelopeOutcome, noteFetched, noteSourceAttempts, recordSource, recordSourceHour, type SourceExtra } from "./source_health.ts";
+import { noteFallbacks } from "./fallback_notes.ts";
 import { cachedRunRow, forgetRun } from "./run_index.ts";
 import { PyWorkerError, PyWorkerPool, type PyWorkerReply, type PyWorkerStats } from "./pyworker.ts";
 import { withSpawnSlot } from "./spawn_limit.ts";
@@ -393,37 +394,50 @@ async function fetchEndpointCore(
   const controller = new AbortController();
   const lane = { value: priority };
   const run = (async (): Promise<FetchResult> => {
-    const argv = fetchArgv(ep, ep.id, { scriptsDir, symbol, runDir: outDir });
-    if (Object.keys(args).length) {
-      if (ep.module === "legacy") throw new ServiceError("args_unsupported", `端点 ${ep.id} 是 legacy 脚本,不接受 args`);
-      argv.push("--args", JSON.stringify(args));
-    }
-    // 取数进程:最小环境 + 该端点声明的 auth_env(只此一个;垂类声明过的另认设置页保存的)+ 用户显式的 TLS 降级开关
-    const extra: Record<string, string> = {};
-    const authValue = ep.auth_env ? await authEnvValue(ep.auth_env, ctx.dataRoot) : undefined;
-    if (ep.auth_env && authValue) extra[ep.auth_env] = authValue;
-    if (process.env.VRA_ALLOW_INSECURE_TLS) extra.VRA_ALLOW_INSECURE_TLS = process.env.VRA_ALLOW_INSECURE_TLS;
-    Object.assign(extra, marketDataEnv(ctx));
-    const timeout = Math.min(Math.max(Number(req.timeout_ms) || 180_000, 1_000, ctx.fetchTimeoutFloorMs ?? 0), 600_000);
-    const t0 = Date.now();
-    // 🔴 **必须是异步 spawn,不能用 spawnSync** —— spawnSync 会阻塞整个 Node 事件循环,
-    //    HTTP 服务在取数期间连别的请求都收不下:实测 3 个并发请求墙钟 ≈ 串行合计,
-    //    某个自报 132ms 的请求实际等了 1.83s(全在排队)。看板一屏要打五六个端点,这是致命的。
-    //    并发安全性已核实:取数器把信封原子写到 fetch/<script>.json,raw 文件名带时间戳+pid+随机,
-    //    且调用方拿的是 stdout 不是文件 —— 同端点并发不会互相污染。
-    //    页面 / 后台 / MCP 这条路径优先交给常驻进程池(见 runPagedFetch);legacy 脚本与池起不来时仍是一次一进程。
-    const p = await runPagedFetch(ctx, ep, scriptsDir, { symbol, args, outDir, extra, timeout, signal: controller.signal, lane },
-      () => runFetchProcess(ctx.python, argv, { cwd: ctx.repoRoot, env: fetchEnv(extra), timeout, signal: controller.signal }));
-    const dur = Date.now() - t0;
     let envelope: Record<string, unknown>;
-    if (p.envelope) envelope = p.envelope;
-    else {
-      try { envelope = JSON.parse(p.stdout) as Record<string, unknown>; }
-      catch { throw new ServiceError("bad_envelope", `取数器未输出合法 JSON(退出码 ${p.status}):${redact(p.stderr || "", 200)}`); }
+    let p: FetchOutcome;
+    let dur: number;
+    try {
+      const argv = fetchArgv(ep, ep.id, { scriptsDir, symbol, runDir: outDir });
+      if (Object.keys(args).length) {
+        if (ep.module === "legacy") throw new ServiceError("args_unsupported", `端点 ${ep.id} 是 legacy 脚本,不接受 args`);
+        argv.push("--args", JSON.stringify(args));
+      }
+      // 取数进程:最小环境 + 该端点声明的 auth_env(只此一个;垂类声明过的另认设置页保存的)+ 用户显式的 TLS 降级开关
+      const extra: Record<string, string> = {};
+      const authValue = ep.auth_env ? await authEnvValue(ep.auth_env, ctx.dataRoot) : undefined;
+      if (ep.auth_env && authValue) extra[ep.auth_env] = authValue;
+      if (process.env.VRA_ALLOW_INSECURE_TLS) extra.VRA_ALLOW_INSECURE_TLS = process.env.VRA_ALLOW_INSECURE_TLS;
+      Object.assign(extra, marketDataEnv(ctx));
+      const timeout = Math.min(Math.max(Number(req.timeout_ms) || 180_000, 1_000, ctx.fetchTimeoutFloorMs ?? 0), 600_000);
+      const t0 = Date.now();
+      // 🔴 **必须是异步 spawn,不能用 spawnSync** —— spawnSync 会阻塞整个 Node 事件循环,
+      //    HTTP 服务在取数期间连别的请求都收不下:实测 3 个并发请求墙钟 ≈ 串行合计,
+      //    某个自报 132ms 的请求实际等了 1.83s(全在排队)。看板一屏要打五六个端点,这是致命的。
+      //    并发安全性已核实:取数器把信封原子写到 fetch/<script>.json,raw 文件名带时间戳+pid+随机,
+      //    且调用方拿的是 stdout 不是文件 —— 同端点并发不会互相污染。
+      //    页面 / 后台 / MCP 这条路径优先交给常驻进程池(见 runPagedFetch);legacy 脚本与池起不来时仍是一次一进程。
+      p = await runPagedFetch(ctx, ep, scriptsDir, { symbol, args, outDir, extra, timeout, signal: controller.signal, lane },
+        () => runFetchProcess(ctx.python, argv, { cwd: ctx.repoRoot, env: fetchEnv(extra), timeout, signal: controller.signal }));
+      dur = Date.now() - t0;
+      if (p.envelope) envelope = p.envelope;
+      else {
+        try { envelope = JSON.parse(p.stdout) as Record<string, unknown>; }
+        catch { throw new ServiceError("bad_envelope", `取数器未输出合法 JSON(退出码 ${p.status}):${redact(p.stderr || "", 200)}`); }
+      }
+      if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)) {
+        throw new ServiceError("bad_envelope", `取数器未输出合法 JSON(退出码 ${p.status}):${redact(p.stderr || "", 200)}`);
+      }
+    } catch (e) {
+      // 真去取了、没取到(进程起不来、超时、输出坏了):按小时记一次。取消的不记(没取完不说明来源怎样)
+      if (!controller.signal.aborted) {
+        if (e && typeof e === "object") notedFailures.add(e);
+        recordSourceHour(ctx.dataRoot, ep.source ?? "", "", fetchErrorOutcome(e));
+      }
+      throw e;
     }
-    if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)) {
-      throw new ServiceError("bad_envelope", `取数器未输出合法 JSON(退出码 ${p.status}):${redact(p.stderr || "", 200)}`);
-    }
+    // 每次真取数记一次(同一份查询并发进来只真取一次,也只记一次;后台补的过期快照同样记)
+    noteFetched(ctx.dataRoot, ep.source, envelope);
     noteRawWritten(ctx, session, envelope);
     const result: FetchResult = { envelope, exit_code: p.status, out_dir: rel(ctx, outDir), duration_ms: dur, stderr_tail: redact(p.stderr || "", 300), cached: false, fetched_at: nowIso() };
     // 🔴 只有"真取到了"才写快照。判据取信封自己的 status 与证据条数 ——
@@ -2595,8 +2609,9 @@ export async function runTool(
   const input = JSON.stringify(body ?? {});
   const r = await runFetchProcess(ctx.python, ["-m", spec.module], {
     cwd: ctx.repoRoot,
-    // 普通工具不调用模型；沿用取数基础白名单，不继承 provider key 或 VRA_* 私密配置——只加它自己声明的 authEnv。
-    env: fetchEnv(await toolAuthEnv(ctx, spec.authEnv)),
+    // 普通工具不调用模型；沿用取数基础白名单，不继承 provider key 或 VRA_* 私密配置——只加它自己声明的 authEnv，
+    // 和取数进程同一个数据根(工具里的取数层要读共用的公共数据、来源演练开关)。
+    env: fetchEnv({ ...(await toolAuthEnv(ctx, spec.authEnv)), ...marketDataEnv(ctx) }),
     timeout: spec.timeoutMs ?? TOOL_DEFAULT_TIMEOUT_MS,
     input,
     signal,
@@ -2605,13 +2620,21 @@ export async function runTool(
     const tail = (r.stderr || "").trim().split("\n").slice(-2).join(" / ");
     throw new ServiceError("tool_failed", `${spec.label}没跑起来(退出码 ${r.status}):${redact(tail, 200)}`);
   }
+  let out: unknown;
   try {
-    return JSON.parse(r.stdout);
+    out = JSON.parse(r.stdout);
   } catch {
     // 输出不是 JSON = 工具坏了或者往 stdout 打了别的东西。**把前几百字带出去**,
     // 只说"解析失败"的话没人查得动。
     throw new ServiceError("tool_failed", `${spec.label}的输出不是 JSON:${redact(r.stdout.slice(0, 300), 300)}`);
   }
+  // 工具输出顶层的 source_attempts(这次各来源的结果):记进来源健康,不回给调用方
+  if (out && typeof out === "object" && !Array.isArray(out) && "source_attempts" in out) {
+    const { source_attempts, ...rest } = out as Record<string, unknown>;
+    noteSourceAttempts(ctx.dataRoot, source_attempts);
+    return rest;
+  }
+  return out;
 }
 
 /** HTTP 的原始工具入口也必须带全局执行上下文；不能让旧页面绕过 Agent 开关直接起脚本。 */
@@ -2709,16 +2732,36 @@ export async function guidedToolTurn(
   }
 }
 
+/** 取数前就被拒的请求(端点名、会话名、代码、参数不对):不是来源的问题 */
+const PARAM_ERRORS = new Set(["unknown_endpoint", "bad_session", "missing_symbol", "bad_symbol", "bad_args", "args_unsupported"]);
+const fetchErrorOutcome = (e: unknown) => (e instanceof ServiceError && PARAM_ERRORS.has(e.code) ? "bad_params" as const : "broken" as const);
+/** 真取数那一步已经按小时记过的错误(同一份查询的几个等待者拿到的是同一个错误对象,只记一次) */
+const notedFailures = new WeakSet<object>();
+
+/**
+ * 取数并记来源健康:按端点累计每次调用(含缓存命中)的结果;按小时的统计在真取数那一步记(见 fetchEndpointCore),
+ * 取数前就被拒的(参数不对)在这里补记。
+ */
 export async function fetchEndpoint(ctx: ServiceContext, req: Parameters<typeof fetchEndpointCore>[1]): Promise<FetchResult> {
   const started = Date.now();
   try {
     const result = await fetchEndpointCore(ctx,req);
-    recordSource(ctx.dataRoot,req.endpoint,result.envelope.status !== "failed",result.cached,Date.now()-started,(result.envelope as { extra?: SourceExtra }).extra);
+    const extra = (result.envelope as { extra?: SourceExtra }).extra;
+    recordSource(ctx.dataRoot, req.endpoint, { outcome: envelopeOutcome(result.envelope), cached: result.cached, ms: Date.now() - started, extra });
+    noteFallbacks(result.envelope);
     return result;
   } catch(error) {
-    // 只读缓存没命中没有联网,不是数据源失败:记进去会让健康检查把「缓存里没有」当成「源站连着失败」
-    const cacheMiss = error instanceof ServiceError && error.code === "no_snapshot";
-    if (!req.signal?.aborted && !cacheMiss) recordSource(ctx.dataRoot,String(req.endpoint).slice(0,80),false,false,Date.now()-started);
+    // 只读缓存没命中没有联网,不是数据源失败:记进去会让健康检查把「缓存里没有」当成「源站连着失败」;取消的也不记
+    const skip = error instanceof ServiceError && (error.code === "no_snapshot" || error.code === "cancelled");
+    if (!req.signal?.aborted && !skip) {
+      const outcome = fetchErrorOutcome(error);
+      recordSource(ctx.dataRoot, String(req.endpoint).slice(0, 80), { outcome, ms: Date.now() - started });
+      if (!(error && typeof error === "object" && notedFailures.has(error))) {
+        let source = "";
+        try { source = endpointDef(ctx, req.endpoint).source ?? ""; } catch { /* 端点名都不对:没有来源可记 */ }
+        if (source) recordSourceHour(ctx.dataRoot, source, "", outcome);
+      }
+    }
     throw error;
   }
 }

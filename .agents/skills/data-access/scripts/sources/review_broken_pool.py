@@ -34,7 +34,7 @@ def broken_pool(day=None):
     if not S.is_settled(day):
         raise DataNotAvailable(f"{day} 尚无已收盘的炸板池")
     rows = S.pool("zb", day)
-    pool_ref = last_raw_ref()
+    pool_ref = S.LP.raw_ref_of("zb", day) or last_raw_ref()
     if not rows:
         if not S.zt_pool(day):
             raise DataNotAvailable(f"{day} 暂未取得可核验的收盘炸板池")
@@ -76,6 +76,9 @@ def broken_pool(day=None):
             "breaks": row["broken_times"], "first_seal": row["first_seal"],
         })
     gaps = []
+    why = S.lacks("zb", day, "zbc", "hybk")
+    if why:
+        gaps.append(f"{why}。")
     if previous is None:
         gaps.append("前一交易日涨停池缺失，板位暂未划分。")
     if any(row["total_cap"] is None for row in items):

@@ -21,7 +21,7 @@ Market rules:
 from __future__ import annotations
 
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Optional
 
 import pandas as pd
@@ -210,7 +210,7 @@ def _blocked_by_limit(
     """
     fill_direction = -(position_direction or 1) if direction == 0 else direction
     buying = direction == 1 or (direction == 0 and position_direction == -1)
-    exact = _exchange_band(bar, limit, limit_down)
+    exact = _exchange_band(bar, limit, limit_down, bse=_is_bse(symbol))
     if exact is not None:
         raw_open, lower, upper = exact
         fill = engine.prospective_fill_price(bar, fill_direction)
@@ -256,7 +256,7 @@ def _closes_at_limit_down(engine, symbol: str, bar: pd.Series, limit: float) -> 
     if close is None or pd.isna(close) or float(close) <= 0:
         return False
     fill = engine.apply_slippage(float(close), -1)
-    exact = _exchange_band(bar, limit)
+    exact = _exchange_band(bar, limit, bse=_is_bse(symbol))
     opening = bar.get("open")
     if exact is not None and opening is not None and pd.notna(opening) and float(opening) > 0:
         raw_open, lower, _upper = exact
@@ -278,14 +278,32 @@ def _cent(value: Decimal) -> float:
     return float(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
-def _exchange_band(bar: pd.Series, limit: float, limit_down: Optional[float] = None) -> Optional[tuple[float, float, float]]:
+def _is_bse(symbol: str) -> bool:
+    """北交所股票（老代码 43 / 83 / 87 / 88、新代码 92 开头）。"""
+    code = _code_of(symbol)
+    return len(code) == 6 and code.isdigit() and code.startswith(("43", "83", "87", "88", "92"))
+
+
+def band_prices(pre: Decimal, up: Decimal, down: Decimal, bse: bool = False) -> tuple[float, float]:
+    """(跌停价, 涨停价)：不复权前收 ×(1 ± 比例) 取到分。沪深四舍五入；北交所涨停价向下、跌停价向上取到分（不越过 ±30%）——
+    2026-12 拿腾讯北交所日线核对：两种取法差 1 分的 17 个涨停日，最高价都是向下取的那个；1 个跌停日最低价是向上取的那个。
+    回测引擎和战法（tactics/limits.py）共用这一份。"""
+    if bse:
+        cent = Decimal("0.01")
+        return float((pre * (1 - down)).quantize(cent, rounding=ROUND_CEILING)), float((pre * (1 + up)).quantize(cent, rounding=ROUND_FLOOR))
+    return _cent(pre * (1 - down)), _cent(pre * (1 + up))
+
+
+def _exchange_band(bar: pd.Series, limit: float, limit_down: Optional[float] = None,
+                   bse: bool = False) -> Optional[tuple[float, float, float]]:
     """Return (unadjusted open, limit-down, limit-up) by the exchange rule.
 
-    SSE / SZSE / BSE price the band as the unadjusted previous close times
-    (1 ± limit), rounded half-up to the 0.01 tick. The loader adds
-    ``raw_open`` / ``raw_pre_close`` (baostock adjustflag=3) next to the
-    adjusted bar; without them this returns None and the caller falls back to
-    the approximate adjusted-scale band.
+    SSE / SZSE price the band as the unadjusted previous close times
+    (1 ± limit), rounded half-up to the 0.01 tick; BSE truncates toward the
+    band (limit-up rounded down, limit-down rounded up), see ``band_prices``.
+    The loader adds ``raw_open`` / ``raw_pre_close`` (baostock adjustflag=3;
+    BSE: Tencent unadjusted bars) next to the adjusted bar; without them this
+    returns None and the caller falls back to the approximate adjusted-scale band.
 
     Decimal arithmetic matters here: in float, 1.15 * 1.1 is 1.2649999...,
     which rounds to 1.26 instead of the exchange's 1.27.
@@ -299,7 +317,8 @@ def _exchange_band(bar: pd.Series, limit: float, limit_down: Optional[float] = N
         return None
     if not (raw_open > 0) or not pre.is_finite() or pre <= 0 or not step.is_finite() or step <= 0 or not down.is_finite() or down <= 0:
         return None
-    return raw_open, _cent(pre * (1 - down)), _cent(pre * (1 + step))
+    lower, upper = band_prices(pre, step, down, bse)
+    return raw_open, lower, upper
 
 
 #: 主板 ST 由 5% 改为 10% 的施行日(2026 年修订版交易规则),与取数层 sources/shortline.py 的 ST_10PCT_FROM 同值(有测试守着)
@@ -347,7 +366,7 @@ def _band_for(symbol: str, bar: pd.Series):
         return "unknown" if 0 <= (day - ipo).days <= IPO_UNKNOWN_DAYS else (ordinary, ordinary)
     if code.startswith(("688", "689")):
         return None if n <= 5 else (ordinary, ordinary)
-    if code.startswith(("43", "83", "87", "88", "92")):
+    if _is_bse(symbol):
         return None if n <= 1 else (ordinary, ordinary)
     registration = ipo >= date(2020, 8, 24) if code.startswith("30") else ipo >= MAIN_BOARD_REG_FROM
     if registration:
@@ -377,7 +396,7 @@ def _price_limit(symbol: str, trading_day: date | None = None, is_st: bool = Fal
     if code.startswith(("688", "689")):
         return 0.20
     # Old and new BSE stock codes; pre-BSE history is rejected by the loader.
-    if code.startswith(("43", "83", "87", "88", "92")) and len(code) == 6:
+    if _is_bse(symbol):
         if trading_day is not None and trading_day < date(2021, 11, 15):
             raise ValueError("北交所 2021-11-15 之前的精选层/新三板交易规则未建模")
         return 0.30

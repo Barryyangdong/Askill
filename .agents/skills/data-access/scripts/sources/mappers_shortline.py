@@ -54,6 +54,9 @@ class _Acc:
         if isinstance(d, dict) and d.get("available"):
             if d.get("partial"):
                 self.degraded.append(f"{name}样本不全（{d.get('sample')}/{d.get('expected_sample')}）")
+            # 用的候补来源缺某几列,依赖它们的读数算不了:逐项记缺口(信封是「部分」、不当定稿)
+            for field, why in (d.get("lacks") or {}).items():
+                self.missing.append({"field": field, "period": self.day, "reason": why})
             return True
         reason = (d or {}).get("reason") if isinstance(d, dict) else None
         self.missing.append({"field": name, "period": self.day, "reason": reason or "未算出"})
@@ -563,7 +566,7 @@ def shortline_board_ladder_map(result: dict, ctx: dict) -> dict:
                 a.num("ladder_tier_promotion_rate", lv.get("rate"), "小数", key=k, note=n)
             for st in lv["stocks"]:
                 a.text("ladder_stock", f"{st['name']}（{st['code']}）｜{st['label']}｜首封 {st.get('first_seal') or '—'}"
-                       f"｜开板 {st['broken_times']} 次｜{st['reason'] or ('同花顺不收录北交所' if st.get('board') == '北交所' else '原因没取到')}", key=st["code"], note="原因是源站编辑归因，非公司确认")
+                       f"｜{'开板次数缺' if st['broken_times'] is None else '开板 ' + str(st['broken_times']) + ' 次'}｜{st['reason'] or ('同花顺不收录北交所' if st.get('board') == '北交所' else '原因没取到')}", key=st["code"], note="原因是源站编辑归因，非公司确认")
             for f in lv["fell"]:
                 a.text("ladder_fell", f"{f['name']}（{f['code']}）｜昨日 {f['prev_label']}｜今天{f['outcome']}", key=f["code"])
                 a.num("ladder_fell_ret", f.get("ret"), "%", key=f["code"], note=f"{prev} 涨停、{day} 没再涨停的当天涨跌幅（定稿记录优先）")

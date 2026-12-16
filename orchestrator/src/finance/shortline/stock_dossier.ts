@@ -12,11 +12,12 @@
  * 抽屉和整页读同一份(后台在盘后给当天涨停、上龙虎榜和盯盘名单里的股票提前算好,见 stock_prepare.ts);
  * 自己的盯盘异动(带自选 / 持仓来源)请求时从个人数据目录读出来再并进去,不进缓存区。
  * 分时和日 K 也放缓存区:日 K 和完整个股页的 K 线是同一份(kline_chart.ts),分时收盘后取到的存下来,盘后不再重取。
+ * 分时和盯盘点开个股走同一条候补链(腾讯 → 东财,series_chain.ts)。
  */
 import fs from "node:fs";
 import path from "node:path";
 import type {
-  DailyBar, DossierAlert, DossierDay, DossierDragonDay, DossierSeat, DossierTheme, MinutePoint, StockDaily, StockDossier, StockMinute,
+  DailyBar, DossierAlert, DossierDay, DossierDragonDay, DossierSeat, DossierTheme, StockDaily, StockDossier, StockMinute,
 } from "../contract/stock.ts";
 import { localClock } from "../../notify.ts";
 import { fetchEndpoint, ServiceError, type ServiceContext } from "../../service.ts";
@@ -25,12 +26,14 @@ import { readDaily, type DragonRow } from "./dragon_review.ts";
 import { pastDay, resetDossierDays, todayInput } from "./dossier_days.ts";
 import { withFetchPriority } from "../../fetch_priority.ts";
 import { tradeWindow, validDate } from "./history.ts";
-import { chartOf, type ChartSeries } from "./kline_chart.ts";
+import { chartOf, exchangeOf, type ChartSeries } from "./kline_chart.ts";
 import { SETTLE_HM, beijingMs, freshEnough, inSession, settledMaxAge } from "./settle_clock.ts";
 import { readStockCache, writeStockCache } from "./stock_cache.ts";
 import { refreshInBackground } from "./stale_refresh.ts";
 import { clockOf } from "./intraday.ts";
-import { sharesPerVolume, symbolOf } from "./theme_calc.ts";
+import { seriesChain, stockMinuteLine, type SeriesFetch, type SeriesOpts, type SeriesOutcome } from "./series_chain.ts";
+import { SOURCE_LABEL, type SourceId } from "./source_fallback.ts";
+import { symbolOf } from "./theme_calc.ts";
 import { ALERTS_STREAM, sourceLabels } from "./watch.ts";
 import { userStore } from "../../user_store.ts";
 
@@ -75,7 +78,9 @@ export interface ThemeRow {
 }
 export type ThemeTree = { ok: true; themes: ThemeRow[] } | { ok: false; reason: string };
 
-export interface DragonDayInput { date: string; rows: DragonRow[]; verified: boolean }
+/** settled = false:这天是东财没取到、用交易所原文顶上的,列得出上榜,但不当定稿(没写 = 跟 verified 一样) */
+export interface DragonDayInput { date: string; rows: DragonRow[]; verified: boolean; settled?: boolean }
+export const settledDragon = (d: DragonDayInput | undefined): boolean => d?.verified === true && d.settled !== false;
 
 export interface RawAlert { ts?: unknown; code?: unknown; name?: unknown; kind?: unknown; pct?: unknown; msg?: unknown; sources?: unknown }
 export interface AlertDayInput { date: string; rows: RawAlert[] }
@@ -431,7 +436,7 @@ export async function dossierPublic(ctx: ServiceContext, symbol: string, win: { 
     if (lastHit && lastHit.day !== date) lastThemes = await abortable(themesOf(ctx, lastHit.day, today, now), signal);
     const alerts = window.map((day) => ({ date: day, rows: readAlerts(root, MARKET_ALERT_DIR, day) }));
     const assembled = assembleDossier({ symbol, date, window, ladders, themes, lastThemes, dragon, alerts, gaps, now });
-    const complete = !ins.stale && themes.ok && ladders[ladders.length - 1]?.ok === true && dragon[dragon.length - 1]?.verified === true;
+    const complete = !ins.stale && themes.ok && ladders[ladders.length - 1]?.ok === true && settledDragon(dragon[dragon.length - 1]);
     // 用了几分钟前的今天读数:标 stale(页面一两秒后再要),不记、不写缓存区 —— 下一次再拼一遍(读数都在内存里,很快),
     // 后台补到新的以后就是新的
     const value = ins.stale ? { ...assembled, stale: true } : assembled;
@@ -539,10 +544,11 @@ async function marketInputs(ctx: ServiceContext, date: string, window: string[],
   const dragon = await abortable(pool(window, CONCURRENCY, async (day): Promise<DragonDayInput> => {
     const load = async (): Promise<DragonDayInput> => {
       const d = await readDaily(ctx, day, false, detached());
-      return { date: day, rows: d.rows, verified: d.rows.length > 0 };
+      // 东财没取到、用交易所原文顶上的那天照样列出上榜,但不当定稿存(东财恢复后要换成带席位的那份)
+      return { date: day, rows: d.rows, verified: d.rows.length > 0, settled: d.rows.length > 0 && d.via !== "exchange" };
     };
-    if (day < today) return pastDay(root, "dragon", day, load, (v) => v.verified, now.getTime());
-    if (beforeDragon) return { date: day, rows: [], verified: false };
+    if (day < today) return pastDay(root, "dragon", day, load, settledDragon, now.getTime());
+    if (beforeDragon) return { date: day, rows: [], verified: false, settled: false };
     return dayMemo(dragonMemo, root, day, today, now, load);
   }), signal);
   return { ladders, themes, dragon, stale };
@@ -550,50 +556,49 @@ async function marketInputs(ctx: ServiceContext, date: string, window: string[],
 
 // ---------------------------------------------------------------- 分时
 
-interface SeriesBoard {
-  code?: unknown;
-  minute?: { date?: unknown; prev_close?: unknown; points?: unknown };
-  fund?: { date?: unknown; points?: unknown };
-  kline?: { bars?: unknown };
-  errors?: Record<string, unknown>;
-}
+/**
+ * 分时走盯盘同一条候补链（series_chain.ts）：腾讯 → 东财，同样的先后、冷却和成败记录；价、均价、昨收出自同一家（stockMinuteLine 对齐口径）。
+ * 主力净流入只用腾讯：东财的主力按它自己的大小单阈值算，2026-12-16 逐分钟比过（沪深主板、创业板、科创板），和腾讯差 1%–15%，
+ * 个别分钟正负相反，口径对不上，不拿来补。北交所腾讯不给分钟主力资金，不问。
+ */
+const MINUTE_OPTS: SeriesOpts = { only: { fund: ["tencent"] } };
+const isBse = (symbol: string) => symbolOf(symbol)?.startsWith("bj") ?? false;
+const MINUTE_SOURCE: Partial<Record<SourceId, string>> = { tencent: "腾讯分时", em_push2: "东财分时" };
+const VENDOR: Partial<Record<SourceId, string>> = { tencent: "腾讯", em_push2: "东财" };
+const NO_EM_FUND = "东财的主力口径和腾讯不一样，不拿来补";
 
-/** 分时和逐分钟主力净流入按时间对齐。均价 = 累计成交额 ÷ 累计股数,成交量单位见 sharesPerVolume */
-export function minutePoints(board: SeriesBoard): { date: string | null; prev_close: number | null; points: MinutePoint[]; gaps: string[] } {
-  const gaps: string[] = [];
-  const errors = board.errors && typeof board.errors === "object" ? board.errors : {};
-  const minute = board.minute;
-  const rows = Array.isArray(minute?.points) ? (minute.points as Record<string, unknown>[]) : [];
-  const date = str(minute?.date) || null;
-  if (!rows.length) gaps.push(`分时没取到${str(errors.minute) ? `（${str(errors.minute).slice(0, 60)}）` : ""}`);
-  const fundDate = str(board.fund?.date) || null;
-  const fundRows = Array.isArray(board.fund?.points) ? (board.fund.points as Record<string, unknown>[]) : [];
+/** 一只票候补取到的分时 → StockMinute：主力净流入按分钟对上；用了候补时写一句「腾讯没取到，用的东财」 */
+export function stockMinuteOf(symbol: string, o: SeriesOutcome): StockMinute {
+  const m = o.got.minute;
+  if (!m) return { symbol, source: null, date: null, prev_close: null, points: [], gaps: [`分时没取到（${o.why.minute ?? "没取到"}）`], fetched_at: null };
+  const line = stockMinuteLine(m.board, m.source);
+  const gaps = [...line.gaps];
   const fund = new Map<string, number | null>();
-  if (!fundRows.length) gaps.push(`主力净流入没取到${str(errors.fund) ? `（${str(errors.fund).slice(0, 60)}）` : ""}`);
-  else if (date && fundDate && fundDate !== date) gaps.push(`主力净流入是 ${fundDate} 的，和分时（${date}）不是同一天，没对上`);
-  else for (const f of fundRows) fund.set(str(f.time).slice(0, 5), num(f.main_net_yuan));
-  const per = sharesPerVolume(rows.map((p) => ({ price: num(p.price), volume_cum: num(p.volume_cum), amount_cum: num(p.amount_cum) })));
-  if (rows.length && per === null) {
-    gaps.push(rows.some((p) => num(p.amount_cum) !== null) ? "均价没画：成交额 ÷ 成交量按手、按股算都不在当天价格范围里" : "均价没画：源站分时没给成交额");
+  const f = o.got.fund?.board.fund;
+  if (line.points.length) {
+    if (!f?.points.length) gaps.push(isBse(symbol) ? `主力净流入：腾讯不给北交所的分钟主力资金，${NO_EM_FUND}` : `主力净流入没取到（${o.why.fund ?? "没取到"}）；${NO_EM_FUND}`);
+    else if (line.date && f.date !== line.date) gaps.push(`主力净流入是 ${f.date} 的，和分时（${line.date}）不是同一天，没对上`);
+    else for (const x of f.points) fund.set(str(x.time).slice(0, 5), num(x.main_net_yuan));
   }
-  const points: MinutePoint[] = rows.flatMap((p) => {
-    const time = str(p.time).slice(0, 5);
-    if (!/^\d{2}:\d{2}$/.test(time)) return [];
-    const price = num(p.price), vol = num(p.volume_cum), amount = num(p.amount_cum);
-    const avg = per !== null && amount !== null && vol !== null && vol > 0 ? Math.round((amount / (vol * per)) * 1000) / 1000 : null;
-    return [{ time, price, avg, main_net: fund.get(time) ?? null }];
-  });
-  return { date: date ?? fundDate, prev_close: num(minute?.prev_close), points, gaps };
+  const first = o.tried.minute[0];
+  const fallback = first && first.source !== m.source
+    ? `${VENDOR[first.source] ?? first.label}没取到，用的${VENDOR[m.source] ?? SOURCE_LABEL[m.source]}${fund.size ? "；主力净流入仍用腾讯" : ""}` : null;
+  return {
+    symbol, source: MINUTE_SOURCE[m.source] ?? SOURCE_LABEL[m.source], date: line.date, prev_close: line.prev_close,
+    points: line.points.map((p) => ({ ...p, main_net: fund.get(p.time) ?? null })), gaps, fetched_at: m.fetched_at, ...(fallback ? { fallback } : {}),
+  };
 }
 
-/** 一只票的分时信封 → StockMinute(批量取的信封里挑出这只) */
-function minuteOf(symbol: string, env: unknown, fetchedAt: string | null): StockMinute {
-  const code = symbolOf(symbol)!;
-  const base = { symbol, source: "腾讯分时" };
-  const res = (env as { extra?: { result?: { boards?: unknown } } }).extra?.result;
-  const board = usable(env) && Array.isArray(res?.boards) ? (res.boards as SeriesBoard[]).find((b) => str(b.code) === code) : undefined;
-  if (!board) return { ...base, date: null, prev_close: null, points: [], gaps: [`分时没取到${failedNote(env) ? `（${failedNote(env)}）` : ""}`], fetched_at: fetchedAt };
-  return { ...base, ...minutePoints(board), fetched_at: fetchedAt };
+/** 一批股票的分时，结果和 symbols 一一对应；只有取消时抛错 */
+async function minutesOf(ctx: ServiceContext, symbols: readonly string[], signal: AbortSignal, fetch: SeriesFetch, opts: SeriesOpts): Promise<StockMinute[]> {
+  const got = new Map<string, SeriesOutcome>();
+  const nowMs = Date.now();
+  for (const [list, parts] of [[symbols.filter((s) => !isBse(s)), ["minute", "fund"]], [symbols.filter(isBse), ["minute"]]] as const) {
+    if (!list.length) continue;
+    const res = await seriesChain(ctx, list.map((s) => ({ tx: symbolOf(s)!, em: symbolOf(s)!, label: s.slice(-6) })), parts, fetch, signal, nowMs, { ...opts, ...MINUTE_OPTS });
+    list.forEach((s, i) => got.set(s, res[i]!));
+  }
+  return symbols.map((s) => stockMinuteOf(s, got.get(s)!));
 }
 
 /**
@@ -609,75 +614,44 @@ function keepMinute(ctx: ServiceContext, m: StockMinute): void {
 /** 同一个北京日子 */
 const sameDay = (atMs: number, now: Date) => clockOf(new Date(atMs)).day === clockOf(now).day;
 
-async function fetchMinute(ctx: ServiceContext, symbol: string, signal: AbortSignal): Promise<StockMinute> {
-  const r = await fetchEndpoint(ctx, { endpoint: "tx_board_series", args: { codes: [symbolOf(symbol)!], parts: ["minute", "fund"] }, consistency: { mode: "prefer_cache", max_age_ms: MINUTE_MAX_AGE_MS }, signal, priority: "interactive" });
-  const m = minuteOf(symbol, r.envelope, r.fetched_at ?? null);
-  keepMinute(ctx, m);
-  return m;
+async function fetchMinute(ctx: ServiceContext, symbol: string, signal: AbortSignal, fetch: SeriesFetch): Promise<StockMinute> {
+  const [m] = await minutesOf(ctx, [symbol], signal, fetch, { consistency: { mode: "prefer_cache", max_age_ms: MINUTE_MAX_AGE_MS }, priority: "interactive" });
+  keepMinute(ctx, m!);
+  return m!;
 }
 
 /**
- * 个股分时。缓存区里有够新的直接给;有今天早些时候的(盘中后台按盯盘名单常备着,见 chart_warm.ts),
+ * 个股分时。缓存区里有够新的直接给;有今天早些时候的(盘中抽屉开着时后台一轮轮取着,见 minute_push.ts),
  * 先给它、标 stale,后台取新的(stale_refresh.ts);都没有才现取。
  */
-export async function stockMinute(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal, now = new Date()): Promise<StockMinute> {
+export async function stockMinute(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal, now = new Date(), fetch: SeriesFetch = fetchEndpoint): Promise<StockMinute> {
   const symbol = querySymbol(query);
   const root = ctx.dataRoot;
   const hit = readStockCache<StockMinute>(ctx, "minute", symbol);
   if (hit && hit.value.points?.length) {
     if (freshEnough(hit.at, now, MINUTE_MAX_AGE_MS, root)) return hit.value;
     if (sameDay(hit.at, now)) {
-      const stale = refreshInBackground(`minute|${root}|${symbol}`, () => fetchMinute(ctx, symbol, AbortSignal.timeout(20_000)));
+      const stale = refreshInBackground(`minute|${root}|${symbol}`, () => fetchMinute(ctx, symbol, AbortSignal.timeout(20_000), fetch));
       return stale ? { ...hit.value, stale: true } : hit.value;
     }
   }
-  try {
-    return await fetchMinute(ctx, symbol, signal);
-  } catch (e) {
-    if (signal.aborted) throw e;
-    return { symbol, source: "腾讯分时", date: null, prev_close: null, points: [], gaps: [`分时没取到（${e instanceof Error ? e.message.slice(0, 60) : "没取到"}）`], fetched_at: null };
-  }
+  return fetchMinute(ctx, symbol, signal, fetch);
 }
 
-/** 端点一次最多几只(注册表 arg_array_limits.codes) */
-export const MINUTE_BATCH = 12;
-
-/** 后台预算:一批股票的分时一次取回、按只存进缓存区。返回存下了几只 */
-export async function prepareMinutes(ctx: ServiceContext, symbols: string[], signal: AbortSignal, _now = new Date()): Promise<number> {
-  const list = symbols.filter((s) => /^\d{6}$/.test(s) && symbolOf(s));
+/** 后台预算:一批股票的分时取回(和页面现取同一条候补链)、按只存进缓存区。返回存下了几只 */
+export async function prepareMinutes(ctx: ServiceContext, symbols: string[], signal: AbortSignal, _now = new Date(), fetch: SeriesFetch = fetchEndpoint): Promise<number> {
+  const list = [...new Set(symbols.filter((s) => /^\d{6}$/.test(s) && symbolOf(s)))];
+  if (!list.length) return 0;
+  let got: StockMinute[];
+  try { got = await minutesOf(ctx, list, signal, fetch, { consistency: { mode: "fresh" } }); } catch (e) { if (signal.aborted) return 0; throw e; }
   let n = 0;
-  for (let i = 0; i < list.length; i += MINUTE_BATCH) {
-    if (signal.aborted) break;
-    const part = list.slice(i, i + MINUTE_BATCH);
-    try {
-      const r = await fetchEndpoint(ctx, { endpoint: "tx_board_series", args: { codes: part.map((s) => symbolOf(s)!), parts: ["minute", "fund"] }, consistency: { mode: "fresh" }, signal });
-      for (const s of part) { const m = minuteOf(s, r.envelope, r.fetched_at ?? null); if (m.points.length) { keepMinute(ctx, m); n++; } }
-    } catch {
-      if (signal.aborted) break;
-      // 这一批没取到:不挡下一批,用户打开时照常现取
-    }
-  }
+  for (const m of got) if (m.points.length) { keepMinute(ctx, m); n++; }
   return n;
 }
 
 // ---------------------------------------------------------------- 日 K
 
 const pos = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
-
-/** 腾讯前复权日线整理成 DailyBar：日期升序、去重，开高低收缺一样或不是正数的整根丢掉 */
-export function dailyBars(board: SeriesBoard): DailyBar[] {
-  const rows = Array.isArray(board.kline?.bars) ? board.kline!.bars as Record<string, unknown>[] : [];
-  const out = new Map<string, DailyBar>();
-  for (const r of rows) {
-    const date = str(r?.date).slice(0, 10);
-    const [open, high, low, close] = [pos(r?.open), pos(r?.high), pos(r?.low), pos(r?.close)];
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || open === null || high === null || low === null || close === null) continue;
-    const volume = typeof r?.volume === "number" && Number.isFinite(r.volume) && r.volume >= 0 ? r.volume : null;
-    out.set(date, { date, open, high, low, close, volume });
-  }
-  return [...out.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
-}
-
 /** 整段 K 线的最后 n 根 → DailyBar(开高低收缺一样的整根丢掉) */
 export function barsFromSeries(s: ChartSeries, n = DAILY_BARS): DailyBar[] {
   const out: DailyBar[] = [];
@@ -691,31 +665,16 @@ export function barsFromSeries(s: ChartSeries, n = DAILY_BARS): DailyBar[] {
 }
 
 /**
- * 个股日 K：和完整个股页的 K 线是同一份(kline_chart.ts:腾讯不复权价按新浪因子等比前复权,走常驻取数进程,放缓存区),
+ * 个股日 K：和完整个股页的 K 线是同一份(kline_chart.ts:腾讯不复权价按新浪因子等比前复权,沪深京都是,走常驻取数进程,放缓存区),
  * 取最后 120 根给抽屉;抽屉和整页的价格一致,谁先打开谁取,另一个直接读。
- * 北交所整段 K 线取不了(腾讯只给最新一根区间数据),照旧走腾讯前复权日线(tx_board_series 的 kline 部分)。
  */
 export async function stockDaily(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal, now = new Date()): Promise<StockDaily> {
   const symbol = querySymbol(query);
   const code = symbolOf(symbol)!;
-  if (!code.startsWith("bj")) {
-    const req = { six: symbol, exchange: code.startsWith("sh") ? "SH" as const : "SZ" as const, period: "day" as const, adjust: "qfq" as const };
-    const r = await chartOf(ctx, req, { signal, now, priority: "interactive", staleOk: true });
-    const base = { symbol, source: "腾讯日线 · 新浪因子前复权" };
-    if (!r.ok) return { ...base, bars: [], gaps: [`日线没取到（${r.error.slice(0, 80)}）`], fetched_at: null };
-    const bars = barsFromSeries(r.result.ui_only.series);
-    return { ...base, bars, gaps: bars.length ? [] : ["日线没取到"], fetched_at: typeof r.result.fetched_at === "string" ? r.result.fetched_at : null, ...(r.stale ? { stale: true } : {}) };
-  }
-  const base = { symbol, source: "腾讯前复权日线" };
-  try {
-    const r = await fetchEndpoint(ctx, { endpoint: "tx_board_series", args: { codes: [code], parts: ["kline"], count: DAILY_BARS }, consistency: { mode: "prefer_cache", max_age_ms: settledMaxAge(now, 60_000, ctx.dataRoot) }, signal, priority: "interactive" });
-    const res = (r.envelope as { extra?: { result?: { boards?: unknown } } }).extra?.result;
-    const board = usable(r.envelope) && Array.isArray(res?.boards) ? (res.boards as SeriesBoard[]).find((b) => str(b.code) === code) : undefined;
-    const bars = board ? dailyBars(board) : [];
-    const why = board?.errors?.kline ? `（${String(board.errors.kline).slice(0, 60)}）` : failedNote(r.envelope) ? `（${failedNote(r.envelope)}）` : "";
-    return { ...base, bars, gaps: bars.length ? [] : [`日线没取到${why}`], fetched_at: r.fetched_at ?? null };
-  } catch (e) {
-    if (signal.aborted) throw e;
-    return { ...base, bars: [], gaps: [`日线没取到（${e instanceof Error ? e.message.slice(0, 60) : "没取到"}）`], fetched_at: null };
-  }
+  const req = { six: symbol, exchange: exchangeOf(code), period: "day" as const, adjust: "qfq" as const };
+  const r = await chartOf(ctx, req, { signal, now, priority: "interactive", staleOk: true });
+  const base = { symbol, source: "腾讯日线 · 新浪因子前复权" };
+  if (!r.ok) return { ...base, bars: [], gaps: [`日线没取到（${r.error.slice(0, 80)}）`], fetched_at: null };
+  const bars = barsFromSeries(r.result.ui_only.series);
+  return { ...base, bars, gaps: bars.length ? [] : ["日线没取到"], fetched_at: typeof r.result.fetched_at === "string" ? r.result.fetched_at : null, ...(r.stale ? { stale: true } : {}) };
 }

@@ -88,7 +88,7 @@ export function todaySummary(day: string | null, p: {
   else if (p.firstboard.state === "done" && p.firstboard.result) {
     const fb = p.firstboard.result;
     const first = safeArray<FirstBoardStock>(fb.stocks).slice(0, 12).map((s) => `${s.name}${s.rebound ? "(反包)" : ""} ${hhmm(s.first_seal)} ${s.reason || s.sector}`);
-    out.push(fb.available ? `首板 ${fb.first_count ?? "—"} 家(反包 ${fb.rebound_count ?? 0}),按首封时间前 12 只:${first.join(";") || "无"}` : `首板名单:没取到(${fb.reason ?? "原因不明"})`);
+    out.push(fb.available ? `首板 ${fb.first_count ?? "—"} 家(${fb.rebound_count === null ? "反包判断不了:缺涨停统计" : `反包 ${fb.rebound_count ?? 0}`}),按首封时间前 12 只:${first.join(";") || "无"}` : `首板名单:没取到(${fb.reason ?? "原因不明"})`);
   }
   return out.join("\n");
 }

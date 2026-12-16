@@ -81,7 +81,7 @@ if ep=='cn_review_dragon':
   v=cfg.get('dragon',{}).get(dd)
   if v is None: done({'status':'failed','reason':'龙虎榜没取到','evidence':[]},3)
   st=v.get('status','ok')
-  done({'status':st,'extra':{'date':dd,'rows':v['rows'],'gaps':v.get('gaps',[]),'seat_labels_version':v.get('labels',2)},'evidence':[{'field':'dragon_tiger_market_stocks','value':len(v['rows'])}]},0 if st=='ok' else 2)
+  done({'status':st,'extra':{'date':dd,'rows':v['rows'],'gaps':v.get('gaps',[]),'seat_labels_version':v.get('labels',3),**({'via':v['via']} if v.get('via') else {})},'evidence':[{'field':'dragon_tiger_market_stocks','value':len(v['rows'])}]},0 if st=='ok' else 2)
 def raw(name,doc):
   ref='raw/%s_%d.json'%(name,n)
   json.dump(doc,open(os.path.join(out,ref),'w'),ensure_ascii=False)
@@ -394,6 +394,27 @@ test("龙虎榜往日读存档:和原来逐日取快照算出的逐字段一致(
     assert.deepEqual([trend.series.length, trend.series.filter((x) => x.hot.net !== null).length > 5, trend.estimates.length > 0], [15, true, true]);
     assert.ok(trend.gaps.includes("2026-09-15 暂未核验龙虎榜披露") && trend.gaps.includes("2026-09-23 暂时使用上次的游资标签。") && trend.gaps.includes(`${TODAY} 上交所龙虎榜还没公布`));
   } finally { cleanup(old, neu); fs.rmSync(dataRoot, { recursive: true, force: true }); }
+});
+
+test("龙虎榜:东财没取到、用交易所原文顶上的那天,来源写明用的交易所,席位缺的照样列出上榜;东财取到的照旧", async () => {
+  const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "va-dayin-data-"));
+  const ctx = fakeRepo(dataRoot, true);
+  try {
+    const listed = { ...drow("600001", "SH", null, []), pct: null, seat_complete: false, amount: 274138197, reason: "非S证券连续三个交易日内收盘价格涨幅偏离值累计达到20%的证券" };
+    setCfg([ctx], { ...cfgOf(), dragon: {
+      "2026-09-29": { status: "partial", via: "exchange", rows: [listed], gaps: ["2026-09-29 东财龙虎榜没取到，用的深交所、上交所交易公开信息：只有上榜名单、原因和成交额，席位明细、买卖额和涨跌幅缺"] },
+      "2026-09-30": { rows: [drow("600001", "SH", 100, ["甲"])] },
+    } });
+    const backup = await reviewDragon(ctx, { date: "2026-09-29" }, signal) as { source: string; via?: string; rows: { amount?: number }[]; gaps: string[]; estimates: unknown[] };
+    assert.match(backup.source, /^东财没取到，用的深交所、上交所交易公开信息/);
+    assert.equal(backup.via, "exchange");
+    assert.equal(backup.rows[0]!.amount, 274138197);
+    assert.deepEqual(backup.estimates, [], "没有席位,游资路径不凭空算");
+    assert.ok(backup.gaps[0]!.includes("东财龙虎榜没取到"));
+    const normal = await reviewDragon(ctx, { date: "2026-09-30" }, signal) as { source: string; via?: string };
+    assert.match(normal.source, /^东方财富龙虎榜公开披露/);
+    assert.equal(normal.via, undefined);
+  } finally { cleanup(ctx); }
 });
 
 test("龙虎榜定稿前:今天的榜没变不重算(两块共用一次取数);榜变了重算;18:30 起照常每轮算,跳过从不写数据仓", async () => {

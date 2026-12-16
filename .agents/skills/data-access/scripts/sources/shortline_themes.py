@@ -269,7 +269,7 @@ def theme_tree(date: str, prev: Optional[str] = None, top: int = 10) -> dict:
             grp["members"].append({
                 "code": code, "name": r["name"], "boards": b, "zt_stat": stat, "label": S.board_label(b, stat),
                 # 反包票(3天2板)东财连板数只给 1,排序按有效高度,别沉到榜尾
-                "_h": max(b, S.stat_boards(stat)), "first_seal": t or None, "broken_times": int(r.get("broken_times") or 0),
+                "_h": max(b, S.stat_boards(stat)), "first_seal": t or None, "broken_times": S.opt_int(r.get("broken_times")),
             })
 
     # 昨日题材今天一只没涨停也保留,免得整条失去反馈的题材从表里消失
@@ -385,6 +385,7 @@ def build_firstboard(date: Optional[str] = None) -> dict:
         out.update(available=False, reason=f"{d} 涨停池没取到(或当天涨停池为空)")
         return out
     reasons, note = limit_reasons(d)
+    why = S.lacks("zt", d, "zttj")
     stocks = []
     for r in zt:   # 池子按首封时间升序取回,早封在前
         if int(r.get("boards") or 1) != 1:
@@ -393,11 +394,14 @@ def build_firstboard(date: Optional[str] = None) -> dict:
         stocks.append({
             "code": r["code"], "name": r["name"], "board": r["board"], "close": r.get("close"), "ret": r.get("ret"),
             "amount": r.get("amount"), "float_cap": r.get("float_cap"), "sector": r.get("sector") or "",
-            "first_seal": r.get("first_seal") or None, "broken_times": int(r.get("broken_times") or 0),
-            "label": S.board_label(1, stat), "rebound": S.stat_boards(stat) > 1, "reason": reasons.get(r["code"], ""),
+            "first_seal": r.get("first_seal") or None, "broken_times": S.opt_int(r.get("broken_times")),
+            # 候补的涨停池没有「几天几板」:是不是反包不知道(None),不当「不是」
+            "label": S.board_label(1, stat), "rebound": None if why else S.stat_boards(stat) > 1, "reason": reasons.get(r["code"], ""),
         })
+    if why:
+        out["lacks"] = {"first_board_rebound_count": why}
     out.update(available=True, total_limit_up=len(zt), first_count=len(stocks),
-               rebound_count=sum(1 for s in stocks if s["rebound"]),
+               rebound_count=None if why else sum(1 for s in stocks if s["rebound"]),
                reason_available=bool(reasons), reason_covered=sum(1 for s in stocks if s["reason"]),
                reason_note=note, stocks=stocks)
     return out

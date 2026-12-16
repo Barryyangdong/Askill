@@ -12,6 +12,7 @@ from datetime import datetime
 import pytest
 
 from sources import eastmoney as em
+from sources import limit_pools as LP
 from sources import shortline as S
 from sources import shortline_boards as B
 from sources import shortline_emotion as E
@@ -74,7 +75,7 @@ class Clock:
 
 def _new_process() -> None:
     """另一个取数进程:进程内的缓存都是空的,只有磁盘上的存档是共用的。"""
-    for c in (S._POOL, S._FIELDS, S._SETTLED, S._SETTLED_NORET):
+    for c in (S._MAPPED, S._FIELDS, S._SETTLED, LP._CACHE, LP._DOWN):
         c.clear()
 
 
@@ -153,14 +154,15 @@ class TestFinalDayPools:
         up, clock = world
         clock.at(17, 5)
         monkeypatch.setattr(em, "em_json", lambda url, params=None, **kw: {"rc": 0, "data": {"qdate": "20261209", "pool": []}})
-        assert em._em_zt_api("getTopicZTPool", "fbt:asc", "20261209") == []
-        assert em._em_zt_api("getTopicDTPool", "fund:asc", "20261209") == []
+        assert LP.get("zt", "20261209").rows == []
+        assert LP.get("dt", "20261209").rows == []
         assert not os.path.exists(em.day_pool_file("getTopicZTPool", DAY))
         assert not os.path.exists(em.day_pool_file("getTopicDTPool", DAY)), "当天涨停池没存过:空的跌停池也不存"
         monkeypatch.setattr(em, "em_json", up)
         up.late_in = "zt"
-        assert len(em._em_zt_api("getTopicZTPool", "fbt:asc", "20261209")) == 53
-        assert em._em_zt_api("getTopicDTPool", "fund:asc", "20261209") == []
+        _new_process()
+        assert len(LP.get("zt", "20261209").rows) == 53
+        assert LP.get("dt", "20261209").rows == []
         assert os.path.exists(em.day_pool_file("getTopicDTPool", DAY))
 
     def test_unfinal_pools_are_reused_only_briefly(self, world):
@@ -168,10 +170,10 @@ class TestFinalDayPools:
         up, clock = world
         clock.at(14, 0)
         S.pool("zt", DAY)
-        clock.at(14, 0, later_s=S._LIVE_TTL / 2)
+        clock.at(14, 0, later_s=LP._LIVE_TTL / 2)
         S.pool("zt", DAY)
         assert up.calls_for(DAY).count("getTopicZTPool") == 1
-        clock.at(14, 1, later_s=S._LIVE_TTL)
+        clock.at(14, 1, later_s=LP._LIVE_TTL)
         S.pool("zt", DAY)
         assert up.calls_for(DAY).count("getTopicZTPool") == 2
 
@@ -180,15 +182,17 @@ class TestFinalDayPools:
         复现 2026-12-16:原来记的是存档本身(顶层 pool),涨停分档、消息台、交易日志环境按 data.pool 读,一律读成空池。"""
         up, clock = world
         clock.at(17, 5)
-        em._em_zt_api("getTopicZTPool", "fbt:asc", "20261209")
+        LP.get("zt", "20261209")
+        _new_process()
         with capture(str(tmp_path), "eastmoney", "push2ex/getTopicZTPool") as cap:
             rows = em.em_zt_pool("20261209")
         assert len(rows) == 52
-        assert len(cap.raws) == 1 and cap.raws[0]["kind"] == "extracted" and cap.raws[0]["url"] == "day-pool:getTopicZTPool/20261209"
+        assert len(cap.raws) == 1 and cap.raws[0]["kind"] == "extracted" and cap.raws[0]["url"] == "day_pool:getTopicZTPool/20261209"
         assert {r["_raw"] for r in rows} == {cap.raws[0]["raw_ref"]}, "逐只明细指向的就是这份名单"
         doc = json.load(open(os.path.join(str(tmp_path), cap.raws[0]["raw_ref"]), encoding="utf-8"))
         assert len(doc["data"]["pool"]) == 52 and {p["c"] for p in doc["data"]["pool"]} == _codes(rows)
-        assert doc["pool_meta"]["how"] == "day_pool" and doc["pool_meta"]["source"] == "eastmoney" and doc["pool_meta"]["saved_at"]
+        meta = doc["pool_meta"]
+        assert meta["how"] == "day_pool" and meta["source"] == "em_push2ex" and meta["saved_at"] and meta["final"] and meta["complete"]
 
     def test_settled_merge_is_recorded_as_the_last_raw(self, world, tmp_path, monkeypatch):
         """收盘后到定稿前取三次合并:最后一条原文是三次的并集,不是最后那一次上游响应(恰好少给时下游就少算)。"""
@@ -211,16 +215,18 @@ class TestFinalDayPools:
         assert last["kind"] == "extracted" and last["url"] == "merged:getTopicZTPool/20261209"
         assert {r["_raw"] for r in rows} == {last["raw_ref"]}
         doc = json.load(open(os.path.join(str(tmp_path), last["raw_ref"]), encoding="utf-8"))
-        assert len(doc["data"]["pool"]) == 52 and doc["pool_meta"]["how"] == "merged" and doc["pool_meta"]["tries"] == 3
+        assert len(doc["data"]["pool"]) == 52 and doc["pool_meta"]["how"] == "merged" and not doc["pool_meta"]["final"]
         assert not os.path.exists(em.day_pool_file("getTopicZTPool", DAY)), "定稿前合并的名单不存"
 
-    def test_intraday_single_fetch_records_nothing_extra(self, world, tmp_path):
-        """盘中只取一次:原文就是那次上游响应,不另记一份。"""
+    def test_intraday_single_fetch_is_recorded_once_per_request(self, world, tmp_path):
+        """盘中只取一次上游;交出去的名单在一次取数里只记一份(各处读同一份,不重复落盘)。"""
         up, clock = world
         clock.at(10, 0)
         with capture(str(tmp_path), "eastmoney", "push2ex/getTopicZTPool") as cap:
-            em._em_zt_api("getTopicZTPool", "fbt:asc", "20261209")
-        assert cap.raws == []
+            for _ in range(3):
+                LP.get("zt", "20261209")
+        assert [r["url"] for r in cap.raws] == ["once:getTopicZTPool/20261209"]
+        assert up.calls_for(DAY).count("getTopicZTPool") == 1
 
     def test_broken_or_foreign_archive_is_ignored(self, world):
         up, clock = world
@@ -231,7 +237,8 @@ class TestFinalDayPools:
                     json.dumps({"version": 1, "endpoint": "getTopicZTPool", "date": "20261208", "pool": [_zt("600001")]})):
             with open(path, "w", encoding="utf-8") as f:
                 f.write(bad)
-            assert len(em._em_zt_api("getTopicZTPool", "fbt:asc", "20261209")) == 52, bad[:20]
+            _new_process()
+            assert len(LP.get("zt", "20261209").rows) == 52, bad[:20]
 
     def test_archive_lives_under_the_shared_data_root(self, monkeypatch, tmp_path):
         monkeypatch.setenv("VRA_DATA_ROOT", str(tmp_path))
