@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sys
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -271,11 +272,26 @@ def sina_board_flow(board_type: str = "industry") -> dict:
 _KLINE = "https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketDataService.getKLineData"
 
 
+def _close2(v: Any) -> Optional[float]:
+    """新浪三位小数的价格按十进制四舍五入到两位:'824.545' → 824.55(浮点 round 得 824.54)。不是数就回 None。"""
+    try:
+        d = Decimal(str(v).strip())
+    except (InvalidOperation, ValueError):
+        return None
+    if not d.is_finite():
+        return None
+    return float(d.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
 def sina_index_daily(symbol: str, count: int) -> list[dict]:
     """新浪 A 股指数日线(不复权):[{date, close, _raw}],旧 → 新;symbol 带交易所前缀,如 bj899050、sh000001。
 
-    北证50 腾讯只给最新一根,新浪有完整历史(12-17 实测 320 根,收盘和东财、腾讯一致)。
-    收盘价新浪给三位小数,指数公布的是两位:四舍五入到两位,和腾讯、东财同一个写法。盘中最后一根是没收完的当天。
+    北证50 腾讯只给最新一根,新浪有完整历史(12-17 实测 320 根)。收盘价新浪给三位小数,指数公布的是两位,
+    按十进制四舍五入到两位('824.545' → 824.55;浮点 round 会舍成 824.54)。12-17 对近 120 个交易日:
+    - 北证50:新浪的三位小数就是准数,四舍五入后逐日和东财一致(浮点取整时有 3 天少 0.01);
+    - 上证、深证各指数:新浪的三位小数本身是从更多位取整来的('4027.265',公布的是 4027.26),第三位是 5 的那些天
+      (上证 130 天里 16 天)怎么取都有一半差 0.01。这些指数先取腾讯,新浪只在腾讯取不到时才用。
+    盘中最后一根是没收完的当天。
     """
     if not re.fullmatch(r"(?:sh|sz|bj)\d{6}", symbol):
         raise ValueError("symbol 须是 sh / sz / bj 加 6 位代码")
@@ -292,9 +308,9 @@ def sina_index_daily(symbol: str, count: int) -> list[dict]:
     rows = []
     for bar in arr:
         day = str((bar or {}).get("day") or "")[:10]
-        close = _f((bar or {}).get("close"))
+        close = _close2((bar or {}).get("close"))
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) and close and close > 0:
-            rows.append({"date": day, "close": round(close, 2), "_raw": ref})
+            rows.append({"date": day, "close": close, "_raw": ref})
     if not rows:
         raise DataNotAvailable(f"新浪 {symbol} 日线是空的")
     return rows
