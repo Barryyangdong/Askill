@@ -618,24 +618,37 @@ def day_pool_file(endpoint: str, date: str) -> str:
     return os.path.join(day_pool_dir(), d[:4], f"{d}-{endpoint}.json")
 
 
-def _read_day_pool(endpoint: str, date: str) -> Optional[list]:
+def _read_day_pool(endpoint: str, date: str) -> Optional[dict]:
+    """存下的定稿 → 整份存档(pool、saved_at);没有、读不了、版本或日期对不上 = None。"""
     path = day_pool_file(endpoint, date)
     try:
         with open(path, "rb") as f:
-            content = f.read()
-        doc = json.loads(content)
+            doc = json.loads(f.read())
     except (OSError, ValueError):
         return None
     d = str(date).replace("-", "")
     if not isinstance(doc, dict) or doc.get("version") != _DAY_POOL_VERSION or doc.get("endpoint") != endpoint or doc.get("date") != d:
         return None
-    pool = doc.get("pool")
-    if not isinstance(pool, list):
+    if not isinstance(doc.get("pool"), list):
         return None
+    return doc
+
+
+def _record_pool(endpoint: str, date: str, pool: list, *, how: str, tries: int = 1, saved_at: Optional[str] = None) -> None:
+    """把这次交出去的名单原样记进本次运行的 raw/(标成中间产物,不冒充上游响应),外形和东财原文一样(data.pool)。
+    🔴 2026-12-16 查出:涨停分档、消息台的收盘消息复盘、交易日志的市场环境都按第一条证据读原文里的 data.pool。
+       原来定稿日记的是存档本身(顶层 pool),三处一律读成「池是空的」,网站从 12-10 前后起分档空了一周;
+       收盘后到定稿前记的是三次里最后那一次上游响应,恰好是少给的那次就少算。现在记的就是交出去的这份:
+       定稿日是存档,收盘后是三次的并集。"""
     cap = current_capture()
-    if cap is not None:   # 证据照样有 raw 可查:存档原样落进这次运行的 raw/(标成中间产物,不冒充上游响应)
-        cap.record(content, "json", url=f"day-pool:{endpoint}/{d}", kind="extracted")
-    return pool
+    if cap is None:
+        return
+    d = str(date).replace("-", "")
+    meta: dict[str, Any] = {"endpoint": endpoint, "date": d, "source": "eastmoney", "how": how, "tries": tries}
+    if saved_at:
+        meta["saved_at"] = saved_at
+    body = json.dumps({"data": {"pool": pool}, "pool_meta": meta}, ensure_ascii=False).encode("utf-8")
+    cap.record(body, "json", url=f"{'day-pool' if how == 'day_pool' else 'merged'}:{endpoint}/{d}", kind="extracted")
 
 
 def _day_pool_worth_saving(endpoint: str, date: str, pool: list) -> bool:
@@ -660,7 +673,8 @@ def _em_zt_api(endpoint: str, sort: str, date: str) -> list[dict]:
     if final:
         saved = _read_day_pool(endpoint, date)
         if saved is not None:
-            return saved
+            _record_pool(endpoint, date, saved["pool"], how="day_pool", saved_at=saved.get("saved_at"))
+            return saved["pool"]
     if not _settled_day(date):
         return _em_zt_api_once(endpoint, sort, date)
     merged: list = []
@@ -669,6 +683,7 @@ def _em_zt_api(endpoint: str, sort: str, date: str) -> list[dict]:
     pool = _dedupe_pool(merged)
     if final and _day_pool_worth_saving(endpoint, date, pool):
         _save_day_pool(endpoint, date, pool)
+    _record_pool(endpoint, date, pool, how="merged", tries=_SETTLED_TRIES)
     return pool
 
 
