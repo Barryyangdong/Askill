@@ -196,14 +196,15 @@ def review_dragon(day: str | None = None) -> dict:
     now = datetime.now(TZ_SH)
     if day > now.date().isoformat() or (day == now.date().isoformat() and now.hour < 15):
         raise DataNotAvailable("该交易日龙虎榜收盘披露尚未取得")
+    waiting = dragon_waiting(day, now)
     try:
         total = _report("total", day)
     except (RequestException, RuntimeError, ValueError) as error:
         note_source("em_datacenter", "dragon", "broken", str(error))
-        return _from_exchanges(day, error)
+        return _from_exchanges(day, error, waiting)
     if not total:
         note_source("em_datacenter", "dragon", "not_available", "东财这一天还没有龙虎榜")
-        return _from_exchanges(day, None)
+        return _from_exchanges(day, None, waiting)
     note_source("em_datacenter", "dragon", "ok")
     gaps = []
     seats = []
@@ -216,7 +217,9 @@ def review_dragon(day: str | None = None) -> dict:
     rows = combine_dragon(total, *seats)
     if not rows:
         raise DataNotAvailable("该日暂未取得可核验的 A 股龙虎榜")
-    return {"date": day, "rows": rows, "gaps": gaps + dragon_gaps(day, rows, now)}
+    later = dragon_gaps(day, rows, now)
+    # 缺的只有「还没公布」(席位表都取到了)、又还没到 18:30:到点就齐,不是源站坏了
+    return {"date": day, "rows": rows, "gaps": gaps + later, **({"not_yet": True} if later and not gaps and waiting else {})}
 
 
 def exchange_rows(disclosures: list[dict]) -> list[dict]:
@@ -238,8 +241,9 @@ def exchange_rows(disclosures: list[dict]) -> list[dict]:
     return sorted(rows, key=lambda row: -(row["amount"] or 0))
 
 
-def _from_exchanges(day: str, em_error: Exception | None) -> dict:
-    """东财没取到：用交易所原文顶上。交易所也没有 → 和原来一样算「还没取得」；东财出错、交易所也没取到 → 报错。"""
+def _from_exchanges(day: str, em_error: Exception | None, waiting: bool = False) -> dict:
+    """东财没取到：用交易所原文顶上。交易所也没有 → 和原来一样算「还没取得」；东财出错、交易所也没取到 → 报错。
+    waiting：这一天还没到 18:30。东财只是还没有（没出错）、交易所也只差还没公布的那一边时，缺的都是还没公布（标 not_yet）。"""
     backup = exchange.dragon_tiger_backup(day)
     rows = exchange_rows(backup["rows"])
     if not rows:
@@ -251,7 +255,13 @@ def _from_exchanges(day: str, em_error: Exception | None) -> dict:
     # 给页面「用了候补」的那一句（信封 extra.fallback_notes，和涨停池等候补同一处写明）
     why = f"东财没取到：{str(em_error)[:150]}" if em_error is not None else "东财还没有这一天的"
     note = f"{day} 龙虎榜：{why}，用的深交所、上交所交易公开信息（只有上榜名单、原因和成交额，不含北交所）"
-    return {"date": day, "rows": rows, "gaps": gaps, "via": "exchange", "fallback_note": note}
+    pending = waiting and em_error is None and all(gap.endswith(exchange.NOT_PUBLISHED) for gap in backup["gaps"])
+    return {"date": day, "rows": rows, "gaps": gaps, "via": "exchange", "fallback_note": note, **({"not_yet": True} if pending else {})}
+
+
+def dragon_waiting(day: str, now: datetime) -> bool:
+    """这一天的榜还没到出全的时刻（当天 18:30 之前）：这时缺的那部分多半是还没公布，过了就是真缺。"""
+    return now < datetime.combine(date.fromisoformat(day), _SETTLE, tzinfo=TZ_SH)
 
 
 def dragon_gaps(day: str, rows: list[dict], now: datetime) -> list[str]:
@@ -260,8 +270,7 @@ def dragon_gaps(day: str, rows: list[dict], now: datetime) -> list[str]:
     （2026-11-30 603398 只有三家买方），不再算缺口，那一行仍标席位不全、游资和机构合计不算。"""
     boards = {row["board"] for row in rows}
     gaps = [f"{name}龙虎榜还没公布" for board, name in _EXCHANGES if board not in boards]
-    early = now < datetime.combine(date.fromisoformat(day), _SETTLE, tzinfo=TZ_SH)
-    if early and any(not row["seat_complete"] for row in rows):
+    if dragon_waiting(day, now) and any(not row["seat_complete"] for row in rows):
         gaps.append("部分股票的买卖席位明细还没公布全")
     return gaps
 
@@ -282,6 +291,8 @@ def review_dragon_map(result: dict, ctx: dict) -> dict:
     ]
     rows = [{key: value for key, value in row.items() if key != "_raw"} for row in result["rows"]]
     extra = {"date": day, "rows": rows, "gaps": result["gaps"], "seat_labels_version": LABELS_VERSION}
+    if result.get("not_yet") and result["gaps"]:
+        extra["not_yet_published"] = True   # 缺的都是 18:30 前还没公布的:来源健康不算故障(到点就齐)
     if via:
         extra["via"] = via
         extra["fallback_notes"] = [result["fallback_note"]]

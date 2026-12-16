@@ -75,6 +75,11 @@ test('信封归类:取到 / 内容不全 / 坏了 / 还没有 / 参数不对 / �
  assert.equal(envelopeOutcome({status:'ok'}),'ok');
  assert.equal(envelopeOutcome({status:'partial',missing:[]}),'ok');
  assert.equal(envelopeOutcome({status:'partial',missing:['600001']}),'incomplete');
+ // 缺的那部分还没到发布时刻(取数层标 not_yet_published):到点就齐,算「还没有」,不算内容不全
+ assert.equal(envelopeOutcome({status:'partial',missing:[{field:'a',reason:'还没公布'}],extra:{not_yet_published:true}}),'not_available');
+ assert.equal(envelopeOutcome({status:'partial',missing:[{field:'a',reason:'还没公布'}],extra:{not_yet_published:'yes'}}),'incomplete','标记只认 true');
+ assert.equal(envelopeOutcome({status:'partial',missing:[],extra:{not_yet_published:true}}),'ok','没缺项就是取到了');
+ assert.equal(envelopeOutcome({status:'partial',missing:[{field:'a',reason:'x'}],extra:{not_yet_published:true,...att(['tencent','incomplete'])}}),'incomplete','来源尝试里真有一条内容不全的,照算内容不全');
  assert.equal(envelopeOutcome({status:'ok',extra:att(['tencent','incomplete'],['em_push2','ok'])}),'incomplete','有一条内容不全就算内容不全(候补补上了也算)');
  assert.equal(envelopeOutcome({status:'ok',extra:att(['tencent','broken'],['em_push2','ok'])}),'ok','坏了一个、候补取到了:整次算取到');
  assert.equal(envelopeOutcome({status:'failed',errors:[{source:'eastmoney',message:'HTTP 502'}]}),'broken');

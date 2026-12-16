@@ -332,7 +332,10 @@ def em_daily_dragon_tiger(result: dict, ctx: dict) -> dict:
     if result.get("truncated"):
         return out(evs, missing=missing, status="partial", degraded="上榜记录翻到上限还没取完：只取到按净买额从大到小的前面一部分，净卖出居前和上榜只数可能不全")
     if missing:
-        return out(evs, missing=missing, status="partial", degraded="、".join(m["reason"] for m in missing))
+        from sources.review_dragon import dragon_waiting   # 函数内导入:review_dragon 自己从本模块导入 ev / out
+        # 当天 18:30 出全之前,缺的那一边是还没公布:来源健康不算故障(到点就齐);往日或过了 18:30 还缺就是真缺
+        waiting = {"not_yet_published": True} if dragon_waiting(day, _now_sh()) else None
+        return out(evs, missing=missing, status="partial", degraded="、".join(m["reason"] for m in missing), extra=waiting)
     return out(evs)
 
 
@@ -678,6 +681,8 @@ def em_market_breadth_map(result: dict, ctx: dict) -> dict:
              "distribution_date": result.get("distribution_date"), "exchange_close_dates": {x["market"]: x.get("source_close_date") for x in exchanges}}
     if (result or {}).get("fallback_note"):
         extra["fallback_notes"] = [result["fallback_note"]]   # 用了候补:页面「更新时间」那里写明(取数路由表第 2 条)
+    if missing and buckets and (result or {}).get("not_yet"):
+        extra["not_yet_published"] = True   # 缺的只有开盘前还没出的那几句:来源健康不算故障(到点就齐)
     return out(evs, missing=missing, status="partial" if missing else None, degraded=(result or {}).get("degraded") or None, extra=extra)
 
 

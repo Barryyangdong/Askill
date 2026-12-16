@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from common import TZ_SH
-from sources.review_dragon import combine_dragon, dragon_gaps
+from sources.review_dragon import combine_dragon, dragon_gaps, dragon_waiting
 
 
 def disclosure(trade_id, reason, buy=100, sell=40):
@@ -81,3 +81,51 @@ def test_review_dragon_reports_missing_shanghai_board(monkeypatch):
     assert got["gaps"] == ["上交所龙虎榜还没公布"]
     mapped = mod.review_dragon_map(got, {"script": "t", "symbol": "", "market": "CN", "source": "s", "endpoint": "cn_review_dragon"})
     assert mapped["status"] == "partial" and mapped["missing"][0]["reason"] == "上交所龙虎榜还没公布"
+
+
+# ---------- 当天 18:30 出全之前缺的是还没公布：信封标 not_yet_published，来源健康不算故障 ----------
+CTX = {"script": "t", "symbol": "", "market": "CN", "source": "eastmoney", "endpoint": "cn_review_dragon"}
+
+
+def at(monkeypatch, mod, day, hm):
+    """把 review_dragon 里的「现在」定在某天的某个时刻"""
+    moment = datetime.fromisoformat(f"{day}T{hm}:00").replace(tzinfo=TZ_SH)
+
+    class At(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return moment
+    monkeypatch.setattr(mod, "datetime", At)
+
+
+def test_half_board_before_settle_is_not_yet_published_after_settle_a_real_gap(monkeypatch):
+    """🔴 收盘后深交所先出、上交所晚（12-16 15:00–16:00 只有半张榜，来源健康连着记了 40 次「取不全」，后台一直报取数连续失败）。
+    当天 18:30 之前缺的那一边只是还没到点：照样是半张榜（partial、不进仓），只是标 not_yet_published、不算源站故障；
+    过了 18:30 还缺、往日缺，或者席位表没取到（源站的错），都照算故障。"""
+    from sources import review_dragon as mod
+    sz = dict(disclosure(10, "日涨幅偏离值达到7%的前5只证券"), SECUCODE="000001.SZ")
+    seats = [dict(seat(f"营业部{i}", str(i), "10", 1, 1, 0), SECUCODE="000001.SZ") for i in range(5)]
+    monkeypatch.setattr(mod, "_report", lambda kind, day: [sz] if kind == "total" else seats)
+    at(monkeypatch, mod, "2026-12-15", "16:10")
+    got = mod.review_dragon("2026-12-15")
+    assert "上交所龙虎榜还没公布" in got["gaps"] and got.get("not_yet") is True
+    mapped = mod.review_dragon_map(got, CTX)
+    assert mapped["status"] == "partial" and mapped["extra"]["not_yet_published"] is True
+    assert dragon_waiting("2026-12-15", datetime(2026, 12, 15, 18, 29, tzinfo=TZ_SH))
+    assert not dragon_waiting("2026-12-15", datetime(2026, 12, 15, 18, 30, tzinfo=TZ_SH))
+
+    at(monkeypatch, mod, "2026-12-15", "18:40")
+    got = mod.review_dragon("2026-12-15")
+    assert got["gaps"] == ["上交所龙虎榜还没公布"] and "not_yet" not in got
+    assert "not_yet_published" not in mod.review_dragon_map(got, CTX)["extra"], "过了 18:30 还缺一边就是真缺"
+    at(monkeypatch, mod, "2026-12-16", "16:10")
+    assert "not_yet" not in mod.review_dragon("2026-12-15"), "往日缺就是真缺"
+
+    def no_sell_seats(kind, day):
+        if kind == "sell":
+            raise RuntimeError("卖方席位表 502")
+        return [sz] if kind == "total" else seats
+    monkeypatch.setattr(mod, "_report", no_sell_seats)
+    at(monkeypatch, mod, "2026-12-15", "16:10")
+    got = mod.review_dragon("2026-12-15")
+    assert "卖出席位表暂未取得" in got["gaps"] and "not_yet" not in got, "席位表没取到是源站的错，任何时候都算"

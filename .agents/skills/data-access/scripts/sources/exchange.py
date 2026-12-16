@@ -178,6 +178,10 @@ def sse_dragon_list(day: str) -> tuple[list[dict], bool]:
     return rows, True
 
 
+# 交易所这一天一只都还没公布(缺口的写法;review_dragon 按它认出「还没公布」和「没取到」)
+NOT_PUBLISHED = "这一天还没有交易公开信息"
+
+
 def dragon_tiger_backup(trade_date: Optional[str] = None) -> dict:
     """龙虎榜交易所原文:深交所翻页取全 + 上交所主板、科创板结构化接口,金额统一为元。
     {date, rows:[{symbol, board, name, reason, amount, _raw}], gaps}:一只股票每个上榜原因一条;
@@ -199,9 +203,9 @@ def dragon_tiger_backup(trade_date: Optional[str] = None) -> dict:
             continue
         if not verified:
             gaps.append(f"{label}接口证书未校验(VRA_ALLOW_INSECURE_TLS 已开)")
-        note_source(source, "dragon", "ok" if got else "not_available", "" if got else f"{label}这一天还没有交易公开信息")
+        note_source(source, "dragon", "ok" if got else "not_available", "" if got else f"{label}{NOT_PUBLISHED}")
         if not got:
-            gaps.append(f"{label}这一天还没有交易公开信息")
+            gaps.append(f"{label}{NOT_PUBLISHED}")
         rows += got
     return {"date": trade_date, "rows": rows, "gaps": gaps}
 

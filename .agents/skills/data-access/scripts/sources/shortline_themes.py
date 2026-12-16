@@ -24,13 +24,14 @@ from __future__ import annotations
 import os
 import re
 import sys
+import time
 from datetime import datetime
 from typing import Any, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import TZ_SH  # noqa: E402
 from sources import shortline as S  # noqa: E402
-from sources._http import http_json  # noqa: E402
+from sources._http import DataNotAvailable, http_json  # noqa: E402
 
 _GENERIC = {
     "国企改革", "央企改革", "破净", "低价股", "高送转", "摘帽", "壳资源",
@@ -47,6 +48,11 @@ _THS_URL = "https://data.10jqka.com.cn/dataapi/limit_up/limit_up_pool"
 _THS_FIELDS = "199112,10,9001,330323,330324,330325,9002,330329,133971,133970,1968584,3475914,9003,9004"
 _THS_PAGE = 200
 _THS_PAGES = 20
+_THS_NOTE_HEAD = "来源：同花顺涨停揭秘"
+_THS_NO_ROWS = "没返回涨停记录"
+# 当天开盘后头一个小时:还没有涨停、同花顺还没列出当天的涨停、或列出了还没写原因(编辑归因有延迟),是还没出(到点就有),
+# 不是源站坏了(信封标 not_yet_published,来源健康不算故障);过了这个点还这样、往日这样,或者真没取到,照算故障
+_PENDING_UNTIL = (10, 30)
 _UA = "Mozilla/5.0"
 
 
@@ -159,25 +165,35 @@ def _ths_reasons(d8: str) -> tuple[dict[str, str], str]:
     else:
         raise ValueError("同花顺涨停揭秘翻页超过上限,不交半份名单")
     if not seen:
-        raise ValueError(f"同花顺 {S.iso(d8)} 没返回涨停记录,核对不了是哪一天")
-    return reasons, (f"来源：同花顺涨停揭秘 {S.iso(d8)}；原因覆盖 {len(reasons)}/{len(seen)} 只；封板时间逐行核对；"
+        raise ValueError(f"同花顺 {S.iso(d8)} {_THS_NO_ROWS},核对不了是哪一天")
+    return reasons, (f"{_THS_NOTE_HEAD} {S.iso(d8)}；原因覆盖 {len(reasons)}/{len(seen)} 只；封板时间逐行核对；"
                      "沪深主板 / 创业板 / 科创板，不含北交所；源站编辑归因非公司确认。")
 
 
-_REASONS: dict[str, tuple[dict[str, str], str]] = {}
+# 进程里按日期记住取到的涨停原因串(到期时刻, 结果);到期时刻 0 = 一直记。收盘定稿了的那天一直记;
+# 还没定稿的那天(盘中的今天)名单和原因还在变,只记 60 秒 —— 常驻取数进程一个能活几十分钟,一直记的话后来涨停的票一直没有原因
+_REASONS: dict[str, tuple[float, tuple[dict[str, str], str]]] = {}
+_LIVE_TTL_S = 60.0
+
+
+def _remember(d8: str, got: tuple[dict[str, str], str]) -> tuple[dict[str, str], str]:
+    # 一条原因都没有的不记:开盘头几分钟同花顺列出了涨停、还没写原因,记住了这个进程后面就一直没有原因
+    # (12-14、12-16 上午题材树连着失败到 11:30 就是这样)
+    if got[0]:
+        _REASONS[d8] = (0.0 if S.is_settled(S.iso(d8)) else time.monotonic() + _LIVE_TTL_S, got)
+    return got
 
 
 def limit_reasons(date: str) -> tuple[dict[str, str], str]:
-    """某个交易日的 代码 → 涨停原因串。取不到返回 ({}, 原因);同一进程按日期记住成功的结果。"""
+    """某个交易日的 代码 → 涨停原因串。取不到返回 ({}, 原因);同一进程按日期记住取到的原因(还没定稿的那天只记 60 秒)。"""
     d8 = S.compact(date)
-    if d8 in _REASONS:
-        return _REASONS[d8]
+    hit = _REASONS.get(d8)
+    if hit and (not hit[0] or time.monotonic() < hit[0]):
+        return hit[1]
     errs: list[str] = []
     if os.environ.get("IWENCAI_API_KEY"):
         try:
-            got = _iwencai_reasons(d8)
-            _REASONS[d8] = got
-            return got
+            return _remember(d8, _iwencai_reasons(d8))
         except Exception as exc:  # noqa: BLE001  问财不行就换同花顺,原因写进说明
             errs.append(f"问财：{str(exc)[:120]}")
     try:
@@ -187,8 +203,25 @@ def limit_reasons(date: str) -> tuple[dict[str, str], str]:
         return {}, "；".join(errs)
     if errs:
         note = note + f"（问财没取到，已改用同花顺：{errs[0]}）"
-    _REASONS[d8] = (reasons, note)
-    return reasons, note
+    return _remember(d8, (reasons, note))
+
+
+def _opening_hour(date: str) -> bool:
+    """当天、开盘后头一个小时以内(见 _PENDING_UNTIL)。"""
+    if S.iso(date) != S.today_sh():
+        return False
+    now = S.now_sh()
+    return (now.hour, now.minute) < _PENDING_UNTIL
+
+
+def _no_limit_up_yet(date: str) -> bool:
+    """当天的涨停池是空的,或者东财说还没到集合竞价撮合;真没取到的不算。"""
+    try:
+        return not S.pool("zt", date)
+    except DataNotAvailable:
+        return True
+    except Exception:  # noqa: BLE001
+        return False
 
 
 # ---------------------------------------------------------------- 题材事件树
@@ -221,10 +254,14 @@ def theme_tree(date: str, prev: Optional[str] = None, top: int = 10) -> dict:
     """某个交易日的题材事件树。"""
     p = S.pools(date)
     if p is None:
-        return {"available": False, "reason": f"{date} 涨停池或炸板 / 跌停池没取到(或当天涨停池为空)"}
+        pending = _opening_hour(date) and _no_limit_up_yet(date)
+        return {"available": False, "reason": f"{date} 还没有涨停" if pending else f"{date} 涨停池或炸板 / 跌停池没取到(或当天涨停池为空)",
+                **({"not_yet": True} if pending else {})}
     reasons, note = limit_reasons(date)
     if not reasons:
-        return {"available": False, "reason": f"涨停原因串没取到（{note}）。不用行业分类顶替：行业不是题材"}
+        pending = _opening_hour(date) and (_THS_NO_ROWS in note or note.startswith(_THS_NOTE_HEAD))
+        return {"available": False, "reason": f"涨停原因串没取到（{note}）。不用行业分类顶替：行业不是题材",
+                **({"not_yet": True} if pending else {})}
 
     zt, zb, dt = p["zt"], p["zb"], p["dt"]
     zt_by_code = {r["code"]: r for r in zt}

@@ -12,6 +12,7 @@ import pytest
 from common import TZ_SH
 from test_registry_sources import _ctx
 from sources import iwencai
+from sources._http import DataNotAvailable
 from sources import mappers_shortline as M
 from sources import shortline as S
 from sources import shortline_themes as T
@@ -107,6 +108,37 @@ class TestIwencaiReasons:
         monkeypatch.setattr(iwencai, "iwencai_query", boom)
         monkeypatch.setattr(T, "_ths_reasons", lambda d8: ({"600000": "银行"}, "来源：同花顺涨停揭秘"))
         assert T.limit_reasons("2026-10-09") == ({"600000": "银行"}, "来源：同花顺涨停揭秘")
+
+    def test_live_session_reasons_are_kept_one_minute_settled_ones_for_good(self, monkeypatch):
+        """常驻取数进程一个能活几十分钟:盘中的今天要是一直记着第一次取到的原因,后来涨停的票就一直没有原因。
+        还没收盘定稿的那天只记 60 秒;定稿了的一直记。"""
+        monkeypatch.delenv("IWENCAI_API_KEY", raising=False)
+        got = iter([{"600000": "银行"}, {"600000": "银行", "000001": "新涨停"}])
+        monkeypatch.setattr(T, "_ths_reasons", lambda d8: (next(got), "来源：同花顺涨停揭秘"))
+        clock = [1000.0]
+        monkeypatch.setattr(T.time, "monotonic", lambda: clock[0])
+        monkeypatch.setattr(S, "is_settled", lambda day: False)
+        assert T.limit_reasons("2026-10-09")[0] == {"600000": "银行"}
+        clock[0] += 59
+        assert T.limit_reasons("2026-10-09")[0] == {"600000": "银行"}, "一分钟内同一份"
+        clock[0] += 2
+        assert T.limit_reasons("2026-10-09")[0] == {"600000": "银行", "000001": "新涨停"}, "过了一分钟重取"
+        T._REASONS.clear()
+        got = iter([{"600000": "银行"}])
+        monkeypatch.setattr(S, "is_settled", lambda day: True)
+        assert T.limit_reasons("2026-10-09")[0] == {"600000": "银行"}
+        clock[0] += 86_400
+        assert T.limit_reasons("2026-10-09")[0] == {"600000": "银行"}, "定稿了的一直记(再取就会 StopIteration)"
+
+    def test_no_reason_at_all_is_not_remembered(self, monkeypatch):
+        """开盘头几分钟同花顺列出了涨停、还没写原因:这个空结果不能记住,不然这个进程后面一直没有原因
+        (12-14、12-16 上午题材树连着失败到 11:30)。"""
+        monkeypatch.delenv("IWENCAI_API_KEY", raising=False)
+        got = iter([{}, {"600000": "银行"}])
+        monkeypatch.setattr(T, "_ths_reasons", lambda d8: (next(got), "来源：同花顺涨停揭秘"))
+        monkeypatch.setattr(S, "is_settled", lambda day: True)
+        assert T.limit_reasons("2026-10-09")[0] == {}
+        assert T.limit_reasons("2026-10-09")[0] == {"600000": "银行"}
 
     def test_both_sources_fail_says_both_and_is_not_cached(self, monkeypatch):
         monkeypatch.setenv("IWENCAI_API_KEY", "test-key")
@@ -310,6 +342,62 @@ class TestThemesMapper:
         monkeypatch.setattr(T, "limit_reasons", lambda d: ({}, "同花顺涨停揭秘：分页缺失"))
         r = M.shortline_themes_map(T.build_themes("2026-10-09"), _mctx("cn_shortline_themes"))
         assert r["status"] == "failed" and "分页缺失" in r["reason"]
+
+
+
+def _at(monkeypatch, hm: str, today: str = "2026-10-09") -> None:
+    h, m = map(int, hm.split(":"))
+    y, mo, d = map(int, today.split("-"))
+    monkeypatch.setattr(S, "now_sh", lambda: datetime(y, mo, d, h, m, tzinfo=TZ_SH))
+    monkeypatch.setattr(S, "today_sh", lambda: today)
+
+
+class TestThemesNotOutYet:
+    """当天开盘后头一个小时:还没有涨停、同花顺还没列出当天的涨停或还没写原因,是还没出(信封标 not_yet_published,
+    来源健康不算故障);真没取到、过了 10:30、往日照算故障。页面照样写题材树没算出来、写明原因。"""
+
+    def test_reasons_not_written_yet(self, monkeypatch):
+        _themes_result(monkeypatch, settled=False)
+        _at(monkeypatch, "09:40")
+        not_written = "来源：同花顺涨停揭秘 2026-10-09；原因覆盖 0/2 只；封板时间逐行核对；"
+        monkeypatch.setattr(T, "limit_reasons", lambda d: ({}, not_written))
+        r = M.shortline_themes_map(T.build_themes("2026-10-09"), _mctx("cn_shortline_themes"))
+        assert r["status"] == "failed" and "原因覆盖 0/2" in r["reason"] and r["extra"]["not_yet_published"] is True
+        monkeypatch.setattr(T, "limit_reasons", lambda d: ({}, "同花顺涨停揭秘：同花顺 2026-10-09 没返回涨停记录,核对不了是哪一天"))
+        assert T.build_themes("2026-10-09")["tree"]["not_yet"] is True, "同花顺还没列出当天的涨停"
+
+        monkeypatch.setattr(T, "limit_reasons", lambda d: ({}, "同花顺涨停揭秘：HTTPError 502"))
+        r = M.shortline_themes_map(T.build_themes("2026-10-09"), _mctx("cn_shortline_themes"))
+        assert r["status"] == "failed" and "not_yet_published" not in (r.get("extra") or {}), "真没取到照算故障"
+
+        monkeypatch.setattr(T, "limit_reasons", lambda d: ({}, not_written))
+        _at(monkeypatch, "10:30")
+        assert "not_yet" not in T.build_themes("2026-10-09")["tree"], "开盘一个小时了还一条原因都没有就是真缺"
+        _at(monkeypatch, "09:40", today="2026-10-10")
+        assert "not_yet" not in T.build_themes("2026-10-09")["tree"], "往日没有原因就是真缺"
+
+    def test_no_limit_up_yet(self, monkeypatch):
+        _themes_result(monkeypatch, settled=False)
+        _at(monkeypatch, "09:31")
+        monkeypatch.setattr(S, "pools", lambda d: None)
+        monkeypatch.setattr(S, "pool", lambda kind, d: [])
+        tree = T.build_themes("2026-10-09")["tree"]
+        assert tree["not_yet"] is True and "还没有涨停" in tree["reason"]
+        r = M.shortline_themes_map(T.build_themes("2026-10-09"), _mctx("cn_shortline_themes"))
+        assert r["status"] == "failed" and r["extra"]["not_yet_published"] is True
+
+        def before_auction(kind, d):
+            raise DataNotAvailable("东财getTopicZTPool:还没到 09:25 集合竞价撮合,今天的池子还不可能有票")
+        monkeypatch.setattr(S, "pool", before_auction)
+        assert T.build_themes("2026-10-09")["tree"]["not_yet"] is True
+
+        def broken(kind, d):
+            raise RuntimeError("东财没取到;同花顺也没取到")
+        monkeypatch.setattr(S, "pool", broken)
+        tree = T.build_themes("2026-10-09")["tree"]
+        assert "not_yet" not in tree and "没取到" in tree["reason"], "真没取到照算故障"
+        monkeypatch.setattr(S, "pool", lambda kind, d: [_zt("600001")])
+        assert "not_yet" not in T.build_themes("2026-10-09")["tree"], "涨停池有票,没取到的是炸板 / 跌停池"
 
 
 # ================================================================ 首板名单

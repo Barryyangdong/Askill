@@ -5,6 +5,7 @@
  * - `broken` 来源坏了(连不上、超时、被拦、返回错误、读不出);
  * - `incomplete` 内容不全(状态 partial 且有缺项,或来源尝试里有一条「内容不全」);
  * - `not_available` 数据还没有或超出保留期(信封 extra.not_yet_published、extra.fail_kind = not_available);
+ *   partial 的信封标了 extra.not_yet_published,是缺的那部分源站还没到发布时刻(到点就齐),也归这一类、不算内容不全;
  * - `bad_params` 参数不对(端点名、代码、参数、端点停用或缺鉴权配置;取数层标 extra.fail_kind = bad_params)。
  * 只有前两类算故障(进成功率和连续失败)。演练时被临时关掉的来源造成的失败(extra.drill_blocked)单独记,不算故障。
  *
@@ -113,7 +114,10 @@ export function envelopeOutcome(envelope: unknown): EndpointOutcome {
   const attempts = attemptsOf(extra.source_attempts);
   if (env.status === "ok" || env.status === "partial") {
     if (attempts.some((a) => a.outcome === "incomplete")) return "incomplete";
-    if (env.status === "partial" && Array.isArray(env.missing) && env.missing.length > 0) return "incomplete";
+    if (env.status === "partial" && Array.isArray(env.missing) && env.missing.length > 0) {
+      // 取数层标了「缺的那部分还没到发布时刻」:到点就齐,源站没坏 —— 不记失败,也不清零连续失败
+      return extra.not_yet_published === true ? "not_available" : "incomplete";
+    }
     return "ok";
   }
   if (Array.isArray(extra.drill_blocked) && extra.drill_blocked.length > 0) return "drill";

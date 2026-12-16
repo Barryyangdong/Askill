@@ -508,3 +508,58 @@ def test_trend_end_cuts_bars_after_review_day(monkeypatch):
     assert next(it for it in r2["indices"] if it["code"] == "000001")["rows"][-1]["date"] == _days(300)[-1]
     with pytest.raises(ValueError, match="end"):
         eastmoney.market_index_trend(300, end="2026/10/08")
+
+
+# ---------- 开盘前到 09:35:当天的家数还没出,信封标 not_yet_published,来源健康不算故障 ----------
+def _at_beijing(monkeypatch, hm):
+    h, m = map(int, hm.split(":"))
+    monkeypatch.setattr(eastmoney, "_now_sh", lambda: datetime(2026, 10, 9, h, m, tzinfo=eastmoney.TZ_SH))
+
+
+def test_breadth_backup_not_out_yet_before_the_open_is_not_yet_published(monkeypatch):
+    """开盘前候补源还停在上一个交易日、涨跌都是 0:当天的数还没出。照样是 partial(页面照样写缺),只是标 not_yet_published、
+    不算源站故障(集合竞价时盯盘每 30 秒取一次,不标的话每天早上都会冒出「取数连续失败」);过了 09:35 还这样、真没取到、
+    或者分布也没取到,照算故障。"""
+    from sources import ths
+    monkeypatch.setattr(eastmoney, "em_json", lambda *_a, **_k: _FENBU)
+    monkeypatch.setattr(eastmoney, "_push2_json", _boom)
+    monkeypatch.setattr(tencent, "tencent_quotes", lambda codes: {c: {"amount_wan": 500.0, "quote_time": "20261009092000"} for c in codes})
+    monkeypatch.setattr(ths, "ths_market_counts", _ths_counts("2026-10-08"))
+    monkeypatch.setattr(sina, "sina_bse_breadth", lambda: {"up": 0, "down": 0, "flat": 359, "total": 359, "last_tick": "09:20:00", "_raw": None})
+    monkeypatch.setattr(eastmoney, "_sina_session", lambda tick: ("2026-10-09", ""))
+    _at_beijing(monkeypatch, "09:20")
+    r = eastmoney.market_breadth()
+    assert r.get("not_yet") is True and len(r["notes"]) == 3, r["notes"]
+    out = mappers.em_market_breadth_map(r, _mctx("em_market_breadth"))
+    assert out["status"] == "partial" and len(out["missing"]) == 3 and out["extra"]["not_yet_published"] is True
+
+    _at_beijing(monkeypatch, "09:35")
+    r = eastmoney.market_breadth()
+    assert "not_yet" not in r
+    assert "not_yet_published" not in mappers.em_market_breadth_map(r, _mctx("em_market_breadth"))["extra"], "过了 09:35 还停在上一天就是真缺"
+
+    _at_beijing(monkeypatch, "09:20")
+    monkeypatch.setattr(sina, "sina_bse_breadth", _boom)
+    r = eastmoney.market_breadth()
+    assert any("北交所家数新浪也没取到" in n for n in r["notes"]) and "not_yet" not in r, "真没取到的不算还没出"
+
+    monkeypatch.setattr(sina, "sina_bse_breadth", lambda: {"up": 0, "down": 0, "flat": 359, "total": 359, "last_tick": "09:20:00", "_raw": None})
+    monkeypatch.setattr(eastmoney, "em_json", lambda *_a, **_k: {"data": {"qdate": 20261009, "fenbu": []}})
+    r = eastmoney.market_breadth()
+    assert "not_yet" not in r, "分布也没取到:不只是家数还没出"
+    out = mappers.em_market_breadth_map(r, _mctx("em_market_breadth"))
+    assert any(m["reason"] == "涨跌分布没取到" for m in out["missing"]) and "not_yet_published" not in out["extra"]
+
+
+def test_breadth_eastmoney_blank_before_the_open_is_not_yet_published(monkeypatch):
+    """东财能连时也一样:开盘前三所家数与成交额是空值(上游给 '-'),是还没出,不是源站坏了。"""
+    monkeypatch.setattr(eastmoney, "em_json", lambda *_a, **_k: _FENBU)
+    monkeypatch.setattr(eastmoney, "_push2_json", lambda *_a, **_k: {"data": {"diff": [
+        {"f12": code, "f104": "-", "f105": "-", "f106": "-", "f6": "-"} for code in ("000001", "399106", "899050")]}})
+    _at_beijing(monkeypatch, "09:16")
+    r = eastmoney.market_breadth()
+    assert r["exchanges"] == [] and r.get("not_yet") is True
+    out = mappers.em_market_breadth_map(r, _mctx("em_market_breadth"))
+    assert out["status"] == "partial" and out["extra"]["not_yet_published"] is True
+    _at_beijing(monkeypatch, "10:00")
+    assert "not_yet" not in eastmoney.market_breadth(), "盘中还是空值就是真缺"
