@@ -174,3 +174,65 @@ def test_backup_endpoint_mapper_lists_every_reason_row():
     assert all("_raw" not in r for r in mapped["extra"]["rows"])
     empty = dragon_tiger_backup_map({"date": "2026-12-13", "rows": [], "gaps": ["深交所这一天还没有交易公开信息"]}, CTX)
     assert empty["evidence"] == [] and "深交所" in empty["reason"]
+
+
+# ---------- 当天 18:30 出全之前缺的是还没公布：信封标 not_yet_published，来源健康不算故障 ----------
+def at(monkeypatch, day, hm):
+    """把 review_dragon 里的「现在」定在某天的某个时刻"""
+    from datetime import datetime
+    from common import TZ_SH
+    moment = datetime.fromisoformat(f"{day}T{hm}:00").replace(tzinfo=TZ_SH)
+
+    class At(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return moment
+    monkeypatch.setattr(RD, "datetime", At)
+
+
+def test_eastmoney_not_out_yet_before_settle_is_not_yet_published(monkeypatch):
+    """收盘后东财数据中心比交易所晚出：东财还没有、先用交易所原文顶上时，18:30 之前缺的（东财那份、还没公布的那一边）都只是还没到点；
+    东财出错、交易所没取到，或者过了 18:30 还这样，都照算故障。"""
+    monkeypatch.setattr(RD, "_report", lambda kind, day: [])
+    monkeypatch.setattr(exchange, "szse_dragon_list", lambda day: ([d for d in disclosures() if d["board"] == "SZ"], True))
+    monkeypatch.setattr(exchange, "sse_dragon_list", lambda day: ([], True))
+    at(monkeypatch, "2026-12-15", "16:10")
+    got = RD.review_dragon("2026-12-15")
+    assert got["via"] == "exchange" and "上交所这一天还没有交易公开信息" in got["gaps"] and got.get("not_yet") is True
+    mapped = RD.review_dragon_map(got, CTX)
+    assert mapped["status"] == "partial" and mapped["extra"]["not_yet_published"] is True
+    monkeypatch.setattr(exchange, "sse_dragon_list", lambda day: ([d for d in disclosures() if d["board"] == "SH"], True))
+    assert RD.review_dragon("2026-12-15").get("not_yet") is True, "两个交易所都出了、只差东财：还是没到点"
+
+    at(monkeypatch, "2026-12-15", "18:40")
+    assert "not_yet" not in RD.review_dragon("2026-12-15"), "过了 18:30 东财还没有就是真缺"
+
+    at(monkeypatch, "2026-12-15", "16:10")
+    monkeypatch.setattr(RD, "_report", lambda kind, day: (_ for _ in ()).throw(RuntimeError("东财挂了")))
+    assert "not_yet" not in RD.review_dragon("2026-12-15"), "东财出错不是还没到点"
+
+    def down(day):
+        raise RuntimeError("连不上")
+    monkeypatch.setattr(RD, "_report", lambda kind, day: [])
+    monkeypatch.setattr(exchange, "sse_dragon_list", down)
+    got = RD.review_dragon("2026-12-15")
+    assert "上交所交易公开信息没取到" in got["gaps"] and "not_yet" not in got, "交易所没取到是源站的错"
+
+
+def test_market_wide_half_board_before_settle_is_not_yet_published(monkeypatch):
+    """全市场龙虎榜（em_daily_dragon_tiger）同一条：当天 18:30 之前缺的那一边标 not_yet_published，过了就是真缺。"""
+    from datetime import datetime
+    from common import TZ_SH
+    from sources import mappers
+    result = {"date": "2026-12-15", "total_records": 1, "truncated": False, "exchanges": {"SZ": 1},
+              "stocks": [{"code": "000001", "name": "样本", "reason": "日涨幅偏离值达到7%", "net_buy_wan": 10.0, "change_pct": 9.98}]}
+    ctx = {**CTX, "endpoint": "em_daily_dragon_tiger", "args": {}}
+    monkeypatch.setattr(mappers, "_now_sh", lambda: datetime(2026, 12, 15, 17, 0, tzinfo=TZ_SH))
+    out = mappers.em_daily_dragon_tiger(result, ctx)
+    assert out["status"] == "partial" and [m["reason"] for m in out["missing"]] == ["上交所龙虎榜还没公布"]
+    assert out["extra"]["not_yet_published"] is True
+    monkeypatch.setattr(mappers, "_now_sh", lambda: datetime(2026, 12, 15, 18, 30, tzinfo=TZ_SH))
+    assert "not_yet_published" not in mappers.em_daily_dragon_tiger(result, ctx)["extra"]
+    monkeypatch.setattr(mappers, "_now_sh", lambda: datetime(2026, 12, 15, 17, 0, tzinfo=TZ_SH))
+    full = {**result, "exchanges": {"SZ": 1, "SH": 2}}
+    assert "status" not in mappers.em_daily_dragon_tiger(full, ctx), "两边都出了不缺"

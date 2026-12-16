@@ -422,7 +422,11 @@ def shortline_themes_map(result: dict, ctx: dict) -> dict:
     extra = {"date": day, "prev_date": prev, "settled": result.get("settled"), "text": render_themes(result), "result": result,
              "computation": _computation("shortline_themes.build_themes", {"date": day, "top": result.get("top")},
                                          "题材串取问财(配了 IWENCAI_API_KEY)或同花顺涨停揭秘,池子取东财涨停 / 炸板 / 跌停池")}
-    return a.finish(bool(result.get("settled")), extra, "题材事件树没算出来")
+    res = a.finish(bool(result.get("settled")), extra, "题材事件树没算出来")
+    if tree.get("not_yet"):
+        # 当天开盘头一个小时还没涨停、同花顺还没写原因:还没出,来源健康不算故障(到点就有)
+        res["extra"] = {**(res.get("extra") or {}), "not_yet_published": True}
+    return res
 
 
 # ---------------------------------------------------------------- 首板名单

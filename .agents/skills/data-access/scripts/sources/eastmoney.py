@@ -1084,6 +1084,14 @@ def _zdfb_label(k: int) -> str:
 # 三所全市场家数 / 成交额:东财指数行情里带的是**整个交易所**的涨跌家数与成交额(10-09 实测深证成指与深证综指的这三项完全相同,
 # 北证50 给的是三百多家而不是 50 家)。用综指口径的代码,免得让人以为只算成分股。
 _BREADTH_SECIDS = (("1.000001", "SH", "沪市"), ("0.399106", "SZ", "深市"), ("0.899050", "BJ", "北交所"))
+# 开盘前到 09:35:三所家数「还没开盘(空值、涨跌都是 0)、候补源还停在上一个交易日」是当天的数还没出,不是源站坏了
+# (信封标 not_yet_published,来源健康不算故障);过了这个点还这样就是真缺。09:30 连续竞价开始,多留 5 分钟给同花顺、新浪刷新
+_BREADTH_OPEN_GRACE = (9, 35)
+
+
+def _breadth_before_open() -> bool:
+    now = _now_sh()
+    return (now.hour, now.minute) < _BREADTH_OPEN_GRACE
 
 
 def market_breadth() -> dict:
@@ -1095,6 +1103,7 @@ def market_breadth() -> dict:
     三所家数东财 push2 连不上(服务器的出口被东财整段拦下,12-17 实测)时:沪深取同花顺、北交所取新浪、成交额取腾讯,见 _breadth_backup。
     """
     exchanges, notes = [], []
+    waiting: list[str] = []   # notes 里开盘前还没出的那几句(见 _BREADTH_OPEN_GRACE)
     degraded = fallback_note = ""
     try:
         d = em_json("https://push2ex.eastmoney.com/getTopicZDFenBu", params={"ut": ZTB_UT, "dpt": "wz.ztzt"}, headers=_REF, timeout=15)
@@ -1135,9 +1144,11 @@ def market_breadth() -> dict:
                     exchanges.append(row)
         if blank:
             notes.append(f"东财三所家数与成交额这次是空值({'、'.join(blank)};可能还没开盘)")
+            waiting.append(notes[-1])
     except Exception as e:  # noqa: BLE001  东财 push2 被风控时整段断连:家数、成交额都换备源
-        exchanges, backup_notes, day = _breadth_backup(day)
+        exchanges, backup_notes, day, backup_waiting = _breadth_backup(day)
         notes += backup_notes
+        waiting += backup_waiting
         degraded = f"东财三所家数没取到({type(e).__name__}),改用同花顺(沪深家数)、新浪(北交所家数)、腾讯(成交额)"
         fallback_note = _breadth_fallback_note(exchanges, type(e).__name__)
     if not buckets and not exchanges:
@@ -1150,11 +1161,13 @@ def market_breadth() -> dict:
             notes.append(f"上游没给数据日,按交易所日历标为 {day}")
         except Exception as e:  # noqa: BLE001
             notes.append(f"上游没给数据日,交易所日历也没取到({type(e).__name__})")
-    res = {"date": day, "distribution_date": distribution_day, "buckets": buckets, "exchanges": exchanges, "notes": notes}
+    res: dict[str, Any] = {"date": day, "distribution_date": distribution_day, "buckets": buckets, "exchanges": exchanges, "notes": notes}
     if degraded:
         res["degraded"] = degraded
     if fallback_note:
         res["fallback_note"] = fallback_note
+    if notes and buckets and all(n in waiting for n in notes) and _breadth_before_open():
+        res["not_yet"] = True   # 缺的只有开盘前还没出的那几句(分布照样取到了)
     return res
 
 
@@ -1189,8 +1202,9 @@ def _sina_session(last_tick: str) -> tuple[str, str]:
     return day, day if closed else ""
 
 
-def _breadth_backup(day: str) -> tuple[list[dict], list[str], str]:
-    """东财三所家数连不上时的备源,返回 (exchanges, notes, day)。notes 只写真正缺了的。
+def _breadth_backup(day: str) -> tuple[list[dict], list[str], str, list[str]]:
+    """东财三所家数连不上时的备源,返回 (exchanges, notes, day, waiting)。notes 只写真正缺了的;
+    waiting 是其中开盘前可能只是还没出的那几句(停在上一个交易日、涨跌都是 0),由 market_breadth 按时刻定算不算。
 
     - 家数:沪深取同花顺指数行情(只给涨、跌和总家数 ⇒ 平盘 = 总 − 涨 − 跌,含停牌),北交所取新浪逐只现数(平盘同样含停牌)。
       和东财同一时刻对过:涨、跌一致,平盘多出当天停牌的那几只。
@@ -1201,6 +1215,7 @@ def _breadth_backup(day: str) -> tuple[list[dict], list[str], str]:
     from sources.tencent import tencent_quotes
     num = lambda x: x if isinstance(x, (int, float)) and not isinstance(x, bool) else None  # noqa: E731
     notes: list[str] = []
+    waiting: list[str] = []
     amounts: dict[str, dict] = {}
     try:
         tq = tencent_quotes(list(_BREADTH_TX))
@@ -1227,9 +1242,11 @@ def _breadth_backup(day: str) -> tuple[list[dict], list[str], str]:
         c_day = c["updated"][:10]
         if day and c_day != day:
             notes.append(f"{labels[mkt]}家数同花顺还是 {c_day} 的,不当 {day} 的用")
+            waiting.append(notes[-1])
         elif not c["up"] + c["down"]:
             # 和东财给空值一样:还没成交时涨跌都是 0,「平盘 = 总家数」不是读数
             notes.append(f"{labels[mkt]}家数同花顺这次涨跌都是 0(可能还没开盘)")
+            waiting.append(notes[-1])
         else:
             counts[mkt] = {"up": c["up"], "down": c["down"], "flat": c["total"] - c["up"] - c["down"], "source": "ths", "raw": c["_raw"],
                            "close_day": c_day if c["updated"][11:] >= "15:00" else ""}
@@ -1245,8 +1262,10 @@ def _breadth_backup(day: str) -> tuple[list[dict], list[str], str]:
         else:
             if day and b_day != day:
                 notes.append(f"北交所家数新浪还是 {b_day} 的,不当 {day} 的用")
+                waiting.append(notes[-1])
             elif not b["up"] + b["down"]:
                 notes.append("北交所家数新浪这次涨跌都是 0(可能还没开盘)")
+                waiting.append(notes[-1])
             else:
                 counts["BJ"] = {"up": b["up"], "down": b["down"], "flat": b["flat"], "source": "sina", "raw": b["_raw"], "close_day": b_close}
     exchanges = []
@@ -1265,7 +1284,7 @@ def _breadth_backup(day: str) -> tuple[list[dict], list[str], str]:
         close_days = {x["close_day"] for x in (got_c, got_a) if x}
         row["source_close_date"] = close_days.pop() if len(close_days) == 1 else ""
         exchanges.append(row)
-    return exchanges, notes, day
+    return exchanges, notes, day, waiting
 
 
 # 中长线看的几条主要指数;两市成交额用上证指数 + 深证综指(都是整个交易所的成交额)
