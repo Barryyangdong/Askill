@@ -386,6 +386,10 @@ const COOKIE_OFF_CASES: Case[] = [
 test("API 特征快照:每组路由的状态码、响应头与响应体保持不变", async () => {
   const prevUpdate = process.env.VRA_UPDATE_CHECK;
   process.env.VRA_UPDATE_CHECK = "0";
+  // 开发机上指定 Python / 大脑的环境变量会让产品配置多出 env 一层(「product」的响应体跟着变):快照按没设时录,跑的时候先拿掉
+  const ENV_LAYER = ["VRA_PYTHON", "VRA_PROVIDER"] as const;
+  const prevEnv = ENV_LAYER.map((k) => [k, process.env[k]] as const);
+  for (const k of ENV_LAYER) delete process.env[k];
   const actual: Record<string, Recorded> = {};
   try {
     await withServer({}, async (port, root) => {
@@ -401,6 +405,7 @@ test("API 特征快照:每组路由的状态码、响应头与响应体保持不
     });
   } finally {
     if (prevUpdate === undefined) delete process.env.VRA_UPDATE_CHECK; else process.env.VRA_UPDATE_CHECK = prevUpdate;
+    for (const [k, v] of prevEnv) if (v !== undefined) process.env[k] = v;
   }
   if (process.env.API_CHAR_UPDATE === "1") {
     fs.mkdirSync(path.dirname(FIXTURE), { recursive: true });
