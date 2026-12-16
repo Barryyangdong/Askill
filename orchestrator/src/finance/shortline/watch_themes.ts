@@ -1473,7 +1473,7 @@ export async function watchDetail(ctx: ServiceContext, body: Record<string, unkn
     const ownK = quoteDay ? ownThemeKline(ctx.dataRoot, def.members, quoteDay, 120, c ? { date: c.day, quotes: c.qmap } : null) : null;
     const ownKOk = !!ownK && ownK.bars.length >= 20;
     const want: SeriesPart[] = ["fund", ...(ownMinute ? [] : ["minute" as const]), ...(ownKOk ? [] : ["kline" as const])];
-    const ser = (await seriesChain(ctx, [{ tx: def.origin === "eastmoney" ? null : code, em: emBoard?.code ?? null, emWhy: "东财板块里没有同名的（按名称映射没对上）" }], want, fetch, signal, nowMs, { count: 120 }))[0]!;
+    const ser = (await seriesChain(ctx, [{ tx: def.origin === "eastmoney" ? null : code, em: emBoard?.code ?? null, emWhy: "东财板块里没有同名的（按名称映射没对上）", label: def.name }], want, fetch, signal, nowMs, { count: 120 }))[0]!;
     let minute: DetailSeries | null = ownMinute;
     const sm = ser.got.minute;
     if (!minute && sm?.board.minute) minute = { date: sm.board.minute.date, source: noteOf(sm.source, TENCENT_INDEX_NOTE, EM_INDEX_NOTE), points: sm.board.minute.points.map((p) => ({ time: p.time, price: p.price, pct: pctOf(p.price, sm.board.minute!.prev_close) })) };
@@ -1504,7 +1504,7 @@ export async function watchDetail(ctx: ServiceContext, body: Record<string, unkn
     if (!/^\d{6}$/.test(code)) throw new ServiceError("bad_request", "code 要是 6 位股票代码");
     const sym = symbolOf(code);
     if (!sym) throw new ServiceError("bad_request", `${code} 不是沪深北的股票代码`);
-    const ser = (await seriesChain(ctx, [{ tx: sym, em: sym }], ["minute", "kline", "fund"], fetch, signal, nowMs, { count: 120 }))[0]!;
+    const ser = (await seriesChain(ctx, [{ tx: sym, em: sym, label: code }], ["minute", "kline", "fund"], fetch, signal, nowMs, { count: 120 }))[0]!;
     const q = c?.qmap.get(sym) ?? null;
     const themes = c ? (c.ofStock.get(sym) ?? []).flatMap((tc) => { const d = c.defs.get(tc), x = c.byCode.get(tc);
       return d ? [{ code: tc, name: d.name, level: d.level as number, grade: x?.grade ?? null, grade_label: x?.grade_label ?? null, pct: x?.pct ?? null, limit_up: x?.limit_up ?? null, limit_down: x?.limit_down ?? null }] : []; })

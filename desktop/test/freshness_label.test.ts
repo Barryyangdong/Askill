@@ -49,5 +49,6 @@ test("屏幕上的查询里收集候补说明:只看有组件在用的,去重", 
   assert.equal(collectFallbackNotes(qc), a);
   unsubs.forEach((u) => u());
   assert.deepEqual(fallbackNotesOf({ fallback_notes: ["x", 1, ""] }), ["x"]);
+  assert.deepEqual(fallbackNotesOf({ blocks: [{ title: "资金流", via_fallback: { note: "新浪口径" } }, { title: "行情" }] }), ["资金流：主来源没取到，用的备用来源（新浪口径）"], "页面查询的块换了备用来源也算");
   assert.deepEqual(fallbackNotesOf(null), []);
 });

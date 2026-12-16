@@ -8,6 +8,7 @@
  * - 一批代码一次问（个股分时后台推送一轮几十只）：每批最多 SERIES_CODES_MAX 只；成败按「这一步、这一样」记一次，有一只取到就算源可用。
  * - `only`：某一样只走哪几个源。口径对不上的源不能当候补（个股分时的主力净流入只用腾讯：东财的主力按它自己的大小单阈值算）。
  */
+import { noteFallbackText } from "../../fallback_notes.ts";
 import type { fetchEndpoint, FetchResult, ServiceContext } from "../../service.ts";
 import { failedNote } from "../schedule.ts";
 import { cooling, humanReason, noteFallback, recordSource, SOURCE_LABEL, type SourceId, type Tried } from "./source_fallback.ts";
@@ -30,8 +31,9 @@ export interface SeriesResult { boards: SeriesBoard[] }
 type Req = Parameters<typeof fetchEndpoint>[1];
 export type SeriesFetch = (ctx: ServiceContext, req: Req) => Promise<Pick<FetchResult, "envelope"> & Partial<Pick<FetchResult, "fetched_at">>>;
 
-/** 要取的一个对象：腾讯、东财各自的代码；哪家没有就跳过那家（东财没有时写 emWhy） */
-export interface SeriesItem { tx: string | null; em: string | null; emWhy?: string }
+/** 要取的一个对象：腾讯、东财各自的代码；哪家没有就跳过那家（东财没有时写 emWhy）。label 是给人看的名字，用了候补时写进这一屏的候补说明 */
+export interface SeriesItem { tx: string | null; em: string | null; emWhy?: string; label?: string }
+const PART_LABEL: Record<SeriesPart, string> = { minute: "分时", kline: "日线", fund: "分钟主力净流入" };
 export interface SeriesGot { board: SeriesBoard; source: SourceId; fetched_at: string | null }
 export interface SeriesOutcome {
   got: Partial<Record<SeriesPart, SeriesGot>>;
@@ -151,6 +153,16 @@ export async function seriesChain(ctx: ServiceContext, items: readonly SeriesIte
     out.forEach((o, i) => { for (const p of parts) if (o.got[p]?.source === source) for (const f of failedBy[i]![p] ?? []) noteFallbackSafe(ctx.dataRoot, f, p, source, nowMs); });
   }
   for (const o of out) for (const p of parts) if (!o.got[p]) o.why[p] = o.tried[p].map(whyOf).join("；") || "没取到";
+  // 前面的源没取到、用了后面的：这一屏的候补说明记一句（页面在数据状态那里写「用了候补」）
+  items.forEach((it, i) => {
+    for (const p of parts) {
+      const got = out[i]!.got[p];
+      const before = out[i]!.tried[p].filter((t) => (t.state === "failed" || t.state === "cooling") && t.source !== got?.source);
+      // 给人看的只写哪一家（「东财 push2」写成「东财」）
+      const vendor = (s: SourceId) => SOURCE_LABEL[s].replace(/\s.*$/, "");
+      if (got && before.length) noteFallbackText(`${it.label ?? it.tx ?? it.em ?? ""} ${PART_LABEL[p]}：${[...new Set(before.map((t) => vendor(t.source)))].join("、")}没取到，用的${vendor(got.source)}`);
+    }
+  });
   return out;
 }
 

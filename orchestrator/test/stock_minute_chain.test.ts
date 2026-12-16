@@ -196,3 +196,19 @@ test("后台一批：一次最多问 12 只；同一批里腾讯缺的那几只�
     assert.equal(readStockCache<{ fallback?: string }>(ctx, "minute", "600000")!.value.fallback, undefined);
   } finally { clean(ctx); }
 });
+
+test("用了候补的分时也记进这一屏的候补说明（页面顶栏写「用了候补」）；腾讯取到的不记", async () => {
+  const { withFallbackNotes } = await import("../src/fallback_notes.ts");
+  const ctx = tmpCtx();
+  try {
+    const used = await withFallbackNotes(async () => ({ m: await view(ctx, "300750", fakeFetch([], "HTTP 502", emOk)) }));
+    assert.deepEqual((used as { fallback_notes?: string[] }).fallback_notes, ["300750 分时：腾讯没取到，用的东财"]);
+    const cooled = await withFallbackNotes(async () => ({ m: await view(ctx, "000001", fakeFetch([], txOk, emOk)) }));
+    assert.deepEqual((cooled as { fallback_notes?: string[] }).fallback_notes, ["000001 分时：腾讯没取到，用的东财"], "腾讯在冷却、直接用东财的也写");
+  } finally { clean(ctx); }
+  const fresh = tmpCtx();
+  try {
+    const plain = await withFallbackNotes(async () => ({ m: await view(fresh, "600519", fakeFetch([], txOk, emOk)) }));
+    assert.equal((plain as { fallback_notes?: string[] }).fallback_notes, undefined);
+  } finally { clean(fresh); }
+});

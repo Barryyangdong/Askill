@@ -592,7 +592,7 @@ async function minutesOf(ctx: ServiceContext, symbols: readonly string[], signal
   const nowMs = Date.now();
   for (const [list, parts] of [[symbols.filter((s) => !isBse(s)), ["minute", "fund"]], [symbols.filter(isBse), ["minute"]]] as const) {
     if (!list.length) continue;
-    const res = await seriesChain(ctx, list.map((s) => ({ tx: symbolOf(s)!, em: symbolOf(s)! })), parts, fetch, signal, nowMs, { ...opts, ...MINUTE_OPTS });
+    const res = await seriesChain(ctx, list.map((s) => ({ tx: symbolOf(s)!, em: symbolOf(s)!, label: s.slice(-6) })), parts, fetch, signal, nowMs, { ...opts, ...MINUTE_OPTS });
     list.forEach((s, i) => got.set(s, res[i]!));
   }
   return symbols.map((s) => stockMinuteOf(s, got.get(s)!));

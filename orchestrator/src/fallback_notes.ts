@@ -7,13 +7,17 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 const scope = new AsyncLocalStorage<Set<string>>();
 
+/** 编排器自己按先后候补取到时(不经取数层信封)直接记一句;不在视图里跑的什么都不做 */
+export function noteFallbackText(text: string): void {
+  const box = scope.getStore();
+  if (box && text.trim()) box.add(text.trim().slice(0, 300));
+}
+
 /** 取到一份信封时调:有候补说明就记进当前视图的那一份;不在视图里跑的取数什么都不做 */
 export function noteFallbacks(envelope: unknown): void {
-  const box = scope.getStore();
-  if (!box) return;
   const notes = (envelope as { extra?: { fallback_notes?: unknown } } | null)?.extra?.fallback_notes;
   if (!Array.isArray(notes)) return;
-  for (const n of notes) if (typeof n === "string" && n.trim()) box.add(n.trim().slice(0, 300));
+  for (const n of notes) if (typeof n === "string") noteFallbackText(n);
 }
 
 /** 跑 fn,期间取到的候补说明挂到结果上(结果是普通对象时;数组、空值原样返回)。最多 12 条 */

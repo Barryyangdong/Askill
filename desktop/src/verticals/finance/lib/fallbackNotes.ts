@@ -6,10 +6,16 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 
-/** 一份视图结果里的候补说明;没有 = [] */
+/** 一份结果里的候补说明;没有 = []。视图结果读 fallback_notes;页面查询(/page)的块读各块的 via_fallback(主源没取到、换了备用来源) */
 export function fallbackNotesOf(data: unknown): string[] {
-  const notes = (data as { fallback_notes?: unknown } | null | undefined)?.fallback_notes;
-  return Array.isArray(notes) ? notes.filter((n): n is string => typeof n === "string" && n.trim() !== "") : [];
+  const d = data as { fallback_notes?: unknown; blocks?: unknown } | null | undefined;
+  const notes = Array.isArray(d?.fallback_notes) ? d.fallback_notes.filter((n): n is string => typeof n === "string" && n.trim() !== "") : [];
+  const blocks = Array.isArray(d?.blocks) ? d.blocks : [];
+  for (const b of blocks as { title?: unknown; via_fallback?: { note?: unknown } }[]) {
+    const note = b?.via_fallback?.note;
+    if (typeof note === "string" && note.trim()) notes.push(`${typeof b.title === "string" ? b.title : "一块数据"}：主来源没取到，用的备用来源（${note.trim()}）`);
+  }
+  return notes;
 }
 
 /** 屏幕上的查询(有观察者的)里收集到的说明,去重、按出现先后;换行连成一串(给 useSyncExternalStore 比较用) */
