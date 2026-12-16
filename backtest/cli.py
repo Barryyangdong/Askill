@@ -70,7 +70,7 @@ def _catalog() -> dict:
             "required": ["codes", "start", "end"],
             "properties": {
                 "codes": {"type": "array", "minItems": 1, "items": {"type": "string"},
-                          "description": "标的代码数组，例如 AAPL、600519.SH、00700.HK。字段必须叫 codes，不是 symbol。"},
+                          "description": "标的代码数组，例如 AAPL、600519.SH、920819.BJ、00700.HK。字段必须叫 codes，不是 symbol。"},
                 "start": {"type": "string", "format": "date", "description": "起始日期 YYYY-MM-DD"},
                 "end": {"type": "string", "format": "date", "description": "结束日期 YYYY-MM-DD"},
                 "style": {"type": "string", "enum": list(STYLES), "default": "swing"},
@@ -199,7 +199,7 @@ def _result_view(r: Result, charts: bool = False, sensitivity: dict | None = Non
             report_metrics.append({"label": label, "aliases": aliases, "display": f"{m[key]:.2%}"})
     if isinstance(m.get("fill_count"), int):
         report_metrics.append({"label": "成交记录", "aliases": ["成交笔数"], "display": f"{m['fill_count']} 笔"})
-    disclosures = [price_basis(r.plan.market.key),
+    disclosures = [price_basis(r.plan.market.key, r.plan.codes),
                    "费率为固定假设，未建模历史费率调整及不同券商差异。",
         "trade_count 是平仓记录数（含部分数量结算），不是买卖成交笔数；fill_count 才是实际执行的成交记录数。",
                    "夏普比率采用零无风险利率；平均持有期按交易 bar 计，不是自然日。无亏损、零回撤、没有平仓交易或净值没有波动时，对应无定义比率（盈亏比、卡玛、胜率、夏普等）显示为未定义，不是 0。"

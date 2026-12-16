@@ -176,13 +176,14 @@ def test_holder_events_filter_direction_and_merge_same_day():
 
 
 @pytest.mark.parametrize("raw,msg", [
-    ("510300", "不是个股"), ("920001", "北交所"), ("EURUSD", "代码认不出"),
+    ("510300", "不是个股"), ("EURUSD", "代码认不出"),
     ("", "要给一只股票的代码"), (None, "要给一只股票的代码"), ("ABCDEFG", "代码认不出"),
 ])
 def test_code_validation(raw, msg):
     with pytest.raises(E.EventError, match=msg):
         E._code(raw)
     assert E._code("600519") == "600519.SH" and E._code("sz.300750") == "300750.SZ"
+    assert E._code("920001") == "920001.BJ", "北交所日线改走腾讯 + 新浪复权因子，可以算"
     assert E._code("AAPL") == "AAPL" and E._code("00700.HK") == "00700.HK", "港美股也能做（业绩公布）"
 
 
@@ -285,6 +286,27 @@ def _build(monkeypatch, tmp_path, events, kind="holder_increase", charts=False, 
     monkeypatch.setattr(E, "_closes", closes)
     monkeypatch.setattr(E, "_benchmark", lambda m, a, b, out: (pd.Series(100.0, index=cal), None))
     return E.run({"symbol": "600519", "kind": kind, "charts": charts}, tmp_path), seen
+
+
+def test_build_bse_drops_events_before_the_exchange_opened_and_names_its_price_source(monkeypatch, tmp_path):
+    cal = pd.bdate_range("2021-06-01", "2023-12-29")
+    rows = [{"notice_date": "2021-08-02", "holder": "甲", "direction": "增持"}, {"notice_date": "2021-12-01", "holder": "乙", "direction": "增持"},
+            {"notice_date": "2022-06-01", "holder": "丙", "direction": "增持"}]
+    monkeypatch.setattr(E, "_event_rows", lambda ep, code, out: (rows, "eastmoney", None))
+    seen = {}
+
+    def closes(code, a, b, out):
+        seen["range"] = (code, a)
+        return pd.Series(10.0, index=cal), None, "tx_kline"
+    monkeypatch.setattr(E, "_closes", closes)
+    monkeypatch.setattr(E, "_benchmark", lambda m, a, b, out: (pd.Series(100.0, index=cal), None))
+    out = E.run({"symbol": "920819", "kind": "holder_increase"}, tmp_path)
+    assert [e["date"] for e in out["events"]] == ["2022-06-01"]
+    assert {"date": None, "label": "重要股东增持",
+            "reason": "北交所 2021-11-15 才开市（2021-12-16 之前的事件凑不齐事件前的价格），更早的 2 次没算"} in out["gaps"]
+    assert seen["range"] == ("920819.BJ", "2022-05-02"), "取价从能算的最早一次往前 30 天，不早于开市"
+    assert "新浪复权因子" in out["sources"] and "腾讯 K 线" in out["sources"]
+    assert any("北交所，baostock 没有" in n and "新浪复权因子" in n for n in out["notes"])
 
 
 def test_build_merges_same_trading_day_flags_overlap_and_orders_newest_first(monkeypatch, tmp_path):

@@ -215,6 +215,20 @@ def test_build_groups_by_currency_and_fetches_a_share_one_at_a_time(monkeypatch,
     assert "ui_only" not in S.build({**req, "charts": False}, tmp_path)
 
 
+def test_bse_holdings_name_tencent_and_sina_factors(monkeypatch, tmp_path):
+    """北交所（baostock 没有）走腾讯不复权 + 新浪复权因子：来源和价格说明都写上；没有北交所时不写。"""
+    def closes(code, start, end, out_dir):
+        return _long_series(code), None, ("tx_kline" if code.endswith(".BJ") else "bs_kline_qfq")
+    monkeypatch.setattr(S, "_closes", closes)
+    monkeypatch.setattr(S, "_benchmark", lambda m, a, b, o: (_long_series("x"), None))
+    cny = S.build({"positions": [{"symbol": "600519", "value": 1}, {"symbol": "920819", "value": 1}]}, tmp_path)["groups"][0]
+    assert cny["sources"] == ["baostock 前复权日线", "新浪复权因子", "腾讯 K 线"]
+    assert any("北交所（baostock 没有）用腾讯不复权日线按新浪复权因子换算" in n for n in cny["notes"])
+    cny = S.build({"positions": [{"symbol": "600519", "value": 1}]}, tmp_path)["groups"][0]
+    assert cny["sources"] == ["baostock 前复权日线", "腾讯 K 线"], "对照指数的腾讯 K 线不算北交所"
+    assert not any("北交所（baostock 没有）" in n for n in cny["notes"])
+
+
 def test_unavailable_periods_stay_in_time_order(monkeypatch, tmp_path):
     monkeypatch.setattr(S, "_closes", _Fake(_long_series).closes)
     monkeypatch.setattr(S, "_benchmark", lambda m, a, b, o: (_long_series("x"), None))

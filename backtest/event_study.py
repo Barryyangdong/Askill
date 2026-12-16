@@ -41,7 +41,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import pandas as pd
 from zoneinfo import ZoneInfo
 
-from backtest.loader import INDEX_BENCHMARKS, LoaderError, _a_lookup, _run_fetch, bare, canonical_code, market_of, sec_contact, yahoo_daily_earliest
+from backtest.loader import BSE_FIRST_DAY, INDEX_BENCHMARKS, LoaderError, _a_lookup, _run_fetch, bare, canonical_code, market_of, sec_contact, yahoo_daily_earliest
 from backtest.scenario_replay import PRICE_NOTES, _benchmark, _closes, source_names
 from backtest.stdio_utf8 import force_utf8_stdio
 
@@ -139,7 +139,7 @@ def _iso(v: Any) -> Optional[str]:
 
 
 def _code(raw: Any) -> str:
-    """A 股个股（沪深）、港股、美股。A 股的 ETF / 指数 / 可转债 / 北交所直接说明做不了。"""
+    """A 股个股（沪深、北交所）、港股、美股。A 股的 ETF / 指数 / 可转债直接说明做不了。"""
     if not isinstance(raw, str) or not raw.strip() or len(raw) > 20:
         raise EventError("要给一只股票的代码，如 600519、00700.HK、AAPL")
     try:
@@ -149,11 +149,9 @@ def _code(raw: Any) -> str:
         raise EventError(f"代码认不出：{exc}") from exc
     if market != "a_share":
         return code
-    ex, is_stock = _a_lookup(bare(code))
+    _, is_stock = _a_lookup(bare(code))
     if not is_stock:
         raise EventError(f"{code} 不是个股（ETF / 指数 / 可转债），没有这几类事件")
-    if ex == "BJ":
-        raise EventError("北交所的日线这一版取不到，算不了事件前后的涨跌")
     return code
 
 
@@ -556,6 +554,14 @@ def build(req: Dict[str, Any], out_dir: Path) -> Tuple[Dict[str, Any], Optional[
                                "reason": f"明细取到上限 {EVENT_LIMIT} 条，更早的{spec['label']}可能没取到"})
     if cut_note:
         result["gaps"].append({"date": None, "label": spec["label"], "reason": cut_note})
+    if market == "a_share" and code.endswith(".BJ") and raw_events:
+        # 北交所 2021-11-15 开市，之前是精选层 / 新三板，日线规则不同、回测层不取：凑不出事件前价格的合成一条缺口
+        first_ok = BSE_FIRST_DAY + timedelta(days=LEAD_DAYS + 1)
+        early = [e for e in raw_events if date.fromisoformat(e["date"]) < first_ok]
+        if early:
+            result["gaps"].append({"date": None, "label": spec["label"],
+                                   "reason": f"北交所 {BSE_FIRST_DAY.isoformat()} 才开市（{first_ok.isoformat()} 之前的事件凑不齐事件前的价格），更早的 {len(early)} 次没算"})
+            raw_events = raw_events[len(early):]
     if market != "a_share" and raw_events:
         # 港美股日线只能取约 10 年（Yahoo 更长的窗口只给月线）：更早的事件凑不出窗口，合成一条缺口
         first_ok = yahoo_daily_earliest() + timedelta(days=LEAD_DAYS + 1)
@@ -587,7 +593,8 @@ def build(req: Dict[str, Any], out_dir: Path) -> Tuple[Dict[str, Any], Optional[
         bench = bench.loc[bench.index <= pd.Timestamp(hi)]
     if bench is None or bench.empty:
         raise EventError(f"{bm.label}没取到：{bench_error or '没有价格'}")
-    result["sources"] = source_names([ev_source, endpoint, bm.endpoint])
+    # 北交所的股价是腾讯不复权 + 新浪复权因子换算的
+    result["sources"] = source_names([ev_source, endpoint, bm.endpoint, "sina_adjust_factor" if endpoint == "tx_kline" else None])
     cal = pd.DatetimeIndex(bench.index)
     # 🔴 交易日历截到这只股票最后一个有价格的日子：盘中指数已有今天这根、baostock 收盘后才更新，
     #    不截的话今天会被当成停牌（前向填充、超额收益 = −指数涨跌）。末尾真停牌也一样说不清后面的涨跌，一并截掉。
@@ -648,7 +655,8 @@ def build(req: Dict[str, Any], out_dir: Path) -> Tuple[Dict[str, Any], Optional[
                + "；有的公司把季度交付量这类经营数据也按 2.02 报，会一起算进来；外国公司（ADR）用 6-K 报业绩，取不到")
     else:
         how = "按公告日算，不是股东实际买卖的那几天；同一天公告的几位股东合并成一次"
-    price = ("股票用 baostock 前复权日线，分红送转不会被当成下跌；沪深300指数是价格指数，不含分红" if market == "a_share"
+    price = (("股票（北交所，baostock 没有）用腾讯不复权日线按新浪复权因子换算的前复权价" if endpoint == "tx_kline" else "股票用 baostock 前复权日线")
+             + "，分红送转不会被当成下跌；沪深300指数是价格指数，不含分红" if market == "a_share"
              else f"{PRICE_NOTES[market]}；对照用的{bm.label}也是收盘价，不含分红")
     notes = [
         f"超额收益 = 每个交易日这只股票的涨跌减去{bm.label}当天的涨跌，再累加；{day0}",
@@ -683,7 +691,7 @@ CATALOG = {
                    "列这只股票历史上每一次事件前 5 到后 20 个交易日相对对照指数（沪深300 / 盈富基金 / SPY）的累计超额收益，再按档给平均、中位数、上涨占比；"
                    "少于 8 次只列逐次结果、不给平均；窗口里停牌的不进平均；港美股日线只能取约 10 年。只描述过去，不预测，不给买卖提示。",
     "parameters": {
-        "symbol": "股票代码：A 股如 600519（沪深；北交所、ETF 不支持）、港股如 00700.HK、美股如 AAPL",
+        "symbol": "股票代码：A 股如 600519、北交所如 920819（ETF 不支持）、港股如 00700.HK、美股如 AAPL",
         "kind": "A 股 earnings_forecast / holder_increase / holder_decrease / buyback / survey / dragon_tiger / lockup；港股、美股 earnings_release",
         "as_of": "可选，按交易所当地日期 YYYY-MM-DD 截止事件和全部收益窗口",
         "charts": "true 时附平均路径（界面画图用）",

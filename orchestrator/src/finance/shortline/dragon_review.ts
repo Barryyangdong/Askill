@@ -9,14 +9,19 @@ import { dayFetch, settledRow } from "./day_inputs.ts";
 import { tradeWindow, validDate } from "./history.ts";
 
 const SOURCE = "东方财富龙虎榜公开披露 · 游资为 Tushare 公开示例的营业部标签样本";
+/** 东财没取到、用了交易所原文的那天(取数层 cn_review_dragon 的 extra.via = exchange) */
+const EXCHANGE_SOURCE = "东财没取到，用的深交所、上交所交易公开信息（深交所成交额只公布到 0.01 亿元）";
+/** 取数层行格式的版本(review_dragon.py 的 LABELS_VERSION):旧版本的快照按新版本重取。3 = 行里有个股成交额 amount */
+const LABELS_VERSION = 3;
 const DAYS = 15;
 
 type Amounts = { buy: number | null; sell: number | null; net: number | null; turnover: number | null };
 type Seat = Amounts & { name: string; seat: string };
 type Group = Amounts & { seats: Seat[] };
 export type DragonRow = { symbol: string; name: string; board: string; pct: number | null; span: number | null; seat_complete?: boolean;
-  total: Amounts; hot: Group; institution: Group };
-export type Daily = { date: string; rows: DragonRow[]; gaps: string[]; fetched_at?: string };
+  reason?: string; amount?: number | null; total: Amounts; hot: Group; institution: Group };
+/** via = exchange:东财没取到,这一天用的交易所原文(只有名单、原因和个股成交额,席位和买卖额是缺的) */
+export type Daily = { date: string; rows: DragonRow[]; gaps: string[]; fetched_at?: string; via?: "exchange" };
 function queryDate(query: Record<string, string>) {
   const date = query.date ?? "";
   if (!validDate(date) || date > localClock(new Date(), SCHEDULE_TZ).day)
@@ -35,8 +40,8 @@ function dailyOf(date: string, result: FetchResult): Daily {
   if ((envelope.status === "ok" || envelope.status === "partial") &&
       extra?.date === date && Array.isArray(extra.rows) && extra.rows.length) {
     const gaps = Array.isArray(extra.gaps) ? [...extra.gaps] : [];
-    if (extra.seat_labels_version !== 2) gaps.push(`${date} 暂时使用上次的游资标签。`);
-    return { date, rows: extra.rows, gaps, fetched_at };
+    if (extra.seat_labels_version !== LABELS_VERSION) gaps.push(`${date} 暂时使用上次的游资标签。`);
+    return { date, rows: extra.rows, gaps, fetched_at, ...(extra.via === "exchange" ? { via: "exchange" as const } : {}) };
   }
   return unverified(date);
 }
@@ -44,12 +49,12 @@ function dailyOf(date: string, result: FetchResult): Daily {
 /** 某天的龙虎榜披露;没核验到 = rows 空、gaps 写明(个股档案也读这一份) */
 export async function readDaily(ctx: ServiceContext, date: string, refresh: boolean, signal: AbortSignal): Promise<Daily> {
   // 那天定稿的那份算出的一天已经存着(往日读存档);旧标签的那份要按新标签重取,不直接用
-  const kept = refresh ? undefined : settledRow(ctx, "cn_review_dragon", date, "dragon", (r) => (labelsOf(r) === 2 ? dailyOf(date, r) : null), import.meta.url, { day: date });
+  const kept = refresh ? undefined : settledRow(ctx, "cn_review_dragon", date, "dragon", (r) => (labelsOf(r) === LABELS_VERSION ? dailyOf(date, r) : null), import.meta.url, { day: date });
   if (kept) return kept;
   try {
     const request = { endpoint: "cn_review_dragon", args: { day: date }, refresh, signal, timeout_ms: 45_000 };
     let result = await dayFetch(ctx, request);
-    if (result.cached && labelsOf(result) !== 2) {
+    if (result.cached && labelsOf(result) !== LABELS_VERSION) {
       try {
         const updated = await dayFetch(ctx, { ...request, refresh: true });
         if (updated.envelope.status === "ok" || updated.envelope.status === "partial") result = updated;
@@ -104,7 +109,7 @@ function dailyTrend({ date, rows }: Daily) {
 export async function reviewDragon(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal) {
   const date = queryDate(query);
   const data = await readDaily(ctx, date, query.refresh === "1", signal);
-  return { ...data, source: SOURCE, estimates: disclosurePaths([data]) };
+  return { ...data, source: data.via === "exchange" ? EXCHANGE_SOURCE : SOURCE, estimates: disclosurePaths([data]) };
 }
 
 export async function reviewDragonTrend(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal) {

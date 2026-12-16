@@ -30,7 +30,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from backtest.loader import (
-    REPO_ROOT, LoaderError, _a_lookup, _frame_from_yahoo, _read_raw, _run_fetch, bare, canonical_code, market_of,
+    REPO_ROOT, LoaderError, _a_lookup, _frame_from_yahoo, _read_raw, _run_fetch, _volume_unit, bare, canonical_code, market_of,
 )
 from backtest.stdio_utf8 import force_utf8_stdio
 
@@ -65,11 +65,6 @@ def _num(v: Any, digits: int = 4) -> Optional[float]:
 def _envelope_ok(env: Dict[str, Any], endpoint: str) -> None:
     if env.get("status") == "failed":
         raise KlineError(f"{endpoint} 没有取到数据：{env.get('note') or env.get('degraded') or '未说明原因'}")
-
-
-def _volume_unit(env: Dict[str, Any]) -> Optional[str]:
-    units = {e.get("unit") for e in env.get("evidence") or [] if e.get("field") == "kline_volume"}
-    return units.pop() if len(units) == 1 else None
 
 
 def _market_today(market: str) -> date:

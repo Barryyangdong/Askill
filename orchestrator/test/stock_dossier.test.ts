@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import type { DragonRow } from "../src/finance/shortline/dragon_review.ts";
 import {
-  alertVisible, assembleDossier, dayMemo, ladderDay, resetDossierCache, dossierSentence, ladderDayOf, sealTime, stockMinute, stockShortline, themeTreeOf, dailyBars, stockDaily,
+  alertVisible, assembleDossier, dayMemo, ladderDay, resetDossierCache, dossierSentence, ladderDayOf, sealTime, stockMinute, stockShortline, themeTreeOf, dailyBars, stockDaily, settledDragon,
   type DossierInputs, type LadderDay, type LadderRow,
 } from "../src/finance/shortline/stock_dossier.ts";
 import type { ServiceContext } from "../src/service.ts";
@@ -257,4 +257,13 @@ test("dayMemo:过去的日子记 30 分钟,今天的每次都取", async () => {
   assert.equal(await dayMemo(memo, "/r", "2026-11-30", "2026-12-05", new Date(t0.getTime() + 31 * 60_000), load), 2);
   await dayMemo(memo, "/r", "2026-12-05", "2026-12-05", t0, load);
   assert.equal(await dayMemo(memo, "/r", "2026-12-05", "2026-12-05", t0, load), 4);
+});
+
+test("龙虎榜:东财没取到、用交易所原文顶上的那天列得出上榜,但不当定稿存(东财恢复后换成带席位的那份)", () => {
+  const rows = [{ symbol: "600001", name: "甲", board: "SH", pct: null, span: 1, total: { buy: null, sell: null, net: null, turnover: null },
+    hot: { buy: null, sell: null, net: null, turnover: null, seats: [] }, institution: { buy: null, sell: null, net: null, turnover: null, seats: [] } }];
+  assert.equal(settledDragon({ date: "2026-12-15", rows, verified: true, settled: false }), false);
+  assert.equal(settledDragon({ date: "2026-12-15", rows, verified: true, settled: true }), true);
+  assert.equal(settledDragon({ date: "2026-12-15", rows, verified: true }), true, "没写 settled 的跟 verified 一样");
+  assert.equal(settledDragon({ date: "2026-12-15", rows: [], verified: false }), false);
 });

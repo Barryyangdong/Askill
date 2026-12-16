@@ -2,14 +2,14 @@
 
 - 涨跌幅比例：`china_a._price_limit`（主板 10%、ST 5%（2026-07-06 起 10%）、创业板 / 科创板 20%、北交所 30%）。
 - 新股不设涨跌幅的天数：`china_a._band_for`。
-- 取整：`china_a._cent`（不复权前收 ×(1±比例)，Decimal 四舍五入到分）。
+- 取整：`china_a.band_prices`（不复权前收 ×(1±比例)，沪深 Decimal 四舍五入到分；北交所涨停向下、跌停向上取到分）。
 - 税费：`china_a.fee_rates_on`（datasources/cn_equity_fees.json）。
 """
 from __future__ import annotations
 
 import json
 from datetime import date
-from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
@@ -85,20 +85,14 @@ def limit_band(code: str, day: str, is_st: bool, listing_day: Optional[int] = No
 
 
 def limit_prices(prev_close: float, band: tuple[float, float], code: str = "") -> tuple[float, float]:
-    """(涨停价, 跌停价)：不复权前收 ×(1±比例)，沪深四舍五入到分（china_a._cent）。
-
-    北交所例外：涨停价向下取到分、跌停价向上取到分（价格不得越过 ±30%）。china_a 对北交所也用四舍五入，
-    但 2026-11-27 / 12-02 的盘后包与东财涨停池对拍，四舍五入会比实际涨停价高 1 分
-    （前收 18.92 → 实际 24.59，四舍五入是 24.60），封死的北交所涨停会被漏判，所以这里单独处理。
+    """(涨停价, 跌停价)：不复权前收 ×(1±比例)，取整和回测引擎同一份（china_a.band_prices）：
+    沪深四舍五入到分；北交所涨停价向下取到分、跌停价向上取到分（价格不得越过 ±30%；
+    前收 18.92 → 实际涨停价 24.59，四舍五入是 24.60）。
     """
-    from backtest.engines.china_a import _cent
+    from backtest.engines.china_a import band_prices
 
-    pre = Decimal(str(prev_close))
-    up, dn = pre * (Decimal(1) + Decimal(str(band[0]))), pre * (Decimal(1) - Decimal(str(band[1])))
-    if board_of(code) == "bse":
-        cent = Decimal("0.01")
-        return float(up.quantize(cent, rounding=ROUND_FLOOR)), float(dn.quantize(cent, rounding=ROUND_CEILING))
-    return _cent(up), _cent(dn)
+    lower, upper = band_prices(Decimal(str(prev_close)), Decimal(str(band[0])), Decimal(str(band[1])), board_of(code) == "bse")
+    return upper, lower
 
 
 def day_flags(o: float, h: float, low: float, c: float, up: Optional[float], dn: Optional[float]) -> dict:

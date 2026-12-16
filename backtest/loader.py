@@ -7,6 +7,7 @@
 支持的市场（第一版）::
 
     A股    600519.SH / 300308.SZ / 300308   → bs_kline_qfq（baostock 前复权，含 preclose 与停牌标记）
+    北交所  920819.BJ / 920819               → tx_kline 不复权 + sina_adjust_factor 前复权因子等比换算（baostock 没有北交所）
     美股    AAPL / NVDA                      → yahoo_kline
     港股    00700.HK / 0700.HK               → yahoo_kline
 
@@ -31,6 +32,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -87,14 +89,28 @@ class LoaderError(RuntimeError):
     """取数在**能不能开始回测**这一层就失败了 —— 不该被当成"这只票没数据"往下走。"""
 
 
-def price_basis(market: str) -> str:
-    """Source-specific price/accounting limits, shared by preview and runtime disclosure."""
-    source = (
-        "A 股取 baostock 前复权日线（adjustflag=2），不是当日未复权成交价；复权影响不等于分红现金到账。"
-        "涨跌停另取不复权开盘价和前收，按交易所规则四舍五入到分判定。"
-        if market == "a_share" else
-        "港美股取 Yahoo chart 的 indicators.quote OHLC，不使用 adjclose；不可把它当作含分红的总回报序列。"
-    )
+#: 北交所开市日。此前精选层 / 新三板的规则没建模，起点早于这天的区间直接拒绝
+BSE_FIRST_DAY = date(2021, 11, 15)
+#: 北交所日线往前多取的自然日：区间第一天的前收要用上一个交易日的收盘
+_BSE_LEAD_DAYS = 45
+#: 交易日历：腾讯上证指数日线。北交所和沪深同一套交易日；腾讯不列停牌日，北交所的停牌天数靠它数
+_CALENDAR_SYMBOL = "sh000001"
+_A_BASIS = ("A 股取 baostock 前复权日线（adjustflag=2），不是当日未复权成交价；复权影响不等于分红现金到账。"
+            "涨跌停另取不复权开盘价和前收，按交易所规则四舍五入到分判定。")
+_BSE_BASIS = ("北交所（baostock 没有）取腾讯不复权日线、按新浪前复权因子等比换算，和 baostock 前复权同一口径，"
+              "不是当日未复权成交价；复权影响不等于分红现金到账。涨跌停用腾讯不复权开盘价和上一交易日不复权收盘"
+              "（除权日按复权因子折成除权参考价），按 ±30% 判定，涨停价向下、跌停价向上取到分。")
+
+
+def price_basis(market: str, codes: Iterable[str] = ()) -> str:
+    """Source-specific price/accounting limits, shared by preview and runtime disclosure.
+
+    A 股按代码分：沪深走 baostock，北交所走腾讯 + 新浪复权因子；不给代码时按沪深写。"""
+    if market == "a_share":
+        bse = [str(c).upper().endswith(".BJ") for c in codes]
+        source = (_A_BASIS if not bse or not all(bse) else "") + (_BSE_BASIS if any(bse) else "")
+    else:
+        source = "港美股取 Yahoo chart 的 indicators.quote OHLC，不使用 adjclose；不可把它当作含分红的总回报序列。"
     return source + "引擎不单独记现金分红、再投资或公司行动现金流。历史序列按本次取数版本重建，可能随公司行动或上游修订重述，并非当时可见快照；不同日期重跑可变，收益偏差方向不作保证。"
 
 
@@ -352,6 +368,26 @@ def _frame_from_baostock(payload: Dict[str, Any]) -> tuple[pd.DataFrame, int]:
     return df, halted
 
 
+def _volume_unit(env: Dict[str, Any]) -> Optional[str]:
+    """腾讯 K 线信封里写的成交量单位（科创板给股、其余给手）；写得不止一种或没写 = 认不出。"""
+    units = {e.get("unit") for e in env.get("evidence") or [] if e.get("field") == "kline_volume"}
+    return units.pop() if len(units) == 1 else None
+
+
+def _cent(value: float) -> float:
+    """四舍五入到分（交易所价格的最小变动单位）；用十进制，免得 2.675 这种在二进制里先变成 2.67499…"""
+    return float(Decimal(str(value)).quantize(Decimal("0.01"), ROUND_HALF_UP))
+
+
+def _sina_qfq_tools():
+    """取数层的新浪复权因子解析与换算（kline.py 用的同一份）。用到北交所时才载入，免得每次导入 loader 都去改 sys.path。"""
+    scripts = str(REPO_ROOT / ".agents" / "skills" / "data-access" / "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    from sources.sina import apply_adjust, parse_adjust_factor_js
+    return apply_adjust, parse_adjust_factor_js
+
+
 def _frame_from_yahoo(payload: Dict[str, Any], tz: Optional[str] = None) -> tuple[pd.DataFrame, int]:
     res = ((payload.get("chart") or {}).get("result") or [{}])[0]
     ts = res.get("timestamp") or []
@@ -487,6 +523,8 @@ class VibeLoader:
         #: 取不到的 (代码, 起, 止) 也记下，同一个实例里不再重取（原因已经留在 failures / benchmark_failures）——
         #: 否则敏感度网格每一格都要再等一次超时，重取成功的格子用的也和主回测不是同一份数据
         self._failed: set = set()
+        #: 交易日历（上证指数日线）按 (起, 止) 记一份：北交所数停牌天数用，几只北交所票共用
+        self._calendars: Dict[tuple, tuple[Optional[pd.DatetimeIndex], List[str], str]] = {}
 
     # ── 引擎调的就是这一个 ──
     def fetch(self, codes: Iterable[str], start_date: str, end_date: str,
@@ -663,8 +701,10 @@ class VibeLoader:
 
         if mkt == "a_share":
             assert_a_share_stock(code)
-            if code.endswith(".BJ") and date.fromisoformat(start_date) < date(2021, 11, 15):
-                raise LoaderError("北交所仅支持 2021-11-15 起的区间；此前精选层/新三板规则未建模")
+            if code.endswith(".BJ"):
+                if date.fromisoformat(start_date) < BSE_FIRST_DAY:
+                    raise LoaderError("北交所仅支持 2021-11-15 起的区间；此前精选层/新三板规则未建模")
+                return self._fetch_bse(code, start_date, end_date)
             endpoint = "bs_kline_qfq"
             args = {"start_date": start_date, "end_date": end_date, "fields": _A_FIELDS}
             # 🔴 传**带后缀**的写法。只传六位的话端点会用自己的规则重判，
@@ -712,6 +752,131 @@ class VibeLoader:
             last_bar=str(df.index[-1].date()) if len(df) else None,
             halted_bars=dropped,
             note="；".join(notes),
-            price_basis=price_basis(mkt),
+            price_basis=price_basis(mkt, [code]),
         )
         return df, prov
+
+    def _calendar(self, start_date: str, end_date: str) -> tuple[Optional[pd.DatetimeIndex], List[str], str]:
+        """[起, 止] 里的交易日（上证指数日线的日期）。取不到返回 (None, [], 原因)，不拦回测。"""
+        key = (start_date, end_date)
+        if key not in self._calendars:
+            sub = self.out_dir / "calendar"
+            try:
+                env = _run_fetch("tx_kline", _CALENDAR_SYMBOL, {"period": "day", "adjust": "", "start": start_date, "end": end_date},
+                                 sub, self.python, self.timeout)
+                if env.get("status") == "failed":
+                    raise LoaderError(env.get("note") or "未说明原因")
+                refs = [r for r in (env.get("extra") or {}).get("raw_files") or [] if Path(r).name.startswith("extracted_")]
+                if not refs:
+                    raise LoaderError("信封里没有抽取后的序列文件")
+                rows = _read_raw(sub, refs[-1]).get("rows") or []
+                if {str(r.get("code") or "") for r in rows} != {_CALENDAR_SYMBOL}:
+                    raise LoaderError("取回来的不是上证指数")
+                days = pd.DatetimeIndex(pd.to_datetime([r["date"] for r in rows])).astype("datetime64[ns]").unique().sort_values()
+                self._calendars[key] = (days, [f"calendar/{r}" for r in refs], "")
+            except (LoaderError, KeyError, TypeError, ValueError) as exc:
+                self._calendars[key] = (None, [], str(exc))
+        return self._calendars[key]
+
+    def _fetch_bse(self, code: str, start_date: str, end_date: str):
+        """北交所日线（baostock 没有北交所）：腾讯不复权日线 + 新浪前复权因子等比换算，和 kline.py、baostock 前复权同一口径；
+        不用腾讯自带的前复权（逐次减分红的等差口径，2026-12 实测和 baostock 前复权差到 4%–20%）。
+
+        给引擎的列和沪深那条路一样：open / high / low / close（前复权）、pre_close（上一交易日前复权收盘）、volume（股）；
+        要涨跌停价时再加 raw_open（腾讯不复权开盘）和 raw_pre_close（上一交易日不复权收盘，除权日按因子折成除权参考价、
+        四舍五入到分 —— 2026-12 拿通达信收盘包里北交所除权日的前收逐个核对，一分不差）。
+        北交所不分 ST 涨跌幅，不取 is_st；上市首日没有前收 → 引擎不设涨跌幅，正是北交所首日规则。
+        腾讯不列停牌日：停牌天数按上证指数的交易日数（北交所和沪深同一套交易日）。
+        """
+        mkt = "a_share"
+        six = bare(code)
+        lead = (date.fromisoformat(start_date) - timedelta(days=_BSE_LEAD_DAYS)).isoformat()
+        try:
+            env = _run_fetch("tx_kline", code, {"period": "day", "adjust": "", "start": lead, "end": end_date},
+                             self.out_dir, self.python, self.timeout)
+            if env.get("status") == "failed":
+                raise LoaderError(f"tx_kline 返回 failed：{env.get('note') or '未说明原因'}")
+        except LoaderError as exc:
+            if six.startswith(("43", "83", "87", "88")):
+                raise LoaderError(f"{exc}（{six} 是北交所老代码：2024 年起北交所股票都换成了 920 开头的新代码，"
+                                  "腾讯只认新代码，请用新代码回测）") from exc
+            raise
+        refs = list((env.get("extra") or {}).get("raw_files") or [])
+        picked = [r for r in refs if Path(r).name.startswith("extracted_")]
+        if not picked:
+            raise LoaderError("腾讯 K 线信封里没有抽取后的序列文件")
+        rows = _read_raw(self.out_dir, picked[-1]).get("rows") or []
+        want = f"bj{six}"
+        got = {str(r.get("code") or "") for r in rows}
+        if got != {want}:
+            raise LoaderError(f"要的是 {want}，取回来的是 {sorted(got) or '空'} —— 不是同一只，已中止")
+        if {str(r.get("adjust") or "") for r in rows} != {"none"}:
+            raise LoaderError("腾讯 K 线返回的不是不复权价，没法再按复权因子换算")
+        unit = _volume_unit(env)
+        scale = {"股": 1, "手": 100}.get(unit or "")
+        notes = [] if scale else [f"成交量单位认不出（信封写的是 {unit or '空'}），成交量记为缺"]
+
+        apply_adjust, parse_adjust_factor_js = _sina_qfq_tools()
+        sub = self.out_dir / "adjust"
+        fenv = _run_fetch("sina_adjust_factor", code, {"kind": "qfq"}, sub, self.python, self.timeout)
+        if fenv.get("status") == "failed":
+            raise LoaderError(f"新浪复权因子没取到（{fenv.get('note') or '未说明原因'}），北交所前复权价算不了")
+        frefs = list((fenv.get("extra") or {}).get("raw_files") or [])
+        if not frefs:
+            raise LoaderError("新浪复权因子的信封里没有原始文件")
+        try:
+            text = (sub / frefs[0]).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise LoaderError(f"新浪复权因子读不了：{exc}") from exc
+        # 和 _assert_same_instrument 同一个道理：认不出是哪只的因子不能当成这只的用
+        named = re.search(r"var\s+([a-z]{2}\d{6})qfq\s*=", text)
+        if not named or named.group(1) != want:
+            raise LoaderError(f"新浪复权因子{'认不出是哪只票的' if not named else '是 ' + named.group(1) + ' 的'}，要的是 {want} —— 已中止")
+        try:
+            adjusted = apply_adjust(rows, parse_adjust_factor_js(text, code), kind="qfq")
+        except (ValueError, RuntimeError, KeyError) as exc:
+            raise LoaderError(f"按新浪复权因子换算失败：{exc}") from exc
+
+        raw = pd.DataFrame(rows)
+        raw["date"] = pd.to_datetime(raw["date"])
+        raw = raw.set_index("date").sort_index()
+        adj = pd.DataFrame(adjusted)
+        adj["date"] = pd.to_datetime(adj["date"])
+        adj = adj.set_index("date").sort_index()
+        if not raw.index.equals(adj.index) or raw.index.has_duplicates:
+            raise LoaderError("腾讯日线日期有重复，或换算前后对不上")
+        df = adj[["open", "high", "low", "close"]].apply(pd.to_numeric, errors="coerce").astype("float64")
+        df["pre_close"] = df["close"].shift(1)
+        volume = pd.to_numeric(raw["volume"], errors="coerce")
+        df["volume"] = (volume * scale).round() if scale else float("nan")
+        if self.limit_prices:
+            factor = pd.to_numeric(adj["adj_factor"], errors="coerce")
+            ratio = factor / factor.shift(1)
+            prev_close = pd.to_numeric(raw["close"], errors="coerce").shift(1)
+            pre = [(_cent(c * r) if r != 1 else c) if c == c and r == r else c for c, r in zip(prev_close, ratio)]
+            df["raw_open"] = pd.to_numeric(raw["open"], errors="coerce").to_numpy()
+            df["raw_pre_close"] = pre
+        listed = df.index[0] if len(df) else None
+        df = _to_ns_index(df).loc[str(start_date):str(end_date)]
+        if df.index.dtype != "datetime64[ns]":
+            raise LoaderError(f"索引分辨率没钉住：{df.index.dtype}（应为 datetime64[ns]）")
+
+        halted = 0
+        more = [f"adjust/{r}" for r in frefs]
+        if len(df):
+            days, cal_refs, why = self._calendar(start_date, end_date)
+            if days is None:
+                notes.append(f"交易日历没取到（{why}），停牌天数这次数不清")
+            else:
+                more += cal_refs
+                lower = max(pd.Timestamp(start_date), listed) if listed is not None else pd.Timestamp(start_date)
+                span = days[(days >= lower) & (days <= df.index[-1])]
+                halted = int((~span.isin(df.index)).sum())
+                if halted:
+                    notes.append(f"停牌 {halted} 天（腾讯日线不列停牌日，按上证指数的交易日数出来）")
+        return df, SymbolProvenance(
+            code=code, market=mkt, endpoint="tx_kline", raw_refs=refs + more, rows=len(df),
+            first_bar=str(df.index[0].date()) if len(df) else None,
+            last_bar=str(df.index[-1].date()) if len(df) else None,
+            halted_bars=halted, note="；".join(notes), price_basis=price_basis(mkt, [code]),
+        )
