@@ -24,15 +24,12 @@ const BOARD_FLOW_ARGS = { board_type: "industry", period: "today", top_n: 500 } 
 
 /**
  * 东财列表接口(clist)2026-09-22 起成片取不到,板块资金流与成交额榜整块空白 —— 复盘页最下面那几块就是这么坏的。
- * 备源换新浪,**口径不同要说出来**(界面照抄 note)。
+ * 板块资金流的备源换新浪,**口径不同要说出来**(界面照抄 note)。
+ * 成交额榜两家同口径(都按当天成交额排),由取数层 em_turnover_rank 自己换新浪,信封里的 fallback_notes 写明用了候补。
  */
 const BOARD_FLOW_FALLBACK = {
   endpoint: "sina_board_flow", args: { board_type: "industry" },
   note: "东财这次没取到,改用新浪板块资金流:新浪自己的行业分类(约 48 个),净额 = 流入 − 流出,和东财「主力净额」不是一个口径,两边的数不要互相比",
-} as const;
-const TURNOVER_FALLBACK = {
-  endpoint: "sina_turnover_rank", args: { top_n: 20 },
-  note: "东财这次没取到,改用新浪「沪深京 A 股」成交额榜(新浪不给行业)",
 } as const;
 
 /**
@@ -121,7 +118,7 @@ const MARKET_REVIEW: PageQueryDef = {
     //    盘中看上一个交易日时,它们是今天的此刻,与本页业务日不是同一天。页面按 realtime_matches_review_day 标出来。
     { id: "breadth", title: "涨跌分布", note: "全市场按涨跌幅分档的家数 + 沪深京三所的涨跌家数与成交额。⚠️ 只给当天:盘中是此刻的快照", endpoint: "em_market_breadth" },
     { id: "board_flow", title: "板块资金流(行业)", note: "主力净额从大到小;全市场口径。⚠️ 此源只给当日:盘中看到的是今天的进行时", endpoint: "em_board_fund_flow", args: BOARD_FLOW_ARGS, fallback: BOARD_FLOW_FALLBACK },
-    { id: "turnover", title: "成交额榜", note: "全市场成交最活跃的 20 只;客观榜单,不含推荐。⚠️ 只给当天", endpoint: "em_turnover_rank", args: { top_n: 20 }, fallback: TURNOVER_FALLBACK },
+    { id: "turnover", title: "成交额榜", note: "全市场成交最活跃的 20 只;客观榜单,不含推荐。⚠️ 只给当天", endpoint: "em_turnover_rank", args: { top_n: 20 } },
     // ── 中长线:趋势、量能、杠杆、估值(都是按固定公式算的事实,不下判断) ──
     { id: "trend", title: "主要指数中长线", note: "8 条主要指数的 5 / 20 / 60 / 250 日涨跌、年初至今、均线、离一年高点多远 + 沪深两市成交额;按收盘价的固定算法,不是趋势判断", endpoint: "em_market_trend", args: { days: 300 },
       // 截到本页业务日:盘中看上一个交易日时,不把今天没收完的那根算进「当日 / 5 日涨跌」
@@ -176,7 +173,7 @@ export const FINANCE_PAGE_QUERIES: Record<string, PageQueryDef> = {
     blocks: [
       INDEX_BLOCK,
       { id: "sentiment", title: "今日情绪", note: "涨停 / 炸板 / 跌停三个计数", endpoint: "em_limit_up_sentiment" },
-      { id: "turnover", title: "成交额榜", note: "全市场成交最活跃的标的;客观榜单,不含推荐", endpoint: "em_turnover_rank", args: { top_n: 20 }, fallback: TURNOVER_FALLBACK },
+      { id: "turnover", title: "成交额榜", note: "全市场成交最活跃的标的;客观榜单,不含推荐", endpoint: "em_turnover_rank", args: { top_n: 20 } },
       { id: "hot", title: "人气榜", note: "东财人气排名 = 关注度,不是资金也不是基本面", endpoint: "em_hot_rank", args: { top: 20 } },
       { id: "board_flow", title: "资金去了哪", note: "主力净额;全市场口径,不等于某一只标的的买卖", endpoint: "em_board_fund_flow", args: BOARD_FLOW_ARGS, fallback: BOARD_FLOW_FALLBACK },
     ],

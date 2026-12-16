@@ -217,16 +217,22 @@ def _f(x):
 
 
 def sina_turnover_rank(top_n: int = 20) -> dict:
-    """新浪「沪深京 A 股」(hs_a 节点)按成交额降序前 N 只。
+    """新浪「沪深京 A 股」(hs_a 节点,含北交所)按成交额降序前 N 只;东财成交额榜连不上时的候补(eastmoney._turnover_backup)。
 
-    {total, returned, rows: [{rank, code, name, price, pct(%), amount(元), mcap(元), float_cap(元), turnover_rate(%)}]}
-    ⚠️ 新浪市值字段单位是**万元**,这里换成元,和东财成交额榜同口径;新浪不给行业,留空。
+    {total, returned, last_tick: 'HH:MM:SS', rows: [{rank, code, name, price, pct(%), amount(元), mcap(元), float_cap(元), turnover_rate(%), _raw}]}
+    ⚠️ 新浪市值字段单位是**万元**,这里换成元,和东财成交额榜同口径;新浪不给行业。
+    ⚠️ 新浪逐只行情只有时刻(ticktime)没有日期:last_tick 是这几只里最晚的那个,数据日由调用方按交易日历定。
+    成交额全是 0(开盘前新浪已换成当天、还没成交)就不交,不给一张假的榜。
     ⚠️ 客观公开榜单,非推荐、非预测。
     """
     top_n = int(top_n)
     if not 1 <= top_n <= 100:
         raise ValueError("top_n 须在 1~100 之间")
-    arr = _sina_list("Market_Center.getHQNodeData", {"page": 1, "num": top_n, "sort": "amount", "asc": 0, "node": "hs_a", "symbol": "", "_s_r_a": "page"})
+    params = {"page": 1, "num": top_n, "sort": "amount", "asc": 0, "node": "hs_a", "symbol": "", "_s_r_a": "page"}
+    try:
+        arr = _sina_list("Market_Center.getHQNodeData", params)
+    except (OSError, RuntimeError):  # 新浪偶尔断开复用的连接(12-17 实测):再取一次
+        arr = _sina_list("Market_Center.getHQNodeData", params)
     ref = last_raw_ref()
     total = None
     try:
@@ -234,13 +240,19 @@ def sina_turnover_rank(top_n: int = 20) -> dict:
     except (ValueError, OSError, RuntimeError):
         total = None  # 只影响「共 N 只」那句说明
     rows = []
+    ticks = []
     for i, x in enumerate(arr[:top_n]):
         if not isinstance(x, dict) or not re.fullmatch(r"\d{6}", str(x.get("code") or "")):
             continue
         mul = lambda v: None if _f(v) is None else _f(v) * 1e4  # noqa: E731  万元 → 元
         rows.append({"rank": i + 1, "code": str(x["code"]), "name": str(x.get("name") or ""), "price": _f(x.get("trade")), "pct": _f(x.get("changepercent")),
                      "amount": _f(x.get("amount")), "mcap": mul(x.get("mktcap")), "float_cap": mul(x.get("nmc")), "turnover_rate": _f(x.get("turnoverratio")), "_raw": ref})
-    return {"total": total, "returned": len(rows), "rows": rows}
+        tick = str(x.get("ticktime") or "")
+        if re.fullmatch(r"\d{2}:\d{2}:\d{2}", tick):
+            ticks.append(tick)
+    if rows and not any((r["amount"] or 0) > 0 for r in rows):
+        raise DataNotAvailable("新浪成交额榜的成交额都是 0(可能还没开盘)")
+    return {"total": total, "returned": len(rows), "last_tick": max(ticks) if ticks else "", "rows": rows}
 
 
 _SINA_BK = {"industry": "0", "concept": "1"}

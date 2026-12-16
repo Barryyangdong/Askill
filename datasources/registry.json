@@ -3787,7 +3787,7 @@
         "SZ",
         "BJ"
       ],
-      "source": "eastmoney",
+      "source": "eastmoney+sina",
       "compliance": "cn-public",
       "module": "eastmoney",
       "function": "market_turnover_rank",
@@ -3798,33 +3798,8 @@
       },
       "enabled": true,
       "cache_max_age_sec": 300,
-      "notes": "客观公开榜单(东财行情中心同款),只做客观展示 —— 非推荐、非预测、不评分。",
-      "stages": {}
-    },
-    {
-      "id": "sina_turnover_rank",
-      "title": "全市场成交额榜·新浪(沪深京 A 股,东财成交额榜的备源)",
-      "layer": "10 情绪",
-      "market": [
-        "SH",
-        "SZ",
-        "BJ"
-      ],
-      "source": "sina",
-      "compliance": "cn-public",
-      "module": "sina",
-      "function": "sina_turnover_rank",
-      "symbol_kind": "none",
-      "symbol_param": "code",
-      "mapper_module": "mappers_cn",
-      "mapper": "sina_turnover_rank_map",
-      "args": {
-        "top_n": 20
-      },
-      "enabled": true,
-      "cache_max_age_sec": 300,
-      "endpoint_label": "vip.stock.finance.sina.com.cn/Market_Center hs_a",
-      "notes": "东财列表接口取不到时用。字段名、单位与 em_turnover_rank 相同(市值已由万元换成元);新浪不给行业。客观公开榜单,非推荐、非预测。",
+      "endpoint_label": "push2 clist 按成交额排(断连时改用新浪 Market_Center hs_a)",
+      "notes": "客观公开榜单(东财行情中心同款),只做客观展示 —— 非推荐、非预测、不评分。东财连不上时改用新浪「沪深京 A 股」成交额榜:同样按当天成交额排,新浪不给行业、最多前 100 名,信封 extra.fallback_notes 写明用了候补。",
       "stages": {}
     },
     {

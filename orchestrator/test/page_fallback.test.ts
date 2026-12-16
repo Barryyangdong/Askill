@@ -9,6 +9,7 @@ import { after, test } from "node:test";
 import { FINANCE_PLUGIN } from "../src/finance/plugin.ts";
 import { registerPlugin, resetPlugin, type Plugin, type PageQueryDef } from "../src/plugin.ts";
 import { ServiceError, pageQuery, type FetchResult, type ServiceContext } from "../src/service.ts";
+import { noteFallbacks } from "../src/fallback_notes.ts";
 
 const QUERIES: Record<string, PageQueryDef> = {
   t: {
@@ -152,4 +153,19 @@ test("注册期:备源不许与 injectContext / userArgs 同用;modes 形状要�
   }
   resetPlugin();
   assert.doesNotThrow(() => registerPlugin(withBlock({ fallback: fb })));
+});
+
+test("取数层写明用了候补(信封 extra.fallback_notes):整屏结果带 fallback_notes;没用就没有这个字段", async () => {
+  use();
+  const note = "成交额榜:东财没取到(ConnectionError),改用新浪「沪深京 A 股」成交额榜(新浪不给行业)";
+  // 真实取数(fetchEndpoint)每拿到一份信封就登记一次说明,这里照做
+  const noting = (plan: Record<string, Record<string, unknown>>) => {
+    const { fetch } = fakeFetch(plan);
+    return (async (c: ServiceContext, req: never) => { const r = await (fetch as (c: ServiceContext, req: never) => Promise<FetchResult>)(c, req); noteFallbacks(r.envelope); return r; }) as never;
+  };
+  const used = await pageQuery(ctx, { query: "t" }, { fetch: noting({ em_turnover_rank: { ...OK, extra: { fallback_notes: [note] } }, em_limit_up_sentiment: OK }) });
+  assert.deepEqual(used.fallback_notes, [note]);
+  assert.equal(used.blocks.find((b) => b.id === "a")?.via_fallback, undefined, "端点自己换的来源,不是页面层换了备用端点");
+  const plain = await pageQuery(ctx, { query: "t" }, { fetch: noting({ em_turnover_rank: OK, em_limit_up_sentiment: OK }) });
+  assert.equal("fallback_notes" in plain, false);
 });
