@@ -131,6 +131,11 @@ def run_request(endpoint: str, symbol_in: str = "MARKET", args_text: str = "{}",
                 # 只读、且只读编排器自己的确定性产物;端点必须在注册表显式声明 pass_out_dir。
                 call_args["out_dir"] = out_dir
             result = fn(**call_args)
+            if not cap.hs_only and _mixed_scope(cap.pools):
+                # 用到的池子有的不含北交所(同花顺候补),有的含:整份按沪深重算一遍(池子都在进程里记着,不再取数)。
+                # 一份读数里各池子范围不一样,晋级率、炸板率这类比值就是错的(取数路由表第 1 条:同一窗口不混来源)
+                cap.hs_only = True
+                result = fn(**call_args)
             ctx["raw_ref"] = cap.last_raw_ref
             ctx["raws"] = cap.raws
             mapped = mapper(result, ctx)  # mapper 也在 capture 内:extracted() / record_raw() 仍能落盘
@@ -140,9 +145,12 @@ def run_request(endpoint: str, symbol_in: str = "MARKET", args_text: str = "{}",
         res["missing"].extend(mapped.get("missing", []))
         res["primary_source"] = ctx["source"]
         res["used_sources"].append(ctx["source"])
+        short = _pool_notes(res, cap)
         status = mapped.get("status")
         if status is None:
             status = "ok" if res["evidence"] and not res["missing"] else ("partial" if res["evidence"] else "failed")
+        elif status == "ok" and short:
+            status = "partial"
         res["status"] = status
         if status != "ok" and mapped.get("degraded"):
             res["extra"]["degraded"] = mapped["degraded"]
@@ -164,6 +172,40 @@ def run_request(endpoint: str, symbol_in: str = "MARKET", args_text: str = "{}",
     res["extra"]["provenance"] = lib_versions(*ep.get("libs", []))
     res["fetched_at"] = now_iso()
     return res
+
+
+def _mixed_scope(pools: list) -> bool:
+    scopes = {p.get("scope") for p in pools}
+    return "hs" in scopes and "all" in scopes
+
+
+def _pool_notes(res: dict, cap: Any) -> bool:
+    """这次用到的涨停 / 炸板 / 跌停 / 昨日涨停池:不齐的(候补、核对对不上、还没核对)写进缺口(整份就是 partial,
+    快照和复盘数据仓都不当定稿);齐的但不是东财原文的(过了东财保留期按同花顺定稿)写进说明;实际来源进 used_sources。
+    返回有没有不齐的。"""
+    seen: set = set()
+    short = False
+    notes: list[str] = []
+    for p in cap.pools:
+        key = (p["kind"], p["date"], p["source"], p["complete"])
+        if key in seen:
+            continue
+        seen.add(key)
+        text = ";".join(p.get("notes") or [])
+        if not p["complete"]:
+            short = True
+            res["missing"].append({"field": f"{p['kind']}_pool", "period": p["date"], "reason": f"{p['label']}不齐" + (f":{text}" if text else "")})
+        elif p["source"] != "em_push2ex" or text:
+            notes.append(f"{p['date']} {p['label']}:{text}" if text else f"{p['date']} {p['label']}")
+        if p["source"] != "em_push2ex" and p["source"] not in res["used_sources"]:
+            res["used_sources"].append(p["source"])
+    if cap.hs_only:
+        notes.append("用到的池子有的是同花顺的(不含北交所),这次整份按沪深算,北交所的票都去掉了")
+    if notes:
+        res["extra"]["pool_notes"] = notes
+    if cap.pools:
+        res["extra"]["pools"] = [p for p in cap.pools]
+    return short
 
 
 def exit_code_of(res: dict) -> int:

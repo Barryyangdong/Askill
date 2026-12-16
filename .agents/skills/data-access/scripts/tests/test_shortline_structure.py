@@ -38,9 +38,9 @@ class TestRawFields:
         raw = {"getTopicZTPool": [{"c": "600825", "n": "甲", "zdp": 10.0, "lbc": 2, "zbc": 0, "zttj": {"days": 2, "ct": 2}}, {"c": "600826", "n": "乙", "hybk": "出版", "lbc": 1, "zbc": 1}],
                "getTopicDTPool": [],
                "getYesterdayZTPool": [{"c": "600001", "n": "丙", "zdp": 3.0, "ylbc": 1, "yfbt": 93000}]}
-        for c in (S._POOL, S._FIELDS, S._SETTLED):
+        for c in (S._MAPPED, S._FIELDS, S._SETTLED, S.LP._CACHE):
             c.clear()
-        monkeypatch.setattr(S.em, "_em_zt_api", lambda api, sort, d: raw[api])
+        monkeypatch.setattr(S.em, "fetch_pool", lambda api, sort, d: raw[api])
         try:
             S.pool("zt", "2026-10-09"), S.pool("dt", "20261009"), S.settled_pool("2026-10-09")
             assert S.raw_fields("zt", "20261009") == ["c", "hybk", "lbc", "n", "zbc", "zdp", "zttj", "zttj.ct", "zttj.days"], "所有行取并集,带一层子键"
@@ -48,7 +48,7 @@ class TestRawFields:
             assert S.raw_fields("yzt", "2026-10-09") == ["c", "n", "yfbt", "ylbc", "zdp"]
             assert S.raw_fields("zb", "2026-10-09") is None, "没取过就是不知道"
         finally:
-            for c in (S._POOL, S._FIELDS, S._SETTLED):
+            for c in (S._MAPPED, S._FIELDS, S._SETTLED, S.LP._CACHE):
                 c.clear()
 
 

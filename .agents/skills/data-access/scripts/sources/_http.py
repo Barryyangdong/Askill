@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import json
 import os
@@ -16,7 +17,7 @@ import sys
 import threading
 import urllib.request
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import UA, em_get as _em_get, save_raw  # noqa: E402
@@ -30,6 +31,9 @@ class Capture:
     endpoint: str
     raws: list = field(default_factory=list)  # [{raw_ref, sha256, url, kind}]
     attempts: list = field(default_factory=list)  # [{source, iface, outcome, note}],见 note_source
+    pools: list = field(default_factory=list)  # 这次用到的涨停 / 炸板 / 跌停池各自的来源和齐不齐,见 limit_pools._record
+    hs_only: bool = False  # 用到的池子有的不含北交所:整份按沪深算(fetch_endpoint 重算一遍时置上)
+    memo: dict = field(default_factory=dict)  # 这次取数里的小账本(如每张池子记进 raw/ 的那份的 raw_ref,同一份只记一次)
 
     def record(self, content: bytes, ext: str, url: str = "", kind: str = "raw") -> Optional[str]:
         info = save_raw(self.out_dir, self.source, self.endpoint, content, ext, kind)
@@ -61,6 +65,20 @@ class capture:
 
 def current_capture() -> Optional[Capture]:
     return _current.get()
+
+
+@contextlib.contextmanager
+def aside() -> Iterator[Capture]:
+    """这一段里的请求不记进本次取数的原文(比如定稿前拿来核对的另一家名单:它不是这份数据的证据);来源尝试照样记进本次取数。"""
+    outer = _current.get()
+    cap = Capture(None, outer.source if outer else "aside", outer.endpoint if outer else "aside")
+    if outer is not None:
+        cap.attempts = outer.attempts
+    token = _current.set(cap)
+    try:
+        yield cap
+    finally:
+        _current.reset(token)
 
 
 # 一次取数里各来源各接口的尝试结果(进信封 extra.source_attempts,编排器记进全站共用的来源状态)。
