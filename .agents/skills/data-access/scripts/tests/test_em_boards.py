@@ -240,6 +240,40 @@ def test_series_all_failed_raises(monkeypatch):
         e.board_series(["bj920982"], parts=["kline"])
 
 
+REAL = json.loads((FX / "trends2_real_2026-12-16.json").read_text(encoding="utf-8"))
+
+
+def test_stock_minute_carries_em_avg_and_lot_volumes(monkeypatch):
+    """个股分时带东财自己算的均价 f58(和腾讯按累计成交额 ÷ 累计股数算的逐分钟一致);成交量是手,科创板也是"""
+    router(monkeypatch, lambda host, path, p: Resp(200, REAL["trends2_" + ("sh688981" if p["secid"] == "1.688981" else "bj920118")]))
+    m = e.board_series(["sh688981"], parts=["minute"])["boards"][0]["minute"]
+    assert m["date"] == "2026-12-16" and m["prev_close"] == 121.16
+    assert [x["time"] for x in m["points"]] == ["09:30", "09:31", "11:30", "13:01", "15:00"], "没有 13:00、没有 15:00 之后的盘后"
+    assert m["points"][0] == {"time": "09:30", "price": 120.0, "volume_cum": 991.0, "amount_cum": 11893080.0, "avg": 120.0}
+    assert m["points"][1]["avg"] == 120.552   # 腾讯同一分钟:61041214 ÷ 506347 股 = 120.552
+    bj = e.board_series(["bj920118"], parts=["minute"])["boards"][0]["minute"]["points"]
+    assert bj[0]["volume_cum"] == 0 and bj[0]["avg"] == 15.92, "还没成交时东财也给均价(= 昨收),用不用由上层按成交量判断"
+    assert bj[-1]["avg"] == 15.786
+    # 板块指数不带成交额、均价
+    router(monkeypatch, lambda host, path, p: Resp(200, PUSH2["trends2_BK1130"]))
+    assert "avg" not in e.board_series(["BK1130"], parts=["minute"])["boards"][0]["minute"]["points"][0]
+
+
+def test_series_no_data_is_not_a_source_failure(monkeypatch):
+    """源站回得好好的、只是没有这只的序列:原因以 DataNotAvailable 开头;要的全是这样时整个抛 DataNotAvailable,夹着别的错仍是 ValueError"""
+    from sources._http import DataNotAvailable
+    empty = {"rc": 0, "data": {"preClose": 1.0, "trends": [], "klines": []}}
+    router(monkeypatch, lambda host, path, p: Resp(200, empty))
+    with pytest.raises(DataNotAvailable, match="^分时是空的$"):
+        e.board_series(["sz000005"], parts=["minute", "fund"])
+    router(monkeypatch, lambda host, path, p: Resp(200, empty) if path.endswith("trends2/get") else Resp(502, None))
+    with pytest.raises(ValueError, match="HTTP 502"):
+        e.board_series(["sz000005"], parts=["minute", "fund"])
+    router(monkeypatch, lambda host, path, p: Resp(200, empty) if path.endswith("trends2/get") else Resp(200, PUSH2["fflow_sh600410"]))
+    b = e.board_series(["sz000005"], parts=["minute", "fund"])["boards"][0]
+    assert b["errors"] == {"minute": "DataNotAvailable: 分时是空的"} and b["fund"]["points"]
+
+
 def test_quotes_batch_units_and_missing(monkeypatch):
     calls = router(monkeypatch, lambda host, path, p: Resp(200, PUSH2["ulist_quotes"]))
     r = e.quotes_batch(["sh600410", "sz000014", "bj920982"])

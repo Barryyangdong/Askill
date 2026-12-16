@@ -1,6 +1,7 @@
 /**
- * 个股抽屉的走势区：分时 / 日 K 两个分段，图放在一块有底色、有细边的图框里，框顶上一行读数（最新一刻），框下一行来源。
- * - 分时：价、均价、昨收虚线、累计主力净流入，和个股页同一套画法（StockMinuteChart 紧凑版）。
+ * 个股抽屉的走势区：分时 / 日 K 两个分段，图放在一块有底色、有细边的图框里，框顶上一行读数（最新一刻），框下一行几点更新（日 K 另写来源）。
+ * - 分时：价、均价、昨收虚线、累计主力净流入，和个股页同一套画法（StockMinuteChart 紧凑版）。腾讯没取到时服务端用东财，
+ *   框下那行写「腾讯没取到，用的东财」；平时只写几点更新。
  * - 日 K：近 60 根前复权日线 + 成交量，只标最高、最低；更多周期、复权、均线去完整页面。
  * 盘中、回放默认分时，其余默认日 K。盯盘回放时分时画到回放那一分钟、日 K 画到那一天（useDrawerReplayAt）；
  * 看过去的交易日时源站只给最近一个交易日的分时，写明看不了，不拿别的日子冒充。只画行情，不画买卖点。
@@ -12,7 +13,7 @@ import type { StockDaily, StockMinute } from "../../../../../orchestrator/src/fi
 import { backend } from "@/lib/backend";
 import { chartRequest } from "@/lib/chartRequest";
 import { parseKline, type KlineView } from "@/lib/klineView";
-import { aShareCode, dailyQuery, minuteQuery, minuteStreamId } from "@/lib/stockCharts";
+import { aShareCode, dailyQuery, minuteNote, minuteQuery, minuteStreamId } from "@/lib/stockCharts";
 import { subscribeView, usePushed } from "@/lib/viewStream";
 import { useDrawerReplayAt } from "@/lib/stockDrawer";
 import { sessionPhaseNow } from "@/lib/tradingCalendar";
@@ -118,15 +119,18 @@ function Foot({ children }: { children: ReactNode }) {
   return <p className="mt-1.5 flex items-center gap-2 text-micro text-3">{children}</p>;
 }
 
-function DrawerMinute({ q, day, clock }: { q: UseQueryResult<StockMinute>; day: string | null; clock: string | null }) {
+export function DrawerMinute({ q, day, clock }: { q: Pick<UseQueryResult<StockMinute>, "data" | "isPending" | "isError" | "error" | "refetch" | "isFetching" | "dataUpdatedAt">; day: string | null; clock: string | null }) {
   const d = q.data;
-  const wrongDay = Boolean(d && day && d.date !== day);
+  // 两家都没取到时没有日期：写没取到的原因，不说成「不是那一天」
+  const wrongDay = Boolean(d?.date && day && d.date !== day);
   const data: StockMinute | null = useMemo(() => (d && !wrongDay ? { ...d, points: cutMinute(d.points, clock) } : null), [d, wrongDay, clock]);
   const last = data?.points.at(-1) ?? null;
   // 主力净流入常比价格晚一两分钟：取最近一个有值的
   const net = data ? [...data.points].reverse().find((p) => fin(p.main_net))?.main_net ?? null : null;
   const prev = fin(data?.prev_close) && data!.prev_close! > 0 ? data!.prev_close! : null;
   const chg = last && fin(last.price) && prev ? (last.price / prev - 1) * 100 : null;
+  const drawn = !!data && data.points.length > 0;
+  const note = d && !wrongDay ? minuteNote(d, updating(q)) : "";
   const read = last && <>
     <Read className="text-2">{last.time.slice(0, 5)}</Read>
     <Read label="价" className={tone(chg)}>{px(last.price)}</Read>
@@ -143,8 +147,8 @@ function DrawerMinute({ q, day, clock }: { q: UseQueryResult<StockMinute>; day: 
         {data && data.points.length > 0 && <StockMinuteChart data={data} height={CHART_HEIGHT} compact />}
       </DataState>
     </Frame>
-    {d && !wrongDay && <Foot><span className="num">{d.date}</span><span>{d.source}{d.fetched_at ? ` · ${beijingText(d.fetched_at, "time")} 更新` : ""}{updating(q) ? " · 更新中" : ""}</span>
-      <span className="ml-auto">虚线是昨收</span></Foot>}
+    {d && !wrongDay && (drawn || note) && <Foot><span className="num">{d.date}</span><span>{note}</span>
+      {drawn && <span className="ml-auto">虚线是昨收</span>}</Foot>}
   </>;
 }
 

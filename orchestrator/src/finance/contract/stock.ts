@@ -116,7 +116,7 @@ export interface MinutePoint {
   /** HH:MM */
   time: string;
   price: number | null;
-  /** 当日累计成交额 ÷ 累计成交量;源站没给累计成交额 = null */
+  /** 当日均价(累计成交额 ÷ 累计股数):腾讯按它的累计量额算,东财用它自己给的;算不出 / 还没成交 = null */
   avg: number | null;
   /** 当日累计主力净流入,元;没取到 = null */
   main_net: number | null;
@@ -135,12 +135,19 @@ export interface StockDaily {
   stale?: boolean;
 }
 
+/**
+ * 个股分时（视图 stock_minute）：和盯盘点开个股同一条候补链，腾讯 → 东财。价、均价、昨收出自同一家；
+ * 主力净流入只用腾讯（东财的主力口径不同，不拿来补）。
+ */
 export interface StockMinute {
   symbol: string;
   date: string | null;
   prev_close: number | null;
   points: MinutePoint[];
-  source: string;
+  /** 分时出自哪家（腾讯分时 / 东财分时）；两家都没取到 = null */
+  source: string | null;
+  /** 用了候补才有，一句话，如「腾讯没取到，用的东财」 */
+  fallback?: string;
   /** 分时 / 资金哪样没取到 */
   gaps: string[];
   fetched_at: string | null;

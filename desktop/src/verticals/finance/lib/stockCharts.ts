@@ -1,5 +1,5 @@
 /**
- * 个股抽屉走势的取数：分时（视图 stock_minute）和日 K（视图 stock_daily），两样都走常驻取数进程池，查询键全站一份。
+ * 个股抽屉走势的取数：分时（视图 stock_minute，腾讯 → 东财先后候补）和日 K（视图 stock_daily），两样都走常驻取数进程池，查询键全站一份。
  * - 抽屉一打开两样同时取，切「分时 / 日 K」不用再等；看过的票在本页内留 5 分钟，再打开直接出。
  * - 鼠标在股票名上停一下（INTENT_MS）就先取（prefetchStockCharts），点下去时多半已经到了；
  *   带 `data-stock-code` 的行（列表、看板）由外壳统一接悬停（useStockHoverWarm），不用每处自己接。
@@ -45,6 +45,14 @@ function seen<T extends StockMinute | StockDaily>(kind: "minute" | "daily", code
   let s = memo.get(id) as LastSeen<T> | undefined;
   if (!s) { s = remembered<T>(queryKeys.market.stock(kind, code), dropStale, keep); memo.set(id, s as LastSeen<StockMinute>); }
   return s;
+}
+
+/**
+ * 分时图旁那一行（抽屉框下、个股页标题右边）：几点更新；服务端用了候补（腾讯没取到用的东财）时接上那一句；正在换新的写「更新中」。
+ * 平时不写来源。
+ */
+export function minuteNote(d: Pick<StockMinute, "fetched_at" | "fallback">, refreshing = false): string {
+  return [d.fetched_at ? `${beijingText(d.fetched_at, "time")} 更新` : null, d.fallback ?? null, refreshing ? "更新中" : null].filter(Boolean).join(" · ");
 }
 
 /** 抽屉分时的变更订阅名 */
