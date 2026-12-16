@@ -484,24 +484,6 @@ def exa_forum_voice_map(result: dict, ctx: dict) -> dict:
 
 
 
-def sina_turnover_rank_map(result: dict, ctx: dict) -> dict:
-    """新浪成交额榜 → 和东财成交额榜同名同单位的证据(record_key = stock|代码),note 写明是新浪口径。"""
-    rows = (result or {}).get("rows") or []
-    total = (result or {}).get("total")
-    ictx = {**ctx, "symbol": "MARKET", "market": "CN"}
-    evs = []
-    for r in rows:
-        rk = f"stock|{r['code']}"
-        note = f"{r['name']}({r['code']});成交额榜第 {r['rank']} 名(新浪沪深京 A 股{f',共 {total} 只' if total else ''})"
-        for field, key, unit in (("turnover_amount", "amount", "元"), ("turnover_rank", "rank", "名"), ("last_price", "price", "元"), ("change_pct", "pct", "%"),
-                                 ("market_cap", "mcap", "元"), ("float_market_cap", "float_cap", "元")):
-            if r.get(key) is not None:
-                evs.append(ev(ictx, field, r[key], unit, ctx.get("as_of") or today_str(), record_key=rk, note=note, raw_ref=r.get("_raw")))
-    if not evs:
-        return empty("新浪成交额榜一条都没取到")
-    return out(evs, extra={"total": total, "returned": len(rows)})
-
-
 def sina_board_flow_map(result: dict, ctx: dict) -> dict:
     """新浪板块资金流 → 每个板块一组证据(字段名带 _sina,不和东财「主力净额」混用)。"""
     rows = (result or {}).get("rows") or []

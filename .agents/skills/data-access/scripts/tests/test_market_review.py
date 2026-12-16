@@ -1,4 +1,4 @@
-"""每日复盘新增的 5 个端点:涨跌分布 / 主要指数中长线 / 全市场两融 / 新浪成交额榜 / 新浪板块资金流。全程不联网。
+"""每日复盘的几个端点:涨跌分布 / 主要指数中长线 / 全市场两融 / 新浪板块资金流(东财板块资金流的备源)。全程不联网。
 
 重点测备源路径 —— 东财 push2 / push2his 被风控时整段断连(10-09 实测),复盘页靠这些备源才不空。
 """
@@ -130,6 +130,7 @@ def test_breadth_labels_and_exchange_counts(monkeypatch):
     assert bj["down"] is None, "上游缺值是 '-',要留空不能当 0"
     out = mappers.em_market_breadth_map(r, _mctx("em_market_breadth"))
     assert "status" not in out and out["missing"] == [], "全拿到时不标部分"
+    assert "fallback_notes" not in out["extra"], "东财取到了就不写候补"
     assert not any(e["field"] == "market_down_count" and e["record_key"] == "exchange|BJ" for e in out["evidence"])
     assert out["extra"]["bucket_total"] == 38 + 6 + 12 + 400 + 380 + 90 + 700 + 650
 
@@ -145,6 +146,7 @@ def test_breadth_falls_back_to_tencent_amount_when_push2_refused(monkeypatch):
     assert all(x["up"] is None for x in r["exchanges"]), "腾讯没有家数,不能编"
     out = mappers.em_market_breadth_map(r, _mctx("em_market_breadth"))
     assert out["status"] == "partial" and "东财三所家数没取到" in out["degraded"]
+    assert out["extra"]["fallback_notes"] == ["三所涨跌家数与成交额:东财没取到(ConnectionError),成交额用腾讯"], "只写真用上的候补"
     assert not any(e["field"] == "market_up_count" for e in out["evidence"])
     amt = [e for e in out["evidence"] if e["field"] == "market_turnover_amount"]
     assert len(amt) == 3 and all(e["source"] == "tencent" for e in amt)
@@ -175,6 +177,9 @@ def test_breadth_counts_from_ths_and_sina_when_push2_refused(monkeypatch):
     out = mappers.em_market_breadth_map(r, _mctx("em_market_breadth"))
     assert "status" not in out and out["missing"] == [], "备源齐了就不报缺口(健康检查不再记连续失败)"
     assert "同花顺" in out["degraded"] and "新浪" in out["degraded"]
+    assert out["extra"]["fallback_notes"] == [
+        "三所涨跌家数与成交额:东财没取到(ConnectionError),沪市、深市家数用同花顺,北交所家数用新浪(平盘含停牌),成交额用腾讯"
+    ], "状态是 ok 时 degraded 不进信封,页面靠这句写明用了候补"
     ev = {(e["record_key"], e["field"]): e for e in out["evidence"]}
     sh_up, sh_amt = ev[("exchange|SH", "market_up_count")], ev[("exchange|SH", "market_turnover_amount")]
     assert sh_up["source"] == "ths" and sh_up["raw_ref"] == "raw/ths" and "含停牌" in sh_up["note"]
@@ -282,11 +287,14 @@ def test_trend_prefers_tencent_and_uses_sina_for_bse(monkeypatch):
     out = mappers.em_market_trend_map(r, _mctx("em_market_trend"))
     bse = next(e for e in out["evidence"] if e["record_key"] == "index|899050" and e["field"] == "index_close")
     assert bse["source"] == "sina" and "新浪日线" in bse["note"]
+    assert r["fallback_notes"] == [] and "fallback_notes" not in out["extra"], "各条都是主来源取到的,不写候补"
     # 新浪也取不到:北证50 再试东财
     monkeypatch.setattr(sina, "sina_index_daily", _boom)
     em_calls.clear()
     r = eastmoney.market_index_trend(300)
     assert {it["code"]: it["source"] for it in r["indices"]}["899050"] == "eastmoney" and em_calls[0] == "0.899050"
+    assert r["fallback_notes"] == ["北证50日线:新浪 ConnectionError,改用东财"]
+    assert mappers.em_market_trend_map(r, _mctx("em_market_trend"))["extra"]["fallback_notes"] == r["fallback_notes"]
     assert len(r["amount_rows"]) == 130 and r["amount_rows"][-1]["source"] == "eastmoney"
     assert r["amount_rows"][-1]["total"] == r["amount_rows"][-1]["sh"] + r["amount_rows"][-1]["sz"]
     assert r["failed"] == []
@@ -334,6 +342,8 @@ def test_trend_amount_falls_back_to_baostock_and_single_index_failure_is_partial
     assert ma20["value"] == round(1.7e12) and ma20["source"] == "baostock"
     assert "收盘前还没收完" not in ma20["note"], "最后一天不是今天,就不该说没收完"
     assert {m["field"] for m in out["missing"]} == {"index_close"}
+    assert out["extra"]["fallback_notes"] == ["沪深两市成交额:东财 ConnectionError,改用 baostock(只到上一个交易日)"], \
+        "没取到的两条指数是缺(另报),不算用了候补"
 
 
 def test_trend_amount_prior_averages_exclude_todays_partial_bar(monkeypatch):
@@ -438,33 +448,6 @@ def test_margin_history_and_map(monkeypatch):
 class _Resp:
     def __init__(self, text):
         self.text = text
-
-
-def test_sina_turnover_rank_units_and_total(monkeypatch):
-    payload = '[{"code":"300750","name":"宁德时代","trade":"400.1","changepercent":"2.5","amount":"12000000000","mktcap":"180000000","nmc":"150000000","turnoverratio":"0.8"},' \
-              '{"code":"bad","name":"x"},{"code":"600519","name":"贵州茅台","trade":"","changepercent":"-1","amount":"9000000000","mktcap":"","nmc":null,"turnoverratio":"0.3"}]'
-
-    def fake(url, **_k):
-        return _Resp('"5432"' if url.endswith("getHQNodeStockCount") else payload)
-
-    monkeypatch.setattr(sina, "http_get", fake)
-    r = sina.sina_turnover_rank(3)
-    assert r["total"] == 5432 and r["returned"] == 2
-    top = r["rows"][0]
-    assert top["amount"] == 1.2e10 and top["mcap"] == 1.8e8 * 1e4, "新浪市值是万元,要换成元"
-    assert r["rows"][1]["price"] is None and r["rows"][1]["mcap"] is None, "空值留空,不当 0"
-    out = mappers_cn.sina_turnover_rank_map(r, _mctx("sina_turnover_rank"))
-    rank = [e for e in out["evidence"] if e["field"] == "turnover_rank"]
-    assert [e["value"] for e in rank] == [1, 3] and "新浪沪深京 A 股,共 5432 只" in rank[0]["note"]
-    assert not any(e["field"] == "last_price" and e["record_key"] == "stock|600519" for e in out["evidence"])
-    with pytest.raises(ValueError):
-        sina.sina_turnover_rank(0)
-
-
-def test_sina_turnover_rank_rejects_non_list(monkeypatch):
-    monkeypatch.setattr(sina, "http_get", lambda *_a, **_k: _Resp("null"))
-    with pytest.raises(RuntimeError):
-        sina.sina_turnover_rank(5)
 
 
 def test_sina_board_flow_converts_fractions(monkeypatch):

@@ -78,4 +78,9 @@ export interface PageResult {
   stale?: boolean;
   /** 垂类整屏存取的标记:这一份是那一期定稿后存下的,以后不会再变(页面可以长期缓存)。没有 = 不保证 */
   archive_final?: boolean;
+  /**
+   * 这一屏有块的数据用了候补来源(取数层在信封 extra.fallback_notes 里写明:哪份数据、主来源怎么了、改用了谁)。
+   * 页面在「更新时间」那一处写一句;没用候补 = 没有这个字段。和块上的 via_fallback(页面层换了备用端点)是两回事。
+   */
+  fallback_notes?: string[];
 }

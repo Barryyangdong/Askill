@@ -1,7 +1,7 @@
 import {beginProgress} from "./guided_progress.ts";
 import { backgroundInSeparateProcess } from "./background_services.ts";
 import { envelopeOutcome, faultOf, noteFetched, noteSourceAttempts, recordSource, recordSourceHour, type SourceExtra } from "./source_health.ts";
-import { noteFallbacks } from "./fallback_notes.ts";
+import { collectFallbackNotes, noteFallbacks } from "./fallback_notes.ts";
 import { cachedRunRow, forgetRun } from "./run_index.ts";
 import { PyWorkerError, PyWorkerPool, type PyWorkerReply, type PyWorkerStats } from "./pyworker.ts";
 import { withSpawnSlot } from "./spawn_limit.ts";
@@ -1312,8 +1312,9 @@ export async function pageQuery(
   if (store) {
     try { const hit = store.read(ctx, storeReq); if (hit) return hit; } catch { /* 存取出错:照常取数 */ }
   }
-  // ② 各块并发取(single-flight 会把指向同一端点的块合并成一次真取数)
-  const collected = await Promise.all(
+  // ② 各块并发取(single-flight 会把指向同一端点的块合并成一次真取数)。
+  //    取到的信封里写了「用了候补来源」的(extra.fallback_notes),收起来挂在这一屏的 fallback_notes 上
+  const { value: collected, notes: fallbackNotes } = await collectFallbackNotes(() => Promise.all(
     def.blocks.map(async (b): Promise<PageBlockResult> => {
       const used = pickUserArgs(b, req.blockArgs?.[b.id]);
       const head = { id: b.id, title: b.title, ...(b.note ? { note: b.note } : {}), ...(b.collapsed ? { collapsed: true } : {}) };
@@ -1385,7 +1386,7 @@ export async function pageQuery(
         return closingSnapshot ?? { ...checkedPrimary, fallback_error: e instanceof Error ? e.message : String(e) };
       }
     }),
-  );
+  ));
 
   const blocks = verifyDate ? collected.map(block => verifyDate(block, context)) : collected;
   const times = blocks.map((b) => b.fetched_at).filter((t): t is string => Boolean(t));
@@ -1395,6 +1396,7 @@ export async function pageQuery(
     // biome-ignore lint/complexity/useMathMinMax: 比的是 ISO 时间字符串，Math.min 会得到 NaN
     oldest_fetched_at: times.length ? times.reduce((a, b) => (a < b ? a : b)) : null,
     mixed_ages: days.size > 1,
+    ...(fallbackNotes.length ? { fallback_notes: fallbackNotes } : {}),
   };
   if (!store) return out;
   try { return store.write(ctx, storeReq, out); } catch { return out; }

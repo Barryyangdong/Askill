@@ -986,6 +986,7 @@ def market_turnover_rank(top_n: int = 20) -> dict:
     🔴 分页按**第一页实际回了多少**推进,不假设上游认我们请求的 pz
        (东财实测忽略 pz=200、每页只给 100;板块资金流就是这么少拿了一半,
        导致"净流出最多"那一栏里全是净流入的板块)。
+    东财 push2 连不上(服务器的出口被东财整段拦下,12-17 实测)时改用新浪「沪深京 A 股」成交额榜,见 _turnover_backup。
     """
     base = {"pz": "100", "po": "1", "np": "1", "fltt": "2", "invt": "2", "fid": "f6",
             "fs": _A_SHARE_FS, "fields": "f12,f14,f2,f3,f6,f20,f21,f100,f124"}
@@ -994,7 +995,10 @@ def market_turnover_rank(top_n: int = 20) -> dict:
         d = _push2_json("/api/qt/clist/get", params={**base, "pn": str(pn)}, headers={"User-Agent": UA}, timeout=15).get("data") or {}
         return (d.get("diff") or []), int(d.get("total") or 0)
 
-    items, total = page(1)
+    try:
+        items, total = page(1)
+    except Exception as e:  # noqa: BLE001  东财 push2 被拦时整段断连:换新浪
+        return _turnover_backup(top_n, e)
     page_size = len(items) or 1
     pn = 2
     while len(items) < top_n and not (total and len(items) >= total):
@@ -1012,6 +1016,48 @@ def market_turnover_rank(top_n: int = 20) -> dict:
             for i, it in enumerate(items[:top_n])]
     # 中途空页 / 短页:少于 min(top_n, total) 就是半份,映射层标 partial
     return {"total": max(total, len(items)), "returned": len(rows), "expected": min(top_n, total) if total else None, "rows": rows, "source_close_date": _common_close_day(items[:top_n])}
+
+
+def _sina_rank_session(last_tick: str) -> tuple[str, str]:
+    """新浪成交额榜(前几十只都在成交)的数据日,返回 (数据日, 收盘日或空)。规则同 _sina_session,另加一条:
+    交易日里看到的最后成交时刻比此刻还晚(开盘前新浪还是上一个交易日收盘后的行情),按上一个交易日的收盘算。"""
+    from sources import shortline as S
+    day, closed = _sina_session(last_tick)
+    now = S.now_sh()
+    today = now.strftime("%Y-%m-%d")
+    if day == today and last_tick > (now + timedelta(minutes=2)).strftime("%H:%M:%S"):
+        prev = S.prev_trade_date(today) or ""
+        if not prev:
+            raise RuntimeError("交易日历里找不到上一个交易日")
+        return prev, prev
+    return day, closed
+
+
+def _turnover_backup(top_n: int, err: Exception) -> dict:
+    """东财成交额榜连不上时的候补:新浪「沪深京 A 股」成交额榜(同样按当天成交额排;新浪不给行业,最多前 100 名)。
+
+    新浪逐只行情没有日期,数据日按 _sina_rank_session 定(夜里是上一个交易日的收盘,不当成今天)。新浪也没取到就整个报错。
+    """
+    from sources import sina
+    from sources._http import DataNotAvailable
+    why = type(err).__name__
+    try:
+        r = sina.sina_turnover_rank(min(top_n, 100))
+        day, close_day = _sina_rank_session(r.get("last_tick") or "")
+    except DataNotAvailable as e:   # 开盘前新浪已换成当天、还没成交:这时本来就没有榜(非错误)
+        raise DataNotAvailable(f"成交额榜:东财没取到({why}),新浪{e}") from e
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError(f"成交额榜东财、新浪都没取到:东财 {why};新浪 {type(e).__name__}: {str(e)[:120]}") from e
+    rows = [{"rank": x["rank"], "code": x["code"], "name": x["name"], "price": x["price"], "pct": x["pct"], "amount": x["amount"],
+             "mcap": x["mcap"], "float_cap": x["float_cap"], "industry": "", "_raw": x.get("_raw")} for x in r["rows"]]
+    total = int(r.get("total") or 0)
+    want = min(top_n, total) if total else None
+    res: dict[str, Any] = {"total": max(total, len(rows)), "returned": len(rows), "expected": want, "rows": rows,
+                           "source_close_date": close_day, "data_date": day, "source": "sina",
+                           "fallback_note": f"成交额榜:东财没取到({why}),改用新浪「沪深京 A 股」成交额榜(新浪不给行业)"}
+    if want is not None and len(rows) < want:
+        res["short_reason"] = "新浪成交额榜最多给前 100 名" if top_n > 100 and len(rows) >= 100 else "新浪少回了几只"
+    return res
 
 
 # ---------- 复盘:全市场涨跌分布 / 三所家数与成交额 / 主要指数中长线 / 全市场两融 ----------
@@ -1049,7 +1095,7 @@ def market_breadth() -> dict:
     三所家数东财 push2 连不上(服务器的出口被东财整段拦下,12-17 实测)时:沪深取同花顺、北交所取新浪、成交额取腾讯,见 _breadth_backup。
     """
     exchanges, notes = [], []
-    degraded = ""
+    degraded = fallback_note = ""
     try:
         d = em_json("https://push2ex.eastmoney.com/getTopicZDFenBu", params={"ut": ZTB_UT, "dpt": "wz.ztzt"}, headers=_REF, timeout=15)
         ref_fb = last_raw_ref()
@@ -1093,6 +1139,7 @@ def market_breadth() -> dict:
         exchanges, backup_notes, day = _breadth_backup(day)
         notes += backup_notes
         degraded = f"东财三所家数没取到({type(e).__name__}),改用同花顺(沪深家数)、新浪(北交所家数)、腾讯(成交额)"
+        fallback_note = _breadth_fallback_note(exchanges, type(e).__name__)
     if not buckets and not exchanges:
         raise RuntimeError("涨跌分布与三所家数、成交额都没取到:" + ";".join(([degraded] if degraded else []) + notes))
     if not day:
@@ -1106,10 +1153,27 @@ def market_breadth() -> dict:
     res = {"date": day, "distribution_date": distribution_day, "buckets": buckets, "exchanges": exchanges, "notes": notes}
     if degraded:
         res["degraded"] = degraded
+    if fallback_note:
+        res["fallback_note"] = fallback_note
     return res
 
 
 _BREADTH_TX = ("sh000001", "sz399106", "bj899050")
+_BACKUP_CN = {"tencent": "腾讯", "sina": "新浪", "ths": "同花顺", "eastmoney": "东财", "baostock": "baostock"}
+
+
+def _breadth_fallback_note(exchanges: list[dict], why: str) -> str:
+    """三所家数用了候补时给页面的一句话(按实际取到的写);候补一份都没用上就不写(那是缺,缺口另报)。"""
+    groups: dict[str, list[str]] = {}
+    for x in exchanges:
+        if x.get("source") in ("ths", "sina") and x.get("up") is not None:
+            groups.setdefault(_BACKUP_CN[x["source"]], []).append(x["label"])
+    parts = [f"{'、'.join(labels)}家数用{src}" for src, labels in groups.items()]
+    if parts:
+        parts[-1] += "(平盘含停牌)"
+    if any(x.get("amount_source") == "tencent" and x.get("amount") is not None for x in exchanges):
+        parts.append("成交额用腾讯")
+    return f"三所涨跌家数与成交额:东财没取到({why}),{','.join(parts)}" if parts else ""
 
 
 def _sina_session(last_tick: str) -> tuple[str, str]:
@@ -1255,6 +1319,7 @@ def market_index_trend(days: int = 300, end: str = "") -> dict:
     from sources import sina
     from sources.astock_ported import tencent_kline
     indices, failed = [], []
+    fallback_notes: list[str] = []   # 主来源没取到、用了候补的(给页面「更新时间」那里写明)
     for secid, name in _TREND_INDICES:
         code = secid.split(".")[1]
         tx = ("sh" if secid.startswith("1.") else "sz") + code
@@ -1284,6 +1349,9 @@ def market_index_trend(days: int = 300, end: str = "") -> dict:
                 errs.append(f"东财 {type(e).__name__}: {str(e)[:100]}")
         if rows:
             indices.append({"code": code, "name": name, "rows": rows, "source": src})
+            primary = "sina" if code.startswith("899") else "tencent"
+            if src != primary:
+                fallback_notes.append(f"{name}日线:{'、'.join(errs) or _BACKUP_CN[primary] + '没回日线'},改用{_BACKUP_CN.get(src, src)}")
         else:
             failed.append({"code": code, "name": name, "error": ";".join(errs) or "上游没回日线"})
     if not indices:
@@ -1313,6 +1381,8 @@ def market_index_trend(days: int = 300, end: str = "") -> dict:
             ref = record_raw(dump_json_bytes(got_bs), "json", "baostock://query_history_k_data_plus/sh.000001+sz.399106", kind="extracted")
             conv = lambda rows: keep([{"date": r["date"], "close": None, "amount": float(r["amount"]), "_raw": ref} for r in rows if r.get("amount") not in ("", None)])  # noqa: E731
             sh, sz, amount_src = conv(got_bs["sh.000001"]), conv(got_bs["sz.399106"]), "baostock"
+            if sh and sz:
+                fallback_notes.append(f"沪深两市成交额:{'、'.join(errs) or '东财没回'},改用 baostock(只到上一个交易日)")
         except Exception as e:  # noqa: BLE001  两个源都没有就如实缺
             errs.append(f"baostock {type(e).__name__}: {str(e)[:80]}")
             failed.append({"code": "000001+399106", "name": "沪深两市成交额", "error": ";".join(errs)})
@@ -1322,7 +1392,7 @@ def market_index_trend(days: int = 300, end: str = "") -> dict:
             z = sz_by.get(r["date"])
             if z:
                 amount_rows.append({"date": r["date"], "sh": r["amount"], "sz": z["amount"], "total": r["amount"] + z["amount"], "source": amount_src, "_raw": z["_raw"]})
-    return {"indices": indices, "amount_rows": amount_rows, "failed": failed}
+    return {"indices": indices, "amount_rows": amount_rows, "failed": failed, "fallback_notes": fallback_notes}
 
 
 def market_margin_history(days: int = 60) -> list[dict]:

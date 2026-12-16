@@ -603,6 +603,9 @@ def em_turnover_rank(result: dict, ctx: dict) -> dict:
     """
     rows = result.get("rows") or []
     total = result.get("total") or 0
+    src = result.get("source") or "eastmoney"
+    # 东财连不上时取数层换了新浪(没有行业);新浪逐只行情没有日期,数据日由取数层按交易日历定好给 data_date
+    period = result.get("source_close_date") or result.get("data_date") or ctx.get("as_of") or today_str()
     ictx = {**ctx, "symbol": "MARKET", "market": "CN"}
     evs = []
     for r in rows:
@@ -612,21 +615,27 @@ def em_turnover_rank(result: dict, ctx: dict) -> dict:
         rk = f"stock|{code}"
         name = r.get("name") or code
         ind = r.get("industry") or ""
-        note = f"{name}({code}){'·' + ind if ind else ''};成交额榜第 {r.get('rank')} 名(全市场 {total} 只)"
+        if src == "sina":
+            note = f"{name}({code});成交额榜第 {r.get('rank')} 名(新浪沪深京 A 股,共 {total} 只;东财这次没取到)"
+        else:
+            note = f"{name}({code}){'·' + ind if ind else ''};成交额榜第 {r.get('rank')} 名(全市场 {total} 只)"
         for field, val, unit in (("turnover_amount", r.get("amount"), "元"),
                                  ("turnover_rank", r.get("rank"), "名"),
                                  ("last_price", r.get("price"), "元"),
                                  ("change_pct", r.get("pct"), "%")):
             if val is None:
                 continue
-            evs.append(ev(ictx, field, val, unit, result.get("source_close_date") or ctx.get("as_of") or today_str(), record_key=rk, note=note))
+            evs.append(ev(ictx, field, val, unit, period, record_key=rk, note=note, raw_ref=r.get("_raw"), source=src))
     missing: list[Any] = [] if evs else ["成交额榜一条都没取到"]
     want = (result or {}).get("expected")
     short = bool(evs) and isinstance(want, int) and len(rows) < want
     if short:
-        missing.append({"field": "turnover_rank", "period": ctx.get("as_of") or today_str(), "reason": f"全市场 {total} 只,应取前 {want} 名,分页中途断了,只拿到 {len(rows)} 名"})
-    return out(evs, extra={"total": total, "returned": len(rows), "source_close_date": result.get("source_close_date")}, missing=missing,
-               status=("partial" if short else "ok") if evs else "failed")
+        why = (result or {}).get("short_reason") or "分页中途断了"
+        missing.append({"field": "turnover_rank", "period": period, "reason": f"全市场 {total} 只,应取前 {want} 名,{why},只拿到 {len(rows)} 名"})
+    extra = {"total": total, "returned": len(rows), "source_close_date": result.get("source_close_date")}
+    if result.get("fallback_note"):
+        extra["fallback_notes"] = [result["fallback_note"]]
+    return out(evs, extra=extra, missing=missing, status=("partial" if short else "ok") if evs else "failed")
 
 
 # ---------- 复盘:涨跌分布 / 主要指数中长线 / 全市场两融 ----------
@@ -665,9 +674,11 @@ def em_market_breadth_map(result: dict, ctx: dict) -> dict:
         missing += [{"field": "market_up_count", "period": day, "reason": f"{m} 的家数与成交额没取到"} for m in ("SH", "SZ", "BJ") if m not in got]
     if not evs:
         return empty("涨跌分布与三所家数都没取到")
-    return out(evs, missing=missing, status="partial" if missing else None, degraded=(result or {}).get("degraded") or None,
-               extra={"date": day, "bucket_total": sum(b["count"] for b in buckets),
-               "distribution_date": result.get("distribution_date"), "exchange_close_dates": {x["market"]: x.get("source_close_date") for x in exchanges}})
+    extra = {"date": day, "bucket_total": sum(b["count"] for b in buckets),
+             "distribution_date": result.get("distribution_date"), "exchange_close_dates": {x["market"]: x.get("source_close_date") for x in exchanges}}
+    if (result or {}).get("fallback_note"):
+        extra["fallback_notes"] = [result["fallback_note"]]   # 用了候补:页面「更新时间」那里写明(取数路由表第 2 条)
+    return out(evs, missing=missing, status="partial" if missing else None, degraded=(result or {}).get("degraded") or None, extra=extra)
 
 
 def _now_sh():
@@ -756,7 +767,9 @@ def em_market_trend_map(result: dict, ctx: dict) -> dict:
         missing.append({"field": "market_amount_total", "period": "", "reason": "两市成交额历史没取到(东财和 baostock 都没回)"})
     if not evs:
         return empty("主要指数日线一条都没取到")
-    return out(evs, missing=missing, status="partial" if missing else None)
+    notes = [n for n in (result or {}).get("fallback_notes") or [] if isinstance(n, str) and n]
+    # 用了候补(某条指数腾讯没取到改新浪、成交额东财没取到改 baostock 等):页面「更新时间」那里写明(取数路由表第 2 条)
+    return out(evs, missing=missing, status="partial" if missing else None, extra={"fallback_notes": notes} if notes else None)
 
 
 def em_market_margin_map(result: list, ctx: dict) -> dict:
