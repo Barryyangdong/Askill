@@ -139,6 +139,26 @@ def test_series_accepts_stock_codes_and_keeps_amount(monkeypatch):
         t.board_series(['000001'], ['minute'])
 
 
+def test_series_no_data_is_not_a_source_failure(monkeypatch):
+    """代码不对、北交所没有分钟主力资金:源站回得好好的、只是没有 —— 原因以 DataNotAvailable 开头,上层不把腾讯记成坏了;接口回 code 不为 0 才是出错"""
+    from sources._http import DataNotAvailable
+
+    def fake(url, params):
+        if url.endswith(t._MINUTE):
+            return {'code': 0, 'data': {'bj920118': {'data': {'date': '20261216', 'data': ['0930 15.92 0', '1500 15.85 936']}, 'qt': {'bj920118': ['62', 'x', 'c', '15.85', '15.92']}}}}
+        return {'code': 0, 'data': {'todayFundTrend': {'minList': []}}}
+    monkeypatch.setattr(t, '_json', fake)
+    b = t.board_series(['bj920118'], ['minute', 'fund'])['boards'][0]
+    assert b['minute']['points'][-1] == {'time': '15:00', 'price': 15.85, 'volume_cum': 936.0}, '北交所腾讯分时不带成交额'
+    assert b['errors'] == {'fund': 'DataNotAvailable: 分钟主力净流入是空的'}
+    monkeypatch.setattr(t, '_json', lambda url, params: {'code': 0, 'data': {'sh123456': {'data': {'date': '', 'data': ['  0']}, 'qt': {}}}})
+    with pytest.raises(DataNotAvailable, match='^分时是空的$'):
+        t.board_series(['sh123456'], ['minute'])
+    monkeypatch.setattr(t, '_json', lambda url, params: {'code': -1, 'msg': 'param error', 'data': {}})
+    with pytest.raises(ValueError, match='code=-1'):
+        t.board_series(['sh600519'], ['minute'])
+
+
 def test_series_waits_only_between_requests(monkeypatch):
     seq = []
     monkeypatch.setattr(t.time, 'sleep', lambda s: seq.append('sleep'))
