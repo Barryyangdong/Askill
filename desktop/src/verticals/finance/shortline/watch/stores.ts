@@ -38,6 +38,14 @@ export interface BoardStore {
   activeId: string;
   /** 编辑态：改的是 draft，点「完成」才存到服务端 */
   draft: BoardTemplate | null;
+  saving: boolean;
+  draftDefault: boolean;
+  setDraftDefault: (on: boolean) => void;
+  setDeck: (on: boolean) => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  undo: () => void;
+  redo: () => void;
   /** pending = 还没从服务端取到（先显示本机缓存）；server = 和服务端同步；offline = 服务端取不到，显示的是本机缓存，不能改 */
   sync: BoardSync;
   /** 说明（迁移了几套、内置模版复制成了哪套、服务端没取到） */
@@ -53,8 +61,9 @@ export interface BoardStore {
   overwriteMine: () => Promise<void>;
   dismissNotice: () => void;
   setActive: (id: string) => void;
-  /** 进编辑态。当前是内置默认模版时先复制成一套用户模版再改 */
-  startEdit: () => Promise<void>;
+  /** 进编辑态。内置模版只在内存里复制，保存前不占名额、不换默认。 */
+  initialPanel?: string;
+  startEdit: (initialPanel?: string) => Promise<void>;
   cancelEdit: () => void;
   finishEdit: () => Promise<void>;
   newTemplate: () => Promise<void>;
@@ -65,7 +74,7 @@ export interface BoardStore {
   clearDraft: () => void;
   add: (panel: string) => void;
   remove: (i: string) => void;
-  setItems: (items: BoardPanelItem[]) => void;
+  setItems: (items: BoardPanelItem[], deck?: boolean) => void;
   move: (i: string, x: number, y: number) => void;
   resize: (i: string, w: number, h: number) => void;
   nudge: (i: string, key: "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown", resizing: boolean) => void;
@@ -80,6 +89,11 @@ export interface BoardStore {
 }
 
 const OFFLINE_EDIT = "服务端还没连上，模版暂时不能改（显示的是本机存的那份）。";
+type BoardEdit = Pick<BoardTemplate, "items" | "deck">;
+const snapshot = ({ items, deck }: BoardTemplate): BoardEdit => ({ items, deck });
+const HISTORY_LIMIT = 60;
+// 服务端允许指定新模版的 id。一次编辑固定用同一 id，避免丢失保存响应后重试又建一套。
+const newDraftId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
 const EMPTY_LAYOUTS: LayoutsView = { schema: 2, cols: BOARD_COLS, default_id: BUILTIN_TEMPLATE_ID, layouts: [], limits: { layouts: TEMPLATE_MAX, items: 80, doc_bytes: 256 * 1024, name: TEMPLATE_NAME_MAX } };
 
 export function createBoardStore({ remote, storage, debounceMs = 800 }: { remote: LayoutsRemote; storage: KeyValue | null; debounceMs?: number }) {
@@ -144,9 +158,11 @@ export function createBoardStore({ remote, storage, debounceMs = 800 }: { remote
       try {
         apply(await migrate(await remote.list()));
         if (get().sync === "server" && get().notice?.startsWith("模版没从服务端取到")) set({ notice: null });
+        return true;
       } catch (e) {
         asked = false;
         set({ sync: "offline", notice: `模版没从服务端取到（${errorText(e)}），先显示本机存的那份；连上之前不能改模版。` });
+        return false;
       }
     });
 
@@ -194,8 +210,13 @@ export function createBoardStore({ remote, storage, debounceMs = 800 }: { remote
           const t = get().doc.templates.find(x => x.id === id);
           dirty.delete(id);
           if (!t || t.builtin || t.version == null) return;
-          const body = (version: number, from: Pick<BoardTemplate, "name" | "items">) => ({ action: "save" as const, id, name: from.name, doc: layoutDocOf({ items: from.items, links: t.links }), version });
-          try { apply(await remote.act(body(t.version, t))); } catch (e) {
+          const body = (version: number, from: BoardTemplate) => ({ action: "save" as const, id, name: from.name, doc: layoutDocOf({ ...from, links: t.links }), version });
+          try {
+            const doc = apply(await remote.act(body(t.version, t)));
+            // 打开编辑前点过的联动选择刚写完，跟进自己这次写入的版本；其他设备改过时仍保留原来的版本做冲突检测。
+            const draft = get().draft;
+            if (draft?.id === id && draft.version === t.version) set({ draft: { ...draft, version: templateOf(doc, id).version } });
+          } catch (e) {
             if (!isConflict(e)) { fail("联动选中没存上", e); return; }
             // 只是换了选中：别处改的版面留着，把我的选中并上去再存一次
             try {
@@ -207,9 +228,93 @@ export function createBoardStore({ remote, storage, debounceMs = 800 }: { remote
         });
       }
     };
-    const editItems = (fn: (items: BoardPanelItem[]) => BoardPanelItem[]) => { const d = get().draft; if (d) set({ draft: { ...d, items: fn(d.items) } }); };
+    const past: BoardEdit[] = [], future: BoardEdit[] = [];
+    let originalName = "";
+    const endDraft = () => {
+      past.length = future.length = 0;
+      mine = null;
+      set({ draft: null, initialPanel: undefined, draftDefault: false, canUndo: false, canRedo: false, conflict: null, saveError: null });
+    };
+    const beginDraft = (newTemplate: boolean, initialPanel?: string) => {
+      const { doc, draft, saving, conflict } = get();
+      if (draft || saving || conflict || !online()) return;
+      const from = current();
+      const copying = newTemplate || from.builtin;
+      if (copying && userTemplates(doc).length >= TEMPLATE_MAX) {
+        set({ saveError: `模版最多 ${TEMPLATE_MAX} 套，先删一套。` });
+        return;
+      }
+      let name = from.name;
+      if (newTemplate) {
+        let n = userTemplates(doc).length + 1;
+        while (doc.templates.some(t => t.name === `模版 ${n}`)) n++;
+        name = `模版 ${n}`;
+      } else if (from.builtin) name = uniqueName(doc, `${from.name} 副本`);
+      originalName = name;
+      set({
+        draft: {
+          ...from, name, items: from.items.map(it => ({ ...it })), links: { ...from.links },
+          ...(copying ? { id: newDraftId(), builtin: false, version: undefined } : {}),
+        },
+        initialPanel,
+        draftDefault: from.id === doc.defaultId && (!newTemplate || Boolean(from.builtin)),
+        saveError: null,
+      });
+    };
+    const editItems = (fn: (items: BoardPanelItem[]) => BoardPanelItem[], deck?: boolean) => {
+      const { draft, saving } = get();
+      if (!draft || saving) return;
+      const next = { items: fn(draft.items), deck: deck ?? draft.deck };
+      if (next.deck === draft.deck && JSON.stringify(next.items) === JSON.stringify(draft.items)) return;
+      past.push(snapshot(draft));
+      if (past.length > HISTORY_LIMIT) past.shift();
+      future.length = 0;
+      set({ draft: { ...draft, ...next }, canUndo: true, canRedo: false });
+    };
+    const restore = (from: BoardEdit[], to: BoardEdit[]) => {
+      const { draft, saving } = get();
+      if (!draft || saving || !from.length) return;
+      to.push(snapshot(draft));
+      set({ draft: { ...draft, ...from.pop()! }, canUndo: past.length > 0, canRedo: future.length > 0 });
+    };
+    const persistDraft = async (overwrite: boolean) => {
+      const { draft, saving, conflict } = get();
+      if (!draft || saving || Boolean(conflict) !== overwrite || !online()) return;
+      set({ saving: true, saveError: null });
+      try {
+        await run(async () => {
+          const d = get().draft!;
+          const name = cleanName(d.name, originalName);
+          const { id } = d;
+          const version = overwrite ? (await remote.list()).layouts.find(l => l.id === id)?.version : d.version;
+          const doc = layoutDocOf({ ...d, items: parseItems(d.items) });
+          let view = await remote.act({ action: "save", id, name, version, doc });
+          const saved = view.layouts.find(l => l.id === id);
+          if (!saved) throw new Error("服务端没有返回保存的模版");
+          dirty.delete(id);
+          touched = true;
+          if (get().draftDefault && view.default_id !== id) {
+            try {
+              view = await remote.act({ action: "set_default", id });
+            } catch (e) {
+              // 两个请求中只有第一个成功。保留真实版本，重试时更新同一套。
+              apply(view, id);
+              set({ draft: { ...d, name, version: saved.version }, conflict: null });
+              fail("模版已保存，没设成默认", e);
+              return;
+            }
+          }
+          apply(view, id);
+          endDraft();
+        });
+      } catch (e) {
+        if (isConflict(e)) set({ conflict: { id: draft.id, name: cleanName(draft.name, originalName), message: errorText(e) } });
+        else fail("模版没存上", e);
+      } finally { set({ saving: false }); }
+    };
     const editLinks = (fn: (links: LinkState) => LinkState) => {
       const { draft } = get();
+      if (get().saving) return;
       if (draft) { set({ draft: { ...draft, links: fn(draft.links) } }); return; }
       const t = current();
       const links = fn(t.links);
@@ -224,14 +329,24 @@ export function createBoardStore({ remote, storage, debounceMs = 800 }: { remote
 
     return {
       doc: initialDoc, activeId: initialDoc.defaultId, draft: null, sync: "pending", notice: null, saveError: null, conflict: null,
+      saving: false, draftDefault: false, canUndo: false, canRedo: false,
+      setDraftDefault: on => {
+        const { doc, draft, saving } = get();
+        if (draft && !saving && (on || draft.id !== doc.defaultId)) set({ draftDefault: on });
+      },
+      setDeck: on => editItems(items => items, on),
+      undo: () => restore(past, future),
+      redo: () => restore(future, past),
       hydrate: async () => { if (asked) return; asked = true; await load(); },
       reloadServer: async () => {
-        dirty.clear(); mine = null;
-        set({ conflict: null, saveError: null, draft: null });
+        if (get().saving) return;
+        set({ saving: true });
+        dirty.clear();
         asked = true;
-        await load();
+        if (await load()) endDraft();
+        set({ saving: false });
       },
-      overwriteMine: () => run(async () => {
+      overwriteMine: () => get().draft ? persistDraft(true) : run(async () => {
         const t = mine;
         if (!t) { set({ conflict: null }); return; }
         try {
@@ -244,67 +359,44 @@ export function createBoardStore({ remote, storage, debounceMs = 800 }: { remote
         } catch (e) { fail("模版没存上", e); }
       }),
       dismissNotice: () => set({ notice: null, saveError: null }),
-      setActive: id => { if (!get().draft && get().doc.templates.some(t => t.id === id)) { touched = true; set({ activeId: id }); } },
-      startEdit: async () => {
-        const t = await editable();
-        if (t) set({ draft: { ...t, items: t.items.map(it => ({ ...it })), links: { ...t.links } } });
-      },
-      cancelEdit: () => set({ draft: null }),
-      finishEdit: async () => {
-        const d = get().draft;
-        if (!d || !online()) return;
-        dirty.delete(d.id);
-        const doc = saveTemplate(get().doc, d);
-        const t = templateOf(doc, d.id);
-        set({ draft: null, doc });
-        await push(t, "模版没存上");
-      },
-      newTemplate: async () => {
-        if (!online()) return;
-        if (userTemplates(get().doc).length >= TEMPLATE_MAX) { set({ saveError: `模版最多 ${TEMPLATE_MAX} 套，先删一套。` }); return; }
-        await run(async () => {
-          try {
-            const before = get().doc, from = current();
-            let n = userTemplates(before).length + 1;
-            while (before.templates.some(t => t.name === `模版 ${n}`)) n++;
-            const view = await remote.act({ action: "save", name: `模版 ${n}`, doc: layoutDocOf(from) });
-            const id = added(before, view);
-            touched = true;
-            const doc = apply(view, id ?? undefined);
-            const t = id ? templateOf(doc, id) : null;
-            set({ saveError: null, draft: t ? { ...t, items: t.items.map(it => ({ ...it })), links: { ...t.links } } : null });
-          } catch (e) { fail("新模版没建成", e); }
-        });
-      },
+      setActive: id => { if (!get().saving && !get().draft && get().doc.templates.some(t => t.id === id)) { touched = true; set({ activeId: id }); } },
+      startEdit: async initial => beginDraft(false, initial),
+      newTemplate: async () => beginDraft(true),
+      cancelEdit: () => { if (get().draft && !get().saving) endDraft(); },
+      finishEdit: () => persistDraft(false),
       removeTemplate: async () => {
-        if (!online()) return;
-        const t = current();
+        const { draft, saving } = get();
+        if (saving || (draft && draft.version === undefined) || !online()) return;
+        const t = draft ?? current();
         if (t.builtin) { set({ saveError: "内置默认模版不能删。" }); return; }
+        set({ saving: true });
         dirty.delete(t.id);
         await run(async () => {
           try {
             const view = await remote.act({ action: "delete", id: t.id });
-            set({ draft: null, conflict: get().conflict?.id === t.id ? null : get().conflict });
             apply(view, view.default_id);
-            set({ saveError: null });
+            endDraft();
           } catch (e) { fail("模版没删掉", e); }
+          finally { set({ saving: false }); }
         });
       },
       makeDefault: async () => {
-        if (!online()) return;
+        if (get().draft) { get().setDraftDefault(true); return; }
+        if (get().saving || !online()) return;
         const id = get().activeId;
         await run(async () => { try { apply(await remote.act({ action: "set_default", id })); set({ saveError: null }); } catch (e) { fail("没设成默认", e); } });
       },
-      rename: name => { const d = get().draft; if (d) set({ draft: { ...d, name: name.slice(0, TEMPLATE_NAME_MAX) } }); },
-      resetDraft: () => editItems(() => defaultItems()),
-      clearDraft: () => editItems(() => []),
+      rename: name => { const d = get().draft; if (d && !get().saving) set({ draft: { ...d, name: name.slice(0, TEMPLATE_NAME_MAX) } }); },
+      resetDraft: () => editItems(() => defaultItems(), true),
+      clearDraft: () => editItems(() => [], false),
       add: panel => editItems(items => addPanel(items, panel)),
       remove: i => editItems(items => removePanel(items, i)),
-      setItems: items => editItems(() => items),
+      setItems: (items, deck) => editItems(() => items, deck),
       move: (i, x, y) => editItems(items => moveItem(items, i, x, y, BOARD_COLS)),
       resize: (i, w, h) => editItems(items => resizeItem(items, i, w, h, BOARD_COLS)),
       nudge: (i, key, resizing) => editItems(items => nudgeItem(items, i, key, resizing, BOARD_COLS)),
       setLink: async (i, link) => {
+        if (get().saving) return;
         if (get().draft) { editItems(items => setPanelLink(items, i, link)); return; }
         const t = await editable();
         if (!t) return;

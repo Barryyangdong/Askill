@@ -20,6 +20,7 @@ function harness(path:string, dependencies:Record<string,any>) {
       useReviewDay: () => ({head: null, defaultDay: null, day: null, panels: {emotion: {state: 'loading'}}, headBusy: true, bad: null, noDay: null, blocked: null}),
       useMarketRefresh: () => ({busy: false, refresh: async () => {}}),
     },
+    '@/shortline/customize/FeedStudio': {useFeedStudio: () => ({button: null, dialog: null})},
     '../review/useFold': {useFold: (_key: string, initial: unknown) => [initial, () => {}]},
     ...dependencies,
   };

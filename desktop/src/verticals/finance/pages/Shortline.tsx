@@ -11,6 +11,7 @@ import { IconButton } from "@/components/ui/IconButton";
 import { Switch } from "@/components/ui/Switch";
 import { ToolbarGroup } from "@/components/ui/Toolbar";
 import { Tooltip } from "@/components/ui/Tooltip";
+import { useFeedStudio } from "@/shortline/customize/FeedStudio";
 import { useFold } from "../review/useFold";
 import { useMarketRefresh, useReviewDay } from "@/shortline/useReviewDay";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
@@ -153,11 +154,14 @@ function ReviewWorkspace() {
   // 「只看变化」的开关在页头工具栏里，状态交给信息流（章节条一行只留章节）
   const [onlyChanges, setOnlyChanges] = useFold(ONLY_CHANGES_KEY, false);
   const boardShown = tab === "today" && marketReady && !bad && !noDay;
+  const themeShown = themeView && viewProps && !bad && !noDay && params.get("themeView") !== "manage";
+  const studio = useFeedStudio(boardShown ? "market" : themeShown ? "theme" : statistics && viewProps && !bad && !noDay ? "stats" : null);
   const [reviewSlot, setReviewSlot] = useState<HTMLDivElement | null>(null);
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
   const refreshButton = <IconButton label="刷新" hint="重新取当前分页" icon={<RefreshCw />} busy={busy} disabled={busy} onClick={() => void refresh()} />;
   /* 日期、「同日盘中」「回到默认」已由顶栏交易日条接管（◀ ▶ / 盘中｜收盘 / 最新） */
   const reviewActions = <>
+    {studio.button}
     {boardShown && <ToolbarGroup>
       {day && <CohortButton day={day}/>}
       <Tooltip label="只看变化" hint="只显示与前一交易日相比有显著变化的读数和面板"><Switch on={onlyChanges} onChange={setOnlyChanges}>只看变化</Switch></Tooltip>
@@ -178,6 +182,7 @@ function ReviewWorkspace() {
       {themeView
         /* 题材页是固定高度的两栏工作台：页头同一套（标题 + 一条工具栏：刷新、主按钮「沉浸式」），只是下边距收紧（themeReviewDesk.css） */
         ? <PageHeader title="题材" actionsLabel="题材工具" actions={<>
+            {studio.button}
             <ToolbarGroup>{refreshButton}</ToolbarGroup>
             {viewProps && !bad && !noDay && new URLSearchParams(location.search).get("themeView") !== "manage" && <ToolbarGroup>
               <ImmersiveEntry primary route={THEME_ROUTE} group="题材" description="题材看板（全屏）"
@@ -189,6 +194,7 @@ function ReviewWorkspace() {
         <PageHeader className={boardShown ? "market-header" : undefined} status={boardShown ? <div className="market-heading" ref={setReviewSlot} /> : undefined} title={tab === "today" ? "市场复盘" : navTitle(`/shortline/${tab}`)} subtitle={headBusy && !day ? "正在确定复盘日…" : !date ? ctx?.review_reason : undefined} actions={reviewActions} actionsLabel="复盘工具" />
       </>}
 
+      {studio.dialog}
       {head?.contextError && !noDay && (
         <p className="mb-3 text-caption alert-error">
           没拿到交易日历：{head.contextError}。{date ? "按你选的日期去取。" : "在顶栏交易日条上选一个日期再看。"}
@@ -203,13 +209,13 @@ function ReviewWorkspace() {
       <PageActionSlotContext.Provider value={reports || tab === "verify" ? actionSlot : null}>
       {bad ? <BadDay why={bad} onReset={date ? resetDay : null} />
         : noDay ? <p role="status" className="panel p-6 text-body text-2">没拿到复盘日（{noDay}），先不取数。在顶栏交易日条上选一个日期再看，或点右上角刷新重试。</p>
-        : tab === "today" && marketReady ? <ReviewBoard heading={reviewSlot} day={day} date={date} recentDay={live ? null : defaultDay ?? td.latest} mode={live ? "live" : "close"} panels={panels}
+        : tab === "today" && marketReady ? <ReviewBoard panelLayout={studio.layout} heading={reviewSlot} day={day} date={date} recentDay={live ? null : defaultDay ?? td.latest} mode={live ? "live" : "close"} panels={panels}
             onThemes={tag => pickTab("themes", false, tag)} onVerify={() => pickTab("verify", true)} onlyChanges={onlyChanges} />
         : !viewProps ? <p role="status" className="panel p-6 text-body text-3">正在确定复盘日…</p>
-        : tab === "themes" ? <ThemeWorkspace key={day} {...viewProps} />
+        : tab === "themes" ? <ThemeWorkspace panelLayout={studio.layout} key={day} {...viewProps} />
         : tab === "review" ? <ReviewTab key={day} {...viewProps} />
         : tab === "weekreview" ? <WeeklyReviewTab key={day} {...viewProps} />
-        : statistics ? <StatsFeed key={day} {...viewProps} chapter={tab as StatsChapterId} onChapter={pickChapter} />
+        : statistics ? <StatsFeed panelLayout={studio.layout} key={day} {...viewProps} chapter={tab as StatsChapterId} onChapter={pickChapter} />
         : tab === "verify" ? <ReviewTab key={day} {...viewProps} jumpToPlan focusPlan={Boolean(location.state?.focusVerifyPlan)} />
         : null}
       </PageActionSlotContext.Provider>

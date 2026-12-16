@@ -1,37 +1,35 @@
 /**
- * 看板的网格画布：格子绝对定位，按容器宽度平分 24 列；自己实现拖动、缩放、吸附和碰撞下推（规则在 grid.ts），没有新依赖。
- * - 只在编辑态能改：按住面板头（data-drag-handle）拖动，右下角把手缩放；松手落到虚线框标的位置。
- * - 键盘：编辑态里面板可聚焦，方向键移动一格，Shift+方向键改大小一格，Delete 删除。每次改动由读屏区念出新位置。
- * - 容器不到 NARROW_PX 宽（手机、很窄的窗口）时不按网格排，面板从上到下叠成一列，编辑入口照常但不能拖。
+ * 编辑时原版面固定不动，拖动与缩放只更新提示层（gridDrag.ts），松手才把新版面交给调用方。
+ * 预览可以用更小的格子和独立的窄屏阈值。窄屏按阅读顺序叠成一列，保留键盘操作。
  */
+import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { isImeComposing } from "../../../../core/lib/hotkeys";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { cellRect, colWidthOf, gridHeight, moveItem, resizeItem, snapCell, snapSize, sortItems, type GridItem, type GridMetrics } from "./grid";
+import { cellRect, colWidthOf, gridHeight, sortItems, type GridItem, type GridMetrics } from "./grid";
+import { placeAt } from "../customize/arrange";
+import { revealGridItem, startGridDrag } from "./gridDrag";
 
 export const NARROW_PX = 720;
-const INTERACTIVE = "a,button,input,select,textarea,label,[role=button],[data-no-drag]";
+const INTERACTIVE = "a,button,input,select,textarea,label,[role=button],[contenteditable],[data-no-drag]";
 
-interface DragState { id: string; kind: "move" | "resize"; grabX: number; grabY: number; left: number; top: number; width: number; height: number; preview: GridItem[] }
-
-export function BoardGrid<T extends GridItem>({ items, cols, rowHeight, gap, editing, onChange, onNudge, onRemove, label, describe, renderItem }: {
+export function BoardGrid<T extends GridItem>({ items, cols, rowHeight, gap, editing, onChange, onNudge, onRemove, label, describe, renderItem, narrowPx = NARROW_PX, onSelectItem }: {
   items: T[];
   cols: number; rowHeight: number; gap: number;
   editing: boolean;
-  /** 拖动或缩放松手后的新版面 */
+  narrowPx?: number;
+  onSelectItem?: (id: string) => void;
   onChange: (items: T[]) => void;
   onNudge: (id: string, key: "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown", resize: boolean) => void;
   onRemove: (id: string) => void;
   label: string;
-  /** 面板叫什么（读屏和把手的名字） */
   describe: (item: T) => string;
   renderItem: (item: T, state: { dragging: boolean }) => ReactNode;
 }) {
   const root = useRef<HTMLDivElement>(null);
+  const status = useRef<HTMLParagraphElement>(null);
   const [width, setWidth] = useState(0);
-  const [drag, setDrag] = useState<DragState | null>(null);
-  const [said, setSaid] = useState("");
-  const dragRef = useRef<DragState | null>(null);
-  dragRef.current = drag;
+  const [dragId, setDragId] = useState<string | null>(null);
+  const cancelDrag = useRef<(() => void) | null>(null);
+  const [reveal, setReveal] = useState<{ id?: string; removed?: string }>({});
 
   useLayoutEffect(() => {
     const el = root.current;
@@ -44,103 +42,89 @@ export function BoardGrid<T extends GridItem>({ items, cols, rowHeight, gap, edi
     return () => ro.disconnect();
   }, []);
 
-  // 没量到宽度时（首屏、服务端渲染）按 1280 排，量到后马上重排
-  const narrow = width > 0 && width < NARROW_PX;
+  const narrow = width > 0 && width < narrowPx;
   const m: GridMetrics = useMemo(() => ({ cols, rowHeight, gap, colWidth: colWidthOf(width || 1280, cols, gap) }), [cols, rowHeight, gap, width]);
-  const shown = (drag?.preview as T[] | undefined) ?? items;
+  // 编辑态的 Tab 顺序始终与版面一致。普通看板不因位置变更重排组件。
+  const order = useMemo(() => editing || narrow ? sortItems(items) : items, [editing, narrow, items]);
 
-  const start = (e: PointerEvent<HTMLElement>, item: T, kind: "move" | "resize") => {
-    if (!editing || narrow || e.button !== 0 || !root.current) return;
-    if (kind === "move" && (e.target as HTMLElement).closest(INTERACTIVE)) return;
-    const box = root.current.getBoundingClientRect();
-    const rect = cellRect(item, m);
-    e.preventDefault();
-    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-    setDrag({ id: item.i, kind, grabX: e.clientX - box.left - rect.left, grabY: e.clientY - box.top - rect.top, ...rect, preview: items });
-  };
-  const onMove = (e: PointerEvent<HTMLElement>) => {
-    const d = dragRef.current;
-    if (!d || !root.current) return;
-    const box = root.current.getBoundingClientRect();
-    const px = e.clientX - box.left, py = e.clientY - box.top;
-    if (d.kind === "move") {
-      const left = Math.min(Math.max(0, px - d.grabX), Math.max(0, box.width - d.width)), top = Math.max(0, py - d.grabY);
-      const cell = snapCell(left, top, m);
-      setDrag({ ...d, left, top, preview: moveItem(items, d.id, cell.x, cell.y, cols) });
-    } else {
-      const item = items.find(it => it.i === d.id)!;
-      const origin = cellRect(item, m);
-      const w = Math.max(m.colWidth, px - origin.left), h = Math.max(rowHeight, py - origin.top);
-      const size = snapSize(w, h, m);
-      setDrag({ ...d, width: w, height: h, preview: resizeItem(items, d.id, size.w, size.h, cols) });
-    }
-    // 拖到视口上下边缘时带着滚
-    const scroller = root.current.closest<HTMLElement>("#workspace-main") ?? document.scrollingElement as HTMLElement | null;
-    if (scroller) {
-      if (e.clientY > window.innerHeight - 48) scroller.scrollTop += 18;
-      else if (e.clientY < 96) scroller.scrollTop -= 18;
-    }
-  };
-  const finish = useCallback((commit: boolean) => {
-    const d = dragRef.current;
-    if (!d) return;
-    setDrag(null);
-    if (commit && d.preview !== items) {
-      onChange(d.preview as T[]);
-      const it = d.preview.find(x => x.i === d.id);
-      const src = items.find(x => x.i === d.id);
-      if (it && src) setSaid(`${describe(src)}：第 ${it.x + 1} 列、第 ${it.y + 1} 行，宽 ${it.w} 高 ${it.h}`);
-    }
-  }, [items, onChange, describe]);
-  // 拖动中按 Esc 放弃
-  useEffect(() => {
-    if (!drag) return;
-    const onKey = (e: globalThis.KeyboardEvent) => { if (!isImeComposing(e) && e.key === "Escape") { e.stopPropagation(); finish(false); } };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [drag, finish]);
+  // 尺寸变化、外部撤销、退出编辑、卸载时丢弃这次手势，避免旧版面盖掉新操作。
+  useLayoutEffect(() => () => cancelDrag.current?.(), [editing, items, m, narrow]);
+  // 每次操作只定位一次。到达边界的方向键不会改变 items，也不能让下一次点击把焦点拉回旧卡片。
+  useLayoutEffect(() => {
+    const grid = root.current;
+    if (!grid || !editing || !status.current) return;
+    const message = reveal.removed ? `已移除${reveal.removed}。` : "";
+    if (!reveal.id) { status.current.textContent = message; return; }
+    const index = order.findIndex(it => it.i === reveal.id);
+    const tile = grid.querySelectorAll<HTMLElement>(":scope > [data-item]")[index];
+    const it = order[index];
+    if (!tile || !it) return;
+    tile.focus({ preventScroll: true });
+    revealGridItem(grid, tile);
+    status.current.textContent = `${message}${describe(it)}，第 ${index + 1} 位，第 ${it.x + 1} 列、第 ${it.y + 1} 行，宽 ${it.w} 高 ${it.h}`;
+  }, [reveal]);
 
-  const onKeyDown = (e: KeyboardEvent<HTMLElement>, item: T) => {
-    if (isImeComposing(e)) return;
-    if (!editing || e.target !== e.currentTarget) return;
+  const start = (e: PointerEvent<HTMLDivElement>, item: T) => {
+    const grid = root.current, tile = e.currentTarget;
+    const target = e.target as Element;
+    if (!editing || !grid || !e.isPrimary || e.button !== 0 || cancelDrag.current || target.closest(INTERACTIVE)) return;
+    const resize = target.closest(".watch-grid-resize");
+    const handle = target.closest("[data-drag-handle]");
+    const canDrag = !narrow && (resize || (handle && (e.pointerType !== "touch" || !handle.hasAttribute("data-touch-grip") || target.closest("small"))));
+    if (canDrag) e.preventDefault();
+    if (document.activeElement === tile) onSelectItem?.(item.i);
+    else tile.focus({ preventScroll: true });
+    if (!canDrag) return;
+    cancelDrag.current = startGridDrag(e.nativeEvent, {
+      grid, tile, items, item, metrics: m, kind: resize ? "resize" : "move", title: describe(item),
+      onFinish: next => {
+        cancelDrag.current = null;
+        setDragId(null);
+        if (next) { onChange(next); setReveal({ id: item.i }); }
+      },
+    });
+    setDragId(item.i);
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>, item: T, index: number) => {
+    if (!editing || e.target !== e.currentTarget || isImeComposing(e) || e.altKey || e.ctrlKey || e.metaKey || cancelDrag.current) return;
     if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown") {
       e.preventDefault(); e.stopPropagation();
       onNudge(item.i, e.key, e.shiftKey);
-      setSaid(`${describe(item)}${e.shiftKey ? "改了大小" : "移动了"}`);
+      setReveal({ id: item.i });
+    } else if (e.key === "Home" || e.key === "End") {
+      e.preventDefault(); e.stopPropagation();
+      if (index === (e.key === "Home" ? 0 : order.length - 1)) return;
+      onChange(placeAt(items, item.i, e.key === "Home" ? 0 : order.length - 1, cols));
+      setReveal({ id: item.i });
     } else if (e.key === "Delete" || e.key === "Backspace") {
       e.preventDefault(); e.stopPropagation();
+      if (e.repeat) return;
       onRemove(item.i);
-      setSaid(`${describe(item)}已从模版里删掉`);
+      setReveal({ id: order[index + 1]?.i ?? order[index - 1]?.i, removed: describe(item) });
     }
   };
 
-  const placeholder = drag ? shown.find(it => it.i === drag.id) : null;
-  const order = narrow ? sortItems(items) : items;
   return (
-    <div ref={root} className="watch-grid" role="group" aria-label={label} data-editing={editing ? "true" : undefined} data-narrow={narrow ? "true" : undefined}
-      data-dragging={drag ? "true" : undefined} style={narrow ? undefined : { height: gridHeight(shown, m) }}>
-      {placeholder && <div className="watch-grid-placeholder" style={cellRect(placeholder, m)} aria-hidden="true" />}
-      {order.map(item => {
-        const live = shown.find(it => it.i === item.i) ?? item;
-        const dragging = drag?.id === item.i;
-        const rect = cellRect(live, m);
-        const style = narrow ? { minHeight: Math.min(rect.height, 520) }
-          : dragging && drag!.kind === "move" ? { left: drag!.left, top: drag!.top, width: rect.width, height: rect.height }
-          : dragging ? { left: rect.left, top: rect.top, width: drag!.width, height: drag!.height }
-          : rect;
+    <div ref={root} className="watch-grid" role="group" aria-label={label} data-editing={editing || undefined}
+      data-narrow={narrow || undefined} style={narrow ? undefined : { height: gridHeight(items, m) }}>
+      {order.map((item, index) => {
+        const rect = cellRect(item, m);
         return (
-          <div key={item.i} className="watch-grid-item" data-item={item.i} data-dragging={dragging ? "true" : undefined} style={style}
-            tabIndex={editing ? 0 : undefined} aria-label={editing ? `${describe(item)}：方向键移动，Shift 加方向键改大小，Delete 删除` : undefined}
-            onKeyDown={e => onKeyDown(e, item)}
-            onPointerDown={e => { if ((e.target as HTMLElement).closest("[data-drag-handle]")) start(e, item, "move"); }}
-            onPointerMove={onMove} onPointerUp={() => finish(true)} onPointerCancel={() => finish(false)}>
-            {renderItem(item, { dragging })}
-            {editing && !narrow && <span className="watch-grid-resize" data-capture-skip role="presentation" title="拖动改大小"
-              onPointerDown={e => { e.stopPropagation(); start(e, item, "resize"); }} />}
+          <div key={item.i} className="watch-grid-item" data-item={item.i} role={editing ? "group" : undefined} style={narrow ? { maxHeight: Math.min(rect.height, 520) } : rect}
+            tabIndex={editing ? 0 : undefined} aria-label={editing ? `${describe(item)}，第 ${index + 1} 位。方向键移动，Shift 加方向键改大小，Home 置顶，End 置底，Delete 移除` : undefined}
+            onFocus={e => { if (editing && e.target === e.currentTarget) onSelectItem?.(item.i); }}
+            onKeyDown={e => onKeyDown(e, item, index)} onPointerDown={e => start(e, item)}>
+            {renderItem(item, { dragging: item.i === dragId })}
+            {editing && !narrow && <span className="watch-grid-resize" data-capture-skip role="presentation" title="拖动改大小，也可按 Shift 加方向键" />}
           </div>
         );
       })}
-      <p className="sr-only" role="status" aria-live="polite">{said}</p>
+      {editing && !narrow && <div className="watch-grid-preview" hidden aria-hidden="true" data-capture-skip>
+        <div className="watch-grid-placeholder" />
+        <div className="watch-grid-float"><span /><strong /></div>
+      </div>}
+      <p ref={status} className="sr-only" role="status" aria-live="polite" />
     </div>
   );
 }

@@ -41,7 +41,7 @@ test("数据源：自检没通过的醒目标出（写明哪项、取到了什�
     const html = r.html(SourcePanelView, { ...props, data: withFailing(overview()) });
     const text = textOf(html);
     assert.match(text, /数据源 1 项自检没通过/);
-    assert.match(html, /role="alert"[^>]*>[^]*自检没通过[^]*600519 日 K 最新一根是该有的那天：最新一根是 2026-12-12，应该是 2026-12-15/);
+    assert.match(html, /role="alert"[^>]*>[\s\S]*自检没通过[\s\S]*600519 日 K 最新一根是该有的那天：最新一根是 2026-12-12，应该是 2026-12-15/);
     assert.match(text, /✓ 通过 搜「寒武纪」能找到 688256 ?：找到 688256 寒武纪（东财搜索联想） 12-15 09:36 · 定时 09:35/);
     assert.match(text, /— 上一交易日的涨停分档没有缺口 ?：还没跑过/);
     assert.match(text, /交易日 09:20 \/ 09:35 \/ 13:05 \/ 15:10 \/ 17:30 自动跑/);

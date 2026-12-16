@@ -1,8 +1,8 @@
 import { declareDocKind, userStore } from "./user_store.ts";
 
-const KEYS = new Set(["workspace", "candidate-presets", "candidate-form", "workbench", "chart-settings"]);
+const KEYS = new Set(["workspace", "candidate-presets", "candidate-form", "workbench", "chart-settings", "panel-order", "panel-history", "panel-detail"]);
 const MAX = 128000;
-// Five full preference entries, plus their keys and the export envelope.
+// All full preference entries, plus their keys and the export envelope.
 export const PREFERENCE_BACKUP_MAX_BYTES = KEYS.size * MAX + 1024;
 
 /** preferences/<key>.json 与 preferences/before-restore.json */

@@ -15,7 +15,7 @@ import { TopicExplorer } from "../review/feed/MarketOverview";
  * 所以新登记的面板不会漏画。分组只有 FEED_UNITS 一份，两边不再各自维护。
  * 接线：日期（date / recentDay）和时段（mode）都从 props 进来，换日期不需要整树重挂。
  */
-import { useEffect, type ReactNode } from "react";
+import { useEffect, type MouseEvent, type ReactNode } from "react";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { JourneyLink as Link } from "@/components/JourneyLink";
 import { DataState } from "@/components/ui/DataState";
@@ -27,7 +27,8 @@ import type { ReviewMode } from "@/lib/dailyReviewData";
 import { composedRender } from "../review/sections";
 import type { ReviewSectionId } from "../review/panelRegistry";
 import { coreReadings, panelChanges, readingChange, type FeedSectionId } from "../review/readingRules";
-import { REVIEW_SECTION_META, feedUnitsOf, sectionReadout, type FeedPanelMeta } from "../review/panelRegistry";
+import { fullFeed, marketGroups, type FeedLayout } from "./customize/feedLayout";
+import { FEED_PANELS, sectionReadout, type FeedPanelMeta } from "../review/panelRegistry";
 import { hasVerify, panelsLocal, reviewPanel, type PanelToday } from "../review/panels";
 import { PanelVariantContext } from "../review/panelVariant";
 import { MetricBand } from "../review/blocks/MetricBand";
@@ -59,6 +60,21 @@ export const weekdayOf = (day: string) => {
 
 const OFF = { available: false } as const;
 
+/** 天梯仍在布局中，但折叠章节或尚未懒挂载时，先展开并定位到天梯的容器。 */
+function revealLadder(e: MouseEvent<HTMLDivElement>) {
+  if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !(e.target as Element).closest('a[href="#review-ladder"]')) return;
+  const slot = e.currentTarget.querySelector<HTMLElement>('[data-panel="relay.ladder"]');
+  if (!slot || (!slot.closest("[hidden]") && slot.querySelector("#review-ladder"))) return;
+  e.preventDefault();
+  slot.closest(".feed-chapter")?.querySelector<HTMLButtonElement>('.feed-chapter-title button[aria-expanded="false"]')?.click();
+  requestAnimationFrame(() => {
+    if (!slot.isConnected) return;
+    slot.tabIndex = -1;
+    slot.focus({ preventScroll: true });
+    slot.scrollIntoView({ block: "center" });
+  });
+}
+
 /** 面板挂载时才去取它要的明细（分档 / 指标 / 资金）：折叠着或还没滚到的面板不发请求 */
 function Demand({ data, need, children }: { data: ReviewData; need: DetailKey[]; children: ReactNode }) {
   const key = need.join(",");
@@ -74,6 +90,7 @@ function Body<T>({ p, name, skeleton = "text", children }: { p: Panel<T>; name: 
 }
 
 type BoardProps = {
+  panelLayout?: FeedLayout;
   heading?: HTMLElement | null;
   /** 业务日（后端确认过的复盘日）；用于今日情绪那几块和次日验证 */
   day: string | null;
@@ -95,7 +112,7 @@ type BoardProps = {
 /** 「只看变化」记在哪（页头开关和信息流读同一个键） */
 export const ONLY_CHANGES_KEY = "feed:only-changes";
 
-export function ReviewBoard({ heading, day, date, recentDay, mode, panels, onThemes, onVerify, actions, onlyChanges: onlyChangesProp }: BoardProps) {
+export function ReviewBoard({ panelLayout, heading, day, date, recentDay, mode, panels, onThemes, onVerify, actions, onlyChanges: onlyChangesProp }: BoardProps) {
   const { data } = useMarketReview({ day: date, recentDay, mode, section: "overview", lazyDetails: true, hintDay: day });
   const { readings, pending, band } = useFeedReadings(data, panels);
   const [ownOnlyChanges, setOnlyChanges] = useFold(ONLY_CHANGES_KEY, false);
@@ -174,18 +191,22 @@ export function ReviewBoard({ heading, day, date, recentDay, mode, panels, onThe
     if (node == null || node === false) return null;
     return needs[unit.id] ? <Demand data={data} need={needs[unit.id]!}>{node}</Demand> : node;
   };
-  const itemsOf = (section: ReviewSectionId): FeedItem[] => feedUnitsOf(section).flatMap(unit => {
-    const node = nodeOf(unit);
-    return node == null || node === false ? [] : [{ meta: unit, node, eager: eagerOf(unit) }];
+  const arrangement = panelLayout ?? fullFeed("market");
+  const chapters = marketGroups(arrangement.order).map(section => {
+    const ids = section.anchor === "market" ? ["market.notices", ...section.ids, "market.live"] : section.ids;
+    const items: FeedItem[] = ids.flatMap(key => {
+      const unit = FEED_PANELS[key]!;
+      const node = nodeOf(unit);
+      return node == null || node === false ? [] : [{ meta: unit, node, eager: eagerOf(unit) }];
+    });
+    return { section, items };
   });
-
-  const chapters = REVIEW_SECTION_META.map(section => ({ section, items: itemsOf(section.id) }));
-  const nav: NavChapter[] = chapters.map(({ section, items }) => {
+  const nav: NavChapter<string>[] = chapters.map(({ section, items }) => {
     const id = section.id as FeedSectionId;
     const readout = sectionReadout(id, readings);
     const changed = readout.stats.some(s => s.change && readingChange(s.change, readings).significant)
       || items.some(it => panelChanges(it.meta.watch, readings).length > 0);
-    return { id, title: section.title, short: readout.short,
+    return { id: section.anchor, title: section.title, short: readout.short,
       state: readout.sentence ? (changed ? "changed" : "ready") : pending[id] ? "loading" : "missing" };
   });
 
@@ -203,18 +224,20 @@ export function ReviewBoard({ heading, day, date, recentDay, mode, panels, onThe
   const conclusion = conclusionOf(readings);
   // 当日题材（公开读数）：交给联动选择
   const themeRows = themes.state === "done" && themes.result?.tree?.available !== false ? themes.result?.tree?.themes ?? [] : [];
-  const overview = day && day === shown && !onlyChanges ? <TopicExplorer key={day} day={day} panels={panels} onThemes={onThemes} /> : null;
+  const showLadderLink = arrangement.order.includes("relay.ladder");
+  const overview = arrangement.overview && day && day === shown && !onlyChanges ? <TopicExplorer key={day} day={day} panels={panels} onThemes={onThemes} showLadderLink={showLadderLink} /> : null;
 
   // tabIndex=-1：点一下正文焦点就落进信息流，J / K 才换章；没点过时字母都交给键盘精灵
   return <ReviewSelection day={shown ?? ""} themes={themes.state === "done" && themes.result?.date === shown ? themeRows : []}>
-  <div className="review-feed" tabIndex={-1} data-only-changes={onlyChanges || undefined}>
+  <div className="review-feed" tabIndex={-1} data-only-changes={onlyChanges || undefined} onClick={revealLadder}>
     {data.fellBack && <LivePulse day={shown} onClose={() => td.setMode("close")} />}
     <FeedHero heading={heading} readings={readings} loading={heroLoading} meta={meta} map={overview}>
-      <MetricBand data={data} extra={band} onlyChanges={onlyChanges} />
+      {arrangement.band !== false && <MetricBand data={data} extra={band} onlyChanges={onlyChanges} showLadderLink={showLadderLink} />}
     </FeedHero>
+    {!chapters.some(c => c.section.id === "market") && nodeOf(FEED_PANELS["market.notices"]!)}
     <FeedBar chapters={nav} core={coreReadings(readings)} onlyChanges={onlyChanges} onToggleChanges={onlyChangesProp == null ? () => setOnlyChanges(!onlyChanges) : undefined} extra={<><SelectionChip />{actions}</>}
       conclusion={conclusion.length ? <ConclusionParts parts={conclusion} compact /> : <span className="text-3">{shown ?? "盘面"}</span>} />
-    {chapters.map(({ section, items }, index) => <FeedChapter key={section.id} id={section.id as ReviewSectionId} index={index} title={section.title}
+    {chapters.map(({ section, items }, index) => <FeedChapter key={section.anchor} anchor={section.anchor} wide={arrangement.wide} id={section.id as ReviewSectionId} index={index} title={section.title}
       items={items} readings={readings} onlyChanges={onlyChanges} pending={pending[section.id as FeedSectionId]} />)}
   </div></ReviewSelection>;
 }

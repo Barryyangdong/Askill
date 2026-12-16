@@ -1,6 +1,6 @@
 /**
  * 看板网格的排版（纯函数，不碰浏览器）：格子按「列、行、宽、高」记，单位是格。
- * - 不重叠：移动或拉大一个格子时，被压到的格子往下让（连锁下推）；
+ * - 不重叠：移动或拉大一个格子时，被压到的格子按原先顺序往下让；
  * - 往上收紧：每次改动后所有格子往上靠到顶或靠到上面的格子（和常见的网格看板一个手感），不留整行空白；
  * - 吸附：像素位置四舍五入到最近的格。
  * 组件（BoardGrid.tsx）只管把指针和键盘事件换成这里的调用。
@@ -44,21 +44,15 @@ export function compact<T extends GridItem>(items: readonly T[], cols: number, f
   return items.map(it => at.get(it.i)!);
 }
 
-/** 让 moved 占住它的位置：压到的格子挪到它下面，连锁下推 */
-function pushDown<T extends GridItem>(items: T[], moved: T): T[] {
-  let list = items.map(it => (it.i === moved.i ? moved : it));
-  const queue: T[] = [moved];
-  let guard = list.length * list.length + 8;
-  while (queue.length && guard-- > 0) {
-    const cur = queue.shift()!;
-    for (const other of sortItems(list)) {
-      if (other.i === moved.i || !collides(cur, other)) continue;
-      const next = { ...other, y: cur.y + cur.h };
-      list = list.map(it => (it.i === next.i ? next : it));
-      queue.push(next);
-    }
-  }
-  return list;
+/**
+ * 按原来的行序排一次。跨过落点的长格子让到同一行，交给 compact 先放正在编辑的那格。
+ * 不能沿着碰撞链反复改 y 再排序，否则整列挤到同一行时就会按 id 打乱，越长越慢。
+ */
+function placeItem<T extends GridItem>(items: readonly T[], moved: T, cols: number): T[] {
+  return compact(items.map(it => {
+    if (it.i === moved.i) return moved;
+    return it.y < moved.y && collides(it, moved) ? { ...it, y: moved.y } : it;
+  }), cols, moved.i);
 }
 
 /** 把一个格子移到 (x, y)（单位：格）。越界的收回来，压到的往下让，然后整体往上收紧 */
@@ -66,7 +60,7 @@ export function moveItem<T extends GridItem>(items: readonly T[], id: string, x:
   const cur = items.find(it => it.i === id);
   if (!cur) return [...items];
   const moved = clampItem({ ...cur, x, y }, cols);
-  return compact(pushDown([...items], moved), cols, id);
+  return placeItem(items, moved, cols);
 }
 
 /** 把一个格子改成 w × h（左上角不动）。不小于最小尺寸、不出右边界 */
@@ -76,7 +70,7 @@ export function resizeItem<T extends GridItem>(items: readonly T[], id: string, 
   const x = Math.min(Math.max(0, cur.x), cols - 1);
   const sized = clampItem({ ...cur, x, w: Math.min(int(w, cur.w), cols - x), h }, cols);
   // 最小宽度比到右边界的距离还大时，clampItem 会往左挪；那是允许的
-  return compact(pushDown([...items], sized), cols, id);
+  return placeItem(items, sized, cols);
 }
 
 /** 加一个格子：从上往下、从左往右找第一个放得下的空位 */

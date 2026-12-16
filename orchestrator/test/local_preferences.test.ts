@@ -68,3 +68,16 @@ test("换一个存储:读写、备份、恢复都走它,原数据目录下不落
     for(const n of ["before-restore.json","chart-settings.json","chart-settings.json.backup"])assert.ok(saved.includes(n),n);
   } finally {setUserStoreBackend(null);fs.rmSync(root,{recursive:true,force:true});fs.rmSync(other,{recursive:true,force:true});}
 });
+
+test("面板偏好按用户与页面独立保存，旧版本不能覆盖新布局", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "panel-preferences-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const a = path.join(root, "a"), b = path.join(root, "b");
+  for (const key of ["panel-order", "panel-history", "panel-detail"]) {
+    const layout = { order: [key, "next"], overview: false, wide: [key] };
+    await savePreference(a, key, layout, 0);
+    assert.deepEqual(await preference(b, key), { revision: 0, value: null });
+    await assert.rejects(savePreference(a, key, {}, 0));
+    assert.deepEqual((await preferenceBackup(a)).preferences[key], { revision: 1, value: layout });
+  }
+});

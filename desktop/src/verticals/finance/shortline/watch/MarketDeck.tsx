@@ -1,8 +1,10 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Activity, ArrowDownRight, Clock3, ChartColumn, ChartNoAxesCombined, Coins, Flame, Layers, LayoutGrid, Rows3, type LucideIcon } from "lucide-react";
 import { StockLink } from "@/components/StockLink";
 import { MarketSelection } from "@/components/MarketSelection";
 import { useDeckSelection, type WatchData } from "./WatchData";
+import { sortItems } from "./grid";
+import type { BoardPanelItem } from "./templates";
 import type { RankRow, ReplayStockRow } from "../watchTypes";
 import "./marketDeck.css";
 
@@ -13,17 +15,18 @@ const maxAbs = (values: (number | null)[]) => Math.max(.001, ...values.map(v => 
 const pctDesc = (a: { pct: number | null }, b: { pct: number | null }) => (b.pct ?? -Infinity) - (a.pct ?? -Infinity);
 
 function Tile({ title, icon: Icon, to, detail, children, stale }: {
-  title: string; icon: LucideIcon; to: string; detail: ReactNode; children: ReactNode; stale?: boolean;
+  title: string; icon: LucideIcon; to?: string; detail: ReactNode; children: ReactNode; stale?: boolean;
 }) {
   return <section aria-label={title} className="wd-tile">
     <header>
-      <button type="button" title={"查看完整面板 · " + title} onClick={e => {
-        const target = e.currentTarget.closest(".watch-capture")?.querySelector<HTMLElement>('.watch-panel[data-panel="' + to + '"]');
+      {to ? <button type="button" title={"查看完整面板 · " + title} onClick={e => {
+        const target = e.currentTarget.closest(".watch-capture")?.querySelector<HTMLElement>(`[data-watch-panel="${CSS.escape(to)}"]`);
         if (!target) return;
         target.tabIndex = -1;
         target.focus({ preventScroll: true });
         target.scrollIntoView({ block: "start" });
       }}><Icon size={15} />{title}<ArrowDownRight size={12} /></button>
+        : <h3 className="flex items-center gap-1.5 text-[13px] font-semibold text-1"><Icon size={15} className="text-accent" />{title}</h3>}
       <span>{stale ? <strong className="text-warn">上次读数</strong> : detail}</span>
     </header>
     <div className="wd-body">{children}</div>
@@ -47,7 +50,10 @@ function VolumeRows({ rows }: { rows: (ReplayStockRow | RankRow)[] }) {
 }
 
 // 只读数据源已经裁到当前分钟的公开数据。缺少分钟帧时让原看板的时点快照和缺口说明直接上移。
-export function MarketDeck({ data }: { data: WatchData }) {
+export function MarketDeck({ data, items = [] }: { data: WatchData; items?: readonly BoardPanelItem[] }) {
+  // 速览仍可独立取数。跳转只指向当前版面确实有的面板，同类多张时选阅读顺序最靠前的那张。
+  const order = useMemo(() => sortItems(items), [items]);
+  const target = (panel: string) => order.find(it => it.panel === panel)?.i;
   const { selection, pickTheme, pickStock, clear } = useDeckSelection();
   const [side, setSide] = useState<"gainers" | "losers" | "speed">("gainers");
   const board = data.board.view;
@@ -96,7 +102,7 @@ export function MarketDeck({ data }: { data: WatchData }) {
     day: data.replay?.date ?? board?.quote_day ?? undefined,
     stock: selection.stock, theme: activeTheme, related, chooseStock: pickStock, chooseTheme: pickTheme, clear,
   }}><div className="wd-deck">
-    {total > 0 && <Tile title="涨跌分布" icon={ChartColumn} to="breadth" detail={<span title="分档样本与全市场扫描范围不同，取数节奏也可能不同。柱高为家数，横轴为涨跌幅。">{dist ? "东财分档 " : "分档 "}{total} 家 · %</span>} stale={board?.breadth.stale}>
+    {total > 0 && <Tile title="涨跌分布" icon={ChartColumn} to={target("breadth")} detail={<span title="分档样本与全市场扫描范围不同，取数节奏也可能不同。柱高为家数，横轴为涨跌幅。">{dist ? "东财分档 " : "分档 "}{total} 家 · %</span>} stale={board?.breadth.stale}>
       <div className="wd-hist">
         <div className="wd-split"><b className="text-up">涨 {up}</b><span>平 {flat}</span><b className="text-down">跌 {down}</b></div>
         <div className="wd-ratio">{[up, flat, down].map((n, i) => <i key={i} style={{ flex: n, background: ink(1 - i) }} />)}</div>
@@ -105,42 +111,42 @@ export function MarketDeck({ data }: { data: WatchData }) {
         </div>)}</div>
       </div>
     </Tile>}
-    {!!sectors.length && <Tile title="行业温度" icon={LayoutGrid} to="allThemes" detail={industries.length > 12 ? "一级 · 首尾各 6" : "一级行业"} stale={themes?.themes?.stale}>
+    {!!sectors.length && <Tile title="行业温度" icon={LayoutGrid} to={target("allThemes")} detail={industries.length > 12 ? "一级 · 首尾各 6" : "一级行业"} stale={themes?.themes?.stale}>
       <div className="wd-map">{sectors.map(t => <button type="button" key={t.code} {...topic(t.name)} style={{ backgroundColor: "hsl(var(--" + tone(t.pct) + ") / " + Math.min(.38, .07 + Math.abs(t.pct!) * .105) + ")" }}>
         <span>{t.name}</span><b style={{ color: ink(t.pct) }}>{signed(t.pct)}</b>
       </button>)}</div>
     </Tile>}
-    {!sectors.length && !!sample.length && <Tile title="昨板分化" icon={LayoutGrid} to="liveLadder" detail={ladder?.quote_date.slice(5) + " · 涨跌两端"}>
+    {!sectors.length && !!sample.length && <Tile title="昨板分化" icon={LayoutGrid} to={target("liveLadder")} detail={ladder?.quote_date.slice(5) + " · 涨跌两端"}>
       <div className="wd-map">{sample.map(t => <div key={t.code} style={{ backgroundColor: "hsl(var(--" + tone(t.pct) + ") / " + Math.min(.35, .06 + Math.abs(t.pct!) * .025) + ")" }}>
         <StockLink name={t.name} code={t.code} /><b style={{ color: ink(t.pct) }}>{signed(t.pct)}</b>
       </div>)}</div>
     </Tile>}
-    {!!cash.length && <Tile title="资金流向" icon={Coins} to="flow" detail={<span title={frame ? "取自当前快照的资金榜，净流入和净流出各取前三" : flow?.basis}>{frame ? "快照" : flow?.source_label} · 净额 / 亿</span>} stale={themes?.flow?.stale}>
+    {!!cash.length && <Tile title="资金流向" icon={Coins} to={target("flow")} detail={<span title={frame ? "取自当前快照的资金榜，净流入和净流出各取前三" : flow?.basis}>{frame ? "快照" : flow?.source_label} · 净额 / 亿</span>} stale={themes?.flow?.stale}>
       {cash.map((r, i) => <div className="wd-line" key={r.code + i}>
         <button className="wd-name" type="button" {...topic(r.name)} >{r.name}</button>
         <span className="wd-zero"><i style={{ width: Math.abs(r.net_yuan ?? 0) * 50 / netPeak + "%", background: ink(r.net_yuan), [(r.net_yuan ?? 0) > 0 ? "left" : "right"]: "50%" }} /></span>
         <b style={{ color: ink(r.net_yuan) }}>{signed(r.net_yuan == null ? null : r.net_yuan / 1e8, "")}</b>
       </div>)}
     </Tile>}
-    {!!tiers.length && <Tile title="昨板反馈" icon={Layers} to="liveLadder" detail={ladder?.sample_date.slice(5) + " 样本 · " + ladder?.quote_date.slice(5) + " 报价"}>
+    {!!tiers.length && <Tile title="昨板反馈" icon={Layers} to={target("liveLadder")} detail={ladder?.sample_date.slice(5) + " 样本 · " + ladder?.quote_date.slice(5) + " 报价"}>
       {tiers.map(r => <div key={r.code} className="wd-line"><small className="wd-level">{r.boards}板</small>
         <Quote row={r} /><span className="wd-tail" title={r.sector}>{r.sector || r.code}</span>
       </div>)}
     </Tile>}
-    {!!limits.length && <Tile title="涨停归因" icon={Flame} to="themes" detail={<span title={board?.themes.data?.reason_note || "统计当前涨停池内的归因样本，个股可重复归因。"}>涨停池 · 家数 / 最高板</span>} stale={board?.themes.stale}>
+    {!!limits.length && <Tile title="涨停归因" icon={Flame} to={target("themes")} detail={<span title={board?.themes.data?.reason_note || "统计当前涨停池内的归因样本，个股可重复归因。"}>涨停池 · 家数 / 最高板</span>} stale={board?.themes.stale}>
       {limits.map(r => <div className="wd-line" key={r.tag}>
         <button className="wd-name" type="button" {...topic(r.tag)} >{r.tag}</button>
         <Meter value={r.limit_up} max={maxAbs(limits.map(t => t.limit_up))} color="hsl(var(--warn))" />
         <b>{r.limit_up}</b><span className="wd-level">{r.highest ? r.highest + "板" : "—"}</span>
       </div>)}
     </Tile>}
-    {!!secondary.length && <Tile title="题材强度" icon={Activity} to="allThemes" detail="涨幅 / 涨停家数" stale={themes?.themes?.stale}>
+    {!!secondary.length && <Tile title="题材强度" icon={Activity} to={target("allThemes")} detail="涨幅 / 涨停家数" stale={themes?.themes?.stale}>
       {secondary.map(r => <div className="wd-line" key={r.code}>
         <button className="wd-name" type="button" {...topic(r.name)} >{r.name}</button><Meter value={r.pct} max={maxAbs(secondary.map(t => t.pct))} />
         <b style={{ color: ink(r.pct) }}>{signed(r.pct)}</b><small>{r.limit_up ?? "—"}</small>
       </div>)}
     </Tile>}
-    {!!ranks && <Tile title="个股动量" icon={ChartNoAxesCombined} to="ranks" stale={board?.ranks.stale}
+    {!!ranks && <Tile title="个股动量" icon={ChartNoAxesCombined} to={target("ranks")} stale={board?.ranks.stale}
       detail={<span className="wd-switch">{(["gainers", "losers", "speed"] as const).map(k => (k !== "speed" || !!speed?.length) && <button key={k} type="button" aria-pressed={key === k} onClick={() => setSide(k)}>
         {k === "speed" ? "涨速" : k === "gainers" ? "涨幅" : "跌幅"}</button>)}</span>}>
       {movers.map((r, i) => <div className="wd-line" key={r.code}>
@@ -148,14 +154,14 @@ export function MarketDeck({ data }: { data: WatchData }) {
         <Meter value={values[i] ?? null} max={strength} /><b style={{ color: ink(values[i]) }}>{signed(values[i])}</b>
       </div>)}
     </Tile>}
-    {!!ranks?.amount.length && <Tile title="成交活跃" icon={Rows3} to="ranks" detail={full ? "涨幅 / 成交额" : "涨幅 / 代码"} stale={board?.ranks.stale}>
+    {!!ranks?.amount.length && <Tile title="成交活跃" icon={Rows3} to={target("ranks")} detail={full ? "涨幅 / 成交额" : "涨幅 / 代码"} stale={board?.ranks.stale}>
       <VolumeRows rows={ranks.amount} />
     </Tile>}
-    {!secondary.length && !!first.length && <Tile title="首封次序" icon={Clock3} to="themes" detail="归因样本 · 首封 / 开板" stale={board?.themes.stale}>
+    {!secondary.length && !!first.length && <Tile title="首封次序" icon={Clock3} to={target("themes")} detail="归因样本 · 首封 / 开板" stale={board?.themes.stale}>
       {first.map(r => <div className="wd-line" key={r.code}><span className="wd-level">{r.boards}板</span><StockLink code={r.code} name={r.name} />
         <span>{r.first_seal!.replace(/^(\d\d)(\d\d)(\d\d)$/, "$1:$2:$3")}</span><small>{r.broken_times ?? "—"}</small></div>)}
     </Tile>}
-    {!ranks && !!levels.length && <Tile title="连板结构" icon={Layers} to="themes" detail={"归因样本 · 去重 " + stocks.length + " 家"} stale={board?.themes.stale}>
+    {!ranks && !!levels.length && <Tile title="连板结构" icon={Layers} to={target("themes")} detail={"归因样本 · 去重 " + stocks.length + " 家"} stale={board?.themes.stale}>
       <div className="wd-tiers">{levels.map(k => {
         const group = stocks.filter(r => r.boards === k);
         return <div key={k} title={group.map(r => r.name).join("、")}><strong>{k === 1 ? "首板" : k + " 板"}</strong>
@@ -163,14 +169,14 @@ export function MarketDeck({ data }: { data: WatchData }) {
         </div>;
       })}</div>
     </Tile>}
-    {!ranks?.amount.length && volume?.amount_yuan != null && <Tile title="成交量能" icon={ChartColumn} to="breadth" detail={board?.breadth.data?.date.slice(5) + " · 亿元"} stale={board?.breadth.stale}>
+    {!ranks?.amount.length && volume?.amount_yuan != null && <Tile title="成交量能" icon={ChartColumn} to={target("breadth")} detail={board?.breadth.data?.date.slice(5) + " · 亿元"} stale={board?.breadth.stale}>
       <div className="wd-volume">{[[volume.closed ? "当日全天" : "当前成交", volume.amount_yuan],["昨日全天", volume.prev_full_yuan], [volume.closed ? "其中 · 北交所" : "昨日同时估算", volume.closed ? volume.bj_amount_yuan : volume.prev_same_time_yuan]].map(([label, value]) =>
         <div key={label}><div className="wd-split"><span>{label}</span><b>{typeof value === "number" ? (value / 1e8).toFixed(2) : "—"}</b></div>
           <Meter value={typeof value === "number" ? value : null} max={maxAbs([volume.amount_yuan, volume.prev_full_yuan, volume.prev_same_time_yuan])} color="hsl(var(--accent))" /></div>
       )}</div>
     </Tile>}
     {!!indices?.length && (!tiers.length || !limits.length || !cash.length || !total) &&
-      <Tile title="指数强弱" icon={Activity} to="vaneMarket" detail="点位 / 涨幅">
+      <Tile title="指数强弱" icon={Activity} to={target("vaneMarket")} detail="点位 / 涨幅">
         {indices.slice(0, 6).map(r => <div className="wd-line" key={r.symbol}><span>{r.name}</span><Meter value={r.pct} max={maxAbs(indices.map(t => t.pct))} /><span>{r.price ?? "—"}</span><b style={{ color: ink(r.pct) }}>{signed(r.pct)}</b></div>)}
       </Tile>}
   </div></MarketSelection.Provider>;

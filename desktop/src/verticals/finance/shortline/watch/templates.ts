@@ -30,6 +30,8 @@ export interface BoardTemplate {
   id: string;
   name: string;
   items: BoardPanelItem[];
+  /** 是否显示首屏速览。旧的用户模版没有这个字段，保持原来的不显示。 */
+  deck?: boolean;
   /** 各联动编号当前选中的个股和题材 */
   links: LinkState;
   updatedAt: string;
@@ -168,6 +170,7 @@ export function parseTemplateDoc(raw: unknown, at = nowIso()): TemplateDoc {
     while (templates.some(x => x.id === id)) id = `${id}-2`;
     templates.push({
       id, name: cleanName(t.name, `模版 ${templates.length + 1}`), items: parseItems(t.items), links: parseLinkState(t.links),
+      deck: t.builtin === true || t.deck === true,
       updatedAt: typeof t.updatedAt === "string" ? t.updatedAt : at,
       ...(typeof t.version === "number" && Number.isInteger(t.version) ? { version: t.version } : {}),
       ...(t.builtin === true ? { builtin: true } : {}),
@@ -193,7 +196,7 @@ export function createTemplate(doc: TemplateDoc, name?: string, from?: BoardTemp
   let label = cleanName(name, `模版 ${n}`);
   for (let k = 2; doc.templates.some(t => t.name === label); k++) label = `${cleanName(name, `模版 ${n}`).slice(0, TEMPLATE_NAME_MAX - 2)} ${k}`;
   const items = (from?.items ?? defaultItems()).map(it => ({ ...it }));
-  return { id, doc: { ...doc, templates: [...doc.templates, { id, name: label, items, links: { ...(from?.links ?? {}) }, updatedAt: at }] } };
+  return { id, doc: { ...doc, templates: [...doc.templates, { id, name: label, items, deck: from?.deck === true, links: { ...(from?.links ?? {}) }, updatedAt: at }] } };
 }
 
 export function saveTemplate(doc: TemplateDoc, template: BoardTemplate, at = nowIso()): TemplateDoc {
@@ -218,8 +221,8 @@ export const setTemplateLinks = (doc: TemplateDoc, id: string, links: LinkState)
 export const userTemplates = (doc: TemplateDoc): BoardTemplate[] => doc.templates.filter(t => !t.builtin);
 
 /** 一套模版交给服务端存的那份版面文档（服务端只看 items 的基本形状，其余原样存） */
-export const layoutDocOf = (t: Pick<BoardTemplate, "items" | "links">): { items: BoardPanelItem[]; links: LinkState; link_opt_in: number } =>
-  ({ items: t.items.map(it => ({ ...it })), links: t.links, link_opt_in: LINK_OPT_IN });
+export const layoutDocOf = (t: Pick<BoardTemplate, "items" | "links" | "deck">) =>
+  ({ items: t.items.map(it => ({ ...it })), deck: t.deck === true, links: t.links, link_opt_in: LINK_OPT_IN });
 
 /** 服务端的一条 Layout → 页面的一套模版。内置默认模版的版面以页面这份为准（两边一致有测试守着） */
 export function templateOfLayout(l: Layout, at = nowIso()): BoardTemplate {
@@ -228,6 +231,7 @@ export function templateOfLayout(l: Layout, at = nowIso()): BoardTemplate {
   const items = l.builtin ? defaultItems() : parseItems(l.doc?.items);
   return {
     id: l.id, name: cleanName(l.name, fallback), items: chosen ? items : unlinked(items), links: l.builtin || !chosen ? {} : parseLinkState(l.doc?.links),
+    deck: l.builtin || l.doc?.deck === true,
     updatedAt: l.updated_at ?? at, version: l.version, ...(l.builtin ? { builtin: true } : {}),
   };
 }
@@ -236,7 +240,7 @@ export function templateOfLayout(l: Layout, at = nowIso()): BoardTemplate {
 export function docOfLayouts(view: LayoutsView, keepLinks: Readonly<Record<string, LinkState>> = {}, at = nowIso()): TemplateDoc {
   const list = Array.isArray(view?.layouts) ? view.layouts.filter(l => l && typeof l.id === "string" && typeof l.version === "number") : [];
   const templates = list.map(l => { const t = templateOfLayout(l, at); return keepLinks[t.id] ? { ...t, links: keepLinks[t.id]! } : t; });
-  if (!templates.some(t => t.builtin)) templates.unshift({ ...defaultTemplate(at), id: BUILTIN_TEMPLATE_ID, version: 1, builtin: true, links: keepLinks[BUILTIN_TEMPLATE_ID] ?? {} });
+  if (!templates.some(t => t.builtin)) templates.unshift({ ...defaultTemplate(at), id: BUILTIN_TEMPLATE_ID, version: 1, builtin: true, deck: true, links: keepLinks[BUILTIN_TEMPLATE_ID] ?? {} });
   return { version: TEMPLATE_VERSION, defaultId: templates.some(t => t.id === view.default_id) ? view.default_id : BUILTIN_TEMPLATE_ID, templates };
 }
 

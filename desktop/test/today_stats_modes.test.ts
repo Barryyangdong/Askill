@@ -12,6 +12,34 @@ const views = JSON.parse(readFileSync(new URL("./fixtures/shortline-views-2026-1
 const statsData = { weekly: views.weekly, history: views.history, samples: views.samples, structure: views.structure };
 const EMPTY_STATS = { weekly: null, history: null, samples: null, structure: null };
 
+test("历史与统计自定义：跨章排序保留每段目录和独立跳转，能把半宽面板设为整行，旧地址能临时查看隐藏章节", async () => {
+  await withRenderer(async r => {
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const { AiPageProvider } = await r.load("/src/core/ai/pageContext.tsx");
+    const { StatsFeed } = await r.load("/src/verticals/finance/shortline/StatsFeed.tsx");
+    const render = (panelLayout?: { order: string[]; wide: string[]; overview: boolean }) =>
+      r.html(() => createElement(MemoryRouter, {}, createElement(AiPageProvider, {}, createElement(StatsFeed, {
+        day: "2026-10-09", chapter: "samples", panelLayout,
+      }))), {});
+    const panels = (html: string) => [...html.matchAll(/data-panel="stats:([^"]+)"/g)].map(m => m[1]);
+    const normal = render();
+    assert.match(normal, /aria-label="统计结论"/);
+    assert.deepEqual(panels(normal), STATS_PANELS.map(p => p.id));
+    const order = ["diff", "position", "heat", "series"];
+    const custom = render({ order: [...order, "heat", "removed"], overview: false, wide: ["position"] });
+    assert.deepEqual(panels(custom), order);
+    assert.match(textOf(custom), /「涨停样本」已在当前布局中隐藏 临时查看/);
+    assert.match(textOf(custom), /情绪历史.*近 5 天.*情绪历史 · 2/);
+    assert.doesNotMatch(custom, /aria-label="统计结论"|data-nav="samples"|data-nav="structure"|class="flow-cols"/);
+    const nav = [...custom.matchAll(/data-nav="([^"]+)"/g)].map(m => m[1]);
+    assert.equal(nav.length, 3);
+    assert.equal(new Set(nav).size, 3);
+    assert.deepEqual([...custom.matchAll(/data-chapter="([^"]+)"/g)].map(m => m[1]), nav);
+    for (const id of nav) assert.equal(custom.split(`id="review-${id}"`).length, 2);
+    assert.match(render({ order, overview: false, wide: [] }), /class="flow-cols"/);
+  });
+});
+
 // 盘中的一份行情池与时点快照（持仓里放一只名字独特、浮盈很大的票，用来确认它不会出现在任何读数里）
 const cohort = (median: number, up_rate: number) => ({ expected: 60, sample: 58, coverage_rate: 0.97, avg: median, median, up_count: 30, down_count: 28, up_rate, deep_loss_5: 2 });
 const snap = (slot: string, median: number, live: Record<string, number> | null) => ({

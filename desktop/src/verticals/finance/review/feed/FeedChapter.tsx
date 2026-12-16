@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { changedStats, readingChange, type FeedReadings, type FeedSectionId } from "../readingRules";
 import { panelVisible, sectionMeta, sectionReadout, type FeedPanelMeta } from "../panelRegistry";
 import { InfoTip } from "../blocks/InfoTip";
+import { feedRows } from "../../shortline/customize/feedLayout";
 import { FeedPanel } from "./FeedPanel";
 
 /** eager = 本机已有这块的数据（内存缓存、浏览器记住的），懒挂载的块直接画、不等滚到附近 */
@@ -15,29 +16,8 @@ export interface FeedItem { meta: FeedPanelMeta; node: ReactNode; eager?: boolea
 
 const TONE = { up: "text-up", down: "text-down", flat: "text-2" } as const;
 
-/** 仅声明哪些块并列，数据、开合和优先级仍由注册表管理。未知的新面板自动独占一行。 */
-const groups: Record<FeedSectionId, string[][]> = {
-  market: [["notices"], ["charts", "indices"], ["breadth", "exchanges"], ["live"]],
-  emotion: [["rhythm", "cycle", "matrix"], ["money", "premium", "loss"]],
-  relay: [["ladder", "metrics"], ["seal", "system"], ["firstboard", "lianban", "broken"]],
-  themes: [["tree", "timing"], ["tiers", "news"], ["funds", "dragon"]],
-  risk: [["alerts", "events", "check"]],
-  background: [["charts"], ["global"]],
-};
-
-function layout(id: FeedSectionId, items: FeedItem[]) {
-  const pending = new Map(items.map(it => [it.meta.id, it]));
-  const rows = groups[id].map(keys => keys.flatMap(key => {
-    const item = pending.get(id + "." + key);
-    if (!item) return [];
-    pending.delete(item.meta.id);
-    return [item];
-  }));
-  return [...rows, ...Array.from(pending.values(), item => [item])].filter(row => row.length);
-}
-
-export function FeedChapter({ id, index, title, items, readings, onlyChanges, pending }: {
-  id: FeedSectionId; index: number; title: string; items: FeedItem[]; readings: FeedReadings; onlyChanges: boolean;
+export function FeedChapter({ id, anchor = id, wide, index, title, items, readings, onlyChanges, pending }: {
+  id: FeedSectionId; anchor?: string; wide?: string[]; index: number; title: string; items: FeedItem[]; readings: FeedReadings; onlyChanges: boolean;
   /** 这一章的读数还有来源没回来 */
   pending: boolean;
 }) {
@@ -45,17 +25,17 @@ export function FeedChapter({ id, index, title, items, readings, onlyChanges, pe
   const stats = onlyChanges ? changedStats(readout.stats, readings) : readout.stats.slice(0, 4);
   const visible = items.filter(it => panelVisible(it.meta, readings, onlyChanges));
   const hidden = items.length - visible.length;
-  const [expanded, setExpanded] = useFold("review-section:" + id, true);
+  const [expanded, setExpanded] = useFold("review-section:" + anchor, true);
   const contentId = useId();
-  const rows = layout(id, visible);
+  const rows = feedRows("market", visible, it => it.meta.id, wide);
   const ChapterIcon = chapterIcons[id]!;
   const panel = (it: FeedItem) => <FeedPanel key={it.meta.id} meta={it.meta} readings={readings} eager={it.eager}>{it.node}</FeedPanel>;
   return (
-    <section id={`review-${id}`} tabIndex={-1} aria-labelledby={`review-heading-${id}`} className="feed-chapter feed-depth" data-chapter={id}>
+    <section id={`review-${anchor}`} tabIndex={-1} aria-labelledby={`review-heading-${anchor}`} className="feed-chapter feed-depth" data-chapter={id}>
       <header className="feed-chapter-head">
         <div className="feed-chapter-title">
           <span className="feed-chapter-no num" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
-          <h2 id={`review-heading-${id}`}>
+          <h2 id={`review-heading-${anchor}`}>
             <button type="button" aria-expanded={expanded} aria-controls={contentId} disabled={!visible.length}
               onClick={() => setExpanded(!expanded)} title={(expanded ? "收起" : "展开") + title}>
               <ChapterIcon size={16} aria-hidden="true" />{title}<ChevronDown size={13} aria-hidden="true" />

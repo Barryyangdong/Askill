@@ -21,39 +21,34 @@ async function app(run: (x: { wrap: (node: ReactNode) => string; text: (node: Re
   });
 }
 
-test("页头的模版下拉；编辑、新建模版在「更多」菜单里；编辑工具条平时不出", async () => {
+test("页头可直接自定义面板，更多菜单保留编辑和新建入口", async () => {
   await app(async ({ wrap, load }) => {
     const { TemplateBar, TemplatePicker } = await load(`${DIR}/WatchBoardView.tsx`);
     const html = wrap(createElement(TemplatePicker, {}));
-    assert.match(textOf(html), /^当前模版 默认模版$/);
+    assert.match(textOf(html), /^当前模版 默认模版 自定义面板$/);
     assert.match(html, /role="group" aria-label="看板模版"/);
     assert.match(html, /aria-label="当前模版"/);
-    // 编辑 / 新建：菜单项（内置模版点编辑会先复制一套，说明写在菜单项下面）
+    // 编辑 / 新建：菜单项（内置模版保存为副本，说明写在菜单项下面）
     const T = await load(`${DIR}/Toolbar.tsx`);
     const { useTemplateActions } = await load(`${DIR}/WatchBoardView.tsx`);
     const Menu = () => createElement(T.WatchMoreMenu, { onCollapse: noop, capture: { target: { current: null }, parts: [] }, extra: useTemplateActions(), defaultOpen: true });
-    assert.match(textOf(wrap(createElement(Menu, {}))), /^编辑模版 内置默认模版只读：会先复制成一套你自己的模版，再进编辑 新建模版 照当前这套抄一份，接着改 折叠导航/);
+    assert.match(textOf(wrap(createElement(Menu, {}))), /^编辑模版 保存时创建副本，保留内置模版 新建模版 照当前这套抄一份，接着改 折叠导航/);
     assert.doesNotMatch(textOf(wrap(createElement(TemplateBar, {}))), /添加面板|完成/, "不在编辑态时不出编辑工具");
   });
 });
 
-test("面板库：注册表里的面板全在，写说明和已添加几个；每套只放一个的加过了不能再加", async () => {
+test("编辑器展示全部已选面板、直接移位和撤销，清空后提供面板库与来源说明", async () => {
   await app(async ({ wrap, load }) => {
-    const { PanelLibrary } = await load(`${DIR}/WatchBoardView.tsx`);
-    const items = addPanel(defaultItems(), "status").filter(it => it.panel !== "vane");
-    const html = wrap(createElement(PanelLibrary, { items, onAdd: noop, onClose: noop }));
-    const text = textOf(html);
-    assert.match(text, new RegExp(`面板库 共 ${TODAY_PANELS.length} 个面板 · 这套模版里放了 ${items.length} 个`));
-    for (const p of TODAY_PANELS) {
-      assert.ok(text.includes(p.title), p.title);
-      assert.ok(text.includes(p.desc), `${p.id} 的说明`);
+    const { WatchStudio } = await load(`${DIR}/WatchStudio.tsx`);
+    const draft = defaultTemplate();
+    const html = wrap(createElement(WatchStudio, { draft }));
+    for (const meta of TODAY_PANELS.filter(p => !p.offDefault)) assert.ok(textOf(html).includes(meta.title), meta.id);
+    for (const name of ["移到第几位", "置顶", "置底", "撤销", "重做", "一键精简", "保存布局", "面板库", "显示首屏速览"]) assert.ok(html.includes(name), name);
+    const empty = wrap(createElement(WatchStudio, { draft: { ...draft, items: [] } }));
+    for (const meta of TODAY_PANELS) {
+      assert.ok(textOf(empty).includes(meta.desc), meta.id);
+      assert.ok(empty.includes('aria-label="添加' + meta.title + '"'), meta.title);
     }
-    assert.match(text, /昨日风向标 未添加/);
-    assert.match(text, /综合排名 已添加 1 个/);
-    const status = TODAY_PANELS.find(p => p.id === "status")!;
-    assert.match(text, new RegExp(`${status.title} 已添加 1 个 · 每套一个`));
-    assert.match(html, new RegExp(`<button[^>]*disabled=""[^>]*aria-label="添加${status.title}"|<button[^>]*aria-label="添加${status.title}"[^>]*disabled=""`));
-    assert.doesNotMatch(html, /<button[^>]*disabled=""[^>]*aria-label="添加昨日风向标"/);
   });
 });
 
@@ -112,7 +107,7 @@ test("看板：按模版把面板一格一格画出来；空模版写怎么加�
     const text = textOf(html);
     for (const p of TODAY_PANELS.filter(x => !x.bare)) assert.ok(text.includes(p.title), `${p.title} 的面板头`);
     const empty = textOf(wrap(createElement(WatchDataProvider, { value: EMPTY_WATCH }, createElement(WatchBoardView, { template: { ...t, items: [] } }))));
-    assert.match(empty, /这套模版里还没有面板。 点「编辑模版」添加面板。/);
+    assert.match(empty, /这套模版里还没有面板。 点「自定义面板」从面板库添加。/);
   });
 });
 
@@ -187,7 +182,7 @@ test("盯盘页：只有看板（信息流已去掉），打开就画模版条�
     const html = wrap(createElement(Watch, { date: null, stage: "live" }));
     assert.doesNotMatch(textOf(html), /信息流/);
     // 页头一行：标题 + 状态芯片 ｜ 模版下拉 ｜ 回放、封盘；图标按钮（编辑 / 新建模版、语音、沉浸式、更多、刷新）不占字
-    assert.match(textOf(html), /^盯盘 正在取行情 当前模版 默认模版 十分钟变化 回放 封盘 沉浸式/);
+    assert.match(textOf(html), /^盯盘 正在取行情 当前模版 默认模版 自定义面板 十分钟变化 回放 封盘 沉浸式/);
     assert.equal((html.match(/data-primary="true"/g) ?? []).length, 1, "页头只有一个主按钮");
     for (const name of ["数据与口径", "沉浸式", "更多", "刷新"]) assert.match(html, new RegExp(`aria-label="${name}"`), name);
     assert.match(html, /aria-label="语音：已关"|aria-label="语音（浏览器不支持语音）"/);

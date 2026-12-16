@@ -7,7 +7,7 @@
  */
 import { isImeComposing } from "../../../../core/lib/hotkeys";
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { Check, ChevronDown, GripVertical, Maximize2, Minimize2, LayoutTemplate, Link2, Pencil, Plus, RotateCcw, Star, Trash2, X } from "lucide-react";
+import { ChevronDown, GripVertical, Maximize2, Minimize2, LayoutTemplate, LayoutDashboard, Link2, Pencil, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import type { MenuEntry } from "@/components/ui/OverflowMenu";
 import { ToolbarGroup } from "@/components/ui/Toolbar";
@@ -16,16 +16,18 @@ import { MountInTurn } from "@/components/ui/MountInTurn";
 import { cn } from "@/lib/utils";
 import { useChartHeight } from "../../immersive/PanelFrame";
 import { BoardChartHeightContext, PanelVariantContext } from "../../review/panelVariant";
-import { BOARD_COLS, BOARD_GAP, BOARD_ROW, TODAY_PANELS, panelLinks, todayPanelMeta, type TodayPanelMeta } from "../todayBoard";
+import { BOARD_COLS, BOARD_GAP, BOARD_ROW, panelLinks, todayPanelMeta, type TodayPanelMeta } from "../todayBoard";
 import { DetailGrid } from "./DetailGrid";
+import { CustomizeButton } from "../customize/PanelStudio";
+import { WatchStudio } from "./WatchStudio";
 import { BoardGrid } from "./BoardGrid";
 import { PanelHeadSlotContext } from "./headSlot";
 import { WatchPanelLinkContext, useDeckSelection, useWatchData, type WatchPanelLink } from "./WatchData";
 import { LINK_GROUPS, LINK_NONE, linkCss, linkedOf } from "./link";
 import { LiveBand } from "../TodayDesk";
 import { PANEL_ICONS, WatchPanelView } from "./panelViews";
-import { useBoardStore, useShownTemplate } from "./stores";
-import { TEMPLATE_MAX, TEMPLATE_NAME_MAX, canAddPanel, panelCounts, userTemplates, type BoardPanelItem, type BoardTemplate } from "./templates";
+import { useBoardStore } from "./stores";
+import { TEMPLATE_MAX, templateOf, userTemplates, type BoardPanelItem, type BoardTemplate } from "./templates";
 
 /** 格子里的图表跟着格子高：图上面的工具行、标题行、下面的来源行要留出的高度（像素） */
 const CHART_FIT: Record<string, { reserve: number; min: number }> = {
@@ -36,9 +38,9 @@ const CHART_FIT: Record<string, { reserve: number; min: number }> = {
 };
 
 /** 一个面板在看板里的外框 */
-export function BoardPanel({ item, meta, editing, link, onLink, onRemove, onClear, children }: {
+export function BoardPanel({ item, meta, editing, link, onLink, onRemove, onClear, onCustomize, children }: {
   item: BoardPanelItem; meta: TodayPanelMeta; editing: boolean; link: WatchPanelLink;
-  onLink: (group: number) => void; onRemove: () => void; onClear?: () => void; children: ReactNode;
+  onLink: (group: number) => void; onRemove: () => void; onCustomize?: () => void; onClear?: () => void; children: ReactNode;
 }) {
   const body = useRef<HTMLDivElement>(null);
   // 标题后面的「口径」位：面板内容里的 ⓘ 画到这里（headSlot.tsx）
@@ -110,6 +112,10 @@ export function BoardPanel({ item, meta, editing, link, onLink, onRemove, onClea
           {picked && <button type="button" className="watch-panel-picked" data-no-drag title={link.deck ? "清除本页联动" : `联动 ${link.group} 当前选中：${picked}。点一下清除`}
             aria-label={link.deck ? "清除本页选择 " + picked : `联动 ${link.group} 选中了 ${picked}，点一下清除`} onClick={onClear}>{picked}</button>}
           <span className="watch-panel-tools">{select}{remove}
+            {onCustomize && !editing && <button className="wd-expand" type="button" data-capture-skip aria-haspopup="dialog"
+              aria-label={"编排" + meta.title} title="自定义面板 · 调整位置和大小" onClick={() => { setOpen(false); onCustomize(); }}>
+              <LayoutDashboard size={14}/>
+            </button>}
             {!editing && <button className="wd-expand" type="button" data-capture-skip aria-expanded={expanded}
               aria-label={(expanded ? "收起" : "放大") + meta.title} title={expanded ? "收起 · Esc" : "放大面板"} onClick={() => setOpen(!open)}>
               {expanded ? <Minimize2 size={14}/> : <Maximize2 size={14}/>}
@@ -133,42 +139,6 @@ export function BoardPanel({ item, meta, editing, link, onLink, onRemove, onClea
 
 /** 面板标题右边「联动」选择的说明（悬停看得到） */
 export const LINK_HELP = "联动：给几个面板选同一个编号，在其中一个里点股票或题材，其余同编号的面板跟着只看它、或把它排到最前。默认不联动：点股票只打开右侧个股抽屉。";
-
-/** 面板库：注册表里的全部面板，写说明和已添加几个；「只放一个」的加过了就不能再加 */
-export function PanelLibrary({ items, onAdd, onClose }: { items: BoardPanelItem[]; onAdd: (panel: string) => void; onClose: () => void }) {
-  const counts = panelCounts(items);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (!isImeComposing(e) && e.key === "Escape") { e.stopPropagation(); onClose(); } };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
-  return (
-    <div className="watch-library floating" role="dialog" aria-label="面板库" data-overlay-open data-capture-skip>
-      <div className="watch-library-head">
-        <h2 className="text-body font-semibold text-1">面板库</h2>
-        <span className="num text-caption text-3">共 {TODAY_PANELS.length} 个面板 · 这套模版里放了 {items.length} 个</span>
-        <button type="button" onClick={onClose} aria-label="关闭面板库" className="ml-auto inline-flex h-7 w-7 items-center justify-center rounded text-2 hover:bg-layer hover:text-1"><X size={15} /></button>
-      </div>
-      <ul className="watch-library-list">
-        {TODAY_PANELS.map(p => {
-          const Icon = PANEL_ICONS[p.icon];
-          const n = counts[p.id] ?? 0;
-          const can = canAddPanel(items, p.id);
-          return <li key={p.id}>
-            <Icon className="mt-0.5 h-4 w-4 shrink-0 text-2" strokeWidth={1.75} aria-hidden="true" />
-            <div className="min-w-0 flex-1">
-              <p className="flex items-baseline gap-2 text-body text-1"><span className="font-medium">{p.title}</span>
-                <span className="num text-micro text-3">{n ? `已添加 ${n} 个` : "未添加"}{p.single ? " · 每套一个" : ""}{p.noReplay ? " · 不支持回放" : ""}</span></p>
-              <p className="mt-0.5 text-caption text-3">{p.desc}</p>
-            </div>
-            <Button size="sm" disabled={!can} onClick={() => onAdd(p.id)} icon={<Plus aria-hidden="true" />} aria-label={`添加${p.title}`}
-              title={can ? `加到版面最上面的空位（默认 ${p.size.w}×${p.size.h} 格）` : "这个面板每套模版只放一个"}>添加</Button>
-          </li>;
-        })}
-      </ul>
-    </div>
-  );
-}
 
 /**
  * 模版条下面的一行说明：别处改过（冲突）时提示并给「重载服务端版本」「用我的覆盖」；服务端没连上、迁移、内置模版复制成了哪套、存不上的原因。
@@ -196,14 +166,14 @@ export function TemplateNotes({ sync, notice, saveError, conflict, onReload, onO
 
 /**
  * 页头里的模版下拉：和页头工具栏同高同风格，不再单占一行。「编辑模版」「新建模版」在页头「更多」菜单里（useTemplateActions）。
- * 编辑态不画：编辑工具条（TemplateBar）接管。
+ * 入口始终保留，便于关闭编辑器后恢复键盘焦点。
  */
 export function TemplatePicker() {
   const s = useBoardStore();
-  const shown = useShownTemplate();
+  const shown = useBoardStore(s => templateOf(s.doc, s.activeId));
   const hydrate = s.hydrate;
   useEffect(() => { void hydrate(); }, [hydrate]);
-  if (s.draft) return null;
+
   return (
     <ToolbarGroup label="看板模版" className="watch-template-pick">
       <label className="watch-template-select">
@@ -214,76 +184,44 @@ export function TemplatePicker() {
         </select>
         <ChevronDown aria-hidden="true" />
       </label>
+      <CustomizeButton onClick={() => void s.startEdit()} disabled={s.sync !== "server" || !!s.conflict || s.saving}
+        title={s.sync !== "server" ? "连接后可编辑面板" : "选择、排序和调整面板大小"} />
     </ToolbarGroup>
   );
 }
 
 /** 「更多」菜单里的两项：编辑模版、新建模版（原来是模版条上的两个按钮；禁用条件和说明照旧） */
 export function useTemplateActions(): MenuEntry[] {
-  const s = useBoardStore();
-  const shown = useShownTemplate();
+  const shown = useBoardStore(s => templateOf(s.doc, s.activeId));
+  const full = useBoardStore(s => userTemplates(s.doc).length >= TEMPLATE_MAX);
+  const blocked = useBoardStore(s => s.sync !== "server" || Boolean(s.conflict) || s.saving);
+  const s = useBoardStore.getState();
   if (s.draft) return [];
-  const full = userTemplates(s.doc).length >= TEMPLATE_MAX;
-  const blocked = s.sync === "offline" || Boolean(s.conflict);
   return [
     { key: "tpl-edit", label: "编辑模版", icon: <Pencil />, disabled: blocked, onSelect: () => void s.startEdit(),
-      hint: shown.builtin ? "内置默认模版只读：会先复制成一套你自己的模版，再进编辑" : undefined },
+      hint: shown.builtin ? "保存时创建副本，保留内置模版" : undefined },
     { key: "tpl-new", label: "新建模版", icon: <Plus />, disabled: full || blocked, onSelect: () => void s.newTemplate(),
       hint: full ? `最多 ${TEMPLATE_MAX} 套` : "照当前这套抄一份，接着改" },
   ];
 }
 
-/**
- * 模版条：只在编辑态出现的工具条（改名、添加面板、重置、清空、设为默认、删除、取消 / 完成），以及模版的提示（冲突、没连上、存不上）。
- * 平时选模版、进编辑、新建在页头的 TemplatePicker。模版存在服务端，内置默认模版只读（点编辑会先复制一套）。
- */
+/** 编辑器只渲染布局，背后的行情继续显示已保存的版本。 */
 export function TemplateBar() {
   const s = useBoardStore();
-  const shown = useShownTemplate();
-  const editing = Boolean(s.draft);
-  const [library, setLibrary] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  useEffect(() => { if (!editing) { setLibrary(false); setConfirmDelete(false); } }, [editing]);
-  const hydrate = s.hydrate;
-  useEffect(() => { void hydrate(); }, [hydrate]);
-  const isDefault = s.doc.defaultId === shown.id;
+  useEffect(() => { void s.hydrate(); }, [s.hydrate]);
   const notes = <TemplateNotes sync={s.sync} notice={s.notice} saveError={s.saveError} conflict={s.conflict}
     onReload={() => void s.reloadServer()} onOverwrite={() => void s.overwriteMine()} onDismiss={s.dismissNotice} />;
-  if (!editing) return notes;
-  return (
-    <>
-    <div className="watch-template-bar" data-editing="true" role="toolbar" aria-label="编辑模版" data-capture-skip>
-      <span className="text-caption text-2">编辑模版</span>
-      <input aria-label="模版名称" className="watch-template-name" value={shown.name} maxLength={TEMPLATE_NAME_MAX} onChange={e => s.rename(e.target.value)} />
-      <span className="relative">
-        <Button size="sm" onClick={() => setLibrary(v => !v)} aria-haspopup="dialog" aria-expanded={library} icon={<Plus aria-hidden="true" />}>添加面板</Button>
-        {library && <PanelLibrary items={shown.items} onAdd={s.add} onClose={() => setLibrary(false)} />}
-      </span>
-      <Button size="sm" variant="ghost" onClick={s.resetDraft} icon={<RotateCcw aria-hidden="true" />} title="版面回到默认模版的排法（点「完成」才保存）">重置</Button>
-      <Button size="sm" variant="ghost" onClick={s.clearDraft} disabled={!shown.items.length} title="删掉这套模版里的全部面板（点「完成」才保存）">清空</Button>
-      <Button size="sm" variant="ghost" onClick={() => void s.makeDefault()} disabled={isDefault} icon={<Star aria-hidden="true" />} title="打开盯盘时先显示这一套">{isDefault ? "已是默认" : "设为默认"}</Button>
-      {confirmDelete
-        ? <span className="inline-flex items-center gap-1"><Button size="sm" variant="danger" onClick={() => void s.removeTemplate()}>确认删除「{shown.name || "这套模版"}」</Button><Button size="sm" variant="ghost" onClick={() => setConfirmDelete(false)}>不删</Button></span>
-        : <Button size="sm" variant="ghost" onClick={() => setConfirmDelete(true)} disabled={Boolean(shown.builtin)} icon={<Trash2 aria-hidden="true" />}
-            title={shown.builtin ? "内置默认模版不能删" : "删掉这套模版（默认是它的话，默认回到内置默认模版）"}>删除模版</Button>}
-      <span className="ml-auto inline-flex items-center gap-2">
-        <span className="hidden text-caption text-3 xl:inline">拖面板头移动 · 拖右下角改大小 · 方向键 / Shift+方向键</span>
-        <Button size="sm" variant="ghost" onClick={s.cancelEdit}>取消</Button>
-        <Button size="sm" variant="primary" onClick={() => void s.finishEdit()} icon={<Check aria-hidden="true" />}>完成</Button>
-      </span>
-    </div>
-    {notes}
-    </>
-  );
+  return s.draft ? <WatchStudio draft={s.draft} initial={s.initialPanel} notes={notes} /> : notes;
 }
 
 /** 看板本体：当前模版的格子，逐格画面板 */
 export function WatchBoardView({ template: given }: { template?: BoardTemplate } = {}) {
-  const store = useBoardStore();
-  const live = useShownTemplate();
+  const store = useBoardStore.getState();
+  const live = useBoardStore(s => templateOf(s.doc, s.activeId));
   const template = given ?? live;
+  const editable = useBoardStore(s => s.sync === "server" && !s.conflict && !s.saving);
   const deck = useDeckSelection();
-  const editing = Boolean(store.draft) && !given;
+
   useEffect(() => { if (!given) store.hydrate(); }, [store, given]);
   const data = useWatchData();
   const describe = useMemo(() => (it: BoardPanelItem) => todayPanelMeta(it.panel)?.title ?? it.panel, []);
@@ -291,7 +229,7 @@ export function WatchBoardView({ template: given }: { template?: BoardTemplate }
     return (
       <div className="watch-board-empty panel" role="status">
         <p className="text-body text-1">这套模版里还没有面板。</p>
-        <p className="mt-1 text-caption text-3">{editing ? "点上面的「添加面板」从面板库里挑，或点「重置」回到默认排法。" : "点「编辑模版」添加面板。"}</p>
+        <p className="mt-1 text-caption text-3">点「自定义面板」从面板库添加。</p>
       </div>
     );
   }
@@ -299,13 +237,15 @@ export function WatchBoardView({ template: given }: { template?: BoardTemplate }
     const info = todayPanelMeta(item.panel);
     if (!info) return null;
     const meta = info;
-    const follow = template.builtin && !item.link && panelLinks(meta);
+    const follow = (template.builtin || template.deck) && !item.link && panelLinks(meta);
     const link: WatchPanelLink = follow ? { ...deck, deck: true, group: LINK_NONE } : {
       group: panelLinks(meta) ? item.link : LINK_NONE, selection: linkedOf(template.links, item.link),
       pickStock: stock => store.pickStock(item.link, stock), pickTheme: theme => store.pickTheme(item.link, theme),
     };
     return (
-      <BoardPanel item={item} meta={meta} editing={editing} link={link} onLink={g => store.setLink(item.i, g)} onRemove={() => store.remove(item.i)} onClear={follow ? deck.clear : () => store.clearLink(item.link)}>
+      <BoardPanel item={item} meta={meta} editing={false} link={link}
+        onCustomize={!given && editable ? () => void store.startEdit(item.i) : undefined}
+        onLink={g => store.setLink(item.i, g)} onRemove={() => store.remove(item.i)} onClear={follow ? deck.clear : () => store.clearLink(item.link)}>
         {/* 回放时刻变了、数据源换了都由 WatchPanelView 从上下文重读 */}
         {meta.id === "band" && data.replay && data.frame?.breadth && data.poll.data
           ? <LiveBand key="minute" v={data.poll.data} r={data.r} replayFrame={data.frame} />
@@ -313,11 +253,11 @@ export function WatchBoardView({ template: given }: { template?: BoardTemplate }
       </BoardPanel>
     );
   };
-  if (template.builtin && !editing) {
+  if (template.builtin) {
     return <DetailGrid items={template.items} renderItem={renderItem} label={`看板 · ${template.name}`} />;
   }
   return (
-    <BoardGrid items={template.items} cols={BOARD_COLS} rowHeight={BOARD_ROW} gap={BOARD_GAP} editing={editing}
+    <BoardGrid items={template.items} cols={BOARD_COLS} rowHeight={BOARD_ROW} gap={BOARD_GAP} editing={false}
       label={`看板 · ${template.name}`} describe={describe}
       onChange={store.setItems} onNudge={store.nudge} onRemove={store.remove}
       renderItem={renderItem} />

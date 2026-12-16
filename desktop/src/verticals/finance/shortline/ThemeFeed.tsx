@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { isImeComposing, useHotkey } from "../../../core/lib/hotkeys";
 import { InfoTip } from "../review/blocks/InfoTip";
 import { activeChapter, stepChapter } from "../review/feed/nav";
-import { THEME_CHAPTERS, type ThemeChapterId } from "./themeBoard";
+import { THEME_CHAPTERS, type ThemeChapterId, type ThemeChapterMeta } from "./themeBoard";
 import { CHAPTER_RULES, type ThemeReadout } from "./themeReadings";
 
 export const chapterDomId = (id: ThemeChapterId) => `theme-ch-${id}`;
@@ -15,13 +15,14 @@ export type ChapterState = "loading" | "ready" | "missing";
 const STATE_LABEL: Record<ChapterState, string> = { loading: "还在取", ready: "已就绪", missing: "没取到" };
 
 /** 滚动联动：当前章 = 顶边过了吸顶导航的最后一章；滚到底时是最后一章 */
-export function useChapterSpy(scroller: RefObject<HTMLElement | null>, nav: RefObject<HTMLElement | null>, resetKey: string) {
-  const ids = THEME_CHAPTERS.map(c => c.id);
-  const [active, setActive] = useState<ThemeChapterId>(ids[0]!);
+export function useChapterSpy(scroller: RefObject<HTMLElement | null>, nav: RefObject<HTMLElement | null>, resetKey: string, chapters = THEME_CHAPTERS) {
+  const first = chapters[0]!.id;
+  const [active, setActive] = useState<ThemeChapterId>(first);
   const lock = useRef<number[]>([]);
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
+    const ids = chapters.map(c => c.id);
     let frame = 0;
     const read = () => {
       frame = 0;
@@ -44,22 +45,21 @@ export function useChapterSpy(scroller: RefObject<HTMLElement | null>, nav: RefO
     el.addEventListener("touchstart", release, { passive: true });
     const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
     ro?.observe(el);
-    if (el.firstElementChild) ro?.observe(el.firstElementChild);
+    for (const child of el.children) ro?.observe(child);
     schedule();
     return () => {
       el.removeEventListener("scroll", schedule); el.removeEventListener("wheel", release); el.removeEventListener("touchstart", release);
       ro?.disconnect(); cancelAnimationFrame(frame); release();
     };
-    // 换题材 / 样本日时重新挂（章节内容整块换了）
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scroller, nav, resetKey]);
-  useEffect(() => setActive(ids[0]!), [resetKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [scroller, nav, resetKey, chapters]);
+  useEffect(() => setActive(first), [resetKey, first]);
 
   /** 程序跳转后，面板陆续挂载会把目标章挤走：短时间内再对齐几次；用户一动就停 */
   const jump = useCallback((id: ThemeChapterId | null, focus = true) => {
     const el = scroller.current;
     const target = id ? document.getElementById(chapterDomId(id)) : null;
-    if (!el || !target) return false;
+    if (!el || !target || !id) return false;
+    setActive(id);
     const align = () => { el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - (nav.current?.offsetHeight ?? 0); };
     lock.current.forEach(t => window.clearTimeout(t));
     if (focus) target.focus({ preventScroll: true });
@@ -67,18 +67,26 @@ export function useChapterSpy(scroller: RefObject<HTMLElement | null>, nav: RefO
     lock.current = [140, 420, 900].map(ms => window.setTimeout(align, ms));
     return true;
   }, [scroller, nav]);
-  return { active, jump };
+  return { active: chapters.some(c => c.id === active) ? active : first, jump };
 }
 
-export function ThemeFeedNav({ navRef, active, onJump, items, inDesk }: {
+export function ThemeFeedNav({ navRef, active, onJump, items, inDesk, chapters = THEME_CHAPTERS }: {
   navRef: RefObject<HTMLElement | null>;
+  chapters?: ThemeChapterMeta[];
   active: ThemeChapterId;
   onJump: (id: ThemeChapterId | null, focus?: boolean) => boolean;
   items: Record<ThemeChapterId, { short: string; state: ChapterState }>;
   /** 只在焦点落在题材页里时接 Shift+↓/↑，别的页面元素（顶栏、抽屉）不抢 */
   inDesk: (e: KeyboardEvent) => boolean;
 }) {
-  const order = THEME_CHAPTERS.map(c => c.id);
+  const order = chapters.map(c => c.id);
+  useEffect(() => {
+    const nav = navRef.current;
+    const item = nav?.querySelector<HTMLElement>('[aria-current="location"]');
+    if (!nav || !item || nav.scrollWidth <= nav.clientWidth) return;
+    const left = item.getBoundingClientRect().left - nav.getBoundingClientRect().left;
+    if (left < 0 || left + item.offsetWidth > nav.clientWidth) nav.scrollLeft += left - (nav.clientWidth - item.offsetWidth) / 2;
+  }, [active, navRef, chapters]);
   const free = (e: KeyboardEvent) => inDesk(e) && !(e.target instanceof HTMLElement && e.target.closest("[role='dialog'], [data-row-nav], table, input, select, textarea"));
   useHotkey("shift+down", e => free(e) && (onJump(stepChapter(order, active, 1)), true), { description: "题材详情下一章", group: "题材" });
   useHotkey("shift+up", e => free(e) && (onJump(stepChapter(order, active, -1)), true), { description: "题材详情上一章", group: "题材" });
@@ -93,7 +101,7 @@ export function ThemeFeedNav({ navRef, active, onJump, items, inDesk }: {
         onJump(next, false);
         navRef.current?.querySelector<HTMLElement>(`[data-nav="${next}"]`)?.focus();
       }}>
-      {THEME_CHAPTERS.map(c => {
+      {chapters.map(c => {
         const item = items[c.id];
         return <a key={c.id} href={`#${chapterDomId(c.id)}`} data-nav={c.id} aria-current={active === c.id ? "location" : undefined}
           onClick={event => {

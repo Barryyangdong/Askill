@@ -16,6 +16,7 @@ import { ThemeReviewTab } from "./ThemeReview";
 import { Notice } from "@/components/ui/Notice";
 import { errorSummary } from "./errorSummary";
 import type { ViewTabProps } from "./WeeklyTab";
+import type { FeedLayout } from "./customize/feedLayout";
 
 type Mode = "review" | "manage";
 const modes: {key: Mode; label: string}[] = [{key: "review", label: "题材复盘"}, {key: "manage", label: "题材管理"}];
@@ -73,7 +74,7 @@ export function reviewSources(result: ReviewTiersResult | undefined, day: string
   return Array.from(sources.values()).sort((a, b) => b.stocks.length - a.stocks.length || a.name.localeCompare(b.name, "zh-CN"));
 }
 
-export function ThemeWorkspace(props: ViewTabProps) {
+export function ThemeWorkspace(props: ViewTabProps & { panelLayout?: FeedLayout }) {
   const {day} = props;
   const catalog = useThemeCatalog();
   const activeReview = useRef<{name: string; id?: string; date: string} | null>(null);

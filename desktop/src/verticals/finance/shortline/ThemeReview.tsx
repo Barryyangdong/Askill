@@ -1,5 +1,5 @@
 import { CohortButton } from "@/shortline/CohortReview";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { ThemeExpectations, findExpectation } from "./ThemeDayContext";
 import { DataState } from "@/components/ui/DataState";
@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import { JourneyLink } from "@/components/JourneyLink";
 import { ROTATION_CALIBER, ThemeRotationSection, type ThemeCell } from "./ThemeRotationPanel";
 import type { ViewTabProps } from "./WeeklyTab";
+import type { FeedLayout } from "./customize/feedLayout";
 import { useThemeHistoryMembers } from "./themeHistoryMembers";
 import { StockLink } from "@/components/StockLink";
 import { openStock, useStockDrawer, type StockMeta } from "@/lib/stockDrawer";
@@ -215,6 +216,7 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
 }
 
 interface ThemeReviewProps extends ViewTabProps {
+  panelLayout?: FeedLayout;
   longWindow?: boolean; onWindowChange?: (long:boolean)=>void;
   selectedTheme?: string; selectedThemeId?: string; selectedDate?: string;
   onActiveTheme?: (name:string,id:string|undefined,date:string)=>void;
@@ -222,7 +224,13 @@ interface ThemeReviewProps extends ViewTabProps {
   managedThemes?: ThemeCatalogEntry[];
 }
 
-export function ThemeReviewTab({ day, selectedTheme, selectedThemeId, selectedDate, onSelectTheme, onManageTheme, onActiveTheme, managedThemes = [], longWindow=false, onWindowChange }: ThemeReviewProps) {
+export function ThemeReviewTab({ day, panelLayout, selectedTheme, selectedThemeId, selectedDate, onSelectTheme, onManageTheme, onActiveTheme, managedThemes = [], longWindow=false, onWindowChange }: ThemeReviewProps) {
+  const orderKey = panelLayout?.order.join(",") ?? "";
+  const chapters = useMemo(() => {
+    const visible = [...new Set(orderKey.split(","))].flatMap(id => THEME_CHAPTERS.find(c => c.id === id) ?? []);
+    return visible.length ? visible : THEME_CHAPTERS;
+  }, [orderKey]);
+  const overview = panelLayout?.overview !== false;
   const [choice, setChoice] = useState<{reviewDay:string; cell:ThemeCell; id?:string}>();
   const desk_ = useThemeDesk({ day, longWindow, selectedTheme, selectedThemeId, selectedDate, managedThemes,
     local: choice?.reviewDay === day ? { cell: choice.cell, id: choice.id } : undefined });
@@ -233,7 +241,7 @@ export function ThemeReviewTab({ day, selectedTheme, selectedThemeId, selectedDa
   type Pane = "topics" | "detail";
   const [pane,setPane] = useState<Pane>(selectedTheme ? "detail" : "topics");
   const [memberScope,setMemberScope] = useState<"day" | "history">("day");
-  const showHistory = memberScope === "history" && !identity;
+  const showHistory = memberScope === "history" && !identity && chapters.some(c => c.id === "members");
   const history = useThemeHistoryMembers(name, [...dates.filter(d => d < date),date], showHistory);
   const [directory,setDirectory] = useState(Boolean(selectedThemeId));
   const [search,setSearch] = useState("");
@@ -242,7 +250,7 @@ export function ThemeReviewTab({ day, selectedTheme, selectedThemeId, selectedDa
   const feedNav = useRef<HTMLElement>(null);
   useEffect(() => {
     if (detailsScroll.current) detailsScroll.current.scrollTop = 0;
-  },[identity,name,date]);
+  },[identity,name,date,orderKey]);
   const matrixHasSelection = rows.some(r => r.tag === name);
   useEffect(() => {
     if (identity || (name && rot && (!longWindow || extendedNow?.panel) && !matrixHasSelection)) setDirectory(true);
@@ -299,8 +307,8 @@ export function ThemeReviewTab({ day, selectedTheme, selectedThemeId, selectedDa
   const pending = busy ? <DataState loading skeleton="text" rows={4} className="p-3" /> : <DataState status="empty" emptyText="该交易日暂无题材样本。" className="p-3" />;
 
   // 读数：页头格局（不随所选题材变）+ 右栏每章一句话（规则在 themeReadings.ts）
-  const landscape = useMemo(() => landscapeReadout(rot?.dates?.at(-1) === day ? rows : null, tree), [rot, rows, tree, day]);
-  const strength = useMemo(() => strengthRows(rot?.dates?.at(-1) === day ? rows : null, tree), [rot, rows, tree, day]);
+  const landscape = useMemo(() => overview ? landscapeReadout(rot?.dates?.at(-1) === day ? rows : null, tree) : null, [overview, rot, rows, tree, day]);
+  const strength = useMemo(() => overview ? strengthRows(rot?.dates?.at(-1) === day ? rows : null, tree) : [], [overview, rot, rows, tree, day]);
   const expectation = findExpectation(notes, name, date, identity)?.content ?? null;
   const chapterInput: ThemeChapterInput = {
     node: detail.node ?? null, count: trend?.series[desk_.index] ?? null, highest: trend?.highest[desk_.index] ?? null,
@@ -313,11 +321,34 @@ export function ThemeReviewTab({ day, selectedTheme, selectedThemeId, selectedDa
     short: readouts[c.id].short,
     state: (c.id === "news" || c.id === "outlook" ? "ready" : detailLoading ? "loading" : readouts[c.id].sentence ? "ready" : "missing") as ChapterState,
   }])) as Record<ThemeChapterId, { short: string; state: ChapterState }>;
-  const spy = useChapterSpy(detailsScroll, feedNav, `${identity ?? name}:${date}`);
+  const spy = useChapterSpy(detailsScroll, feedNav, `${identity ?? name}:${date}:${orderKey}`, chapters);
   const pickStrength = (tag: string) => select({ tag, date: day });
 
+  const content: Record<ThemeChapterId, () => ReactNode> = {
+    trend: () => <>
+      <ThemeReadingsBand desk={desk_} />
+      {managed?.description && <p className="px-3 pb-2 pt-2 text-body text-2">{managed.description}</p>}
+      {managed && <div className="flex flex-wrap gap-1 px-3 py-2" role="group" aria-label="题材历史涨停与板高">{dates.map((d,i) =>
+        <button key={d} aria-pressed={d===date} onClick={() => select({tag:name,date:d},identity)}
+          className="rounded px-2 py-1 text-left text-caption text-2 hover:bg-layer aria-pressed:bg-selected aria-pressed:text-1">
+          <time className="num">{d.slice(5)}</time><span className="num block">{trend?.series[i] ?? "—"} 只 · {trend?.highest[i] ?? "—"} 板</span>
+        </button>)}</div>}
+      <ThemePriceChart day={date} name={name} members={all} compact/>
+    </>,
+    members: () => <div className="theme-desk-members">
+      <ThemeMembers key={`${date}:${identity ?? name}:${showHistory}`} {...detailProps} linked history={showHistory ? history : undefined}/>
+    </div>,
+    drivers: () => <DriversList key={`${date}:${identity ?? name}`} desk={desk_} />,
+    news: () => <LazyMount root=".theme-detail-scroll" minHeight={160} margin={240} eager={hasThemeNews(date)}>
+      <ThemeNews key={"news:" + date} day={date} name={name} members={all} />
+    </LazyMount>,
+    outlook: () => <div className="theme-outlook-wrap">
+      <ThemeExpectations key={`outlook:${identity ?? name}:${date}`} name={name} identity={identity} date={date} dates={dates.filter(d => d <= date)} trend={trend} notes={notes} onSave={setNotes}/>
+    </div>,
+  };
+
   return <div ref={desk} className="theme-review-desk" data-pane={pane}>
-    <LandscapeBand readout={landscape} loading={busy} strength={strength} selected={identity ? undefined : name} onSelect={pickStrength} />
+    {landscape && <LandscapeBand readout={landscape} loading={busy} strength={strength} selected={identity ? undefined : name} onSelect={pickStrength} />}
     <div className="theme-desk-columns">
       <aside ref={rail} aria-label="题材导航" className="theme-desk-rail panel">
         <div className="theme-desk-source">
@@ -354,37 +385,12 @@ export function ThemeReviewTab({ day, selectedTheme, selectedThemeId, selectedDa
         </header>
         <div className="theme-detail-scroll" ref={detailsScroll} tabIndex={0} aria-label="题材分析内容">
         {name ? <>
-          <ThemeFeedNav navRef={feedNav} active={spy.active} onJump={spy.jump} items={navItems} inDesk={inDesk} />
-          <ThemeChapter id="trend" readout={readouts.trend} pending={detailLoading}>
-            <ThemeReadingsBand desk={desk_} />
-            {managed?.description && <p className="px-3 pb-2 pt-2 text-body text-2">{managed.description}</p>}
-            {managed && <div className="flex flex-wrap gap-1 px-3 py-2" role="group" aria-label="题材历史涨停与板高">{dates.map((d,i) =>
-              <button key={d} aria-pressed={d===date} onClick={() => select({tag:name,date:d},identity)}
-                className="rounded px-2 py-1 text-left text-caption text-2 hover:bg-layer aria-pressed:bg-selected aria-pressed:text-1">
-                <time className="num">{d.slice(5)}</time><span className="num block">{trend?.series[i] ?? "—"} 只 · {trend?.highest[i] ?? "—"} 板</span>
-              </button>)}</div>}
-            <ThemePriceChart day={date} name={name} members={all} compact/>
-          </ThemeChapter>
-          <ThemeChapter id="members" readout={readouts.members} pending={detailLoading}
-            tools={!identity && <Tabs variant="segment" size="sm" label="股票样本范围" value={memberScope} onChange={setMemberScope}
+          <ThemeFeedNav navRef={feedNav} chapters={chapters} active={spy.active} onJump={spy.jump} items={navItems} inDesk={inDesk} />
+          {chapters.map(({ id }) => <ThemeChapter key={id} id={id} readout={readouts[id]} pending={navItems[id].state === "loading"}
+            tools={id === "members" && !identity && <Tabs variant="segment" size="sm" label="股票样本范围" value={memberScope} onChange={setMemberScope}
               options={[{ key: "day", label: "当日涨停" }, { key: "history", label: "历史活跃股" }]} />}>
-            <div className="theme-desk-members">
-              <ThemeMembers key={`${date}:${identity ?? name}:${showHistory}`} {...detailProps} linked history={showHistory ? history : undefined}/>
-            </div>
-          </ThemeChapter>
-          <ThemeChapter id="drivers" readout={readouts.drivers} pending={detailLoading}>
-            <DriversList key={`${date}:${identity ?? name}`} desk={desk_} />
-          </ThemeChapter>
-          <ThemeChapter id="news" readout={readouts.news} pending={false}>
-            <LazyMount root=".theme-detail-scroll" minHeight={160} margin={240} eager={hasThemeNews(date)}>
-              <ThemeNews key={"news:" + date} day={date} name={name} members={all} />
-            </LazyMount>
-          </ThemeChapter>
-          <ThemeChapter id="outlook" readout={readouts.outlook} pending={false}>
-            <div className="theme-outlook-wrap">
-              <ThemeExpectations key={`outlook:${identity ?? name}:${date}`} name={name} identity={identity} date={date} dates={dates.filter(d => d <= date)} trend={trend} notes={notes} onSave={setNotes}/>
-            </div>
-          </ThemeChapter>
+            {content[id]()}
+          </ThemeChapter>)}
         </> : pending}</div>
       </section>
     </div>

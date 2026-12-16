@@ -122,7 +122,7 @@ function cellChanged(c: Cell): boolean {
   return Math.abs(delta) >= def.eps - 1e-12;
 }
 
-export function MetricBand({ data, extra, onlyChanges = false }: { data: ReviewData; extra?: BandFallback; onlyChanges?: boolean }) {
+export function MetricBand({ data, extra, onlyChanges = false, showLadderLink = true }: { data: ReviewData; showLadderLink?: boolean; extra?: BandFallback; onlyChanges?: boolean }) {
   const { day, R, breadth: B, parts } = data;
   const history = useReviewHistory(day);
   const limits = useLimitSeries(day);
@@ -170,7 +170,7 @@ export function MetricBand({ data, extra, onlyChanges = false }: { data: ReviewD
     { key: "broken", label: "炸板率", hint: "真炸板率 = 炸板未回封 ÷(涨停 + 炸板未回封);封板率 = 涨停 ÷(涨停 + 炸板)", has: broken != null, pending: histWaiting || extraWaiting, change: "brokenRate",
       value: <Num value={broken == null ? null : broken * 100} digits={1} unit="%" />, cur: broken, prev: br.prev, kind: "rate", higherHotter: false, percentile: br.percentile,
       sub: S?.sealRate != null ? <span className="text-3">封板率 {(S.sealRate * 100).toFixed(1)}%</span> : undefined },
-    { key: "highest", label: "最高连板", has: highest != null, pending: waitingFor("limits") || extraWaiting || histWaiting, href: "#review-ladder", change: "highest",
+    { key: "highest", label: "最高连板", has: highest != null, pending: waitingFor("limits") || extraWaiting || histWaiting, href: showLadderLink ? "#review-ladder" : undefined, change: "highest",
       value: <Num value={highest} digits={0} unit=" 板" />, cur: highest, prev: top.prev, kind: "count", higherHotter: true, percentile: top.percentile },
     { key: "money", label: "昨涨停今中位", hint: "昨天涨停的那批今天逐只算涨跌幅的中位数(赚钱效应)", has: money != null, pending: histWaiting || extraWaiting, change: "moneyMedian",
       value: <Num value={money} unit="%" signed colorBy="sign" />, cur: money, prev: me.prev, kind: "pct", higherHotter: true, percentile: me.percentile },

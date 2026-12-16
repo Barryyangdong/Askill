@@ -7,6 +7,28 @@ import { withRenderer, textOf } from "./helpers/render.ts";
 const data = JSON.parse(readFileSync(new URL("./fixtures/shortline-2026-10-09.json", import.meta.url), "utf8"));
 const done = (result: unknown) => ({state: "done", result, status: "ok", why: ""});
 
+test("题材复盘自定义：格局条可隐藏，目录与章节同序，首个可见章节高亮，未选章节不渲染", async () => {
+  await withRenderer(async r => {
+    const { ThemeWorkspace } = await r.load("/src/verticals/finance/shortline/ThemeWorkspace.tsx");
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const { AiPageProvider } = await r.load("/src/core/ai/pageContext.tsx");
+    const render = (order?: string[]) => r.html(() => createElement(MemoryRouter, { initialEntries: ["/shortline/themes?theme=固态电池"] },
+      createElement(AiPageProvider, {}, createElement(ThemeWorkspace, { day: data.date, panelLayout: order && { order, overview: false, wide: [] } }))), {});
+    const chapters = (html: string) => [...html.matchAll(/data-chapter="([^"]+)"/g)].map(m => m[1]);
+    const normal = render();
+    assert.match(normal, /aria-label="题材格局"/);
+    assert.deepEqual(chapters(normal), ["trend", "members", "drivers", "news", "outlook"]);
+    const custom = render(["drivers", "members", "drivers", "removed"]);
+    assert.doesNotMatch(custom, /aria-label="题材格局"|读数与走势|题材消息|预期与实测/);
+    assert.match(custom, /data-nav="drivers" aria-current="location"/);
+    assert.deepEqual([...custom.matchAll(/data-nav="([^"]+)"/g)].map(m => m[1]), ["drivers", "members"]);
+    assert.deepEqual(chapters(custom), ["drivers", "members"]);
+    assert.match(textOf(custom), /驱动线索.*成分股.*驱动线索.*成分股.*当日涨停.*历史活跃股/);
+    assert.match(custom, /aria-label="题材导航"/);
+    assert.doesNotMatch(render(["news"]), /股票样本范围/);
+  });
+});
+
 test("联动股票栏点股票打开个股抽屉（不在表格里展开一行），收盘及区间涨幅可排序", async () => {
   await withRenderer(async r => {
     const { ThemeMembers } = await r.load("/src/verticals/finance/shortline/ThemeReview.tsx");

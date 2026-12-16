@@ -829,7 +829,7 @@
     ],
     "headers": {
       "content-type": "application/json; charset=utf-8",
-      "content-length": "269",
+      "content-length": "398",
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
       "x-content-type-options": "nosniff",
@@ -856,6 +856,18 @@
           "value": null
         },
         "chart-settings": {
+          "revision": 0,
+          "value": null
+        },
+        "panel-order": {
+          "revision": 0,
+          "value": null
+        },
+        "panel-history": {
+          "revision": 0,
+          "value": null
+        },
+        "panel-detail": {
           "revision": 0,
           "value": null
         }

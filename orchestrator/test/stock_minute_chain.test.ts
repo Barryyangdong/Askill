@@ -74,7 +74,7 @@ interface Call { endpoint: string; codes: string[]; parts: string[] }
 const ok = (boards: SeriesBoard[]) => ({ envelope: { status: "ok", extra: { result: { boards } } }, fetched_at: new Date().toISOString() });
 const fail = (why: string) => ({ envelope: { status: "failed", errors: [{ error: why }] }, fetched_at: new Date().toISOString() });
 const FUND = { date: DAY, points: [{ time: "09:30", main_net_yuan: -1e6, super_net_yuan: null, big_net_yuan: null }, { time: "09:31", main_net_yuan: 2e6, super_net_yuan: null, big_net_yuan: null }] };
-const minuteOf = (sym: string, vendor: "tx" | "em"): SeriesBoard["minute"] => ({ date: DAY, prev_close: 10, points: [
+const minuteOf = (_sym: string, vendor: "tx" | "em"): SeriesBoard["minute"] => ({ date: DAY, prev_close: 10, points: [
   { time: "09:30", price: 10, volume_cum: 100, amount_cum: 100_000, ...(vendor === "em" ? { avg: 10 } : {}) },
   { time: "09:31", price: 10.2, volume_cum: 300, amount_cum: 304_000, ...(vendor === "em" ? { avg: 10.133 } : {}) },
 ] });

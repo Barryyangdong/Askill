@@ -130,7 +130,7 @@ export function LevelSummary({ levels, selected, day }: { levels: readonly Ladde
   })}</div>;
 }
 
-export function TopicExplorer({ day, panels, onThemes }: { day: string; panels: TodayPanels; onThemes: (tag?: string) => void }) {
+export function TopicExplorer({ day, panels, onThemes, showLadderLink = true }: { day: string; showLadderLink?: boolean; panels: TodayPanels; onThemes: (tag?: string) => void }) {
   const [tag, setTag] = useState<string>();
   const selection = useMarketSelection();
   const detail = useRef<HTMLElement>(null);
@@ -159,7 +159,7 @@ export function TopicExplorer({ day, panels, onThemes }: { day: string; panels: 
     <Trend day={day} cycle={panels.cycle} />
     <TopicMap rows={rows} selected={selected} select={select} empty={themes.state==="loading"?"正在读取…":tree?.reason||"当日暂无涨停题材"} />
     <section className="mo-panel mo-ladder">
-      <div className="mo-head"><h3><ListTree size={15}/>连板梯队</h3><a href="#review-ladder" className="mo-tool">完整天梯 <ArrowUpRight size={14} /></a></div>
+      <div className="mo-head"><h3><ListTree size={15}/>连板梯队</h3>{showLadderLink && <a href="#review-ladder" className="mo-tool">完整天梯 <ArrowUpRight size={14} /></a>}</div>
       {levels.length ? <LevelSummary levels={levels} selected={selected} day={day} />
         : <small>{ladder.state === "loading" ? "正在取天梯…" : board?.reason || (board?.available && board.total_limit_up === 0 ? "当日无涨停股" : "天梯读数暂缺")}</small>}
     </section>

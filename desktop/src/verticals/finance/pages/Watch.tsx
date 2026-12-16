@@ -27,7 +27,8 @@ import { TemplateBar, TemplatePicker, WatchBoardView, useTemplateActions } from 
 import { WatchDataProvider, useWatchSource } from "@/shortline/watch/WatchData";
 import { useWatchThemes } from "@/shortline/watch/themesData";
 import { watchChip, watchStatus } from "@/shortline/watch/status";
-import { useBoardStore, useReplayStore, useShownTemplate } from "@/shortline/watch/stores";
+import { useBoardStore, useReplayStore } from "@/shortline/watch/stores";
+import { templateOf } from "@/shortline/watch/templates";
 import { usePageTradingDay, watchView } from "@/lib/tradingDay";
 import { ImmersiveEntry } from "@/immersive/entry";
 import { TODAY_ROUTE } from "@/immersive/statsRoute";
@@ -61,9 +62,9 @@ export function Watch({ date: dateProp, stage: stageProp }: WatchProps = {}) {
   const closeData = useCallback(() => setDrawer(false), []);
   // 「数据」抽屉开着时问一份题材资金流读数，拿每块数据此刻用的源和各源成败（和资金流面板同一份缓存）
   const srcThemes = useWatchThemes(drawer && !date, SOURCE_PARTS);
-  const template = useShownTemplate();
+  const template = useBoardStore(s => templateOf(s.doc, s.activeId));
   // 屏上有哪些面板：按当前模版（决定问题材读数的哪几块、问不问持仓读数）
-  const templatePanels = useMemo(() => template.items.map(it => it.panel).join(","), [template.items]);
+  const templatePanels = useMemo(() => [...template.items.map(it => it.panel), ...(template.deck ? ["allThemes", "flow", "vaneMarket"] : [])].join(","), [template.items, template.deck]);
   const panels = useMemo(() => templatePanels.split(",").filter(Boolean), [templatePanels]);
   const { data, livePoll, liveIntraday } = useWatchSource({ date, forcedStage: stage, boardPoll: "always", onOpenData: openData, panels });
   const replay = data.replay;
@@ -121,7 +122,7 @@ export function Watch({ date: dateProp, stage: stageProp }: WatchProps = {}) {
   </>;
 
   const shellRef = useRef<HTMLDivElement>(null);
-  useWheelRouting(shellRef);
+  useWheelRouting(shellRef, !editing);
 
   return (
     <div ref={shellRef} className="today-shell watch-shell" data-form="board" data-collapsed={collapsed ? "true" : undefined}>
@@ -157,7 +158,7 @@ export function Watch({ date: dateProp, stage: stageProp }: WatchProps = {}) {
           {replay && <><ReplayBar replay={replay} /><ReplaySnapshot replay={replay} frame={data.frame} /></>}
           <TemplateBar />
           <div ref={captureRef} className="watch-capture" data-watch-capture>
-            {template.builtin && !editing && <MarketDeck data={data} />}
+            {(template.deck ?? template.builtin) && <MarketDeck data={data} items={template.items} />}
             <WatchBoardView />
           </div>
         </WatchDataProvider>
