@@ -124,13 +124,16 @@ def test_sina_bse_breadth_refuses_half_lists_and_broken_rows(monkeypatch):
         sina.sina_bse_breadth()
 
 
-def test_sina_index_daily_rounds_to_two_decimals_and_skips_bad_bars(monkeypatch):
-    bars = [{"day": "2026-12-15", "close": "824.551"}, {"day": "bad", "close": "1"}, {"day": "2026-12-16", "close": "827.724"},
-            {"day": "2026-12-17", "close": "0"}]
+def test_sina_index_daily_rounds_half_up_like_eastmoney_and_skips_bad_bars(monkeypatch):
+    # 12-17 实测的三天:新浪三位小数正好是 5 结尾,东财公布的是进上去的;浮点 round 会少 0.01
+    bars = [{"day": "2026-09-21", "close": "1058.175"}, {"day": "2026-10-15", "close": "967.505"}, {"day": "bad", "close": "1"},
+            {"day": "2026-12-15", "close": "824.545"}, {"day": "2026-12-16", "close": 827.724}, {"day": "2026-12-17", "close": "0"},
+            {"day": "2026-12-18", "close": "abc"}, {"day": "2026-12-19", "close": None}, {"day": "2026-12-20", "close": "NaN"}]
     asked = []
     monkeypatch.setattr(sina, "http_get", lambda url, params=None, **_k: asked.append(params) or _Resp(json.dumps(bars)))
     rows = sina.sina_index_daily("bj899050", 320)
-    assert [(r["date"], r["close"]) for r in rows] == [("2026-12-15", 824.55), ("2026-12-16", 827.72)]
+    assert [(r["date"], r["close"]) for r in rows] == [
+        ("2026-09-21", 1058.18), ("2026-10-15", 967.51), ("2026-12-15", 824.55), ("2026-12-16", 827.72)]
     assert asked[0]["symbol"] == "bj899050" and asked[0]["datalen"] == "320" and asked[0]["scale"] == "240"
     for bad in ("899050", "bj89905", "hk00700"):
         with pytest.raises(ValueError):
