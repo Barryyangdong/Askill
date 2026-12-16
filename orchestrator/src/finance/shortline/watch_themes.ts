@@ -32,9 +32,10 @@ import { marketQuotes, marketScanMeta, type MarketQuote } from "./market_scan.ts
 import { marketDrivenElsewhere, writePrivateJson } from "./monitor_state.ts";
 import { gateRead, type GateReadings, type GateRead } from "./open_gate.ts";
 import {
-  aggregateThemes, divergentThemes, limitStateOf, mainThemeOf, sharesPerVolume, symbolOf, mainlineOf, marketBreadth, quoteMap, rolesOf, strongestThemes, themeDayCount, themeHistory, themeMembers, todays, withGrades,
+  aggregateThemes, divergentThemes, limitStateOf, mainThemeOf, symbolOf, mainlineOf, marketBreadth, quoteMap, rolesOf, strongestThemes, themeDayCount, themeHistory, themeMembers, todays, withGrades,
   type DayRow, type LadderInfo, type LimitState, type MarketBreadth, type PanelDay, type QuoteMap, type ThemeDay, type ThemeMembers, type ThemeStat,
 } from "./theme_calc.ts";
+import { noDataOf, seriesChain, stockMinuteLine, type SeriesPart, type SeriesResult } from "./series_chain.ts";
 import { cooling, describeRecord, humanReason, noteFallback, recordSource, runChain, sourceRecords, SOURCE_LABEL, IFACE_LABEL, type SourceId, type SourceRecord, type Tried } from "./source_fallback.ts";
 import { applyEmMap, emCall, emMapFile, emMapRunning, emSummary, emSymbol, kickEmMap, readEmMap, type EmMap, type EmSummary } from "./theme_em_supplement.ts";
 import { ownThemeKline } from "./theme_kline.ts";
@@ -440,14 +441,11 @@ async function loadIndices(ctx: ServiceContext, fresh: boolean, fetch: Fetch, si
   return q.size ? { data: q } : { none: "指数行情是空的" };
 }
 
-interface SeriesResult { boards: { code: string; errors: Record<string, string>;
-  minute?: { date: string; prev_close: number | null; points: { time: string; price: number; volume_cum: number | null; amount_cum?: number }[] };
-  fund?: { date: string; points: { time: string; main_net_yuan: number | null; super_net_yuan: number | null; big_net_yuan: number | null }[] };
-  kline?: { bars: { date: string; open: number; close: number; high: number; low: number; volume: number | null }[] } }[] }
-
 async function loadSeries(ctx: ServiceContext, codes: string[], fetch: Fetch, signal: AbortSignal, nowMs: () => number = Date.now): Promise<{ data: SeriesRaw } | { none: string }> {
   const r = await fetch(ctx, { endpoint: "tx_board_series", args: { codes, parts: ["fund"] }, consistency: { mode: "fresh" }, signal });
   const res = resultOf<SeriesResult>(r.envelope);
+  // 腾讯回得好好的、只是这些板块还没有分钟资金流（开盘前）：不算腾讯坏了，不进冷却
+  if (noDataOf(r.envelope) !== null) return { none: "板块分钟资金流是空的" };
   if (failed(r.envelope) || !res) { const raw = failedNote(r.envelope) || "板块分钟资金流没取到"; recordSource(ctx.dataRoot, "tencent", "fund", false, raw, nowMs()); throw new Error(humanReason(raw) ?? raw); }
   recordSource(ctx.dataRoot, "tencent", "fund", true, null, nowMs());
   const by = new Map<string, { time: string; net_yuan: number }[]>();
@@ -1445,64 +1443,6 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
 
 const TENCENT_INDEX_NOTE = "腾讯板块指数（腾讯编的指数，不是成分股流通市值加权）";
 const EM_INDEX_NOTE = "东财板块指数（东财编的指数，按名称对上的东财板块，成分和算法都和题材名单不同）";
-type Part = "minute" | "kline" | "fund";
-type SeriesBoard = SeriesResult["boards"][number];
-const PART_IFACE: Record<Part, "minute" | "kline" | "fund"> = { minute: "minute", kline: "kline", fund: "fund" };
-
-/**
- * 分时 / 日线 / 分钟资金流按 腾讯 → 东财 push2 的顺序取：腾讯一次把要的几样取了，缺哪样再问东财要哪样；
- * 冷却中的源跳过；每样各自记成败，返回每样用的谁、试过谁。
- */
-async function detailSeries(ctx: ServiceContext, codes: { tx: string | null; em: string | null; emWhy?: string }, parts: Part[], fetch: Fetch, signal: AbortSignal, nowMs: number):
-  Promise<{ got: Partial<Record<Part, { board: SeriesBoard; source: SourceId }>>; tried: Record<Part, Tried[]>; why: Partial<Record<Part, string>> }> {
-  const got: Partial<Record<Part, { board: SeriesBoard; source: SourceId }>> = {};
-  const tried: Record<Part, Tried[]> = { minute: [], kline: [], fund: [] };
-  const why: Partial<Record<Part, string>> = {};
-  const steps: { source: SourceId; code: string | null; endpoint: string; skip: string }[] = [
-    { source: "tencent", code: codes.tx, endpoint: "tx_board_series", skip: "腾讯没有这个板块（东财独有的题材）" },
-    { source: "em_push2", code: codes.em, endpoint: "em_board_series", skip: codes.emWhy ?? "没有对应的东财板块" },
-  ];
-  const failedBy: Partial<Record<Part, SourceId[]>> = {};
-  for (const step of steps) {
-    const left = parts.filter((p) => !got[p]);
-    if (!left.length) break;
-    if (!step.code) { for (const p of left) tried[p].push({ source: step.source, label: SOURCE_LABEL[step.source], state: "skipped", reason: step.skip }); continue; }
-    const ask: Part[] = [];
-    for (const p of left) {
-      const c = cooling(ctx.dataRoot, step.source, PART_IFACE[p], nowMs);
-      if (c) { const cr = humanReason(c.reason); tried[p].push({ source: step.source, label: SOURCE_LABEL[step.source], state: "cooling", reason: cr }); why[p] = `${SOURCE_LABEL[step.source]}在冷却：${cr ?? ""}`; }
-      else ask.push(p);
-    }
-    if (!ask.length) continue;
-    let board: SeriesBoard | null = null, err = "";
-    try {
-      const r = await fetch(ctx, { endpoint: step.endpoint, args: { codes: [step.code], parts: ask, count: 120 }, signal });
-      const res = resultOf<SeriesResult>(r.envelope);
-      board = failed(r.envelope) || !res?.boards[0] ? null : res.boards[0];
-      if (!board) err = failedNote(r.envelope) || "序列没取到";
-    } catch (e) {
-      if (signal.aborted) throw e;
-      err = e instanceof Error ? e.message.slice(0, 600) : "序列没取到";
-    }
-    for (const p of ask) {
-      if (board?.[p]) {
-        got[p] = { board, source: step.source };
-        recordSource(ctx.dataRoot, step.source, PART_IFACE[p], true, null, nowMs);
-        tried[p].push({ source: step.source, label: SOURCE_LABEL[step.source], state: "used", reason: null });
-        for (const f of failedBy[p] ?? []) noteFallbackSafe(ctx.dataRoot, f, PART_IFACE[p], step.source, nowMs);
-      } else {
-        const raw = board?.errors[p] || err || "没取到";
-        recordSource(ctx.dataRoot, step.source, PART_IFACE[p], false, raw, nowMs);
-        const r = humanReason(raw) ?? "没取到";
-        tried[p].push({ source: step.source, label: SOURCE_LABEL[step.source], state: "failed", reason: r });
-        (failedBy[p] ??= []).push(step.source);
-        why[p] = `${SOURCE_LABEL[step.source]}：${r}`;
-      }
-    }
-  }
-  return { got, tried, why };
-}
-const noteFallbackSafe = (dataRoot: string, failedSrc: SourceId, iface: "minute" | "kline" | "fund", used: SourceId, nowMs: number) => { try { noteFallback(dataRoot, failedSrc, iface, used, nowMs); } catch { /* 只是记录 */ } };
 const pctOf = (price: number, prev: number | null) => (prev && prev > 0 ? roundTo((price / prev - 1) * 100, 2) : null);
 const local = (state: Tried["state"], reason: string | null): Tried => ({ source: "local", label: SOURCE_LABEL.local, state, reason });
 const noteOf = (src: SourceId, tx: string, em: string) => (src === "tencent" ? tx : em);
@@ -1532,8 +1472,8 @@ export async function watchDetail(ctx: ServiceContext, body: Record<string, unkn
     const quoteDay = c && !c.shared ? c.day : null;
     const ownK = quoteDay ? ownThemeKline(ctx.dataRoot, def.members, quoteDay, 120, c ? { date: c.day, quotes: c.qmap } : null) : null;
     const ownKOk = !!ownK && ownK.bars.length >= 20;
-    const want: Part[] = ["fund", ...(ownMinute ? [] : ["minute" as const]), ...(ownKOk ? [] : ["kline" as const])];
-    const ser = await detailSeries(ctx, { tx: def.origin === "eastmoney" ? null : code, em: emBoard?.code ?? null, emWhy: "东财板块里没有同名的（按名称映射没对上）" }, want, fetch, signal, nowMs);
+    const want: SeriesPart[] = ["fund", ...(ownMinute ? [] : ["minute" as const]), ...(ownKOk ? [] : ["kline" as const])];
+    const ser = (await seriesChain(ctx, [{ tx: def.origin === "eastmoney" ? null : code, em: emBoard?.code ?? null, emWhy: "东财板块里没有同名的（按名称映射没对上）" }], want, fetch, signal, nowMs, { count: 120 }))[0]!;
     let minute: DetailSeries | null = ownMinute;
     const sm = ser.got.minute;
     if (!minute && sm?.board.minute) minute = { date: sm.board.minute.date, source: noteOf(sm.source, TENCENT_INDEX_NOTE, EM_INDEX_NOTE), points: sm.board.minute.points.map((p) => ({ time: p.time, price: p.price, pct: pctOf(p.price, sm.board.minute!.prev_close) })) };
@@ -1564,23 +1504,21 @@ export async function watchDetail(ctx: ServiceContext, body: Record<string, unkn
     if (!/^\d{6}$/.test(code)) throw new ServiceError("bad_request", "code 要是 6 位股票代码");
     const sym = symbolOf(code);
     if (!sym) throw new ServiceError("bad_request", `${code} 不是沪深北的股票代码`);
-    const ser = await detailSeries(ctx, { tx: sym, em: sym }, ["minute", "kline", "fund"], fetch, signal, nowMs);
+    const ser = (await seriesChain(ctx, [{ tx: sym, em: sym }], ["minute", "kline", "fund"], fetch, signal, nowMs, { count: 120 }))[0]!;
     const q = c?.qmap.get(sym) ?? null;
     const themes = c ? (c.ofStock.get(sym) ?? []).flatMap((tc) => { const d = c.defs.get(tc), x = c.byCode.get(tc);
       return d ? [{ code: tc, name: d.name, level: d.level as number, grade: x?.grade ?? null, grade_label: x?.grade_label ?? null, pct: x?.pct ?? null, limit_up: x?.limit_up ?? null, limit_down: x?.limit_down ?? null }] : []; })
       .sort((a, b) => (b.grade ?? 0) - (a.grade ?? 0) || (b.limit_up ?? 0) - (a.limit_up ?? 0)) : [];
     const sm = ser.got.minute;
-    // 成交量单位各板块不一样（科创板是股、多数是手），按当天数据判一次；判不出就不给均价线
-    const per = sm?.board.minute ? sharesPerVolume(sm.board.minute.points) : null;
-    const minute: DetailSeries | null = sm?.board.minute ? { date: sm.board.minute.date, source: sm.source === "tencent" ? "腾讯分时" : "东财分时", points: sm.board.minute.points.map((p) => {
-      const avg = per !== null && p.amount_cum && p.volume_cum && p.volume_cum > 0 ? p.amount_cum / (p.volume_cum * per) : null;
-      return { time: p.time, price: p.price, pct: pctOf(p.price, sm.board.minute!.prev_close), avg: avg !== null ? roundTo(avg, 3) : null };
-    }) } : null;
+    // 和个股抽屉、个股页同一套口径（series_chain.ts 的 stockMinuteLine）：只留 241 个交易分钟，均价腾讯按累计成交额 ÷ 累计股数、东财用它自己给的
+    const line = sm ? stockMinuteLine(sm.board, sm.source) : null;
+    const minute: DetailSeries | null = sm && line?.date && line.points.length ? { date: line.date, source: sm.source === "tencent" ? "腾讯分时" : "东财分时",
+      points: line.points.map((p) => ({ time: p.time, price: p.price, pct: p.price === null ? null : pctOf(p.price, line.prev_close), avg: p.avg })) } : null;
     const sk = ser.got.kline, sf = ser.got.fund;
     return {
       kind: "stock", code, name: q?.name ?? (c?.u.stocks[sym]?.[0] ?? code),
       quote: q ? { price: q.price, pct: q.pct === null ? null : roundTo(q.pct, 2), open: q.open, high: q.high, low: q.low, last_close: q.last_close, amount_yuan: q.amount === null ? null : Math.round(q.amount * 1e4), limit: limitStateOf(q), quote_time: q.quote_time } : null,
-      themes, minute, minute_reason: minute ? null : ser.why.minute ?? "没取到",
+      themes, minute, minute_reason: minute ? null : line?.gaps[0] ?? ser.why.minute ?? "没取到",
       kline: sk?.board.kline ? { bars: sk.board.kline.bars, source: sk.source === "tencent" ? "腾讯日线（前复权）" : "东财日线（前复权）" } : null, kline_reason: sk?.board.kline ? null : ser.why.kline ?? "没取到",
       fund: sf?.board.fund ? { date: sf.board.fund.date, points: sf.board.fund.points, basis: sf.source === "tencent" ? TENCENT_BASIS : EM_BASIS.split("；")[0]!, source: SOURCE_LABEL[sf.source] } : null, fund_reason: sf?.board.fund ? null : ser.why.fund ?? "没取到",
       tried: ser.tried,
