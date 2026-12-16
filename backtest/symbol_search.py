@@ -2,6 +2,9 @@
 
 给共用搜索框和自选批量粘贴用，不需要模型。优先东财，主源异常或无结果时切换腾讯联想。
 支持中文名、拼音首字母和代码；响应中标明实际来源。
+各来源这次的结果放在输出顶层的 ``source_attempts``（[{source, iface, outcome, note}]，编号同编排器 source_fallback.ts：
+东财 ``em_search``、腾讯 ``tencent``，接口 ``search``）：编排器把它记进全站共用的来源状态（东财联想失败、改用腾讯），
+不回给页面。东财联想取到了但没结果、腾讯却搜到了，东财记「内容不全」。演练关掉的来源记 ``disabled``。
 
 🔴 只留本产品能处理的三地标的：沪深京 A 股（含科创板、创业板）、沪深场内基金（ETF / LOF）、
    港股、美股。指数、板块、期货、期权、债券、场外基金、新三板、其他国家的股票一律不进候选。
@@ -141,23 +144,51 @@ def parse_tencent_suggestions(text: str) -> List[Dict[str, Any]]:
     return rows
 
 
-def _search(query: str, limit: int) -> tuple[List[Dict[str, Any]], str]:
+def _attempt(source: str, outcome: str, note: str = "") -> Dict[str, str]:
+    return {"source": source, "iface": "search", "outcome": outcome, "note": note[:300]}
+
+
+def _failure(source: str, exc: BaseException) -> Dict[str, str]:
+    from source_drill import is_drill_error
+    return _attempt(source, "disabled" if is_drill_error(exc) else "broken", f"{type(exc).__name__}: {exc}")
+
+
+def _search(query: str, limit: int, attempts: Optional[List[Dict[str, str]]] = None) -> tuple[List[Dict[str, Any]], str]:
     from sources.eastmoney import suggest_rows   # 延迟导入：入参校验不需要联网层
+    tried: List[Dict[str, str]] = []
     rows, source, primary_ok = [], "东财搜索联想", False
+    primary_error: Optional[BaseException] = None
     # 东财偶尔一次请求失败；先重试一次再换腾讯 —— 腾讯联想不收北交所，能用东财就用东财
     for _ in range(2):
         try:
             rows = suggest_rows(query, FETCH_COUNT)
             primary_ok = True
             break
-        except Exception:  # noqa: BLE001 — 单源异常交给独立备用源，不向用户暴露解析异常。
+        except Exception as exc:  # noqa: BLE001 — 单源异常交给独立备用源，不向用户暴露解析异常。
+            primary_error = exc
             continue
-    if not rows:
-        try:
-            rows, source = tencent_suggest_rows(query), "腾讯搜索联想"
-        except Exception as exc:  # noqa: BLE001
-            if not primary_ok:
-                raise SearchError("名称搜索服务暂不可用，请稍后重试，或直接输入完整代码") from exc
+    if not primary_ok and primary_error is not None:
+        tried.append(_failure("em_search", primary_error))
+    try:
+        if not rows:
+            try:
+                rows, source = tencent_suggest_rows(query), "腾讯搜索联想"
+            except Exception as exc:  # noqa: BLE001
+                tried.append(_failure("tencent", exc))
+                if primary_ok:
+                    tried.insert(0, _attempt("em_search", "ok", "没有搜到"))
+                else:
+                    raise SearchError("名称搜索服务暂不可用，请稍后重试，或直接输入完整代码") from exc
+            else:
+                if primary_ok:
+                    # 东财接口通了但没搜到：腾讯搜到了就是东财这次的结果不全，都没搜到就是真没有
+                    tried.append(_attempt("em_search", "incomplete" if rows else "ok", "东财没搜到，腾讯搜到了" if rows else "没有搜到"))
+                tried.append(_attempt("tencent", "ok"))
+        else:
+            tried.append(_attempt("em_search", "ok"))
+    finally:
+        if attempts is not None:
+            attempts.extend(tried)
     out: List[Dict[str, Any]] = []
     seen = set()
     for row in rows:
@@ -171,9 +202,9 @@ def _search(query: str, limit: int) -> tuple[List[Dict[str, Any]], str]:
     return out[:limit], source
 
 
-def search(query: str, limit: int = DEFAULT_LIMIT) -> List[Dict[str, Any]]:
-    """主源异常或无结果时自动切换；候选保留原有市场过滤。"""
-    return _search(query, limit)[0]
+def search(query: str, limit: int = DEFAULT_LIMIT, attempts: Optional[List[Dict[str, str]]] = None) -> List[Dict[str, Any]]:
+    """主源异常或无结果时自动切换；候选保留原有市场过滤。attempts 给了就把各来源这次的结果追加进去。"""
+    return _search(query, limit, attempts)[0]
 
 
 def resolve(query: str, matches: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -210,7 +241,7 @@ def resolve(query: str, matches: List[Dict[str, Any]]) -> Dict[str, Any]:
     return {"pick": None, "reason": f"有 {len(matches)} 个可能，请选一个"}
 
 
-def build(req: Dict[str, Any]) -> Dict[str, Any]:
+def build(req: Dict[str, Any], attempts: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
     if "queries" in req:
         qs = req["queries"]
         if not isinstance(qs, list) or not qs:
@@ -220,7 +251,7 @@ def build(req: Dict[str, Any]) -> Dict[str, Any]:
         items = []
         for raw in qs:
             q = _clean_query(raw)
-            matches, source = _search(q, DEFAULT_LIMIT)
+            matches, source = _search(q, DEFAULT_LIMIT, attempts)
             # code：这段文字如果当代码理解是什么（纯字母没搜到时，界面可以让用户确认「就按美股代码加」）
             # resolve 收窄了候选时，它给的 matches 覆盖前面的完整列表
             items.append({"query": q, "code": normalize_code(q), "matches": matches, "source": source, **resolve(q, matches)})
@@ -229,7 +260,7 @@ def build(req: Dict[str, Any]) -> Dict[str, Any]:
     limit = req.get("limit", DEFAULT_LIMIT)
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_LIMIT:
         raise SearchError(f"limit 要是 1 到 {MAX_LIMIT} 的整数")
-    matches, source = _search(q, limit)
+    matches, source = _search(q, limit, attempts)
     return {"query": q, "matches": matches, "source": source}
 
 
@@ -258,12 +289,14 @@ def main() -> None:
     if req.get("action") == "catalog":
         print(json.dumps({"ok": True, "catalog": CATALOG}, ensure_ascii=False))
         return
+    attempts: List[Dict[str, str]] = []
+    tail = lambda: {"source_attempts": attempts[:60]} if attempts else {}  # noqa: E731
     try:
-        result = build(req)
+        result = build(req, attempts)
     except SearchError as exc:
-        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+        print(json.dumps({"ok": False, "error": str(exc), **tail()}, ensure_ascii=False))
         return
-    print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
+    print(json.dumps({"ok": True, "result": result, **tail()}, ensure_ascii=False))
 
 
 if __name__ == "__main__":

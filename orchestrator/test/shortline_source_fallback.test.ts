@@ -9,10 +9,12 @@ import { test } from "node:test";
 
 import "../src/finance/register.ts";
 import type { ServiceContext } from "../src/service.ts";
-import type { MarketQuote } from "../src/finance/shortline/market_scan.ts";
+import { marketQuotes, marketScanMeta, scanDeps, tickMarket, type MarketQuote } from "../src/finance/shortline/market_scan.ts";
 import {
-  COOLDOWN_MS, cooling, describeRecord, errorLogFile, flushSourceStatus, humanReason, recordSource, resetSourceStatus, runChain, sourceRecords, statusFile, SourceStepError,
+  COOLDOWN_MS, cooling, describeRecord, errorLogFile, flushSourceStatus, humanReason, noteAttempts, recordSource, resetSourceStatus, runChain, sourceRecords, statusFile, SourceStepError,
 } from "../src/finance/shortline/source_fallback.ts";
+import { setDrill } from "../src/finance/source_drill.ts";
+import { sourceHourly } from "../src/source_health.ts";
 import { applyEmMap, emMapFile, emSymbol, normName, readEmMap, refreshEmMap, resetEmMap, stripEm } from "../src/finance/shortline/theme_em_supplement.ts";
 import { ownThemeKline, resetThemeKline, weightedDay } from "../src/finance/shortline/theme_kline.ts";
 import { assembleUniverse, resetUniverse, type RankBoardRow, type Universe } from "../src/finance/shortline/theme_universe.ts";
@@ -35,7 +37,7 @@ test("各源成败：失败进 5 分钟冷却，成功清掉；落盘给别的�
   const ctx = tmpCtx();
   try {
     const t0 = at("12:03").getTime();
-    recordSource(ctx.dataRoot, "em_push2", "stock_flow", false, "HTTP 502", t0);
+    recordSource(ctx.dataRoot, "em_push2", "stock_flow", "broken", "HTTP 502", t0);
     assert.ok(cooling(ctx.dataRoot, "em_push2", "stock_flow", t0 + COOLDOWN_MS - 1), "冷却中");
     assert.equal(cooling(ctx.dataRoot, "em_push2", "stock_flow", t0 + COOLDOWN_MS + 1), null, "过了 5 分钟可以再试");
     assert.equal(cooling(ctx.dataRoot, "em_push2", "quotes", t0), null, "按接口分开记");
@@ -46,7 +48,7 @@ test("各源成败：失败进 5 分钟冷却，成功清掉；落盘给别的�
     assert.ok(fs.existsSync(statusFile(ctx.dataRoot)));
     resetSourceStatus();
     assert.ok(cooling(ctx.dataRoot, "em_push2", "stock_flow", t0 + 1000), "从文件读回冷却");
-    recordSource(ctx.dataRoot, "em_push2", "stock_flow", true, null, t0 + 2000);
+    recordSource(ctx.dataRoot, "em_push2", "stock_flow", "ok", null, t0 + 2000);
     assert.equal(cooling(ctx.dataRoot, "em_push2", "stock_flow", t0 + 3000), null, "成功清掉冷却");
     assert.match(describeRecord(sourceRecords(ctx.dataRoot)[0]!, t0 + 3000), /东财 push2 · 逐只主力净额：可用（12:03 取到）/);
   } finally { clean(ctx); }
@@ -76,7 +78,7 @@ test("源状态原因一律转成给人看的中文：Python 异常、HTTP 码�
   const ctx = tmpCtx();
   try {
     const raw = "RuntimeError: push2delay.eastmoney.com HTTP 502;push2.eastmoney.com HTTP 502";
-    const rec = recordSource(ctx.dataRoot, "em_push2", "quotes", false, raw, at("13:28").getTime());
+    const rec = recordSource(ctx.dataRoot, "em_push2", "quotes", "broken", raw, at("13:28").getTime())!;
     assert.equal(rec.reason, "东财实时接口拒绝访问（HTTP 502，2 台主机都一样），多半是本机网络出口不在大陆");
     assert.equal(describeRecord(rec, at("13:29").getTime()), "东财 push2 · 全市场报价：不可用，东财实时接口拒绝访问（HTTP 502，2 台主机都一样），多半是本机网络出口不在大陆；13:28 起冷却到 13:33");
     flushSourceStatus(ctx.dataRoot, at("13:28").getTime());
@@ -116,6 +118,111 @@ test("按顺序试：冷却中的跳过，一步失败换下一步，成功的�
     assert.equal(r4.data, null);
     assert.equal(r4.reason, "腾讯：拒绝访问（HTTP 502）；东财 push2：拒绝访问（HTTP 502）；东财数据页转发：连不上");
   } finally { clean(ctx); }
+});
+
+test("四类结果：内容不全记失败、不进冷却；还没有、参数不对状态不变；每一次都按小时记进统计", () => {
+  const ctx = tmpCtx();
+  try {
+    const t0 = at("10:00").getTime();
+    recordSource(ctx.dataRoot, "tencent", "quotes", "ok", null, t0);
+    const inc = recordSource(ctx.dataRoot, "em_push2", "quotes", "incomplete", "缺 12 只", t0)!;
+    assert.deepEqual([inc.ok, inc.fault, inc.cool_until, inc.fails], [false, "incomplete", null, 1]);
+    assert.equal(cooling(ctx.dataRoot, "em_push2", "quotes", t0 + 1000), null, "内容不全不进冷却：来源是通的");
+    assert.equal(describeRecord(inc, t0), "东财 push2 · 全市场报价：内容不全，缺 12 只（10:00 那次）");
+    const before = sourceRecords(ctx.dataRoot).find((r) => r.source === "tencent")!;
+    assert.deepEqual(recordSource(ctx.dataRoot, "tencent", "quotes", "not_available", "还没开盘", t0 + 1000), before, "还没有：状态不变");
+    assert.deepEqual(recordSource(ctx.dataRoot, "tencent", "quotes", "bad_params", "代码不对", t0 + 2000), before, "参数不对：状态不变");
+    assert.equal(recordSource(ctx.dataRoot, "sina", "quotes", "not_available", null, t0), null, "从没记过的还是没有");
+    const hours = sourceHourly(ctx.dataRoot, { now: new Date(t0) });
+    assert.deepEqual(hours.map((h) => [h.hour, h.source, h.iface, h.ok, h.incomplete, h.not_available, h.bad_params]),
+      [["2026-10-12 10", "em_push2", "quotes", 0, 1, 0, 0], ["2026-10-12 10", "sina", "quotes", 0, 0, 1, 0], ["2026-10-12 10", "tencent", "quotes", 1, 0, 1, 1]]);
+  } finally { clean(ctx); }
+});
+
+test("取数层报来的来源尝试：坏了的进冷却、内容不全的不进；后面取到的补上「已改用谁」；冷却中、演练关掉的没去取、状态不变；编号不认识的不记", () => {
+  const ctx = tmpCtx();
+  try {
+    noteAttempts(ctx.dataRoot, [
+      { source: "em_push2", iface: "limit_pools", outcome: "broken", note: "HTTP 502" },
+      { source: "ths", iface: "limit_pools", outcome: "incomplete", note: "名单少了 3 只" },
+      { source: "em_push2ex", iface: "limit_pools", outcome: "ok", note: "" },
+      { source: "somewhere", iface: "limit_pools", outcome: "broken", note: "x" },
+      { source: "tencent", iface: "quotes", outcome: "cooling", note: "" },
+      { source: "sina", iface: "quotes", outcome: "not_available", note: "" },
+    ], at("10:30"));
+    const recs = new Map(sourceRecords(ctx.dataRoot).map((r) => [`${r.source}|${r.iface}`, r]));
+    assert.deepEqual([...recs.keys()].sort(), ["em_push2ex|limit_pools", "em_push2|limit_pools", "ths|limit_pools"]);
+    const em = recs.get("em_push2|limit_pools")!, ths = recs.get("ths|limit_pools")!;
+    assert.ok(em.cool_until, "坏了：进冷却");
+    assert.equal(ths.cool_until, null, "内容不全：不进冷却");
+    assert.deepEqual([em.fallback_to, ths.fallback_to], ["em_push2ex", "em_push2ex"]);
+    assert.equal(describeRecord(em, at("10:31").getTime()), "东财 push2 · 涨停 / 炸板 / 跌停池：不可用，拒绝访问（HTTP 502）；10:30 起冷却到 10:35；已改用东财涨停池接口");
+    // 演练关掉的(disabled)没去取：状态不变；后面同花顺取到了
+    noteAttempts(ctx.dataRoot, [{ source: "em_push2ex", iface: "limit_pools", outcome: "disabled", note: "演练中：东财已临时关掉（到 11:00）" }, { source: "ths", iface: "limit_pools", outcome: "ok", note: "" }], at("10:32"));
+    const after = new Map(sourceRecords(ctx.dataRoot).map((r) => [`${r.source}|${r.iface}`, r]));
+    assert.equal(after.get("em_push2ex|limit_pools")!.ok, true);
+    assert.equal(after.get("ths|limit_pools")!.ok, true);
+  } finally { clean(ctx); }
+});
+
+test("演练关掉的来源：当作暂时不可用、不去请求，原因写「演练中」；演练造成的失败不记；东财几个编号一起关；到点自动恢复", async () => {
+  const ctx = tmpCtx();
+  try {
+    const t0 = at("14:00").getTime();
+    setDrill(ctx.dataRoot, "tencent", 30 * 60_000, t0);
+    const c = cooling(ctx.dataRoot, "tencent", "minute", t0 + 1000)!;
+    assert.equal(c.drill, true);
+    assert.equal(c.reason, "演练中：腾讯已临时关掉（到 14:30）");
+    assert.equal(cooling(ctx.dataRoot, "em_push2", "minute", t0 + 1000), null, "别的来源照常");
+    const calls: string[] = [];
+    const r = await runChain(ctx.dataRoot, "minute", [
+      { sources: ["tencent"], run: async () => { calls.push("tencent"); return { data: "tx", used: "tencent" as const }; } },
+      { sources: ["em_push2"], run: async () => { calls.push("em_push2"); return { data: "em", used: "em_push2" as const }; } },
+    ], () => t0 + 2000);
+    assert.deepEqual([r.data, r.used, calls, r.tried.map((t) => `${t.source}:${t.state}:${t.reason ?? ""}`)],
+      ["em", "em_push2", ["em_push2"], ["tencent:cooling:演练中：腾讯已临时关掉（到 14:30）", "em_push2:used:"]]);
+    assert.equal(sourceRecords(ctx.dataRoot).some((x) => x.source === "tencent"), false, "演练关掉的不记成失败");
+    // 取数层报回来的演练失败(原因带「演练中」)也不记
+    recordSource(ctx.dataRoot, "sina", "quotes", "broken", "演练中：新浪已临时关掉（到 14:30）", t0);
+    assert.equal(sourceRecords(ctx.dataRoot).some((x) => x.source === "sina"), false);
+    setDrill(ctx.dataRoot, "eastmoney", 10 * 60_000, t0);
+    for (const s of ["em_push2", "em_relay", "em_push2ex", "em_search"] as const) assert.equal(cooling(ctx.dataRoot, s, "quotes", t0 + 1000)?.drill, true, s);
+    assert.equal(cooling(ctx.dataRoot, "local", "quotes", t0 + 1000), null, "本机聚合不属于任何来源");
+    assert.equal(cooling(ctx.dataRoot, "tencent", "minute", t0 + 30 * 60_000 + 1), null, "到点自动恢复");
+  } finally { clean(ctx); }
+});
+
+test("全市场报价：演练关掉腾讯时不去问腾讯，整份由东财 push2 候补补齐（不用再问新浪）；腾讯不记失败", async () => {
+  const ctx = tmpCtx();
+  const real = scanDeps.fetch;
+  try {
+    setDrill(ctx.dataRoot, "tencent", 30 * 60_000);
+    const syms = Array.from({ length: 1000 }, (_, i) => `sh${600000 + i}`);
+    const calls: string[] = [];
+    scanDeps.fetch = (async (_c: ServiceContext, req: { endpoint: string; args?: Record<string, unknown> }) => {
+      calls.push(req.endpoint);
+      if (req.endpoint === "fetch_trade_calendar") return { envelope: { status: "failed", errors: [] } };
+      if (req.endpoint === "cn_market_inventory") {
+        const page = Number(req.args?.page);
+        return { envelope: { status: "ok", extra: { result: { total: 1000, stocks: syms.slice((page - 1) * 100, page * 100).map((symbol) => ({ symbol, name: `名${symbol.slice(-3)}` })) } } } };
+      }
+      if (req.endpoint === "em_quotes_batch") {
+        const codes = req.args?.codes as string[];
+        return { envelope: { status: "ok", evidence: codes.flatMap((c) => [{ record_key: c, field: "price", value: 10 }, { record_key: c, field: "last_close", value: 9.5 }, { record_key: c, field: "quote_time", value: "20261012100000" }]) } };
+      }
+      throw new Error(`不该问 ${req.endpoint}`);
+    }) as unknown as typeof scanDeps.fetch;
+    await tickMarket(ctx, signal, true);
+    const qs = marketQuotes(ctx);
+    assert.equal(qs.length, 1000);
+    assert.ok(qs.every((q) => q.price === 10 && q.source === "东财"), "全部由东财补齐");
+    assert.equal(calls.includes("cn_market_quotes"), false, "腾讯一次都没问");
+    assert.equal(calls.includes("cn_market_quotes_backup"), false, "东财补齐了，新浪不用问");
+    const recs = sourceRecords(ctx.dataRoot);
+    assert.equal(recs.some((r) => r.source === "tencent"), false, "腾讯不记失败");
+    assert.equal(recs.find((r) => r.source === "em_push2" && r.iface === "quotes")?.ok, true);
+    assert.equal(marketScanMeta(ctx).error, null);
+  } finally { scanDeps.fetch = real; clean(ctx); }
 });
 
 // ---------------------------------------------------------------- 题材名单的东财补充

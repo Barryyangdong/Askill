@@ -7,6 +7,9 @@
       → mappers.<mapper>(result, ctx) 产出 evidence / extra / missing → 状态与退出码(0 ok / 2 partial / 3 failed)。
 端点级守卫:enabled=false 或需鉴权而环境变量缺失 → failed + 明确原因(不静默);上游函数抛 DataNotAvailable → failed(该日无数据);
           抛 NotYetPublished(它的子类:当天数据源站还没到发布时刻)→ 同样 failed,另标 extra.not_yet_published。
+失败的原因分类(给编排器按原因记来源健康):extra.fail_kind = bad_params(端点名 / 代码 / 参数不对、端点停用或缺鉴权配置)
+          或 not_available(该日 / 该标的没有数据、还没发布);别的失败不标,按来源坏了算。
+演练:这次取数里被演练开关(source_drill.py)拦下的来源进 extra.drill_blocked,来源尝试里这些来源的「坏了」改记 disabled。
 """
 from __future__ import annotations
 
@@ -26,6 +29,7 @@ from common import atomic_write_json, finish, lib_versions, norm_ticker, now_iso
 from sources._http import DataNotAvailable, NotYetPublished, assert_us_ticker, capture, norm_hk  # noqa: E402
 from core.stdio_utf8 import force_utf8_stdio  # noqa: E402
 import shared_throttle  # noqa: E402
+import source_drill  # noqa: E402
 
 REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
 REGISTRY_PATH = os.path.join(REPO_ROOT, "datasources", "registry.json")
@@ -71,22 +75,26 @@ def run_request(endpoint: str, symbol_in: str = "MARKET", args_text: str = "{}",
     if not ep:
         res = result_skeleton(endpoint, str(symbol_in), "")
         record_error(res, "registry", endpoint, KeyError(f"注册表无端点 {endpoint}"))
+        res["extra"]["fail_kind"] = "bad_params"
         return res
     try:
         symbol, market = resolve_symbol(ep, symbol_in)
     except ValueError as e:
         res = result_skeleton(ep["id"], str(symbol_in), "")
         record_error(res, "input", "symbol", e)
+        res["extra"]["fail_kind"] = "bad_params"
         return res
     res = result_skeleton(ep["id"], symbol, market)
     res["extra"]["endpoint"] = {"layer": ep.get("layer"), "source": ep.get("source"), "compliance": ep.get("compliance"), "title": ep.get("title")}
     if not ep.get("enabled", True):
         record_error(res, ep.get("source", "?"), ep["id"], RuntimeError(f"端点默认禁用({ep.get('disabled_reason', '见 registry')})"))
+        res["extra"]["fail_kind"] = "bad_params"
         return res
     need = ep.get("auth_env")
     if need and not os.environ.get(need):
         where = ";桌面版可在「接入 AI」页填 SEC 联系方式(英文姓名和邮箱)" if need == "VRA_SEC_CONTACT" else ""
         record_error(res, ep.get("source", "?"), ep["id"], RuntimeError(f"端点需要环境变量 {need}(未设置{where})"))
+        res["extra"]["fail_kind"] = "bad_params"
         return res
     try:
         cli_args = json.loads(args_text or "{}")
@@ -97,6 +105,7 @@ def run_request(endpoint: str, symbol_in: str = "MARKET", args_text: str = "{}",
         extra_args.update(cli_args)
     except ValueError as e:
         record_error(res, "input", "args", e)
+        res["extra"]["fail_kind"] = "bad_params"
         return res
 
     mod_name, fn_name = ep["module"], ep["function"]
@@ -116,6 +125,7 @@ def run_request(endpoint: str, symbol_in: str = "MARKET", args_text: str = "{}",
 
     ctx: dict[str, Any] = {"script": ep["id"], "symbol": symbol, "market": market, "source": ep.get("source", mod_name),
                            "endpoint": ep.get("endpoint_label", fn_name), "as_of": None, "timeout": timeout, "ep": ep, "args": extra_args}
+    source_drill.take_blocked()   # 清掉上一次取数里拦下的记录(常驻进程依次处理多个请求)
     try:
         with capture(out_dir, ctx["source"], ctx["endpoint"]) as cap:
             ctx["attempts"] = cap.attempts   # 同一个列表:源函数中途抛错,已经记下的尝试照样进信封
@@ -160,13 +170,21 @@ def run_request(endpoint: str, symbol_in: str = "MARKET", args_text: str = "{}",
         record_error(res, ctx["source"], ctx["endpoint"], e)
         res["extra"]["degraded"] = "该日数据源站还没发布(非错误,到点再取)"
         res["extra"]["not_yet_published"] = True
+        res["extra"]["fail_kind"] = "not_available"
     except DataNotAvailable as e:
         record_error(res, ctx["source"], ctx["endpoint"], e)
         res["extra"]["degraded"] = "该日 / 该标的无数据(非错误)"
+        res["extra"]["fail_kind"] = "not_available"
     except Exception as e:  # noqa: BLE001
         record_error(res, ctx["source"], ctx["endpoint"], e)
         res["extra"]["traceback_tail"] = redact_text(traceback.format_exc()[-600:])
     res["extra"]["raw_files"] = [r.get("raw_ref") for r in ctx.get("raws", []) if r.get("raw_ref")]
+    blocked = source_drill.take_blocked()
+    if blocked:
+        res["extra"]["drill_blocked"] = blocked
+        for a in ctx.get("attempts") or []:
+            if a.get("outcome") == "broken" and source_drill.group_of(str(a.get("source", ""))) in blocked:
+                a["outcome"] = "disabled"
     if ctx.get("attempts"):
         res["extra"]["source_attempts"] = ctx["attempts"]
     res["extra"]["provenance"] = lib_versions(*ep.get("libs", []))

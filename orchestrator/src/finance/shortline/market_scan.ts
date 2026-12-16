@@ -8,6 +8,7 @@ import {recordMarketCycle,marketHealth} from './market_health.ts';
 import {phaseOf,detect,newDetectState,type Alert} from './watch.ts';
 import {monitorLoopElsewhere,writePrivateJson} from './monitor_state.ts';
 import {cooling,noteFallback,recordSource,type SourceId} from './source_fallback.ts';
+import {drillOf,drillText} from '../source_drill.ts';
 
 type Stock={symbol:string;name:string};
 export type MarketQuote=Stock&{price:number|null;pct:number|null;open:number|null;last_close:number|null;high:number|null;low:number|null;amount:number|null;limit_up:number|null;quote_time:string;source?:string;
@@ -50,6 +51,8 @@ export function coverage(stocks:Stock[],quotes:MarketQuote[],expected:number|nul
 }
 function view(ctx:ServiceContext,query:Record<string,string>={}){const s=state(ctx);const term=(query.q??'').trim();const now=Date.now();const rows=s.quotes.filter(q=>!term||q.symbol.includes(term)||q.name.includes(term)).sort((a,b)=>(b.amount??-1)-(a.amount??-1));return {...s,health:marketHealth(ctx.dataRoot,clockOf(new Date()).day),stocks:undefined,quotes:undefined,alerts:alertsOf(ctx),coverage:coverage(s.stocks,s.quotes,s.expected,now),rows:rows.slice(0,200).map(q=>({...q,age_ms:quoteAge(q.quote_time,now)})),matched:rows.length,phase:phaseOf(new Date()),cadence_ms:MARKET_CADENCE_MS,source:'新浪沪深京名单 · 腾讯时间戳报价（失败时新浪备源）',scope_note:'源端名单核验；每轮分批轮询，不是同一时刻的推送快照。停牌或无新成交也计入旧报价，不冒充实时覆盖。'};}
 export function marketQuotes(ctx:ServiceContext){return state(ctx).quotes;}
+/** 取数入口(测试换成假的) */
+export const scanDeps:{fetch:typeof fetchEndpoint}={fetch:fetchEndpoint};
 /** 这一轮扫描是哪天的、什么时候扫完的（盯盘的综合排名用来判断新旧、攒涨速） */
 export function marketScanMeta(ctx:ServiceContext){const s=state(ctx);return {day:s.day,completed_at:s.completed_at,running:s.running||active.has(ctx.dataRoot),error:s.error,expected:s.expected};}
 async function scan(ctx:ServiceContext,signal:AbortSignal){
@@ -57,11 +60,12 @@ async function scan(ctx:ServiceContext,signal:AbortSignal){
  const s=state(ctx),start=Date.now(),day=clockOf(new Date()).day;s.running=true;s.started_at=new Date().toISOString();s.error=null;
  let tradingDay:boolean|null=null;
  try{
-  const cal=await fetchTodayCalendar(ctx,day,fetchEndpoint,signal);tradingDay=cal?.is_today_trading_day??null;
+  const fetch=scanDeps.fetch;
+  const cal=await fetchTodayCalendar(ctx,day,fetch,signal);tradingDay=cal?.is_today_trading_day??null;
   if(s.day!==day||!s.expected||s.stocks.length!==s.expected){
-   const first=result((await fetchEndpoint(ctx,{endpoint:'cn_market_inventory',args:{page:1},consistency:{mode:'fresh'},signal})).envelope);
+   const first=result((await fetch(ctx,{endpoint:'cn_market_inventory',args:{page:1},consistency:{mode:'fresh'},signal})).envelope);
    const total=number(first?.total);if(!total||total<1000||total>10000)throw Error('全市场名单总数未确认');
-   const pages=await pool(Array.from({length:Math.ceil(total/100)-1},(_,i)=>i+2),3,async page=>{try{return result((await fetchEndpoint(ctx,{endpoint:'cn_market_inventory',args:{page},consistency:{mode:'fresh'},signal})).envelope);}catch{return undefined;}});
+   const pages=await pool(Array.from({length:Math.ceil(total/100)-1},(_,i)=>i+2),3,async page=>{try{return result((await fetch(ctx,{endpoint:'cn_market_inventory',args:{page},consistency:{mode:'fresh'},signal})).envelope);}catch{return undefined;}});
    if(signal.aborted)throw Error('采集已中止');
    const stocks=[first,...pages].flatMap(p=>Array.isArray(p?.stocks)?p.stocks as Stock[]:[]);
    s.stocks=[...new Map(stocks.filter(x=>/^(sh|sz|bj)\d{6}$/.test(x.symbol)).map(x=>[x.symbol,x])).values()];s.expected=total;s.inventory_at=new Date().toISOString();s.day=day;
@@ -70,7 +74,7 @@ async function scan(ctx:ServiceContext,signal:AbortSignal){
   const SOURCE_OF:Record<string,string>={cn_market_quotes:'腾讯',em_quotes_batch:'东财',cn_market_quotes_backup:'新浪备源'};
   const fetchBatch=async(batch:Stock[],endpoint='cn_market_quotes'):Promise<string|null>=>{
    try{
-    const r=await fetchEndpoint(ctx,{endpoint,args:{codes:batch.map(x=>x.symbol)},consistency:{mode:'fresh'},signal});
+    const r=await fetch(ctx,{endpoint,args:{codes:batch.map(x=>x.symbol)},consistency:{mode:'fresh'},signal});
     if((r.envelope as {status?:unknown}|null)?.status==='failed'){const why=failedNote(r.envelope)||'没取到';if(endpoint==='cn_market_quotes')s.failed_batches++;return why;}
     for(const row of rowsOf(r.envelope)){
      const stock=batch.find(s=>s.symbol===row.key);if(!stock)continue;
@@ -82,10 +86,12 @@ async function scan(ctx:ServiceContext,signal:AbortSignal){
    }catch(e){if(signal.aborted)throw Error('采集已中止');if(endpoint==='cn_market_quotes')s.failed_batches++;return e instanceof Error?e.message.slice(0,120):'没取到';}
   };
   const batches:Stock[][]=[];for(let i=0;i<s.stocks.length;i+=200)batches.push(s.stocks.slice(i,i+200));
-  const mainErrors=(await pool(batches,3,b=>fetchBatch(b))).filter((x):x is string=>typeof x==='string');
-  // 腾讯是主源，每轮都扫；只记成败（过半批次没取到算这一轮不可用）
-  const txOk=batches.length>0&&mainErrors.length*2<batches.length;
-  recordSource(ctx.dataRoot,'tencent','quotes',txOk,txOk?null:`${mainErrors.length}/${batches.length} 批没取到：${mainErrors[0]??''}`);
+  // 腾讯是主源，每轮都扫；只记成败（过半批次没取到算这一轮不可用）。演练关掉腾讯时不去取、不记，整份交给下面的候补
+  const txDrill=drillOf(ctx.dataRoot,'tencent');
+  const mainErrors=txDrill?batches.map(()=>drillText(txDrill)):(await pool(batches,3,b=>fetchBatch(b))).filter((x):x is string=>typeof x==='string');
+  if(txDrill)s.failed_batches=batches.length;
+  const txOk=!txDrill&&batches.length>0&&mainErrors.length*2<batches.length;
+  if(!txDrill)recordSource(ctx.dataRoot,'tencent','quotes',txOk?'ok':'broken',txOk?null:`${mainErrors.length}/${batches.length} 批没取到：${mainErrors[0]??''}`);
   const missingNow=()=>s.stocks.filter(x=>{const q=quotes.get(x.symbol);return !q||q.price===null||q.price<=0;});
   const missing=missingNow();
   // 补一轮，候补顺序 东财 push2 → 新浪；冷却中的源跳过。只补一轮，不放大整源故障
@@ -95,7 +101,7 @@ async function scan(ctx:ServiceContext,signal:AbortSignal){
     const parts:Stock[][]=[];for(let i=0;i<list.length;i+=size)parts.push(list.slice(i,i+size));
     const errs=(await pool(parts,conc,b=>fetchBatch(b,endpoint))).filter((x):x is string=>typeof x==='string');
     const ok=errs.length<parts.length;
-    recordSource(ctx.dataRoot,source,'quotes',ok,ok?null:errs[0]??'没取到');
+    recordSource(ctx.dataRoot,source,'quotes',ok?'ok':'broken',ok?null:errs[0]??'没取到');
     if(ok&&!txOk)noteFallback(ctx.dataRoot,'tencent','quotes',source);
    };
    await repair('em_push2','em_quotes_batch',100,2);

@@ -375,10 +375,10 @@ async function loadRank(ctx: ServiceContext, quoteDay: string, fetch: Fetch, sig
     const r = await fetch(ctx, { endpoint: "tx_board_rank", args: { board_type: "all" }, consistency: { mode: "fresh" }, signal });
     res = resultOf<RankResult>(r.envelope);
     if (failed(r.envelope) || !res?.boards?.length) throw new Error(failedNote(r.envelope) || "腾讯板块榜没取到");
-    recordSource(ctx.dataRoot, "tencent", "board_rank", true, null, nowMs());
+    recordSource(ctx.dataRoot, "tencent", "board_rank", "ok", null, nowMs());
   } catch (e) {
     const raw = e instanceof Error ? e.message : String(e);
-    if (!signal.aborted) recordSource(ctx.dataRoot, "tencent", "board_rank", false, raw, nowMs());
+    if (!signal.aborted) recordSource(ctx.dataRoot, "tencent", "board_rank", "broken", raw, nowMs());
     throw signal.aborted ? e : new Error(humanReason(raw) ?? "腾讯板块榜没取到");
   }
   const d = /^\d{14}$/.test(res.source_time ?? "") ? `${res.source_time.slice(0, 4)}-${res.source_time.slice(4, 6)}-${res.source_time.slice(6, 8)}` : "";
@@ -404,8 +404,8 @@ async function loadAltFlow(ctx: ServiceContext, fetch: Fetch, signal: AbortSigna
         net_yuan: net, in_yuan: f("board_inflow_sina"), out_yuan: f("board_outflow_sina"), amount_yuan: null });
     }
   }
-  if (!rows.length) { const raw = errors[0] ?? "板块资金流是空的"; recordSource(ctx.dataRoot, "sina", "board_rank", false, raw); throw new Error(humanReason(raw) ?? raw); }
-  recordSource(ctx.dataRoot, "sina", "board_rank", true);
+  if (!rows.length) { const raw = errors[0] ?? "板块资金流是空的"; recordSource(ctx.dataRoot, "sina", "board_rank", "broken", raw); throw new Error(humanReason(raw) ?? raw); }
+  recordSource(ctx.dataRoot, "sina", "board_rank", "ok");
   return { data: { date, rows } };
 }
 
@@ -444,10 +444,11 @@ async function loadIndices(ctx: ServiceContext, fresh: boolean, fetch: Fetch, si
 async function loadSeries(ctx: ServiceContext, codes: string[], fetch: Fetch, signal: AbortSignal, nowMs: () => number = Date.now): Promise<{ data: SeriesRaw } | { none: string }> {
   const r = await fetch(ctx, { endpoint: "tx_board_series", args: { codes, parts: ["fund"] }, consistency: { mode: "fresh" }, signal });
   const res = resultOf<SeriesResult>(r.envelope);
-  // 腾讯回得好好的、只是这些板块还没有分钟资金流（开盘前）：不算腾讯坏了，不进冷却
-  if (noDataOf(r.envelope) !== null) return { none: "板块分钟资金流是空的" };
-  if (failed(r.envelope) || !res) { const raw = failedNote(r.envelope) || "板块分钟资金流没取到"; recordSource(ctx.dataRoot, "tencent", "fund", false, raw, nowMs()); throw new Error(humanReason(raw) ?? raw); }
-  recordSource(ctx.dataRoot, "tencent", "fund", true, null, nowMs());
+  // 腾讯回得好好的、只是这些板块还没有分钟资金流（开盘前）：不算腾讯坏了，不进冷却（记成「还没有」）
+  const none = noDataOf(r.envelope);
+  if (none !== null) { recordSource(ctx.dataRoot, "tencent", "fund", "not_available", none, nowMs()); return { none: "板块分钟资金流是空的" }; }
+  if (failed(r.envelope) || !res) { const raw = failedNote(r.envelope) || "板块分钟资金流没取到"; recordSource(ctx.dataRoot, "tencent", "fund", "broken", raw, nowMs()); throw new Error(humanReason(raw) ?? raw); }
+  recordSource(ctx.dataRoot, "tencent", "fund", "ok", null, nowMs());
   const by = new Map<string, { time: string; net_yuan: number }[]>();
   let date = "";
   for (const b of res.boards) if (b.fund) { date = b.fund.date; by.set(b.code, b.fund.points.flatMap((p) => (p.main_net_yuan === null ? [] : [{ time: p.time, net_yuan: p.main_net_yuan }]))); }

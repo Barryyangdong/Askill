@@ -4,13 +4,15 @@
  *
  * - 一样一样地候补：腾讯一次把要的几样取了，缺哪样再问东财要哪样；冷却中的源跳过（冷却按「源 + 接口」算，不按代码）。
  * - 源站回得好好的、只是没有这只 / 这一天的（代码不对、停牌、北交所没有分钟主力资金；取数层报 DataNotAvailable）：照样问下一家，
- *   但不算源坏了 —— 不记失败、不进冷却，免得点开一只停牌股就让所有票、所有题材都绕开腾讯。
+ *   但不算源坏了 —— 只记成「还没有」，不算失败、不进冷却，免得点开一只停牌股就让所有票、所有题材都绕开腾讯。
+ * - 演练关掉的来源（source_drill.ts）和冷却中的一样跳过，原因写演练。
  * - 一批代码一次问（个股分时后台推送一轮几十只）：每批最多 SERIES_CODES_MAX 只；成败按「这一步、这一样」记一次，有一只取到就算源可用。
  * - `only`：某一样只走哪几个源。口径对不上的源不能当候补（个股分时的主力净流入只用腾讯：东财的主力按它自己的大小单阈值算）。
  */
 import { noteFallbackText } from "../../fallback_notes.ts";
 import type { fetchEndpoint, FetchResult, ServiceContext } from "../../service.ts";
 import { failedNote } from "../schedule.ts";
+import { DRILL_MARK } from "../source_drill.ts";
 import { cooling, humanReason, noteFallback, recordSource, SOURCE_LABEL, type SourceId, type Tried } from "./source_fallback.ts";
 import { sharesPerVolume } from "./theme_calc.ts";
 
@@ -74,7 +76,7 @@ function envelopeError(env: unknown): { text: string; none: boolean } {
   const none = noDataOf(env);
   return none !== null ? { text: none, none: true } : { text: failedNote(env) || "序列没取到", none: false };
 }
-const whyOf = (t: Tried) => (t.state === "cooling" ? `${t.label}在冷却：${t.reason ?? "上次没取到"}` : t.state === "skipped" ? t.reason ?? `${t.label}不适用` : `${t.label}：${t.reason ?? "没取到"}`);
+const whyOf = (t: Tried) => (t.state === "cooling" ? (t.reason?.includes(DRILL_MARK) ? t.reason : `${t.label}在冷却：${t.reason ?? "上次没取到"}`) : t.state === "skipped" ? t.reason ?? `${t.label}不适用` : `${t.label}：${t.reason ?? "没取到"}`);
 const noteFallbackSafe = (dataRoot: string, failedSrc: SourceId, part: SeriesPart, used: SourceId, nowMs: number) => { try { noteFallback(dataRoot, failedSrc, part, used, nowMs); } catch { /* 只是记录 */ } };
 
 /** 按先后候补取一批对象的几样序列；结果和 items 一一对应。只有取消时抛错，别的都写进 tried / why */
@@ -103,7 +105,7 @@ export async function seriesChain(ctx: ServiceContext, items: readonly SeriesIte
       });
       if (want.length) groups.set(want.join(","), [...(groups.get(want.join(",")) ?? []), i]);
     });
-    const ok = new Set<SeriesPart>(), broke = new Map<SeriesPart, string>();
+    const ok = new Set<SeriesPart>(), broke = new Map<SeriesPart, string>(), nodata = new Map<SeriesPart, string>();
     for (const [key, idx] of groups) {
       const want = key.split(",") as SeriesPart[];
       const codes = [...new Set(idx.map((i) => step.code(items[i]!)!))];
@@ -138,7 +140,7 @@ export async function seriesChain(ctx: ServiceContext, items: readonly SeriesIte
             const raw = b ? b.errors?.[p] || "没取到" : err?.text ?? "没取到";
             const none = b ? NO_DATA.test(raw) : !!err?.none;
             o.tried[p].push({ source, label, state: "failed", reason: humanReason(raw.replace(NO_DATA, "")) ?? "没取到" });
-            if (none) continue;
+            if (none) { if (!nodata.has(p)) nodata.set(p, raw.replace(NO_DATA, "")); continue; }
             if (!broke.has(p)) broke.set(p, raw);
             (failedBy[i]![p] ??= []).push(source);
           }
@@ -146,8 +148,9 @@ export async function seriesChain(ctx: ServiceContext, items: readonly SeriesIte
       }
     }
     for (const p of parts) {
-      if (ok.has(p)) recordSource(ctx.dataRoot, source, p, true, null, nowMs);
-      else if (broke.has(p)) recordSource(ctx.dataRoot, source, p, false, broke.get(p)!, nowMs);
+      if (ok.has(p)) recordSource(ctx.dataRoot, source, p, "ok", null, nowMs);
+      else if (broke.has(p)) recordSource(ctx.dataRoot, source, p, "broken", broke.get(p)!, nowMs);
+      else if (nodata.has(p)) recordSource(ctx.dataRoot, source, p, "not_available", nodata.get(p)!, nowMs);
     }
     // 前面没取到的那家，补上「已改用谁」
     out.forEach((o, i) => { for (const p of parts) if (o.got[p]?.source === source) for (const f of failedBy[i]![p] ?? []) noteFallbackSafe(ctx.dataRoot, f, p, source, nowMs); });

@@ -239,6 +239,40 @@ test("工具只拿到自己声明的凭据变量:事件回看拿 SEC 联系方�
   }
 });
 
+test("工具报来的来源尝试:按小时记、记进来源状态(谁坏了、改用了谁),不回给调用方;工具和取数进程同一个数据根", async () => {
+  const ctx = fakeCtx();
+  const { runTool } = await import("../src/service.ts");
+  const { sourceHourly } = await import("../src/source_health.ts");
+  const { resetSourceStatus, sourceRecords } = await import("../src/finance/shortline/source_fallback.ts");
+  fs.mkdirSync(path.join(ctx.repoRoot, "backtest"), { recursive: true });
+  fs.writeFileSync(path.join(ctx.repoRoot, "backtest", "__init__.py"), "");
+  fs.writeFileSync(path.join(ctx.repoRoot, "backtest", "symbol_search.py"), `import os,json
+print(json.dumps({"ok":True,"result":{"root":os.environ.get("VRA_DATA_ROOT")},"source_attempts":[
+ {"source":"em_search","iface":"search","outcome":"broken","note":"HTTP 502"},{"source":"tencent","iface":"search","outcome":"ok","note":""}]}))
+`);
+  try {
+    assert.deepEqual(await runTool(ctx, "search", { query: "寒武纪" }), { ok: true, result: { root: path.resolve(ctx.dataRoot) } });
+    assert.deepEqual(sourceHourly(ctx.dataRoot).map((r) => [r.source, r.iface, r.ok, r.broken]), [["em_search", "search", 0, 1], ["tencent", "search", 1, 0]]);
+    const em = sourceRecords(ctx.dataRoot).find((r) => r.source === "em_search");
+    assert.deepEqual([em?.ok, em?.fallback_to, em?.cool_until !== null], [false, "tencent", true]);
+  } finally { resetSourceStatus(); fs.rmSync(ctx.repoRoot, { recursive: true, force: true }); }
+});
+
+test("取数按原因、按小时记:真取到的记在端点登记的来源上;取数前就被拒的(缺代码)记成参数不对,不算故障", async () => {
+  const ctx = fakeCtx();
+  const { sourceHealth, sourceHourly } = await import("../src/source_health.ts");
+  const registry = JSON.parse(fs.readFileSync(path.join(REPO, "datasources", "registry.json"), "utf8")) as { endpoints: { id: string; source?: string }[] };
+  const source = registry.endpoints.find((e) => e.id === "em_reports")?.source;
+  assert.ok(source);
+  try {
+    await fetchEndpoint(ctx, { endpoint: "em_reports", symbol: "300308", args: { max_pages: 1 }, session: "h1", consistency: { mode: "fresh" } });
+    await assert.rejects(() => fetchEndpoint(ctx, { endpoint: "em_reports" }), (e: unknown) => e instanceof ServiceError && e.code === "missing_symbol");
+    assert.deepEqual(sourceHourly(ctx.dataRoot).map((r) => [r.source, r.iface, r.ok, r.broken, r.bad_params]), [[source, "", 1, 0, 1]]);
+    const row = sourceHealth(ctx.dataRoot).find((r) => r.endpoint === "em_reports");
+    assert.deepEqual([row?.success, row?.failed, row?.bad_params, row?.consecutive_failures], [1, 0, 1, 0]);
+  } finally { fs.rmSync(ctx.repoRoot, { recursive: true, force: true }); }
+});
+
 const noAbs = (v: unknown, ctx: ServiceContext) => { const s = JSON.stringify(v); assert.ok(!s.includes(ctx.dataRoot) && !s.includes(ctx.repoRoot) && !s.includes(os.tmpdir()), `返回值含绝对路径:${s.slice(0, 200)}`); };
 
 async function waitUntil(check: () => boolean): Promise<void> {
