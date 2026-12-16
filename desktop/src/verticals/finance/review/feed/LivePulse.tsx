@@ -1,7 +1,5 @@
 /**
- * 盘中时态下的说明条。复盘各查询只有收盘口径，所以页面回落到最近收盘日；
- * 这一条给出当天盘中的几个读数（涨停 / 炸板 / 跌停、上涨 / 下跌家数，取自后端的 review_pulse），
- * 并说明下面是哪一天的数据、给「去今日页」和「切到收盘」两个出口。交易时段每 60 秒取一次。
+ * 只有盘中额外显示当日读数，复盘日和选择原因统一在页头说明。
  */
 import { useQuery } from "@tanstack/react-query";
 import { JourneyLink as Link } from "@/components/JourneyLink";
@@ -10,7 +8,7 @@ import { backend, withSignal, type PageResult } from "@/lib/backend";
 import { cachedQuery, staleRefetch } from "@/lib/query/cached";
 import { queryKeys } from "@/lib/query/keys";
 import { exchangeHeadline, parseReview } from "@/lib/marketReview";
-import { fallbackNotice } from "../tense";
+import { blockWhy } from "../blocks/common";
 import { beijingText } from "../../../../core/lib/beijingTime.ts";
 
 /**
@@ -24,7 +22,7 @@ export const livePulseQuery = cachedQuery<PageResult, void>({
   ttl: page => page.context?.live ? 30_000 : 5 * 60_000,
 });
 
-export function LivePulse({ day, onClose }: { day: string | null; onClose: () => void }) {
+export function LivePulse({ today, onClose }: { today?: string; onClose: () => void }) {
   const read = useQuery({
     ...livePulseQuery.options(),
     // 只有交易时段才值得轮询
@@ -33,36 +31,35 @@ export function LivePulse({ day, onClose }: { day: string | null; onClose: () =>
       return own === false ? retry : retry === false ? own : Math.min(own, retry);
     },
   });
-  // 已有读数时重取失败不盖掉（照旧摆上一次的）
-  const pulse = read.data !== undefined ? { state: "done" as const, page: read.data }
-    : read.isError ? { state: "failed" as const, why: read.error instanceof Error ? read.error.message : String(read.error) }
-    : { state: "loading" as const };
-
-  const page = pulse.state === "done" ? pulse.page : null;
-  const liveNow = page ? Boolean(page.context?.live) : null;
-  const R = page && liveNow ? parseReview(page) : null;
+  const page = read.data;
+  const ctx = page?.context;
+  const contextError = ctx && "error" in ctx && typeof ctx.error === "string" ? ctx.error : "";
+  // 两次请求间可能已经收盘。确认不在交易时段时不补一条空状态，也不把上次的收盘数当成盘中数。
+  if (ctx?.live === false && !contextError && !read.isError) return null;
+  const mismatch = today && (ctx?.review_date ?? ctx?.last_trading_day) !== today;
+  const R = page && ctx?.live && !mismatch && !contextError ? parseReview(page) : null;
   const head = R ? exchangeHeadline(R.breadth) ?? R.breadth : null;
   const S = R?.short;
+  const hasReadings = Boolean(R && [S?.zt, S?.zb, S?.dt, R.breadth?.limitUp, R.breadth?.limitDown, head?.up, head?.down].some(Number.isFinite));
+  const gap = page?.blocks.find(b => b.status !== "ok");
+  const warning = read.isError ? `${hasReadings ? "刷新失败，显示上次盘中读数" : "盘中读数没取到"}：${read.error.message}`
+    : !page ? "" : contextError || (!ctx?.live || mismatch ? "无法核对盘中行情日期，已略过当日读数"
+    : gap ? `${gap.title || "盘中读数"}不完整：${blockWhy(gap)}` : !hasReadings ? "暂无可核验的盘中读数" : "");
   const stamp = page?.oldest_fetched_at ? beijingText(page.oldest_fetched_at, "time") : null;
-  const notice = fallbackNotice(day, liveNow);
   return (
     <div className="feed-pulse" role="status" aria-label="盘中读数">
-      <div className="feed-pulse-live">
-        <span className="status-dot" data-live={liveNow ? "1" : undefined} aria-hidden="true" />
-        <span className="text-1">{liveNow ? "盘中" : liveNow === false ? "未在交易时段" : "盘中"}</span>
-        {stamp && liveNow && <span className="num text-3">{stamp}</span>}
-        {pulse.state === "loading" && <span className="skeleton inline-block h-3 w-40 align-middle" aria-label="盘中读数还在取" />}
-        {pulse.state === "failed" && <span className="text-3">盘中读数没取到</span>}
-        {liveNow && <>
+      {read.isPending && <span aria-label="盘中读数还在取">正在取盘中读数…</span>}
+      {hasReadings && <div className="feed-pulse-live">
+          <span className="text-1"><span className="status-dot mr-1.5" data-live={!read.isError || undefined} aria-hidden="true" />今日盘中</span>
+          {stamp && <span className="num text-3">{stamp}</span>}
           <span className="feed-pulse-item">涨停 <Num value={S?.zt ?? R?.breadth?.limitUp} digits={0} colorBy="up" /></span>
           <span className="feed-pulse-item">炸板 <Num value={S?.zb} digits={0} /></span>
           <span className="feed-pulse-item">跌停 <Num value={S?.dt ?? R?.breadth?.limitDown} digits={0} colorBy="down" /></span>
           {head && <span className="feed-pulse-item">上涨 <Num value={head.up} digits={0} colorBy="up" /> / 下跌 <Num value={head.down} digits={0} colorBy="down" /></span>}
-        </>}
-      </div>
-      <p className="feed-pulse-note"><span className="text-1">{notice.title}</span><span className="feed-pulse-detail">{notice.detail}</span></p>
+      </div>}
+      {warning && <span className="feed-pulse-warning">{warning}</span>}
       <div className="feed-pulse-actions">
-        <Link to="/watch" className="feed-pulse-link">去今日页</Link>
+        <Link to="/watch" className="feed-pulse-link">去盯盘</Link>
         <button type="button" className="feed-pulse-link" onClick={onClose}>切到收盘</button>
       </div>
     </div>

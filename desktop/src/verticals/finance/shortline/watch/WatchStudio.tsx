@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { PanelStudio, revealSavedPanel, type Choice } from "../customize/PanelStudio";
 import { arrange, placeAt } from "../customize/arrange";
 import { BOARD_COLS, TODAY_PANELS, TODAY_SCENES, panelLinks, todayPanelMeta } from "../todayBoard";
@@ -6,14 +6,16 @@ import { BoardGrid } from "./BoardGrid";
 import { sortItems } from "./grid";
 import { LINK_GROUPS } from "./link";
 import { PANEL_ICONS } from "./panelViews";
-import { useBoardStore } from "./stores";
-import { addPanel, defaultItems, panelCounts, TEMPLATE_ITEMS_MAX, TEMPLATE_NAME_MAX, type BoardPanelItem, type BoardTemplate } from "./templates";
+import { draftChanged, useBoardStore } from "./stores";
+import { addPanel, defaultItems, panelCounts, templateNameIssue, TEMPLATE_ITEMS_MAX, TEMPLATE_NAME_MAX, type BoardPanelItem, type BoardTemplate } from "./templates";
 
 const starter: Record<string, [string, number, number][]> = {
   一键精简: [["band", 24, 3], ["breadth", 12, 11], ["alerts", 12, 11], ["liveLadder", 14, 15], ["watchStocks", 10, 15], ["themes", 24, 11]],
   盘前竞价: [["yesterday", 12, 6], ["plan", 12, 6], ["auction", 14, 13], ["auctionTop", 10, 13], ["auctionRank", 12, 13], ["ladderNames", 12, 13]],
   题材跟踪: [["themes", 24, 12], ["allThemes", 8, 18], ["members", 8, 18], ["minute", 8, 9], ["kline", 8, 9], ["flow", 14, 13], ["themeLadder", 10, 13]],
 };
+
+export const watchPresetNames = Object.keys(starter);
 
 export function watchPreset(name: string): BoardPanelItem[] {
   const base = defaultItems();
@@ -32,7 +34,10 @@ function choice(panel: string, id = panel): Choice {
 
 export function WatchStudio({ draft, notes, initial }: { draft: BoardTemplate; notes?: ReactNode; initial?: string }) {
   const s = useBoardStore();
-  const [confirm, setConfirm] = useState(false);
+  const creating = draft.version == null;
+  const issue = templateNameIssue(s.doc, draft.name, draft.id);
+  const changed = draftChanged(s);
+  const saveLabel = creating ? "保存为模板" : "保存布局";
   const items = draft.items;
   const order = sortItems(items);
   const counts = panelCounts(items);
@@ -61,14 +66,18 @@ export function WatchStudio({ draft, notes, initial }: { draft: BoardTemplate; n
   };
   return <PanelStudio title="盯盘" initial={initial} current={current} library={library} add={add} remove={s.remove}
     move={(id, to) => s.setItems(placeAt(items, id, to, BOARD_COLS))}
-    presets={[...Object.keys(starter).map(title => ({ title, run: () => s.setItems(watchPreset(title), false) })),
+    presets={[...watchPresetNames.map(title => ({ title, run: () => s.setItems(watchPreset(title), false) })),
       { title: "恢复默认", run: s.resetDraft }, { title: "清空", run: s.clearDraft }]}
-    undo={s.undo} redo={s.redo} canUndo={s.canUndo} canRedo={s.canRedo} busy={s.saving} blocked={!!s.conflict || !draft.name.trim()}
+    undo={s.undo} redo={s.redo} canUndo={s.canUndo} canRedo={s.canRedo} busy={s.saving} blocked={!!s.conflict || !!issue || !changed} saveLabel={saveLabel}
     cancel={s.cancelEdit} save={async reveal => {
       await s.finishEdit();
       if (reveal && !useBoardStore.getState().draft) revealSavedPanel(`[data-watch-panel="${CSS.escape(reveal)}"]`);
-    }} notes={notes}
-    header={<label className="ps-field">{draft.version == null ? "另存为" : "模版名称"}<input aria-label="模版名称" value={draft.name} maxLength={TEMPLATE_NAME_MAX} onChange={e => s.rename(e.target.value)} /></label>}
+    }} notes={<>{notes}{issue && <p role="alert" className="ps-error">{issue}</p>}</>}
+    header={<div className="wt-name-field">
+      <label className="ps-field">{creating ? "新模板" : "模板名称"}<input aria-label="模板名称" aria-invalid={!!issue} value={draft.name}
+        maxLength={TEMPLATE_NAME_MAX} onChange={e => s.rename(e.target.value)} /></label>
+      {creating && <small>{s.draftBase ? "保留内置看板，" : ""}保存后才创建</small>}
+    </div>}
     hint="拖卡片移动，拖右下角缩放"
     preview={({ selected, pick }) => <>
       {draft.deck && <div className="ps-note">首屏速览 · 固定在面板上方<button type="button" className="ml-auto" onClick={() => s.setDeck(false)}>隐藏速览</button></div>}
@@ -107,9 +116,5 @@ export function WatchStudio({ draft, notes, initial }: { draft: BoardTemplate; n
     options={<>
       <label><input type="checkbox" checked={!!draft.deck} onChange={e => s.setDeck(e.target.checked)} />显示首屏速览</label>
       <label><input type="checkbox" checked={s.draftDefault} disabled={s.doc.defaultId === draft.id} onChange={e => s.setDraftDefault(e.target.checked)} />打开盯盘时默认使用</label>
-      {draft.version != null && (confirm ? <div className="ps-pair">
-        <button type="button" className="ps-delete" onClick={() => void s.removeTemplate()}>确认删除模版</button>
-        <button type="button" onClick={() => setConfirm(false)}>不删</button></div> :
-        <button className="ps-delete" type="button" onClick={() => setConfirm(true)}>删除模版</button>)}
     </>} />;
 }

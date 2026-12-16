@@ -197,6 +197,77 @@ test("盯盘模版：整份版面文档原样存取（含联动选中和服务�
   } finally { clean(ctx); }
 });
 
+test("盯盘模版：改名仅更新名称、时间和版本，改名和删除校验版本，旧保存不能恢复已删除的模版", async () => {
+  const ctx = tmpCtx();
+  const id = "mine";
+  const doc = { ...DOC, deck: true };
+  const save = { action: "save", id, name: "原名", doc };
+  const rename = { action: "rename", id, version: 1, name: " 盘前 " };
+  const conflict = (e: unknown) => e instanceof ServiceError && e.code === "conflict";
+  try {
+    const first = await watchLayoutsAct(ctx, save, signal, sh("16:00"));
+    await watchLayoutsAct(ctx, { action: "set_default", id });
+    await assert.rejects(watchLayoutsAct(ctx, { ...rename, id: BUILTIN_ID }), bad(/内置默认模版不能改/));
+    await assert.rejects(watchLayoutsAct(ctx, { ...rename, name: " " }), bad(/1–30 个字/));
+    await assert.rejects(watchLayoutsAct(ctx, { ...rename, name: "长".repeat(31) }), bad(/1–30 个字/));
+    await assert.rejects(watchLayoutsAct(ctx, { action: "rename", id, name: "未传版本" }), conflict);
+    const changed = await watchLayoutsAct(ctx, { ...rename, doc: { items: [] } }, signal, sh("16:05"));
+    assert.deepEqual(changed.layouts[1], { ...first.layouts[1], name: "盘前", version: 2, updated_at: sh("16:05").toISOString() });
+    assert.equal(changed.default_id, id);
+    await assert.rejects(watchLayoutsAct(ctx, rename), conflict);
+    await assert.rejects(watchLayoutsAct(ctx, { action: "delete", id, version: 1 }), conflict);
+    await assert.rejects(watchLayoutsAct(ctx, { action: "delete", id, version: "2" }), conflict);
+    assert.deepEqual(await watchLayouts(ctx), changed);
+    const gone = await runViewAction(ctx, "shortline_watch_layouts", { action: "delete", id, version: 2 }, signal);
+    assert.deepEqual(gone, { ...first, layouts: [BUILTIN_LAYOUT] });
+    await assert.rejects(watchLayoutsAct(ctx, { ...save, version: 2 }), conflict);
+    await assert.rejects(watchLayoutsAct(ctx, { ...rename, version: 2 }), (e: unknown) => e instanceof ServiceError && e.code === "not_found");
+    assert.deepEqual(await watchLayouts(ctx), gone, "改名或更新失败不会重新生成被删的模版");
+    const created = await watchLayoutsAct(ctx, save);
+    assert.equal(created.layouts[1]!.version, 1, "明确重建时不传版本");
+    assert.deepEqual(await watchLayoutsAct(ctx, { action: "delete", id }), gone, "旧客户端不带版本仍能删除");
+  } finally { clean(ctx); }
+});
+
+test("盯盘模版：同一用户内禁止新增重名，自动复制避开已用名称，并发创建只成功一次", async () => {
+  const ctx = tmpCtx();
+  const duplicate = (e: unknown) => e instanceof ServiceError && e.code === "bad_request" && /换个名字/.test(e.message);
+  const save = { action: "save", name: "开盘", doc: DOC };
+  try {
+    const pair = await Promise.allSettled([watchLayoutsAct(ctx, save), watchLayoutsAct(ctx, { ...save, name: " 开盘　" })]);
+    assert.equal(pair.filter(r => r.status === "fulfilled").length, 1);
+    assert.ok(pair.some(r => r.status === "rejected" && duplicate(r.reason)));
+    const other = await watchLayoutsAct(ctx, { ...save, id: "other", name: "开 盘" });
+    for (const name of [" 开盘 ", BUILTIN_LAYOUT.name]) {
+      await assert.rejects(watchLayoutsAct(ctx, { ...save, name }), duplicate);
+      await assert.rejects(watchLayoutsAct(ctx, { ...save, id: "other", version: 1, name }), duplicate);
+      await assert.rejects(watchLayoutsAct(ctx, { action: "rename", id: "other", version: 1, name }), duplicate);
+      await assert.rejects(watchLayoutsAct(ctx, { action: "copy_builtin", name }), duplicate);
+    }
+    assert.deepEqual(await watchLayouts(ctx), other);
+    await watchLayoutsAct(ctx, { action: "copy_builtin" });
+    await watchLayoutsAct(ctx, { ...save, name: "默认模版 副本 2" });
+    const copied = await watchLayoutsAct(ctx, { action: "copy_builtin" });
+    assert.equal(copied.layouts.at(-1)!.name, "默认模版 副本 3");
+  } finally { clean(ctx); }
+});
+
+test("盯盘模版：历史同名可以沿用原名更新和改成新名，改名后不能再改回占用中的名字", async () => {
+  const ctx = tmpCtx();
+  try {
+    const original = await watchLayoutsAct(ctx, { action: "save", id: "a", name: "历史", doc: DOC });
+    const legacy = { ...original, layouts: [original.layouts[1], { ...original.layouts[1], id: "b" }] };
+    await userStore(ctx.dataRoot).docs.put("watch-layouts", "watch-layouts", JSON.stringify(legacy));
+    const doc = { ...DOC, deck: false };
+    await watchLayoutsAct(ctx, { action: "save", id: "a", version: 1, name: " 历史 ", doc });
+    assert.deepEqual((await watchLayout(ctx, "a")).layout.doc, doc);
+    const changed = await runViewAction(ctx, "shortline_watch_layouts", { action: "rename", id: "b", version: 1, name: "新的" }, signal) as typeof original;
+    assert.deepEqual(changed.layouts.slice(1).map(l => [l.name, l.version]), [["历史", 2], ["新的", 2]]);
+    await assert.rejects(watchLayoutsAct(ctx, { action: "rename", id: "b", version: 2, name: "历史" }), bad(/换个名字/));
+    assert.deepEqual(await watchLayouts(ctx), changed);
+  } finally { clean(ctx); }
+});
+
 test("盯盘模版：只校验基本形状和大小——面板要有面板名和位置、文档不能太大、套数有上限；面板里面的设置不看", async () => {
   const ctx = tmpCtx();
   try {

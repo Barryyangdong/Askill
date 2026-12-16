@@ -32,6 +32,7 @@ export function FeedHero({ heading, readings, loading, meta, notice, map, childr
   const sub = changeSentence(readings);
   const strip = <div className="feed-hero-top">
         {meta && <span className="feed-hero-meta">{meta}</span>}
+        {notice}
         <details>
           <summary>收盘摘要 <ChevronDown size={13} /></summary>
           <div className="feed-hero-line">
@@ -40,7 +41,6 @@ export function FeedHero({ heading, readings, loading, meta, notice, map, childr
           </div>
           {sub && <p className="feed-hero-sub num">{sub}</p>}
         </details>
-        {notice}
       </div>;
   return (
     <div id="review-hero" className="feed-hero">

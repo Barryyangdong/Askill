@@ -39,6 +39,7 @@ interface Props {
   canRedo: boolean;
   busy: boolean;
   blocked?: boolean;
+  saveLabel?: string;
   save: (reveal?: string) => void;
   cancel: () => void;
 }
@@ -166,7 +167,7 @@ export function PanelStudio(p: Props) {
           <button type="button" title="重做 ⇧ ⌘ / Ctrl Z" aria-label="重做" disabled={p.busy || !p.canRedo} onClick={() => { p.redo(); setReveal(n => n + 1); }}><Redo2 /></button>
         </div>
         <Button variant="ghost" disabled={p.busy} onClick={p.cancel}>取消</Button>
-        <Button variant="primary" loading={p.busy} disabled={p.blocked} onClick={save} icon={<Check />}>保存布局</Button>
+        <Button variant="primary" loading={p.busy} disabled={p.blocked} onClick={save} icon={<Check />}>{p.saveLabel ?? "保存布局"}</Button>
       </header>
       {p.notes}
       <div className="ps-tools" inert={p.busy || undefined}>

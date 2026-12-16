@@ -1,13 +1,13 @@
 /**
  * 盯盘的「看板」形态：一块可以自己排版的网格，面板从注册表（todayBoard.ts）取，版面存成模版（templates.ts）。
- * - 模版条：切换模版、编辑模版、新建模版；编辑态工具条：改名、添加面板（面板库）、重置、清空、设为默认、删除模版、取消、完成。
+ * - 模板菜单负责切换与管理。编辑器只改草稿，保存后才创建或更新。
  * - 面板外框（BoardPanel）：标题、联动编号、编辑态的删除；点个股 / 题材时按联动编号选中，同编号的面板跟着换。
  *   单击个股 = 打开右侧个股抽屉（分时、日 K 在抽屉里）并联动选中；⌘ / Ctrl 点击照旧开完整页。
  * 数据来自 WatchData.tsx 的统一数据源（实时或回放帧）。
  */
 import { isImeComposing } from "../../../../core/lib/hotkeys";
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { ChevronDown, GripVertical, Maximize2, Minimize2, LayoutDashboard, Link2, Pencil, Plus, X } from "lucide-react";
+import { GripVertical, Maximize2, Minimize2, LayoutDashboard, Link2, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import type { MenuEntry } from "@/components/ui/OverflowMenu";
 import { ToolbarGroup } from "@/components/ui/Toolbar";
@@ -27,7 +27,8 @@ import { LINK_GROUPS, LINK_NONE, linkCss, linkedOf } from "./link";
 import { LiveBand } from "../TodayDesk";
 import { PANEL_ICONS, WatchPanelView } from "./panelViews";
 import { useBoardStore } from "./stores";
-import { TEMPLATE_MAX, templateOf, userTemplates, type BoardPanelItem, type BoardTemplate, type TemplateDoc } from "./templates";
+import { TemplateButton } from "./TemplateManager";
+import { templateOf, type BoardPanelItem, type BoardTemplate } from "./templates";
 
 /** 格子里的图表跟着格子高：图上面的工具行、标题行、下面的来源行要留出的高度（像素） */
 const CHART_FIT: Record<string, { reserve: number; min: number }> = {
@@ -164,51 +165,22 @@ export function TemplateNotes({ sync, notice, saveError, conflict, onReload, onO
   );
 }
 
-/** 收起时只显示当前名称。整块由原生选择框接收点击，展开时再区分内置和默认。 */
-export function TemplateSwitch({ doc, activeId, onChange, disabled }: {
-  doc: TemplateDoc; activeId: string; onChange: (id: string) => void; disabled: boolean;
-}) {
-  if (doc.templates.length < 2) return null;
-  const shown = templateOf(doc, activeId);
-  return (
-    <label className="watch-template-select" title={`当前模版 · ${shown.name}`}>
-      <span aria-hidden="true">当前</span>
-      <span aria-hidden="true" className="watch-template-name">{shown.name}</span>
-      <ChevronDown aria-hidden="true" />
-      <select aria-label="当前模版" value={shown.id} onChange={e => onChange(e.target.value)} disabled={disabled}>
-        {doc.templates.map(t => <option key={t.id} value={t.id}>{t.name}{t.builtin ? "（内置）" : ""}{t.id === doc.defaultId ? "（默认）" : ""}</option>)}
-      </select>
-    </label>
-  );
-}
-
-/** 始终保留自定义入口，便于关闭编辑器后恢复键盘焦点。 */
-export function TemplatePicker() {
+/** 编辑直接打开编排器，右侧箭头负责切换和管理。 */
+export function TemplatePicker({ open = false, onOpenChange }: { open?: boolean; onOpenChange: (open: boolean) => void }) {
   const s = useBoardStore();
   const hydrate = s.hydrate;
   useEffect(() => { void hydrate(); }, [hydrate]);
-
-  return (
-    <ToolbarGroup label="看板模版" className="watch-template-pick">
-      <TemplateSwitch doc={s.doc} activeId={s.activeId} onChange={s.setActive} disabled={s.saving || !!s.draft} />
-      <CustomizeButton onClick={() => void s.startEdit()} disabled={s.sync !== "server" || !!s.conflict || s.saving}
-        title={s.sync !== "server" ? "连接后可编辑面板" : "选择、排序和调整面板大小"} />
-    </ToolbarGroup>
-  );
+  return <ToolbarGroup label="看板模板" className="watch-template-pick">
+    <CustomizeButton onClick={() => void s.startEdit()} disabled={s.sync !== "server" || !!s.conflict || s.saving || !!s.draft}
+      title={s.sync !== "server" ? "连接后可编辑面板" : "选择、排序和调整面板大小"} />
+    <TemplateButton open={open} onOpenChange={onOpenChange} />
+  </ToolbarGroup>;
 }
 
-/** 「更多」菜单里的两项：编辑模版、新建模版（原来是模版条上的两个按钮；禁用条件和说明照旧） */
-export function useTemplateActions(): MenuEntry[] {
-  const shown = useBoardStore(s => templateOf(s.doc, s.activeId));
-  const full = useBoardStore(s => userTemplates(s.doc).length >= TEMPLATE_MAX);
-  const blocked = useBoardStore(s => s.sync !== "server" || Boolean(s.conflict) || s.saving);
-  const s = useBoardStore.getState();
-  if (s.draft) return [];
-  return [
-    { key: "tpl-edit", label: "编辑模版", icon: <Pencil />, disabled: blocked, onSelect: () => void s.startEdit(),
-      hint: shown.builtin ? "保存时创建副本，保留内置模版" : undefined },
-    { key: "tpl-new", label: "新建模版", icon: <Plus />, disabled: full || blocked, onSelect: () => void s.newTemplate(),
-      hint: full ? `最多 ${TEMPLATE_MAX} 套` : "照当前这套抄一份，接着改" },
+export function useTemplateActions(open: () => void): MenuEntry[] {
+  const editing = useBoardStore(s => Boolean(s.draft));
+  return editing ? [] : [
+    { key: "templates", label: "管理模板", icon: <LayoutDashboard />, onSelect: open, hint: "切换、新建或整理盯盘模板" },
   ];
 }
 

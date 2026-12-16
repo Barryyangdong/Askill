@@ -9,7 +9,7 @@ import { callBackend } from "@/lib/backend";
 import { BOARD_COLS } from "../todayBoard";
 import type { LayoutsView, LockConfig, LockState, LockView } from "../watchTypes";
 import { moveItem, nudgeItem, resizeItem } from "./grid";
-import { selectStock, selectTheme, clearGroup, parseLinkState, type LinkedStock, type LinkState } from "./link";
+import { selectStock, selectTheme, clearGroup, parseLinkState, validGroup, type LinkedStock, type LinkState } from "./link";
 import { beijingClock, defaultLockConfig, legacyLockConfig, parseLockView, sameConfig, sortWindows, staleState, windowsIssue } from "./lockdown";
 import { initialReplay, replayReducer, type ReplayAction, type ReplayState } from "./replay";
 import {
@@ -18,7 +18,7 @@ import {
 } from "./storage";
 import {
   BUILTIN_TEMPLATE_ID, TEMPLATE_MAX, TEMPLATE_NAME_MAX, addPanel, cleanName, defaultItems, docOfLayouts, layoutDocOf, migrationPlan, parseItems, parseTemplateDoc, removePanel,
-  saveTemplate, setPanelLink, setTemplateLinks, templateOf, uniqueName, userTemplates, type BoardPanelItem, type BoardTemplate, type TemplateDoc,
+  sameLayout, templateNameIssue, saveTemplate, setPanelLink, setTemplateLinks, templateOf, uniqueName, userTemplates, type BoardPanelItem, type BoardTemplate, type TemplateDoc,
 } from "./templates";
 
 const call = (path: string, init?: { method?: string; body?: string }) => callBackend<unknown>(path, init);
@@ -32,6 +32,7 @@ export interface TemplateConflict {
   /** 服务端的原话 */
   message: string;
 }
+export type TemplateSeed = Pick<BoardTemplate, "name" | "items" | "deck"> & { asDefault?: boolean };
 export interface BoardStore {
   doc: TemplateDoc;
   /** 正在看哪一套（刷新页面后回到默认那套） */
@@ -63,12 +64,14 @@ export interface BoardStore {
   setActive: (id: string) => void;
   /** 进编辑态。内置模版只在内存里复制，保存前不占名额、不换默认。 */
   initialPanel?: string;
-  startEdit: (initialPanel?: string) => Promise<void>;
+  draftBase: BoardTemplate | null;
+  startEdit: (initialPanel?: string, id?: string) => Promise<void>;
   cancelEdit: () => void;
   finishEdit: () => Promise<void>;
-  newTemplate: () => Promise<void>;
-  removeTemplate: () => Promise<void>;
-  makeDefault: () => Promise<void>;
+  newTemplate: (seed?: TemplateSeed) => Promise<void>;
+  renameTemplate: (id: string, name: string) => Promise<void>;
+  removeTemplate: (id?: string) => Promise<void>;
+  makeDefault: (id?: string) => Promise<void>;
   rename: (name: string) => void;
   resetDraft: () => void;
   clearDraft: () => void;
@@ -78,7 +81,7 @@ export interface BoardStore {
   move: (i: string, x: number, y: number) => void;
   resize: (i: string, w: number, h: number) => void;
   nudge: (i: string, key: "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown", resizing: boolean) => void;
-  /** 联动编号：编辑态改 draft；平时直接改当前模版并保存（内置模版先复制） */
+  /** 内置看板更改联动只进入可撤销草稿，确认保存后才创建模板。 */
   setLink: (i: string, link: number) => Promise<void>;
   /** 联动选中：改得勤，攒一会儿再存；内置模版的选中只记在本机 */
   pickStock: (group: number, stock: LinkedStock | null) => void;
@@ -96,12 +99,20 @@ const HISTORY_LIMIT = 60;
 const newDraftId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
 const EMPTY_LAYOUTS: LayoutsView = { schema: 2, cols: BOARD_COLS, default_id: BUILTIN_TEMPLATE_ID, layouts: [], limits: { layouts: TEMPLATE_MAX, items: 80, doc_bytes: 256 * 1024, name: TEMPLATE_NAME_MAX } };
 
+/** 从内置看板进入编辑后，只有布局或名称真的改变才需要另存。明确新建的模板没有基线。 */
+export function draftChanged({ draft, draftBase, draftDefault, doc }: BoardStore): boolean {
+  if (!draft) return false;
+  return !draftBase || !sameLayout(draft, draftBase) || cleanName(draft.name, "") !== draftBase.name ||
+    (draft.version != null && draftDefault && doc.defaultId !== draft.id);
+}
+
 export function createBoardStore({ remote, storage, debounceMs = 800 }: { remote: LayoutsRemote; storage: KeyValue | null; debounceMs?: number }) {
   const cache = localDocStore(LOCAL_KEYS.templates, storage);
   let builtinLinks: LinkState = parseLinkState(readJson(storage, LOCAL_KEYS.builtinLinks));
   const cached = cache.peek();
   // 本机缓存：切服务端之前存的旧文档也照样先画出来（迁移在第一次连上服务端时做）
   const initialDoc = cached == null ? docOfLayouts(EMPTY_LAYOUTS, { [BUILTIN_TEMPLATE_ID]: builtinLinks }) : parseTemplateDoc(cached);
+  let deferred: TemplateDoc | null = null;
   let asked = false;
   /** 用户自己切过模版：服务端的清单回来后不再跳回默认那套 */
   let touched = false;
@@ -120,7 +131,7 @@ export function createBoardStore({ remote, storage, debounceMs = 800 }: { remote
       const keep: Record<string, LinkState> = { [BUILTIN_TEMPLATE_ID]: builtinLinks };
       for (const id of dirty) { const t = get().doc.templates.find(x => x.id === id); if (t) keep[id] = t.links; }
       const doc = docOfLayouts(view, keep);
-      cache.save(doc);
+      cache.save(deferred ? { ...doc, deferred } : doc);
       const want = activeId ?? (touched || get().draft ? get().activeId : doc.defaultId);
       set({ doc, sync: "server", activeId: doc.templates.some(t => t.id === want) ? want : doc.defaultId });
       return doc;
@@ -140,7 +151,11 @@ export function createBoardStore({ remote, storage, debounceMs = 800 }: { remote
       const raw = cache.peek();
       let out = view, moved = 0;
       if (raw != null) {
-        const plan = migrationPlan(parseTemplateDoc(raw), docOfLayouts(view));
+        // 满额时，把仍待迁移的布局和浏览器缓存一起保存。腾出空间后只补迁剩余的模板。
+        const pending = typeof raw === "object" && "deferred" in raw ? raw.deferred : null;
+        const local = parseTemplateDoc(pending ?? raw);
+        if (pending && typeof pending === "object" && "defaultId" in pending && pending.defaultId === "") local.defaultId = "";
+        const plan = migrationPlan(local, docOfLayouts(view));
         let defaultId: string | null = null;
         for (const [k, t] of plan.create.entries()) {
           const before = docOfLayouts(out);
@@ -148,8 +163,15 @@ export function createBoardStore({ remote, storage, debounceMs = 800 }: { remote
           moved++;
           if (k === plan.defaultIndex) defaultId = added(before, out);
         }
-        if (defaultId) out = await remote.act({ action: "set_default", id: defaultId });
+        if (defaultId && out.default_id === BUILTIN_TEMPLATE_ID) out = await remote.act({ action: "set_default", id: defaultId });
+        if (plan.deferred.length) {
+          const defaultId = plan.deferred.some(t => t.id === local.defaultId) ? local.defaultId : "";
+          deferred = { version: local.version, defaultId, templates: plan.deferred };
+          set({ notice: `已达 ${TEMPLATE_MAX} 套上限，还有 ${plan.deferred.length} 套旧模板保留在此浏览器。腾出位置后刷新页面即可继续同步。` });
+          return out;
+        }
       }
+      deferred = null;
       writeFlag(storage, LOCAL_KEYS.templatesMigrated);
       if (moved) set({ notice: `本机原来存的 ${moved} 套模版已经迁到服务端，以后换浏览器也在。` });
       return out;
@@ -166,34 +188,13 @@ export function createBoardStore({ remote, storage, debounceMs = 800 }: { remote
       }
     });
 
-    /** 当前这套能不能改；内置默认模版先复制成一套用户模版（版面、联动选中照页面上这份），原来默认是内置的就把默认换成它 */
-    const editable = async (): Promise<BoardTemplate | null> => {
-      if (!online()) return null;
-      const cur = current();
-      if (!cur.builtin) return cur;
-      return run(async () => {
-        try {
-          const before = get().doc;
-          const name = uniqueName(before, `${cur.name} 副本`);
-          let view = await remote.act({ action: "copy_builtin", name });
-          const id = added(before, view);
-          if (!id) throw new Error("服务端没有返回复制出来的那一套");
-          // 服务端那份内置版面不带联动编号和选中：照页面上这份补齐
-          view = await remote.act({ action: "save", id, name, doc: layoutDocOf(cur), version: view.layouts.find(l => l.id === id)!.version });
-          const wasDefault = before.defaultId === BUILTIN_TEMPLATE_ID;
-          if (wasDefault) view = await remote.act({ action: "set_default", id });
-          touched = true;
-          const doc = apply(view, id);
-          set({ saveError: null, notice: `内置默认模版只读，已复制成「${name}」并切过去${wasDefault ? "，打开盯盘时先显示它" : ""}。` });
-          return templateOf(doc, id);
-        } catch (e) { fail("内置默认模版没复制成", e); return null; }
-      });
-    };
-
     /** 整份存一套；别处改过 → 记下冲突，页面上留着我这份 */
-    const push = (t: BoardTemplate, what: string) => run(async () => {
+    const push = (t: BoardTemplate, base: BoardTemplate, what: string) => run(async () => {
       try {
-        apply(await remote.act({ action: "save", id: t.id, name: t.name, doc: layoutDocOf(t), version: get().doc.templates.find(x => x.id === t.id)?.version ?? t.version }));
+        // 只跟进排在前面的同布局写入，不能用刚合并的其他设备版本覆盖其布局或名称。
+        const latest = get().doc.templates.find(x => x.id === t.id);
+        const version = latest && latest.name === base.name && sameLayout(latest, base) ? latest.version : t.version;
+        apply(await remote.act({ action: "save", id: t.id, name: t.name, doc: layoutDocOf(t), version }));
         set({ saveError: null, conflict: null });
         mine = null;
         return true;
@@ -230,34 +231,36 @@ export function createBoardStore({ remote, storage, debounceMs = 800 }: { remote
     };
     const past: BoardEdit[] = [], future: BoardEdit[] = [];
     let originalName = "";
+    let alreadyDefault = false;
     const endDraft = () => {
       past.length = future.length = 0;
       mine = null;
-      set({ draft: null, initialPanel: undefined, draftDefault: false, canUndo: false, canRedo: false, conflict: null, saveError: null });
+      set({ draft: null, draftBase: null, initialPanel: undefined, draftDefault: false, canUndo: false, canRedo: false, conflict: null, saveError: null });
     };
-    const beginDraft = (newTemplate: boolean, initialPanel?: string) => {
+    const beginDraft = (create: boolean, initialPanel?: string, id?: string, seed?: TemplateSeed) => {
       const { doc, draft, saving, conflict } = get();
       if (draft || saving || conflict || !online()) return;
-      const from = current();
-      const copying = newTemplate || from.builtin;
+      const from = id ? doc.templates.find(t => t.id === id) : current();
+      if (!from) return;
+      const copying = create || from.builtin;
       if (copying && userTemplates(doc).length >= TEMPLATE_MAX) {
-        set({ saveError: `模版最多 ${TEMPLATE_MAX} 套，先删一套。` });
+        set({ saveError: `已达 ${TEMPLATE_MAX} 套上限，请在「管理模板」中整理后再新建。` });
         return;
       }
-      let name = from.name;
-      if (newTemplate) {
-        let n = userTemplates(doc).length + 1;
-        while (doc.templates.some(t => t.name === `模版 ${n}`)) n++;
-        name = `模版 ${n}`;
-      } else if (from.builtin) name = uniqueName(doc, `${from.name} 副本`);
+      const name = seed?.name ?? (create ? uniqueName(doc, `模版 ${userTemplates(doc).length + 1}`)
+        : from.builtin ? uniqueName(doc, "我的看板") : from.name);
       originalName = name;
+      alreadyDefault = !copying && from.id === doc.defaultId;
+      const next = {
+        ...from, name, deck: seed ? !!seed.deck : from.deck,
+        items: (seed?.items ?? from.items).map(it => ({ ...it })),
+        // 新建、复制只带编排和联动组号，不携带当前选中的个股或题材。
+        links: copying ? {} : { ...from.links },
+        ...(copying ? { id: newDraftId(), builtin: false, version: undefined } : {}),
+      };
       set({
-        draft: {
-          ...from, name, items: from.items.map(it => ({ ...it })), links: { ...from.links },
-          ...(copying ? { id: newDraftId(), builtin: false, version: undefined } : {}),
-        },
-        initialPanel,
-        draftDefault: from.id === doc.defaultId && (!newTemplate || Boolean(from.builtin)),
+        draft: next, draftBase: create ? null : next, initialPanel,
+        draftDefault: seed?.asDefault ?? (from.id === doc.defaultId && (!create || Boolean(from.builtin))),
         saveError: null,
       });
     };
@@ -280,6 +283,9 @@ export function createBoardStore({ remote, storage, debounceMs = 800 }: { remote
     const persistDraft = async (overwrite: boolean) => {
       const { draft, saving, conflict } = get();
       if (!draft || saving || Boolean(conflict) !== overwrite || !online()) return;
+      const issue = templateNameIssue(get().doc, draft.name, draft.id);
+      if (issue) { set({ saveError: issue }); return; }
+      if (!overwrite && !draftChanged(get())) { endDraft(); return; }
       set({ saving: true, saveError: null });
       try {
         await run(async () => {
@@ -293,7 +299,8 @@ export function createBoardStore({ remote, storage, debounceMs = 800 }: { remote
           if (!saved) throw new Error("服务端没有返回保存的模版");
           dirty.delete(id);
           touched = true;
-          if (get().draftDefault && view.default_id !== id) {
+          // 编辑已是默认的模板并不代表要撤销其他设备刚选的新默认。
+          if (get().draftDefault && !alreadyDefault && view.default_id !== id) {
             try {
               view = await remote.act({ action: "set_default", id });
             } catch (e) {
@@ -312,6 +319,35 @@ export function createBoardStore({ remote, storage, debounceMs = 800 }: { remote
         else fail("模版没存上", e);
       } finally { set({ saving: false }); }
     };
+    const manage = async (action: "rename" | "delete" | "set_default", id: string, raw = "") => {
+      const { doc, saving, draft, conflict, activeId } = get();
+      if (saving || conflict || !online()) return;
+      if (draft && (draft.version == null || draft.id !== id || action !== "delete")) return;
+      const t = doc.templates.find(x => x.id === id);
+      if (!t || (action !== "set_default" && t.builtin)) return;
+      if (action === "set_default" && doc.defaultId === id) return;
+      const name = cleanName(raw, "");
+      if (action === "rename") {
+        const issue = templateNameIssue(doc, raw, id);
+        if (issue) { set({ saveError: issue }); return; }
+        if (name === t.name) return;
+      }
+      set({ saving: true, saveError: null });
+      await run(async () => {
+        try {
+          // 固定用户确认时的版本。排队期间联动同步可能已合并另一标签页的新布局。
+          const version = t.version;
+          if (version == null) throw new Error("模板已变更，请重新加载列表");
+          const view = await remote.act(action === "rename" ? { action, id, name, version }
+            : action === "delete" ? { action, id, version } : { action, id });
+          if (action === "delete") dirty.delete(id);
+          apply(view, action === "delete" && activeId === id ? view.default_id : activeId);
+          if (draft) endDraft();
+        } catch (e) {
+          fail(action === "delete" ? "未能删除模板" : action === "rename" ? "未能重命名" : "没设成默认", e);
+        } finally { set({ saving: false }); }
+      });
+    };
     const editLinks = (fn: (links: LinkState) => LinkState) => {
       const { draft } = get();
       if (get().saving) return;
@@ -328,7 +364,7 @@ export function createBoardStore({ remote, storage, debounceMs = 800 }: { remote
     };
 
     return {
-      doc: initialDoc, activeId: initialDoc.defaultId, draft: null, sync: "pending", notice: null, saveError: null, conflict: null,
+      doc: initialDoc, activeId: initialDoc.defaultId, draft: null, draftBase: null, sync: "pending", notice: null, saveError: null, conflict: null,
       saving: false, draftDefault: false, canUndo: false, canRedo: false,
       setDraftDefault: on => {
         const { doc, draft, saving } = get();
@@ -360,31 +396,15 @@ export function createBoardStore({ remote, storage, debounceMs = 800 }: { remote
       }),
       dismissNotice: () => set({ notice: null, saveError: null }),
       setActive: id => { if (!get().saving && !get().draft && get().doc.templates.some(t => t.id === id)) { touched = true; set({ activeId: id }); } },
-      startEdit: async initial => beginDraft(false, initial),
-      newTemplate: async () => beginDraft(true),
+      startEdit: async (initial, id) => beginDraft(false, initial, id),
+      newTemplate: async seed => beginDraft(true, undefined, undefined, seed),
       cancelEdit: () => { if (get().draft && !get().saving) endDraft(); },
       finishEdit: () => persistDraft(false),
-      removeTemplate: async () => {
-        const { draft, saving } = get();
-        if (saving || (draft && draft.version === undefined) || !online()) return;
-        const t = draft ?? current();
-        if (t.builtin) { set({ saveError: "内置默认模版不能删。" }); return; }
-        set({ saving: true });
-        dirty.delete(t.id);
-        await run(async () => {
-          try {
-            const view = await remote.act({ action: "delete", id: t.id });
-            apply(view, view.default_id);
-            endDraft();
-          } catch (e) { fail("模版没删掉", e); }
-          finally { set({ saving: false }); }
-        });
-      },
-      makeDefault: async () => {
+      renameTemplate: (id, name) => manage("rename", id, name),
+      removeTemplate: id => manage("delete", id ?? get().draft?.id ?? get().activeId),
+      makeDefault: async id => {
         if (get().draft) { get().setDraftDefault(true); return; }
-        if (get().saving || !online()) return;
-        const id = get().activeId;
-        await run(async () => { try { apply(await remote.act({ action: "set_default", id })); set({ saveError: null }); } catch (e) { fail("没设成默认", e); } });
+        await manage("set_default", id ?? get().activeId);
       },
       rename: name => { const d = get().draft; if (d && !get().saving) set({ draft: { ...d, name: name.slice(0, TEMPLATE_NAME_MAX) } }); },
       resetDraft: () => editItems(() => defaultItems(), true),
@@ -396,14 +416,17 @@ export function createBoardStore({ remote, storage, debounceMs = 800 }: { remote
       resize: (i, w, h) => editItems(items => resizeItem(items, i, w, h, BOARD_COLS)),
       nudge: (i, key, resizing) => editItems(items => nudgeItem(items, i, key, resizing, BOARD_COLS)),
       setLink: async (i, link) => {
-        if (get().saving) return;
-        if (get().draft) { editItems(items => setPanelLink(items, i, link)); return; }
-        const t = await editable();
-        if (!t) return;
-        const next = { ...templateOf(get().doc, t.id), items: parseItems(setPanelLink(t.items, i, link)) };
+        if (get().saving || get().conflict || validGroup(link) !== link) return;
+        const t = get().draft ?? current();
+        const items = setPanelLink(t.items, i, link);
+        if (items.every((it, idx) => it.link === t.items[idx]!.link)) return;
+        if (t.builtin) beginDraft(false, i);
+        if (get().draft) { editItems(() => items); return; }
+        if (t.builtin || !online()) return;
+        const next = { ...t, items: parseItems(items) };
         dirty.delete(t.id);
         set({ doc: saveTemplate(get().doc, next) });
-        await push(next, "联动编号没存上");
+        await push(next, t, "联动编号没存上");
       },
       pickStock: (group, stock) => editLinks(links => selectStock(links, group, stock)),
       pickTheme: (group, theme) => editLinks(links => selectTheme(links, group, theme)),

@@ -124,6 +124,35 @@ export const cleanName = (raw: unknown, fallback: string): string => {
   return name || fallback;
 };
 
+/** 内置是来源，默认是打开时的选择。旧记录保留原名，避免用展示名写回服务端。 */
+export const templateTitle = (t: BoardTemplate) => t.builtin ? "完整看板" : t.name;
+
+export function templateNameIssue(doc: TemplateDoc, raw: string, id?: string): string | null {
+  const name = cleanName(raw, "");
+  if (!name) return "请输入模板名称";
+  if (raw.trim().length > TEMPLATE_NAME_MAX) return `名称最多 ${TEMPLATE_NAME_MAX} 个字`;
+  if (doc.templates.some(t => t.id === id && t.name === name)) return null;
+  return doc.templates.some(t => t.id !== id && (t.name === name || templateTitle(t) === name))
+    ? "已有同名模板，请换个名称" : null;
+}
+
+// 只比较用户能编排的内容。版本、请求时间、选中个股等均不会产生新模板。
+export function sameLayout(a: BoardTemplate, b: BoardTemplate) {
+  return !!a.deck === !!b.deck && a.items.length === b.items.length && a.items.every((it, i) => {
+    const t = b.items[i]!;
+    return it.panel === t.panel && it.x === t.x && it.y === t.y && it.w === t.w && it.h === t.h && it.link === t.link;
+  });
+}
+
+export function legacyCopyNote(t: BoardTemplate, doc: TemplateDoc): string | null {
+  if (t.builtin || !/^默认模[板版]\s*副本(?:\s*\d+)?$/.test(t.name)) return null;
+  const base = doc.templates.find(o => o.builtin);
+  if (!base) return null;
+  const diff = sameLayout(t, base) ? "面板配置与内置相同" :
+    sameLayout({ ...t, deck: base.deck }, base) ? "面板与内置相同，未显示首屏速览" : "配置与内置不同";
+  return `旧版编辑或调整联动时可能自动生成。${diff}。`;
+}
+
 const num = (v: unknown, fallback: number) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : fallback);
 
 /** 一组格子读回来：不认识的面板丢掉，「只放一个」的面板留第一个，编号重复的重编，尺寸收进最小值和网格，最后收紧 */
@@ -256,10 +285,11 @@ export function uniqueName(doc: TemplateDoc, wanted: string): string {
  * 本机旧文档里哪些模版要迁到服务端：默认那套没动过（版面还是默认排法、名字没改）就不迁；其余都迁。
  * 返回要新建的模版（名字已避开服务端现有的）和「原来的默认模版对应迁过去的第几个」（-1 = 默认还是内置的）。
  */
-export function migrationPlan(local: TemplateDoc, server: TemplateDoc): { create: { name: string; items: BoardPanelItem[]; links: LinkState }[]; defaultIndex: number } {
+export function migrationPlan(local: TemplateDoc, server: TemplateDoc): { create: { name: string; items: BoardPanelItem[]; links: LinkState }[]; defaultIndex: number; deferred: BoardTemplate[] } {
   const shape = (items: readonly BoardPanelItem[]) => JSON.stringify(unlinked(items));
   const base = shape(defaultItems());
   const create: { name: string; items: BoardPanelItem[]; links: LinkState }[] = [];
+  const deferred: BoardTemplate[] = [];
   let defaultIndex = -1;
   let names: TemplateDoc = server;
   for (const t of local.templates) {
@@ -269,14 +299,14 @@ export function migrationPlan(local: TemplateDoc, server: TemplateDoc): { create
     // 上一次迁到一半断了：服务端已经有一套一模一样的就不再传
     const body = shape(t.items);
     if (server.templates.some(x => !x.builtin && shape(x.items) === body && (x.name === t.name || x.name === "我的默认模版"))) continue;
-    if (userTemplates(names).length >= TEMPLATE_MAX) break;
+    if (userTemplates(names).length >= TEMPLATE_MAX) { deferred.push(t); continue; }
     const name = uniqueName(names, t.name === DEFAULT_TEMPLATE_NAME ? "我的默认模版" : t.name);
     if (local.defaultId === t.id) defaultIndex = create.length;
     // 本机旧模版的联动编号也是当年自动给的：迁过去一律不联动
     create.push({ name, items: unlinked(t.items), links: {} });
     names = { ...names, templates: [...names.templates, { ...t, id: `m${create.length}`, name }] };
   }
-  return { create, defaultIndex };
+  return { create, defaultIndex, deferred };
 }
 
 // ---------------------------------------------------------------- 编辑一套模版里的格子

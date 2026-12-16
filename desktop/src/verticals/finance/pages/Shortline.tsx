@@ -186,7 +186,10 @@ function ReviewWorkspace() {
           </>} />
         : <>
         <WorkspaceJourney date={day} />
-        <PageHeader className={boardShown ? "market-header" : undefined} status={boardShown ? <div className="market-heading" ref={setReviewSlot} /> : undefined} title={tab === "today" ? "市场复盘" : navTitle(`/shortline/${tab}`)} subtitle={headBusy && !day ? "正在确定复盘日…" : !date ? ctx?.review_reason : undefined} actions={reviewActions} actionsLabel="复盘工具" />
+        <PageHeader className={boardShown ? "market-header" : undefined} status={boardShown ? <div className="market-heading" ref={setReviewSlot} /> : undefined}
+          title={tab === "today" ? "市场复盘" : navTitle(`/shortline/${tab}`)}
+          subtitle={headBusy && !day ? "正在确定复盘日…" : tab !== "today" && !date ? ctx?.review_reason : undefined}
+          actions={reviewActions} actionsLabel="复盘工具" />
       </>}
 
       {studio.dialog}
@@ -204,7 +207,8 @@ function ReviewWorkspace() {
       <PageActionSlotContext.Provider value={reports || tab === "verify" ? actionSlot : null}>
       {bad ? <BadDay why={bad} onReset={date ? resetDay : null} />
         : noDay ? <p role="status" className="panel p-6 text-body text-2">没拿到复盘日（{noDay}），先不取数。在顶栏交易日条上选一个日期再看，或点右上角刷新重试。</p>
-        : tab === "today" && marketReady ? <ReviewBoard actions={stickyCustomize} panelLayout={studio.layout} heading={reviewSlot} day={day} date={date} recentDay={live ? null : defaultDay ?? td.latest} mode={live ? "live" : "close"} panels={panels}
+        : tab === "today" && marketReady ? <ReviewBoard actions={stickyCustomize} panelLayout={studio.layout} heading={reviewSlot}
+            context={ctx} day={day} date={date} recentDay={defaultDay ?? (date ? td.latest : day)} mode={live ? "live" : "close"} panels={panels}
             onThemes={tag => pickTab("themes", false, tag)} onVerify={() => pickTab("verify", true)} comparisonSlot={comparisonSlot} />
         : !viewProps ? <p role="status" className="panel p-6 text-body text-3">正在确定复盘日…</p>
         : tab === "themes" ? <ThemeWorkspace panelLayout={studio.layout} key={day} {...viewProps} />

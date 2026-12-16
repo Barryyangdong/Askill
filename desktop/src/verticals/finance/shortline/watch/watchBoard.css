@@ -29,27 +29,6 @@ html[data-watch-collapsed] .workspace-topbar,
 html[data-watch-collapsed] .mobile-tabbar { display: none; }
 .watch-shell[data-collapsed="true"] > .page-header { display: none; }
 
-/* ---------- 模版条 ---------- */
-.watch-template-select {
-  position:relative; display:inline-flex; align-items:center; gap:6px; white-space:nowrap;
-  color:hsl(var(--text-2)); font-size:var(--fs-caption);
-}
-.watch-template-name {
-  max-width:clamp(6em,8vw,11em); overflow:hidden; text-overflow:ellipsis;
-  color:hsl(var(--text-1)); font-size:var(--fs-body); font-weight:500;
-}
-.watch-template-select > svg { flex:none; width:14px; height:14px; }
-.watch-template-select select { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
-.watch-template-select:has(select:focus-visible) { outline:2px solid hsl(var(--accent)); outline-offset:-2px; }
-.watch-template-select:has(select:disabled) { opacity:.6; }
-.watch-template-select select:disabled { cursor:default; }
-.watch-template-pick select option { background:hsl(var(--bg-1)); color:hsl(var(--text-1)); }
-.watch-template-pick .ps-open { height:var(--h-default); }
-@media (pointer:coarse) {
-  .watch-template-pick :is(.watch-template-select,.ps-open) { min-height:40px; }
-  .watch-template-select select { font-size:16px; }
-}
-
 /* ---------- 网格 ---------- */
 .watch-grid { position: relative; min-width: 0; }
 .watch-grid-item {

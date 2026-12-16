@@ -21,41 +21,46 @@ async function app(run: (x: { wrap: (node: ReactNode) => string; text: (node: Re
   });
 }
 
-test("只有内置模版时页头直接自定义面板，更多菜单保留编辑和新建入口", async () => {
+test("只有内置看板时页头不重复显示名称，更多菜单也能打开模板管理", async () => {
   await app(async ({ wrap, load }) => {
     const { TemplateBar, TemplatePicker } = await load(`${DIR}/WatchBoardView.tsx`);
-    const html = wrap(createElement(TemplatePicker, {}));
+    const html = wrap(createElement(TemplatePicker, { onOpenChange: noop }));
     assert.equal(textOf(html), "自定义面板");
-    assert.match(html, /role="group" aria-label="看板模版"/);
+    assert.match(html, /role="group" aria-label="看板模板"/);
     assert.doesNotMatch(html, /<select|当前模版/);
-    // 编辑 / 新建：菜单项（内置模版保存为副本，说明写在菜单项下面）
+    assert.match(html, /aria-label="管理模板" aria-haspopup="dialog"/);
     const T = await load(`${DIR}/Toolbar.tsx`);
     const { useTemplateActions } = await load(`${DIR}/WatchBoardView.tsx`);
-    const Menu = () => createElement(T.WatchMoreMenu, { onCollapse: noop, capture: { target: { current: null }, parts: [] }, extra: useTemplateActions(), defaultOpen: true });
-    assert.match(textOf(wrap(createElement(Menu, {}))), /^编辑模版 保存时创建副本，保留内置模版 新建模版 照当前这套抄一份，接着改 折叠导航/);
+    const Menu = () => createElement(T.WatchMoreMenu, { onCollapse: noop, capture: { target: { current: null }, parts: [] }, extra: useTemplateActions(noop), defaultOpen: true });
+    assert.match(textOf(wrap(createElement(Menu, {}))), /^管理模板 切换、新建或整理盯盘模板 折叠导航/);
     assert.doesNotMatch(textOf(wrap(createElement(TemplateBar, {}))), /添加面板|完成/, "不在编辑态时不出编辑工具");
   });
 });
 
-test("模版切换只在有选择时出现，页头显示正在看的名称，列表单独标明内置和默认", async () => {
+test("模板菜单区分正在用和默认打开，保留旧版副本并解释差异", async () => {
   await app(async ({ wrap, load }) => {
-    const { TemplateSwitch } = await load(`${DIR}/WatchBoardView.tsx`);
-    const builtin = { ...defaultTemplate("t"), id: "builtin", builtin: true };
-    const mine = { ...defaultTemplate("t"), id: "mine", name: "盘中跟踪" };
-    const doc = { version: 2, templates: [builtin, mine], defaultId: mine.id };
-    const render = (activeId: string, templates = doc.templates) => wrap(createElement(TemplateSwitch, {
-      doc: { ...doc, templates }, activeId, onChange: noop, disabled: false,
-    }));
-    assert.equal(render(mine.id, []), "");
-    assert.equal(render(mine.id, [mine]), "");
-    const html = render(builtin.id);
-    assert.match(html, /<select aria-label="当前模版"/);
-    assert.match(textOf(html), /^当前 默认模版 默认模版（内置） 盘中跟踪（默认）$/);
-    assert.match(html, /<option value="builtin" selected="">默认模版（内置）<\/option>/);
-    const personal = render(mine.id);
-    assert.match(textOf(personal), /^当前 盘中跟踪 /);
-    assert.match(personal, /<option value="mine" selected="">盘中跟踪（默认）<\/option>/);
-    assert.equal(render("old"), personal, "当前模版已删除时回到指定的默认模版");
+    const { TemplateManager, TemplateButton } = await load(`${DIR}/TemplateManager.tsx`);
+    const { useBoardStore } = await load(`${DIR}/stores.ts`);
+    const builtin = { ...defaultTemplate("t"), id: "builtin", builtin: true, deck: true };
+    const mine = { ...defaultTemplate("t"), id: "mine", name: "默认模版 副本", deck: true };
+    // 服务端渲染通过 Zustand 的初始快照读取状态。
+    const snapshot = useBoardStore.getInitialState();
+    const backup = { ...snapshot };
+    const render = (t: typeof mine) => {
+      Object.assign(snapshot, { doc: { version: 1, templates: [builtin, t], defaultId: mine.id }, activeId: builtin.id, sync: "server" });
+      return wrap(createElement(TemplateManager, { anchor: { current: null }, close: noop }));
+    };
+    try {
+      const html = render(mine);
+      assert.doesNotMatch(html, /<select/);
+      assert.match(html, /aria-current="true" aria-label="切换到完整看板"/);
+      assert.match(html, /aria-current="false" aria-label="切换到默认模版 副本"/);
+      assert.match(textOf(html), /完整看板 内置.*默认模版 副本 默认.*旧版编辑或调整联动时可能自动生成.*配置与内置相同.*新建模板/);
+      assert.match(textOf(render({ ...mine, deck: false })), /未显示首屏速览/);
+      assert.match(textOf(render({ ...mine, items: [] })), /配置与内置不同/);
+      assert.equal(textOf(wrap(createElement(TemplateButton, { open: false, onOpenChange: noop }))), "完整看板");
+      assert.doesNotMatch(textOf(render({ ...mine, name: "竞价跟踪" })), /可能自动生成/);
+    } finally { Object.assign(snapshot, backup); }
   });
 });
 
@@ -65,7 +70,7 @@ test("编辑器展示全部已选面板、直接移位和撤销，清空后提�
     const draft = defaultTemplate();
     const html = wrap(createElement(WatchStudio, { draft }));
     for (const meta of TODAY_PANELS.filter(p => !p.offDefault)) assert.ok(textOf(html).includes(meta.title), meta.id);
-    for (const name of ["移到第几位", "置顶", "置底", "撤销", "重做", "一键精简", "保存布局", "面板库", "显示首屏速览"]) assert.ok(html.includes(name), name);
+    for (const name of ["移到第几位", "置顶", "置底", "撤销", "重做", "一键精简", "保存为模板", "面板库", "显示首屏速览"]) assert.ok(html.includes(name), name);
     const empty = wrap(createElement(WatchStudio, { draft: { ...draft, items: [] } }));
     for (const meta of TODAY_PANELS) {
       assert.ok(textOf(empty).includes(meta.desc), meta.id);

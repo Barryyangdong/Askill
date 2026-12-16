@@ -22,8 +22,9 @@
  *   各联动编号当前选中的个股与题材 `doc.links`，以及页面以后加的别的键。只校验基本形状和大小（一份最多 256 KB、最多 80 个面板）。
  * - 自带一套内置默认模版（id = "builtin"，不能改、不能删）；用户的模版最多 20 套。
  * - `GET` 列出全部（含各自的 doc）；`GET ?id=` 取一套。
- * - 动作：`save`（整份写。id 已存在 = 改，必须带和服务端一致的 `version`，不一致说明别处改过，拒绝，错误码 conflict；id 不存在或不给 = 新建）、
- *   `delete`、`set_default`、`copy_builtin`（把内置默认复制成一套用户模版）、`reset`（删掉全部用户模版，默认回到内置）。
+ * - 动作：`save` 整份保存，`rename` 仅改名。更新已有模版必须带匹配的 `version`；新建不带版本，可自定 id。
+ *   `delete` 带版本时也核对，旧客户端仍可省略。`set_default` 设默认，`copy_builtin` 复制内置，`reset` 清空用户模版。
+ *   新建和改名不允许与已有模版（含内置）重名；历史同名模版仍可沿用原名更新。
  *
  * ## 自选题材（视图 `shortline_watch_picks`，文件 `<数据根>/shortline/watch-picks.json`）
  * - 盯盘「自选题材」「题材全览」两个面板共用的一份题材清单：`themes` 是 `{ code, name }`（题材代码和当时的名字），最多 40 个，顺序就是显示顺序。
@@ -304,41 +305,62 @@ export async function watchLayoutsAct(ctx: ServiceContext, body: Record<string, 
   // 版本核对和写入在同一次原子更新里
   return userStore(ctx.dataRoot).docs.update("watch-layouts", "watch-layouts", (cur) => {
     const f = layoutsOf(parseJson<Partial<LayoutFile>>(cur));
-    const find = (id: unknown) => { if (id === BUILTIN_ID) throw bad("内置默认模版不能改、不能删；复制一套再改"); const l = f.layouts.find((x) => x.id === id); if (!l) throw new ServiceError("not_found", "没有这套模版"); return l; };
-    const nameOf = (fallback?: string) => {
-      const name = typeof body.name === "string" ? body.name.trim() : fallback ?? "";
+    const target = f.layouts.find(l => l.id === body.id);
+    const requireUserLayout = () => {
+      if (body.id === BUILTIN_ID) throw bad("内置默认模版不能改、不能删；复制一套再改");
+      if (!target) throw new ServiceError("not_found", "没有这套模版");
+      return target;
+    };
+    const checkVersion = (layout: Layout) => {
+      if (typeof body.version !== "number" || body.version !== layout.version) throw new ServiceError("conflict", typeof body.version === "number"
+        ? `这套模版在别处改过了（现在是第 ${layout.version} 版，你手上是第 ${body.version} 版），重新读取后再存`
+        : `改已有的模版要带 version（现在是第 ${layout.version} 版）`);
+    };
+    const taken = (name: string) => name === BUILTIN_LAYOUT.name || f.layouts.some(l => typeof l.name === "string" && l.name.trim() === name);
+    const nameOf = (current?: Layout) => {
+      const name = typeof body.name === "string" ? body.name.trim() : "";
       if (!name || name.length > LAYOUT_NAME_MAX) throw bad(`模版名字要 1–${LAYOUT_NAME_MAX} 个字`);
+      const unchanged = typeof current?.name === "string" && current.name.trim() === name;
+      if (!unchanged && taken(name)) {
+        throw bad(`已有名为「${name}」的模版，请换个名字`);
+      }
+      return name;
+    };
+    const copyName = () => {
+      if (body.name != null) return nameOf();
+      const base = `${BUILTIN_LAYOUT.name} 副本`;
+      let name = base;
+      for (let n = 2; taken(name); n++) name = `${base} ${n}`;
       return name;
     };
     const room = () => { if (f.layouts.length >= LAYOUTS_MAX) throw bad(`最多存 ${LAYOUTS_MAX} 套模版`); };
     const newId = () => crypto.randomUUID().slice(0, 12);
-    if (body.action === "save") {
-      const name = nameOf();
-      const doc = normalizeDoc(body.doc);
-      if (body.id === BUILTIN_ID) find(body.id);
-      const have = typeof body.id === "string" ? f.layouts.find((x) => x.id === body.id) : undefined;
-      if (have) {
-        if (body.version !== have.version) throw new ServiceError("conflict", typeof body.version === "number"
-          ? `这套模版在别处改过了（现在是第 ${have.version} 版，你手上是第 ${body.version} 版），重新读取后再存` : `改已有的模版要带 version（现在是第 ${have.version} 版）`);
-        Object.assign(have, { name, doc, version: have.version + 1, updated_at: now.toISOString() });
-      } else {
-        if (body.id !== undefined && body.id !== null && (typeof body.id !== "string" || !/^[A-Za-z0-9_-]{1,40}$/.test(body.id))) throw bad("id 只能是 1–40 位的字母、数字、- 和 _");
-        room();
-        f.layouts.push({ id: typeof body.id === "string" ? body.id : newId(), name, version: 1, updated_at: now.toISOString(), builtin: false, doc });
-      }
+    if (body.action === "rename" || (body.action === "save" && (target || body.id === BUILTIN_ID))) {
+      const layout = requireUserLayout();
+      checkVersion(layout);
+      layout.name = nameOf(layout);
+      if (body.action === "save") layout.doc = normalizeDoc(body.doc);
+      layout.version++;
+      layout.updated_at = now.toISOString();
+    } else if (body.action === "save") {
+      if (body.version !== undefined) throw new ServiceError("conflict", "这套模版已被删除，请重新读取后再存");
+      if (body.id != null && (typeof body.id !== "string" || !/^[A-Za-z0-9_-]{1,40}$/.test(body.id))) throw bad("id 只能是 1–40 位的字母、数字、- 和 _");
+      room();
+      f.layouts.push({ id: typeof body.id === "string" ? body.id : newId(), name: nameOf(), version: 1, updated_at: now.toISOString(), builtin: false, doc: normalizeDoc(body.doc) });
     } else if (body.action === "copy_builtin") {
       room();
-      f.layouts.push({ id: newId(), name: nameOf(`${BUILTIN_LAYOUT.name} 副本`), version: 1, updated_at: now.toISOString(), builtin: false, doc: structuredClone(BUILTIN_LAYOUT.doc) });
+      f.layouts.push({ id: newId(), name: copyName(), version: 1, updated_at: now.toISOString(), builtin: false, doc: structuredClone(BUILTIN_LAYOUT.doc) });
     } else if (body.action === "delete") {
-      const l = find(body.id);
+      const l = requireUserLayout();
+      if (body.version !== undefined) checkVersion(l);
       f.layouts = f.layouts.filter((x) => x !== l);
       if (f.default_id === l.id) f.default_id = BUILTIN_ID;
     } else if (body.action === "set_default") {
-      if (body.id !== BUILTIN_ID) find(body.id);
+      if (body.id !== BUILTIN_ID) requireUserLayout();
       f.default_id = body.id as string;
     } else if (body.action === "reset") {
       f.layouts = []; f.default_id = BUILTIN_ID;
-    } else throw bad("action 只能是 save、copy_builtin、delete、set_default 或 reset");
+    } else throw bad("action 只能是 save、rename、copy_builtin、delete、set_default 或 reset");
     return { body: JSON.stringify(f), result: layoutsView(f) };
   });
 }

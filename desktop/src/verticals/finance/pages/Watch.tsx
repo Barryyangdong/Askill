@@ -42,7 +42,7 @@ import "../shortline/watch/watchBoard.css";
  * - 看板：可以自己拖动、缩放、增删面板的网格，版面存成模版；面板默认不联动，自己选了同一个联动编号的才共用选中的个股和题材（shortline/watch/WatchBoardView.tsx）；
  * - 全屏看板：「沉浸式 Shift+F」进 /watch/immersive（immersive/TodayImmersive.tsx）。
  * 原来还有一种上下滚动的「信息流」，2026-12-10 按使用者的意思去掉了：盯盘就是看板（旧链接里的 ?form= 不再起作用）。
- * 页头：标题旁是状态芯片（点开看完整状态）和「数据与口径」入口；右侧一行工具栏：模版下拉｜回放、封盘｜语音、刷新、更多（编辑 / 新建模版、折叠导航、全屏、分享截图）｜主按钮「沉浸式」。
+ * 页头：标题旁是状态芯片（点开看完整状态）和「数据与口径」入口；右侧一行工具栏：自定义与模板管理｜回放、封盘｜语音、刷新、更多（管理模板、折叠导航、全屏、分享截图）｜主按钮「沉浸式」。
  * 数据缺口、报价覆盖、时点快照（含「现在存一张」）和口径在右侧「数据」抽屉。
  *
  * 接线：日期和盘中 / 收盘读全局交易日（useTradingDay，与地址 ?date=&mode= 同步，旧链接照常用），规则见 watchView。
@@ -107,7 +107,8 @@ export function Watch({ date: dateProp, stage: stageProp }: WatchProps = {}) {
   const [collapsed, setCollapsed] = useCollapsedNav();
   const captureRef = useRef<HTMLDivElement>(null);
   const editing = useBoardStore(s => Boolean(s.draft));
-  const templateActions = useTemplateActions();
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const templateActions = useTemplateActions(() => setTemplatesOpen(true));
   const statusOpts = { replay: replay ? { date: replay.date, clock: replay.clock } : null, error: livePoll.error, paused: !livePoll.live };
   const status = watchStatus(livePoll.data, statusOpts);
   const chip = watchChip(livePoll.data, statusOpts);
@@ -133,8 +134,8 @@ export function Watch({ date: dateProp, stage: stageProp }: WatchProps = {}) {
         actionsLabel="盯盘工具"
         actions={<>
           {/* 日期、「同日复盘」「回到今天」由顶栏交易日条接管（[ ] 翻日）；「游资观点台」进 ⌘K */}
-          {/* 一行：模版下拉 ｜ 回放、封盘 ｜ 语音、刷新、更多（编辑 / 新建模版、折叠导航、浏览器全屏、分享截图）｜ 主按钮「沉浸式」（快捷键在悬停提示里） */}
-          {!locked && <TemplatePicker />}
+          {/* 一行：自定义与模板管理 ｜ 回放、封盘 ｜ 语音、刷新、更多（管理模板、折叠导航、浏览器全屏、分享截图）｜ 主按钮「沉浸式」（快捷键在悬停提示里） */}
+          {!locked && !collapsed && <TemplatePicker open={templatesOpen} onOpenChange={setTemplatesOpen} />}
           <ToolbarGroup>
             {!locked && !editing && <MarketTrace data={data}/>}
             {!date && <ReplayButton on={Boolean(replay)} disabled={editing} onClick={() => replayDispatch({ type: replay ? "exit" : "enter" })} />}
@@ -151,7 +152,7 @@ export function Watch({ date: dateProp, stage: stageProp }: WatchProps = {}) {
       {/* 折叠导航后页头藏起来，只留这一条：状态 + 模版 + 展开 */}
       {collapsed && <div className="watch-slim toolbar" data-capture-skip>
         <span className="watch-slim-status">{statusChip}</span>
-        {!locked && <TemplatePicker />}
+        {!locked && <TemplatePicker open={templatesOpen} onOpenChange={setTemplatesOpen} />}
         <ToolbarGroup><CollapseButton on={collapsed} onChange={setCollapsed} /></ToolbarGroup>
       </div>}
       {locked ? <LockScreen page="board" /> : (

@@ -6,8 +6,10 @@
  * 只有市场快照（market_snapshot）和盘中脉搏（review_pulse）认 live。
  *
  * 所以顶栏切到「盘中」时，盘面不把 live 传给这些查询，而是回落到最近已收盘的交易日，
- * 页面上另给一条说明（盘中读数 + 去今日页 / 切到收盘），不整屏报错。
+ * 页头说明实际复盘日。交易时段才另列今日的盘中读数。
  */
+import type { PageContext } from "@/lib/backend";
+
 export type ReviewTense = "live" | "close";
 export type ReviewPage = "snapshot" | "overview" | "report";
 
@@ -31,11 +33,21 @@ export function isModeRejected(message: string | null | undefined): boolean {
   return Boolean(message && /不支持看法|bad_mode/.test(message));
 }
 
-/** 回落说明条的文案 */
-export function fallbackNotice(day: string | null, liveNow: boolean | null): { title: string; detail: string } {
-  const which = day ? `${day.slice(5)} 收盘` : "最近一个收盘日";
-  return {
-    title: `盘面按收盘口径复盘，下面是 ${which}的数据`,
-    detail: liveNow === false ? "现在不在交易时段，没有盘中读数。" : "当天盘中的涨停、炸板和涨跌家数在上面这一行；逐笔盯盘去今日页。",
-  };
+/** 复盘日以服务端为准。指定历史日不解释今天的时段，也不混入今天的盘中数据。 */
+export function reviewSession(ctx: PageContext | null | undefined, shown: string | null, pinned: boolean, fellBack: boolean) {
+  const quiet = { note: "", warning: false, pulse: false };
+  if (pinned || !shown || !ctx || ctx.live) return quiet;
+  if (ctx.review_date && ctx.review_date !== shown) return { ...quiet, warning: true, note: "复盘日期不一致，请刷新核对" };
+  if (ctx.session_phase === "unknown") return { ...quiet, warning: true, note: ctx.review_reason || "当前交易时段未确认" };
+  if (ctx.is_today_trading_day === false || ctx.session_phase === "non_trading_day") {
+    return { ...quiet, note: shown === ctx.last_trading_day ? "休市，显示最近交易日" : ctx.review_reason ?? "" };
+  }
+  if (ctx.session_phase === "post_close" || ctx.session_phase === "closed") {
+    return { ...quiet, note: shown === ctx.last_trading_day ? "" : ctx.review_reason ?? "" };
+  }
+  const pulse = fellBack && (ctx.session_phase === "trading" || (!ctx.session_phase && Boolean(ctx.live_available || ctx.intraday)));
+  const previous = ctx.previous_trading_day === shown;
+  if (previous && ctx.session_phase === "pre_open") return { ...quiet, note: "盘前，显示上一交易日" };
+  if (previous && ctx.session_phase === "trading") return { ...quiet, note: "今日未收盘，显示上一交易日", pulse };
+  return { ...quiet, note: ctx.review_reason ?? "", pulse };
 }

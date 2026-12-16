@@ -35,8 +35,21 @@ function fakeLayouts() {
           Object.assign(have, { name: body.name, doc: structuredClone(body.doc), version: have.version + 1 });
         } else s.layouts.push({ id: body.id ?? `srv${++s.seq}`, name: body.name, version: 1, updated_at: "2026-12-03T02:00:00.000Z", builtin: false, doc: structuredClone(body.doc) });
       } else if (body.action === "copy_builtin") s.layouts.push({ ...structuredClone(builtin), id: `srv${++s.seq}`, name: body.name ?? "默认模版 副本", builtin: false });
-      else if (body.action === "delete") { s.layouts = s.layouts.filter(l => l.id !== body.id); if (s.default_id === body.id) s.default_id = "builtin"; }
-      else if (body.action === "set_default") s.default_id = body.id;
+      else if (body.action === "rename" || body.action === "delete") {
+        const have = s.layouts.find(l => l.id === body.id);
+        if (!have) throw new Error("没有这套模版");
+        if (body.version !== have.version) throw conflict("这套模版在别处改过了");
+        if (body.action === "rename") {
+          have.name = body.name;
+          have.version++;
+        } else {
+          s.layouts = s.layouts.filter(l => l !== have);
+          if (s.default_id === body.id) s.default_id = "builtin";
+        }
+      } else if (body.action === "set_default") {
+        if (body.id !== "builtin" && !s.layouts.some(l => l.id === body.id)) throw new Error("没有这套模版");
+        s.default_id = body.id;
+      } else throw new Error("未知模版操作");
       return view();
     },
   };
@@ -68,7 +81,7 @@ test("模版 · 编辑内置或新建时只改草稿，取消不建副本、不�
     const cached = mem.get(LOCAL_KEYS.templates);
     await st.startEdit();
     st = store.getState();
-    assert.deepEqual([st.activeId, st.draft.version, st.draft.name, st.doc.defaultId, st.draft.deck, st.draftDefault], ["builtin", undefined, "默认模版 副本", "builtin", true, true]);
+    assert.deepEqual([st.activeId, st.draft.version, st.draft.name, st.doc.defaultId, st.draft.deck, st.draftDefault], ["builtin", undefined, "我的看板", "builtin", true, true]);
     assert.notEqual(st.draft.id, "builtin");
     st.remove("vane");
     st.setDraftDefault(false);
@@ -113,6 +126,226 @@ test("模版 · 编辑内置或新建时只改草稿，取消不建副本、不�
     await st.startEdit();
     await st.removeTemplate();
     assert.deepEqual([s.layouts.map(l => l.id), store.getState().activeId, store.getState().draft], [[id], "builtin", null]);
+  });
+});
+
+test("模版 · 仅打开、保存未修改布局或撤销全部改动都不产生个人副本", async () => {
+  await stores(async m => {
+    const { s, remote } = fakeLayouts();
+    const { kv, mem } = memory();
+    const read = m.createBoardStore({ remote, storage: kv }).getState;
+    const st = read();
+    await st.hydrate();
+    const before = mem.get(LOCAL_KEYS.templates);
+    for (const undo of [false, true]) {
+      await st.startEdit("ranks");
+      assert.equal(read().initialPanel, "ranks");
+      if (undo) {
+        st.remove("ranks");
+        st.undo();
+        assert.ok(read().canRedo);
+      }
+      await st.finishEdit();
+      assert.deepEqual([s.calls, s.layouts, read().activeId, s.default_id], [[], [], "builtin", "builtin"]);
+      assert.equal(mem.get(LOCAL_KEYS.templates), before);
+      st.cancelEdit();
+    }
+  });
+});
+
+test("模版 · 内置看板的联动先校验，有效更改只进草稿，确认后保存一次", async () => {
+  await stores(async m => {
+    const { s, remote } = fakeLayouts();
+    const read = m.createBoardStore({ remote, storage: memory().kv }).getState;
+    const st = read();
+    await st.hydrate();
+    for (const group of [0, -1, 1.5, 10, NaN]) await st.setLink("ranks", group);
+    await st.setLink("missing", 1);
+    await st.setLink("breadth", 1);
+    assert.deepEqual([read().draft, s.calls], [null, []], "同值、无效联动和不支持联动的面板均不打开编辑器");
+    await st.setLink("ranks", 3);
+    const group = () => read().draft.items.find((it: any) => it.i === "ranks").link;
+    assert.deepEqual([read().initialPanel, group(), read().activeId, s.calls], ["ranks", 3, "builtin", []]);
+    await st.setLink("ranks", 10);
+    assert.equal(group(), 3, "无效编号不能把有效联动清零");
+    st.cancelEdit();
+    assert.deepEqual([s.layouts, s.calls, s.default_id], [[], [], "builtin"]);
+    await st.setLink("ranks", 9);
+    const id = read().draft.id;
+    await Promise.all([st.finishEdit(), st.finishEdit()]);
+    assert.deepEqual(s.calls.map(c => c.action), ["save", "set_default"]);
+    assert.deepEqual([s.layouts.length, s.layouts[0]!.id, s.layouts[0]!.doc.items.find(it => it.i === "ranks").link], [1, id, 9]);
+    await st.setLink("ranks", 9);
+    assert.equal(s.calls.length, 2, "已存看板重复选同值也不写入");
+  });
+});
+
+test("模版 · 选择命名起点就是明确新建，可直接保存，指定默认不切换当前看板", async () => {
+  await stores(async m => {
+    const { s, remote } = fakeLayouts();
+    const read = m.createBoardStore({ remote, storage: memory().kv }).getState;
+    const st = read();
+    await st.hydrate();
+    const items = defaultItems().slice(0, 3);
+    await st.newTemplate({ name: "早盘", items, deck: false, asDefault: false });
+    const id = read().draft.id;
+    assert.deepEqual([read().draft.name, read().draft.deck, read().draftDefault, s.calls], ["早盘", false, false, []]);
+    await st.finishEdit();
+    assert.deepEqual(s.calls.map(c => c.action), ["save"]);
+    assert.deepEqual([s.layouts[0]!.name, s.layouts[0]!.doc.items.map(it => it.i), s.layouts[0]!.doc.deck], ["早盘", items.map(it => it.i), false]);
+    assert.deepEqual([read().activeId, s.default_id], [id, "builtin"]);
+    st.setActive("builtin");
+    await st.makeDefault(id);
+    assert.deepEqual([read().doc.defaultId, read().activeId, s.default_id], [id, "builtin", id]);
+    await st.startEdit(items[0]!.i, id);
+    assert.deepEqual([read().draft.id, read().initialPanel, read().draft.name], [id, items[0]!.i, "早盘"]);
+    st.cancelEdit();
+    assert.deepEqual([s.calls.map(c => c.action), read().activeId], [["save", "set_default"], "builtin"]);
+    await st.newTemplate({ name: "尾盘", items, deck: true, asDefault: true });
+    await st.finishEdit();
+    assert.deepEqual([s.layouts.length, s.default_id, s.layouts[1]!.doc.deck], [2, s.layouts[1]!.id, true]);
+  });
+});
+
+test("模版 · 旧副本按 id 保留，改名只改名字，删除非活动看板不切换，删除当前回到指定默认", async () => {
+  await stores(async m => {
+    const { s, remote } = fakeLayouts();
+    const doc = { items: defaultItems(), links: {}, link_opt_in: 1 };
+    await remote.act({ action: "save", id: "old", name: "默认模版 副本", doc });
+    await remote.act({ action: "save", id: "second", name: "盘中", doc: { ...doc, items: doc.items.slice(0, 2), deck: true } });
+    s.default_id = "old";
+    s.calls.length = 0;
+    const before = structuredClone(s.layouts);
+    const read = m.createBoardStore({ remote, storage: memory().kv }).getState;
+    const st = read();
+    await st.hydrate();
+    assert.deepEqual([s.calls, read().activeId, s.layouts], [[], "old", before]);
+    assert.deepEqual(read().doc.templates.map((t: any) => t.id), ["builtin", "old", "second"]);
+    await st.renameTemplate("second", "   ");
+    await st.renameTemplate("second", "默认模版 副本");
+    assert.deepEqual([s.calls, s.layouts], [[], before], "无效名称在本地拦截");
+    await st.renameTemplate("second", "开盘");
+    assert.deepEqual(s.calls, [{ action: "rename", id: "second", version: 1, name: "开盘" }]);
+    assert.deepEqual(s.layouts[1], { ...before[1], name: "开盘", version: 2 });
+    assert.deepEqual([read().activeId, s.default_id], ["old", "old"]);
+    // 当前、默认和待删的三套各不相同，不能误把返回默认当成保持当前。
+    await st.makeDefault("builtin");
+    assert.deepEqual([read().activeId, s.default_id], ["old", "builtin"]);
+    await st.removeTemplate("second");
+    assert.deepEqual(s.calls.at(-1), { action: "delete", id: "second", version: 2 });
+    assert.deepEqual([s.layouts, read().activeId], [[before[0]], "old"]);
+    await st.makeDefault("old");
+    await st.newTemplate({ name: "收盘", items: doc.items, deck: true, asDefault: false });
+    await st.finishEdit();
+    const selected = read().activeId;
+    assert.notEqual(selected, "old");
+    await st.removeTemplate(selected);
+    assert.deepEqual([s.layouts, read().activeId, s.default_id], [[before[0]], "old", "old"]);
+  });
+});
+
+test("模版 · 别处已更新的看板不能被旧版本改名或删除", async () => {
+  await stores(async m => {
+    for (const action of ["rename", "delete"]) {
+      const { s, remote } = fakeLayouts();
+      await remote.act({ action: "save", id: "a", name: "盘中", doc: { items: defaultItems() } });
+      const st = m.createBoardStore({ remote, storage: memory().kv }).getState();
+      await st.hydrate();
+      const doc = { items: defaultItems().slice(0, 2), deck: false };
+      await remote.act({ action: "save", id: "a", name: "别处保存", version: 1, doc });
+      s.calls.length = 0;
+      if (action === "rename") await st.renameTemplate("a", "改名");
+      else await st.removeTemplate("a");
+      assert.deepEqual(s.calls.map(c => [c.action, c.id, c.version]), [[action, "a", 1]]);
+      assert.deepEqual(s.layouts.map(t => [t.name, t.doc, t.version]), [["别处保存", doc, 2]]);
+    }
+  });
+});
+
+test("模板 · 联动写入合并其他标签的新版后，排队中的删除不能沿用未确认的版本", async () => {
+  await stores(async m => {
+    const { s, remote } = fakeLayouts();
+    await remote.act({ action: "save", id: "a", name: "盘中", doc: { items: defaultItems() } });
+    const read = m.createBoardStore({ remote, storage: memory().kv, debounceMs: 60_000 }).getState;
+    const st = read();
+    await st.hydrate();
+    st.setActive("a");
+    st.pickTheme(2, "算力");
+    await remote.act({ action: "save", id: "a", version: 1, name: "别处改的", doc: { items: defaultItems().slice(0, 3) } });
+    s.calls.length = 0;
+    // 两个操作连续入队，确认删除时仍是第 1 版。联动先遇到冲突，再把选中合并到第 2 版。
+    await Promise.all([st.flushLinks(), st.removeTemplate("a")]);
+    assert.deepEqual(s.calls.filter(c => c.action === "save").map(c => c.version), [1, 2]);
+    assert.deepEqual(s.layouts.map(t => [t.id, t.version, t.name, t.doc.items.length, t.doc.links["2"].theme]),
+      [["a", 3, "别处改的", 3, "算力"]], "第 3 版没有经过用户确认，必须保留");
+    assert.equal(read().activeId, "a");
+    assert.ok(read().saveError, "提示用户重新确认");
+    await read().reloadServer();
+    await read().removeTemplate("a");
+    assert.deepEqual(s.calls.at(-1), { action: "delete", id: "a", version: 3 });
+    assert.equal(s.layouts.length, 0);
+  });
+});
+
+test("模板 · 只改原默认模板的布局不会撤销别处新选的默认", async () => {
+  await stores(async m => {
+    const { s, remote } = fakeLayouts();
+    await remote.act({ action: "save", id: "a", name: "开盘", doc: { items: defaultItems() } });
+    s.default_id = "a";
+    const read = m.createBoardStore({ remote, storage: memory().kv }).getState;
+    await read().hydrate();
+    await read().startEdit();
+    await remote.act({ action: "set_default", id: "builtin" });
+    s.calls.length = 0;
+    read().setItems(defaultItems().slice(0, 2));
+    await read().finishEdit();
+    assert.deepEqual(s.calls.map(c => c.action), ["save"]);
+    assert.deepEqual([s.default_id, read().doc.defaultId, read().activeId], ["builtin", "builtin", "a"]);
+  });
+});
+
+test("模板 · 上限外的旧模板保留在浏览器，腾出位置后只补迁剩下的模板", async () => {
+  await stores(async m => {
+    const { s, remote } = fakeLayouts();
+    for (let i = 0; i < 19; i++) await remote.act({ action: "save", id: "s" + i, name: "已有" + i, doc: { items: [] } });
+    const { kv, mem } = memory({ [LOCAL_KEYS.templates]: { version: 1, defaultId: "first", templates: [
+      { id: "first", name: "旧早盘", items: defaultItems().slice(0, 2) },
+      { id: "second", name: "旧午后", items: defaultItems().slice(0, 3) },
+    ] } });
+    const open = async () => {
+      const read = m.createBoardStore({ remote, storage: kv }).getState;
+      await read().hydrate();
+      return read();
+    };
+    const full = await open();
+    assert.match(full.notice, /1 套旧模板保留/);
+    assert.equal(mem.has(LOCAL_KEYS.templatesMigrated), false);
+    assert.equal(s.layouts.length, 20);
+    await full.makeDefault("builtin");
+    await full.removeTemplate("s0");
+    s.calls.length = 0;
+    const next = await open();
+    assert.deepEqual(s.calls.map(c => [c.action, c.name]), [["save", "旧午后"]]);
+    assert.equal(next.doc.defaultId, "builtin", "原来的默认模板已迁完，不能把下一套设为默认");
+    assert.equal(mem.get(LOCAL_KEYS.templatesMigrated), "1");
+    assert.equal(JSON.parse(mem.get(LOCAL_KEYS.templates)!).deferred, undefined);
+    assert.deepEqual(s.layouts.slice(-2).map(t => [t.name, t.doc.items.length]), [["旧早盘", 2], ["旧午后", 3]]);
+  });
+});
+
+test("模版 · 迁移旧本机布局不抢走已设好的服务端个人默认", async () => {
+  await stores(async m => {
+    const { s, remote } = fakeLayouts();
+    await remote.act({ action: "save", id: "mine", name: "常用", doc: { items: defaultItems(), deck: true } });
+    s.default_id = "mine";
+    s.calls.length = 0;
+    const { kv } = memory({ [LOCAL_KEYS.templates]: { version: 1, defaultId: "legacy", templates: [
+      { id: "legacy", name: "旧版", items: defaultItems().slice(0, 3), links: {}, updatedAt: "x" },
+    ] } });
+    const read = m.createBoardStore({ remote, storage: kv }).getState;
+    await read().hydrate();
+    assert.deepEqual(s.calls.map(c => [c.action, c.name]), [["save", "旧版"]]);
+    assert.deepEqual([s.default_id, read().doc.defaultId, read().activeId], ["mine", "mine", "mine"]);
   });
 });
 

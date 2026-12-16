@@ -58,7 +58,8 @@ export function localDocStore(key: string, storage: KeyValue | null = browserSto
 export type LayoutsAction =
   | { action: "save"; id?: string; name: string; doc: unknown; version?: number }
   | { action: "copy_builtin"; name?: string }
-  | { action: "delete"; id: string }
+  | { action: "rename"; id: string; name: string; version: number }
+  | { action: "delete"; id: string; version?: number }
   | { action: "set_default"; id: string }
   | { action: "reset" };
 export interface LayoutsRemote {

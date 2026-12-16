@@ -109,8 +109,7 @@ main:has(> .review-feed), main:has(.review-feed) {
 .feed-pulse-live .status-dot[data-live] { background: hsl(var(--live)); }
 .feed-pulse-item { white-space: nowrap; }
 .feed-pulse-item .num { font-weight: 600; color: hsl(var(--text-1)); }
-.feed-pulse-note { display: flex; flex-wrap: wrap; gap: 2px 10px; min-width: 0; flex: 1 1 320px; }
-.feed-pulse-detail { color: hsl(var(--text-3)); }
+.feed-pulse-warning { color: hsl(var(--warn)); min-width: 0; overflow-wrap: anywhere; }
 .feed-pulse-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 .feed-pulse-link {
   display: inline-flex; align-items: center; height: var(--h-compact); padding: 0 10px; border-radius: var(--radius-control);
@@ -126,6 +125,16 @@ main:has(> .review-feed), main:has(.review-feed) {
 .feed-hero-meta { font-size: var(--fs-caption); color: hsl(var(--text-2)); white-space: nowrap; }
 .feed-hero-meta .status-dot { background: hsl(var(--delay)); }
 .feed-hero-meta .status-dot[data-live] { background: hsl(var(--live)); }
+.review-day-note { color:hsl(var(--text-3)); overflow-wrap:anywhere; }
+.review-day-note[data-warning] { color:hsl(var(--warn)); }
+@media (max-width:419px) {
+  /* 标题与回退原因同排，第二排保留日期、状态和摘要入口。 */
+  .market-header .page-header-title:has(.review-day-note) {gap:2px 12px}
+  .market-heading:has(.review-day-note), .market-heading .feed-hero-top:has(.review-day-note) {display:contents}
+  .market-heading .review-day-note {order:1; flex:1 0 55%; font-size:11px}
+  .market-heading .feed-hero-top:has(.review-day-note) .feed-hero-meta {order:2}
+  .market-heading .review-day-note + details {order:3; color:hsl(var(--text-2))}
+}
 .feed-hero-line {
   display: flex; flex-wrap: wrap; align-items: baseline; row-gap: 2px; margin-top: 6px;
   font-size: var(--fs-metric); font-weight: 600; line-height: 1.35; letter-spacing: -0.01em; color: hsl(var(--text-1));

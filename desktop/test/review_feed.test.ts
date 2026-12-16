@@ -13,7 +13,7 @@ import {
 const chapterReadout = sectionReadout;
 const FEED_SECTION_ORDER = REVIEW_SECTION_META.map(s => s.id);
 import { CLIP_GAP, CLIP_MAIN, CLIP_TIP, clipOutliers, clipSegments } from "../src/verticals/finance/review/outlier.ts";
-import { fallbackNotice, isModeRejected, resolveTense, supportsLive } from "../src/verticals/finance/review/tense.ts";
+import { reviewSession, isModeRejected, resolveTense, supportsLive } from "../src/verticals/finance/review/tense.ts";
 import { activeChapter, scrollProgress, stepChapter } from "../src/verticals/finance/review/feed/nav.ts";
 import { collectReadings } from "../src/verticals/finance/review/feed/readings.ts";
 import { overviewOf, partsOf, type GroupResult, type OverviewParts } from "../src/verticals/finance/lib/dailyMarketOverview.ts";
@@ -186,10 +186,15 @@ test("盘中时态回落：复盘页只有收盘口径，要「盘中」时回�
   assert.equal(isModeRejected("涨跌停与连板：这一页不支持看法 \"live\"(可选:无)"), true);
   assert.equal(isModeRejected("取数进程超时(180 秒)已终止"), false);
   assert.equal(isModeRejected(null), false);
-  assert.match(fallbackNotice("2026-11-20", true).title, /下面是 11-20 收盘的数据/);
-  assert.match(fallbackNotice("2026-11-20", true).detail, /今日页/);
-  assert.match(fallbackNotice("2026-11-20", false).detail, /不在交易时段/);
-  assert.match(fallbackNotice(null, null).title, /最近一个收盘日/);
+  const prev = "2026-11-20", today = "2026-11-23";
+  const ctx = { session_phase: "trading", last_trading_day: today, previous_trading_day: prev, is_today_trading_day: true, review_date: prev };
+  assert.equal(reviewSession(ctx, prev, false, true).pulse, true);
+  assert.equal(reviewSession(ctx, prev, false, false).pulse, false, "主动看收盘不混入盘中行情");
+  assert.equal(reviewSession(ctx, prev, true, true).pulse, false, "手动选日不跟随最新");
+  assert.equal(reviewSession(ctx, today, false, true).warning, true, "上下文异日不可用作实时口径");
+  assert.equal(reviewSession({ ...ctx, session_phase: "pre_open" }, prev, false, true).pulse, false);
+  assert.equal(reviewSession({ ...ctx, session_phase: "closed", review_date: today }, today, false, true).note, "");
+  assert.match(reviewSession({ ...ctx, session_phase: "non_trading_day", review_date: today, is_today_trading_day: false }, today, false, true).note, /休市/);
 });
 
 test("章节导航：滚动联动取已过吸顶线的最后一章，J/K 到头不循环", () => {

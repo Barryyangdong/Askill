@@ -22,6 +22,8 @@ import { DataState } from "@/components/ui/DataState";
 import { ReviewMarketCharts, hasMarketCharts } from "@/components/ReviewMarketCharts";
 import { ReviewSentimentRhythm, rhythmQuery } from "@/components/ReviewSentimentRhythm";
 import { useTradingDay } from "@/lib/tradingDay";
+import type { PageContext } from "@/lib/backend";
+import { reviewSession } from "../review/tense";
 import { useMarketReview, type DetailKey, type ReviewData } from "../pages/DailyReview";
 import type { ReviewMode } from "@/lib/dailyReviewData";
 import { composedRender } from "../review/sections";
@@ -93,6 +95,8 @@ function Body<T>({ p, name, skeleton = "text", children }: { p: Panel<T>; name: 
 type BoardProps = {
   panelLayout?: FeedLayout;
   heading?: HTMLElement | null;
+  /** 复盘日查询的日历和选择原因，独立于下方分组行情的加载状态。 */
+  context?: PageContext | null;
   /** 业务日（后端确认过的复盘日）；用于今日情绪那几块和次日验证 */
   day: string | null;
   /** 用户选的日子（地址里的 ?date=）；不给 = 默认复盘日 */
@@ -109,7 +113,7 @@ type BoardProps = {
   comparisonSlot?: HTMLElement | null;
 };
 
-export function ReviewBoard({ panelLayout, heading, day, date, recentDay, mode, panels, onThemes, onVerify, actions, comparisonSlot }: BoardProps) {
+export function ReviewBoard({ panelLayout, heading, context, day, date, recentDay, mode, panels, onThemes, onVerify, actions, comparisonSlot }: BoardProps) {
   const { data } = useMarketReview({ day: date, recentDay, mode, section: "overview", lazyDetails: true, hintDay: day });
   const { readings, pending, band, comparisonLoading } = useFeedReadings(data, panels);
   const td = useTradingDay();
@@ -207,14 +211,18 @@ export function ReviewBoard({ panelLayout, heading, day, date, recentDay, mode, 
 
   const shown = data.day ?? day;
   const live = Boolean(data.page?.context.live);
-  const settled = data.variant !== "live" || data.page?.context.live === false;
-  const unsettled = emotion.state === "done" && emotion.result?.settled === false;
+  const ctx = context ?? data.page?.context;
+  const session = reviewSession(ctx, shown, Boolean(date), data.fellBack);
+  const confirmed = emotion.state === "done" && emotion.result?.date === shown ? emotion.result.settled : null;
+  const unsettled = confirmed === false;
+  const settled = !live && !unsettled && (confirmed === true || data.variant !== "live" || data.page?.context.live === false);
   const meta = shown && <>
     <span className="num">{shown}</span><span className="ml-1">{weekdayOf(shown)}</span>
     <span className="feed-sep" aria-hidden="true">·</span>
-    <span className="status-dot mr-1.5 align-middle" data-live={settled && !unsettled ? "1" : undefined} aria-hidden="true" />
-    {live ? "盘中" : unsettled ? "未结算 · 读数仍会变化" : settled ? "收盘定稿" : "收盘"}
+    <span className="status-dot mr-1.5 align-middle" data-live={settled ? "1" : undefined} aria-hidden="true" />
+    {live ? "盘中" : unsettled ? "尚未定稿" : settled ? "收盘定稿" : "收盘"}
   </>;
+  const note = session.note && <span className="review-day-note" data-warning={session.warning || undefined}>{session.note}</span>;
   const heroLoading = !readings.breadthLabel && readings.limitUp == null && (pending.market || pending.emotion);
   const conclusion = conclusionOf(readings);
   // 当日题材（公开读数）：交给联动选择
@@ -227,8 +235,8 @@ export function ReviewBoard({ panelLayout, heading, day, date, recentDay, mode, 
   <div className="review-feed" tabIndex={-1} onClick={revealLadder}>
     {comparisonSlot && createPortal(<DayComparison key={shown} readings={readings} day={shown} live={live || unsettled}
       loading={comparisonLoading} />, comparisonSlot)}
-    {data.fellBack && <LivePulse day={shown} onClose={() => td.setMode("close")} />}
-    <FeedHero heading={heading} readings={readings} loading={heroLoading} meta={meta} map={overview}>
+    {session.pulse && <LivePulse today={ctx?.last_trading_day} onClose={() => td.setMode("close")} />}
+    <FeedHero heading={heading} readings={readings} loading={heroLoading} meta={meta} notice={note} map={overview}>
       {arrangement.band !== false && <MetricBand data={data} extra={band} readings={readings} live={live || unsettled} showLadderLink={showLadderLink} />}
     </FeedHero>
     {!chapters.some(c => c.section.id === "market") && nodeOf(FEED_PANELS["market.notices"]!)}

@@ -112,16 +112,68 @@ test("信息流：有现成数据的面板直接画（不等滚到附近），�
   });
 });
 
-test("盘中说明条：缓存里有盘中读数，首帧就摆出来，不出「还在取」", async () => {
+test("市场复盘页头只说明一次复盘日，盘前不挂盘中条，异常原因与手选历史日各归其位", async () => {
+  await withRenderer(async r => {
+    const { Shortline } = await r.load(`${F}/pages/Shortline.tsx`);
+    const { shortlinePageQuery } = await r.load(`${F}/shortline/api.ts`);
+    const { livePulseQuery } = await r.load(`${F}/review/feed/LivePulse.tsx`);
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const { AiPageProvider } = await r.load("/src/core/ai/pageContext.tsx");
+    const prev = "2026-11-20", today = "2026-11-23";
+    const pre = { review_date: prev, last_trading_day: today, previous_trading_day: prev, session_phase: "pre_open",
+      is_today_trading_day: true, review_reason: "今天还没收盘,显示上一个交易日" };
+    const render = (context: object, date?: string, settled = true) => {
+      const client = r.queryClient() as Client;
+      const day = date ?? (context as typeof pre).review_date;
+      const block = { id: "emotion", status: "ok", envelope: { extra: { result: { date: day, settled } } } };
+      client.setQueryData(shortlinePageQuery.key({ query: "shortline", ids: ["emotion"], date }), { context, blocks: [block] });
+      const url = "/shortline?mode=intraday" + (date ? "&date=" + date : "");
+      const html = r.html(() => createElement(MemoryRouter, { initialEntries: [url] },
+        createElement(AiPageProvider, null, createElement(Shortline))), {}, { client });
+      const text = textOf(html);
+      const heading = textOf(html.match(/<div class="feed-hero-top">([\s\S]*?)<details>/)?.[1] ?? "");
+      return { text, heading, pulse: client.getQueryCache().findAll({ queryKey: livePulseQuery.key() }).length };
+    };
+    const first = render(pre);
+    assert.match(first.heading, /2026-11-20.*收盘定稿.*盘前.*上一交易日/);
+    assert.equal(first.pulse, 0);
+    assert.match(first.text, /收盘摘要/);
+    assert.doesNotMatch(first.text, /今天还没收盘|未在交易时段|盘面按收盘口径复盘|没有盘中读数/);
+    const live = render({ ...pre, session_phase: "trading", intraday: true });
+    assert.equal(live.pulse, 1);
+    assert.match(live.heading, /今日未收盘，显示上一交易日/);
+    const pinned = render(pre, "2026-11-18");
+    assert.match(pinned.heading, /2026-11-18/);
+    assert.doesNotMatch(pinned.heading, /盘前|上一交易日|实时/);
+    assert.equal(pinned.pulse, 0);
+    const unknown = render({ ...pre, session_phase: "unknown", review_reason: "时段无法核实，保守显示上一交易日" });
+    assert.match(unknown.heading, /时段无法核实，保守显示上一交易日/);
+    assert.equal(unknown.pulse, 0);
+    const close = render({ ...pre, session_phase: "post_close", review_date: today, review_reason: "今天已收盘,显示今天" }, undefined, false);
+    assert.match(close.heading, /2026-11-23.*尚未定稿/);
+    assert.doesNotMatch(close.text, /今天已收盘|收盘定稿/);
+  });
+});
+
+test("复盘盘中条只显示当前交易日读数，休市不重复说明，异常显示原因", async () => {
   await withRenderer(async r => {
     const { LivePulse, livePulseQuery } = await r.load(`${F}/review/feed/LivePulse.tsx`);
-    assert.match(await routed(r, LivePulse, { day: "2026-11-20", onClose: () => {} }), /盘中/);
-    assert.ok((await htmlOf(r, LivePulse, { day: "2026-11-20", onClose: () => {} })).includes("盘中读数还在取"));
+    const props = { today: "2026-11-23", onClose: () => {} };
+    assert.ok((await htmlOf(r, LivePulse, props)).includes("盘中读数还在取"));
     const client = r.queryClient() as Client;
-    client.setQueryData(livePulseQuery.key(), { query: "review_pulse", context: { live: false }, blocks: [], oldest_fetched_at: null });
-    const html = await htmlOf(r, LivePulse, { day: "2026-11-20", onClose: () => {} }, client);
-    assert.ok(!html.includes("盘中读数还在取"));
-    assert.match(textOf(html), /未在交易时段/);
+    const render = (context: object, blocks: object[] = []) => {
+      client.setQueryData(livePulseQuery.key(), { query: "review_pulse", context, blocks, oldest_fetched_at: null });
+      return routed(r, LivePulse, props, client);
+    };
+    assert.equal(await render({ live: false }), "");
+    assert.match(await render({ error: "交易日历没有响应" }), /交易日历没有响应/);
+    const context = { live: true, review_date: props.today };
+    const blocks = [{ id: "sentiment", status: "ok", envelope: { evidence: [{ field: "limit_up_count", value: 31 }] } }];
+    assert.match(await render(context, blocks), /今日盘中.*涨停 31.*去盯盘.*切到收盘/);
+    const stale = await render({ ...context, review_date: "2026-11-20" }, blocks);
+    assert.match(stale, /无法核对盘中行情日期/);
+    assert.doesNotMatch(stale, /涨停 31/);
+    assert.match(await render(context, [{ id: "sentiment", status: "failed", error: "行情暂时不可用" }]), /行情暂时不可用/);
   });
 });
 
