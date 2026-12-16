@@ -36,6 +36,8 @@
 | 昨日涨停池 | 东财 | 前一天的定稿涨停名单 + 当天报价本机算 | | 同上 `local_yzt` |
 | 往日情绪（超出东财约一个月的保留期） | 本机存下的东财定稿池子 | 没存的日子只读本机缓存 | | `orchestrator/src/finance/shortline/history.ts` |
 | 个股日 K（个股页、抽屉；沪深京） | 腾讯不复权价 + 新浪复权因子等比前复权 | | 自检每天取 600519 | `orchestrator/src/finance/shortline/kline_chart.ts` |
+| 主要指数中长线走势（复盘；盯盘的昨日全天成交额也取它） | 腾讯（北证 50 腾讯只给最新一根，从新浪起） | 新浪 → 东财 | 12-17 对近 120 个交易日：北证 50 新浪收盘逐日和东财一致；其余指数新浪的三位小数本身取整过，第三位是 5 的天可能差 0.01 | `sources/eastmoney.py` `market_index_trend`、`sources/sina.py` `sina_index_daily` |
+| 沪深京三所涨跌家数、成交额（复盘、盯盘） | 东财 | 沪深同花顺、北交所新浪；成交额腾讯 | 平盘含停牌，和东财差当天停牌的几只（12-16 收盘：沪 5、深 1）；家数不是当天的、或涨跌都是 0 的不用 | `sources/eastmoney.py` `market_breadth`、`sources/ths.py`、`sources/sina.py` |
 | 龙虎榜 | 东财 | 深交所、上交所交易公开信息（只有名单、原因、成交额；不含北交所） | | `sources/review_dragon.py`、`sources/exchange.py` |
 | 回测、事件研究的日线 | baostock（北交所用腾讯不复权 + 新浪复权因子） | | | `backtest/loader.py` |
 | 搜索 | 东财 | 腾讯 | 自检每天搜「寒武纪」要出 688256 | `backtest/symbol_search.py` |
@@ -44,7 +46,7 @@
 | 交易日历 | baostock | 本机已核对的历史 → 按工作日估计 | | `lib/tradingCalendar.ts` |
 
 成交额前排、指数分时、个股日 K、财务没有加候补：没坏过，由来源健康和自检盯着。
-北证 50 历史走势、申万行业收盘资金、龙虎榜记录 / 解禁 / 分红 / 股东 / 两融 / 研报、人气榜找不到同口径的备源，失败时写明原因。
+申万行业收盘资金、龙虎榜记录 / 解禁 / 分红 / 股东 / 两融 / 研报、人气榜找不到同口径的备源，失败时写明原因。
 
 ## 涨停池层
 
