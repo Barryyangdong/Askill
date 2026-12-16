@@ -248,7 +248,10 @@ def _from_exchanges(day: str, em_error: Exception | None) -> dict:
         raise RuntimeError("东财龙虎榜没取到，交易所公开信息也没取到") from em_error
     gaps = [f"{day} 东财龙虎榜没取到，用的深交所、上交所交易公开信息：只有上榜名单、原因和成交额，席位明细、买卖额和涨跌幅缺",
             *backup["gaps"], "交易所公开信息不含北交所"]
-    return {"date": day, "rows": rows, "gaps": gaps, "via": "exchange"}
+    # 给页面「用了候补」的那一句（信封 extra.fallback_notes，和涨停池等候补同一处写明）
+    why = f"东财没取到：{str(em_error)[:150]}" if em_error is not None else "东财还没有这一天的"
+    note = f"{day} 龙虎榜：{why}，用的深交所、上交所交易公开信息（只有上榜名单、原因和成交额，不含北交所）"
+    return {"date": day, "rows": rows, "gaps": gaps, "via": "exchange", "fallback_note": note}
 
 
 def dragon_gaps(day: str, rows: list[dict], now: datetime) -> list[str]:
@@ -281,6 +284,7 @@ def review_dragon_map(result: dict, ctx: dict) -> dict:
     extra = {"date": day, "rows": rows, "gaps": result["gaps"], "seat_labels_version": LABELS_VERSION}
     if via:
         extra["via"] = via
+        extra["fallback_notes"] = [result["fallback_note"]]
     return out(evidence, extra=extra,
                missing=[{"field": "dragon_seats", "period": day, "reason": gap} for gap in result["gaps"]],
                status="partial" if result["gaps"] else None)

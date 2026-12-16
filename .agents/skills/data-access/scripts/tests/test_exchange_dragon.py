@@ -117,6 +117,18 @@ def test_eastmoney_failure_switches_to_exchange_and_says_so(monkeypatch, tmp_pat
     assert mapped["extra"]["seat_labels_version"] == RD.LABELS_VERSION == 3
     assert {e["field"] for e in mapped["evidence"]} == {"dragon_amount"}, "候补没有净额证据"
     assert {e["source"] for e in mapped["evidence"]} == {"szse", "sse"}
+    # 页面「用了候补」那一句：和涨停池等候补同一处（信封 extra.fallback_notes）
+    assert mapped["extra"]["fallback_notes"] == [
+        "2026-12-15 龙虎榜：东财没取到：东财龙虎榜total报表暂不可用，用的深交所、上交所交易公开信息（只有上榜名单、原因和成交额，不含北交所）"]
+
+
+def test_eastmoney_empty_but_exchanges_published_says_eastmoney_has_nothing_yet(monkeypatch):
+    monkeypatch.setattr(RD, "_report", lambda kind, day: [])
+    monkeypatch.setattr(exchange, "szse_dragon_list", lambda day: ([d for d in disclosures() if d["board"] == "SZ"], True))
+    monkeypatch.setattr(exchange, "sse_dragon_list", lambda day: ([d for d in disclosures() if d["board"] == "SH"], True))
+    mapped = RD.review_dragon_map(RD.review_dragon("2026-12-15"), CTX)
+    assert mapped["extra"]["fallback_notes"] == [
+        "2026-12-15 龙虎榜：东财还没有这一天的，用的深交所、上交所交易公开信息（只有上榜名单、原因和成交额，不含北交所）"]
 
 
 def test_eastmoney_rows_carry_the_same_turnover_field(monkeypatch):
@@ -129,6 +141,7 @@ def test_eastmoney_rows_carry_the_same_turnover_field(monkeypatch):
     assert "via" not in got and {r["amount"] for r in got["rows"]} == {123456789.0}
     mapped = RD.review_dragon_map(got, CTX)
     assert "via" not in mapped["extra"] and any(e["field"] == "dragon_amount" and e["source"] == "eastmoney" for e in mapped["evidence"])
+    assert "fallback_notes" not in mapped["extra"], "没用候补什么都不写"
 
 
 def test_nothing_anywhere_is_still_not_available_and_a_broken_backup_is_an_error(monkeypatch):
