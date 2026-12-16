@@ -43,6 +43,15 @@ test("涨停池解析:池不是数组返回 null;代码要 6 位、去重;行业
   ]);
 });
 
+test("涨停池解析:取数层记下的名单(data.pool)和 12-16 以前记的定稿存档(顶层 pool)都认;不像存档的不认", () => {
+  const pool = [{ c: "600001", n: "甲", hybk: "半导体", lbc: 2, fbt: 93021, zbc: 0 }];
+  const want = [{ symbol: "600001", name: "甲", industry: "半导体", boards: 2, first_seal: "09:30:21", broken_times: 0 }];
+  assert.deepEqual(parsePool({ data: { pool }, pool_meta: { endpoint: "getTopicZTPool", date: "20261209", source: "eastmoney", how: "merged", tries: 3 } }), want);
+  assert.deepEqual(parsePool({ version: 1, endpoint: "getTopicZTPool", date: "20261209", saved_at: "2026-12-09T17:05:00+08:00", pool }), want);
+  for (const d of [{ pool }, { version: 2, endpoint: "getTopicZTPool", date: "20261209", pool }, { version: 1, date: "20261209", pool }, { version: 1, endpoint: "getTopicZTPool", date: "20261209", pool: null }])
+    assert.equal(parsePool(d), null);
+});
+
 test("首封时间:HMMSS 整数转 HH:MM:SS;分秒越界、竞价前、收盘后、非整数都给 null", () => {
   assert.equal(sealTime(92500), "09:25:00");
   assert.equal(sealTime(130512), "13:05:12");
@@ -120,7 +129,10 @@ if ep=='em_zt_pool':
   d=args.get('date','')
   if d in cfg.get('fail',[]): done({'status':'failed','evidence':[],'errors':[{'source':'eastmoney','error':'HTTP 502'}]})
   pool=cfg.get('pools',{}).get(d)
-  ref=raw('em_zt_pool',{'data':None if pool is None else {'pool':pool}})
+  if pool is not None and d in cfg.get('saved_shape',[]): doc={'version':1,'endpoint':'getTopicZTPool','date':d,'saved_at':'2026-01-08T17:05:00+08:00','pool':pool}
+  elif pool is not None and d in cfg.get('merged_shape',[]): doc={'data':{'pool':pool},'pool_meta':{'endpoint':'getTopicZTPool','date':d,'source':'eastmoney','how':'day_pool','tries':1}}
+  else: doc={'data':None if pool is None else {'pool':pool}}
+  ref=raw('em_zt_pool',doc)
   if pool is None: done({'status':'partial','degraded':'池为空','evidence':[{'field':'zt_count','value':0,'raw_ref':ref}]})
   done({'status':'ok','evidence':[{'field':'zt_count','value':len(pool),'raw_ref':ref}]})
 if ep=='ths_hot_reason':
@@ -139,7 +151,8 @@ done({'status':'failed','reason':'unknown','evidence':[]})
 `;
 
 type Row = { c: string; n: string; hybk: string; lbc: number };
-interface Cfg { pools?: Record<string, Row[] | null>; reasons?: Record<string, { code: string; reason: string }[]>; klines?: Record<string, string[]>; fail?: string[]; ths_fail?: string[] }
+interface Cfg { pools?: Record<string, Row[] | null>; reasons?: Record<string, { code: string; reason: string }[]>; klines?: Record<string, string[]>; fail?: string[]; ths_fail?: string[];
+  saved_shape?: string[]; merged_shape?: string[] }
 type Call = { ep: string; sym: string; args: { date?: string; count?: number } };
 
 function fakeCtx(): ServiceContext & { setCfg(c: Cfg): void; calls(): Call[] } {
@@ -277,6 +290,21 @@ test("过去的日子:缓存是那天北京时间 15:05 以后取的照用,之�
     assert.deepEqual(eps(ctx.calls(), "em_zt_pool").map((c) => c.args.date).sort(), ["20300107", "20300109"]);
     assert.deepEqual(eps(ctx.calls(), "ths_hot_reason"), []);
     assert.deepEqual(r.groups.map((g) => [g.industry, g.tier, g.today, g.prev, g.tags]), [["半导体", "mainline", 3, [2, 2], [{ tag: "缓存里的标签", count: 1 }]]]);
+  } finally { cleanup(ctx); }
+});
+
+test("定稿后的涨停池:当天和往日的都能分档,不论原文是定稿存档还是取数层记下的名单(2026-12-16 查出分档空了一周)", async () => {
+  const D = "2026-01-08";
+  const ctx = fakeCtx();
+  try {
+    ctx.setCfg({
+      klines: { sh000002: ["2026-01-05", "2026-01-06", "2026-01-07", D] },
+      pools: { "20260108": [...many("6001", "半导体", 3), ...many("6002", "电力", 1)], "20260107": many("6011", "半导体", 2), "20260106": many("6021", "半导体", 2) },
+      saved_shape: ["20260108", "20260107"], merged_shape: ["20260106"],
+    });
+    const r = await run(ctx, { date: D }, "2026-01-08T09:30:00Z");   // 北京 17:30:当天已定稿
+    assert.deepEqual(r.gaps, []);
+    assert.deepEqual(r.groups.map((g) => [g.industry, g.tier, g.today, g.prev]), [["半导体", "mainline", 3, [2, 2]], ["电力", "single", 1, [0, 0]]]);
   } finally { cleanup(ctx); }
 });
 

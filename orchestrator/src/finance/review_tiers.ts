@@ -76,9 +76,18 @@ export function sealTime(v: unknown): string | null {
   return m > 59 || sec > 59 || h > 15 ? null : `${s.slice(0, 2)}:${s.slice(2, 4)}:${s.slice(4)}`;
 }
 
+/** 涨停池那份原文里的名单:东财原文和取数层记下的名单是 data.pool;
+ *  2026-12-16 以前取数层读定稿时记的是存档本身(顶层 pool,带 version / endpoint / date),这种原文已经留在快照里,照样认 */
+function poolRows(doc: unknown): unknown {
+  const d = doc as { data?: { pool?: unknown }; version?: unknown; endpoint?: unknown; date?: unknown; pool?: unknown } | null;
+  if (Array.isArray(d?.data?.pool)) return d.data.pool;
+  if (d?.version === 1 && typeof d.endpoint === "string" && typeof d.date === "string" && Array.isArray(d.pool)) return d.pool;
+  return null;
+}
+
 /** 东财涨停池原始文件 → 每只;池是 null(盘前 / 休市 / 日期不对)返回 null */
 export function parsePool(doc: unknown): ZtStock[] | null {
-  const pool = (doc as { data?: { pool?: unknown } } | null)?.data?.pool;
+  const pool = poolRows(doc);
   if (!Array.isArray(pool)) return null;
   const out: ZtStock[] = [];
   const seen = new Set<string>();

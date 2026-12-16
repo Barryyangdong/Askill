@@ -176,14 +176,51 @@ class TestFinalDayPools:
         assert up.calls_for(DAY).count("getTopicZTPool") == 2
 
     def test_archive_read_is_recorded_as_evidence_raw(self, world, tmp_path):
-        """读存档也给证据留一份可查的原文(标成中间产物,不冒充上游响应)。"""
+        """读存档也给证据留一份可查的原文(标成中间产物,不冒充上游响应),外形和东财原文一样(data.pool)。
+        复现 2026-12-16:原来记的是存档本身(顶层 pool),涨停分档、消息台、交易日志环境按 data.pool 读,一律读成空池。"""
         up, clock = world
         clock.at(17, 5)
         em._em_zt_api("getTopicZTPool", "fbt:asc", "20261209")
         with capture(str(tmp_path), "eastmoney", "push2ex/getTopicZTPool") as cap:
-            assert len(em._em_zt_api("getTopicZTPool", "fbt:asc", "20261209")) == 52
+            rows = em.em_zt_pool("20261209")
+        assert len(rows) == 52
         assert len(cap.raws) == 1 and cap.raws[0]["kind"] == "extracted" and cap.raws[0]["url"] == "day-pool:getTopicZTPool/20261209"
-        assert os.path.exists(os.path.join(str(tmp_path), cap.raws[0]["raw_ref"]))
+        assert {r["_raw"] for r in rows} == {cap.raws[0]["raw_ref"]}, "逐只明细指向的就是这份名单"
+        doc = json.load(open(os.path.join(str(tmp_path), cap.raws[0]["raw_ref"]), encoding="utf-8"))
+        assert len(doc["data"]["pool"]) == 52 and {p["c"] for p in doc["data"]["pool"]} == _codes(rows)
+        assert doc["pool_meta"]["how"] == "day_pool" and doc["pool_meta"]["source"] == "eastmoney" and doc["pool_meta"]["saved_at"]
+
+    def test_settled_merge_is_recorded_as_the_last_raw(self, world, tmp_path, monkeypatch):
+        """收盘后到定稿前取三次合并:最后一条原文是三次的并集,不是最后那一次上游响应(恰好少给时下游就少算)。"""
+        up, clock = world
+        clock.at(16, 0)
+        n = {"i": 0}
+
+        def flaky(url, params=None, **kw):   # 第三次少给:只回前 40 只
+            doc = up(url, params, **kw)
+            n["i"] += 1
+            if n["i"] == 3:
+                doc["data"]["pool"] = doc["data"]["pool"][:40]
+            return doc
+
+        monkeypatch.setattr(em, "em_json", flaky)
+        with capture(str(tmp_path), "eastmoney", "push2ex/getTopicZTPool") as cap:
+            rows = em.em_zt_pool("20261209")
+        assert len(rows) == 52 and n["i"] == 3
+        last = cap.raws[-1]
+        assert last["kind"] == "extracted" and last["url"] == "merged:getTopicZTPool/20261209"
+        assert {r["_raw"] for r in rows} == {last["raw_ref"]}
+        doc = json.load(open(os.path.join(str(tmp_path), last["raw_ref"]), encoding="utf-8"))
+        assert len(doc["data"]["pool"]) == 52 and doc["pool_meta"]["how"] == "merged" and doc["pool_meta"]["tries"] == 3
+        assert not os.path.exists(em.day_pool_file("getTopicZTPool", DAY)), "定稿前合并的名单不存"
+
+    def test_intraday_single_fetch_records_nothing_extra(self, world, tmp_path):
+        """盘中只取一次:原文就是那次上游响应,不另记一份。"""
+        up, clock = world
+        clock.at(10, 0)
+        with capture(str(tmp_path), "eastmoney", "push2ex/getTopicZTPool") as cap:
+            em._em_zt_api("getTopicZTPool", "fbt:asc", "20261209")
+        assert cap.raws == []
 
     def test_broken_or_foreign_archive_is_ignored(self, world):
         up, clock = world
