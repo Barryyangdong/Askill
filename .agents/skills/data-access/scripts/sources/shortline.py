@@ -387,25 +387,40 @@ def pool_info(kind: str, day: str) -> LP.Pool:
     return LP.get(kind, compact(day))
 
 
+def _known_pool(kind: str, day: str) -> Optional[LP.Pool]:
+    """本进程里读过的那一份(读数的行就是从它整理出来的);没读过 = None。只看,不取数。"""
+    d = compact(day)
+    hit = _SETTLED.get(d) if kind == "yzt" else _MAPPED.get((kind, d))
+    return hit[0] if hit is not None else LP.cached(kind, d)
+
+
 def missing_of(kind: str, day: str) -> tuple[str, ...]:
-    """某天某一池缺的列(东财原文字段名,如 zbc 开板次数、hybk 行业);东财原文的 = ()。取不到 = ()(取的地方自会报)。"""
-    try:
-        return LP.get(kind, compact(day)).missing_fields
-    except Exception:  # noqa: BLE001
-        return ()
+    """某天某一池缺的列(东财原文字段名,如 zbc 开板次数、hybk 行业);东财原文的 = ()。没读过 = ()(只看读过的那份,不取数)。"""
+    p = _known_pool(kind, day)
+    return p.missing_fields if p is not None else ()
 
 
 def lacks(kind: str, day: str, *fields: str) -> Optional[str]:
-    """这几列里有缺的 → 一句「东财没取到,用的同花顺:没有开板次数」式的原因;都有 = None。读数据前问一句,缺了就写缺。"""
-    gone = [f for f in fields if f in missing_of(kind, day)]
-    if not gone:
-        return None
-    try:
-        p = LP.get(kind, compact(day))
-    except Exception:  # noqa: BLE001
+    """这几列里有缺的 → 一句「东财没取到,用的同花顺:没有开板次数」式的原因;都有 = None。读了池子、用这几列之前问一句,缺了就写缺。"""
+    p = _known_pool(kind, day)
+    gone = [f for f in fields if p is not None and f in p.missing_fields]
+    if p is None or not gone:
         return None
     head = p.notes[0] if p.notes else f"用的{LP.SOURCE_LABEL.get(p.source, p.source)}"
     return f"{head}:没有{'、'.join(dict.fromkeys(LP.FIELD_LABEL.get(f, f) for f in gone))}"
+
+
+def opt_int(v: Any) -> Optional[int]:
+    """计数列(开板次数、连续跌停天数):缺 = None,不当 0。"""
+    return None if v is None else int(v)
+
+
+def hs_scope(day: str, kinds: tuple[str, ...] = ("zt", "zb", "dt")) -> bool:
+    """这一天这几张池子是不是只有沪深(用的同花顺,或这次取数整份按沪深算):北交所那一档要写「没算」,不能写 0。"""
+    cap = current_capture()
+    if cap is not None and cap.hs_only:
+        return True
+    return any((p := _known_pool(k, day)) is not None and p.scope == "hs" for k in kinds)
 
 
 def pool(kind: str, day: str) -> list[dict]:

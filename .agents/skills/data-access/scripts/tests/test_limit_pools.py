@@ -400,3 +400,57 @@ class TestScope:
         res = FE.run_request("em_zt_pool", "MARKET", json.dumps({"date": "20261209"}), str(tmp_path))
         assert res["status"] == "ok" and {e["record_key"] for e in res["evidence"] if e["field"] == "pool_change_pct"} == {"600001", "920001"}
         assert "pool_notes" not in res["extra"] and res["used_sources"] == ["eastmoney"]
+
+
+# ---------------------------------------------------------------- 读数:候补缺的列写缺,不当 0
+class TestReadingsOnFallback:
+    def _fallback_day(self, w):
+        """12-09 盘中东财挂了:涨停 / 炸板 / 跌停池都用同花顺(没有开板次数、行业、连续跌停天数)。"""
+        w.now = datetime(2026, 12, 9, 10, 30, tzinfo=TZ)
+        w.em[("getTopicZTPool", "20261208")] = [_em_zt("600001", 2), _em_zt("600002")]
+        w.ths[("limit_up_pool", "20261208")] = [_ths("600001", "2026-12-08"), _ths("600002", "2026-12-08")]
+        LP.get("zt", "2026-12-08")
+        for api in ("getTopicZTPool", "getTopicZBPool", "getTopicDTPool"):
+            w.em[(api, "20261209")] = RuntimeError("东财挂了")
+        w.ths[("limit_up_pool", "20261209")] = [_ths("600001", "2026-12-09"), _ths("600003", "2026-12-09")]
+        w.ths[("open_limit_pool", "20261209")] = [_ths("600002", "2026-12-09")]
+        w.ths[("lower_limit_pool", "20261209")] = [{**_ths("600009", "2026-12-09"), "first_limit_up_time": None, "last_limit_up_time": None,
+                                                    "change_rate": -10.0}]
+
+    def test_seal_quality_and_sector_groups_say_missing(self, w):
+        from sources import shortline_facts as F
+        self._fallback_day(w)
+        sq = F.seal_quality("2026-12-09")
+        assert sq["available"] and sq["total"] == 2 and sq["never_broken"] is None and sq["avg_broken_times"] is None
+        assert "没有开板次数" in sq["lacks"]["seal_never_broken"] and sq["late_seal"] == 0 and sq["broken_pool"] == 1
+        th = F.theme_structure("2026-12-09")
+        assert th["themes"] == [] and th["theme_count"] is None and "没有行业" in th["lacks"]["themes"]
+        assert sum(s["count"] for s in th["timeline"]) == 2, "按首封时间的分布照出"
+
+    def test_events_do_not_invent_counts(self, w):
+        from sources import shortline_facts as F
+        self._fallback_day(w)
+        ev = F.event_ledger("2026-12-09")
+        notes = {e["tag"]: e["note"] for e in ev["events"]}
+        assert notes["最高标"] == "今日最高 3 板"
+        assert "炸板" in notes or "连板断板" in notes
+        assert all("0 次" not in n and "1 天" not in n for n in notes.values()), notes
+        assert notes.get("跌停", "跌停").startswith("跌停")
+        assert set(ev["lacks"]) == {"event_reopened", "event_theme_first"}
+
+    def test_by_board_drops_bse_with_a_note(self, w):
+        from sources import shortline_facts as F
+        self._fallback_day(w)
+        bb = F.by_board("2026-12-09")
+        assert "北交所" not in bb["boards"] and "不含北交所" in bb["note"] and bb["lacks"]["board_bse"]
+
+    def test_mapper_turns_lacks_into_gaps(self, w, tmp_path):
+        self._fallback_day(w)
+        w.em[("getYesterdayZTPool", "20261209")] = [{"c": "600001", "n": "甲", "p": 12100, "zdp": 10.0, "hs": 2.0, "ylbc": 2, "yfbt": 93000, "ztp": 12100},
+                                                     {"c": "600002", "n": "乙", "p": 10000, "zdp": -2.0, "hs": 2.0, "ylbc": 1, "yfbt": 93000, "ztp": 11000}]
+        res = FE.run_request("cn_shortline_facts", "MARKET", json.dumps({"date": "2026-12-09"}), str(tmp_path))
+        gaps = {m["field"]: m["reason"] for m in res["missing"]}
+        assert res["status"] == "partial"
+        assert "没有开板次数" in gaps["seal_never_broken"] and "没有行业" in gaps["themes"]
+        fields = {e["field"] for e in res["evidence"]}
+        assert "seal_total" in fields and "seal_never_broken" not in fields and "seal_avg_broken_times" not in fields

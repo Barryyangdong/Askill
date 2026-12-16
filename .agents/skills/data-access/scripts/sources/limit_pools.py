@@ -442,16 +442,14 @@ def ths_pool(kind: str, d8: str) -> Pool:
     if kind == "zt" and not raw:
         raise DataNotAvailable(f"同花顺还没有 {iso(d8)} 的涨停池")
     rows = [_ths_em_row(kind, r) for r in raw]
-    missing = list(THS_MISSING[kind])
     notes: list[str] = []
     if kind == "zt":
+        # 天梯、晋级率、最高板都要连板数:数不出来就当同花顺这份也没取到,不交一份连板数全缺的名单
         rows, why = _with_boards(rows, d8)
         if why:
-            missing.append("lbc")
-            notes.append(why)
-        else:
-            notes.append("连板数按前几个交易日的涨停名单往下数")
-    return Pool(kind, d8, rows, THS, complete=False, scope="hs", missing_fields=tuple(missing), notes=notes, how="fallback")
+            raise RuntimeError(why)
+        notes.append("连板数按前几个交易日的涨停名单往下数")
+    return Pool(kind, d8, rows, THS, complete=False, scope="hs", missing_fields=THS_MISSING[kind], notes=notes, how="fallback")
 
 
 def _final_zt(d8: Optional[str]) -> Optional[Pool]:

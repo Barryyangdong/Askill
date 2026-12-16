@@ -23,23 +23,32 @@ def seal_quality(date: str) -> dict:
     if p is None:
         return {"available": False, "reason": f"{date} 涨停池取数失败"}
     zt, zb = p["zt"], p["zb"]
-    never_broken = [r for r in zt if not (r.get("broken_times") or 0)]
     seconds = [r for r in zt if r.get("first_seal") and r["first_seal"] <= "093500"]
     late = [r for r in zt if r.get("last_seal") and r["last_seal"] >= "143000"]
-    reopened = [r for r in zt if (r.get("broken_times") or 0) >= 1]
-    return {
+    out: dict = {
         "available": True, "total": len(zt),
-        # 一次没炸过 = 板最硬;炸过又回封的越多,说明分歧越大
-        "never_broken": len(never_broken), "never_broken_rate": round(len(never_broken) / len(zt), 3),
         "opening_seconds": len(seconds),       # 开盘 5 分钟内首封
         "late_seal": len(late),                # 14:30 后才最终封住(含反复炸板后回封)
-        "reopened": len(reopened),             # 炸过至少一次但最终封住
-        "avg_broken_times": round(sum((r.get("broken_times") or 0) for r in zt) / len(zt), 2),
         "broken_pool": len(zb),
         "broken_rate": round(len(zb) / (len(zt) + len(zb)), 3),
+    }
+    why = S.lacks("zt", date, "zbc")
+    if why:
+        # 候补的涨停池没有开板次数:一次没炸过、炸过回封都算不了,写缺,不当「一次没炸过」
+        out.update(never_broken=None, never_broken_rate=None, reopened=None, avg_broken_times=None, ever_opened_rate=None,
+                   lacks={f: why for f in ("seal_never_broken", "seal_never_broken_rate", "seal_reopened", "seal_avg_broken_times", "seal_ever_opened_rate")})
+        return out
+    never_broken = [r for r in zt if not r["broken_times"]]
+    reopened = [r for r in zt if r["broken_times"] >= 1]
+    out.update({
+        # 一次没炸过 = 板最硬;炸过又回封的越多,说明分歧越大
+        "never_broken": len(never_broken), "never_broken_rate": round(len(never_broken) / len(zt), 3),
+        "reopened": len(reopened),             # 炸过至少一次但最终封住
+        "avg_broken_times": round(sum(r["broken_times"] for r in zt) / len(zt), 2),
         # 涨停股里盘中开过板的比例 —— 不是炸板率,别混用
         "ever_opened_rate": round(len(reopened) / len(zt), 3),
-    }
+    })
+    return out
 
 
 def loss_effect(date: str, prev: Optional[str] = None) -> dict:
@@ -191,6 +200,18 @@ def theme_structure(date: str, top: int = 8) -> dict:
     if p is None:
         return {"available": False, "reason": f"{date} 涨停池取数失败"}
     zt, zb = p["zt"], p["zb"]
+    # 全市场涨停的时间分布 —— 早盘集中 vs 尾盘补涨,含义完全不同
+    times = sorted(r["first_seal"] for r in zt if r.get("first_seal"))
+    timeline, lo = [], "000000"
+    for label, hi in _SLOTS:
+        timeline.append({"slot": label, "count": sum(1 for t in times if lo < t <= hi)})
+        lo = hi
+    why = S.lacks("zt", date, "hybk")
+    if why:
+        # 候补的涨停池没有行业:按行业分组算不了(不能全归「未分类」),时间分布照出
+        return {"available": True, "themes": [], "theme_count": None, "concentration": None, "timeline": timeline,
+                "lacks": {"themes": why}}
+    zb_why = S.lacks("zb", date, "hybk")
     groups: dict[str, dict] = {}
     for r in zt:
         s = (r.get("sector") or "").strip() or "未分类"
@@ -203,34 +224,35 @@ def theme_structure(date: str, top: int = 8) -> dict:
         if r.get("first_seal"):
             g["seal_times"].append(r["first_seal"])
         g["names"].append({"code": r["code"], "name": r["name"], "boards": b, "first_seal": r.get("first_seal") or "",
-                           "broken_times": r.get("broken_times") or 0})
-    for r in zb:   # 炸板股算进所属题材的炸板数
-        s = (r.get("sector") or "").strip() or "未分类"
-        if s in groups:
-            groups[s]["broken"] += 1
+                           "broken_times": S.opt_int(r.get("broken_times"))})
+    if not zb_why:
+        for r in zb:   # 炸板股算进所属题材的炸板数
+            s = (r.get("sector") or "").strip() or "未分类"
+            if s in groups:
+                groups[s]["broken"] += 1
     themes = []
     for g in groups.values():
         ts = sorted(g.pop("seal_times"))
-        attempts = g["limit_up"] + g["broken"]
         g["first_seal"] = ts[0] if ts else None    # 该题材第一只涨停的时间
         g["last_seal"] = ts[-1] if ts else None    # 最后一只 —— 两者拉开 = 持续发酵
-        g["broken_rate"] = round(g["broken"] / attempts, 3) if attempts else None
+        if zb_why:
+            # 炸板池用的候补、没有行业:各方向炸了几只不知道,写缺,不当 0
+            g["broken"], g["broken_rate"] = None, None
+        else:
+            attempts = g["limit_up"] + g["broken"]
+            g["broken_rate"] = round(g["broken"] / attempts, 3) if attempts else None
         g["names"] = sorted(g["names"], key=lambda x: -x["boards"])[:6]
         themes.append(g)
     themes.sort(key=lambda g: (-g["limit_up"], -g["highest"]))
-
-    # 全市场涨停的时间分布 —— 早盘集中 vs 尾盘补涨,含义完全不同
-    times = sorted(r["first_seal"] for r in zt if r.get("first_seal"))
-    timeline, lo = [], "000000"
-    for label, hi in _SLOTS:
-        timeline.append({"slot": label, "count": sum(1 for t in times if lo < t <= hi)})
-        lo = hi
-    return {
+    out: dict = {
         "available": True, "themes": themes[:top], "theme_count": len(themes),
         # 头部集中度:第一题材占全市场涨停的比例,越高越是一枝独秀
         "concentration": round(themes[0]["limit_up"] / len(zt), 3) if themes else None,
         "timeline": timeline,
     }
+    if zb_why:
+        out["lacks"] = {"theme_broken": zb_why, "theme_broken_rate": zb_why}
+    return out
 
 
 # 「调用方没传前一交易日涨停池」和「传了、但没取到(None)」要分开
@@ -261,12 +283,18 @@ def event_ledger(date: str, prev: Optional[str] = None, prev_zt: Any = _UNSET) -
     prev_boards = {r["code"]: int(r.get("boards") or 1) for r in prev_rows or []}
     unknown = "（昨日板数未取得）"
     events: list[dict] = []
+    lacks: dict[str, str] = {}
+    zt_lacks_breaks, zt_lacks_sector = S.lacks("zt", date, "zbc"), S.lacks("zt", date, "hybk")
+
+    def times(n: Any, unit: str) -> str:
+        """「炸 3 次」「连续跌停 2 天」:候补来源没有这个数就不写数(不写成 0 次 / 1 天)。"""
+        return "" if n is None else f" {int(n)} {unit}"
 
     def add(tag: str, r: dict, note: str = "") -> None:
         events.append({"tag": tag, "code": r["code"], "name": r["name"], "board": r["board"], "boards": int(r.get("boards") or 0),
                        "sector": r.get("sector") or "", "ret": None if r.get("ret") is None else round(float(r["ret"]), 2),   # 缺涨跌幅留空,不写 0.00%
                        "first_seal": r.get("first_seal") or None, "last_seal": r.get("last_seal") or None,
-                       "broken_times": int(r.get("broken_times") or 0), "turnover": r.get("turnover"), "note": note,
+                       "broken_times": S.opt_int(r.get("broken_times")), "turnover": r.get("turnover"), "note": note,
                        # 昨天几板 —— 断板事件的意义全在这个数上
                        "prev_boards": prev_boards.get(r["code"])})
 
@@ -275,9 +303,13 @@ def event_ledger(date: str, prev: Optional[str] = None, prev_zt: Any = _UNSET) -
         for r in zt:
             if int(r.get("boards") or 1) == top:
                 add("最高标", r, f"今日最高 {top} 板")
+        if zt_lacks_breaks:
+            lacks["event_reopened"] = zt_lacks_breaks
         for r in sorted(zt, key=lambda x: -(x.get("broken_times") or 0))[:3]:   # 反复炸板又回封 —— 分歧最大
             if (r.get("broken_times") or 0) >= 2:
                 add("反复开板", r, f"炸板 {r['broken_times']} 次后回封")
+        if zt_lacks_sector:
+            lacks["event_theme_first"] = zt_lacks_sector
         seen: set[str] = set()
         for r in sorted(zt, key=lambda x: x.get("first_seal") or "999999"):   # 每个题材最早封板的那只 = 该方向的发起者
             s = (r.get("sector") or "").strip()
@@ -288,18 +320,21 @@ def event_ledger(date: str, prev: Optional[str] = None, prev_zt: Any = _UNSET) -
                 break
     for r in sorted(zb, key=lambda x: (-(prev_boards.get(x["code"]) or 0), -(x.get("broken_times") or 0)))[:6]:
         pb = prev_boards.get(r["code"])
+        n = r.get("broken_times")
         if pb and pb >= 3:
-            add("高位断板", r, f"昨日 {pb} 板，今日炸板未回封（炸 {r.get('broken_times') or 0} 次）")
+            add("高位断板", r, f"昨日 {pb} 板，今日炸板未回封" + (f"（炸 {n} 次）" if n is not None else ""))
         elif pb and pb >= 2:
             add("连板断板", r, f"昨日 {pb} 板，今日炸板未回封")
         else:
-            add("炸板", r, f"炸板 {r.get('broken_times') or 0} 次未回封" + (f"，昨日 {pb} 板" if pb else "（昨日未涨停）" if prev_ok else unknown))
+            add("炸板", r, f"炸板{times(n, '次')}未回封" + (f"，昨日 {pb} 板" if pb else "（昨日未涨停）" if prev_ok else unknown))
     # 大面:昨日是高标的今天跌停,比普通跌停更值得记
     for r in sorted(dt, key=lambda x: (-(prev_boards.get(x["code"]) or 0), -(x.get("consec_dt") or 0)))[:5]:
         pb = prev_boards.get(r["code"])
-        add("高标跌停" if (pb and pb >= 2) else "跌停", r, f"连续跌停 {int(r.get('consec_dt') or 1)} 天" + (f"｜昨日 {pb} 板" if pb else "" if prev_ok else unknown))
+        n = r.get("consec_dt")
+        add("高标跌停" if (pb and pb >= 2) else "跌停", r, (f"连续跌停{times(n, '天')}" if n is not None else "跌停") + (f"｜昨日 {pb} 板" if pb else "" if prev_ok else unknown))
     return {
         "available": True, "events": events, "count": len(events), "prev_date": prev, "prev_available": prev_ok,
+        **({"lacks": lacks} if lacks else {}),
         "loss_events": [e for e in events if e["tag"] in _LOSS],
         "gain_events": [e for e in events if e["tag"] in _GAIN],
         # 「反复开板」既不是纯赚也不是纯亏 —— 它是分歧,单独一堆
@@ -341,7 +376,13 @@ def by_board(date: str, prev: Optional[str] = None, prev_zt: Any = _UNSET) -> di
     if prev_zt is None:
         # 前一交易日涨停池没取到 ≠ 前一天没有涨停:晋级这一列整列不可用,说出来
         note += "；前一交易日涨停池未取得，晋级未算"
-    return {"available": True, "prev_date": prev, "prev_available": prev_zt is not None, "boards": out, "note": note}
+    res: dict = {"available": True, "prev_date": prev, "prev_available": prev_zt is not None, "boards": out, "note": note}
+    if S.hs_scope(date) or (prev and S.hs_scope(prev, ("zt",))):
+        # 用的同花顺名单(只有沪深):北交所那一档没算,不是 0 只
+        out.pop("北交所", None)
+        res["note"] = note + "；用的同花顺名单，不含北交所，北交所一档没算"
+        res["lacks"] = {"board_bse": "用的同花顺名单，不含北交所"}
+    return res
 
 
 def build_facts(date: Optional[str] = None) -> dict:
