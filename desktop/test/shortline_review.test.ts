@@ -229,3 +229,28 @@ test("加进明日验证:人写过的读数不改,满 8 条不再加;一条都�
     assert.match(reviewSummary({ ...base, versions: [{ ...SAVED, imported: true }] }), /^2026-10-09 的 AI 复盘\(10-10 18:46 写完;从旧版导入,原文照搬,数字没按新版规则核对\):/);
   });
 });
+
+test("数据后来补全、更新过:这一版正文上方一句话说哪些变了,能说条数就说;没变、旧版没指纹什么都不显示", async () => {
+  await withRenderer(async (r) => {
+    const { ReviewView, dataChangeNote, reviewSummary } = await r.load(FILE);
+    const changes = [{ name: "涨停池", what: "filled", more: 3, unit: "只" }, { name: "龙虎榜", what: "updated" }];
+    const t = textOf(r.html(ReviewView, { r: { ...base, versions: [{ ...SAVED, data_changes: changes }] }, onChanged: noop }));
+    assert.match(t, /Claude订阅 写 · 10-10 18:46 写完 这版复盘生成后，涨停池补全了（多了 3 只），龙虎榜也更新过，可以重新生成一版。 今日定性/, "在这一版正文上方");
+    for (const v of [{ ...SAVED, data_changes: [] }, SAVED]) {
+      assert.doesNotMatch(textOf(r.html(ReviewView, { r: { ...base, versions: [v] }, onChanged: noop })), /生成后|重新生成/);
+    }
+    // 生成时没取到的、少了的、名字多的
+    assert.equal(dataChangeNote([
+      { name: "行业资金流（东财主力净额）", what: "appeared" }, { name: "首板名单", what: "updated", more: 3, unit: "只" },
+      { name: "题材事件树", what: "updated" }, { name: "成交额前十", what: "updated", more: -1, unit: "只" },
+    ], "复盘"), "这版复盘生成后，行业资金流（东财主力净额）现在取到了，首板名单（多了 3 只）、题材事件树、成交额前十（少了 1 只）也更新过，可以重新生成一版。");
+    assert.equal(dataChangeNote([{ name: "龙虎榜", what: "updated" }], "复盘"), "这版复盘生成后，龙虎榜更新过，可以重新生成一版。");
+    const many = ["情绪四项", "情绪周期", "盘面事实", "题材轮动", "连板天梯"].map((name) => ({ name, what: "updated" }));
+    assert.equal(dataChangeNote(many, "复盘"), "这版复盘生成后，情绪四项、情绪周期、盘面事实、题材轮动 等 5 项更新过，可以重新生成一版。");
+    assert.equal(dataChangeNote([], "复盘"), null);
+    assert.equal(dataChangeNote(undefined, "复盘"), null);
+    // 发给 Agent 的页面上下文也带上这句(页面和 Agent 看到的是同一份)
+    assert.match(reviewSummary({ ...base, versions: [{ ...SAVED, data_changes: changes }] }),
+      /写完\):\n这版复盘生成后，涨停池补全了（多了 3 只），龙虎榜也更新过，可以重新生成一版。\n【情绪】涨停 69 只/);
+  });
+});

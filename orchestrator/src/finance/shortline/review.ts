@@ -15,6 +15,8 @@
  * - 复盘那天之后的数据不进资料包:两融这类只给最近一段的来源按证据日期过滤;只给当天的来源,复盘旧日子时不取。
  * - 在后台一段段跑(切走页面不会打断),页面按日期查进度;跑完自动存进台账 `shortline_review`,每次一版,不覆盖旧版。
  *   一段都没写成、或用户中途停了,不存。
+ * - 每一版记下资料包用到的数据指纹(每个取数单元的证据值摘要、状态、取到的时刻、条数,见 ./review_fingerprint.ts);
+ *   之后数据补全、更新过,打开这一版时提示可以重写一版(只读快照比,不取数)。
  * 🔴 资料包只放取数层的确定性数字(和辩论同一条契约);股票名、题材名这类外部文字只在证据行里出现,剥控制字符、限长。
  * 分段跑、核对、存台账这套(launchRun 起)AI 周报(./weekly_review.ts)也用:两边只在资料包和各段提示词上不同。
  */
@@ -36,6 +38,9 @@ import { promptRefsWithPrefix, renderPrompt } from "../../prompt_catalog.ts";
 import { CITED_MAX, LEGACY_REVIEW_SECTIONS, MAX_CONDITIONS, REVIEW_SECTIONS, SECTION_TEXT_MAX, type ReviewSectionId } from "./review_defs.ts";
 import { DIRECTIONS, DIRECTION_LABELS, VERIFY_METRICS, type Direction } from "./verify_metrics.ts";
 import { declareDocKind, userStore } from "../../user_store.ts";
+import { nowIso } from "../../fsutil.ts";
+import type { ReviewDataChange } from "../contract/shortline.ts";
+import { capRows, dataChanges, periodEnd, printOf, statusOf, upTo, validRows, type Cap, type ChangeMemo, type DataPrint, type PrintStatus } from "./review_fingerprint.ts";
 
 export const LEDGER_KIND = "shortline_review";
 /** 一段资料包的上限:太长会把角色指令挤掉;超了截断并在缺口里说 */
@@ -60,13 +65,16 @@ const MAX_NOTE = 300;
 const FETCH_CONCURRENCY = 3;
 
 // ---------------------------------------------------------------- 资料来源
-/** 每个来源最多放几条带 record_key 的记录(按端点给的顺序取前 head 个、后 tail 个);不带 key 的汇总数全放 */
-interface Cap { fields?: string[]; head: number; tail?: number }
 export interface SourceDef {
   key: string;
   endpoint: string;
   title: string;
+  /** 数据指纹里的中文名(「龙虎榜更新过」);不给就用 title 括号前那段 */
+  name?: string;
+  /** 记录(不同的 record_key)用什么量词数:数据变了能说「首板名单多了 3 只」;不给 = 记录数说不清是什么,不报条数 */
+  items?: string;
   args: (date: string) => Record<string, unknown>;
+  /** 每个来源最多放几条带 record_key 的记录 */
   cap?: Cap;
   /** 只给当天的来源:复盘旧日子时不取,说明一句 */
   todayOnly?: true;
@@ -74,24 +82,30 @@ export interface SourceDef {
   fallback?: SourceDef;
   /** 只要这几个字段(其余证据不进资料包;周报每天只看几项,全放会挤爆资料包) */
   keep?: string[];
-  /** 不是一个端点、由程序拼出来的来源(近 10 日读数、题材对应快讯、昨晚对账):取不到只记缺口,不挡开工 */
-  custom?: (ctx: ServiceContext, date: string, signal: AbortSignal) => Promise<{ evidence: Evidence[]; gaps: string[] }>;
+  /**
+   * 不是一个端点、由程序拼出来的来源(近 10 日读数、题材对应快讯、昨晚对账):取不到只记缺口,不挡开工。
+   * 背后逐份取的端点能记指纹的(近 10 日读数每天一份),自己交出 prints。
+   */
+  custom?: (ctx: ServiceContext, date: string, signal: AbortSignal) => Promise<{ evidence: Evidence[]; gaps: string[]; prints?: DataPrint[] }>;
 }
 
 /** 近几个交易日的情绪读数(和今天比、给明日验证定阈值) */
 const SERIES_DAYS = 10;
+const SERIES_NAME = `近 ${SERIES_DAYS} 个交易日的情绪读数`;
+/** 一版最多记几个取数单元的指纹(和台账 data_fingerprint 的上限一致;日复盘约 25 个,周报最多 20 个) */
+const MAX_PRINTS = 80;
 
 export const SOURCES: Record<string, SourceDef> = {
   emotion: { key: "emotion", endpoint: "cn_shortline_emotion", title: "情绪四项", args: (d) => ({ date: d }) },
   cycle: { key: "cycle", endpoint: "cn_shortline_cycle", title: "情绪周期(近 10 个交易日)", args: (d) => ({ date: d }) },
   facts: { key: "facts", endpoint: "cn_shortline_facts", title: "盘面事实", args: (d) => ({ date: d }), cap: { fields: ["event", "event_ret"], head: 10 } },
   themes: {
-    key: "themes", endpoint: "cn_shortline_themes", title: "题材事件树", args: (d) => ({ date: d }), cap: { head: 6 },
+    key: "themes", endpoint: "cn_shortline_themes", title: "题材事件树", args: (d) => ({ date: d }), cap: { head: 6 }, items: "个题材",
     // 每个题材只留判断强弱要用的几项(首板只数、跌停只数、末封时间这些盘面页上有,放全了会把龙虎榜挤出资料包)
     keep: ["topic_concentration", "topic_state", "topic_limit_up", "topic_consec_boards", "topic_highest", "topic_broken_rate", "topic_first_seal", "topic_continuation_rate", "topic_members"],
   },
   firstboard: {
-    key: "firstboard", endpoint: "cn_shortline_firstboard", title: "首板名单(按首封时间)", args: (d) => ({ date: d }), cap: { head: 10 },
+    key: "firstboard", endpoint: "cn_shortline_firstboard", title: "首板名单(按首封时间)", args: (d) => ({ date: d }), cap: { head: 10 }, items: "只",
     keep: ["first_board_count", "first_board", "first_board_seal_time", "first_board_broken_times", "first_board_reason"],
   },
   board_ladder: {
@@ -100,7 +114,7 @@ export const SOURCES: Record<string, SourceDef> = {
     cap: { fields: ["ladder_fell", "ladder_fell_ret"], head: 15 },
   },
   rotation: {
-    key: "rotation", endpoint: "cn_shortline_theme_rotation", title: "题材轮动(近 5 个交易日每个题材每天的涨停只数、连续几天)", args: (d) => ({ date: d }),
+    key: "rotation", endpoint: "cn_shortline_theme_rotation", title: "题材轮动(近 5 个交易日每个题材每天的涨停只数、连续几天)", args: (d) => ({ date: d }), items: "个题材",
     // 按今天涨停只数排:前 8 个是今天的方向,后 4 个是昨天还在、今天没有的;名次和天数都能从每天的只数看出来,不放
     cap: { head: 8, tail: 4 }, keep: ["rotation_topic_limit_up", "rotation_topic_status"],
   },
@@ -108,12 +122,15 @@ export const SOURCES: Record<string, SourceDef> = {
   trend: { key: "trend", endpoint: "em_market_trend", title: "主要指数与两市成交额", args: (d) => ({ days: 60, end: d }), cap: { fields: ["market_amount_total"], head: 0, tail: 10 } },
   margin: { key: "margin", endpoint: "em_market_margin", title: "两融余额(T 日数据 T+1 才发布)", args: () => ({ days: 10 }) },
   board_flow: {
-    key: "board_flow", endpoint: "em_board_fund_flow", title: "行业资金流(东财主力净额)", args: () => ({ board_type: "industry", period: "today", top_n: 20 }), cap: { head: 10 }, todayOnly: true,
+    key: "board_flow", endpoint: "em_board_fund_flow", title: "行业资金流(东财主力净额)", args: () => ({ board_type: "industry", period: "today", top_n: 20 }), cap: { head: 10 }, todayOnly: true, items: "个行业",
     // 东财列表接口 2026-09 起时常整片取不到;新浪口径是「流入 − 流出」、行业分类也不同,只能单独看
-    fallback: { key: "board_flow", endpoint: "sina_board_flow", title: "行业资金流(新浪口径,和东财主力净额不能比)", args: () => ({ board_type: "industry" }), cap: { head: 10, tail: 5 }, todayOnly: true },
+    fallback: {
+      key: "board_flow", endpoint: "sina_board_flow", title: "行业资金流(新浪口径,和东财主力净额不能比)", name: "行业资金流（新浪口径）",
+      args: () => ({ board_type: "industry" }), cap: { head: 10, tail: 5 }, todayOnly: true, items: "个行业",
+    },
   },
-  dragon: { key: "dragon", endpoint: "em_daily_dragon_tiger", title: "龙虎榜(按净买额排)", args: (d) => ({ trade_date: d }), cap: { head: 12, tail: 8 } },
-  series: { key: "series", endpoint: "cn_shortline_daily", title: `近 ${SERIES_DAYS} 个交易日的情绪读数(和今天比用)`, args: (d) => ({ date: d }), custom: (ctx, d, sg) => fetchSeries(ctx, d, sg) },
+  dragon: { key: "dragon", endpoint: "em_daily_dragon_tiger", title: "龙虎榜(按净买额排)", args: (d) => ({ trade_date: d }), cap: { head: 12, tail: 8 }, items: "条" },
+  series: { key: "series", endpoint: "cn_shortline_daily", title: `${SERIES_NAME}(和今天比用)`, args: (d) => ({ date: d }), custom: (ctx, d, sg) => fetchSeries(ctx, d, sg) },
   news: { key: "news", endpoint: "news_review", title: "题材对应的快讯(程序按题材标签和点名个股配对,只说明先后)", args: (d) => ({ date: d }), custom: (ctx, d, sg) => fetchNews(ctx, d, sg) },
   verify: { key: "verify", endpoint: "shortline_verify", title: "昨晚写的明日验证,用今天的读数对账", args: (d) => ({ date: d }), custom: (ctx, d, sg) => fetchVerify(ctx, d, sg) },
 };
@@ -133,27 +150,34 @@ export function synthEvidence(date: string, field: string, record_key: string, v
 }
 
 /** 近 N 个交易日的六项情绪读数:今天的数只有和前几天比才有意思 */
-async function fetchSeries(ctx: ServiceContext, date: string, signal: AbortSignal): Promise<{ evidence: Evidence[]; gaps: string[] }> {
+async function fetchSeries(ctx: ServiceContext, date: string, signal: AbortSignal): Promise<{ evidence: Evidence[]; gaps: string[]; prints: DataPrint[] }> {
   const { window, gap } = await tradeWindow(ctx, date, SERIES_DAYS, signal);
   const gaps = gap ? [`近 ${SERIES_DAYS} 日读数:${gap}`] : [];
   const days = window.filter((d) => d <= date).slice(-SERIES_DAYS);
+  const prints: DataPrint[] = [];
   const rows = await pool(days, FETCH_CONCURRENCY, async (d) => {
+    const args = { date: d };
+    // 每天一份,逐天记指纹(这几项全用、不截取;没写日期的算那天的)
+    const note = (status: PrintStatus, fetched_at: string, got: Evidence[]) => {
+      prints.push(printOf({ name: SERIES_NAME, endpoint: "cn_shortline_daily", args, day: d, status, fetched_at }, got, { keep: SERIES_FIELDS, upto: date, fill: d }));
+    };
     try {
-      const r = await fetchEndpoint(ctx, { endpoint: "cn_shortline_daily", args: { date: d }, consistency: { mode: "prefer_cache" }, signal });
+      const r = await fetchEndpoint(ctx, { endpoint: "cn_shortline_daily", args, consistency: { mode: "prefer_cache" }, signal });
       const env = r.envelope as { status?: string; evidence?: unknown[] };
-      if (env?.status === "failed") { gaps.push(`近 ${SERIES_DAYS} 日读数:${d} 没取到(${failedNote(env) || "原因不明"})`); return []; }
-      return (Array.isArray(env?.evidence) ? env.evidence : []).filter((e): e is Evidence =>
-        !!e && typeof e === "object" && typeof (e as Evidence).id === "string" && SERIES_FIELDS.includes((e as Evidence).field))
-        .map((e) => ({ ...e, period: e.period ?? d }));
+      if (env?.status === "failed") { gaps.push(`近 ${SERIES_DAYS} 日读数:${d} 没取到(${failedNote(env) || "原因不明"})`); note("failed", r.fetched_at, []); return []; }
+      const got = validRows<Evidence>(env?.evidence, SERIES_FIELDS, d);
+      note(statusOf(env?.status), r.fetched_at, got);
+      return got;
     } catch (e) {
       if (signal.aborted) throw e;
       gaps.push(`近 ${SERIES_DAYS} 日读数:${d} 没取到`);
+      note("failed", nowIso(), []);
       return [];
     }
   });
   // 按读数分组、组内按日期排:一项读数十天连着看
   const evidence = rows.flat().sort((a, b) => SERIES_FIELDS.indexOf(a.field) - SERIES_FIELDS.indexOf(b.field) || String(a.period).localeCompare(String(b.period)));
-  return { evidence, gaps };
+  return { evidence, gaps, prints: prints.sort((a, b) => a.day.localeCompare(b.day)) };
 }
 
 /** 收盘消息复盘(news/review.ts)的配对结果:涨停居前的几个题材各配几条快讯;配不上的写明 */
@@ -270,7 +294,11 @@ const ANY_LABEL = new Map<string, string>([...LEGACY_REVIEW_SECTIONS.map((s) => 
 
 // ---------------------------------------------------------------- 资料包
 export interface Evidence { id: string; field: string; value: unknown; unit?: string; period?: string; record_key?: string; note?: string }
-export interface Fetched { watchRows?: Evidence[]; source: SourceDef; evidence: Evidence[]; gaps: string[]; settled: boolean | null }
+export interface Fetched {
+  watchRows?: Evidence[]; source: SourceDef; evidence: Evidence[]; gaps: string[]; settled: boolean | null;
+  /** 这个来源背后各个取数单元的指纹(存这一版时一起存,见 review_fingerprint.ts);程序拼的、没去取的没有 */
+  prints?: DataPrint[];
+}
 export interface Dossier {
   text: string; count: number; values: number[];
   /** 同一批出处带上单位量级:核对正文用它(严格比,不再七种倍率乱试) */
@@ -283,27 +311,24 @@ export function safeNote(v: unknown): string {
   const t = String(v ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
   return t.length > MAX_NOTE ? `${t.slice(0, MAX_NOTE)}…` : t;
 }
-const periodEnd = (e: Evidence) => String(e.period ?? "").split("..").pop() ?? "";
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * 一个来源的证据:去掉复盘那天之后的,再按 cap 只留前后几条记录。被去掉的数一律写进缺口 —— 悄悄少一半证据,
- * 写出来照样像一篇完整的复盘。
+ * 写出来照样像一篇完整的复盘。挑法本身(upTo、capRows)和数据指纹共用:查看时按同一套挑法比。
  */
-export function selectEvidence(src: SourceDef, raw: Evidence[], date: string): { kept: Evidence[]; gaps: string[] } {
+export function selectEvidence(src: Pick<SourceDef, "title" | "cap">, raw: Evidence[], date: string): { kept: Evidence[]; gaps: string[] } {
   const gaps: string[] = [];
-  const inRange = raw.filter((e) => { const end = periodEnd(e); return !DATE_RE.test(end) || end <= date; });
+  const inRange = upTo(raw, date);
   if (raw.length && !inRange.length) return { kept: [], gaps: [`${src.title}:只有 ${date} 之后的数据,不用`] };
   if (inRange.length < raw.length) gaps.push(`${src.title}:去掉了 ${raw.length - inRange.length} 条 ${date} 之后的数据`);
   const cap = src.cap;
-  if (!cap) return { kept: inRange, gaps };
-  const capped = (e: Evidence) => !!e.record_key && (!cap.fields || cap.fields.includes(e.field));
-  const keys = [...new Set(inRange.filter(capped).map((e) => e.record_key!))];
-  const tail = cap.tail ?? 0;
-  if (keys.length <= cap.head + tail) return { kept: inRange, gaps };
-  const keep = new Set([...keys.slice(0, cap.head), ...(tail ? keys.slice(-tail) : [])]);
-  gaps.push(`${src.title}:共 ${keys.length} 条记录,资料包只放了${cap.head ? `前 ${cap.head} 条` : ""}${cap.head && tail ? "和" : ""}${tail ? `后 ${tail} 条` : ""},其余 ${keys.length - keep.size} 条没放进来`);
-  return { kept: inRange.filter((e) => !capped(e) || keep.has(e.record_key!)), gaps };
+  const c = capRows(inRange, cap);
+  if (cap && c.kept < c.total) {
+    const tail = cap.tail ?? 0;
+    gaps.push(`${src.title}:共 ${c.total} 条记录,资料包只放了${cap.head ? `前 ${cap.head} 条` : ""}${cap.head && tail ? "和" : ""}${tail ? `后 ${tail} 条` : ""},其余 ${c.total - c.kept} 条没放进来`);
+  }
+  return { kept: c.rows, gaps };
 }
 
 const unitText = (u: unknown) => {
@@ -378,38 +403,47 @@ export async function fetchSource(ctx: ServiceContext, src: SourceDef, date: str
   const r = await fetchOne(ctx, src, date, today, signal);
   if (r.evidence.length || !src.fallback || (src.todayOnly && date !== today)) return r;
   const b = await fetchOne(ctx, src.fallback, date, today, signal);
-  return { ...b, source: { ...b.source, key: src.key }, gaps: [...r.gaps, ...(b.evidence.length ? [`改用${src.fallback.title}`] : []), ...b.gaps] };
+  // 改用了候补:主来源那份的指纹带上全名(「行业资金流（东财主力净额）现在取到了」),和候补那份分开说
+  const primary = (r.prints ?? []).map((p) => (b.evidence.length ? { ...p, name: src.title.replace(/\(/g, "（").replace(/\)/g, "）") } : p));
+  return { ...b, source: { ...b.source, key: src.key }, gaps: [...r.gaps, ...(b.evidence.length ? [`改用${src.fallback.title}`] : []), ...b.gaps], prints: [...primary, ...(b.prints ?? [])] };
 }
+
+/** 数据指纹里这个来源叫什么 */
+const nameOf = (src: SourceDef) => src.name ?? src.title.split("(")[0]!.trim();
 
 async function fetchOne(ctx: ServiceContext, src: SourceDef, date: string, today: string, signal: AbortSignal): Promise<Fetched> {
   if (src.custom) {
     try {
       const r = await src.custom(ctx, date, signal);
       const { kept, gaps } = selectEvidence(src, r.evidence, date);
-      return { source: src, evidence: kept, gaps: [...r.gaps, ...gaps], settled: null };
+      return { source: src, evidence: kept, gaps: [...r.gaps, ...gaps], settled: null, ...(r.prints ? { prints: r.prints } : {}) };
     } catch (e) {
       if (signal.aborted) throw e;
       return { source: src, evidence: [], gaps: [`${src.title}:没取到(${safeNote(e instanceof Error ? e.message : String(e)).slice(0, 120)})`], settled: null };
     }
   }
   if (src.todayOnly && date !== today) return { source: src, evidence: [], gaps: [`${src.title}:这个来源只给当天,复盘 ${date} 时没有`], settled: null };
+  const args = src.args(date);
+  // 这一份的指纹:用到的就是下面 selectEvidence 留下的那几条(同一套挑法,存下来查看时照着比)
+  const print = (status: PrintStatus, fetched_at: string, raw: Evidence[]): DataPrint[] => [printOf(
+    { name: nameOf(src), endpoint: src.endpoint, args, day: date, status, fetched_at, ...(src.items ? { unit: src.items } : {}) },
+    raw, { ...(src.keep ? { keep: src.keep } : {}), ...(src.cap ? { cap: src.cap } : {}), upto: date },
+  )];
   try {
-    const r = await fetchEndpoint(ctx, { endpoint: src.endpoint, args: src.args(date), consistency: { mode: "prefer_cache" }, signal });
+    const r = await fetchEndpoint(ctx, { endpoint: src.endpoint, args, consistency: { mode: "prefer_cache" }, signal });
     const env = r.envelope as { status?: string; evidence?: unknown[]; extra?: { degraded?: unknown; settled?: unknown } };
     const settled = typeof env?.extra?.settled === "boolean" ? env.extra.settled : null;
-    if (env?.status === "failed") return { source: src, evidence: [], gaps: [`${src.title}:没取到(${failedNote(env) || "原因不明"})`], settled };
-    const raw = (Array.isArray(env?.evidence) ? env.evidence : []).filter((e): e is Evidence =>
-      !!e && typeof e === "object" && typeof (e as Evidence).id === "string" && typeof (e as Evidence).field === "string"
-      && (!src.keep || src.keep.includes((e as Evidence).field)));
+    if (env?.status === "failed") return { source: src, evidence: [], gaps: [`${src.title}:没取到(${failedNote(env) || "原因不明"})`], settled, prints: print("failed", r.fetched_at, []) };
+    const raw = validRows<Evidence>(env?.evidence, src.keep);
     const { kept, gaps } = selectEvidence(src, raw, date);
     if (env?.status === "partial") gaps.unshift(`${src.title}:不完整${typeof env.extra?.degraded === "string" && env.extra.degraded ? `(${safeNote(env.extra.degraded)})` : ""}`);
     // 短名单仅用于通用段落。个人匹配保留同一交易日的完整公开名单，绝不往公共缓存写用户代码。
     const watchRows = ["board_ladder", "firstboard", "dragon", "turnover"].includes(src.key)
       ? raw.filter(e => !DATE_RE.test(periodEnd(e)) || periodEnd(e) === date) : undefined;
-    return { source: src, evidence: kept, gaps, settled, ...(watchRows ? { watchRows } : {}) };
+    return { source: src, evidence: kept, gaps, settled, prints: print(statusOf(env?.status), r.fetched_at, raw), ...(watchRows ? { watchRows } : {}) };
   } catch (e) {
     if (signal.aborted) throw e;
-    return { source: src, evidence: [], gaps: [`${src.title}:没取到(${safeNote(e instanceof Error ? e.message : String(e)).slice(0, 120)})`], settled: null };
+    return { source: src, evidence: [], gaps: [`${src.title}:没取到(${safeNote(e instanceof Error ? e.message : String(e)).slice(0, 120)})`], settled: null, prints: print("failed", nowIso(), []) };
   }
 }
 
@@ -495,6 +529,8 @@ export interface Session extends Omit<ReviewRun, "outcome"> {
   /** 写这份稿的大脑(runtimeBrainLabel);测试注入的 turn 没有 */
   model?: string;
   dossiers: Map<string, Dossier>;
+  /** 资料包用到的数据指纹(存这一版时一起存;页面打开时拿它和现在的快照比) */
+  prints?: DataPrint[];
   abort: AbortController;
   finishedAt: number | null;
   finished: Promise<void>;
@@ -753,6 +789,8 @@ async function save(ctx: ServiceContext, s: Session): Promise<void> {
     // 溯源:同一天的两版结论不同时,能分清是资料、模型还是提示词变了(旧记录没有这两项)
     ...(s.spec.promptRefs.length ? { prompt_refs: s.spec.promptRefs } : {}),
     ...(s.model ? { model: s.model } : {}),
+    // 资料包用到的数据指纹:以后数据补全、更新过,打开这一版时提示(旧记录没有,不提示)
+    ...(s.prints?.length ? { data_fingerprint: s.prints.slice(0, MAX_PRINTS) } : {}),
   };
   const why = ledgerCheck(ctx, s.spec.kind, record);
   if (why) { s.save_error = `没存上:${why}`; return; }
@@ -809,7 +847,7 @@ export const aiName = (body: Record<string, unknown>) => typeof body.ai === "str
  * 资料包备好以后:建一次会话,在后台一段段跑,跑完存台账。立即返回当前状态。
  * 资料都没取到的段由调用方标成 skipped 传进来。
  */
-export async function launchRun(ctx: ServiceContext, spec: RunSpec, init: { date: string; settled: boolean | null; ai: string; model?: string; stages: StageState[]; gaps: string[]; dossiers: Map<string, Dossier> }, turn: TurnFn, now: Date, cap: Capacity): Promise<ReviewRun> {
+export async function launchRun(ctx: ServiceContext, spec: RunSpec, init: { date: string; settled: boolean | null; ai: string; model?: string; stages: StageState[]; gaps: string[]; dossiers: Map<string, Dossier>; prints?: DataPrint[] }, turn: TurnFn, now: Date, cap: Capacity): Promise<ReviewRun> {
   const giveBack = cap.adopt();
   let resolveFinished!: () => void;
   const s: Session = {
@@ -893,8 +931,10 @@ async function prepareReview(ctx: ServiceContext, body: Record<string, unknown>,
       : { id: def.id, label, desc: def.desc, status: "skipped", text: "", error: `资料都没取到,这一段不写:${d.gaps.join(";") || "原因不明"}`, evidence_count: 0 };
   });
   const gaps = [...new Set([...fetched.values()].flatMap((f) => f.gaps))];
+  // 🔴 指纹只来自取数单元(全市场公开数据);自选那份是从台账挑的,不带指纹
+  const prints = [...fetched.values()].flatMap((f) => f.prints ?? []);
   const spec: RunSpec = { kind: LEDGER_KIND, group: date, noun: "复盘", message: messageFor, conditions: true, summarySkip: "前面几段都没写成,不汇总", extra: {}, promptRefs: REVIEW_PROMPT_REFS() };
-  return await launchRun(ctx, spec, { date, settled: emotion.settled, ai, ...(agent.brain ? { model: agent.brain } : {}), stages, gaps, dossiers }, agent.turn, now, cap);
+  return await launchRun(ctx, spec, { date, settled: emotion.settled, ai, ...(agent.brain ? { model: agent.brain } : {}), stages, gaps, dossiers, prints }, agent.turn, now, cap);
 }
 
 /**
@@ -950,6 +990,8 @@ export interface SavedReview {
   sections: StageState[]; gaps: string[]; conditions: Condition[]; conditions_note: string;
   /** 从旧版导入的(原文照搬,数字没按新版规则核对) */
   imported: boolean;
+  /** 这一版生成以后,它用到的数据哪儿补全、更新过(按存下的数据指纹和现在的快照比;没变、旧版没指纹都是空的) */
+  data_changes: ReviewDataChange[];
 }
 export interface ReviewViewResult {
   date: string;
@@ -966,8 +1008,8 @@ export interface ReviewViewResult {
 
 const descOf = new Map(SECTIONS.map((d) => [d.id, d.desc]));
 
-/** 台账里的一版 → 页面用的形状;分段的显示名和说明按种类传进来 */
-export function savedOf(r: LedgerRecord, label: ReadonlyMap<string, string> = ANY_LABEL, desc: ReadonlyMap<string, string> = descOf): SavedReview | null {
+/** 台账里的一版 → 页面用的形状;分段的显示名和说明按种类传进来,数据变化由调用方比好了传进来 */
+export function savedOf(r: LedgerRecord, label: ReadonlyMap<string, string> = ANY_LABEL, desc: ReadonlyMap<string, string> = descOf, changes: ReviewDataChange[] = []): SavedReview | null {
   if (!Array.isArray(r.sections)) return null;
   return {
     id: r.id, date: String(r.date), settled: typeof r.settled === "boolean" ? r.settled : null, ai: String(r.ai ?? ""),
@@ -984,6 +1026,7 @@ export function savedOf(r: LedgerRecord, label: ReadonlyMap<string, string> = AN
     conditions: Array.isArray(r.conditions) ? (r.conditions as Condition[]) : [],
     conditions_note: String(r.conditions_note ?? ""),
     imported: typeof r.migrated_from === "string" && r.migrated_from.startsWith("va:"),
+    data_changes: changes,
   };
 }
 
@@ -998,8 +1041,10 @@ export async function shortlineReview(ctx: ServiceContext, query: Record<string,
   if (!validDate(date)) throw new ServiceError("bad_query", "date 要写成 YYYY-MM-DD");
   sweep();
   const records = (await ledgerList(ctx, LEDGER_KIND))[LEDGER_KIND] ?? [];
+  // 数据变没变只读快照、不取数:看一个旧版本不能触发联网;同一天的几版多半用的是同一批快照,共用一份
+  const memo: ChangeMemo = new Map();
   const versions = records.filter((r) => r.date === date).sort((a, b) => writtenAt(b) - writtenAt(a) || String(b.created_at).localeCompare(String(a.created_at)))
-    .map((r) => savedOf(r)).filter((x): x is SavedReview => !!x);
+    .map((r) => savedOf(r, ANY_LABEL, descOf, dataChanges(ctx.dataRoot, r.data_fingerprint, { date, dayed: false }, memo))).filter((x): x is SavedReview => !!x);
   const counts = new Map<string, number>();
   for (const r of records) counts.set(String(r.date), (counts.get(String(r.date)) ?? 0) + 1);
   return {

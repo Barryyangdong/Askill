@@ -158,3 +158,16 @@ test("给 AI 面板的页面上下文只有周报正文;没写过时说没写过
     assert.equal(weeklySummary(base), "2026-10-05 起这一周还没写过 AI 周报。");
   });
 });
+
+test("周报的数据后来补全、更新过:这一版正文上方按天说;没变不显示;AI 面板的上下文也带上", async () => {
+  await withRenderer(async (r) => {
+    const { WeeklyReviewView, weeklySummary } = await r.load(FILE);
+    const changes = [{ name: "10-09 的涨停池", what: "filled", more: 3, unit: "只" }, { name: "10-08、10-09 的题材", what: "updated", more: 2, unit: "个题材" }];
+    const t = textOf(r.html(WeeklyReviewView, { r: { ...base, versions: [{ ...SAVED, data_changes: changes }] }, onChanged: noop }));
+    assert.match(t, /算进来的交易日 10-08、10-09 这版周报生成后，10-09 的涨停池补全了（多了 3 只），10-08、10-09 的题材（多了 2 个题材）也更新过，可以重新生成一版。 本周定性/);
+    assert.doesNotMatch(textOf(r.html(WeeklyReviewView, { r: { ...base, versions: [{ ...SAVED, data_changes: [] }] }, onChanged: noop })), /生成后|重新生成/);
+    assert.doesNotMatch(textOf(r.html(WeeklyReviewView, { r: { ...base, versions: [SAVED] }, onChanged: noop })), /生成后|重新生成/, "旧版没有这一项");
+    assert.match(weeklySummary({ ...base, versions: [{ ...SAVED, data_changes: changes }] }),
+      /写完\):\n这版周报生成后，10-09 的涨停池补全了（多了 3 只），10-08、10-09 的题材（多了 2 个题材）也更新过，可以重新生成一版。\n【情绪走势】/);
+  });
+});

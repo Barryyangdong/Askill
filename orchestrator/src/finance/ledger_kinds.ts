@@ -63,6 +63,50 @@ const PROVENANCE = {
   model: { type: "string", maxLength: 160 },
 };
 
+/**
+ * AI 复盘 / 周报一版的数据指纹里的一项(见 shortline/review_fingerprint.ts):资料包里一个取数单元(端点 + 参数)
+ * 用到的证据值摘要、状态、取到的时刻、条数,加上当时怎么从证据里挑出用到的那几条(查看时照同一套挑法和现在的快照比)。
+ * 只记全市场公开取数:持仓、成交、自选、明日验证都不在里面。
+ */
+/** 取数参数的一个值:和取数层收的一样(字符串 / 数 / 布尔 / null,或它们的数组),取数收下的参数都存得下 */
+const ARG_SCALAR = { anyOf: [TEXT(200), { type: "number" }, { type: "boolean" }, { type: "null" }] };
+const DATA_PRINT = {
+  type: "object", additionalProperties: false,
+  required: ["name", "endpoint", "args", "day", "status", "fetched_at", "n", "hash", "pick"],
+  properties: {
+    /** 资料包里这个来源的中文名(提示里就这么叫) */
+    name: NONEMPTY(60),
+    endpoint: { type: "string", pattern: "^[a-z0-9_]{1,80}$" },
+    args: { type: "object", maxProperties: 20, additionalProperties: { anyOf: [ARG_SCALAR, { type: "array", maxItems: 200, items: ARG_SCALAR }] } },
+    /** 这份数据说的是哪一天 */
+    day: { type: "string", format: "date" },
+    status: { type: "string", enum: ["ok", "partial", "failed"] },
+    fetched_at: TEXT(40),
+    /** 用到的证据条数 */
+    n: COUNT,
+    /** 用到的证据值摘要 */
+    hash: { type: "string", pattern: "^[0-9a-f]{16}$" },
+    /** 这一天的涨停只数 */
+    lu: { type: "number", minimum: 0 },
+    /** 记录数和量词(能说「多了 3 只」的来源才有) */
+    items: COUNT,
+    unit: TEXT(10),
+    pick: {
+      type: "object", additionalProperties: false, required: ["upto"],
+      properties: {
+        keep: { type: "array", maxItems: 40, items: TEXT(80) },
+        cap: {
+          type: "object", additionalProperties: false, required: ["head"],
+          properties: { fields: { type: "array", maxItems: 20, items: TEXT(80) }, head: COUNT, tail: COUNT },
+        },
+        upto: { type: "string", format: "date" },
+        fill: { type: "string", format: "date" },
+      },
+    },
+  },
+};
+const DATA_FINGERPRINT = { type: "array", maxItems: 80, items: DATA_PRINT };
+
 const reviewSection = (ids: readonly string[]) => ({
   type: "object", additionalProperties: false, required: ["id", "label", "status"],
   properties: {
@@ -391,6 +435,8 @@ export const FINANCE_LEDGER_KINDS: Record<string, LedgerKindDef> = {
       conditions_note: TEXT(300),
       /** 从旧版导入的那一版:记旧数据来源,重复导入据此跳过;页面据此标「旧版导入、没按新版核对」 */
       migrated_from: TEXT(80),
+      /** 资料包用到的数据指纹:之后数据补全、更新过,打开这一版时提示(这项加上以前存的版本没有,不提示) */
+      data_fingerprint: DATA_FINGERPRINT,
       ...PROVENANCE,
     },
     required: ["date", "sections"],
@@ -413,6 +459,8 @@ export const FINANCE_LEDGER_KINDS: Record<string, LedgerKindDef> = {
       finished_at: TEXT(40),
       sections: { type: "array", minItems: 1, maxItems: WEEKLY_SECTIONS.length, items: reviewSection(WEEKLY_SECTION_IDS) },
       gaps: { type: "array", maxItems: 80, items: TEXT(400) },
+      /** 情绪走势、题材轮动用到的数据指纹(同 AI 复盘) */
+      data_fingerprint: DATA_FINGERPRINT,
       ...PROVENANCE,
     },
     required: ["date", "week_start", "sections"],

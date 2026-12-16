@@ -8,6 +8,7 @@
  * - 题材轮动:本周每天 `cn_shortline_themes` 的前几个和后几个题材(只留涨停数、最高板、延续率、状态),
  *   加 `cn_shortline_structure` 的最高标;
  * - 验证回看:本周每天的明日验证对账(./verification.ts 算好的结果),由程序写成带编号的证据行。
+ * 情绪走势、题材轮动两段用到的数据和日复盘一样记数据指纹(./review_fingerprint.ts),数据后来补全、更新过,打开这一版时提示。
  * 🔴 只放市场数据。个人交易(交易日志)不进 AI,周报页上「本周我的交易」只在本机算、只在页面上显示。
  * 同一周写的几版按周一归在一起;日复盘和周报合起来最多同时跑两份(见 review.ts 的 ensureCapacity)。
  */
@@ -22,6 +23,7 @@ import {
   type Capacity, type Dossier, type Evidence, type Fetched, type ReviewRun, type RunSpec, type SavedReview, type Session, type SourceDef, type StageState, type TurnFn,
 } from "./review.ts";
 import { WEEKLY_SECTIONS, type WeeklySectionId } from "./review_defs.ts";
+import { dataChanges, type ChangeMemo } from "./review_fingerprint.ts";
 import { shortlineVerify, type ItemResult } from "./verification.ts";
 
 export const LEDGER_KIND = "shortline_weekly_review";
@@ -184,8 +186,9 @@ export const WEEKLY_PROMPT_REFS = (): string[] => [
 ];
 
 // ---------------------------------------------------------------- 取数
+// 数据指纹里按 title 叫(不带日期):查看时同名的几天并成一句,前面写是哪几天
 const daySource = (key: string, endpoint: string, title: string, d: string, extra: Partial<SourceDef> = {}): SourceDef =>
-  ({ key: `${key}|${d}`, endpoint, title: `${title} ${d}`, args: () => ({ date: d }), ...extra });
+  ({ key: `${key}|${d}`, endpoint, title: `${title} ${d}`, name: title, args: () => ({ date: d }), ...extra });
 
 async function dayChecks(ctx: ServiceContext, days: string[], signal: AbortSignal, now: Date): Promise<{ checks: DayCheck[]; gaps: string[] }> {
   const gaps: string[] = [];
@@ -232,7 +235,7 @@ async function prepareWeekly(ctx: ServiceContext, body: Record<string, unknown>,
 
   const trendSrc = [...lastWeek, ...thisWeek].map((d) => daySource("trend", "cn_shortline_daily", "每日情绪读数", d));
   const themeSrc = thisWeek.flatMap((d) => [
-    daySource("themes", "cn_shortline_themes", "题材", d, { keep: THEME_FIELDS, cap: { head: THEME_HEAD, tail: THEME_TAIL } }),
+    daySource("themes", "cn_shortline_themes", "题材", d, { keep: THEME_FIELDS, cap: { head: THEME_HEAD, tail: THEME_TAIL }, items: "个题材" }),
     daySource("leader", "cn_shortline_structure", "最高标", d, { keep: ["ladder_highest", ...LEADER_FIELDS], cap: { fields: LEADER_FIELDS, head: 3 } }),
   ]);
   const all = [...trendSrc, ...themeSrc];
@@ -276,12 +279,14 @@ async function prepareWeekly(ctx: ServiceContext, body: Record<string, unknown>,
     return { id: def.id, label, desc: def.desc, status: "skipped", text: "", error: `${why},这一段不写`, evidence_count: 0 };
   });
   const gaps = [...new Set([...(gap ? [gap] : []), ...[...dossiers.values()].flatMap((d) => d.gaps)])];
+  // 数据指纹:进了资料包的那几天的情绪读数、题材、最高标(对账那段是程序算的,不记)
+  const prints = [...parts.trend, ...parts.themes].flatMap((f) => f.prints ?? []);
 
   const spec: RunSpec = {
     kind: LEDGER_KIND, group: ws, noun: "周报", message: messageFor(week), conditions: false,
     summarySkip: "前面三段都没写成,不汇总", extra: { week_start: ws, days }, promptRefs: WEEKLY_PROMPT_REFS(),
   };
-  return await launchRun(ctx, spec, { date: last, settled: trendOf(last).settled, ai, ...(agent.brain ? { model: agent.brain } : {}), stages, gaps, dossiers }, agent.turn, now, cap);
+  return await launchRun(ctx, spec, { date: last, settled: trendOf(last).settled, ai, ...(agent.brain ? { model: agent.brain } : {}), stages, gaps, dossiers, prints }, agent.turn, now, cap);
 }
 
 // ---------------------------------------------------------------- 视图
@@ -303,9 +308,11 @@ export async function shortlineWeeklyReview(ctx: ServiceContext, query: Record<s
   if (!validDate(date)) throw new ServiceError("bad_query", "date 要写成 YYYY-MM-DD");
   const ws = weekStart(date);
   const records = (await ledgerList(ctx, LEDGER_KIND))[LEDGER_KIND] ?? [];
+  // 数据变没变只读快照、不取数(同日复盘);一周的几版共用一份
+  const memo: ChangeMemo = new Map();
   const versions = records.filter((r) => r.week_start === ws).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
     .flatMap((r): SavedWeekly[] => {
-      const v = savedOf(r, LABEL, DESC);
+      const v = savedOf(r, LABEL, DESC, dataChanges(ctx.dataRoot, r.data_fingerprint, { date: String(r.date), dayed: true }, memo));
       return v ? [{ ...v, week_start: ws, days: Array.isArray(r.days) ? (r.days as unknown[]).filter((x): x is string => typeof x === "string") : [] }] : [];
     });
   const counts = new Map<string, number>();
