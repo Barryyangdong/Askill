@@ -13,6 +13,7 @@ import { ToolbarGroup } from "../components/ui/Toolbar";
 import { DebateReport } from "../components/DebateReport";
 import { JourneyLink } from "../components/JourneyLink";
 import { MonitorStatus } from "../components/MonitorStatus";
+import { SourcePanel } from "../components/SourcePanel";
 import { hydrateNotes, loadNotes } from "../lib/notes";
 import { beijingText } from "../../../core/lib/beijingTime.ts";
 
@@ -31,8 +32,6 @@ export function Tasks() {
   const [received, setDetail] = useState<BackgroundJob | null>(null);
   const detail = received?.id === selected ? received : null;
   const [error, setError] = useState("");
-  const [healthError, setHealthError] = useState(false);
-  const [health,setHealth]=useState<Awaited<ReturnType<typeof backend.sourceHealth>> | null>(null);
   const [listLoading,setListLoading]=useState(true);
   const [detailError,setDetailError]=useState('');
   const [refreshVersion,setRefreshVersion]=useState(0);
@@ -71,14 +70,6 @@ export function Tasks() {
       } catch { if (!signal.aborted) setDetailError('所选任务暂时无法读取。可重试或选择其他任务。'); return 10000; }
     }, 10000);
   }, [selected, refreshVersion]);
-  // 数据源的成功率、缓存命中和耗时是运行观测
-  useEffect(() => pollWhileVisible(async signal => {
-    try {
-      const sources = await backend.sourceHealth();
-      if (!signal.aborted) { setHealth(sources); setHealthError(false); }
-    } catch { if (!signal.aborted) setHealthError(true); }
-    return 30000;
-  }, 30000), []);
   const rows = taskRows(jobs, runs ?? []);
   const visibleJobs = rows.filter(row => filter === 'all' || row.group === filter);
   const state = [...(detail?.events ?? [])].reverse().find(r => r.event.type === "done" || r.event.type === "state")?.event as { state?: DebateState } | undefined;
@@ -93,11 +84,7 @@ export function Tasks() {
       actionsLabel="任务工具"
       actions={<ToolbarGroup><IconButton label="刷新" icon={<RefreshCw />} busy={listLoading} onClick={()=>setRefreshVersion(n=>n+1)} /></ToolbarGroup>} />
     <MonitorStatus />
-    <details className="panel mb-4 p-3"><summary className="cursor-pointer text-body text-1">数据源状态 · {healthError || !health ? "最近失败数未知" : `${health.filter(r=>r.consecutive_failures>0).length} 项最近失败`}</summary>
-      {healthError && <p role="status" className="text-xs text-warning">数据源统计暂未更新，任务状态独立更新。</p>}
-      <div className="mt-3 overflow-auto"><table className="data-table num"><thead><tr><th>来源端点</th><th>成功 / 失败</th><th>缓存命中</th><th>直连成功率</th><th>近100次耗时 P50 / P95</th><th>最近耗时</th><th>最近访问</th></tr></thead><tbody>{health?.map(r=><tr key={r.endpoint}><td>{r.endpoint}</td><td className={r.consecutive_failures?"text-warning":""}>{r.success} / {r.failed}</td><td>{r.cached}</td><td>{r.success_rate==null?"—":`${(r.success_rate*100).toFixed(1)}%`}</td><td>{r.p50_ms==null?"—":`${r.p50_ms} / ${r.p95_ms} ms`}<span className="ml-2 text-muted-foreground">n={r.latency_samples??0}</span></td><td>{r.last_ms} ms</td><td>{beijingText(r.last_at)}</td></tr>)}</tbody></table></div>
-      <p className="mt-2 text-xs text-muted-foreground">本机观测；缓存命中单列，成功次数不代表行情实时性。</p>
-    </details>
+    <SourcePanel />
     {error && <p role="alert" className="mb-3 text-sm text-warning">{error}</p>}
     {empty ? <div className="panel grid min-h-64 place-content-center gap-2 text-center" role="status">
       <h2>暂无后台任务</h2><p className="text-caption text-2">深度研究、多空辩论和回测的进度将显示在这里。</p>

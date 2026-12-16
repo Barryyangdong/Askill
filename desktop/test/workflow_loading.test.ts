@@ -12,8 +12,8 @@ test('任务首屏区分正在读取与空列表，深链接显示读取目标',
   assert.match(text,/正在读取所选任务/);
   assert.doesNotMatch(text,/还没有后台任务/);
   assert.match(text,/待处理/);
-  assert.match(text,/最近失败数未知/);
-  assert.doesNotMatch(text,/0 项最近失败/);
+  assert.match(text,/数据源 正在读取/);
+  assert.doesNotMatch(text,/今天没有故障|0 项最近失败/);
  });
 });
 test('刷新资料库链接仍通向该次研究，返回携带同一运行编号',async()=>{

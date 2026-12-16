@@ -39,6 +39,7 @@ import type { PageQueryRequest, PageResult as PageResultContract } from "../../.
 import type { CodeBuddyConnectJob, CodeBuddyConnectRequest, CodeBuddyPathRequest, LocalAgentStatus, WorkBuddyHandoffState } from "../../../../../orchestrator/src/contract/local_agents.ts";
 import type { DigestStartRequest, DigestVersion, DigestWindow, NewsDesk, NewsReview } from "../../../../../orchestrator/src/finance/contract/news.ts";
 import type { StockDaily, StockDossier, StockMinute, StockThemes } from "../../../../../orchestrator/src/finance/contract/stock.ts";
+import type { SourceOverview } from "../../../../../orchestrator/src/finance/contract/sources.ts";
 import type { ShortlineAiCancelRequest, ShortlineAiStartRequest, ShortlineViewQuery, ShortlineIntradayCaptureRequest, ShortlineViewId, ShortlineVerifySaveRequest, ShortlineWatchPollRequest } from "../../../../../orchestrator/src/finance/contract/shortline.ts";
 export type { CodeBuddyConnectJob, LocalAgentStatus, ShortlineViewId };
 export type { AlertDiff, RunListItem } from "../../../../../orchestrator/src/contract/research.ts";
@@ -713,7 +714,10 @@ export const backend = {
   savePreference: (key:string,value:unknown,revision:number) => call<{revision:number;value:unknown}>(`/preferences/${encodeURIComponent(key)}`, {method:"POST",body:JSON.stringify({value,revision})}),
   preferenceBackup: () => call<unknown>("/preference-backup"),
   restorePreferences: (bundle:unknown) => call<{restored:number}>("/preference-backup",{method:"POST",body:JSON.stringify(bundle)}),
-  sourceHealth: () => call<{endpoint:string;requests:number;success:number;failed:number;cached:number;consecutive_failures:number;last_ms:number;last_at:string;success_rate?:number|null;p50_ms?:number|null;p95_ms?:number|null;latency_samples?:number}[]>("/source-health"),
+  /** 任务中心「数据源」:今天各来源按原因的次数、正在用的候补、演练、已知答案自检、按端点累计 */
+  sourceOverview: (signal?: AbortSignal) => call<SourceOverview>("/view/source_overview", { signal }),
+  /** 立刻跑一轮已知答案自检(要等各项跑完,最长约两分钟),回新的概览 */
+  sourceSelfCheck: () => call<SourceOverview>("/view/source_overview", { method: "POST", body: JSON.stringify({ action: "self_check" }) }),
   observationChecks: () => call<Record<string,{status:string;reason?:string;checked_at:string}>>("/view/observation_checks"),
   planReview:()=>call<{criteria:LedgerRecord[];reviews:LedgerRecord[];trades:LedgerRecord[];counts:Record<string,number>}>("/view/plan_review"),
   savePlanReview:(body:Record<string,unknown>)=>call<LedgerRecord>("/view/plan_review",{method:'POST',body:JSON.stringify(body)}),

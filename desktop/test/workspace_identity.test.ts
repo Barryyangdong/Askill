@@ -134,7 +134,7 @@ test('task A return drives actual task detail lookup for A',()=>{
  const never=()=>new Promise(()=>{});
  const h=harness('../src/verticals/finance/pages/Tasks.tsx',{
   'react-router-dom':{useSearchParams:()=>[new URL(back,'https://test.invalid').searchParams,()=>{}]},
-  '../lib/backend':{backend:{backgroundJobs:never,sourceHealth:never,backgroundJob:(id:string)=>{calls.push(id);return never();}}},
+  '../lib/backend':{backend:{backgroundJobs:never,backgroundJob:(id:string)=>{calls.push(id);return never();}}},
   '../lib/taskResults':{taskRows},
   '../lib/pollLoop':{pollWhileVisible:(tick:any)=>{const ctrl=new AbortController();void tick(ctrl.signal);return ()=>ctrl.abort();}},
  });
