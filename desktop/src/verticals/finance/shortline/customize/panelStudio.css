@@ -5,6 +5,10 @@
 }
 .ps-open:hover { background:hsl(var(--accent)/.15);border-color:hsl(var(--accent)/.65) }
 .ps-open:disabled {opacity:.62}
+.ps-sticky {display:none}
+.feed-bar[data-stuck] .ps-sticky {display:inline-flex}
+.ps-sticky .ps-open {padding:0 7px;font-size:12px;height:28px;gap:4px}
+@media(max-width:600px) { .ps-sticky svg {display:none} }
 dialog.ps {
   --stroke:hsl(var(--line));--ink:hsl(var(--text-1));--soft:hsl(var(--text-2));--muted:hsl(var(--text-3));
   --blue:hsl(var(--accent));--tint:hsl(var(--accent)/.09);--paper:hsl(var(--bg-1));--back:hsl(var(--bg-0));

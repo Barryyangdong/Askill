@@ -156,6 +156,8 @@ function ReviewWorkspace() {
   const boardShown = tab === "today" && marketReady && !bad && !noDay;
   const themeShown = themeView && viewProps && !bad && !noDay && params.get("themeView") !== "manage";
   const studio = useFeedStudio(boardShown ? "market" : themeShown ? "theme" : statistics && viewProps && !bad && !noDay ? "stats" : null);
+  // 历史与统计的深链接会跳过页头，进入章节后仍能从吸顶目录打开同一份草稿。
+  const stickyCustomize = <span className="ps-sticky">{studio.button}</span>;
   const [reviewSlot, setReviewSlot] = useState<HTMLDivElement | null>(null);
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
   const refreshButton = <IconButton label="刷新" hint="重新取当前分页" icon={<RefreshCw />} busy={busy} disabled={busy} onClick={() => void refresh()} />;
@@ -209,13 +211,13 @@ function ReviewWorkspace() {
       <PageActionSlotContext.Provider value={reports || tab === "verify" ? actionSlot : null}>
       {bad ? <BadDay why={bad} onReset={date ? resetDay : null} />
         : noDay ? <p role="status" className="panel p-6 text-body text-2">没拿到复盘日（{noDay}），先不取数。在顶栏交易日条上选一个日期再看，或点右上角刷新重试。</p>
-        : tab === "today" && marketReady ? <ReviewBoard panelLayout={studio.layout} heading={reviewSlot} day={day} date={date} recentDay={live ? null : defaultDay ?? td.latest} mode={live ? "live" : "close"} panels={panels}
+        : tab === "today" && marketReady ? <ReviewBoard actions={stickyCustomize} panelLayout={studio.layout} heading={reviewSlot} day={day} date={date} recentDay={live ? null : defaultDay ?? td.latest} mode={live ? "live" : "close"} panels={panels}
             onThemes={tag => pickTab("themes", false, tag)} onVerify={() => pickTab("verify", true)} onlyChanges={onlyChanges} />
         : !viewProps ? <p role="status" className="panel p-6 text-body text-3">正在确定复盘日…</p>
         : tab === "themes" ? <ThemeWorkspace panelLayout={studio.layout} key={day} {...viewProps} />
         : tab === "review" ? <ReviewTab key={day} {...viewProps} />
         : tab === "weekreview" ? <WeeklyReviewTab key={day} {...viewProps} />
-        : statistics ? <StatsFeed panelLayout={studio.layout} key={day} {...viewProps} chapter={tab as StatsChapterId} onChapter={pickChapter} />
+        : statistics ? <StatsFeed actions={stickyCustomize} panelLayout={studio.layout} key={day} {...viewProps} chapter={tab as StatsChapterId} onChapter={pickChapter} />
         : tab === "verify" ? <ReviewTab key={day} {...viewProps} jumpToPlan focusPlan={Boolean(location.state?.focusVerifyPlan)} />
         : null}
       </PageActionSlotContext.Provider>

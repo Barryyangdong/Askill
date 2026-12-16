@@ -265,6 +265,18 @@ test("盯盘与市场复盘自定义面板：拖动不挤位、跨屏置顶、�
     await open("市场复盘");
     assert.deepEqual(await names(), arranged);
     assert.equal(service.review()?.revision, revision + 1, "取消没有写入偏好");
+    await close("取消");
+
+    // 章节深链初始就滚出了页头，在目录上直接打开编辑器，无需先回顶。
+    await page.goto(origin + "/shortline/history?date=" + fixture.date);
+    await page.locator(".feed-bar[data-stuck]").getByRole("button", { name: "自定义面板" }).click();
+    await page.getByRole("dialog", { name: "历史与统计 · 自定义面板" }).waitFor();
+    await action("一键精简").click();
+    await close("保存布局");
+    await page.goto(origin + "/shortline/themes?date=" + fixture.date);
+    await open("题材复盘");
+    await action("一键精简").click();
+    await close("保存布局");
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();
