@@ -2,14 +2,16 @@
  * 已知答案的自检:按页面真实读数的同一条路取一遍,和已知答案比对 —— 不只看来源有没有回应,看页面上读到的对不对。
  * - 搜「寒武纪」得到 688256(和搜索框同一条路:POST /tool/search 的处理函数);
  * - 600519 日 K 的最新一根是该有的那天(和个股页同一份 K 线):交易日 09:30 以后是今天,之前是上一交易日;
- * - 上一交易日的「涨停分档」没有缺口、有分档(和复盘页同一个视图)。
+ * - 上一交易日的「涨停分档」没有缺口、有分档(和复盘页同一个视图);
+ * - 涨停 / 炸板 / 跌停 / 昨日涨停池和同花顺沪深名单核对上了(取数层定稿前核对,见 limit_pools.py):
+ *   过了下一个交易日 09:00 还没核对上的、最近该定稿的那天按「未核对」定稿的,都算没通过。
  *
  * 交易日 09:20 / 09:35 / 13:05 / 15:10 / 17:30(北京时间)自动跑(定时任务的每一拍顺带看,后台进行,不挡别的事);
  * 任务中心「数据源」可以随时点「立即自检」,命令行 `node orchestrator/src/finance/self_check.ts run`。
  * 每轮结果存 `<数据根>/state/self-checks/<日期>/<时刻>-<怎么跑的>.json`(一轮一个文件,各进程都能读),留 14 天。
  * 没通过的项是告警:任务中心醒目标出,`selfCheckSummary` 给网站版管理后台读。
  *
- * 加一项:写一个函数,`registerSelfCheck({ id, label, run })` 登记(见文件末尾三项)。run 拿到的是当时的北京时间和交易日历,
+ * 加一项:写一个函数,`registerSelfCheck({ id, label, run })` 登记(见文件末尾四项)。run 拿到的是当时的北京时间和交易日历,
  * 返回 `{ ok, detail, expected?, got? }`;抛错、超时都按没通过记。
  */
 import fs from "node:fs";
@@ -212,7 +214,7 @@ export function kickSelfCheck(ctx: ServiceContext, opts: { now?: Date; log?: (li
 /** 测试用 */
 export function resetSelfCheckState(): void { kicked.clear(); running.clear(); }
 
-// ---------------------------------------------------------------- 三项
+// ---------------------------------------------------------------- 四项
 
 const SEARCH_QUERY = "寒武纪";
 const SEARCH_EXPECT = "688256";
@@ -262,6 +264,48 @@ registerSelfCheck({
     if (gaps.length) return { ok: false, detail: `${date}:${gaps.join(";")}`, expected: "没有缺口", got: `${gaps.length} 处缺口` };
     if (!groups) return { ok: false, detail: `${date} 的涨停分档一组都没有`, expected: "有分档", got: "0 组" };
     return { ok: true, detail: `${date} 分成 ${groups} 组${typeof r.total === "number" ? `,涨停 ${r.total} 只` : ""}`, expected: "没有缺口", got: `${groups} 组` };
+  },
+});
+
+// 涨停 / 炸板 / 跌停 / 昨日涨停池定稿前和同花顺沪深名单逐只核对(取数层 limit_pools.py):核对不上、还没核对的日子留在
+// <数据根>/shortline/day-pools/pending/<日期>-<接口>.json(10 分钟后再取再核对),核对上了才存定稿、删掉这份。
+// 只读这两处文件,不取数:定稿由复盘页、夜里备数时的正常读数带动。
+const POOL_LABEL: Record<string, string> = { getTopicZTPool: "涨停池", getTopicZBPool: "炸板池", getTopicDTPool: "跌停池", getYesterdayZTPool: "昨日涨停池" };
+const isoOf = (d8: string) => `${d8.slice(0, 4)}-${d8.slice(4, 6)}-${d8.slice(6, 8)}`;
+interface PoolDoc { endpoint?: unknown; date?: unknown; verdict?: unknown; since?: unknown; notes?: unknown; checked?: { result?: unknown } }
+const readPoolDoc = (file: string): PoolDoc | null => {
+  try { const d = JSON.parse(fs.readFileSync(file, "utf8")) as unknown; return d && typeof d === "object" ? d as PoolDoc : null; } catch { return null; }
+};
+const firstNote = (d: PoolDoc) => (Array.isArray(d.notes) ? d.notes.find((n): n is string => typeof n === "string" && n.trim() !== "") : undefined) ?? "";
+
+registerSelfCheck({
+  id: "limit_pools_checked", label: "涨停池和同花顺沪深名单核对上了",
+  run: async ({ ctx, day, hm, calendar }) => {
+    if (!calendar) return { ok: false, detail: "交易日历没取到,判断不了哪天该核对完" };
+    const root = path.join(ctx.dataRoot, "shortline", "day-pools");
+    // 还在等核对的:过了「下一个交易日 9:00」的没通过(这一天早于上一交易日,或就是上一交易日、今天是交易日且过了 9:00)
+    let names: string[] = [];
+    try { names = fs.readdirSync(path.join(root, "pending")).filter((n) => /^\d{8}-\w+\.json$/.test(n)).sort(); } catch { /* 没有在等的 */ }
+    const overdue: string[] = [], waiting: string[] = [];
+    for (const name of names) {
+      const d = readPoolDoc(path.join(root, "pending", name));
+      if (!d || typeof d.date !== "string" || typeof d.endpoint !== "string" || !POOL_LABEL[d.endpoint]) continue;
+      const date = isoOf(d.date);
+      const late = date < calendar.previous_trading_day || (date === calendar.previous_trading_day && calendar.is_today_trading_day && hm >= "09:00");
+      const line = `${date} ${POOL_LABEL[d.endpoint]}:${firstNote(d) || (d.verdict === "em_short" ? "东财比同花顺少" : "还没核对")}`;
+      (late ? overdue : waiting).push(line);
+    }
+    // 最近一个该定稿的交易日(交易日 17:00 以后是今天):按「未核对」定稿的报出来(同花顺一直没取到,到点按东财的存了)
+    const settled = calendar.is_today_trading_day ? (hm >= "17:00" ? day : calendar.previous_trading_day) : calendar.last_trading_day;
+    const d8 = settled.replaceAll("-", "");
+    const unchecked = Object.entries(POOL_LABEL).flatMap(([ep, label]) => {
+      const doc = readPoolDoc(path.join(root, d8.slice(0, 4), `${d8}-${ep}.json`));
+      return doc?.checked?.result === "unchecked" ? [`${settled} ${label}按未核对定稿`] : [];
+    });
+    const bad = [...overdue, ...unchecked];
+    if (bad.length) return { ok: false, detail: `${bad.join(";")}${waiting.length ? `;另有 ${waiting.length} 份还在等核对` : ""}`, expected: "核对上了", got: `${bad.length} 份没核对上` };
+    if (waiting.length) return { ok: true, detail: `${waiting.join(";")}(下一个交易日 9:00 前会再核对)`, expected: "核对上了", got: `${waiting.length} 份在等` };
+    return { ok: true, detail: `没有在等核对的;${settled} 定稿的池子都核对过`, expected: "核对上了", got: "都核对上了" };
   },
 });
 

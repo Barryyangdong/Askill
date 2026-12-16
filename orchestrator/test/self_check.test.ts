@@ -1,4 +1,4 @@
-// 已知答案自检:三项各自的判定、存取与告警、定时跑的时刻、加一项、命令行。取数全用假的(和页面同一条路的那几个入口换掉)。
+// 已知答案自检:四项各自的判定、存取与告警、定时跑的时刻、加一项、命令行。取数全用假的(和页面同一条路的那几个入口换掉)。
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -16,6 +16,8 @@ import {
 } from "../src/finance/self_check.ts";
 
 const BUILTIN = ["search_known_name", "daily_kline_latest", "limit_tiers_prev_day"];
+/** 内置的全部(涨停池核对只读文件、不取数,单测里另测) */
+const ALL_BUILTIN = [...BUILTIN, "limit_pools_checked"];
 const tmpCtx = (): ServiceContext => ({ repoRoot: process.cwd(), dataRoot: fs.mkdtempSync(path.join(os.tmpdir(), "vra-selfcheck-")), python: "python3", node: process.execPath });
 const at = (s: string) => new Date(`${s}+08:00`);
 const CAL: CalendarFacts = { last_trading_day: "2026-12-15", previous_trading_day: "2026-12-14", is_today_trading_day: true, session_phase: "trading" };
@@ -133,11 +135,11 @@ test("加一项:编号不能重复、要合规;新登记的还没跑过时写明
     assert.throws(() => registerSelfCheck({ id: "zz_extra_ok", label: "重复", run: async () => ({ ok: true, detail: "" }) }), /重复登记/);
     assert.throws(() => registerSelfCheck({ id: "Bad Id", label: "坏编号", run: async () => ({ ok: true, detail: "" }) }), /编号不合法/);
     let s = selfCheckSummary(ctx.dataRoot, at("2026-12-15T10:00:00"));
-    assert.deepEqual(s.checks.map((c) => c.id), [...BUILTIN, "zz_extra_ok", "zz_extra_throw"]);
-    assert.deepEqual(s.checks.map((c) => c.detail), ["还没跑过", "还没跑过", "还没跑过", "还没跑过", "还没跑过"]);
+    assert.deepEqual(s.checks.map((c) => c.id), [...ALL_BUILTIN, "zz_extra_ok", "zz_extra_throw"]);
+    assert.ok(s.checks.every((c) => c.detail === "还没跑过"));
     assert.equal(s.alarm, false, "还没跑过不算告警");
     const run = await runSelfChecks(ctx, { trigger: "manual", now: at("2026-12-15T10:00:00"), calendar: CAL });
-    assert.deepEqual(run.items.map((i) => i.id), [...BUILTIN, "zz_extra_ok", "zz_extra_throw"], "不给 only 就跑全部");
+    assert.deepEqual(run.items.map((i) => i.id), [...ALL_BUILTIN, "zz_extra_ok", "zz_extra_throw"], "不给 only 就跑全部");
     assert.equal(item(run, "zz_extra_ok").detail, "2026-12-15 10:00 2026-12-14");
     assert.deepEqual([item(run, "zz_extra_throw").ok, item(run, "zz_extra_throw").detail], [false, "没跑完:名单对不上"]);
     s = selfCheckSummary(ctx.dataRoot, at("2026-12-15T10:01:00"));
@@ -196,4 +198,46 @@ test("命令行 status:还没跑过时逐项写明,退出码 0", () => {
     assert.match(r.stdout, /—— 还没跑过 {2}搜「寒武纪」能找到 688256/);
     assert.match(r.stdout, /—— 还没跑过 {2}上一交易日的涨停分档没有缺口/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("涨停池核对:过了下一个交易日 9:00 还没核对上的、最近该定稿那天按未核对定稿的没通过;还没到点的写在等;都核对过的通过", async () => {
+  const ctx = tmpCtx();
+  const dir = path.join(ctx.dataRoot, "shortline", "day-pools");
+  const pend = (d8: string, ep: string, verdict: string, note: string) => {
+    fs.mkdirSync(path.join(dir, "pending"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "pending", `${d8}-${ep}.json`), JSON.stringify({ version: 1, endpoint: ep, date: d8, verdict, notes: [note], pool: [] }));
+  };
+  const saved = (d8: string, ep: string, result: string) => {
+    fs.mkdirSync(path.join(dir, d8.slice(0, 4)), { recursive: true });
+    fs.writeFileSync(path.join(dir, d8.slice(0, 4), `${d8}-${ep}.json`), JSON.stringify({ version: 2, endpoint: ep, date: d8, source: "em_push2ex", checked: { result }, pool: [] }));
+  };
+  const run = async (hms: string, cal: CalendarFacts = CAL) => item(await runSelfChecks(ctx, { trigger: "manual", now: at(`2026-12-15T${hms}`), calendar: cal, only: ["limit_pools_checked"] }), "limit_pools_checked");
+  try {
+    let r = await run("08:50:00");
+    assert.deepEqual([r.ok, r.detail], [true, "没有在等核对的;2026-12-14 定稿的池子都核对过"]);
+    pend("20261214", "getTopicZTPool", "em_short", "东财涨停池比同花顺的沪深名单少 2 只(600001、600002),名单可能不全");
+    r = await run("08:50:00");
+    assert.equal(r.ok, true, "上一交易日的还没到今天 9:00:在等");
+    assert.match(r.detail, /^2026-12-14 涨停池:东财涨停池比同花顺的沪深名单少 2 只.*\(下一个交易日 9:00 前会再核对\)$/);
+    r = await run("09:20:00");
+    assert.equal(r.ok, false, "过了今天 9:00 还没核对上");
+    assert.match(r.detail, /^2026-12-14 涨停池:东财涨停池比同花顺的沪深名单少 2 只/);
+    assert.equal(r.got, "1 份没核对上");
+    fs.rmSync(path.join(dir, "pending"), { recursive: true });
+    saved("20261214", "getTopicZBPool", "unchecked");
+    saved("20261214", "getTopicZTPool", "ok");
+    r = await run("09:20:00");
+    assert.deepEqual([r.ok, r.detail], [false, "2026-12-14 炸板池按未核对定稿"]);
+    // 17:00 以后最近该定稿的是今天;周末是最近一个交易日;更早的日子在等核对也算过了期限
+    r = await run("17:30:00");
+    assert.equal(r.ok, true, r.detail);
+    pend("20261211", "getTopicDTPool", "unchecked", "同花顺暂时取不到,还没核对");
+    r = await run("17:30:00");
+    assert.deepEqual([r.ok, r.detail], [false, "2026-12-11 跌停池:同花顺暂时取不到,还没核对"]);
+    const weekend: CalendarFacts = { last_trading_day: "2026-12-11", previous_trading_day: "2026-12-11", is_today_trading_day: false, session_phase: "closed" };
+    r = await run("10:00:00", weekend);
+    assert.equal(r.ok, true, "周末:上周五的到下周一 9:00 才算过期");
+    r = item(await runSelfChecks(ctx, { trigger: "manual", now: at("2026-12-15T10:00:00"), calendar: null, only: ["limit_pools_checked"] }), "limit_pools_checked");
+    assert.deepEqual([r.ok, r.detail], [false, "交易日历没取到,判断不了哪天该核对完"]);
+  } finally { restore(); fs.rmSync(ctx.dataRoot, { recursive: true, force: true }); }
 });
