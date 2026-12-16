@@ -332,10 +332,10 @@ def save_raw(out_dir: Optional[str], source: str, endpoint: str, content: bytes,
             fd = os.open(full, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)  # 排他创建:已存在即失败,绝不覆盖
         except FileExistsError:
             continue
+        # 不 fsync:排他创建 + 一次写完就够用;返回的 sha256 让读的人核对内容。页面 / 后台每秒要落好几份,
+        # 逐份等磁盘确认会把取数进程拖慢(网站版 2026-12-16 盘中每秒约 5 份)。断电丢掉的只是还没刷盘的这几份。
         with os.fdopen(fd, "wb") as f:
             f.write(content)
-            f.flush()
-            os.fsync(f.fileno())
         return {"raw_ref": rel, "sha256": sha, "kind": kind}
     raise RuntimeError("raw 文件名连续冲突,放弃写入")
 

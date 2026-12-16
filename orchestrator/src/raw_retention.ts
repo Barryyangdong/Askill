@@ -192,10 +192,17 @@ export function rawRingPolicy(env: NodeJS.ProcessEnv = process.env): RawRingPoli
   return { keep, every: Math.max(1, Math.ceil(keep / 5)) };
 }
 
+/** 取数器落盘的文件名带微秒时间戳(common.py 的 save_raw:`<来源>_<端点>_<YYYYMMDDTHHMMSSffffff>_<pid>_<4 位十六进制>.<扩展名>`) */
+const RAW_STAMP_RE = /_(\d{8}T\d{12})_\d+_[0-9a-f]{4}\.[A-Za-z0-9]+$/;
+
 /**
  * 环形保留(页面 / 后台轮询的会话):`mcp/<session>/raw/` 里**未被快照引用**的文件只留最新的 keep 个。
  * 按天 / 总量的清理(pruneRawResponses)仍照常运行;环形保留让高频轮询的会话不必等到每天那一次。
  * 被快照引用的文件一律保留(页面读缓存时还要解析它);只处理普通文件,不跟随符号链接。
+ *
+ * 新旧按文件名里的时间戳排,不逐个查文件信息:这个目录常年四万多个文件(大多被快照钉住),
+ * 原来每次都对每个文件查一遍,网站版盘中这一项占后台进程 CPU 的一成多。文件名不是取数器格式的才查修改时间。
+ * keptBytes 不统计(要逐个查大小);removedBytes 只算删掉的那些。
  */
 export async function pruneRawRing(dataRoot: string, session: string, keep: number): Promise<RawPruneReport> {
   const report: RawPruneReport = { scanned: 0, removed: 0, removedBytes: 0, keptBytes: 0, protected: 0, errors: 0 };
@@ -206,26 +213,34 @@ export async function pruneRawRing(dataRoot: string, session: string, keep: numb
     if (!(await fs.promises.lstat(dir)).isDirectory()) return report;
     entries = await fs.promises.readdir(dir, { withFileTypes: true });
   } catch { return report; }
-  const files: { file: string; size: number; mtimeMs: number }[] = [];
+  const files: { file: string; order: string }[] = [];
   for (const e of entries) {
-    if (!e.isFile()) continue;
+    if (!e.isFile()) continue;   // 符号链接、子目录:Dirent 不是普通文件,不跟随
     const file = path.join(dir, e.name);
+    const stamp = RAW_STAMP_RE.exec(e.name)?.[1];
+    if (stamp) { files.push({ file, order: stamp }); continue; }
     try {
       const st = await fs.promises.lstat(file);
-      if (st.isFile()) files.push({ file, size: st.size, mtimeMs: st.mtimeMs });
+      if (!st.isFile()) continue;
+      const d = new Date(st.mtimeMs + 8 * 3600_000);   // 和文件名里的时间戳同为北京时间,两种排在一起
+      const p2 = (n: number, w = 2) => String(n).padStart(w, "0");
+      files.push({ file, order: `${d.getUTCFullYear()}${p2(d.getUTCMonth() + 1)}${p2(d.getUTCDate())}T${p2(d.getUTCHours())}${p2(d.getUTCMinutes())}${p2(d.getUTCSeconds())}${p2(d.getUTCMilliseconds(), 3)}000` });
     } catch { /* 并发删除 */ }
   }
   report.scanned = files.length;
-  if (files.length <= keep) { report.keptBytes = files.reduce((a, f) => a + f.size, 0); return report; }
+  if (files.length <= keep) return report;
   const protectedFiles = await referencedRawFiles(dataRoot);
   const free = files.filter(f => {
     if (!protectedFiles.has(f.file)) return true;
-    report.protected++; report.keptBytes += f.size; return false;
-  }).sort((a, b) => b.mtimeMs - a.mtimeMs || (a.file < b.file ? 1 : -1));
-  for (const [i, f] of free.entries()) {
-    if (i < keep) { report.keptBytes += f.size; continue; }
-    try { await fs.promises.unlink(f.file); report.removed++; report.removedBytes += f.size; }
-    catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") { report.errors++; report.keptBytes += f.size; } }
+    report.protected++; return false;
+  }).sort((a, b) => (a.order < b.order ? 1 : a.order > b.order ? -1 : a.file < b.file ? 1 : -1));
+  for (const f of free.slice(keep)) {
+    try {
+      const st = await fs.promises.lstat(f.file);
+      if (!st.isFile()) continue;
+      await fs.promises.unlink(f.file);
+      report.removed++; report.removedBytes += st.size;
+    } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") report.errors++; }
   }
   return report;
 }

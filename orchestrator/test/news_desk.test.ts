@@ -29,6 +29,17 @@ test("消息台的视图和后台预取都已登记", () => {
   assert.ok(registeredBackgroundServices().includes("finance-news"));
 });
 
+test("打标按词典记住结果:同一条再打一遍结果不变,改了返回值不影响下一次;换了词典重新算", () => {
+  const it = item({ title: "宁德时代固态电池量产", content: "", src_themes: [], src_stocks: [] });
+  const a = tagItem(it, dict);
+  a.themes.push({ name: "被改了", via: "正文" });
+  a.stocks[0]!.name = "被改了";
+  const b = tagItem({ ...it }, dict);
+  assert.deepEqual(b, { themes: [{ name: "固态电池", via: "正文" }], stocks: [{ code: "300750", name: "宁德时代", via: "正文" }] });
+  const other = buildDict({ themes: ["电池"], stocks: [] });
+  assert.deepEqual(tagItem(it, other), { themes: [{ name: "电池", via: "正文" }], stocks: [] });
+});
+
 test("打标:长词优先、泛词不收、源站主题要同名才收,命中方式写在标签上", () => {
   const t = tagItem(item({ title: "固态电池量产提速 宁德时代回应", content: "融资融券余额…", src_themes: ["量子科技", "人工智能颠覆未来"], src_stocks: ["603169"] }), dict);
   assert.deepEqual(t.themes, [{ name: "量子科技", via: "源站" }, { name: "固态电池", via: "正文" }]);

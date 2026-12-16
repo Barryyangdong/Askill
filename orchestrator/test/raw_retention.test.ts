@@ -121,3 +121,17 @@ test("环形保留:配置默认 1000、可关;只留最新 N 个未引用文件,
   assert.equal((await pruneRawRing(root, "../x", 1)).scanned, 0);
   assert.equal((await pruneRawRing(root, "default", 0)).scanned, 0);
 });
+
+test("环形保留按取数器文件名里的时间戳排新旧(不逐个查修改时间);非取数器格式的才看修改时间", async () => {
+  const { root, put } = setup();
+  // 文件名时间戳和修改时间故意相反:按名字,a 最旧、c 最新
+  const a = put("tencent_q_20261216T093000000001_11_00aa.json", 0);
+  const b = put("tencent_q_20261216T100000000001_11_00bb.json", 1);
+  const c = put("extracted_tencent_q_20261216T110000000001_11_00cc.json", 2);
+  const odd = put("legacy.json", 30);   // 不是取数器格式:按修改时间,30 天前最旧
+  const r = await pruneRawRing(root, "default", 2);
+  assert.equal(r.scanned, 4);
+  assert.equal(r.removed, 2);
+  assert.equal(r.removedBytes, 20);
+  assert.deepEqual([a, b, c, odd].map((f) => fs.existsSync(f)), [false, true, true, false]);
+});

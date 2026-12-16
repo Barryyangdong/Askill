@@ -688,6 +688,17 @@ async function runPagedFetch(
 const RING_SESSIONS = new Set(["default"]);
 const ringCounters = new Map<string, number>();
 const ringRunning = new Set<string>();
+const ringLastAt = new Map<string, number>();
+/**
+ * 两次环形清理至少隔这么久。原来只按「新写够 keep/5 份」触发,盯盘时每秒落好几份,一分钟要扫一两遍整个目录
+ * (网站版盘中四万多个文件);五分钟一遍,目录里多出来的也就一两千份,每天那一遍和容量上限照旧兜底。
+ */
+export const RING_MIN_GAP_MS = 5 * 60_000;
+let ringGapMs = RING_MIN_GAP_MS;
+/** 测试用:清掉环形清理的计数和间隔记录,可临时改间隔(不传 = 恢复默认) */
+export function resetRawRing(gapMs = RING_MIN_GAP_MS): void {
+  ringCounters.clear(); ringLastAt.clear(); ringGapMs = gapMs;
+}
 
 function noteRawWritten(ctx: ServiceContext, session: string, envelope: Record<string, unknown>): void {
   if (!RING_SESSIONS.has(session)) return;
@@ -701,7 +712,9 @@ function noteRawWritten(ctx: ServiceContext, session: string, envelope: Record<s
   const run = () => {
     // 同一会话同时只跑一次;跑的期间又攒够了就接着再跑一次,保证最后一批也会被压住
     if (ringRunning.has(key) || (ringCounters.get(key) ?? 0) < policy.every) return;
+    if (Date.now() - (ringLastAt.get(key) ?? 0) < ringGapMs) return;   // 没到间隔:计数留着,之后再写的那一份触发
     ringCounters.set(key, 0);
+    ringLastAt.set(key, Date.now());
     ringRunning.add(key);
     pruneRawRing(ctx.dataRoot, session, policy.keep)
       .then(r => { if (r.errors) console.error(`[raw-ring] ${session}:删除失败 ${r.errors} 个`); },

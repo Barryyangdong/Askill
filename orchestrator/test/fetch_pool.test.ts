@@ -5,7 +5,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { closeFetchPools, fetchEndpoint, fetchPoolStats, type ServiceContext } from "../src/service.ts";
+import { closeFetchPools, fetchEndpoint, fetchPoolStats, resetRawRing, type ServiceContext } from "../src/service.ts";
 import { detectPython } from "../src/init.ts";
 
 /**
@@ -141,6 +141,7 @@ test("legacy 脚本、VRA_PYWORKER=off、常驻模式起不来:都退回一次�
 test("default 会话的原始响应按环形保留:未被快照引用的只留最近 N 个", async () => {
   const ctx = fakeRepo(); repos.push(ctx.repoRoot);
   process.env.VRA_RAW_RING = "3";
+  resetRawRing(0);   // 真实间隔 5 分钟,这里不等
   try {
     for (let i = 0; i < 8; i++) await fetchEndpoint(ctx, { endpoint: "tx_quotes_batch", args: { codes: [`3003${String(i).padStart(2, "0")}`] }, consistency: fresh });
     await new Promise(r => setTimeout(r, 200));   // 清理是异步的
@@ -155,8 +156,23 @@ test("default 会话的原始响应按环形保留:未被快照引用的只留�
     await new Promise(r => setTimeout(r, 200));
     const after2 = fs.readdirSync(path.join(ctx.dataRoot, "mcp", "default", "raw"));
     assert.ok(after2.length <= 8 + 1 + 3, `原始文件应被压住:${after2.length}`);
-  } finally { delete process.env.VRA_RAW_RING; }
+  } finally { delete process.env.VRA_RAW_RING; resetRawRing(); }
 });
+test("环形清理两次之间至少隔 5 分钟:没到间隔,写得再多也不扫目录", async () => {
+  const ctx = fakeRepo(); repos.push(ctx.repoRoot);
+  process.env.VRA_RAW_RING = "1";
+  resetRawRing();
+  try {
+    for (let i = 0; i < 6; i++) await fetchEndpoint(ctx, { endpoint: "tx_quotes_batch", args: { codes: ["300399"] }, consistency: fresh });
+    await new Promise(r => setTimeout(r, 200));
+    const raws = fs.readdirSync(path.join(ctx.dataRoot, "mcp", "default", "raw"));
+    const snaps = fs.readdirSync(path.join(ctx.dataRoot, "snapshots")).filter(n => n.endsWith(".json")).map(n => fs.readFileSync(path.join(ctx.dataRoot, "snapshots", n), "utf8")).join("\n");
+    const unreferenced = raws.filter(n => !snaps.includes(`raw/${n}`));
+    // 第一份写完就扫了一遍(那时只有 1 个文件,不删),之后 5 分钟内不再扫:未引用的旧文件留着
+    assert.ok(unreferenced.length >= 4, `间隔内不该清理:${unreferenced.length}`);
+  } finally { delete process.env.VRA_RAW_RING; resetRawRing(); }
+});
+
 
 test("登记写了 snapshot:false 的整市场报价端点不存快照:再取照样现取,快照目录里没有它", async () => {
   const ctx = fakeRepo(); repos.push(ctx.repoRoot);

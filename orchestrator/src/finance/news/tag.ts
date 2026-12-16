@@ -72,11 +72,39 @@ function findTerms(text: string, terms: Iterable<string>): string[] {
   return hit;
 }
 
-export function tagItem(it: FlashItem, dict: TagDict): { themes: ThemeTag[]; stocks: StockTag[] } {
+type Tags = { themes: ThemeTag[]; stocks: StockTag[] };
+
+/**
+ * 同一份词典的派生物和打标结果。消息台后台每分钟把当天最多 400 条快讯整份重打一遍,
+ * 词典(desk.ts 的 dictOf)一段时间内是同一个对象:按词典记住「题材集合、按长度排好的股票名」,
+ * 再按快讯内容记住结果,内容没变的条目不再逐个股票名在正文里找(原来每条都要把几千个股票名重排一遍再逐个查找,
+ * 网站版 2026-12-16 盘中占后台进程 CPU 的两成)。词典换了对象就整份重来,不会拿旧词典的结果。
+ */
+interface Derived { themeSet: Set<string>; byLen: string[]; memo: Map<string, Tags> }
+const derivedOf = new WeakMap<TagDict, Derived>();
+const MEMO_MAX = 4000;
+
+function derived(dict: TagDict): Derived {
+  let d = derivedOf.get(dict);
+  if (!d) {
+    // 股票名按长度从长到短找,避免「中国中铁」里再命中「中国铁」之类
+    d = { themeSet: new Set(dict.themes), byLen: [...dict.names.keys()].sort((a, b) => b.length - a.length), memo: new Map() };
+    derivedOf.set(dict, d);
+  }
+  return d;
+}
+
+const copyTags = (t: Tags): Tags => ({ themes: t.themes.map((x) => ({ ...x })), stocks: t.stocks.map((x) => ({ ...x })) });
+
+export function tagItem(it: FlashItem, dict: TagDict): Tags {
+  const d = derived(dict);
+  const key = JSON.stringify([it.title, it.content, it.src_themes, it.src_stocks]);
+  const hit = d.memo.get(key);
+  if (hit) return copyTags(hit);
+
   const text = `${it.title}\n${it.content}`;
-  const themeSet = new Set(dict.themes);
   const themes: ThemeTag[] = [];
-  for (const s of it.src_themes) if (themeSet.has(s) && !themes.some((t) => t.name === s)) themes.push({ name: s, via: "源站" });
+  for (const s of it.src_themes) if (d.themeSet.has(s) && !themes.some((t) => t.name === s)) themes.push({ name: s, via: "源站" });
   for (const t of findTerms(text, dict.themes)) if (!themes.some((x) => x.name === t)) themes.push({ name: t, via: "正文" });
 
   const stocks: StockTag[] = [];
@@ -84,13 +112,14 @@ export function tagItem(it: FlashItem, dict: TagDict): { themes: ThemeTag[]; sto
     const code = c.slice(-6);
     if (/^\d{6}$/.test(code) && !stocks.some((s) => s.code === code)) stocks.push({ code, name: dict.codes.get(code) ?? code, via: "源站" });
   }
-  // 股票名按长度从长到短找,避免「中国中铁」里再命中「中国铁」之类
-  const byLen = [...dict.names.keys()].sort((a, b) => b.length - a.length);
-  for (const n of findTerms(text, byLen)) {
+  for (const n of findTerms(text, d.byLen)) {
     const code = dict.names.get(n)!;
     if (!stocks.some((s) => s.code === code)) stocks.push({ code, name: n, via: "正文" });
   }
-  return { themes: themes.slice(0, 6), stocks: stocks.slice(0, 8) };
+  const out: Tags = { themes: themes.slice(0, 6), stocks: stocks.slice(0, 8) };
+  if (d.memo.size >= MEMO_MAX) d.memo.delete(d.memo.keys().next().value!);
+  d.memo.set(key, out);
+  return copyTags(out);
 }
 
 // ---------------------------------------------------------------- 存档合并(跨轮去重)
