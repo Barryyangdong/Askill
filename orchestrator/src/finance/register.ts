@@ -11,9 +11,13 @@
  */
 import { registerGateLabels } from "../number_gate.ts";
 import { registerPlugin } from "../plugin.ts";
+import { registerSourceAttemptSink } from "../source_health.ts";
 import { FINANCE_GATE_LABELS, FINANCE_LEXICON } from "./lexicon.ts";
 import { FINANCE_PLUGIN } from "./plugin.ts";
+import { noteAttempts } from "./shortline/source_fallback.ts";
 
 registerPlugin(FINANCE_PLUGIN);
 registerGateLabels(FINANCE_GATE_LABELS);
+// 取数层 / 工具报来的来源尝试(信封 extra.source_attempts)记进盯盘的来源状态:冷却、改用了谁 —— 凡是取数的进程都要
+registerSourceAttemptSink(noteAttempts);
 export { FINANCE_LEXICON, FINANCE_PLUGIN };
