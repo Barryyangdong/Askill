@@ -352,6 +352,9 @@ function record(c: Case, r: { status: number; rawHeaders: string[]; body: Buffer
     const lower = name.toLowerCase();
     let value = r.rawHeaders[i + 1]!;
     if (lower === "content-length" && (c.statusOnly || c.ignoreBody)) value = "<LEN>";
+    // 长度跟着脱敏后的正文记:正文里的版本号、临时目录换成占位后长度也按换完的算,发新版本号变长(2.9.3 → 2.10.0)
+    // 或换台机器临时目录不同都不会让快照对不上;头里的长度和正文对不上时原样记,真出错照样对不上快照
+    else if (lower === "content-length" && Number(value) === r.body.length) value = String(Buffer.byteLength(normalize(r.body.toString("utf8"), root)));
     headers[lower] = normalize(value, root);
   }
   const out: Recorded = { status: r.status, headerNames, headers };
