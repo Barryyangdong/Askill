@@ -9,7 +9,7 @@ from typing import Any, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import UA, norm_ticker  # noqa: E402
-from sources._http import DataNotAvailable, http_get, http_json, last_raw_ref  # noqa: E402
+from sources._http import DataNotAvailable, dump_json_bytes, http_get, http_json, last_raw_ref, record_raw  # noqa: E402
 
 _HDR = {"User-Agent": "Mozilla/5.0", "Referer": "https://finance.sina.com.cn/"}
 SINA_OPT_HDR = {"Referer": "https://stock.finance.sina.com.cn/", "User-Agent": UA}
@@ -265,6 +265,76 @@ def sina_board_flow(board_type: str = "industry") -> dict:
                      "leader": str(x.get("ts_name") or ""), "leader_pct": pct(x.get("ts_changeratio")), "_raw": ref})
     return {"board_type": board_type, "rows": rows}
 
+
+
+# ---------- 指数日线、北交所涨跌家数(东财 push2 / push2his 连不上时的备源) ----------
+_KLINE = "https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketDataService.getKLineData"
+
+
+def sina_index_daily(symbol: str, count: int) -> list[dict]:
+    """新浪 A 股指数日线(不复权):[{date, close, _raw}],旧 → 新;symbol 带交易所前缀,如 bj899050、sh000001。
+
+    北证50 腾讯只给最新一根,新浪有完整历史(12-17 实测 320 根,收盘和东财、腾讯一致)。
+    收盘价新浪给三位小数,指数公布的是两位:四舍五入到两位,和腾讯、东财同一个写法。盘中最后一根是没收完的当天。
+    """
+    if not re.fullmatch(r"(?:sh|sz|bj)\d{6}", symbol):
+        raise ValueError("symbol 须是 sh / sz / bj 加 6 位代码")
+    count = int(count)
+    if not 1 <= count <= 1000:
+        raise ValueError("count 须在 1~1000 之间")
+    t = http_get(_KLINE, params={"symbol": symbol, "scale": "240", "ma": "no", "datalen": str(count)}, headers=_HDR, timeout=15, ext="json").text
+    ref = last_raw_ref()
+    arr = json.loads(t) if t.strip() else None
+    if arr is None:
+        raise DataNotAvailable(f"新浪没有 {symbol} 的日线")
+    if not isinstance(arr, list):
+        raise ValueError(f"新浪日线返回的不是列表:{t[:80]}")
+    rows = []
+    for bar in arr:
+        day = str((bar or {}).get("day") or "")[:10]
+        close = _f((bar or {}).get("close"))
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) and close and close > 0:
+            rows.append({"date": day, "close": round(close, 2), "_raw": ref})
+    if not rows:
+        raise DataNotAvailable(f"新浪 {symbol} 日线是空的")
+    return rows
+
+
+def sina_bse_breadth() -> dict:
+    """北交所全部股票此刻的涨、跌、平家数:{up, down, flat, total, last_tick: 'HH:MM:SS', _raw}。
+
+    新浪 hs_bjs 节点按代码顺序逐页翻完(每页最多 100 只,北交所 4 页上下)。平盘 = 涨跌幅为 0 的,含停牌
+    (新浪的停牌股现价等于昨收、涨跌幅 0、成交量 0)。12-16 收盘实测 359 只:涨 97 / 跌 245 / 平 17,和东财同一时刻一致。
+    翻完的只数和新浪报的总数对不上(翻页时正好有新股挂牌)就不交,不给半份。
+    """
+    t = http_get(_SINA_JSON + "Market_Center.getHQNodeStockCount", params={"node": "hs_bjs"}, headers=_SINA_HDR, timeout=10, ext="json").text
+    total = int(t.strip().strip('"'))
+    if not 50 <= total <= 3000:
+        raise ValueError(f"新浪报的北交所只数不对:{total}")
+    pct: dict[str, float] = {}
+    last_tick = ""
+    for page in range(1, total // 100 + 2):
+        params = {"page": page, "num": 100, "sort": "symbol", "asc": 1, "node": "hs_bjs", "symbol": "", "_s_r_a": "page"}
+        try:
+            arr = _sina_list("Market_Center.getHQNodeData", params)
+        except Exception:  # noqa: BLE001  连着翻几页,新浪偶尔断开复用的连接(12-17 实测):这一页再取一次
+            arr = _sina_list("Market_Center.getHQNodeData", params)
+        for row in arr:
+            sym = str((row or {}).get("symbol") or "")
+            p = _f((row or {}).get("changepercent"))
+            if not re.fullmatch(r"bj\d{6}", sym) or p is None:
+                raise ValueError(f"新浪北交所行情缺字段:{sym or row}")
+            pct[sym] = p
+            tick = str(row.get("ticktime") or "")
+            if re.fullmatch(r"\d{2}:\d{2}:\d{2}", tick) and tick > last_tick:
+                last_tick = tick
+    if len(pct) != total:
+        raise RuntimeError(f"新浪北交所翻完 {len(pct)} 只,和它报的 {total} 只对不上")
+    up = sum(1 for v in pct.values() if v > 0)
+    down = sum(1 for v in pct.values() if v < 0)
+    res = {"up": up, "down": down, "flat": total - up - down, "total": total, "last_tick": last_tick}
+    res["_raw"] = record_raw(dump_json_bytes({"node": "hs_bjs", **res}), "json", url=_SINA_JSON + "Market_Center.getHQNodeData?node=hs_bjs", kind="extracted")
+    return res
 
 # ---------- 个股新闻(东财个股新闻取不到时的独立备源) ----------
 _NEWS_ROW = re.compile(r"(\d{4}-\d{2}-\d{2})(?:&nbsp;|\s)+(\d{2}:\d{2})(?:&nbsp;|\s)*<a[^>]*href=['\"](https?://[^'\"\s]+)['\"][^>]*>(.*?)</a>", re.S)

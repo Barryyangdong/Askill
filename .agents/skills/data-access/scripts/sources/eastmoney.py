@@ -1044,10 +1044,12 @@ def market_breadth() -> dict:
     """全市场涨跌分布 + 沪 / 深 / 京三所的上涨、下跌、平盘家数与成交额。
 
     **只有当日**:盘中是实时快照,收盘后是当天收盘;上游不认日期参数(10-09 实测传 date 照样回今天)。
-    {date: YYYY-MM-DD(分布的上游日期), buckets: [{key, label, count}], exchanges: [{market, label, up, down, flat, amount(元)}]}
+    {date: YYYY-MM-DD(分布的上游日期), buckets: [{key, label, count}], exchanges: [{market, label, up, down, flat, amount(元)}], degraded?}
     ⚠️ 两份口径不同:分布的合计与三所家数合计会差几十到两百多只(停牌 / 北交所 / 取数时刻),各说各的,不互相凑。
+    三所家数东财 push2 连不上(服务器的出口被东财整段拦下,12-17 实测)时:沪深取同花顺、北交所取新浪、成交额取腾讯,见 _breadth_backup。
     """
     exchanges, notes = [], []
+    degraded = ""
     try:
         d = em_json("https://push2ex.eastmoney.com/getTopicZDFenBu", params={"ut": ZTB_UT, "dpt": "wz.ztzt"}, headers=_REF, timeout=15)
         ref_fb = last_raw_ref()
@@ -1087,25 +1089,12 @@ def market_breadth() -> dict:
                     exchanges.append(row)
         if blank:
             notes.append(f"东财三所家数与成交额这次是空值({'、'.join(blank)};可能还没开盘)")
-    except Exception as e:  # noqa: BLE001  东财 push2 被风控时常断连;家数没了,成交额改用腾讯行情
-        notes.append(f"东财三所家数没取到({type(e).__name__}),成交额改用腾讯行情")
-        from sources.tencent import tencent_quotes
-        try:
-            tq = tencent_quotes(["sh000001", "sz399106", "bj899050"])
-            ref_t = last_raw_ref()
-            for (_, mkt, label), code in zip(_BREADTH_SECIDS, ("sh000001", "sz399106", "bj899050")):
-                qt = str((tq.get(code) or {}).get("quote_time") or "")
-                if not day and len(qt) >= 8 and qt[:8].isdigit():
-                    day = f"{qt[:4]}-{qt[4:6]}-{qt[6:8]}"  # 分布那份也没取到时,日期取腾讯的成交时间(节假日停在上一个交易日)
-                amt = num((tq.get(code) or {}).get("amount_wan"))
-                # 腾讯行情缺字段时是 None;一个交易所整天成交额也不可能是 0 ⇒ 两种都当没取到,不写「0 亿」
-                if amt:
-                    close_day = f"{qt[:4]}-{qt[4:6]}-{qt[6:8]}" if len(qt) >= 14 and qt[:14].isdigit() and qt[8:12] >= "1500" else ""
-                    exchanges.append({"market": mkt, "label": label, "up": None, "down": None, "flat": None, "amount": amt * 1e4, "source": "tencent", "_raw": ref_t, "source_close_date": close_day})
-        except Exception as e2:  # noqa: BLE001
-            notes.append(f"腾讯行情也没取到({type(e2).__name__})")
+    except Exception as e:  # noqa: BLE001  东财 push2 被风控时整段断连:家数、成交额都换备源
+        exchanges, backup_notes, day = _breadth_backup(day)
+        notes += backup_notes
+        degraded = f"东财三所家数没取到({type(e).__name__}),改用同花顺(沪深家数)、新浪(北交所家数)、腾讯(成交额)"
     if not buckets and not exchanges:
-        raise RuntimeError("涨跌分布与三所成交额都没取到:" + ";".join(notes))
+        raise RuntimeError("涨跌分布与三所家数、成交额都没取到:" + ";".join(([degraded] if degraded else []) + notes))
     if not day:
         # 分布那份和腾讯都没给日期:按交易所日历取「今天是交易日且已过 9 点就是今天,否则上一个交易日」,不拿本机的今天硬标
         try:
@@ -1114,7 +1103,105 @@ def market_breadth() -> dict:
             notes.append(f"上游没给数据日,按交易所日历标为 {day}")
         except Exception as e:  # noqa: BLE001
             notes.append(f"上游没给数据日,交易所日历也没取到({type(e).__name__})")
-    return {"date": day, "distribution_date": distribution_day, "buckets": buckets, "exchanges": exchanges, "notes": notes}
+    res = {"date": day, "distribution_date": distribution_day, "buckets": buckets, "exchanges": exchanges, "notes": notes}
+    if degraded:
+        res["degraded"] = degraded
+    return res
+
+
+_BREADTH_TX = ("sh000001", "sz399106", "bj899050")
+
+
+def _sina_session(last_tick: str) -> tuple[str, str]:
+    """新浪逐只行情不带日期:按交易所日历,交易日 09:15 竞价开始后算今天,否则是上一个交易日;
+    最后成交时刻过了 15:00、而且这一天已经收盘,才算收盘快照。返回 (数据日, 收盘日或空)。"""
+    from sources import shortline as S
+    now = S.now_sh()
+    today = now.strftime("%Y-%m-%d")
+    day = today if S.is_trade_day(today) and (now.hour, now.minute) >= (9, 15) else (S.prev_trade_date(today) or "")
+    if not day:
+        raise RuntimeError("交易日历里找不到上一个交易日")
+    closed = last_tick >= "15:00:00" and (day < today or now.hour >= 15)
+    return day, day if closed else ""
+
+
+def _breadth_backup(day: str) -> tuple[list[dict], list[str], str]:
+    """东财三所家数连不上时的备源,返回 (exchanges, notes, day)。notes 只写真正缺了的。
+
+    - 家数:沪深取同花顺指数行情(只给涨、跌和总家数 ⇒ 平盘 = 总 − 涨 − 跌,含停牌),北交所取新浪逐只现数(平盘同样含停牌)。
+      和东财同一时刻对过:涨、跌一致,平盘多出当天停牌的那几只。
+    - 成交额:腾讯指数行情(上证指数、深证综指、北证50,和东财同一个数)。
+    - 日期:家数那份和 day 不是同一天(盘前同花顺还停在上一个交易日)就不拿来用,如实记缺。
+    """
+    from sources import sina, ths
+    from sources.tencent import tencent_quotes
+    num = lambda x: x if isinstance(x, (int, float)) and not isinstance(x, bool) else None  # noqa: E731
+    notes: list[str] = []
+    amounts: dict[str, dict] = {}
+    try:
+        tq = tencent_quotes(list(_BREADTH_TX))
+        ref_t = last_raw_ref()
+        for (_, mkt, _label), code in zip(_BREADTH_SECIDS, _BREADTH_TX):
+            qt = str((tq.get(code) or {}).get("quote_time") or "")
+            if not day and len(qt) >= 8 and qt[:8].isdigit():
+                day = f"{qt[:4]}-{qt[4:6]}-{qt[6:8]}"  # 分布那份也没取到时,日期取腾讯的成交时间(节假日停在上一个交易日)
+            amt = num((tq.get(code) or {}).get("amount_wan"))
+            # 腾讯行情缺字段时是 None;一个交易所整天成交额也不可能是 0 ⇒ 两种都当没取到,不写「0 亿」
+            if amt:
+                close_day = f"{qt[:4]}-{qt[4:6]}-{qt[6:8]}" if len(qt) >= 14 and qt[:14].isdigit() and qt[8:12] >= "1500" else ""
+                amounts[mkt] = {"amount": amt * 1e4, "raw": ref_t, "close_day": close_day}
+    except Exception as e:  # noqa: BLE001
+        notes.append(f"三所成交额腾讯也没取到({type(e).__name__})")
+    counts: dict[str, dict] = {}
+    labels = {mkt: label for _, mkt, label in _BREADTH_SECIDS}
+    for mkt, code in ths.THS_BREADTH_CODES.items():
+        try:
+            c = ths.ths_market_counts(code)
+        except Exception as e:  # noqa: BLE001  一所没取到不拖垮其余
+            notes.append(f"{labels[mkt]}家数同花顺也没取到({type(e).__name__})")
+            continue
+        c_day = c["updated"][:10]
+        if day and c_day != day:
+            notes.append(f"{labels[mkt]}家数同花顺还是 {c_day} 的,不当 {day} 的用")
+        elif not c["up"] + c["down"]:
+            # 和东财给空值一样:还没成交时涨跌都是 0,「平盘 = 总家数」不是读数
+            notes.append(f"{labels[mkt]}家数同花顺这次涨跌都是 0(可能还没开盘)")
+        else:
+            counts[mkt] = {"up": c["up"], "down": c["down"], "flat": c["total"] - c["up"] - c["down"], "source": "ths", "raw": c["_raw"],
+                           "close_day": c_day if c["updated"][11:] >= "15:00" else ""}
+    try:
+        b = sina.sina_bse_breadth()
+    except Exception as e:  # noqa: BLE001
+        notes.append(f"北交所家数新浪也没取到({type(e).__name__})")
+    else:
+        try:
+            b_day, b_close = _sina_session(b["last_tick"])
+        except Exception as e:  # noqa: BLE001  新浪不带日期,核对不了是哪一天的就不用
+            notes.append(f"北交所家数核对不了日期(交易日历 {type(e).__name__})")
+        else:
+            if day and b_day != day:
+                notes.append(f"北交所家数新浪还是 {b_day} 的,不当 {day} 的用")
+            elif not b["up"] + b["down"]:
+                notes.append("北交所家数新浪这次涨跌都是 0(可能还没开盘)")
+            else:
+                counts["BJ"] = {"up": b["up"], "down": b["down"], "flat": b["flat"], "source": "sina", "raw": b["_raw"], "close_day": b_close}
+    exchanges = []
+    for _, mkt, label in _BREADTH_SECIDS:
+        got_c, got_a = counts.get(mkt), amounts.get(mkt)
+        if not got_c and not got_a:
+            continue
+        row = {"market": mkt, "label": label, "up": None, "down": None, "flat": None, "amount": None, "source": "tencent", "_raw": None}
+        if got_c:
+            row.update(up=got_c["up"], down=got_c["down"], flat=got_c["flat"], source=got_c["source"], _raw=got_c["raw"])
+        if got_a:
+            row.update(amount=got_a["amount"], amount_source="tencent", amount_raw=got_a["raw"])
+            if not got_c:
+                row["_raw"] = got_a["raw"]
+        # 家数和成交额两份都在时,都说收盘了、还是同一天,才算这一所的收盘快照
+        close_days = {x["close_day"] for x in (got_c, got_a) if x}
+        row["source_close_date"] = close_days.pop() if len(close_days) == 1 else ""
+        exchanges.append(row)
+    return exchanges, notes, day
 
 
 # 中长线看的几条主要指数;两市成交额用上证指数 + 深证综指(都是整个交易所的成交额)
@@ -1147,7 +1234,7 @@ def market_index_trend(days: int = 300, end: str = "") -> dict:
     不传的话最新一根是今天没收完的那根,「当日涨跌」和页面的业务日就不是同一天。
 
     {indices: [{code, name, source, rows: [{date, close}]}], amount_rows: [{date, sh, sz, total}](元), failed: [{code, name, error}]}
-    指数收盘先取腾讯(北证50 腾讯没有历史,用东财);两市成交额先取东财(含今天),取不到改用 baostock(只到上一个交易日)。
+    指数收盘先取腾讯,取不到依次试新浪、东财(北证50 腾讯没有历史,从新浪起);两市成交额先取东财(含今天),取不到改用 baostock(只到上一个交易日)。
     🔴 盘中最后一根是**截至取数时刻**的未完成日线,收盘前还会变。
     ⚠️ 一条指数取不到不拖垮其余:记进 failed;全部取不到才抛错(那是源坏了,不是"没有数据")。
     """
@@ -1165,6 +1252,7 @@ def market_index_trend(days: int = 300, end: str = "") -> dict:
     # 只截掉 end 之后的那几根;多取几根补上,250 日窗口才不会因为截掉今天而凑不满
     keep = (lambda rows: [r for r in rows if str(r["date"])[:10] <= end]) if end else (lambda rows: rows)
     fetch_n = days + 10 if end else days
+    from sources import sina
     from sources.astock_ported import tencent_kline
     indices, failed = [], []
     for secid, name in _TREND_INDICES:
@@ -1172,16 +1260,22 @@ def market_index_trend(days: int = 300, end: str = "") -> dict:
         tx = ("sh" if secid.startswith("1.") else "sz") + code
         rows: list[dict] = []
         src, errs = "", list[str]()
-        # 🔴 收盘价先走腾讯:稳定、不占东财的请求配额(东财 push2his 被风控时整段断连,10-09 实测 8 条断 5 条)。
-        #    北证50 腾讯只给最新 1 根(源函数直接拒),只能走东财。
+        # 🔴 收盘价先走腾讯:稳定、不占东财的请求配额(东财 push2his 被风控时整段断连,10-09 实测 8 条断 5 条;
+        #    服务器的出口 12-17 起被东财整段拦下)。北证50 腾讯只给最新 1 根(源函数直接拒),从新浪起。
         if not code.startswith("899"):
             try:
                 frame = tencent_kline(tx, period="day", adjust="", count=fetch_n)
                 ref = last_raw_ref()
                 rows = keep([{"date": str(r["date"]), "close": float(r["close"]), "_raw": ref} for r in frame.to_dict("records")])
                 src = "tencent"
-            except Exception as e:  # noqa: BLE001  换东财再试
+            except Exception as e:  # noqa: BLE001  换新浪再试
                 errs.append(f"腾讯 {type(e).__name__}")
+        if not rows:
+            try:
+                rows = keep(sina.sina_index_daily(("bj" if code.startswith("899") else tx[:2]) + code, fetch_n))
+                src = "sina"
+            except Exception as e:  # noqa: BLE001  换东财再试
+                errs.append(f"新浪 {type(e).__name__}")
         if not rows:
             try:
                 rows = keep(_index_daily(secid, fetch_n))

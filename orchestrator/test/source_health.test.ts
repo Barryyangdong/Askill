@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {envelopeOutcome,hourOf,noteFetched,noteSourceAttempts,recordSource,recordSourceHour,registerSourceAttemptSink,sourceHealth,sourceHourly,type SourceAttempt} from '../src/source_health.ts';
+import {envelopeOutcome,faultOf,hourOf,noteFetched,noteSourceAttempts,recordSource,recordSourceHour,registerSourceAttemptSink,sourceHealth,sourceHourly,type SourceAttempt} from '../src/source_health.ts';
 import {stateDbFast} from '../src/state_db.ts';
 const tmp=()=>fs.mkdtempSync(path.join(os.tmpdir(),'askill-health-'));
 test('cached responses do not inflate live success rate or latency percentiles',()=>{
@@ -89,6 +89,25 @@ test('信封归类:取到 / 内容不全 / 坏了 / 还没有 / 参数不对 / �
  assert.equal(envelopeOutcome({status:'failed',extra:att(['tencent','incomplete'],['sina','not_available'])}),'incomplete');
  assert.equal(envelopeOutcome({status:'failed',extra:att(['tencent','incomplete'],['sina','broken'])}),'broken');
  assert.equal(envelopeOutcome(null),'broken');
+});
+test('故障原因:不全的记缺项说明,坏了的记错误(脱敏、截短);那一次没写原因就清掉;取到了不动它',()=>{
+ assert.equal(faultOf({status:'partial',missing:[{field:'a',reason:'北证50(899050) 没取到'},{field:'b',reason:'x'},{field:'c',reason:''}]}),'北证50(899050) 没取到(另有 1 项)');
+ assert.equal(faultOf({status:'partial',missing:[],extra:{source_attempts:[{source:'s1',iface:'i1',outcome:'incomplete',note:'少了一段'}]}}),'少了一段');
+ assert.equal(faultOf({status:'failed',errors:[{source:'s1',error:''},{source:'s1',error:'ConnectionError: reset'}]}),'ConnectionError: reset');
+ assert.equal(faultOf({status:'failed',errors:[],extra:{source_attempts:[{source:'s1',iface:'i1',outcome:'broken',note:'超时'}]}}),'超时');
+ assert.equal(faultOf({status:'ok'}),'');assert.equal(faultOf(null),'');
+ const root=tmp();
+ try{
+  recordSource(root,'sample',{outcome:'incomplete',fault:'北证50 没取到'});
+  assert.equal(sourceHealth(root)[0]!.last_fault,'北证50 没取到');
+  recordSource(root,'sample',{outcome:'broken',fault:'HTTPError: 403 for https://h.example/api?token=abc123&x=1 '+'长'.repeat(300)});
+  const why=sourceHealth(root)[0]!.last_fault??'';
+  assert.ok(!why.includes('abc123'),'链接里的口令要遮掉');assert.ok(why.length<=160);
+  recordSource(root,'sample',{outcome:'ok'});
+  assert.ok(sourceHealth(root)[0]!.last_fault,'取到了不清最近一次故障的原因');
+  recordSource(root,'sample',{outcome:'broken'});
+  assert.equal(sourceHealth(root)[0]!.last_fault,undefined,'这一次没写原因:不留上一次的');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 test('按小时记:每个来源每个小时各类各几次(北京时间),读近 7 天;8 天以前的清掉',()=>{
  const root=tmp();
