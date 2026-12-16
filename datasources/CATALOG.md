@@ -83,11 +83,11 @@ symbol_kind:cn6 = A 股 6 位码;us = 美股 ticker;hk = 港股 5 位;global = �
 | `cn_review_industry_members` | 复盘日沪深 A 股证监会行业成分 | CN | baostock | cn-public | none | - | 按指定日期查询历史行业归属，剔除发布日期晚于所选日的记录。 |
 | `cn_review_industry_close` | 申万一级行业收盘资金净额高低各八 | CN | yyqyx | cn-public | none | - | 按申万一级汇总有数据成分股的大单和超大单净额，来源为大波浪收盘后二次统计，只收录净额最高与最低各八个行业。 |
 | `sina_board_flow` | 板块资金流·新浪(行业 / 概念,当日;东财板块资金流的备源) | CN | sina | cn-public | none | - | 口径是新浪的「流入 − 流出」、板块是新浪自己的分类(行业约 48 个),和东财「主力净额」不能互相比较或接起来画趋势;只有当日。 |
-| `cn_review_dragon` | 龙虎榜公开披露与席位明细 | CN | eastmoney | cn-public | none | - |  |
+| `cn_review_dragon` | 龙虎榜公开披露与席位明细 | CN | eastmoney | cn-public | none | - | 东财没取到时用深交所、上交所交易公开信息顶上(extra.via = exchange):只有上榜名单、原因和个股成交额,席位明细、买卖额、涨跌幅写缺;不含北交所 |
 | `em_daily_dragon_tiger` | 全市场龙虎榜 | CN | eastmoney | cn-public | none | - |  |
 | `ths_hot_reason` | 同花顺当日强势股 + 题材归因 | CN | ths | cn-public | none | - | --args {"date":"YYYY-MM-DD"} |
 | `ths_hsgt_realtime` | 沪深股通分钟累计净买入(亿元) | CN | ths | cn-public | none | - |  |
-| `exchange_dragon_tiger` | 龙虎榜官方备源(深交所结构化 + 上交所全文) | CN | szse+sse | cn-public | none | - | --args {"trade_date":"YYYY-MM-DD"},默认北京时间当天 |
+| `exchange_dragon_tiger` | 龙虎榜交易所原文(深交所翻页取全 + 上交所主板、科创板全文) | CN | szse+sse | cn-public | none | - | --args {"trade_date":"YYYY-MM-DD"},默认北京时间当天;每只股票每个上榜原因一行,金额是个股成交额(元),没有席位明细;不含北交所。cn_review_dragon 在东财没取到时用它顶上 |
 
 ## 4 资金筹码(12)
 

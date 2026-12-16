@@ -1,4 +1,8 @@
-"""市场龙虎榜日披露与席位明细，金额统一为元。"""
+"""市场龙虎榜日披露与席位明细，金额统一为元。
+
+东财数据中心是主用；东财没取到（出错或当天还没有）时用深交所、上交所的交易公开信息顶上（sources/exchange.py）：
+2026-12-09 至 12-15 五个交易日逐只核对过，沪深上榜股票、每只的上榜条数和成交额与东财一致（东财多出的只有可转债）。
+交易所名单只有上榜名单、原因和个股成交额，席位明细、买卖额、涨跌幅写缺，不拿别家补；不含北交所。"""
 import math
 import re
 from collections import Counter, defaultdict
@@ -7,7 +11,8 @@ from datetime import date, datetime, time
 from requests import RequestException
 
 from common import TZ_SH
-from sources._http import DataNotAvailable, em_json, last_raw_ref
+from sources import exchange
+from sources._http import DataNotAvailable, em_json, last_raw_ref, note_source
 from sources.eastmoney import DATACENTER_URL
 from sources.mappers import ev, out
 from sources.shortline import review_day
@@ -24,6 +29,8 @@ _PAGE_SIZE = 500
 # 2026-12-14 17:31 上交所还差两只 *ST 的十日偏离榜）。
 _SETTLE = time(18, 30)
 _EXCHANGES = (("SH", "上交所"), ("SZ", "深交所"))
+# 行的格式版本：编排器见到旧版本的快照会重取。2 = 游资标签换新名录；3 = 行里加了个股成交额 amount、候补来源 via。
+LABELS_VERSION = 3
 # 营业部全称匹配。Tushare 游资名录公开示例，属于来源标签，不是交易所披露的账户身份。
 # https://tushare.pro/document/2?doc_id=311
 _HOT_LABELS = {
@@ -111,7 +118,9 @@ def _num(value):
 
 
 def _span(reason: str) -> int | None:
-    if re.search(r"连续.{0,3}[三3](?:个)?交易日", reason):
+    """单日榜 1、三日榜 3、其余多日榜 None。东财和上交所写「连续三个交易日」，深交所三日榜写「异常期间……累计」
+    （十日、三十日榜写「严重异常期间」）。"""
+    if re.search(r"连续.{0,3}[三3](?:个)?交易日", reason) or reason.startswith("异常期间"):
         return 3
     return None if any(word in reason for word in ("累计", "异常波动期间", "连续")) else 1
 
@@ -174,7 +183,7 @@ def combine_dragon(total: list[dict], buys: list[dict], sells: list[dict]) -> li
         result.append({
             "symbol": code.split(".")[0], "board": code.split(".")[1],
             "name": str(disclosure.get("SECURITY_NAME_ABBR") or ""), "pct": _num(disclosure.get("CHANGE_RATE")),
-            "span": span, "reason": reason,
+            "span": span, "reason": reason, "amount": _num(disclosure.get("ACCUM_AMOUNT")),
             "total": _amounts(*(_num(disclosure.get("BILLBOARD_" + key + "_AMT")) for key in ("BUY", "SELL", "NET"))),
             "hot": _group(hot, complete), "institution": _group(inst, complete),
             "seat_complete": complete, "_raw": disclosure.get("_raw"),
@@ -187,9 +196,15 @@ def review_dragon(day: str | None = None) -> dict:
     now = datetime.now(TZ_SH)
     if day > now.date().isoformat() or (day == now.date().isoformat() and now.hour < 15):
         raise DataNotAvailable("该交易日龙虎榜收盘披露尚未取得")
-    total = _report("total", day)
+    try:
+        total = _report("total", day)
+    except (RequestException, RuntimeError, ValueError) as error:
+        note_source("em_datacenter", "dragon", "broken", str(error))
+        return _from_exchanges(day, error)
     if not total:
-        raise DataNotAvailable("该日龙虎榜尚未取得")
+        note_source("em_datacenter", "dragon", "not_available", "东财这一天还没有龙虎榜")
+        return _from_exchanges(day, None)
+    note_source("em_datacenter", "dragon", "ok")
     gaps = []
     seats = []
     for kind, label in (("buy", "买入"), ("sell", "卖出")):
@@ -202,6 +217,38 @@ def review_dragon(day: str | None = None) -> dict:
     if not rows:
         raise DataNotAvailable("该日暂未取得可核验的 A 股龙虎榜")
     return {"date": day, "rows": rows, "gaps": gaps + dragon_gaps(day, rows, now)}
+
+
+def exchange_rows(disclosures: list[dict]) -> list[dict]:
+    """交易所原文（一只股票每个上榜原因一条）→ 和东财同样的行，每只选一个披露事件（单日榜优先、成交额大的优先、
+    同样时取交易所先列的）。只有名单、原因和成交额；席位、买卖额、涨跌幅是缺的（None），不拿东财补。"""
+    events: defaultdict[tuple[str, str], list[dict]] = defaultdict(list)
+    for item in disclosures:
+        if re.fullmatch(r"\d{6}", item["symbol"]) and is_a_share(item["board"], item["symbol"]):
+            events[(item["board"], item["symbol"])].append(item)
+    rows = []
+    for (board, symbol), items in events.items():
+        best = max(enumerate(items), key=lambda entry: (_span(entry[1]["reason"]) == 1, entry[1]["amount"] or 0, -entry[0]))[1]
+        rows.append({
+            "symbol": symbol, "board": board, "name": best["name"], "pct": None,
+            "span": _span(best["reason"]), "reason": best["reason"], "amount": best["amount"],
+            "total": _amounts(None, None, None), "hot": _group([], False), "institution": _group([], False),
+            "seat_complete": False, "_raw": best["_raw"],
+        })
+    return sorted(rows, key=lambda row: -(row["amount"] or 0))
+
+
+def _from_exchanges(day: str, em_error: Exception | None) -> dict:
+    """东财没取到：用交易所原文顶上。交易所也没有 → 和原来一样算「还没取得」；东财出错、交易所也没取到 → 报错。"""
+    backup = exchange.dragon_tiger_backup(day)
+    rows = exchange_rows(backup["rows"])
+    if not rows:
+        if em_error is None and not any("没取到" in gap for gap in backup["gaps"]):
+            raise DataNotAvailable("该日龙虎榜尚未取得")
+        raise RuntimeError("东财龙虎榜没取到，交易所公开信息也没取到") from em_error
+    gaps = [f"{day} 东财龙虎榜没取到，用的深交所、上交所交易公开信息：只有上榜名单、原因和成交额，席位明细、买卖额和涨跌幅缺",
+            *backup["gaps"], "交易所公开信息不含北交所"]
+    return {"date": day, "rows": rows, "gaps": gaps, "via": "exchange"}
 
 
 def dragon_gaps(day: str, rows: list[dict], now: datetime) -> list[str]:
@@ -218,12 +265,22 @@ def dragon_gaps(day: str, rows: list[dict], now: datetime) -> list[str]:
 
 def review_dragon_map(result: dict, ctx: dict) -> dict:
     day = result["date"]
+    via = result.get("via")
     evidence = [
         ev(ctx, f"dragon_{group}_net", row[group]["net"], "元", day, as_of=day,
            record_key=f'{row["board"]}:{row["symbol"]}', note=row["reason"], raw_ref=row["_raw"] if group == "total" else None)
         for row in result["rows"] for group in ("total", "hot", "institution") if row[group]["net"] is not None
     ]
+    # 个股成交额：东财取自 ACCUM_AMOUNT，候补取自交易所原文（两者逐只核对一致）；用了候补时证据记交易所
+    evidence += [
+        ev(ctx, "dragon_amount", row["amount"], "元", day, as_of=day, record_key=f'{row["board"]}:{row["symbol"]}', note=row["reason"],
+           raw_ref=row["_raw"], source=({"SZ": "szse", "SH": "sse"}[row["board"]] if via else None))
+        for row in result["rows"] if row.get("amount") is not None
+    ]
     rows = [{key: value for key, value in row.items() if key != "_raw"} for row in result["rows"]]
-    return out(evidence, extra={"date": day, "rows": rows, "gaps": result["gaps"], "seat_labels_version": 2},
+    extra = {"date": day, "rows": rows, "gaps": result["gaps"], "seat_labels_version": LABELS_VERSION}
+    if via:
+        extra["via"] = via
+    return out(evidence, extra=extra,
                missing=[{"field": "dragon_seats", "period": day, "reason": gap} for gap in result["gaps"]],
                status="partial" if result["gaps"] else None)

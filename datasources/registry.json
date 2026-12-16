@@ -453,7 +453,8 @@
       "args": {"day": null},
       "mapper_module": "review_dragon",
       "mapper": "review_dragon_map",
-      "endpoint_label": "东财数据中心龙虎榜与营业部明细"
+      "endpoint_label": "东财数据中心龙虎榜与营业部明细",
+      "notes": "东财没取到时用深交所、上交所交易公开信息顶上(extra.via = exchange):只有上榜名单、原因和个股成交额,席位明细、买卖额、涨跌幅写缺;不含北交所"
     },
     {
       "market": [
@@ -1417,17 +1418,17 @@
       "enabled": true,
       "mapper_module": "mappers_cn",
       "id": "exchange_dragon_tiger",
-      "title": "龙虎榜官方备源(深交所结构化 + 上交所全文)",
+      "title": "龙虎榜交易所原文(深交所翻页取全 + 上交所主板、科创板全文)",
       "layer": "3 信号",
       "source": "szse+sse",
       "module": "exchange",
       "function": "dragon_tiger_backup",
       "mapper": "dragon_tiger_backup_map",
-      "endpoint_label": "szse ShowReport 1842_xxpl + sse showTradePublicFile",
+      "endpoint_label": "szse ShowReport 1842_xxpl + sse showTradePublicFile / showKCBTradePublicFile",
       "args": {
         "trade_date": null
       },
-      "notes": "--args {\"trade_date\":\"YYYY-MM-DD\"},默认北京时间当天"
+      "notes": "--args {\"trade_date\":\"YYYY-MM-DD\"},默认北京时间当天;每只股票每个上榜原因一行,金额是个股成交额(元),没有席位明细;不含北交所。cn_review_dragon 在东财没取到时用它顶上"
     },
     {
       "market": [

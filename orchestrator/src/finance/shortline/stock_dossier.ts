@@ -78,7 +78,9 @@ export interface ThemeRow {
 }
 export type ThemeTree = { ok: true; themes: ThemeRow[] } | { ok: false; reason: string };
 
-export interface DragonDayInput { date: string; rows: DragonRow[]; verified: boolean }
+/** settled = false:这天是东财没取到、用交易所原文顶上的,列得出上榜,但不当定稿(没写 = 跟 verified 一样) */
+export interface DragonDayInput { date: string; rows: DragonRow[]; verified: boolean; settled?: boolean }
+export const settledDragon = (d: DragonDayInput | undefined): boolean => d?.verified === true && d.settled !== false;
 
 export interface RawAlert { ts?: unknown; code?: unknown; name?: unknown; kind?: unknown; pct?: unknown; msg?: unknown; sources?: unknown }
 export interface AlertDayInput { date: string; rows: RawAlert[] }
@@ -434,7 +436,7 @@ export async function dossierPublic(ctx: ServiceContext, symbol: string, win: { 
     if (lastHit && lastHit.day !== date) lastThemes = await abortable(themesOf(ctx, lastHit.day, today, now), signal);
     const alerts = window.map((day) => ({ date: day, rows: readAlerts(root, MARKET_ALERT_DIR, day) }));
     const assembled = assembleDossier({ symbol, date, window, ladders, themes, lastThemes, dragon, alerts, gaps, now });
-    const complete = !ins.stale && themes.ok && ladders[ladders.length - 1]?.ok === true && dragon[dragon.length - 1]?.verified === true;
+    const complete = !ins.stale && themes.ok && ladders[ladders.length - 1]?.ok === true && settledDragon(dragon[dragon.length - 1]);
     // 用了几分钟前的今天读数:标 stale(页面一两秒后再要),不记、不写缓存区 —— 下一次再拼一遍(读数都在内存里,很快),
     // 后台补到新的以后就是新的
     const value = ins.stale ? { ...assembled, stale: true } : assembled;
@@ -542,10 +544,11 @@ async function marketInputs(ctx: ServiceContext, date: string, window: string[],
   const dragon = await abortable(pool(window, CONCURRENCY, async (day): Promise<DragonDayInput> => {
     const load = async (): Promise<DragonDayInput> => {
       const d = await readDaily(ctx, day, false, detached());
-      return { date: day, rows: d.rows, verified: d.rows.length > 0 };
+      // 东财没取到、用交易所原文顶上的那天照样列出上榜,但不当定稿存(东财恢复后要换成带席位的那份)
+      return { date: day, rows: d.rows, verified: d.rows.length > 0, settled: d.rows.length > 0 && d.via !== "exchange" };
     };
-    if (day < today) return pastDay(root, "dragon", day, load, (v) => v.verified, now.getTime());
-    if (beforeDragon) return { date: day, rows: [], verified: false };
+    if (day < today) return pastDay(root, "dragon", day, load, settledDragon, now.getTime());
+    if (beforeDragon) return { date: day, rows: [], verified: false, settled: false };
     return dayMemo(dragonMemo, root, day, today, now, load);
   }), signal);
   return { ladders, themes, dragon, stale };
