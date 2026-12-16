@@ -3,8 +3,8 @@
  * 字段照后端抄;界面只读,取不到的一律是 null,不是 0。
  * AI 复盘的进度、明日验证判据已改用与后端共用的契约(orchestrator/src/finance/contract/shortline.ts),其余仍照抄,按同样写法逐步迁过去。
  */
-import type { Direction, ReviewAudit, ReviewCondition, ReviewRun as ReviewRunContract } from "../../../../../orchestrator/src/finance/contract/shortline.ts";
-export type { Direction, ReviewAudit, ReviewCondition };
+import type { Direction, ReviewAudit, ReviewCondition, ReviewDataChange, ReviewRun as ReviewRunContract } from "../../../../../orchestrator/src/finance/contract/shortline.ts";
+export type { Direction, ReviewAudit, ReviewCondition, ReviewDataChange };
 
 export type ReadingKind = "count" | "rate" | "pct";
 
@@ -191,6 +191,8 @@ export interface SavedReview {
   sections: ReviewStage[]; gaps: string[]; conditions: ReviewCondition[]; conditions_note: string;
   /** 从旧版导入的(原文照搬,数字和证据编号没按新版规则核对) */
   imported?: boolean;
+  /** 这一版生成以后它用到的数据哪儿补全、更新过(后端拿存下的数据指纹和现在的快照比;没变是空的) */
+  data_changes?: ReviewDataChange[];
 }
 export interface ReviewResult {
   date: string;

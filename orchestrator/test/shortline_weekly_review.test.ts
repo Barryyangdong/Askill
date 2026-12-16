@@ -15,7 +15,8 @@ import {
   shortlineWeeklyReview, shortlineWeeklyReviewAct, splitWeeks, startWeeklyReview, verifyEvidence, weekStart, weekTally, type DayCheck,
 } from "../src/finance/shortline/weekly_review.ts";
 import { detectPython } from "../src/init.ts";
-import { ServiceError, ledgerInsertMany, ledgerList, type ServiceContext } from "../src/service.ts";
+import { ServiceError, fetchEndpoint, ledgerInsertMany, ledgerList, type ServiceContext } from "../src/service.ts";
+import type { DataPrint } from "../src/finance/shortline/review_fingerprint.ts";
 import { listViews } from "../src/views.ts";
 import { promptRef } from "../src/prompt_catalog.ts";
 
@@ -279,6 +280,38 @@ test("链路:本周两天 + 上周三天;各段只看自己的证据;题材只�
     assert.deepEqual(v.runs.map((x) => x.id), [started.id]);
     const next = await shortlineWeeklyReview(ctx, { date: "2026-10-12" }, sig());
     assert.deepEqual([next.week_start, next.versions, next.runs], ["2026-10-12", [], []]);
+  } finally { cleanup(ctx); }
+});
+
+test("数据指纹:记下进了资料包的每天的情绪读数、题材、最高标;之后某天补全、更新过,按天说;查看不取数", async () => {
+  const ctx = fakeCtx();
+  try {
+    ctx.setCfg(CFG);
+    const r = await reviewFinished((await startWeeklyReview(ctx, { date: "2026-10-10" }, sig(), NOW, fakeTurn(TEXTS))).id);
+    assert.ok(r.saved_id);
+    const fp = (await ledgerList(ctx, "shortline_weekly_review")).shortline_weekly_review![0]!.data_fingerprint as DataPrint[];
+    // 验证回看那段是程序对账算的,不记
+    assert.deepEqual(fp.map((p) => `${p.name} ${p.day}`), [
+      "每日情绪读数 2026-09-28", "每日情绪读数 2026-09-29", "每日情绪读数 2026-09-30", "每日情绪读数 2026-10-08", "每日情绪读数 2026-10-09",
+      "题材 2026-10-08", "最高标 2026-10-08", "题材 2026-10-09", "最高标 2026-10-09",
+    ]);
+    const themes8 = fp.find((p) => p.name === "题材" && p.day === "2026-10-08")!;
+    assert.deepEqual([themes8.n, themes8.items, themes8.unit, themes8.pick], [25, 9, "个题材", {
+      keep: ["topic_count", "topic_concentration", "topic_state", "topic_limit_up", "topic_highest", "topic_continuation_rate"], cap: { head: 6, tail: 2 }, upto: "2026-10-08",
+    }], "前 6 后 2 个题材各 3 项 + 集中度;记录数记截取前的");
+    assert.equal(fp.find((p) => p.name === "每日情绪读数" && p.day === "2026-10-09")!.lu, 80);
+    assert.deepEqual((await shortlineWeeklyReview(ctx, { date: "2026-10-09" }, sig())).versions[0]!.data_changes, []);
+
+    // 之后 10-09 的涨停补全了 3 只、题材多了 2 个
+    ctx.setCfg({ ...CFG, daily: { ...DAILY, "2026-10-09": day(83, 0.4) }, themes: { "2026-10-08": 9, "2026-10-09": 5 } });
+    for (const endpoint of ["cn_shortline_daily", "cn_shortline_themes"]) await fetchEndpoint(ctx, { endpoint, args: { date: "2026-10-09" }, refresh: true });
+    const calls = ctx.calls().length;
+    const v = await shortlineWeeklyReview(ctx, { date: "2026-10-09" }, sig());
+    assert.equal(ctx.calls().length, calls, "查看时只读快照,不取数");
+    assert.deepEqual(v.versions[0]!.data_changes, [
+      { name: "10-09 的涨停池", what: "filled", more: 3, unit: "只" },
+      { name: "10-09 的题材", what: "updated", more: 2, unit: "个题材" },
+    ]);
   } finally { cleanup(ctx); }
 });
 

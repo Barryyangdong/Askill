@@ -23,7 +23,7 @@ import { useAiPage } from "../../../core/ai/pageContext";
 import { cleanReason } from "./api";
 import { safeArray } from "./format";
 import { useShortlineView } from "./useView";
-import type { Direction, PlanItem, ReviewAudit, ReviewCondition, ReviewResult, ReviewRun, ReviewStage, SavedReview, VerifyResult } from "./viewTypes";
+import type { Direction, PlanItem, ReviewAudit, ReviewCondition, ReviewDataChange, ReviewResult, ReviewRun, ReviewStage, SavedReview, VerifyResult } from "./viewTypes";
 import { GapsAndSource, ViewSlot } from "./ViewBits";
 import { digestStage, prettyAmounts, stripCites } from "./reviewDigest";
 import { MAX_ITEMS, VERIFY_SUGGESTIONS, VerifyView, usePlanJump, verifySummary } from "./VerifyTab";
@@ -410,7 +410,33 @@ export function Conditions({ date, reportId, conds, note, metrics, directions, l
   );
 }
 
-type Shown = Pick<SavedReview, "date" | "settled" | "ai" | "gaps" | "conditions" | "conditions_note" | "imported"> & { reportId?:string; stages: ReviewStage[]; when: string };
+type Shown = Pick<SavedReview, "date" | "settled" | "ai" | "gaps" | "conditions" | "conditions_note" | "imported"> & { reportId?:string; stages: ReviewStage[]; when: string; changes?: ReviewDataChange[] };
+
+/**
+ * 这一版生成以后它用到的数据哪儿变了(后端拿这一版存下的数据指纹和现在的快照比好的),写成一句话;没变、旧版没指纹是 null。
+ * 日报和周报共用。例:这版复盘生成后，涨停池补全了（多了 3 只），龙虎榜也更新过，可以重新生成一版。
+ */
+export function dataChangeNote(changes: ReviewDataChange[] | undefined, noun: string): string | null {
+  const list = safeArray<ReviewDataChange>(changes);
+  if (!list.length) return null;
+  const count = (c: ReviewDataChange) => (c.more ? `（${c.more > 0 ? "多" : "少"}了 ${Math.abs(c.more)}${c.unit ? ` ${c.unit}` : ""}）` : "");
+  const clauses = [
+    ...list.filter((c) => c.what === "filled").map((c) => `${c.name}补全了${count(c)}`),
+    ...list.filter((c) => c.what === "appeared").map((c) => `${c.name}现在取到了`),
+  ];
+  const updated = list.filter((c) => c.what === "updated").map((c) => `${c.name}${count(c)}`);
+  if (updated.length) {
+    const names = updated.length > 4 ? `${updated.slice(0, 4).join("、")} 等 ${updated.length} 项` : updated.join("、");
+    clauses.push(`${names}${clauses.length ? "也" : ""}更新过`);
+  }
+  return `这版${noun}生成后，${clauses.join("，")}，可以重新生成一版。`;
+}
+
+/** 数据变过的提示:放在这一版正文上方 */
+export function DataChangeNote({ changes, noun }: { changes?: ReviewDataChange[]; noun: string }) {
+  const note = dataChangeNote(changes, noun);
+  return note ? <p role="status" className="warn-icon text-caption text-warn">{note}</p> : null;
+}
 
 const SOURCE = "AI 按这一天和近 10 个交易日的情绪、连板天梯、题材轮动与快讯、龙虎榜、资金数据写,并回看昨晚的明日验证(和其余分页同源);数字和证据编号由程序核对";
 /** 旧版导入的那几版:新版没有重算,不能说「由程序核对」 */
@@ -424,6 +450,7 @@ export function ReviewBody({ v, r, plan }: { v: Shown; r: ReviewResult; plan?: P
   return (
     <div className="space-y-3">
       <p className="text-micro text-3">{[v.ai && `${v.ai} 写`, v.when].filter(Boolean).join(" · ")}</p>
+      <DataChangeNote changes={v.changes} noun="复盘" />
       {v.settled === false && (
         <p role="status" className="warn-icon text-caption text-warn">写的时候 {v.date} 还没收盘，里面的数字后来可能变了；收盘后可以再写一版。</p>
       )}
@@ -437,7 +464,7 @@ export function ReviewBody({ v, r, plan }: { v: Shown; r: ReviewResult; plan?: P
 }
 
 const fromRun = (x: ReviewRun): Shown => ({ ...x, when: `${clock(x.started_at)} 开始` });
-const fromSaved = (x: SavedReview): Shown => ({ ...x, reportId:x.id, stages: safeArray<ReviewStage>(x.sections), when: `${clock(x.finished_at || x.created_at)} 写完` });
+const fromSaved = (x: SavedReview): Shown => ({ ...x, reportId:x.id, stages: safeArray<ReviewStage>(x.sections), when: `${clock(x.finished_at || x.created_at)} 写完`, changes: safeArray<ReviewDataChange>(x.data_changes) });
 
 /** 刚结束但没存下来的那次:说清为什么 */
 export function unsavedNote(x: ReviewRun): string | null {
@@ -567,8 +594,9 @@ export function reviewSummary(r: ReviewResult, pick: string | null = null): stri
   if (!v) return `${r.date} 还没写过 AI 复盘。`;
   const n = safeArray<SavedReview>(r.versions).length;
   const which = n > 1 ? `;这一天写过 ${n} 版,这是${index === 0 ? "最新一版" : "用户选的较早一版,不是最新"}` : "";
+  const changed = dataChangeNote(v.data_changes, "复盘");
   return [`${r.date} 的 AI 复盘(${clock(v.finished_at || v.created_at)} 写完${which}${v.imported ? ";从旧版导入,原文照搬,数字没按新版规则核对" : ""}):`,
-    ...stageLines(safeArray<ReviewStage>(v.sections))].join("\n");
+    ...(changed ? [changed] : []), ...stageLines(safeArray<ReviewStage>(v.sections))].join("\n");
 }
 
 /** 这一天还没写过:说清楚写出来是什么、要多久,主操作就是上面那个按钮 */

@@ -14,7 +14,8 @@ import {
   selectEvidence, shortlineReview, shortlineReviewAct, startReview, synthEvidence, watchHits, type TurnFn,
 } from "../src/finance/shortline/review.ts";
 import { detectPython } from "../src/init.ts";
-import { ServiceError, agentTurnFor, ledgerList, type ServiceContext } from "../src/service.ts";
+import { ServiceError, agentTurnFor, fetchEndpoint, ledgerInsertMany, ledgerList, ledgerUpsert, type ServiceContext } from "../src/service.ts";
+import type { DataPrint } from "../src/finance/shortline/review_fingerprint.ts";
 import { listViews } from "../src/views.ts";
 import { promptRef } from "../src/prompt_catalog.ts";
 
@@ -416,7 +417,67 @@ test("还没收盘:提示 AI 并存成未收盘版;当天的行业资金流东�
     assert.ok(r.gaps.some((g) => /情绪四项:不完整\(这一天还没收盘\)/.test(g)));
     assert.ok(r.gaps.some((g) => /改用行业资金流\(新浪口径/.test(g)));
     assert.ok(turn.seen.find((x) => x.session.endsWith("-capital"))!.message.includes(id("sina")));
-    assert.equal((await ledgerList(ctx, "shortline_review")).shortline_review![0]!.settled, false);
+    const saved = (await ledgerList(ctx, "shortline_review")).shortline_review![0]!;
+    assert.equal(saved.settled, false);
+    // 数据指纹:改用了候补,东财那份带全名记成没取到(东财恢复后能说「现在取到了」),新浪那份单独记
+    const fp = (saved.data_fingerprint as DataPrint[]).filter((p) => ["cn_shortline_emotion", "em_board_fund_flow", "sina_board_flow"].includes(p.endpoint));
+    assert.deepEqual(fp.map((p) => [p.endpoint, p.name, p.status, p.day]), [
+      ["cn_shortline_emotion", "情绪四项", "partial", "2026-10-12"],
+      ["em_board_fund_flow", "行业资金流（东财主力净额）", "failed", "2026-10-12"],
+      ["sina_board_flow", "行业资金流（新浪口径）", "ok", "2026-10-12"],
+    ]);
+  } finally { cleanup(ctx); }
+});
+
+test("数据指纹:每一版记下各数据源用到的证据摘要;之后补全、更新过才提示,没新快照的跳过;旧版没指纹不提示;查看不取数", async () => {
+  const ctx = fakeCtx();
+  try {
+    const dragon = (n: number) => ok(Array.from({ length: n }, (_, i) => ev(`dt${i}`, "dragon_tiger_market_net_buy", 100 - i, { unit: "万元", record_key: `60000${i}|日涨幅偏离值达7%` })));
+    // 生成时:东财涨停池少给了 3 只(情绪四项不完整,这种不存快照);龙虎榜只出了 5 条
+    const partial = { status: "partial", extra: { settled: true, degraded: "东财涨停池少给了 3 只" }, evidence: [{ ...E.lu, value: 66 }, E.br] };
+    ctx.setCfg({ ...CFG, cn_shortline_emotion: { [DATE]: partial }, em_daily_dragon_tiger: { [DATE]: dragon(5) } });
+    await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "688981", name: "中芯国际" } });
+    const r = await reviewFinished((await startReview(ctx, { date: DATE }, sig(), NOW, fakeTurn(TEXTS))).id);
+    assert.ok(r.saved_id);
+    const rec = (await ledgerList(ctx, "shortline_review")).shortline_review![0]!;
+    const fp = rec.data_fingerprint as DataPrint[];
+    // 资料包里每个取数单元一项(按各段用到的顺序);只给当天的行业资金流没取,题材快讯、昨晚对账、自选是程序拼的,都不记
+    assert.deepEqual(fp.map((p) => `${p.endpoint} ${p.name}`), [
+      "cn_shortline_emotion 情绪四项", "cn_shortline_daily 近 10 个交易日的情绪读数", "cn_shortline_cycle 情绪周期", "cn_shortline_facts 盘面事实",
+      "cn_shortline_theme_rotation 题材轮动", "cn_shortline_themes 题材事件树", "em_daily_dragon_tiger 龙虎榜", "cn_shortline_firstboard 首板名单",
+      "cn_shortline_board_ladder 连板天梯", "em_market_trend 主要指数与两市成交额", "em_market_margin 两融余额", "cn_shortline_turnover_top 成交额前十",
+    ]);
+    const of = (endpoint: string) => fp.find((p) => p.endpoint === endpoint)!;
+    assert.deepEqual([of("cn_shortline_emotion").status, of("cn_shortline_emotion").n, of("cn_shortline_emotion").lu, of("cn_shortline_emotion").args], ["partial", 2, 66, { date: DATE }]);
+    assert.deepEqual([of("em_daily_dragon_tiger").n, of("em_daily_dragon_tiger").items, of("em_daily_dragon_tiger").unit], [5, 5, "条"]);
+    assert.equal(of("em_market_margin").n, 1, "复盘日之后的两融不算用到");
+    assert.deepEqual([of("cn_shortline_theme_rotation").status, of("cn_shortline_theme_rotation").n], ["failed", 0], "没取到的也记:以后取到了能说");
+    for (const p of fp) {
+      assert.match(p.hash, /^[0-9a-f]{16}$/);
+      assert.ok(Number.isFinite(Date.parse(p.fetched_at)), p.endpoint);
+    }
+    // 🔴 只记全市场取数:自选、持仓、成交都不进指纹
+    assert.ok(!JSON.stringify(fp).includes("688981"));
+
+    // 数据没变:不提示(情绪四项生成时不完整,但还没有更新的快照,跳过)
+    let v = await shortlineReview(ctx, { date: DATE }, sig());
+    assert.deepEqual(v.versions[0]!.data_changes, []);
+
+    // 之后:涨停池补全(66 → 69)、龙虎榜多出 2 条。有人取过一遍,快照就是新的
+    ctx.setCfg({ ...CFG, em_daily_dragon_tiger: { [DATE]: dragon(7) } });
+    await fetchEndpoint(ctx, { endpoint: "cn_shortline_emotion", args: { date: DATE }, refresh: true });
+    await fetchEndpoint(ctx, { endpoint: "em_daily_dragon_tiger", args: { trade_date: DATE }, refresh: true });
+    // 这次改动以前存的版本没有指纹
+    await ledgerInsertMany(ctx, { kind: "shortline_review", records: [{
+      date: DATE, settled: true, ai: "旧版", started_at: "2026-10-10T07:00:00.000Z", finished_at: "2026-10-10T07:05:00.000Z", sections: rec.sections, gaps: [], conditions: [], conditions_note: "",
+    }] });
+    const calls = ctx.calls().length;
+    v = await shortlineReview(ctx, { date: DATE }, sig());
+    assert.equal(ctx.calls().length, calls, "查看时只读快照,不取数");
+    assert.deepEqual(v.versions.map((x) => [x.ai, x.data_changes]), [
+      ["", [{ name: "涨停池", what: "filled", more: 3, unit: "只" }, { name: "龙虎榜", what: "updated", more: 2, unit: "条" }]],
+      ["旧版", []],
+    ]);
   } finally { cleanup(ctx); }
 });
 
