@@ -38,7 +38,7 @@
 | 个股日 K（个股页、抽屉；沪深京） | 腾讯不复权价 + 新浪复权因子等比前复权 | | 自检每天取 600519 | `orchestrator/src/finance/shortline/kline_chart.ts` |
 | 主要指数中长线走势（复盘；盯盘的昨日全天成交额也取它） | 腾讯（北证 50 腾讯只给最新一根，从新浪起） | 新浪 → 东财 | 12-17 对近 120 个交易日：北证 50 新浪收盘逐日和东财一致；其余指数新浪的三位小数本身取整过，第三位是 5 的天可能差 0.01 | `sources/eastmoney.py` `market_index_trend`、`sources/sina.py` `sina_index_daily` |
 | 沪深京三所涨跌家数、成交额（复盘、盯盘） | 东财 | 沪深同花顺、北交所新浪；成交额腾讯 | 平盘含停牌，和东财差当天停牌的几只（12-16 收盘：沪 5、深 1）；家数不是当天的、或涨跌都是 0 的不用 | `sources/eastmoney.py` `market_breadth`、`sources/ths.py`、`sources/sina.py` |
-| 全市场成交额榜（复盘的成交额前排） | 东财 | 新浪「沪深京 A 股」（同样按当天成交额排；不给行业，最多前 100 名；新浪没有日期，数据日按交易日历和最后成交时刻定） | | `sources/eastmoney.py` `market_turnover_rank`、`sources/sina.py` `sina_turnover_rank` |
+| 当天的全市场成交额榜（复盘「个股成交额前 20」看当天时） | 东财 | 新浪「沪深京 A 股」（同样按当天成交额排；不给行业，最多前 100 名；新浪没有日期，数据日按交易日历和最后成交时刻定） | 12-17 对 12-16 收盘：前 20 名的名单、名次、成交额、价格、涨跌幅和东财逐只一致 | `sources/eastmoney.py` `market_turnover_rank`、`sources/sina.py` `sina_turnover_rank` |
 | 龙虎榜 | 东财 | 深交所、上交所交易公开信息（只有名单、原因、成交额；不含北交所） | | `sources/review_dragon.py`、`sources/exchange.py` |
 | 回测、事件研究的日线 | baostock（北交所用腾讯不复权 + 新浪复权因子） | | | `backtest/loader.py` |
 | 搜索 | 东财 | 腾讯 | 自检每天搜「寒武纪」要出 688256 | `backtest/symbol_search.py` |
@@ -46,7 +46,7 @@
 | 快讯 | 财联社 + 东财 + 华尔街见闻合并 | | | `orchestrator/src/finance/news/` |
 | 交易日历 | baostock | 本机已核对的历史 → 按工作日估计 | | `lib/tradingCalendar.ts` |
 
-指数分时、个股日 K、财务没有加候补：没坏过，由来源健康和自检盯着。
+往日的成交额前排（通达信盘后包，`cn_shortline_turnover_top`）、指数分时、个股日 K、财务没有加候补：没坏过，由来源健康和自检盯着。
 申万行业收盘资金、龙虎榜记录 / 解禁 / 分红 / 股东 / 两融 / 研报、人气榜找不到同口径的备源，失败时写明原因。
 
 ## 涨停池层
