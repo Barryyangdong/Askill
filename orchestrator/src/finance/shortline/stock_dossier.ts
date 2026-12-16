@@ -26,12 +26,12 @@ import { readDaily, type DragonRow } from "./dragon_review.ts";
 import { pastDay, resetDossierDays, todayInput } from "./dossier_days.ts";
 import { withFetchPriority } from "../../fetch_priority.ts";
 import { tradeWindow, validDate } from "./history.ts";
-import { chartOf, type ChartSeries } from "./kline_chart.ts";
+import { chartOf, exchangeOf, type ChartSeries } from "./kline_chart.ts";
 import { SETTLE_HM, beijingMs, freshEnough, inSession, settledMaxAge } from "./settle_clock.ts";
 import { readStockCache, writeStockCache } from "./stock_cache.ts";
 import { refreshInBackground } from "./stale_refresh.ts";
 import { clockOf } from "./intraday.ts";
-import { noDataOf, seriesChain, stockMinuteLine, type SeriesFetch, type SeriesOpts, type SeriesOutcome } from "./series_chain.ts";
+import { seriesChain, stockMinuteLine, type SeriesFetch, type SeriesOpts, type SeriesOutcome } from "./series_chain.ts";
 import { SOURCE_LABEL, type SourceId } from "./source_fallback.ts";
 import { symbolOf } from "./theme_calc.ts";
 import { ALERTS_STREAM, sourceLabels } from "./watch.ts";
@@ -652,23 +652,6 @@ export async function prepareMinutes(ctx: ServiceContext, symbols: string[], sig
 // ---------------------------------------------------------------- 日 K
 
 const pos = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
-/** 序列端点回的一个板块 / 个股（只用日线那样，字段都先当未知） */
-interface KlineBoard { code?: unknown; kline?: { bars?: unknown }; errors?: Record<string, unknown> }
-
-/** 腾讯前复权日线整理成 DailyBar：日期升序、去重，开高低收缺一样或不是正数的整根丢掉 */
-export function dailyBars(board: KlineBoard): DailyBar[] {
-  const rows = Array.isArray(board.kline?.bars) ? board.kline!.bars as Record<string, unknown>[] : [];
-  const out = new Map<string, DailyBar>();
-  for (const r of rows) {
-    const date = str(r?.date).slice(0, 10);
-    const [open, high, low, close] = [pos(r?.open), pos(r?.high), pos(r?.low), pos(r?.close)];
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || open === null || high === null || low === null || close === null) continue;
-    const volume = typeof r?.volume === "number" && Number.isFinite(r.volume) && r.volume >= 0 ? r.volume : null;
-    out.set(date, { date, open, high, low, close, volume });
-  }
-  return [...out.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
-}
-
 /** 整段 K 线的最后 n 根 → DailyBar(开高低收缺一样的整根丢掉) */
 export function barsFromSeries(s: ChartSeries, n = DAILY_BARS): DailyBar[] {
   const out: DailyBar[] = [];
@@ -682,32 +665,16 @@ export function barsFromSeries(s: ChartSeries, n = DAILY_BARS): DailyBar[] {
 }
 
 /**
- * 个股日 K：和完整个股页的 K 线是同一份(kline_chart.ts:腾讯不复权价按新浪因子等比前复权,走常驻取数进程,放缓存区),
+ * 个股日 K：和完整个股页的 K 线是同一份(kline_chart.ts:腾讯不复权价按新浪因子等比前复权,沪深京都是,走常驻取数进程,放缓存区),
  * 取最后 120 根给抽屉;抽屉和整页的价格一致,谁先打开谁取,另一个直接读。
- * 北交所整段 K 线取不了(腾讯只给最新一根区间数据),照旧走腾讯前复权日线(tx_board_series 的 kline 部分)。
  */
 export async function stockDaily(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal, now = new Date()): Promise<StockDaily> {
   const symbol = querySymbol(query);
   const code = symbolOf(symbol)!;
-  if (!code.startsWith("bj")) {
-    const req = { six: symbol, exchange: code.startsWith("sh") ? "SH" as const : "SZ" as const, period: "day" as const, adjust: "qfq" as const };
-    const r = await chartOf(ctx, req, { signal, now, priority: "interactive", staleOk: true });
-    const base = { symbol, source: "腾讯日线 · 新浪因子前复权" };
-    if (!r.ok) return { ...base, bars: [], gaps: [`日线没取到（${r.error.slice(0, 80)}）`], fetched_at: null };
-    const bars = barsFromSeries(r.result.ui_only.series);
-    return { ...base, bars, gaps: bars.length ? [] : ["日线没取到"], fetched_at: typeof r.result.fetched_at === "string" ? r.result.fetched_at : null, ...(r.stale ? { stale: true } : {}) };
-  }
-  const base = { symbol, source: "腾讯前复权日线" };
-  try {
-    const r = await fetchEndpoint(ctx, { endpoint: "tx_board_series", args: { codes: [code], parts: ["kline"], count: DAILY_BARS }, consistency: { mode: "prefer_cache", max_age_ms: settledMaxAge(now, 60_000, ctx.dataRoot) }, signal, priority: "interactive" });
-    const res = (r.envelope as { extra?: { result?: { boards?: unknown } } }).extra?.result;
-    const board = usable(r.envelope) && Array.isArray(res?.boards) ? (res.boards as KlineBoard[]).find((b) => str(b.code) === code) : undefined;
-    const bars = board ? dailyBars(board) : [];
-    const raw = board?.errors?.kline ? String(board.errors.kline) : noDataOf(r.envelope) ?? failedNote(r.envelope);
-    const why = raw ? `（${raw.replace(/^DataNotAvailable:\s*/, "").slice(0, 60)}）` : "";
-    return { ...base, bars, gaps: bars.length ? [] : [`日线没取到${why}`], fetched_at: r.fetched_at ?? null };
-  } catch (e) {
-    if (signal.aborted) throw e;
-    return { ...base, bars: [], gaps: [`日线没取到（${e instanceof Error ? e.message.slice(0, 60) : "没取到"}）`], fetched_at: null };
-  }
+  const req = { six: symbol, exchange: exchangeOf(code), period: "day" as const, adjust: "qfq" as const };
+  const r = await chartOf(ctx, req, { signal, now, priority: "interactive", staleOk: true });
+  const base = { symbol, source: "腾讯日线 · 新浪因子前复权" };
+  if (!r.ok) return { ...base, bars: [], gaps: [`日线没取到（${r.error.slice(0, 80)}）`], fetched_at: null };
+  const bars = barsFromSeries(r.result.ui_only.series);
+  return { ...base, bars, gaps: bars.length ? [] : ["日线没取到"], fetched_at: typeof r.result.fetched_at === "string" ? r.result.fetched_at : null, ...(r.stale ? { stale: true } : {}) };
 }

@@ -1,5 +1,5 @@
 /**
- * 沪深个股的日 / 周 / 月 K 线(完整个股页的 kline 工具、个股抽屉的日 K 共用这一份)。
+ * 沪深京个股的日 / 周 / 月 K 线(完整个股页的 kline 工具、个股抽屉的日 K 共用这一份)。
  *
  * 为什么不再起 `python -m backtest.kline`:那条路每次要起一个工具进程,工具里再各起一个进程取腾讯 K 线和新浪复权因子,
  * 一次约 1.8 秒;这里两样都走常驻取数进程池(fetchEndpoint),取到的快照、算好的整段 K 线都放缓存区,几处页面读同一份。
@@ -9,7 +9,8 @@
  * - 成交量统一成「股」(信封证据写「手」的乘 100;单位认不出就不画成交量);
  * - 均线是收盘价简单移动平均(5/10/20/60),不够天数的位置是 null;结构读数(区间位置、量比、上下影、布林带)同 structure_series;
  * - 数字按 Python 的 round 取位(四舍六入五成双)。
- * 只接沪深个股(60/68/00/30 开头)的日、周、月线;分钟线、港美股、北交所、ETF / 指数照旧交给 kline 工具。
+ * 只接沪深京个股(60/68/00/30/92 开头)的日、周、月线:tx_kline 走腾讯 newfqkline,北交所也回完整历史(2026-12-15 实测);
+ * 分钟线、港美股、北交所老代码(43/83/87/88,已换成 92 开头)、ETF / 指数照旧交给 kline 工具。
  * 只画 K 线、均线、成交量,不出买卖点。
  */
 import fs from "node:fs";
@@ -24,7 +25,7 @@ import { symbolOf } from "./theme_calc.ts";
 
 export type ChartPeriod = "day" | "week" | "month";
 export type ChartAdjust = "qfq" | "hfq" | "none";
-export interface ChartRequest { six: string; exchange: "SH" | "SZ"; period: ChartPeriod; adjust: ChartAdjust }
+export interface ChartRequest { six: string; exchange: "SH" | "SZ" | "BJ"; period: ChartPeriod; adjust: ChartAdjust }
 export type ChartReply = { ok: true; result: Record<string, unknown> & { ui_only: { series: ChartSeries } } } | { ok: false; error: string };
 export interface ChartSeries {
   dates: string[]; open: (number | null)[]; high: (number | null)[]; low: (number | null)[]; close: (number | null)[];
@@ -41,23 +42,28 @@ export const CHART_LIVE_MS = 60_000;
 /** 复权因子只在除权日变:盘中 6 小时内的照用 */
 const FACTOR_LIVE_MS = 6 * 3600_000;
 
-/** 认得出的请求才走这里;认不出(港美股、北交所、ETF、分钟线、不画图)= null,调用方照旧交给 kline 工具 */
+/** 认得出的请求才走这里;认不出(港美股、北交所老代码、ETF、分钟线、不画图)= null,调用方照旧交给 kline 工具 */
 export function chartRequestOf(input: unknown): ChartRequest | null {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const x = input as Record<string, unknown>;
   if (Object.keys(x).some((k) => !["symbol", "period", "adjust", "charts"].includes(k)) || x.charts !== true || typeof x.symbol !== "string") return null;
-  const m = /^(\d{6})(?:\.(SH|SZ))?$/i.exec(x.symbol.trim());
+  const m = /^(\d{6})(?:\.(SH|SZ|BJ))?$/i.exec(x.symbol.trim());
   if (!m) return null;
   const six = m[1]!;
   const sym = symbolOf(six);
-  if (!sym || sym.startsWith("bj")) return null;
-  const exchange = sym.startsWith("sh") ? "SH" : "SZ";
+  if (!sym || (sym.startsWith("bj") && !six.startsWith("92"))) return null;
+  const exchange = exchangeOf(sym);
   if (m[2] && m[2].toUpperCase() !== exchange) return null;
   const period = x.period ?? "day";
   if (period !== "day" && period !== "week" && period !== "month") return null;
   const adjust = x.adjust ?? "qfq";
   if (adjust !== "qfq" && adjust !== "hfq" && adjust !== "none") return null;
   return { six, exchange, period, adjust };
+}
+
+/** 带交易所前缀的代码(sh600519 / sz300308 / bj920819)→ 交易所 */
+export function exchangeOf(sym: string): ChartRequest["exchange"] {
+  return sym.startsWith("sh") ? "SH" : sym.startsWith("bj") ? "BJ" : "SZ";
 }
 
 // ---------------------------------------------------------------- Python 口径的小工具
