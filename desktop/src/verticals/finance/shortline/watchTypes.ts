@@ -556,7 +556,7 @@ export interface ThemePick { code: string; name: string }
 export interface PicksView { themes: ThemePick[]; version: number; updated_at: string | null; limits: { themes: number } }
 
 // ---- 取数候补（后端 source_fallback.ts、theme_em_supplement.ts；shortline_watch_themes 的 data_sources / sources_status / flow.tried / detail.tried）
-export type SourceId = "tencent" | "em_push2" | "em_relay" | "sina" | "local";
+export type SourceId = "tencent" | "em_push2" | "em_relay" | "em_push2ex" | "ths" | "sina" | "local";
 /** 候补顺序里的一个源这一次的情况：used 用了它；failed 试了没取到；cooling 上次失败还在冷却、这次没试；skipped 没轮到或不适用 */
 export interface TriedSource { source: SourceId; label: string; state: "used" | "failed" | "cooling" | "skipped"; reason: string | null }
 export interface DetailTried { minute: TriedSource[]; kline: TriedSource[]; fund: TriedSource[] }

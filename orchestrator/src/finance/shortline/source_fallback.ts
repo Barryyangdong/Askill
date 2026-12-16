@@ -14,13 +14,15 @@ import path from "node:path";
 import { writePrivateJson } from "./monitor_state.ts";
 import { dateFormat } from "../../intl_cache.ts";
 
-export type SourceId = "tencent" | "em_push2" | "em_relay" | "sina" | "local";
-export const SOURCE_LABEL: Record<SourceId, string> = { tencent: "腾讯", em_push2: "东财 push2", em_relay: "东财数据页转发", sina: "新浪", local: "本机聚合" };
+// 取数层(Python)也按这套编号记来源尝试(sources/_http.py 的 note_source,进信封 extra.source_attempts),
+// 并读 source-status.json 里的冷却:row.source / row.iface / row.cool_until 这三个字段是两边共用的约定,改名要连带改 Python。
+export type SourceId = "tencent" | "em_push2" | "em_relay" | "em_push2ex" | "ths" | "sina" | "local";
+export const SOURCE_LABEL: Record<SourceId, string> = { tencent: "腾讯", em_push2: "东财 push2", em_relay: "东财数据页转发", em_push2ex: "东财涨停池接口", ths: "同花顺", sina: "新浪", local: "本机聚合" };
 
-export type Iface = "quotes" | "board_rank" | "stock_flow" | "minute" | "kline" | "fund" | "auction" | "em_boards";
+export type Iface = "quotes" | "board_rank" | "stock_flow" | "minute" | "kline" | "fund" | "auction" | "em_boards" | "limit_pools";
 export const IFACE_LABEL: Record<Iface, string> = {
   quotes: "全市场报价", board_rank: "板块资金流榜", stock_flow: "逐只主力净额", minute: "分时", kline: "日线", fund: "分钟主力净流入",
-  auction: "竞价成交", em_boards: "东财板块与成分（补充题材名单）",
+  auction: "竞价成交", em_boards: "东财板块与成分（补充题材名单）", limit_pools: "涨停 / 炸板 / 跌停池",
 };
 export const COOLDOWN_MS = 5 * 60_000;
 

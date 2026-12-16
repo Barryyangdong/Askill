@@ -29,6 +29,7 @@ class Capture:
     source: str
     endpoint: str
     raws: list = field(default_factory=list)  # [{raw_ref, sha256, url, kind}]
+    attempts: list = field(default_factory=list)  # [{source, iface, outcome, note}],见 note_source
 
     def record(self, content: bytes, ext: str, url: str = "", kind: str = "raw") -> Optional[str]:
         info = save_raw(self.out_dir, self.source, self.endpoint, content, ext, kind)
@@ -60,6 +61,22 @@ class capture:
 
 def current_capture() -> Optional[Capture]:
     return _current.get()
+
+
+# 一次取数里各来源各接口的尝试结果(进信封 extra.source_attempts,编排器记进全站共用的来源状态)。
+# outcome 只认这几种:ok 取到了;broken 来源坏了(连不上、超时、被拦、返回错误);incomplete 取到了但内容不全(如和核对来源对不上);
+# not_available 数据还没有或超出保留期(不算故障);bad_params 参数不对(不算故障);cooling 来源在冷却里没去取;disabled 演练时关掉了。
+SOURCE_OUTCOMES = ("ok", "broken", "incomplete", "not_available", "bad_params", "cooling", "disabled")
+
+
+def note_source(source: str, iface: str, outcome: str, note: str = "") -> None:
+    """记一次来源尝试。source / iface 用编排器 source_fallback.ts 里的编号(如 em_push2ex / ths、limit_pools)。
+    不在取数上下文里(单测直接调源函数)时什么都不做。"""
+    if outcome not in SOURCE_OUTCOMES:
+        raise ValueError(f"未知的来源尝试结果 {outcome}")
+    cap = _current.get()
+    if cap is not None:
+        cap.attempts.append({"source": source, "iface": iface, "outcome": outcome, "note": str(note or "")[:300]})
 
 
 def last_raw_ref() -> Optional[str]:

@@ -118,6 +118,7 @@ def run_request(endpoint: str, symbol_in: str = "MARKET", args_text: str = "{}",
                            "endpoint": ep.get("endpoint_label", fn_name), "as_of": None, "timeout": timeout, "ep": ep, "args": extra_args}
     try:
         with capture(out_dir, ctx["source"], ctx["endpoint"]) as cap:
+            ctx["attempts"] = cap.attempts   # 同一个列表:源函数中途抛错,已经记下的尝试照样进信封
             call_args = dict(extra_args)
             if ep.get("symbol_kind", "cn6") != "none":
                 call_args[ep.get("symbol_param", "code")] = symbol
@@ -158,6 +159,8 @@ def run_request(endpoint: str, symbol_in: str = "MARKET", args_text: str = "{}",
         record_error(res, ctx["source"], ctx["endpoint"], e)
         res["extra"]["traceback_tail"] = redact_text(traceback.format_exc()[-600:])
     res["extra"]["raw_files"] = [r.get("raw_ref") for r in ctx.get("raws", []) if r.get("raw_ref")]
+    if ctx.get("attempts"):
+        res["extra"]["source_attempts"] = ctx["attempts"]
     res["extra"]["provenance"] = lib_versions(*ep.get("libs", []))
     res["fetched_at"] = now_iso()
     return res
