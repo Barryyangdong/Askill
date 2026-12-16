@@ -3855,7 +3855,7 @@
         "SZ",
         "BJ"
       ],
-      "source": "eastmoney",
+      "source": "eastmoney+ths+sina+tencent",
       "compliance": "cn-public",
       "module": "eastmoney",
       "function": "market_breadth",
@@ -3865,8 +3865,8 @@
       "enabled": true,
       "cache_partial": true,
       "cache_max_age_sec": 120,
-      "endpoint_label": "push2ex 涨跌分布 + push2 ulist 指数行情(断连时成交额改用腾讯)",
-      "notes": "只有当日(盘中是实时快照),上游不认日期。分布 23 档:涨停 / 涨超 9% 未涨停 / 每 1% 一档 / 平盘 / … / 跌停;分布合计与三所家数合计口径不同,不互相凑。",
+      "endpoint_label": "push2ex 涨跌分布 + push2 ulist 指数行情(断连时家数改用同花顺指数行情 / 新浪北交所逐只现数,成交额改用腾讯)",
+      "notes": "只有当日(盘中是实时快照),上游不认日期。分布 23 档:涨停 / 涨超 9% 未涨停 / 每 1% 一档 / 平盘 / … / 跌停;分布合计与三所家数合计口径不同,不互相凑。东财三所连不上时:沪深家数取同花顺、北交所取新浪,平盘含停牌(和东财差当天停牌的几只)。",
       "stages": {}
     },
     {
@@ -4272,7 +4272,7 @@
       "market": [
         "CN"
       ],
-      "source": "tencent+eastmoney+baostock",
+      "source": "tencent+sina+eastmoney+baostock",
       "compliance": "cn-public",
       "module": "eastmoney",
       "function": "market_index_trend",
@@ -4291,7 +4291,7 @@
       },
       "enabled": true,
       "cache_max_age_sec": 300,
-      "endpoint_label": "腾讯指数日 K + 东财 push2his(北证50 / 成交额,成交额备源 baostock)",
+      "endpoint_label": "腾讯指数日 K(取不到依次试新浪、东财;北证50 从新浪起)+ 东财 push2his 两市成交额(备源 baostock)",
       "notes": "上证 / 深成 / 创业板 / 沪深300 / 中证500 / 中证1000 / 科创50 / 北证50;按收盘价的固定算法,公式写在每条证据的 note。两市成交额 = 上证指数 + 深证综指。盘中最新一根没收完;传 end(某个交易日)只用那天及以前的日线。",
       "stages": {}
     },

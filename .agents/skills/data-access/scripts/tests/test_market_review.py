@@ -21,6 +21,15 @@ def _boom(*_a, **_k):
     raise ConnectionError("Remote end closed connection without response")
 
 
+@pytest.fixture(autouse=True)
+def _backup_sources_offline(monkeypatch):
+    """东财连不上时的备源(同花顺指数行情、新浪北交所现数、新浪指数日线)默认也当连不上:全程不联网;要测备源的用例自己再造。"""
+    from sources import ths
+    monkeypatch.setattr(ths, "ths_market_counts", _boom)
+    monkeypatch.setattr(sina, "sina_bse_breadth", _boom)
+    monkeypatch.setattr(sina, "sina_index_daily", _boom)
+
+
 def test_ranking_needs_consistent_provider_closing_timestamps():
     close = int(datetime(2026, 10, 9, 15, 0, tzinfo=eastmoney.TZ_SH).timestamp())
     assert eastmoney._common_close_day([{"f124": close}, {"f124": close + 2}]) == "2026-10-09"
@@ -126,6 +135,7 @@ def test_breadth_labels_and_exchange_counts(monkeypatch):
 
 
 def test_breadth_falls_back_to_tencent_amount_when_push2_refused(monkeypatch):
+    """东财三所连不上、家数的两个备源也连不上:只剩腾讯的成交额,家数如实记缺。"""
     monkeypatch.setattr(eastmoney, "em_json", lambda *_a, **_k: _FENBU)
     monkeypatch.setattr(eastmoney, "_push2_json", _boom)
     monkeypatch.setattr(tencent, "tencent_quotes", lambda codes: {c: {"amount_wan": 1000.0 * (i + 1), "quote_time": "20261009133000"} for i, c in enumerate(codes)})
@@ -134,11 +144,70 @@ def test_breadth_falls_back_to_tencent_amount_when_push2_refused(monkeypatch):
     assert r["exchanges"][0]["amount"] == 1000.0 * 1e4, "腾讯给的是万元"
     assert all(x["up"] is None for x in r["exchanges"]), "腾讯没有家数,不能编"
     out = mappers.em_market_breadth_map(r, _mctx("em_market_breadth"))
-    assert out["status"] == "partial"
+    assert out["status"] == "partial" and "东财三所家数没取到" in out["degraded"]
     assert not any(e["field"] == "market_up_count" for e in out["evidence"])
     amt = [e for e in out["evidence"] if e["field"] == "market_turnover_amount"]
     assert len(amt) == 3 and all(e["source"] == "tencent" for e in amt)
-    assert any("腾讯" in m["reason"] for m in out["missing"])
+    reasons = " ".join(m["reason"] for m in out["missing"])
+    assert "沪市家数同花顺也没取到" in reasons and "深市家数同花顺也没取到" in reasons and "北交所家数新浪也没取到" in reasons
+
+
+def _ths_counts(day="2026-10-09", hm="15:00"):
+    table = {"zs_1A0001": (631, 1678, 2359), "zs_399001": (801, 2072, 2941)}
+    return lambda code: dict(zip(("up", "down", "total"), table[code]), updated=f"{day} {hm}", _raw="raw/ths")
+
+
+def test_breadth_counts_from_ths_and_sina_when_push2_refused(monkeypatch):
+    """东财三所连不上(服务器出口被拦):沪深家数取同花顺、北交所取新浪、成交额取腾讯,齐了就不算缺。"""
+    from sources import ths
+    monkeypatch.setattr(eastmoney, "em_json", lambda *_a, **_k: _FENBU)
+    monkeypatch.setattr(eastmoney, "_push2_json", _boom)
+    monkeypatch.setattr(tencent, "tencent_quotes", lambda codes: {c: {"amount_wan": 1000.0 * (i + 1), "quote_time": "20261009150003"} for i, c in enumerate(codes)})
+    monkeypatch.setattr(ths, "ths_market_counts", _ths_counts())
+    monkeypatch.setattr(sina, "sina_bse_breadth", lambda: {"up": 97, "down": 245, "flat": 17, "total": 359, "last_tick": "15:30:02", "_raw": "raw/sina"})
+    monkeypatch.setattr(eastmoney, "_sina_session", lambda tick: ("2026-10-09", "2026-10-09" if tick >= "15:00:00" else ""))
+    r = eastmoney.market_breadth()
+    by = {x["market"]: x for x in r["exchanges"]}
+    assert (by["SH"]["up"], by["SH"]["down"], by["SH"]["flat"]) == (631, 1678, 2359 - 631 - 1678), "平盘 = 总 − 涨 − 跌(含停牌)"
+    assert (by["BJ"]["up"], by["BJ"]["down"], by["BJ"]["flat"]) == (97, 245, 17)
+    assert [by[m]["source"] for m in ("SH", "SZ", "BJ")] == ["ths", "ths", "sina"]
+    assert all(by[m]["source_close_date"] == "2026-10-09" for m in by), "家数和成交额都说收盘了、同一天"
+    out = mappers.em_market_breadth_map(r, _mctx("em_market_breadth"))
+    assert "status" not in out and out["missing"] == [], "备源齐了就不报缺口(健康检查不再记连续失败)"
+    assert "同花顺" in out["degraded"] and "新浪" in out["degraded"]
+    ev = {(e["record_key"], e["field"]): e for e in out["evidence"]}
+    sh_up, sh_amt = ev[("exchange|SH", "market_up_count")], ev[("exchange|SH", "market_turnover_amount")]
+    assert sh_up["source"] == "ths" and sh_up["raw_ref"] == "raw/ths" and "含停牌" in sh_up["note"]
+    assert sh_amt["source"] == "tencent" and sh_amt["value"] == 1000.0 * 1e4 and "腾讯" in sh_amt["note"]
+    assert ev[("exchange|BJ", "market_flat_count")]["source"] == "sina"
+    assert out["extra"]["exchange_close_dates"] == {"SH": "2026-10-09", "SZ": "2026-10-09", "BJ": "2026-10-09"}
+
+
+def test_breadth_backup_counts_from_another_day_or_intraday_are_not_closing(monkeypatch):
+    """盘前同花顺还停在上一个交易日:那份家数不当今天的用;盘中的家数不算收盘快照。"""
+    from sources import ths
+    monkeypatch.setattr(eastmoney, "em_json", lambda *_a, **_k: _FENBU)
+    monkeypatch.setattr(eastmoney, "_push2_json", _boom)
+    monkeypatch.setattr(tencent, "tencent_quotes", lambda codes: {c: {"amount_wan": 500.0, "quote_time": "20261009103000"} for c in codes})
+    monkeypatch.setattr(ths, "ths_market_counts", _ths_counts("2026-10-08"))
+    monkeypatch.setattr(sina, "sina_bse_breadth", lambda: {"up": 1, "down": 2, "flat": 3, "total": 6, "last_tick": "10:29:58", "_raw": None})
+    monkeypatch.setattr(eastmoney, "_sina_session", lambda tick: ("2026-10-09", ""))
+    r = eastmoney.market_breadth()
+    by = {x["market"]: x for x in r["exchanges"]}
+    assert by["SH"]["up"] is None and by["SH"]["amount"] == 500.0 * 1e4, "隔天的家数不拿,成交额照用"
+    assert by["BJ"]["up"] == 1 and by["BJ"]["source_close_date"] == "", "盘中不是收盘快照"
+    out = mappers.em_market_breadth_map(r, _mctx("em_market_breadth"))
+    assert out["status"] == "partial" and any("2026-10-08" in m["reason"] for m in out["missing"])
+    # 还没成交:涨跌都是 0 的那份不当「全部平盘」;交易日历查不到时写明是日期核对不了
+    monkeypatch.setattr(ths, "ths_market_counts", lambda code: {"up": 0, "down": 0, "total": 2359, "updated": "2026-10-09 09:20", "_raw": None})
+
+    def no_calendar(tick):
+        raise RuntimeError("calendar down")
+
+    monkeypatch.setattr(eastmoney, "_sina_session", no_calendar)
+    r = eastmoney.market_breadth()
+    assert all(x["up"] is None for x in r["exchanges"])
+    assert any("可能还没开盘" in n for n in r["notes"]) and any("核对不了日期" in n for n in r["notes"])
 
 
 def test_breadth_takes_date_from_tencent_when_distribution_also_missing(monkeypatch):
@@ -191,22 +260,33 @@ def _tx_frame(n: int, base=3000.0):
     return pd.DataFrame({"date": ds, "close": [base + i for i in range(n)]})
 
 
-def test_trend_prefers_tencent_and_uses_eastmoney_for_bse(monkeypatch):
+def test_trend_prefers_tencent_and_uses_sina_for_bse(monkeypatch):
     seen = []
     monkeypatch.setattr(astock_ported, "tencent_kline", lambda code, **_k: seen.append(code) or _tx_frame(300))
     ds = _days(300)
-    em_calls = []
+    em_calls, sina_calls = [], []
 
     def fake_daily(secid, days):
         em_calls.append(secid)
         return [{"date": d, "close": 1000.0 + i, "amount": 1e11 + i, "_raw": None} for i, d in enumerate(ds[-days:])]
 
     monkeypatch.setattr(eastmoney, "_index_daily", fake_daily)
+    monkeypatch.setattr(sina, "sina_index_daily", lambda symbol, count: sina_calls.append((symbol, count)) or
+                        [{"date": d, "close": 800.0 + i, "_raw": None} for i, d in enumerate(ds[-count:])])
     r = eastmoney.market_index_trend(300)
     assert "sz899050" not in seen and "bj899050" not in seen, "北证50 腾讯没有历史,不该去腾讯取"
     src = {it["code"]: it["source"] for it in r["indices"]}
-    assert src["899050"] == "eastmoney" and src["000001"] == "tencent" and len(src) == 8
-    assert em_calls == ["0.899050", "1.000001", "0.399106"], "东财只用于北证50 和两市成交额"
+    assert src["899050"] == "sina" and src["000001"] == "tencent" and len(src) == 8
+    assert sina_calls == [("bj899050", 300)], "新浪只用于北证50(腾讯都取到了)"
+    assert em_calls == ["1.000001", "0.399106"], "东财只剩两市成交额"
+    out = mappers.em_market_trend_map(r, _mctx("em_market_trend"))
+    bse = next(e for e in out["evidence"] if e["record_key"] == "index|899050" and e["field"] == "index_close")
+    assert bse["source"] == "sina" and "新浪日线" in bse["note"]
+    # 新浪也取不到:北证50 再试东财
+    monkeypatch.setattr(sina, "sina_index_daily", _boom)
+    em_calls.clear()
+    r = eastmoney.market_index_trend(300)
+    assert {it["code"]: it["source"] for it in r["indices"]}["899050"] == "eastmoney" and em_calls[0] == "0.899050"
     assert len(r["amount_rows"]) == 130 and r["amount_rows"][-1]["source"] == "eastmoney"
     assert r["amount_rows"][-1]["total"] == r["amount_rows"][-1]["sh"] + r["amount_rows"][-1]["sz"]
     assert r["failed"] == []

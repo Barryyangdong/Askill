@@ -630,6 +630,15 @@ def em_turnover_rank(result: dict, ctx: dict) -> dict:
 
 
 # ---------- 复盘:涨跌分布 / 主要指数中长线 / 全市场两融 ----------
+_EXCHANGE_NOTE = {
+    "eastmoney": "{label}全市场(东财指数行情口径)",
+    "tdx": "{label} A 股盘后日线：有成交且昨收、收盘价有效；不含 B 股、基金及停牌股",
+    "ths": "{label}全市场(同花顺指数行情的涨跌家数;平盘 = 总家数 − 上涨 − 下跌,含停牌;东财三所这次没取到)",
+    "sina": "{label}全部股票(新浪逐只行情现数;平盘 = 涨跌幅为 0 的,含停牌;东财三所这次没取到)",
+    "tencent": "{label}全市场成交额(腾讯指数行情;东财三所这次没取到)",
+}
+
+
 def em_market_breadth_map(result: dict, ctx: dict) -> dict:
     """涨跌分布每档一条(record_key = 档位)+ 三所家数与成交额(record_key = 交易所)。都是当日快照。"""
     day = (result or {}).get("date") or today_str()   # 取数层已按交易日历补过;还是空就只能标取数当天,notes 里写明了
@@ -640,13 +649,14 @@ def em_market_breadth_map(result: dict, ctx: dict) -> dict:
     for x in exchanges:
         rk = f"exchange|{x['market']}"
         exchange_day = x.get("source_close_date") or day
-        src = x.get("source") or "eastmoney"
-        note = f"{x['label']}全市场(" + ("东财指数行情口径" if src == "eastmoney" else "腾讯指数行情的成交额;东财三所家数这次没取到") + ")"
-        if src == "tdx":
-            note = f"{x['label']} A 股盘后日线：有成交且昨收、收盘价有效；不含 B 股、基金及停牌股"
         for key, field, unit in (("up", "market_up_count", "只"), ("down", "market_down_count", "只"), ("flat", "market_flat_count", "只"), ("amount", "market_turnover_amount", "元")):
-            if x.get(key) is not None:
-                evs.append(ev(ctx, field, x[key], unit, exchange_day, as_of=exchange_day, record_key=rk, note=note, raw_ref=x.get("_raw"), source=src))
+            if x.get(key) is None:
+                continue
+            # 东财连不上时成交额和家数各有各的来源:成交额那一格按 amount_source 记
+            src = (x.get("amount_source") if key == "amount" else None) or x.get("source") or "eastmoney"
+            raw = (x.get("amount_raw") if key == "amount" else None) or x.get("_raw")
+            note = _EXCHANGE_NOTE.get(src, "{label}全市场").format(label=x["label"])
+            evs.append(ev(ctx, field, x[key], unit, exchange_day, as_of=exchange_day, record_key=rk, note=note, raw_ref=raw, source=src))
     missing = [{"field": "market_up_count", "period": day, "reason": n} for n in (result or {}).get("notes") or []]
     if not buckets:
         missing.append({"field": "market_dist_count", "period": day, "reason": "涨跌分布没取到"})
@@ -655,7 +665,8 @@ def em_market_breadth_map(result: dict, ctx: dict) -> dict:
         missing += [{"field": "market_up_count", "period": day, "reason": f"{m} 的家数与成交额没取到"} for m in ("SH", "SZ", "BJ") if m not in got]
     if not evs:
         return empty("涨跌分布与三所家数都没取到")
-    return out(evs, missing=missing, status="partial" if missing else None, extra={"date": day, "bucket_total": sum(b["count"] for b in buckets),
+    return out(evs, missing=missing, status="partial" if missing else None, degraded=(result or {}).get("degraded") or None,
+               extra={"date": day, "bucket_total": sum(b["count"] for b in buckets),
                "distribution_date": result.get("distribution_date"), "exchange_close_dates": {x["market"]: x.get("source_close_date") for x in exchanges}})
 
 
@@ -675,6 +686,9 @@ def _ret(closes: list, n: int):
     return round((closes[-1] / closes[-1 - n] - 1) * 100, 2) if len(closes) > n and closes[-1 - n] else None
 
 
+_TREND_SOURCE = {"tencent": "腾讯", "sina": "新浪", "eastmoney": "东财"}
+
+
 def em_market_trend_map(result: dict, ctx: dict) -> dict:
     """每条指数:最新收盘、当日与 5 / 20 / 60 / 250 日涨跌、年初至今、20 / 60 / 250 日均线、250 日高低点与离高点多远;
     外加沪深两市成交额近 60 个交易日逐日 + 20 / 60 日均值。
@@ -692,7 +706,7 @@ def em_market_trend_map(result: dict, ctx: dict) -> dict:
         day = last["date"]
         rk = f"index|{it['code']}"
         src = it.get("source") or "eastmoney"
-        base = f"{it['name']}({it['code']});按收盘价({'腾讯' if src == 'tencent' else '东财'}日线);N 日 = N 个交易日;最新一根={day}"
+        base = f"{it['name']}({it['code']});按收盘价({_TREND_SOURCE.get(src, src)}日线);N 日 = N 个交易日;最新一根={day}"
 
         def add(field, v, unit, extra_note=""):
             if v is not None:

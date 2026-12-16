@@ -1,6 +1,6 @@
 import {beginProgress} from "./guided_progress.ts";
 import { backgroundInSeparateProcess } from "./background_services.ts";
-import { envelopeOutcome, noteFetched, noteSourceAttempts, recordSource, recordSourceHour, type SourceExtra } from "./source_health.ts";
+import { envelopeOutcome, faultOf, noteFetched, noteSourceAttempts, recordSource, recordSourceHour, type SourceExtra } from "./source_health.ts";
 import { noteFallbacks } from "./fallback_notes.ts";
 import { cachedRunRow, forgetRun } from "./run_index.ts";
 import { PyWorkerError, PyWorkerPool, type PyWorkerReply, type PyWorkerStats } from "./pyworker.ts";
@@ -2747,7 +2747,7 @@ export async function fetchEndpoint(ctx: ServiceContext, req: Parameters<typeof 
   try {
     const result = await fetchEndpointCore(ctx,req);
     const extra = (result.envelope as { extra?: SourceExtra }).extra;
-    recordSource(ctx.dataRoot, req.endpoint, { outcome: envelopeOutcome(result.envelope), cached: result.cached, ms: Date.now() - started, extra });
+    recordSource(ctx.dataRoot, req.endpoint, { outcome: envelopeOutcome(result.envelope), fault: faultOf(result.envelope), cached: result.cached, ms: Date.now() - started, extra });
     noteFallbacks(result.envelope);
     return result;
   } catch(error) {
@@ -2755,7 +2755,7 @@ export async function fetchEndpoint(ctx: ServiceContext, req: Parameters<typeof 
     const skip = error instanceof ServiceError && (error.code === "no_snapshot" || error.code === "cancelled");
     if (!req.signal?.aborted && !skip) {
       const outcome = fetchErrorOutcome(error);
-      recordSource(ctx.dataRoot, String(req.endpoint).slice(0, 80), { outcome, ms: Date.now() - started });
+      recordSource(ctx.dataRoot, String(req.endpoint).slice(0, 80), { outcome, ms: Date.now() - started, fault: error instanceof Error ? error.message : "" });
       if (!(error && typeof error === "object" && notedFailures.has(error))) {
         let source = "";
         try { source = endpointDef(ctx, req.endpoint).source ?? ""; } catch { /* 端点名都不对:没有来源可记 */ }

@@ -22,6 +22,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { redact } from "./service_redact.ts";
 import { stateDbFast, writeTx } from "./state_db.ts";
 
 /** 一次取数 / 一次来源尝试的结果 */
@@ -46,6 +47,8 @@ interface Health {
   /** 演练时被关掉的来源造成的失败 */
   drill?: number;
   last_outcome?: EndpointOutcome; last_fault_at?: string; last_not_available_at?: string;
+  /** 最近一次故障的原因:信封里写的缺项或错误(脱敏后最长 160 字);那一次没写原因就清掉,不留上一次的 */
+  last_fault?: string;
   /** 分原因计数从什么时候起(老行升级那一刻) */
   causes_since?: string;
   /** 老写法:「当天还没发布」的次数,读到就并进 not_available */
@@ -57,8 +60,8 @@ interface Health {
 export interface SourceExtra {
   field_anomalies?: unknown; not_yet_published?: unknown; fail_kind?: unknown; drill_blocked?: unknown; source_attempts?: unknown;
 }
-/** 记一次端点取数 */
-export interface SourceEvent { outcome: EndpointOutcome; cached?: boolean; ms?: number; extra?: SourceExtra | null; now?: Date }
+/** 记一次端点取数;fault 是这一次故障的原因(见 faultOf),只在故障时记 */
+export interface SourceEvent { outcome: EndpointOutcome; cached?: boolean; ms?: number; extra?: SourceExtra | null; now?: Date; fault?: string }
 
 const LEGACY = "source-health.json";
 
@@ -126,6 +129,22 @@ export function envelopeOutcome(envelope: unknown): EndpointOutcome {
   return "broken";
 }
 
+/** 一份信封出故障时的原因:不全的看缺项说明(不止一项写「另有 N 项」),坏了的看错误;都没写时用来源尝试里的说明 */
+export function faultOf(envelope: unknown): string {
+  const env = isObj(envelope) ? envelope : {};
+  const extra: SourceExtra = isObj(env.extra) ? env.extra : {};
+  const attempts = attemptsOf(extra.source_attempts);
+  const text = (x: unknown) => (typeof x === "string" ? x.trim() : "");
+  if (env.status === "ok" || env.status === "partial") {
+    const reasons = (Array.isArray(env.missing) ? env.missing : []).map((m) => (isObj(m) ? text(m.reason) : "")).filter(Boolean);
+    if (reasons.length) return reasons[0]! + (reasons.length > 1 ? `(另有 ${reasons.length - 1} 项)` : "");
+    return text(attempts.find((a) => a.outcome === "incomplete")?.note);
+  }
+  const errors = Array.isArray(env.errors) ? env.errors : [];
+  const first = errors.map((e) => (isObj(e) ? text(e.error) : "")).find(Boolean);
+  return first ?? text(attempts.find((a) => a.outcome === "broken")?.note);
+}
+
 // ---------------------------------------------------------------- 按端点累计
 
 export function recordSource(root: string, endpoint: string, ev: SourceEvent): void {
@@ -145,7 +164,11 @@ export function recordSource(root: string, endpoint: string, ev: SourceEvent): v
         const o = ev.outcome;
         row.last_outcome = o;
         if (o === "ok") { row.success++; row.consecutive_failures = 0; }
-        else if (o === "broken" || o === "incomplete") { row[o] = (row[o] ?? 0) + 1; row.failed++; row.consecutive_failures++; row.last_fault_at = nowIso; }
+        else if (o === "broken" || o === "incomplete") {
+          row[o] = (row[o] ?? 0) + 1; row.failed++; row.consecutive_failures++; row.last_fault_at = nowIso;
+          const why = ev.fault ? redact(ev.fault, 4000).trim().slice(0, 160) : "";
+          if (why) row.last_fault = why; else delete row.last_fault;
+        }
         // 还没有 / 参数不对 / 演练关掉:源站没坏 —— 不记失败,也不清零连续失败
         else if (o === "not_available") { row.not_available = (row.not_available ?? 0) + 1; row.last_not_available_at = nowIso; }
         else if (o === "bad_params") row.bad_params = (row.bad_params ?? 0) + 1;
