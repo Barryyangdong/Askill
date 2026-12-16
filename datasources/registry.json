@@ -1418,13 +1418,13 @@
       "enabled": true,
       "mapper_module": "mappers_cn",
       "id": "exchange_dragon_tiger",
-      "title": "龙虎榜交易所原文(深交所翻页取全 + 上交所主板、科创板全文)",
+      "title": "龙虎榜交易所公开信息(深交所翻页取全 + 上交所主板、科创板)",
       "layer": "3 信号",
       "source": "szse+sse",
       "module": "exchange",
       "function": "dragon_tiger_backup",
       "mapper": "dragon_tiger_backup_map",
-      "endpoint_label": "szse ShowReport 1842_xxpl + sse showTradePublicFile / showKCBTradePublicFile",
+      "endpoint_label": "szse ShowReport 1842_xxpl(逐页) + sse queryAllTradeOpenDate / queryKCBTradeInfo",
       "args": {
         "trade_date": null
       },

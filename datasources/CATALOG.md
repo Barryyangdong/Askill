@@ -87,7 +87,7 @@ symbol_kind:cn6 = A 股 6 位码;us = 美股 ticker;hk = 港股 5 位;global = �
 | `em_daily_dragon_tiger` | 全市场龙虎榜 | CN | eastmoney | cn-public | none | - |  |
 | `ths_hot_reason` | 同花顺当日强势股 + 题材归因 | CN | ths | cn-public | none | - | --args {"date":"YYYY-MM-DD"} |
 | `ths_hsgt_realtime` | 沪深股通分钟累计净买入(亿元) | CN | ths | cn-public | none | - |  |
-| `exchange_dragon_tiger` | 龙虎榜交易所原文(深交所翻页取全 + 上交所主板、科创板全文) | CN | szse+sse | cn-public | none | - | --args {"trade_date":"YYYY-MM-DD"},默认北京时间当天;每只股票每个上榜原因一行,金额是个股成交额(元),没有席位明细;不含北交所。cn_review_dragon 在东财没取到时用它顶上 |
+| `exchange_dragon_tiger` | 龙虎榜交易所公开信息(深交所翻页取全 + 上交所主板、科创板) | CN | szse+sse | cn-public | none | - | --args {"trade_date":"YYYY-MM-DD"},默认北京时间当天;每只股票每个上榜原因一行,金额是个股成交额(元),没有席位明细;不含北交所。cn_review_dragon 在东财没取到时用它顶上 |
 
 ## 4 资金筹码(12)
 
