@@ -35,7 +35,7 @@ from backtest.portfolio_xray import GROUPS, XrayError, _parse
 from backtest.stdio_utf8 import force_utf8_stdio
 
 #: 界面上的「来源」写看得懂的名字（端点名 → 名字）；没列的照原样
-SOURCE_NAMES = {"bs_kline_qfq": "baostock 前复权日线", "tx_kline": "腾讯 K 线", "yahoo_kline": "Yahoo 日线", "eastmoney": "东方财富", "hkex": "港交所披露易", "sec": "SEC EDGAR"}
+SOURCE_NAMES = {"bs_kline_qfq": "baostock 前复权日线", "tx_kline": "腾讯 K 线", "sina_adjust_factor": "新浪复权因子", "yahoo_kline": "Yahoo 日线", "eastmoney": "东方财富", "hkex": "港交所披露易", "sec": "SEC EDGAR"}
 
 
 def source_names(endpoints: Any) -> List[str]:
