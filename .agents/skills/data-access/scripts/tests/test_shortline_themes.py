@@ -179,9 +179,9 @@ class TestThsReasons:
             T._ths_reasons("20261009")
 
     def test_just_sealed_row_does_not_void_the_list(self, monkeypatch):
-        """刚封板那一行封板时间还没填对:原来整份原因都不收,连板天梯、题材树跟着记一次「涨停原因没取到」。"""
+        """刚封板那一行封板时间还是空的:原来整份原因都不收,连板天梯、题材树跟着记一次「涨停原因没取到」。"""
         rows = [{"code": "600000", "first_limit_up_time": _stamp(), "reason_type": "银行+金融"},
-                {"code": "600001", "first_limit_up_time": "", "reason_type": None}]
+                {"code": "600001", "first_limit_up_time": None, "last_limit_up_time": None, "reason_type": None}]
         monkeypatch.setattr(LP, "http_json", lambda *a, **k: _ths_env(rows, 2))
         reasons, note = T._ths_reasons("20261009")
         assert reasons == {"600000": "银行+金融"} and "1/2" in note

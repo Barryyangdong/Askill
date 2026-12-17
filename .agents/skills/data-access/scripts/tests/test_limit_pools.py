@@ -314,7 +314,7 @@ class TestFallback:
 
     @pytest.mark.parametrize("kind,api", [("zt", "limit_up_pool"), ("zb", "open_limit_pool")])
     def test_just_sealed_row_with_unfilled_times_is_kept(self, w, kind, api):
-        """刚封板的那一行头十几秒封板时间常常还没填对(空、0、别的日子):这一行照收,对不上的时间当没有;
+        """刚封板的那一行头十几秒封板时间还是空的(为保险,0、别的日子一样):这一行照收,对不上的时间当没有;
         原来一行对不上整份不收,东财没取到时盘中池子跟着没有。"""
         w.ths[(api, "20261209")] = [_ths("600001", "2026-12-09"),
                                     {**_ths("600002", "2026-12-09"), "first_limit_up_time": "", "last_limit_up_time": None},
