@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Activity, BookOpen, ChartNoAxesCombined, ChevronRight, Files, FileSearch, History, MessageCircle, Scale, SlidersHorizontal, Sparkles, X, type LucideIcon } from "lucide-react";
-import { formatCombo } from "../../../core/lib/hotkeys";
+import { formatCombo, isImeComposing } from "../../../core/lib/hotkeys";
 import { useAiDockState } from "../../../core/ai/dockState";
 import { useCurrentAiPage } from "../../../core/ai/pageContext";
 import { useDrawerReplayAt, useStockDrawer } from "@/lib/stockDrawer";
@@ -98,7 +98,7 @@ export default function Toolbox({task, source, close}: {task?: StockTask; source
             <button type="button" onClick={() => { edit(true); focusSearch(); }}>换一只</button></>
             : replay ? <span>请先退出回放</span> : <>
               {access.guest ? <input aria-label="股票代码" placeholder="输入 6 位 A 股代码" inputMode="numeric" maxLength={6} value={value}
-                onChange={e => input(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && pending && !e.nativeEvent.isComposing) {
+                onChange={e => input(e.target.value)} onKeyDown={e => { if (!isImeComposing(e) && e.key === "Enter" && pending) {
                   e.preventDefault();
                   open(pending);
                 } }} />
