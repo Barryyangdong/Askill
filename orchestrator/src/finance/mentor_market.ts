@@ -1,7 +1,7 @@
 import { caseDisclosureDay } from "./mentor_pack_evidence.ts";
 import { localClock } from "../notify.ts";
-import { fetchEndpoint, type ServiceContext } from "../service.ts";
-import { klineBars, type Bar } from "./abnormal.ts";
+import { fetchEndpoint,type ServiceContext } from "../service.ts";
+import { klineBars,type Bar } from "./abnormal.ts";
 import { selectedCloseDate } from "./mentor_insight_market.ts";
 
 type Reading = { pct: number; d5: number; d20: number };

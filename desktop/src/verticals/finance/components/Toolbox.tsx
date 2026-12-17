@@ -8,6 +8,7 @@ import { useDrawerReplayAt, useStockDrawer } from "@/lib/stockDrawer";
 import { useTradingDay } from "@/lib/tradingDay";
 import { directCode } from "@/lib/symbolSearch";
 import { stockTaskHref, visibleStock, type ResearchTool, type StockTask, type ToolSource } from "@/lib/researchTools";
+import { tableHref } from "@/lib/mentorWorld";
 import { recordTool, useToolAccess } from "@/lib/toolAccess";
 import { SymbolSearch } from "./SymbolSearch";
 import "./toolbox.css";
@@ -135,7 +136,7 @@ export default function Toolbox({task, source, close: unmount}: {task?: StockTas
       <section aria-label="复盘学习">
         <h3>复盘与学习</h3>
         <div className="tb-grid">
-          <Choice icon={BookOpen} name="游资案例" description="按人物看打法、原帖与历史案例" choose={() => go("mentor", "/distillation?tab=playbook")} />
+          <Choice icon={BookOpen} name="问问游资" description={cn ? "让几位游资按各自的打法看 " + cn : "看他们今天怎么看盘，或拿一只票去问"} choose={() => go("mentor", cn ? tableHref(cn) : "/distillation")} />
           <Choice icon={History} name="AI 复盘" badge={access.hint("review")} description="从市场读数生成日报与周报" choose={() => go("review", "/shortline/review" + (day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? "?date=" + day : ""))} />
         </div>
       </section>

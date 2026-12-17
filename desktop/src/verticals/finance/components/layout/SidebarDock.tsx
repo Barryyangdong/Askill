@@ -7,7 +7,9 @@ import { useMemo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
-import { calendarQuery, ledgerQuery, mentorBoardQuery, modeBookQuery, myReportsQuery, newsDeskQuery, tacticsViewQuery } from "@/lib/query/shared";
+import { ATTITUDE_WORD } from "@/lib/mentorHall";
+import { roomHref } from "@/lib/mentorWorld";
+import { calendarQuery, ledgerQuery, mentorHallQuery, modeBookQuery, myReportsQuery, newsDeskQuery, tacticsViewQuery } from "@/lib/query/shared";
 import { useAiRuntime } from "@/hooks/useAiRuntime";
 import { aiConnectionLabel } from "@/lib/aiConnection";
 import { useLiveQuotes } from "@/hooks/useLiveQuotes";
@@ -273,19 +275,15 @@ function ResearchDock({ onPick }: { onPick: () => void }) {
 
 // ---------------------------------------------------------------- 人物
 
-const ATTITUDE_TONE: Record<string, string> = { 可出手: "text-up", 等信号: "text-warn", 不做: "text-down", 未看盘: "text-3" };
-
 function PeopleDock({ onPick }: { onPick: () => void }) {
-  const board = useQuery(mentorBoardQuery());
-  const seats = [...(board.data?.mentors ?? [])].sort((a,b) => Number(b.core != null) - Number(a.core != null));
-  return <Block title={board.data?.date ? `AI 模拟 · ${board.data.date.slice(5)}` : "AI 模拟手记"} more={<Link to="/distillation" onClick={onPick}>游资</Link>}>
-    {board.isError ? <Empty>没取到：{errText(board.error)}</Empty>
-      : !board.data ? <Empty>读取中…</Empty>
-      : seats.length
-        ? seats.slice(0, 8).map(s => <Link key={s.id} to={`/distillation?mentor=${encodeURIComponent(s.id)}${s.date ? "&date="+encodeURIComponent(s.date) : ""}`} onClick={onPick} className="sbd-row">
-            <span className="n">{s.name}</span><span className={cn("text-micro", ATTITUDE_TONE[s.attitude] ?? "text-3")}>{s.attitude}</span>
-          </Link>)
-        : <Empty>还没有游资。在「游资」里蒸馏一位，就能每天看他怎么看。</Empty>}
+  const hall = useQuery(mentorHallQuery);
+  const seats = [...(hall.data?.mentors ?? [])].sort((a, b) => Number(!!b.today) - Number(!!a.today));
+  return <Block title={hall.data?.date ? `AI 模拟 · ${hall.data.date.slice(5)}` : "游资 · AI 模拟"} more={<Link to="/distillation" onClick={onPick}>大厅</Link>}>
+    {hall.isError ? <Empty>没取到：{errText(hall.error)}</Empty>
+      : !hall.data ? <Empty>读取中…</Empty>
+      : seats.slice(0, 8).map(m => <Link key={m.id} to={roomHref(m.id)} onClick={onPick} className="sbd-row" title={m.today?.line ?? m.card.tagline}>
+          <span className="n">{m.name}</span><span className="text-micro text-3">{m.today ? ATTITUDE_WORD[m.today.attitude] : m.card.tags[0]}</span>
+        </Link>)}
   </Block>;
 }
 

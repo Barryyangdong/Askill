@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createElement } from "react";
 import { textOf, withRenderer } from "./helpers/render.ts";
 
 test("快速对照不画完整模式的中间环节", async () => {
@@ -41,18 +40,5 @@ test("研报处理流程按当前状态显示，不出现用量次数", async ()
     assert.match(textOf(r.html(ReportWorkflow, preview)), /已选 2 份.*已填写.*由系统自动判断/);
     assert.doesNotMatch(textOf(r.html(ReportWorkflow, preview)), /\d+ 次/);
     assert.match(textOf(r.html(ReportWorkflow, { ...preview, target: "deep", busy: true })), /六阶段深研.*处理中/);
-  });
-});
-
-test("游资无手记时可从真实资料数回到原帖，保留交易日", async () => {
-  await withRenderer(async r => {
-    const { MemoryRouter } = await r.load("react-router-dom");
-    const { MentorJournalView } = await r.load("/src/verticals/finance/components/MentorJournal.tsx");
-    const html = r.html(() => createElement(MemoryRouter, null, createElement(MentorJournalView, {
-      mentorName: "示例", mentor: { id: "m1", quoteCount: 9, caseCount: 2 }, date: "2026-12-10", aiReady: true,
-      list: { available: true, days: [], persona: { name: "示例", stages: [], modes: [] } }, onDate() {}, onGenerate() {},
-    })), {});
-    assert.match(textOf(html), /9 条原话.*2 个案例.*模拟看盘.*观点不代表本人/);
-    assert.match(html, /href="\/distillation\?mentor=m1&amp;tab=sources&amp;date=2026-12-10"/);
   });
 });

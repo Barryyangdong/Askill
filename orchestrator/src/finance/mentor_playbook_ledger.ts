@@ -1,7 +1,7 @@
-import type { PlaybookRule, PlaybookSource } from "./mentor_playbook.ts";
-import type { MentorCase, MentorPack } from "./mentors.ts";
+import type { PlaybookRule,PlaybookSource } from "./mentor_playbook.ts";
+import type { MentorCase,MentorPack } from "./mentors.ts";
 import { anchorsQuote } from "./mentor_pack_evidence.ts";
-import { matchingRuleCases, ruleDescription } from "./mentor_method_rules.ts";
+import { matchingRuleCases,ruleDescription } from "./mentor_method_rules.ts";
 import { archiveMeasurements } from "./mentor_case_comparison.ts";
 
 export interface LedgerReview { splitDay: string; publicationDay: string; url: string }

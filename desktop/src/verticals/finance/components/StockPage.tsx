@@ -48,6 +48,7 @@ import { earningsSummary, type EarningsBriefResult } from "../lib/earningsBrief"
 import { eventContextText } from "../lib/eventStudyView";
 import { TAB_KEYS, TAB_LABEL, landingSymbol, landingTab, latestRunOf, limitGap, readLastStock, type StockRoute, type StockTab } from "../lib/stockPage";
 import { latestClosedDay, sessionPhaseNow } from "../lib/tradingCalendar";
+import { StockTakesCard } from "../mentor/StockTakesCard";
 import { DossierChips, DossierSummary, DossierTab, useStockDossier } from "../stock/Dossier";
 import { StockNews } from "../stock/StockNews";
 import { MyTrades } from "../stock/MyTrades";
@@ -349,6 +350,10 @@ export function StockPage({ route }: { route: StockRoute }) {
             {market === "CN" && <section data-panel="dossier" aria-label="短线档案" className="panel min-w-0">
               <h2 className="sp-panel-head">短线档案<button type="button" className="sp-head-link" onClick={() => pickTab("dossier")}>完整档案 →</button></h2>
               <DossierSummary symbol={symbol} date={asOf} />
+            </section>}
+            {market === "CN" && !asOf && <section data-panel="mentors" aria-label="游资怎么看" className="panel min-w-0">
+              <h2 className="sp-panel-head">游资怎么看</h2>
+              <StockTakesCard symbol={symbol} />
             </section>}
             <section data-panel="events" aria-label="当日公告" className="panel min-w-0">
               <h2 className="sp-panel-head">当日公告{eventsDay && <span className="num text-caption font-normal text-3">{eventsDay}</span>}

@@ -1,7 +1,7 @@
-// 游资板块的骨架：五个栏目、旧链接落到哪、默认看谁，以及圆桌、完整档案、对账三份只读数据。
+// 游资板块的骨架：五个栏目、旧链接落到哪、态度的说法，以及完整档案、对账两份只读数据。
 import { callBackend } from './backend';
 import { storageGet, storageSet } from './storage';
-import type { JournalEntry, JournalReading, ModeFit } from './mentorJournal';
+import type { JournalEntry, JournalReading } from './mentorJournal';
 
 // ── 栏目 ──
 export const HALL_TABS = [
@@ -36,51 +36,16 @@ export function hallLocation(params: URLSearchParams): {tab: HallTab; seg?: Sour
 }
 const isSeg = (v: string | null): v is SourceSeg => v === 'quotes' || v === 'dialogues' || v === 'materials';
 
-/** 站内指向游资的链接统一从这里拼 */
-export function hallHref(input: {mentor?: string; tab?: HallTab; date?: string; seg?: SourceSeg} = {}): string {
-  const q = new URLSearchParams();
-  if (input.mentor) q.set('mentor', input.mentor);
-  if (input.tab && input.tab !== 'today') q.set('tab', input.tab);
-  if (input.seg) q.set('seg', input.seg);
-  if (input.date) q.set('date', input.date);
-  const s = q.toString();
-  return '/distillation' + (s ? '?' + s : '');
-}
-
-// ── 圆桌 ──
+// ── 态度 ──
 export type Attitude = '可出手' | '等信号' | '不做' | '未看盘';
-export interface BoardSeat {
-  id: string; name: string; attitude: Attitude; lastDate: string | null;
-  date?: string; slot?: string; generatedAt?: string;
-  stageId?: string; stageName?: string; core?: string; watch?: string[]; ready?: number; near?: number;
-}
-export interface Board { date: string; mentors: BoardSeat[] }
-
+/** 页面上的说法：只说他的打法和今天的盘对不对得上，不说成买卖信号 */
+export const ATTITUDE_WORD: Record<Attitude, string> = { 可出手: '打法对上了', 等信号: '还差一步', 不做: '对不上', 未看盘: '还没看盘' };
 /** 态度由程序从模式适配推出，和服务端同一条规则 */
 export function attitudeOf(reading: Pick<JournalReading, 'modes'> | undefined): Attitude {
   if (!reading) return '未看盘';
   if (reading.modes.some(m => m.fit === '条件齐')) return '可出手';
   if (reading.modes.some(m => m.fit === '差一步')) return '等信号';
   return '不做';
-}
-export const fitCounts = (modes: {fit: ModeFit}[]) => ({
-  ready: modes.filter(m => m.fit === '条件齐').length, near: modes.filter(m => m.fit === '差一步').length,
-});
-
-const LAST_KEY = 'askill-mentor-last';
-export const rememberMentor = (id: string) => storageSet(LAST_KEY, id);
-export const lastMentor = () => storageGet(LAST_KEY) ?? '';
-
-/**
- * 进游资板块先看谁：上次选的（有档案才算）→ 圆桌上当天已有手记的第一位 → 退学炒股 → 第一位有档案的 → 名单第一位。
- */
-export function defaultMentorId(mentors: {id: string; persona?: boolean}[], board: Board | undefined, last: string): string | undefined {
-  const has = (id: string | undefined) => !!id && mentors.some(m => m.id === id && m.persona);
-  if (has(last)) return last;
-  const written = board?.mentors.find(s => s.attitude !== '未看盘' && has(s.id));
-  if (written) return written.id;
-  if (has('tuixue')) return 'tuixue';
-  return (mentors.find(m => m.persona) ?? mentors[0])?.id;
 }
 
 // ── 完整档案 ──
@@ -143,7 +108,6 @@ export function ledgerTally(days: LedgerDay[]) {
 
 const person = (id: string) => '/mentors/' + encodeURIComponent(id);
 export const hallApi = {
-  board: (date: string, signal?: AbortSignal) => callBackend<Board>('/mentors/board' + (date ? '/' + encodeURIComponent(date) : ''), {signal}),
   original: (id:string,date:string,entry:string,signal?:AbortSignal) => callBackend<JournalEntry>(person(id)+'/journal/'+encodeURIComponent(date)+'/'+encodeURIComponent(entry),{signal}),
   persona: (id: string, signal?: AbortSignal) => callBackend<PersonaView>(person(id) + '/persona', {signal}),
   ledger: (id: string, signal?: AbortSignal) => callBackend<Ledger>(person(id) + '/ledger', {signal}),
@@ -218,34 +182,6 @@ export function writeDrill(mentorId: string, date: string, guess: DrillGuess) {
 const SENTENCE = /[^。！？!?]+[。！？!?]+[”」』）)]*|[^。！？!?]+$/g;
 export function sentences(text: string): string[] {
   return (text.match(SENTENCE) ?? []).map(s => s.trim()).filter(Boolean);
-}
-
-const ORDINALS = '一二三四五六七八九十';
-export type ProseBlock = {kind: 'lead' | 'line'; text: string} | {kind: 'list'; items: string[]};
-/**
- * 一整段手记 → 导语 + 逐句成行；「一，…二，…三，…」这种枚举拆成带序号的条目（序号从「一」起连续、至少两条才拆）。
- * 最后一条只到它的第一个句号，后面的话回到正文。拆不出来就只有句子。
- */
-export function proseBlocks(text: string): ProseBlock[] {
-  const marks: {at: number; end: number}[] = [];
-  for (const m of text.matchAll(/(^|[。；;！？!?：:\s])([一二三四五六七八九十])[，、．.：:]/g)) {
-    if (m[2] !== ORDINALS[marks.length]) continue;
-    marks.push({at: m.index + m[1]!.length, end: m.index + m[0].length});
-  }
-  const lines = (part: string): ProseBlock[] => sentences(part).map(s => ({kind: 'line', text: s}));
-  let blocks: ProseBlock[];
-  if (marks.length >= 2) {
-    const items = marks.map((mark, i) => text.slice(mark.end, marks[i + 1]?.at ?? text.length).trim());
-    const tail = sentences(items[items.length - 1]!);
-    items[items.length - 1] = tail[0] ?? '';
-    const clean = items.map(item => item.replace(/[；;]$/, '')).filter(Boolean);
-    blocks = clean.length >= 2
-      ? [...lines(text.slice(0, marks[0]!.at)), {kind: 'list', items: clean}, ...lines(tail.slice(1).join(''))]
-      : lines(text);
-  } else blocks = lines(text);
-  if (!blocks.length) return text.trim() ? [{kind: 'lead', text: text.trim()}] : [];
-  if (blocks[0]!.kind === 'line') blocks[0] = {kind: 'lead', text: (blocks[0] as {text: string}).text};
-  return blocks;
 }
 
 /** 一句话 → 文字、数字、股票名三种片段。股票名长的先配，免得「中电鑫龙」被「鑫龙」截走 */

@@ -4,15 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { mentorRoute } from "../src/finance/mentors.ts";
-import { buildMentorInsight } from "../src/finance/mentor_insight.ts";
-import { emptyFrame } from "../src/finance/mentor_insight_market.ts";
-import { retrieveMentorEvidence } from "../src/finance/mentor_retrieval.ts";
-import type {MentorPack, MentorStudyProfile} from "../src/finance/mentors.ts";
+import type {MentorPack} from "../src/finance/mentors.ts";
 import {materialActionCheck} from "../src/finance/mentor_material_validation.ts";
 import {mentorToday} from "../src/finance/mentor_market.ts";
 import {mentorShortline} from "../src/finance/mentor_shortline.ts";
-import {savedSynthesis,synthesizeMentor} from "../src/finance/mentor_interpretation.ts";
-import {sha256Text} from "../src/fsutil.ts";
+
+type StudyProfile = {cases:{evidenceType?:string;context?:{date:string};positionPct:number|null;holdingCount:number|null}[]};
 
 test("公开帖案例可以独立作答，未知持仓保留为空，揭晓按真实披露时间生效",async t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),"mentor-public-lesson-"));
@@ -30,7 +27,7 @@ test("公开帖案例可以独立作答，未知持仓保留为空，揭晓按�
   const file=path.join(dir,"forum.json");fs.writeFileSync(file,JSON.stringify(pack));
   const ctx={repoRoot:root,dataRoot:path.join(root,"local"),python:"python",node:process.execPath};
   const call=(method:string,parts:string[],fields:Record<string,unknown>={})=>mentorRoute(ctx,method,parts,async()=>fields);
-  const profile=await call("GET",["forum"]) as MentorStudyProfile;
+  const profile=await call("GET",["forum"]) as StudyProfile;
   assert.ok("cases" in profile && Array.isArray(profile.cases));
   assert.equal(profile.cases[0].evidenceType,"author_post");
   assert.equal(profile.cases[0].context?.date,item.context.date);
@@ -49,15 +46,8 @@ test("公开帖案例可以独立作答，未知持仓保留为空，揭晓按�
   });
   assert.match(JSON.stringify(coached),/公开自述/);
   assert.doesNotMatch(JSON.stringify(coached),/新开仓|交割单/);
-  const market=buildMentorInsight(pack,item.date,emptyFrame());
-  assert.equal(market.status,"partial");
-  assert.ok(market.evidence.some(e=>e.kind==="market" && e.text.includes("2800点")));
   const verified = materialActionCheck("如果收盘后仓位超过五成，次日会新开仓。",[{...item,positionPct:100}],"2018-07-12");
   assert.equal(verified?.known,0);
-  const search=(day:string)=>retrieveMentorEvidence(pack,buildMentorInsight(pack,day,emptyFrame()),"买入龙头");
-  assert.deepEqual(search("2018-07-10"),[]);
-  assert.equal(search("2018-07-11")[0]?.caseId,item.id);
-  assert.match(search("2018-07-11")[0].text,/作者在公开帖中自述/);
   item.context.date="2018-07-09 15:01";
   fs.writeFileSync(file,JSON.stringify(pack));
   await assert.rejects(call("GET",["forum"]),/资料包格式异常/);
@@ -101,7 +91,7 @@ test("speech-only mentor has no exercises or data from other mentors",async t=>{
   await assert.rejects(mentorRoute(ctx,"POST",["speech","attempt"],async()=>({caseId:"other"})),/未找到历史案例/);
 });
 
-test("revealing an analogy labels subsequent work; coach input excludes private answers",async t=>{
+test("plan and review follow the close data; coach input excludes private answers",async t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),"mentor-privacy-"));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const dir=path.join(root,"knowledge","mentors");fs.mkdirSync(dir,{recursive:true});
@@ -118,18 +108,16 @@ test("revealing an analogy labels subsequent work; coach input excludes private 
     coach:async (_ctx:unknown,req:{message:string})=>{sent=req.message;return {reply:"模型追问",session:"mentor",redacted:0,duration_ms:1}},
   };
   const request=(method:string,route:string,body:Record<string,unknown>={})=>mentorRoute(ctx,method,["person",route],async()=>body,services);
-  assert.doesNotMatch(JSON.stringify(await request("GET","today")),/公开的历史动作/);
-  assert.match(JSON.stringify(await request("POST","today")),/公开的历史动作/);
+  // 旧的「今日对照」入口已删
+  await assert.rejects(request("GET","today"),/无效/);
   const input={caseId:"k",choice:"open",reason:"指数 private-alpha",condition:"如果 private-beta"};
-  assert.match(JSON.stringify(await request("POST","attempt",input)),/"hinted":true/);
-  assert.match(JSON.stringify(await request("POST","plan",{...input,date,hinted:false})),/"hinted":true/);
+  assert.match(JSON.stringify(await request("POST","attempt",input)),/"hinted":false/);
+  assert.match(JSON.stringify(await request("POST","plan",{...input,date})),/"hinted":false/);
   await assert.rejects(request("POST","review",{date,review:"事后复核"}),/下一交易日/);
   date="2025-03-04";
   assert.match(JSON.stringify(await request("POST","review",{date:"2025-03-03",review:"事后复核"})),/事后复核/);
   const plan={...input,date,reason:"独立计划"};
-  assert.doesNotMatch(JSON.stringify(await request("GET","today")),/公开的历史动作/);
   assert.match(JSON.stringify(await request("POST","plan",plan)),/"hinted":false/);
-  await request("POST","today");
   const retry=await request("POST","plan",{...plan,reason:"重复提交"});
   assert.match(JSON.stringify(retry),/独立计划/);
   const saved=JSON.parse(JSON.stringify(retry));
@@ -141,7 +129,7 @@ test("revealing an analogy labels subsequent work; coach input excludes private 
   await assert.rejects(request("POST","plan",{...plan,date}),/完整收盘数据/);
   await request("POST","coach",{caseId:"k"});
   assert.doesNotMatch(sent,/private-|事后复核/);
-  assert.match(sent,/提示后作答/);
+  assert.match(sent,/独立作答/);
   assert.match(sent,/提及指数/);
 });
 
@@ -211,43 +199,6 @@ test("研习原话采用已公开的最新材料版本，排除提问和未确�
   assert.equal(result.capabilities.practice,false);
   const list = await call("GET",[]) as {mentors:{quoteCount:number}[]};
   assert.equal(list.mentors[0].quoteCount,1);
-});
-
-test("WorkBuddy 快捷接入与省略订阅模型可复用各自原有的已核对收盘稿",async t=>{
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),"mentor-workbuddy-cache-"));
-  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
-  const ctx={repoRoot:root,dataRoot:root,python:"python",node:process.execPath};
-  const pack:MentorPack={id:"sample",name:"样例",version:"1",summary:"",quotes:[],methods:[],cases:[]};
-  const view=buildMentorInsight(pack,"2026-11-27",emptyFrame());
-  const dir=path.join(root,"mentor-synthesis",pack.id,view.date);
-  fs.mkdirSync(dir,{recursive:true});
-  const file=path.join(dir,"basis.json");
-  const id="sample/market";
-  const reply={mode:"ai",text:"已核对的收盘稿",evidenceIds:[id],evidence:[
-    {id,citationId:sha256Text(id).slice(0,32),kind:"market",date:view.date,title:"市场广度",source:"收盘统计",text:"市场广度"},
-  ]};
-  const picker={provider:"cli-codebuddy",model:"codebuddy",baseURL:""};
-  const implicit={provider:"cli-codebuddy"};
-  const legacyHashes=[null,"codebuddy"].map(model=>sha256Text(JSON.stringify([picker.provider,model,null])));
-  for (const runtime of legacyHashes) {
-    fs.writeFileSync(file,JSON.stringify([{runtime,groundingVersion:16,reply}]));
-    assert.equal(await savedSynthesis(ctx,pack,view.date,"basis",picker),undefined,"旧核验版本不可作为本轮已核对稿");
-    fs.writeFileSync(file,JSON.stringify([{runtime,groundingVersion:17,reply}]));
-    for (const llm of [picker,implicit]) {
-      assert.deepEqual(await savedSynthesis(ctx,pack,view.date,"basis",llm),reply);
-      const fetched=await synthesizeMentor(ctx,pack,view,"basis",{llm},async()=>assert.fail("已有同一订阅的稿件"));
-      assert.deepEqual(fetched,reply);
-    }
-    for (const other of [{provider:"cli-codex"}, {...picker,model:"other"}, {...picker,baseURL:"https://custom.example/v1"}])
-      assert.equal(await savedSynthesis(ctx,pack,view.date,"basis",other),undefined);
-  }
-  const api={provider:"openai-compatible",model:"codebuddy",baseURL:"https://custom.example/v1"};
-  const runtime=sha256Text(JSON.stringify([api.provider,api.model,api.baseURL]));
-  fs.writeFileSync(file,JSON.stringify([{runtime,groundingVersion:17,reply}]));
-  assert.equal(await savedSynthesis(ctx,pack,view.date,"basis",picker),undefined);
-  assert.equal(await savedSynthesis(ctx,pack,view.date,"basis",{...api,model:"another-model"}),undefined);
-  assert.equal(await savedSynthesis(ctx,pack,view.date,"basis",{...api,baseURL:"https://other.example/v1"}),undefined);
-  assert.deepEqual(await savedSynthesis(ctx,pack,view.date,"basis",api),reply);
 });
 
 test("换一个存储：学习记录（作答、修改）和导入的人物包进新存储，原数据目录下不落文件", async t => {

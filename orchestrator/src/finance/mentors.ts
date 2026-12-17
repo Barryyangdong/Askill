@@ -3,32 +3,28 @@ import { renderPrompt } from "../prompt_catalog.ts";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { sha256Text } from "../fsutil.ts";
-import { checkLlmShape, ServiceError, type ServiceContext } from "../service.ts";
+import { readJsonIfExists,sha256Text } from "../fsutil.ts";
+import { checkLlmShape,ServiceError,type ServiceContext } from "../service.ts";
 import { userStore } from "../user_store.ts";
 import { jsonText } from "./mentor_store.ts";
-import { NO_ROUTE, segmentTable, type SegmentRequest, type SegmentRoute } from "../http/segment_table.ts";
+import { NO_ROUTE,segmentTable,type SegmentRequest,type SegmentRoute } from "../http/segment_table.ts";
 import { lightChatTurn } from "../light_chat.ts";
 import { mentorShortline } from "./mentor_shortline.ts";
 import { mentorToday } from "./mentor_market.ts";
 import { archiveMeasurements } from "./mentor_case_comparison.ts";
-import { buildMethodReadings, methodCounts } from "./mentor_method_rules.ts";
+import { buildMethodReadings,methodCounts } from "./mentor_method_rules.ts";
 import { buildMentorPlaybook } from "./mentor_playbook.ts";
-import { distillMentorPlaybook, packWithLocalPlaybook } from "./mentor_playbook_study.ts";
-import { mentorRetrievalFingerprint } from "./mentor_retrieval.ts";
-import { mentorInsight } from "./mentor_insight.ts";
-import { isHoldingsSnapshot, packEvidenceAtClose } from "./mentor_pack_evidence.ts";
-import { archivePath, archiveRecordSchema, dialogueSchema, registerArchive } from "./mentor_archive_evidence.ts";
-import { importMentorMaterial, listMentorMaterials, mentorMaterialEvidence } from "./mentor_materials.ts";
-import { askMentor, savedSynthesis, synthesizeMentor, withMaterialEvidence } from "./mentor_interpretation.ts";
-import { itemsByDate, LEDGER_KIND, shortlineVerifyAct } from "./shortline/verification.ts";
-import { ledgerList } from "../service.ts";
-import { askViewpoint, mentorViewpoint } from "./mentor_viewpoint.ts";
-import { reviewIntradayWatches, updateViewWatch } from "./mentor_view_observations.ts";
-import { trainingWindow, type TrainingAnswer } from "./mentor_training.ts";
-import { hasMentorPersona, listMentorJournal, versionsOf, writeMentorJournal } from "./mentor_journal.ts";
-import { mentorBoard, mentorLedger, mentorPersonaView } from "./mentor_board.ts";
-import { mentorDeedImage, mentorDeeds, mentorDeedsMonth } from "./mentor_trades.ts";
+import { distillMentorPlaybook,packWithLocalPlaybook } from "./mentor_playbook_study.ts";
+import { isHoldingsSnapshot,packEvidenceAtClose } from "./mentor_pack_evidence.ts";
+import { archivePath,archiveRecordSchema,dialogueSchema,registerArchive } from "./mentor_archive_evidence.ts";
+import { importMentorMaterial,listMentorMaterials,mentorMaterialEvidence } from "./mentor_materials.ts";
+import { trainingWindow,type TrainingAnswer } from "./mentor_training.ts";
+import { personaSchema } from "./mentor_persona.ts";
+import { hasMentorPersona,listMentorJournal,versionsOf,writeMentorJournal } from "./mentor_journal.ts";
+import { clearMentorChat,readMentorChat,talkToMentor } from "./mentor_chat.ts";
+import { listStockTakes,lookAtStock,stockTakes } from "./mentor_stock.ts";
+import { mentorLedger,mentorPersonaView } from "./mentor_board.ts";
+import { mentorDeedImage,mentorDeeds,mentorDeedsMonth } from "./mentor_trades.ts";
 
 const idPattern = /^[a-z][a-z0-9_-]{0,63}$/;
 const sourceUrl = z.url({protocol: /^https?$/});
@@ -182,10 +178,25 @@ function packFrom(cacheKey: string, id: string, stampOf: () => { stamp: string; 
   return invalid("人物资料包格式异常：" + id);
 }
 /** 内置人物包（仓库 knowledge/mentors） */
+function personaPack(file: string, sourcesFile: string): string {
+  const persona = personaSchema.parse(JSON.parse(fs.readFileSync(file,"utf8")));
+  const links = (readJsonIfExists<{links?:Record<string,{date:string;url:string}>}>(sourcesFile)?.links) ?? {};
+  const quotes = persona.voice.lines.flatMap(line => {
+    const link = links[String(line.refs[0])];
+    return link && /^\d{4}-\d{2}-\d{2}/.test(link.date) && /^https?:/.test(link.url) ? [{origin:"firsthand",date:link.date.slice(0,10),text:line.text,source:"公开发言",url:link.url}] : [];
+  });
+  return JSON.stringify({id:persona.id,name:persona.name,version:persona.edition,summary:persona.portrait,methods:[],quotes,cases:[]});
+}
 function loadPack(dir: string, id: string): Pack {
   if (!idPattern.test(id)) invalid("人物编号无效");
   const file = path.join(dir, id + ".json");
-  if (!fs.existsSync(file)) invalid("没有找到该人物资料包");
+  if (!fs.existsSync(file)) {
+    // 只有人格档案、没有原帖资料包的人物：原话就用档案里照录的短句
+    const persona = path.join(dir, "personas", id + ".json");
+    if (!fs.existsSync(persona)) invalid("没有找到该人物资料包");
+    const sources = path.join(dir, "sources", id + ".json");
+    return packFrom(persona, id, () => ({stamp:fileStamp(persona), evidenceStamp:""}), () => personaPack(persona, sources));
+  }
   const evidence=path.join(dir,"evidence",id+".json");
   return packFrom(file, id, () => {
     const evidenceStamp=fs.existsSync(evidence) ? fileStamp(evidence) : "";
@@ -265,6 +276,11 @@ function mentorEnv(ctx: ServiceContext, services: MentorServices): MentorEnv {
 
 async function listMentors({ctx, dir, card}: MentorEnv) {
   const builtin = fs.existsSync(dir) ? fs.readdirSync(dir).filter(name => /^[a-z][a-z0-9_-]*\.json$/.test(name)).sort().map(name => name.slice(0,-5)) : [];
+  const personas = path.join(dir, "personas");
+  for (const name of fs.existsSync(personas) ? fs.readdirSync(personas) : []) {
+    const id = name.slice(0, -5);
+    if (name.endsWith(".json") && idPattern.test(id) && !builtin.includes(id)) builtin.push(id);
+  }
   const custom = (await userStore(ctx.dataRoot).docs.list("mentor-profile")).map(d => d.id).filter(id => /^[a-z][a-z0-9_-]*$/.test(id)).sort();
   const mentors: Awaited<ReturnType<typeof mentorCard>>[] = [];
   for (const [id, isCustom] of [...builtin.map(id => [id, false] as const), ...custom.map(id => [id, true] as const)]) {
@@ -285,9 +301,9 @@ async function importPack({ctx, dir, card}: MentorEnv, body: SegmentRequest["bod
   const incoming=parsed.data;
   const extra=Object.keys(input).filter(k=>!Object.hasOwn(incoming,k));
   if (extra.length) invalid("人物包含有未识别的字段："+extra.join("、"));
-  if (["import-pack","pack-schema","board"].includes(incoming.id)) invalid("该人物编号用于人物包接口，请更换编号");
+  if (["import-pack","pack-schema"].includes(incoming.id)) invalid("该人物编号用于人物包接口，请更换编号");
   const filename=incoming.id+".json";
-  if (fs.existsSync(path.join(dir,filename))) invalid("此编号属于内置人物。请在素材管理追加资料，或为新人物使用独立编号");
+  if (fs.existsSync(path.join(dir,filename)) || hasMentorPersona(ctx.repoRoot,incoming.id)) invalid("此编号属于内置人物。请在素材管理追加资料，或为新人物使用独立编号");
   if (incoming.archiveEvidence && !incoming.records?.length && !incoming.dialogues?.length) invalid("单文件导入需要在 records 或 dialogues 中提供配套原始记录");
   for (const resource of Object.values(incoming.archiveResources ?? {})) {
     if (!["public","dist"].some(folder=>fs.existsSync(path.join(ctx.repoRoot,"desktop",folder,resource.slice(1))))) invalid("本机没有安装人物包引用的静态档案："+resource);
@@ -332,53 +348,6 @@ const BASE_PERSON_ROUTES: readonly SegmentRoute<PersonEnv>[] = [
   {method:"POST", path:"distill", handle: async ({body}, {ctx,basePack,services}) => distillMentorPlaybook(ctx,basePack,await body(),services.coach)},
 ];
 
-const INSIGHT_ACTIONS = ["insight","ask","condition","synthesis"] as const;
-
-async function insightAction(action: (typeof INSIGHT_ACTIONS)[number], body: SegmentRequest["body"], {ctx,pack,services}: StudyEnv) {
-  const input = await body();
-  const date = action === "insight" && input.date === undefined ? undefined : field(input, "date", 10);
-  const result = await mentorInsight(ctx, pack, date, undefined, action === "insight" && input.refresh === true);
-  const insight = withMaterialEvidence(result, result.asOf ? await mentorMaterialEvidence(ctx, pack.id, result.asOf, pack.cases) : [], pack);
-  // A later wall clock on the same evening is not a change of evidence.
-  const basis = sha256Text(JSON.stringify({...insight,retrieval:mentorRetrievalFingerprint(pack,insight),asOf:undefined,evidence:insight.evidence.map(e=>({
-    ...e,source:e.source.replace(/ · \d{4}-\d{2}-\d{2}T[\d:.+-]+Z?$/, ""),
-  }))})).slice(0, 24);
-  if (input.basis !== undefined && input.basis !== basis) throw new ServiceError("stale_mentor_basis","研判依据已更新，请刷新研判后重试。");
-  async function noteHints(caseIds: string[]) {
-    if (!caseIds.length) return;
-    await updateHistory(ctx, pack.id, (state) => {
-      const added = caseIds.filter(id => !hintsFor(state,id).includes("人物研判对照"));
-      for (const id of added) markHint(state,id,"人物研判对照");
-      return {result:null, keep:!added.length};
-    });
-  }
-  if (action === "ask" || action === "synthesis") {
-    const reply = action === "ask" ? await askMentor(ctx, pack, insight, input, services.coach)
-      : await synthesizeMentor(ctx,pack,insight,basis,input,services.coach);
-    if (action === "synthesis" && reply.mode !== "ai") {
-      const archivedSynthesis = await savedSynthesis(ctx,pack,insight.date,basis);
-      if (archivedSynthesis) return {...reply,archivedSynthesis};
-    }
-    await noteHints(reply.evidence.flatMap(item => item.caseId ? [item.caseId] : []));
-    return reply;
-  }
-  if (action === "condition") {
-    const condition = insight.conditions.find(item => item.metric === input.metric);
-    if (!condition) invalid("本次研判没有这条可验证的条件");
-    await shortlineVerifyAct(ctx, {action:"append",date:insight.date,items:[condition]}, AbortSignal.timeout(60_000));
-    return {date:insight.date,metric:condition.metric};
-  }
-  await noteHints(insight.hintedCaseIds);
-  const stored = insight.conditions.length ? itemsByDate((await ledgerList(ctx, LEDGER_KIND))[LEDGER_KIND] ?? []).byDate.get(insight.date) ?? [] : [];
-  const referenceChecks = pack.referenceProfile && packEvidenceAtClose(pack.referenceProfile.asOf,insight.date)
-    ? pack.referenceProfile.rules.map(rule => ({title:rule.title, observation:rule.observation ?? rule.condition}))
-    : [];
-  return {...insight,basis,referenceChecks,synthesis:await savedSynthesis(ctx,pack,insight.date,basis,input.llm),savedMetrics:insight.conditions.filter(c => stored.some(s => s.metric === c.metric && s.direction === c.direction)).map(c => c.metric)};
-}
-
-/** 人物学习页的整份档案(GET /mentors/:id) */
-export type MentorStudyProfile = Awaited<ReturnType<typeof studyProfile>>;
-
 async function studyProfile({ctx,pack}: StudyEnv) {
   const state = await readHistory(ctx, pack.id);
   const {quotes,secondarySources} = await studyMaterials(ctx,pack);
@@ -406,26 +375,6 @@ async function studyProfile({ctx,pack}: StudyEnv) {
         methodRules:rules,methodRuleEvidence:evidence.filter(e=>ids.has(e.id))};
     }),
     attempts:state.attempts, plans:state.plans};
-}
-
-async function todayView(method: string, {ctx,pack,services}: StudyEnv) {
-  const today = await services.today(ctx, pack.cases);
-  const shortline = today.date && today.status !== "unavailable"
-    ? await services.shortline(ctx,today.date) : null;
-  const validation = typeof pack.validationSummary === "string" ? pack.validationSummary : "";
-  if (method === "GET") {
-    const summary = today.matches.length ? "可展开历史对照，或先写下自己的判断。" : today.summary;
-    return {...today, shortline, summary:summary + validation, matches:[]};
-  }
-  if (today.status === "ready" && today.date) {
-    const date = today.date;
-    await updateHistory(ctx, pack.id, (state) => {
-      state.hintedDates = [...new Set([...state.hintedDates, date])];
-      for (const match of today.matches) markHint(state,match.caseId,"今日盘面对照");
-      return {result:null};
-    });
-  }
-  return {...today, shortline, summary:today.summary + validation};
 }
 
 async function planAction(action: "plan" | "review", body: SegmentRequest["body"], {ctx,pack,services}: StudyEnv) {
@@ -499,7 +448,6 @@ async function coachAction(body: SegmentRequest["body"], env: StudyEnv) {
  * 最后几条兜底给出与原来相同的报错(方法不对 / 手记、资料、实盘记录的无效操作 / 无效的学习操作)。
  */
 const STUDY_ROUTES: readonly SegmentRoute<StudyEnv>[] = [
-  {method:"POST", path:"viewpoint", handle: async ({body}, {ctx,pack,services}) => mentorViewpoint(ctx,pack,await body(),services.coach)},
   {method:"GET", path:"training/:mode", handle: async ({params},{ctx,pack}) => {
     const window=await trainingWindow(ctx,pack.id,params.mode!);
     return window.view((await readHistory(ctx,pack.id)).drills??[]);
@@ -522,28 +470,24 @@ const STUDY_ROUTES: readonly SegmentRoute<StudyEnv>[] = [
   {method:"GET", path:"journal", handle: (_req, {ctx,pack}) => listMentorJournal(ctx,pack.id)},
   {method:"POST", path:"journal", handle: async ({body}, {ctx,pack,services}) => writeMentorJournal(ctx,pack.id,await body(),{run:services.coach})},
   {method:"*", path:"journal", handle: () => invalid("手记操作无效")},
+  {method:"GET", path:"stocks", handle: (_req, {ctx,pack}) => listStockTakes(ctx,pack.id)},
+  {method:"POST", path:"stocks", handle: async ({body}, {ctx,pack,services}) => lookAtStock(ctx,pack.id,await body(),{run:services.coach})},
+  {method:"GET", path:"stocks/:symbol", handle: ({params}, {ctx,pack}) => stockTakes(ctx,pack.id,params.symbol!)},
+  {method:"GET", path:"talk", handle: (_req, {ctx,pack}) => readMentorChat(ctx,pack.id)},
+  {method:"POST", path:"talk", handle: async ({body}, {ctx,pack,services}) => talkToMentor(ctx,pack.id,await body(),{run:services.coach})},
+  {method:"DELETE", path:"talk", handle: (_req, {ctx,pack}) => clearMentorChat(ctx,pack.id)},
   {method:"GET", path:"persona", handle: (_req, {ctx,pack}) => mentorPersonaView(ctx,pack.id)},
   {method:"GET", path:"ledger", handle: (_req, {ctx,pack}) => mentorLedger(ctx,pack.id)},
   {method:"GET", path:"deeds", handle: (_req, {ctx,pack}) => mentorDeeds(ctx,pack.id)},
   {method:"GET", path:"deeds/:month", handle: ({params}, {ctx,pack}) => mentorDeedsMonth(ctx,pack.id,params.month!)},
   {method:"GET", path:"deeds/image/:name", handle: ({params}, {ctx,pack}) => mentorDeedImage(ctx,pack.id,params.name!)},
   {method:"*", path:"deeds/*", handle: ({method}) => invalid(method!=="GET" ? "实盘记录只读" : "无效的实盘记录路径")},
-  {method:"POST", path:"view-ask", handle: async ({body}, {ctx,pack,services}) => askViewpoint(ctx,pack,await body(),services.coach)},
-  {method:"POST", path:"view-watch", handle: async ({body}, {ctx,pack}) => updateViewWatch(ctx,pack.id,await body())},
-  {method:"POST", path:"review-observations", handle: async ({body}, {ctx,pack}) => {
-    const input=await body();
-    const date=field(input,"date",10), asOf=field(input,"asOf",40);
-    if (!isoDay.safeParse(date).success || !z.iso.datetime({offset:true}).safeParse(asOf).success) invalid("复盘日期或数据时间无效。");
-    return reviewIntradayWatches(ctx,pack.id,date,asOf);
-  }},
   {method:"GET", path:"dialogues", handle: (_req, {pack}) => pack.dialogues ?? []},
   {method:"GET", path:"records", handle: (_req, {pack}) => pack.records ?? []},
   {method:"GET", path:"materials", handle: (_req, {ctx,pack}) => listMentorMaterials(ctx, pack.id)},
   {method:"POST", path:"materials", handle: async ({body}, {ctx,pack}) => importMentorMaterial(ctx, pack.id, await body(256 * 1024))},
   {method:"*", path:"materials", handle: () => invalid("资料操作无效")},
-  ...INSIGHT_ACTIONS.map((action): SegmentRoute<StudyEnv> => ({method:"POST", path:action, handle: ({body}, env) => insightAction(action, body, env)})),
   {method:"GET", path:"", handle: (_req, env) => studyProfile(env)},
-  {method:["GET","POST"], path:"today", handle: ({method}, env) => todayView(method, env)},
   {method:"POST", path:"plan", handle: ({body}, env) => planAction("plan", body, env)},
   {method:"POST", path:"review", handle: ({body}, env) => planAction("review", body, env)},
   {method:"POST", path:"example", handle: async ({body}, env) => {
@@ -596,10 +540,10 @@ async function personRoute(req: SegmentRequest, env: MentorEnv) {
   const {ctx, dir} = env;
   const parts = req.parts;
   const limit=parts[1]==="deeds" || (parts[1]==="journal"&&req.method==="GET"&&parts.length===4) ? 4 :
-    parts[1]==="training" ? 3 : 2;
+    parts[1]==="training" || parts[1]==="stocks" ? 3 : 2;
   if (!parts[0] || parts.length > limit) invalid("无效的人物路径");
   if (!idPattern.test(parts[0])) invalid("人物编号无效");
-  const isCustom = !fs.existsSync(path.join(dir, parts[0]+".json"));
+  const isCustom = !fs.existsSync(path.join(dir, parts[0]+".json")) && !hasMentorPersona(ctx.repoRoot, parts[0]);
   const basePack = isCustom ? await loadCustomPack(ctx, parts[0]) : loadPack(dir, parts[0]);
   const sub = {method: req.method, parts: parts.slice(1), body: req.body};
   const base = await baseTable(sub, {...env, basePack});
@@ -612,7 +556,6 @@ async function personRoute(req: SegmentRequest, env: MentorEnv) {
 const MENTOR_ROUTES: readonly SegmentRoute<MentorEnv>[] = [
   {method:"GET", path:"pack-schema", handle: () => ({...z.toJSONSchema(packSchema,{io:"input"}),title:"Askill 人物包 v1",additionalProperties:false})},
   {method:"POST", path:"import-pack", handle: ({body}, env) => importPack(env, body)},
-  {method:"GET", path:"board/:date?", handle: async ({params}, env) => mentorBoard(env.ctx,await listMentors(env),params.date)},
   {method:"GET", path:"", handle: async (_req, env) => ({mentors: await listMentors(env)})},
   {method:"POST", path:"", handle: ({body}, env) => createMentor(env, body)},
   {method:"*", path:"*", handle: (req, env) => personRoute(req, env)},

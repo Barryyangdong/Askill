@@ -106,8 +106,8 @@ test('默认盘面在首屏即挂载，直接打开历史链接时先校验所�
   });
 });
 
-// 游资板块 2026-12 重构：原来的「盘面研判 / 人物档案」两级栏目换成一行五个栏目，
-// 页面的落点和各栏目内容在 mentor_hall.test.ts、mentor_journal.test.ts 里按渲染结果断言。
+// 游资板块 2026-12 重构：原来的「盘面研判 / 人物档案」两级栏目换成大厅 + 每人一间房，
+// 页面的落点和各栏目内容在 mentor_world.test.ts、mentor_hall.test.ts、mentor_journal.test.ts 里按渲染结果断言。
 test('游资旧链接带着日期和人物落到新栏目，不会落空', async () => {
   await withRenderer(async r => {
   const { hallLocation } = await r.load('/src/verticals/finance/lib/mentorHall.ts');

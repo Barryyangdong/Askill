@@ -6,7 +6,8 @@ import { queryKeys } from '@/lib/query/keys';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Check, Lock, Minus } from 'lucide-react';
-import { attitudeOf, hallApi, lockDrill, hallHref, readDrill, SCRIPTS, writeDrill, type DrillGuess } from '@/lib/mentorHall';
+import { roomHref } from '@/lib/mentorWorld';
+import { attitudeOf, hallApi, lockDrill, readDrill, SCRIPTS, writeDrill, type DrillGuess } from '@/lib/mentorHall';
 import { leadSentence, readJournal, writeJournal, type JournalEntry, type JournalList } from '@/lib/mentorJournal';
 import { DataState } from './ui/DataState';
 import { InfoTip } from '../review/blocks/InfoTip';
@@ -47,7 +48,7 @@ function Compare({guess, entry, stages, mentorId, mentorName, aiReady, busy, onG
         {guess.refId?<details><summary className="cursor-pointer">查看锁定的手记原稿</summary>
           <time className="num text-caption text-3">{beijingText(entry.generatedAt,"datetime")}</time><Prose text={entry.reading.journal}/>
           <p>{entry.gaps?.join(" · ")}</p>
-        </details>:<p><Link className="link" to={hallHref({mentor: mentorId, date: entry.date})}>看他这一天的完整判断</Link></p>}
+        </details>:<p><Link className="link" to={roomHref(mentorId, 'today', {date: entry.date})}>看他这一天的完整判断</Link></p>}
       </> : <>
         <header><h4>{mentorName}写的</h4><SimulatedTag/></header>
         <p className="mh-empty">他这一天还没看盘，暂时没得对照。你写的已经存好。</p>

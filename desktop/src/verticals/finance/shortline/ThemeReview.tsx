@@ -379,7 +379,7 @@ export function ThemeReviewTab({ day, panelLayout, selectedTheme, selectedThemeI
             <button type="button" aria-label="下一个样本日" disabled={selectedIndex===dateOptions.length-1} onClick={()=>select({tag:name,date:dateOptions[selectedIndex+1]!},identity)}><ChevronRight size={15}/></button>
             <CohortButton day={date} initial={managed?.id ? "custom:"+managed.id : "theme:"+name}
               custom={managed?.id ? {id:"custom:"+managed.id,name,members:members.map(({code,name,boards})=>({code,name,boards})),definition:managed.members.map(s=>s.code)} : undefined}/>
-            <JourneyLink to={'/distillation?' + new URLSearchParams({date})} className="theme-action" title="看各位游资按自己的打法怎么判断这一天">游资怎么看这天</JourneyLink>
+            <JourneyLink to="/distillation" className="theme-action" title="看各位游资按自己的打法怎么看盘">游资怎么看</JourneyLink>
             {onManageTheme && <button onClick={() => onManageTheme(name,identity,date)} className="theme-action" title={managed ? "管理此题材" : "加入题材管理"}>管理</button>}
           </div>}
         </header>

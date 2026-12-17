@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { modesForStage, personaBrief, personaSchema, readMentorPersona, stripPostRefs } from "../src/finance/mentor_persona.ts";
+import { personaBrief, personaSchema, readMentorPersona, stripPostRefs } from "../src/finance/mentor_persona.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -32,11 +32,14 @@ test("给模型的人格正文不含公开档案那套中性免责句，也不�
   assert.doesNotMatch(brief, /待核|有待验证|二手整理|refs/);
 });
 
-test("按周期阶段只取当下适用的模式；引用了不存在的阶段会被拒绝", () => {
+test("人格正文带看票顺序和开口样例；模式引用了不存在的阶段会被拒绝", () => {
   const persona = readMentorPersona(root, "tuixue")!;
-  const stage = persona.modes[0].stages[0];
-  assert.ok(modesForStage(persona, stage).some(m => m.id === persona.modes[0].id));
-  assert.deepEqual(modesForStage(persona, "no-such-stage"), []);
+  const brief = personaBrief(persona);
+  assert.match(brief, /【看一只票的顺序】/);
+  assert.ok(persona.look.order.every(o => brief.includes(o.step + "：" + o.ask)));
+  assert.ok(persona.voice.samples.every(s => brief.includes(s.say)));
+  // 仿写样例放在最后，离输出最近
+  assert.ok(brief.indexOf("开口样例") > brief.indexOf("【不做】"));
   const broken = structuredClone(persona);
   broken.modes[0].stages = ["no-such-stage"];
   assert.equal(personaSchema.safeParse(broken).success, false);

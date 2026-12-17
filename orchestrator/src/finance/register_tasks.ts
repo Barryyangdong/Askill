@@ -15,6 +15,7 @@ import "./register.ts";
 import "./stale_window.ts";
 import "./shortline/monitor.ts";
 import "./tactics.ts";
+import "./mentor_views.ts";
 import "./tactic_modes.ts";
 import "./watchlist.ts";
 import "./plan_review.ts";

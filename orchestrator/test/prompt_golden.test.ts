@@ -28,12 +28,9 @@ import { messageFor as weeklyMessage } from "../src/finance/shortline/weekly_rev
 import {
   commonHeader, gateRewriteInstruction, hookProbeText, reportRepairBlock, retryBlock, stageBody, stageStatusBlock, taskFocusBlock,
 } from "../src/finance/stages.ts";
-import {
-  mentorAnswerMessage, mentorRepairMessage, mentorReversalTask, mentorSpokenMessage, mentorSynthesisQuestion,
-} from "../src/finance/mentor_interpretation.ts";
 import { readMentorPersona } from "../src/finance/mentor_persona.ts";
 import { buildPersonaReadingPrompt, type PersonaReadingInput } from "../src/finance/mentor_persona_reading.ts";
-import { z } from "zod";
+import { renderPrompt } from "../src/prompt_catalog.ts";
 import { debateFormatRetryMessage } from "../src/debate.ts";
 import { guidedCorrection } from "../src/guided_tool.ts";
 import { headlineTranslationInstructions, toolLoopNotice } from "../src/chat.ts";
@@ -46,9 +43,10 @@ import { reportPreludeText } from "../src/finance/report_prelude.ts";
 import { industryPromptText } from "../src/finance/industry.ts";
 import { chokePromptText } from "../src/finance/chokepoint.ts";
 import { thermoHistoryPromptText } from "../src/finance/thermo_history.ts";
-import { followupMessage, followupRepair, viewpointQuestion, viewpointRetryError } from "../src/finance/mentor_viewpoint.ts";
+import { buildStockPrompt } from "../src/finance/mentor_stock.ts";
+import type { StockFacts } from "../src/finance/mentor_stock_facts.ts";
+import { styleRules } from "../src/finance/mentor_voice.ts";
 import { coachMessage } from "../src/finance/mentors.ts";
-import { journalRetryMessage } from "../src/finance/mentor_journal.ts";
 import { formatRetryMessage } from "../src/finance/shortline/review.ts";
 import { withOutputSchema } from "../src/providers.ts";
 import { playbookCorrection, playbookDistillMessage } from "../src/finance/mentor_playbook_study.ts";
@@ -135,14 +133,6 @@ function cases(): Record<string, string> {
   fs.rmSync(runDir, { recursive: true, force: true });
 
   // ---------------------------------------------------------------- 人物方法 / 手记
-  out["fin.mentor.reversal-task"] = mentorReversalTask();
-  out["fin.mentor.repair"] = mentorRepairMessage({ judgment: { text: "判断", sources: ["M1"] } }, "改判条件缺依据");
-  out["fin.mentor.spoken.voice"] = mentorSpokenMessage(false, "某人物", "2026-10-09", "本轮问题", "");
-  out["fin.mentor.spoken.voice-corrected"] = mentorSpokenMessage(false, "某人物", "2026-10-09", "本轮问题", "数字未核实");
-  out["fin.mentor.spoken.editorial"] = mentorSpokenMessage(true, "某人物", "2026-10-09", "本轮问题", "");
-  out["fin.mentor.answer"] = mentorAnswerMessage("某人物", "2026-10-09", ["第一问", "第二问"], "第三问");
-  out["fin.mentor.answer.nohistory"] = mentorAnswerMessage("某人物", "2026-10-09", [], "只有一问");
-  out["fin.mentor.synthesis-question"] = mentorSynthesisQuestion();
   const real = readMentorPersona(path.join(HERE, "..", ".."), "tuixue")!;
   const persona = {
     ...real, name: "测试人物",
@@ -154,6 +144,15 @@ function cases(): Record<string, string> {
   out["fin.persona.full"] = buildPersonaReadingPrompt({
     ...base, stocks: ["全筑股份 5 板"], earlier: [{ date: "2026-11-27", journal: "旧手记", plan: { better: "强", asExpected: "平", worse: "弱" } }],
   }).message;
+  // 看票、聊天、开口规矩(游资二代)
+  const facts: StockFacts = {
+    symbol: "600000", name: "样例股份", date: "2026-11-30", slot: "收盘", asOf: "2026-11-30T08:00:00.000Z",
+    sections: [{ title: "日 K", lines: ["2026-11-30｜收 10.5（+3.0%）"] }], bars: [], seats: [], gaps: [],
+  };
+  out["fin.persona.style"] = styleRules(persona);
+  out["fin.persona.stock"] = buildStockPrompt(persona, facts, "", "").message;
+  out["fin.persona.stock.question"] = buildStockPrompt({ ...persona, modes: persona.modes.map(m => ({ ...m, cases: [] })) }, facts, "能不能接？", "").message;
+  out["fin.persona.chat"] = renderPrompt("finance.persona.chat", { name: "测试人物", style: "【规矩】", history: "这是第一句。", message: "今天怎么看？" });
 
   // ================================================================ 第二批(prompts-2)
   // ---------------------------------------------------------------- 工具循环与格式修正(Core)
@@ -211,21 +210,9 @@ function cases(): Record<string, string> {
   fs.rmSync(extRun, { recursive: true, force: true });
 
   // ---------------------------------------------------------------- 人物看盘台 / 教练 / 手记重写 / 复盘格式重写
-  out["fin.viewpoint.question"] = viewpointQuestion("某人物", true);
-  out["fin.viewpoint.question.gap-corrected"] = viewpointQuestion("某人物", false, "stance 应从前述对应字段的合法中文值中选一个");
-  const zerr = z.object({ stance: z.enum(["等待"]), headline: z.string() }).safeParse({ stance: "进攻" }).error!;
-  out["fin.viewpoint.retry.zod"] = viewpointRetryError(zerr) ?? "<null>";
-  out["fin.viewpoint.retry.syntax"] = viewpointRetryError(new SyntaxError("x")) ?? "<null>";
-  out["fin.viewpoint.retry.rule"] = viewpointRetryError(new Error("主攻方向最多一条。")) ?? "<null>";
-  out["fin.viewpoint.retry.other"] = viewpointRetryError(new Error("网络断了")) ?? "<null>";
-  out["fin.viewpoint.followup"] = followupMessage("为什么等待?", "");
-  out["fin.viewpoint.followup.repair"] = followupMessage("为什么等待?", followupRepair(zerr));
-  out["fin.viewpoint.repair.syntax"] = followupRepair(new SyntaxError("x"));
-  out["fin.viewpoint.repair.error"] = followupRepair(new Error("有数字无法从该条引用核实。"));
-  out["fin.viewpoint.repair.unknown"] = followupRepair("x");
   out["fin.coach.author-post"] = coachMessage(true, JSON.stringify({ date: "2020-01-02", action: "open" }));
   out["fin.coach.default"] = coachMessage(false, "{}");
-  out["fin.persona.retry"] = journalRetryMessage("原提示\n第二行", "stocks 缺依据");
+  out["fin.persona.retry"] = "原提示\n第二行\n" + renderPrompt("finance.persona.retry", { error: "stocks 缺依据" });
   out["fin.review.format-retry"] = formatRetryMessage("原分段提示");
 
   // ================================================================ 第三批(prompts-3)

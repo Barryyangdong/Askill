@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { attitudeOf, mentorBoard, mentorLedger, mentorPersonaView, scriptVerdicts, type BoardDeps } from "../src/finance/mentor_board.ts";
+import { attitudeOf, mentorLedger, mentorPersonaView, scriptVerdicts, type BoardDeps } from "../src/finance/mentor_board.ts";
 import { readMentorPersona } from "../src/finance/mentor_persona.ts";
 import { savedDates } from "../src/finance/mentor_journal.ts";
 import { mentorRoute } from "../src/finance/mentors.ts";
@@ -47,53 +47,21 @@ test("态度由模式适配推出：有条件齐 → 可出手；只有差一步
   assert.equal(attitudeOf(undefined), "未看盘");
 });
 
-test("圆桌只列有档案的人物；不给日期取最新手记那天，没写的人标未看盘", async t => {
-  const ctx = setup(t);
-  const people = [{ id: "tuixue", name: "退学炒股" }, { id: "tgb-464623", name: "乔帮主" }, { id: "tgb-0", name: "无档案" }];
-  assert.deepEqual((await mentorBoard(ctx, people)).mentors.map(m => [m.id, m.attitude]), [["tuixue", "未看盘"], ["tgb-464623", "未看盘"]]);
-  save(ctx, "tuixue", "2026-11-27", reading(["不适用"]));
-  save(ctx, "tuixue", "2026-11-30", reading(["差一步", "不适用"]));
-  const board = await mentorBoard(ctx, people);
-  assert.equal(board.date, "2026-11-30");
-  const [tuixue, qiao] = board.mentors as Record<string, unknown>[];
-  assert.deepEqual([tuixue.attitude, tuixue.stageName, tuixue.core, tuixue.watch, tuixue.near, tuixue.ready],
-    ["等信号", persona.cycle.stages[0].name, "算力是核心。", ["全筑股份"], 1, 0]);
-  assert.deepEqual([qiao.attitude, qiao.lastDate, qiao.stageName], ["未看盘", null, undefined]);
-  assert.equal((await mentorBoard(ctx, people, "2026-11-27")).mentors[0].attitude, "不做");
-  await assert.rejects(mentorBoard(ctx, people, "2026-13-40"), /交易日格式/);
-});
-
-test("完整档案：没有档案返回 available:false；本机有原帖索引时只把档案用到的编号对成网址", async t => {
+test("完整档案：没有档案返回 available:false；出处来自随仓库发布的 sources 文件，只有日期和网址", async t => {
   const ctx = setup(t);
   assert.deepEqual(await mentorPersonaView(ctx, "tgb-0"), { available: false });
-  const bare = await mentorPersonaView(ctx, "tuixue");
-  assert.ok(bare.available && bare.sources === null && bare.refCount > 10);
-  assert.equal(bare.persona.modes.length, persona.modes.length);
+  const view = await mentorPersonaView(ctx, "tuixue");
+  assert.ok(view.available && view.sources && view.refCount > 10);
+  assert.equal(view.persona.modes.length, persona.modes.length);
   const used = persona.principles[0].refs[0];
-  fs.mkdirSync(path.join(ctx.dataRoot, "mentor-raw", "tuixue"), { recursive: true });
-  fs.writeFileSync(path.join(ctx.dataRoot, "mentor-raw", "tuixue", "index.json"), JSON.stringify([
-    { i: used, date: "2017-08-07 19:30", url: "https://m.tgb.cn/a/demo" },
-    { i: 99999, date: "2017-08-08 10:00", url: "https://m.tgb.cn/a/unused" },
-    { i: persona.principles[0].refs.at(-1), date: "2017-08-09", url: "javascript:alert(1)" },
-  ]));
-  const linked = await mentorPersonaView(ctx, "tuixue");
-  assert.ok(linked.available && linked.sources);
-  assert.equal(linked.sources.total, 3);
-  assert.deepEqual(linked.sources.links[String(used)], { date: "2017-08-07 19:30", url: "https://m.tgb.cn/a/demo" });
-  assert.equal(linked.sources.links["99999"], undefined);
-  assert.ok(Object.values(linked.sources.links).every(l => l.url.startsWith("https://")));
+  assert.match(view.sources.links[String(used)]?.url ?? "", /^https?:\/\//);
+  assert.ok(Object.values(view.sources.links).every(l => /^https?:\/\//.test(l.url) && !("text" in l)));
 });
 
-test("换一个存储：原帖索引和手记从新存储读，原数据目录下不落文件", async t => {
+test("换一个存储：手记从新存储读，原数据目录下不落文件", async t => {
   const { filesUnder, swapStore } = await import("./helpers/swap_store.ts");
   const ctx = setup(t);
   const other = swapStore(t, ctx.dataRoot);
-  const used = persona.principles[0].refs[0];
-  fs.mkdirSync(path.join(other, "mentor-raw", "tuixue"), { recursive: true });
-  fs.writeFileSync(path.join(other, "mentor-raw", "tuixue", "index.json"), JSON.stringify([{ i: used, date: "2017-08-07 19:30", url: "https://m.tgb.cn/a/demo" }]));
-  const linked = await mentorPersonaView(ctx, "tuixue");
-  assert.ok(linked.available && linked.sources);
-  assert.deepEqual(linked.sources.links[String(used)], { date: "2017-08-07 19:30", url: "https://m.tgb.cn/a/demo" });
   save({ dataRoot: other }, "tuixue", "2026-11-30", reading(["可出手"]));
   assert.deepEqual(await savedDates(ctx as never, "tuixue"), ["2026-11-30"]);
   assert.deepEqual(filesUnder(ctx.dataRoot), []);
@@ -143,17 +111,10 @@ test("对账：盘面读数取不到、超出窗口、下一日没写手记都�
   assert.deepEqual(await mentorLedger(ctx, "tgb-0", { now }), { available: false });
 });
 
-test("路由：/mentors/board、/mentors/board/<日期>、/mentors/<id>/persona", async t => {
+test("路由：/mentors/<id>/persona；圆桌 /mentors/board 已删", async t => {
   const ctx = setup(t);
-  save(ctx, "tuixue", "2026-11-30", reading(["条件齐"]));
   const call = (parts: string[]) => mentorRoute(ctx, "GET", parts, async () => ({}));
-  const board = await call(["board"]) as { date: string; mentors: { id: string; attitude: string }[] };
-  assert.equal(board.date, "2026-11-30");
-  assert.equal(board.mentors.find(m => m.id === "tuixue")?.attitude, "可出手");
-  assert.ok(!board.mentors.some(m => m.id === "tgb-0"));
-  const earlier = await call(["board", "2026-11-27"]) as typeof board;
-  assert.equal(earlier.mentors.find(m => m.id === "tuixue")?.attitude, "未看盘");
-  await assert.rejects(call(["board", "not-a-date"]), /交易日格式/);
+  await assert.rejects(call(["board"]), /没有找到该人物资料包/);
   // 所有在册人物都已有档案；不在册的编号在路由层直接拒绝
   await assert.rejects(call(["tgb-0", "persona"]), /没有找到该人物资料包/);
   const view = await call(["tuixue", "persona"]) as { available: boolean; persona: { name: string } };

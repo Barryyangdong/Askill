@@ -3,6 +3,8 @@ import { parseBatch } from './symbolSearch';
 
 export type ModeFit = '条件齐' | '差一步' | '不适用';
 export interface JournalReading {
+  /** 开口第一句；旧版手记没有 */
+  line?: string;
   stageId: string;
   stageWhy: string;
   core: string;
@@ -27,6 +29,8 @@ export interface JournalEntry {
   /** 生成时缺了哪些资料、为什么 */
   gaps: string[];
   edition: string;
+  /** 盯的票 → 代码 */
+  watchCodes?: Record<string, string>;
 }
 export interface JournalDay { date: string; versions: number; latest: JournalEntry }
 export interface JournalPersona {
@@ -60,39 +64,6 @@ export function shortModeTitle(title: string): string {
 /** 默认展开哪条打法：按档案顺序第一条「差一步」或「条件齐」的；都不适用就第一条 */
 export function defaultMode<T extends {fit: ModeFit}>(modes: T[]): T | undefined {
   return modes.find(m => m.fit !== '不适用') ?? modes[0];
-}
-
-const ORDINALS = '一二三四五六七八九十';
-/**
- * 把一整段按「一，…二，…」或分号拆成几条。只在序号从「一」起连续、至少两条时才拆；拆不出来返回 null，调用方原样显示。
- * 序号前面的引子（「今天不碰这些：」）留在 lead 里。
- */
-export function splitPoints(text: string): {lead: string; items: string[]} | null {
-  const marks: {at: number; end: number}[] = [];
-  const pattern = /(^|[。；;！？!?：:\s])([一二三四五六七八九十])[，、．.：:]/g;
-  for (const m of text.matchAll(pattern)) {
-    if (m[2] !== ORDINALS[marks.length]) continue;
-    marks.push({at: m.index + m[1]!.length, end: m.index + m[0].length});
-  }
-  if (marks.length >= 2) {
-    const items = marks.map((mark, i) => text.slice(mark.end, marks[i + 1]?.at ?? text.length).trim().replace(/[；;]$/, '')).filter(Boolean);
-    if (items.length === marks.length) return {lead: text.slice(0, marks[0]!.at).trim(), items};
-  }
-  const parts = text.split(/[；;]/).map(s => s.trim()).filter(Boolean);
-  return parts.length >= 2 ? {lead: '', items: parts} : null;
-}
-
-/** 把一句话切成文字和数字两种片段：数字（含时间、日期、百分比）交给等宽数字样式 */
-export function numberParts(text: string): {text: string; num: boolean}[] {
-  const out: {text: string; num: boolean}[] = [];
-  let last = 0;
-  for (const m of text.matchAll(/\d+(?:[.:\-/]\d+)*%?/g)) {
-    if (m.index > last) out.push({text: text.slice(last, m.index), num: false});
-    out.push({text: m[0], num: true});
-    last = m.index + m[0].length;
-  }
-  if (last < text.length) out.push({text: text.slice(last), num: false});
-  return out;
 }
 
 /** 第一句和其余：定性带里第一句当结论，其余当依据 */

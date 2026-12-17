@@ -34,6 +34,7 @@ import { Delta } from "./ui/Delta";
 import { MarketBadge } from "./ui/MarketBadge";
 import { DrawerCharts } from "./StockDrawerCharts";
 import { formatCombo, isImeComposing } from "../../../core/lib/hotkeys";
+import { StockTakesCard } from "@/mentor/StockTakesCard";
 import { DossierChips, DossierSummary, hasDossier, useStockDossier } from "@/stock/Dossier";
 
 export const DRAWER_WIDTH = 480;
@@ -44,6 +45,9 @@ export const CLOSE_MS = 140;
 export const KEEP_OPEN = `${STOCK_TARGET},[data-stock-keep],#ai-dock,[data-overlay-open],[role="dialog"],[role="menu"],[role="listbox"],[data-radix-popper-content-wrapper]`;
 /** 按下到松开挪了这么多像素就是在拖（选字、拖面板），不关 */
 const DRAG_PX = 6;
+
+/** 游资的看法说的是最新一天的盘：翻到往日时不摆，免得拿后来的话对过去的图；复盘当天点开照常有 */
+export const takesShown = (day: string | undefined, latest: string): boolean => !day || day >= latest;
 
 /**
  * 这一下点击该不该关抽屉：点在抽屉里、点在 KEEP_OPEN 上、拖动了、这一下点击里又打开了一只（seq 变了），都不关。
@@ -280,6 +284,10 @@ function DrawerBody({ symbol, meta, onClose }: { symbol: string; meta: StockMeta
         {meta.reason && !dossier.data && <p className="px-3 pt-1.5 text-caption text-2">{meta.date ? `${meta.date.slice(5)} ` : ""}涨停原因：{meta.reason}</p>}
         <DossierSummary symbol={symbol} date={dossierDay} />
       </section> : null}
+      {hasDossier(symbol) && takesShown(dossierDay, td.latest) && <section className="border-b border-line">
+        <h3 className="px-3 pt-2 text-caption font-semibold text-2">游资怎么看</h3>
+        <StockTakesCard symbol={symbol} />
+      </section>}
       <section className="px-3 py-2">
         <h3 className="mb-1 text-caption font-semibold text-2">所属题材</h3>
         {themeRows.length
