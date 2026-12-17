@@ -31,6 +31,11 @@ test("每份人格档案都过 personaSchema，文件名就是编号，档案里
   }
 });
 
+test("档案和出处都是完整的 UTF-8：断了半个字会在页面上显示成乱码", () => {
+  for (const sub of ["personas", "sources"]) for (const name of fs.readdirSync(path.join(dir, sub)))
+    assert.doesNotThrow(() => new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(path.join(dir, sub, name))), `${sub}/${name}`);
+});
+
 test("识别色：每位的色相互不相同，按色相排开后相邻两位至少差 4（首尾也算相邻）", () => {
   const hues = personaIds.map(id => ({ id, hue: readMentorPersona(repoRoot, id)!.card.hue })).sort((a, b) => a.hue - b.hue);
   assert.equal(new Set(hues.map(h => h.hue)).size, hues.length, "色相有重复");
