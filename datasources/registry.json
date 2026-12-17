@@ -4158,7 +4158,7 @@
         "date": null,
         "top": 10
       },
-      "notes": "计算型端点:取数层确定性计算(非 calc DAG),移植自 Vibe AStock v2.0.0;信封 extra.result 是完整结构化结果、extra.text 是给模型读的文字版、extra.computation 记参数供复算。涨停原因配了 IWENCAI_API_KEY 先问问财(用列名日期核对场次),问财出错或没配走同花顺涨停揭秘(逐行核对封板时间,不含北交所);取不到原因整棵树不可用,不拿行业分类冒充题材。已收盘的日子长期缓存;没收盘的那一天一律 partial。top 3–30"
+      "notes": "计算型端点:取数层确定性计算(非 calc DAG),移植自 Vibe AStock v2.0.0;信封 extra.result 是完整结构化结果、extra.text 是给模型读的文字版、extra.computation 记参数供复算。涨停原因配了 IWENCAI_API_KEY 先问问财(用列名日期核对场次),问财出错或没配走同花顺涨停揭秘(按封板时间核对是这一天的名单,不含北交所);取不到原因整棵树不可用,不拿行业分类冒充题材。已收盘的日子长期缓存;没收盘的那一天一律 partial。top 3–30"
     },
     {
       "market": [

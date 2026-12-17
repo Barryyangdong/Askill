@@ -21,6 +21,8 @@ fbt 首封 / lbt 最后封板 / zbc 开板次数 / lbc 连板数 / hybk 行业 /
 逐只比对的依据(2026-11-20 ~ 12-16 共 19 个交易日,东财定稿 vs 同花顺):涨停 / 炸板 / 跌停的沪深名单逐日一致
 (炸板池有 2 天东财多 1 只);首封时间 1667/1671 一致(其余差几秒);封单金额 1669/1671 差 2% 以内;流通市值、换手率、
 价格、涨跌幅全部一致;连板数按前一天定稿名单推 1524/1526 一致;开板次数 334/1671、几天几板 79/1671 对不上。
+盘中(2026-12-17 09:24–10:05,两家每 10 秒各取一次):新出现的 59 只里 56 只同花顺晚 11 秒以内、2 只晚 20 秒,
+所以盘中东财没取到也用同花顺顶上;封板不到 10 秒就开板的票,同花顺的涨停名单里没有、炸板名单里和东财同时有。
 """
 from __future__ import annotations
 
@@ -322,7 +324,7 @@ def pending_days() -> list[dict]:
 
 # ---------------------------------------------------------------- 同花顺
 def ths_rows(kind: str, d8: str) -> list[dict]:
-    """同花顺某天某一池的沪深名单(翻页取全)。涨停 / 炸板逐行核对首次封板时间属于这一天;跌停池没有时间,
+    """同花顺某天某一池的沪深名单(翻页取全)。涨停 / 炸板按封板时间核对是这一天的(见 _ths_dated);跌停池没有时间,
     靠同一天的涨停池先核对过日期(上游对没数据的日子回空名单,不拿别的日子顶)。取不全、对不上一律抛错,不交半份。"""
     k = KINDS[kind]
     if not k.ths_path:
@@ -350,9 +352,6 @@ def ths_rows(kind: str, d8: str) -> list[dict]:
             code = str((row or {}).get("code") or "")
             if len(code) != 6 or not code.isdigit() or code in seen:
                 raise RuntimeError(f"同花顺{k.label}有重复或无效代码,分页不完整")
-            if kind in ("zt", "zb"):
-                if _day_of(row.get("first_limit_up_time")) != d8:
-                    raise RuntimeError(f"同花顺{k.label}里 {code} 的首次封板时间不在 {d8},不是这一天的名单")
             seen.add(code)
             out.append(row)
         if len(seen) >= total:
@@ -361,7 +360,22 @@ def ths_rows(kind: str, d8: str) -> list[dict]:
             break
     else:
         raise RuntimeError(f"同花顺{k.label}翻页超过上限,不交半份名单")
-    return out
+    return _ths_dated(k.label, out, d8) if kind in ("zt", "zb") else out
+
+
+_THS_STAMPS = ("first_limit_up_time", "last_limit_up_time")
+
+
+def _ths_dated(label: str, rows: list[dict], d8: str) -> list[dict]:
+    """同花顺涨停 / 炸板名单是不是这一天的(请求参数不算日期证据):有一只的封板时间在这一天就是 —— 上游拿别的日子顶的话,
+    整份都是那天的,不会混进一只这一天的。刚封板的那一行头十几秒封板时间还是空的(2026-12-17 盘中每 10 秒取一次,
+    41 分钟里碰上 7 次;10:38 抓到 000678:首封、末封、开板次数、板型都是 null。原来逐行核对,一行对不上整份不收),
+    这一行照收,封板时间当没有;为保险,0 或别的日子的时刻一样当没有,不读成别的时刻。
+    一只都不在这一天(都是别的日子,或者都没有时间),整份不收。"""
+    if rows and not any(_day_of(r.get(f)) == d8 for r in rows for f in _THS_STAMPS):
+        raise RuntimeError(f"同花顺{label}里没有一只的封板时间在 {d8},不是这一天的名单")
+    return [r if all(_day_of(r.get(f)) == d8 for f in _THS_STAMPS)
+            else {**r, **{f: None for f in _THS_STAMPS if _day_of(r.get(f)) != d8}} for r in rows]
 
 
 def _ths_em_row(kind: str, r: dict) -> dict:

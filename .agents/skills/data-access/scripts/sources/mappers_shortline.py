@@ -74,6 +74,13 @@ class _Acc:
                    degraded="；".join(self.degraded) or None)
 
 
+def _waiting_only(res: dict, missing: list[dict], waiting: list[dict]) -> dict:
+    """缺的全是还没到发布时刻的(当天、池子还没定稿时同花顺还没写的涨停原因):信封标 not_yet_published,来源健康不算故障。"""
+    if missing and all(any(m is w for w in waiting) for m in missing):
+        res["extra"] = {**(res.get("extra") or {}), "not_yet_published": True}
+    return res
+
+
 def _src_note(d: dict) -> str:
     return "定稿记录（东财昨日涨停池当日表现）" if d.get("source") == "settled" else "腾讯实时行情兜底（已核对行情时间属于这一天）"
 
@@ -556,6 +563,7 @@ def shortline_board_ladder_map(result: dict, ctx: dict) -> dict:
     day, prev = result["date"], result.get("prev_date")
     a = _Acc(ctx, day)
     lad: dict = result.get("ladder") or {}
+    waiting: list[dict] = []   # 当天、池子还没定稿时同花顺还没写的涨停原因
     if a.block("board_ladder", lad):
         a.num("limit_up_count", lad.get("total_limit_up"), "只", note="东财涨停池只数")
         a.num("ladder_highest", lad.get("highest"), "板")
@@ -582,14 +590,18 @@ def shortline_board_ladder_map(result: dict, ctx: dict) -> dict:
             a.missing.append({"field": "ladder_fell_ret", "period": day,
                               "reason": f"{len(unknown)} 只昨天涨停、今天没再涨停的票当天表现没取到（{_codes(unknown)}）"})
         if lad.get("reason_missing"):
-            a.missing.append({"field": "ladder_stock_reason", "period": day,
-                              "reason": f"{len(lad['reason_missing'])} 只沪深涨停股没有涨停原因（{_codes(lad['reason_missing'])}）"})
+            cnt, codes = len(lad["reason_missing"]), _codes(lad["reason_missing"])
+            if lad.get("reason_pending"):
+                waiting.append({"field": "ladder_stock_reason", "period": day, "reason": f"{cnt} 只沪深涨停股同花顺还没写涨停原因（{codes}）"})
+                a.missing.append(waiting[-1])
+            else:
+                a.missing.append({"field": "ladder_stock_reason", "period": day, "reason": f"{cnt} 只沪深涨停股没有涨停原因（{codes}）"})
         if not lad.get("reason_available"):
             a.missing.append({"field": "ladder_stock_reason", "period": day, "reason": lad.get("reason_note") or "涨停原因没取到"})
     extra = {"date": day, "prev_date": prev, "settled": result.get("settled"), "text": render_board_ladder(result), "result": result,
              "computation": _computation("shortline_boards.build_board_ladder", {"date": day},
                                          "池子取东财涨停 / 炸板 / 跌停 / 昨日涨停池,原因取问财(配了 IWENCAI_API_KEY)或同花顺涨停揭秘")}
-    return a.finish(bool(result.get("settled")), extra, "连板天梯没算出来")
+    return _waiting_only(a.finish(bool(result.get("settled")), extra, "连板天梯没算出来"), a.missing, waiting)
 
 
 # ---------------------------------------------------------------- 题材轮动
@@ -599,6 +611,7 @@ def shortline_theme_rotation_map(result: dict, ctx: dict) -> dict:
     day = result["date"]
     a = _Acc(ctx, day)
     rot: dict = result.get("rotation") or {}
+    waiting: list[dict] = []   # 当天、池子还没定稿时同花顺还没写的涨停原因
     if a.block("theme_rotation", rot):
         dates = rot["dates"]
         span = f"{dates[0]}..{dates[-1]}"
@@ -609,8 +622,11 @@ def shortline_theme_rotation_map(result: dict, ctx: dict) -> dict:
             else:
                 a.missing.append({"field": "rotation_day", "period": d["date"], "reason": d["reason"]})
             if d.get("unknown"):
+                why = "同花顺还没写涨停原因" if d.get("unknown_pending") else "没有涨停原因"
                 a.missing.append({"field": "rotation_day", "period": d["date"],
-                                  "reason": f"{d['unknown']} 只沪深涨停股没有涨停原因：这天没出现的题材按缺数处理，出现的只数是下限"})
+                                  "reason": f"{d['unknown']} 只沪深涨停股{why}：这天没出现的题材按缺数处理，出现的只数是下限"})
+                if d.get("unknown_pending"):
+                    waiting.append(a.missing[-1])
         for t in rot.get("themes") or []:
             k = t["tag"]
             for d, v, rk in zip(dates, t["series"], t["ranks"]):   # 缺数的那天是 None,a.num 不写
@@ -622,4 +638,4 @@ def shortline_theme_rotation_map(result: dict, ctx: dict) -> dict:
     extra = {"date": day, "days": result.get("days"), "settled": result.get("settled"), "text": render_theme_rotation(result), "result": result,
              "computation": _computation("shortline_boards.build_theme_rotation", {"date": day, "days": result.get("days")},
                                          "每天的东财涨停池 + 问财(配了 IWENCAI_API_KEY)或同花顺涨停揭秘的涨停原因")}
-    return a.finish(bool(result.get("settled")), extra, "题材轮动没算出来")
+    return _waiting_only(a.finish(bool(result.get("settled")), extra, "题材轮动没算出来"), a.missing, waiting)
