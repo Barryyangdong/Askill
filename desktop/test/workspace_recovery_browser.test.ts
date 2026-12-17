@@ -60,11 +60,13 @@ test("从真实路由恢复台账、用键盘收起助手、打开原日历记�
   await page.getByRole("button", { name: "重新检测", exact: true }).waitFor();
   assert.equal(await page.getByText("本机状态未取得", { exact: true }).count(), 3);
   assert.equal(await page.locator("main").evaluate(el => el.scrollWidth <= el.clientWidth), true);
-  // 手机顶栏只留标题、交易日和搜索：AI 键盘操作这一段在桌面宽度下测
+  // 顶栏工具菜单进入非模态侧栏，Esc 收起后焦点应回到原入口。
   await page.setViewportSize({ width: 1440, height: 900 });
-  // 2026-11：AI 改成顶栏按钮 + 非模态侧栏（不是 dialog）；点开焦点进侧栏，Esc 收起并把焦点还给按钮
-  const trigger = page.locator("button[aria-controls=ai-dock]").filter({ hasText: /^AI/ }).first();
+  const trigger = page.getByRole("button", {name: "AI 工具", exact: true});
   await trigger.click();
+  const tools = page.getByRole("dialog", {name: "AI 工具", exact: true});
+  await tools.getByRole("button", {name: /^(问当前页|AI 对话)/}).click();
+  await tools.waitFor({state: "hidden"});
   const dialog = page.locator("#ai-dock");
   await dialog.waitFor();
   // 非模态：焦点进侧栏（没接 AI 时落在「接入 AI」上），但不圈住焦点，Tab 可以回到页面

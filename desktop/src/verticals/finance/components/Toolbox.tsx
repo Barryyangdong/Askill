@@ -21,7 +21,7 @@ function Choice({icon: Icon, name, description, badge, choose, active}: {
     <span>{description}</span>
   </button>;
 }
-export default function Toolbox({task, source, close}: {task?: StockTask; source: ToolSource; close: () => void}) {
+export default function Toolbox({task, source, close: unmount}: {task?: StockTask; source: ToolSource; close: () => void}) {
   const location = useLocation();
   const navigate = useNavigate();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -40,6 +40,11 @@ export default function Toolbox({task, source, close}: {task?: StockTask; source
   const entered = access.guest ? (/^\d{6}$/.test(value) ? value : null) : picked ?? directCode(value);
   const code = editing ? entered : stock?.symbol;
   const cn = code && /^\d{6}$/.test(code) ? code : null;
+  function close() {
+    // 先让原生对话框把焦点还给入口，侧栏才能记住关闭后的返回位置。
+    dialog.current?.close();
+    unmount();
+  }
   const focusSearch = () => requestAnimationFrame(() => dialog.current?.querySelector("input")?.focus());
   useEffect(() => {
     const node = dialog.current!;
