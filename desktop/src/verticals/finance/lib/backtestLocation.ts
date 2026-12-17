@@ -1,8 +1,12 @@
+import { backtestSymbol } from "./researchTools.ts";
 import { readDraft, writeDraft } from "./drafts.ts";
 
 /** Keep experiment context stable while a detached turn starts or resumes. */
 export function backtestSourceKey(params:URLSearchParams):string {
- return JSON.stringify(['pattern','mode','version'].map(key=>params.get(key)??''));
+ const parts = ['pattern','mode','version'].map(key=>params.get(key)??'');
+ const symbol = backtestSymbol(params);
+ if (symbol) parts.push(symbol);
+ return JSON.stringify(parts);
 }
 export function backtestJobParams(params:URLSearchParams,job?:string):URLSearchParams {
  const next=new URLSearchParams(params);

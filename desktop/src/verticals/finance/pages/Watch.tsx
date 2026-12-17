@@ -158,7 +158,7 @@ export function Watch({ date: dateProp, stage: stageProp }: WatchProps = {}) {
       {locked ? <LockScreen page="board" /> : (
         <WatchDataProvider value={data}>
           {replay && <><ReplayBar replay={replay} /><ReplaySnapshot replay={replay} frame={data.frame} /></>}
-          <TemplateBar />
+          <TemplateBar live={!date && !replay} />
           {!date && template.items.length > 0 && <WatchSession data={data} refresh={refresh} />}
           <div ref={captureRef} className="watch-capture" data-watch-capture>
             {(template.deck ?? template.builtin) && <MarketDeck data={data} items={template.items} />}

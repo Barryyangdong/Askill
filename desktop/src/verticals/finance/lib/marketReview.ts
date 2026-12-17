@@ -190,6 +190,8 @@ export interface ShortTerm {
   lianban: number | null;
   /** 今天的涨停按连板数分层:首板 / 2 板 / 3 板 / 4 板及以上 */
   ladder: { boards: number; count: number; plus: boolean }[];
+  /** 仅在涨停池完整返回时保留该池自身统计数，供名单与汇总交叉核验。 */
+  completePoolCount?: number | null;
   /** 今天涨停池全部个股,连板数 → 首封早的在前 */
   stocks: PoolStock[];
   label: string;
@@ -306,6 +308,7 @@ export function parseShortTerm(page: PageResult | null, reasons = parseReasons(b
     date: dataDay(sent) ?? dataDay(zt) ?? dataDay(yzt),
     dates: { sentiment: dataDay(sent), zt: dataDay(zt), yzt: dataDay(yzt) },
     zt: ztN, zb: zbN, dt: dtN,
+    completePoolCount: ztBlock?.status === "ok" ? num(scalar(zt, "limit_up_pool_count")) : null,
     sealRate: ratio(ztN, ztN === null || zbN === null ? null : ztN + zbN),
     maxBoards,
     lianban: zt ? known.filter((s) => s.boards! >= 2).length : null,

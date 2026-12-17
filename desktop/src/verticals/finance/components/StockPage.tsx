@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { watchHref } from "@/lib/researchTools";
 import { useSearchParams } from "react-router-dom";
 import { Check, Loader2, Plus, ChevronRight } from "lucide-react";
 import "../pages/stockPage.css";
@@ -112,7 +113,7 @@ export function StockFocus({symbol,records,hide}:{symbol:string;records:Record<s
   if(!reason&&!all.length&&!watch)return null;
   const label=(value:unknown)=>value?(hide?"••••":String(value)):"待补充";
   const href=(r?:LedgerRecord)=>r?`/observations?id=${encodeURIComponent(r.id)}`:`/observations?symbol=${symbol}`;
-  return <section aria-label="关注跟踪" className="mb-2 grid gap-3 rounded-lg border border-line bg-layer px-3 py-2 text-caption md:grid-cols-[2fr_1fr_1fr]">
+  return <section aria-label="关注跟踪" className="sp-focus mb-2 grid gap-3 rounded-lg border border-line bg-layer px-3 py-2 text-caption md:grid-cols-[2fr_1fr_1fr]">
     <div className="min-w-0"><span className="text-3">关注理由</span><p className="truncate text-1" title={label(reason)}>{label(reason)}</p></div>
     <Link to={href(last)} className="min-w-0"><span className="text-3">最近判定 · 反证 {all.filter(r=>r.type==="falsifier"&&r.status==="broken").length}</span>
       <p className="truncate text-1">{last?`${last.judged_at||""} ${verdictLabel(last.type,last.status)} · ${label(last.statement)}`:"暂无判定"}</p></Link>
@@ -280,7 +281,7 @@ export function StockPage({ route }: { route: StockRoute }) {
     : key === "debate" && lastDebate && !debateBusy ? `${TAB_LABEL.debate} · ${shortDay(lastDebate.ts)}` : TAB_LABEL[key];
   const watchStocks = watch.filter(code => code !== symbol && !recentStocks.some(r => r.id === code)).slice(0, 12);
 
-  return <div className="sp-page">
+  return <div className="sp-page" data-research={tab === "research" || tab === "debate" || undefined}>
     <PageHeader className="sp-head" titleClassName="sp-identity" actionsLabel="个股工具" actionsClassName="sp-actions"
       title={symbol ? (stockName || dossier.data?.name || symbol) : "个股"}
       status={symbol ? <>
@@ -305,9 +306,9 @@ export function StockPage({ route }: { route: StockRoute }) {
         <SymbolSearch value={input} onChange={setInput} onPick={m => select(m.symbol, true)} onEnter={() => select(input)}
           placeholder={symbol ? "切换股票 / 代码 / 拼音" : "名称、代码、拼音"} ariaLabel="选择个股" title="A 股、港股（00700）和美股（AAPL）都可以" className="sp-search" />
         {symbol && <ToolbarGroup>
-          <IconButton label={inWatch ? "已加入自选" : "加入自选"} icon={inWatch ? <Check /> : <Plus />} busy={watchBusy} primary={!inWatch}
-            disabled={watchState !== "ready" || watchBusy || inWatch} onClick={() => void addWatch()}>
-            <span className="sp-btn-text">{inWatch ? "已加入自选" : watchBusy ? "保存中…" : "加入自选"}</span>
+          <IconButton label={inWatch ? "查看自选" : "加入自选"} to={inWatch ? watchHref(symbol) : undefined} icon={inWatch ? <Check /> : <Plus />} busy={watchBusy} primary={!inWatch}
+            disabled={watchState !== "ready" || watchBusy} onClick={inWatch ? undefined : () => void addWatch()}>
+            <span className="sp-btn-text">{inWatch ? "查看自选" : watchBusy ? "保存中…" : "加入自选"}</span>
           </IconButton>
         </ToolbarGroup>}
       </>} />
@@ -387,7 +388,7 @@ export function StockPage({ route }: { route: StockRoute }) {
           </>}
         </div>
 
-        {asOf && (tab==="research"||tab==="debate") && <p role="status" className="panel p-4 text-body text-2">研究和辩论按发起时的资料生成，无法还原 {asOf} 当时的完整证据。<button type="button" className="sp-link ml-2" onClick={backToLatest}>回到最新</button></p>}
+        {asOf && (tab==="research"||tab==="debate") && <p role="status" className="panel p-4 text-body text-2">研究和辩论按发起时的资料生成，无法还原 {asOf} 当时的完整证据。<button type="button" className="sp-link ml-2" onClick={backToLatest}>切换至最新资料，继续{tab === "debate" ? "辩论" : "研究"}</button></p>}
         <div hidden={!!asOf || tab !== "research"}>
           {mounted.has("research") && (live || researchBusy) && <StockResearch symbol={symbol} name={stockName} picked={picked.current.has(symbol)} active={live && tab === "research"}
             explicit={!!requested} onSymbol={code => setQuery({ symbol: code }, false)} onBusy={setResearchBusy} />}

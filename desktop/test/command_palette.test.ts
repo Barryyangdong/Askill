@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { flattenGroups, rankCommands, scoreItem, type CommandItem } from "../src/core/lib/commandSearch.ts";
 import { COMMANDS, GROUPS, GROUP_ORDER, pageItems } from "../src/verticals/finance/lib/commandItems.ts";
+import { visibleStock, stockTaskHref } from "../src/verticals/finance/lib/researchTools.ts";
 import { addRecent } from "../src/verticals/finance/lib/recents.ts";
 
 const NOW = Date.parse("2026-11-30T10:00:00+08:00");
@@ -118,4 +119,26 @@ test("最近访问：同一对象挪到最前，最多 24 条", () => {
   assert.deepEqual(list.map((x) => `${x.kind}:${x.id}`), ["stock:600519", "page:/watch"]);
   for (let i = 0; i < 40; i += 1) list = addRecent(list, { kind: "stock", id: String(i), label: String(i) }, 10 + i);
   assert.equal(list.length, 24);
+});
+
+test("研究工具按任务可搜，只有当前明确的标的才能直达", () => {
+  const top = (q: string) => rankCommands([...pageItems(), ...COMMANDS], q, GROUP_ORDER)[0]?.items[0]?.id;
+  assert.equal(top("AI能做什么"), "cmd:ai-tools");
+  assert.equal(top("研究工具"), "cmd:ai-tools");
+  assert.equal(top("战法回测"), "/modes/tactics");
+  assert.equal(top("首板回测"), "/modes/tactics?preset=first_board");
+  assert.equal(top("游资案例"), "/distillation");
+
+  const loc = { pathname: "/shortline", search: "?symbol=600001&date=2026-12-16", hash: "" };
+  assert.equal(visibleStock(loc, null, false), null);
+  const drawer = { symbol: "600002", meta: { date: "2026-12-15" } };
+  assert.equal(visibleStock(loc, drawer, true), null);
+  assert.equal(visibleStock({ ...loc, pathname: "/workbench" }, null, false)?.symbol, "600001");
+  assert.equal(visibleStock({ ...loc, pathname: "/s/600003" }, drawer, false)?.symbol, "600002");
+  for (const mode of ["research", "debate"] as const) {
+    const href = new URL(stockTaskHref(mode, drawer, loc), "https://test.invalid");
+    assert.equal(href.searchParams.get("tab"), mode);
+    assert.equal(href.searchParams.get("symbol"), "600002");
+    assert.equal(href.searchParams.get("date"), "2026-12-15");
+  }
 });

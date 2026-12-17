@@ -90,3 +90,17 @@ dialog.day-compare {
   .market-header .ps-open svg {display:none}
   .market-header .day-compare-open {padding-inline:6px}
 }
+
+.dc-frame[hidden] {display:none}
+.dc-list-open {display:inline-flex;align-items:center;gap:5px;color:hsl(var(--accent));padding:4px 0;margin-block:-4px}
+.dc-list-open span {font-size:11px;border-bottom:1px solid currentColor}
+.day-compare header .dc-back {margin-left:0}
+.dc-roster-intro {padding:4px 20px 13px;color:hsl(var(--text-2));font-size:var(--fs-caption)}
+.dc-roster button {display:grid;grid-template-columns:minmax(72px,1fr) 1fr .7fr auto;align-items:center;gap:6px;width:100%;min-height:44px;padding:7px 20px;text-align:left;border-top:1px solid hsl(var(--line))}
+.dc-roster strong {font-weight:550;overflow-wrap:anywhere}
+.dc-roster span {color:hsl(var(--text-2));font-size:var(--fs-caption)}
+@media(max-width:420px) {
+  .dc-roster button {padding:7px 12px;gap:4px}
+  .dc-roster-intro {padding:3px 14px 10px}
+  .dc-list-open {flex-direction:column;gap:0;line-height:17px;min-width:42px}
+}

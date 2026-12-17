@@ -104,7 +104,7 @@ export function SymbolSearch({ value, onChange, onPick, onEnter, markets, placeh
       if (e.key === "ArrowUp") { e.preventDefault(); setHi((i) => (i - 1 + matches.length) % matches.length); return; }
       if (e.key === "Enter") { e.preventDefault(); pick(matches[hi] ?? matches[0]!); return; }
     }
-    if (e.key === "Escape") { setOpen(false); return; }
+    if (e.key === "Escape") { if (open) e.preventDefault(); setOpen(false); return; }
     if (e.key === "Enter") { e.preventDefault(); onEnter?.(); }
   };
 
@@ -180,13 +180,13 @@ export function SymbolSearch({ value, onChange, onPick, onEnter, markets, placeh
             </li>
           ))}
         </ul>,
-        document.body,
+        box.current?.closest("dialog") ?? document.body,
       )}
       {empty && place && createPortal(
         <div style={place} className="z-50 floating px-3 py-2 text-caption text-3">
           {markets?.length ? `没找到${markets.map((m) => MARKET_TAG[m]).join(" / ")}里匹配的标的` : "没找到匹配的标的"}，也可以直接输入代码
         </div>,
-        document.body,
+        box.current?.closest("dialog") ?? document.body,
       )}
     </div>
   );

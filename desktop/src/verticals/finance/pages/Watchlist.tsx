@@ -5,7 +5,7 @@ import { StockLink } from "@/components/StockLink";
 import { openStock, useStockDrawer } from "@/lib/stockDrawer";
 import { useRowNav } from "../../../core/lib/useRowNav";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { ArrowRight, Plus, Radio, X, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { IconButton } from "@/components/ui/IconButton";
@@ -106,10 +106,21 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
   // 行情完整取过一次（成功失败都算）以后定住，免得按涨跌排着时每次刷新都换图；
   // 按行情排着时，行情回来之前先不画（不然先画原顺序第一只、行情一到又换一只）
   const [picked, setPicked] = useState<string | null>(null);
+  const location = useLocation();
+  const target = new URLSearchParams(location.search).get("symbol");
+  const hasTarget = !!target && codes.includes(target);
+  const located = useRef<string | null>(null);
   const quotesSettled = settled !== null;
   const [previewOpen, setPreviewOpen] = useState(false);
   const current = picked && codes.includes(picked) ? picked : quotesSettled || !sort ? shown[0] ?? null : null;
   useEffect(() => { if (quotesSettled && current && current !== picked) setPicked(current); }, [quotesSettled, current, picked]);
+  useEffect(() => {
+    if (!target || !hasTarget || !quotesSettled || located.current === location.key) return;
+    located.current = location.key;
+    setPicked(target);
+    const row = document.querySelector<HTMLElement>('[data-watch-symbol="' + CSS.escape(target) + '"]');
+    row?.scrollIntoView({block: "nearest"});
+  }, [target, hasTarget, quotesSettled, location.key]);
   // J / K 换当前行（下面的走势跟着换；个股抽屉开着时也跟着换），Enter 打开个股抽屉
   const rowNav = useRowNav({
     count: shown.length,
@@ -345,7 +356,7 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
                   const index = shown.indexOf(c);
                   // 整行可点：点哪行，下面的 K 线换成哪只。名称是个真按钮，键盘和读屏都能用（读屏会念出「已按下」）
                   return (
-                    <tr key={c} aria-current={sel ? "true" : undefined}
+                    <tr key={c} data-watch-symbol={c} aria-current={sel ? "true" : undefined}
                       {...rowNav.rowProps(index)}
                       onClick={() => { setPicked(c); setPreviewOpen(true); }}
                       className={cn("cursor-pointer border-b border-border/30 transition-colors hover:bg-muted/40",

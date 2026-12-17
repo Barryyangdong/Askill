@@ -15,7 +15,7 @@ test("观察代码校验、按保存 ID 定位与跨窗口正文冲突", {skip: 
   const root = fileURLToPath(new URL("../", import.meta.url));
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "askill-observation-ui-"));
   const server = await createServer({root, cacheDir: path.join(tmp, "vite"), logLevel: "error",
-    server: {host: "127.0.0.1", port: 0, hmr: false, open: false}, plugins: [{
+    server: {host: "127.0.0.1", port: 0, strictPort: false, hmr: false, open: false}, plugins: [{
       name: "observation-test-page",
       configureServer(vite) {
         vite.middlewares.use((req, res, next) => {
@@ -42,7 +42,7 @@ test("观察代码校验、按保存 ID 定位与跨窗口正文冲突", {skip: 
     await server.listen();
     const context = await browser.newContext();
     context.setDefaultTimeout(12_000);
-    let revision = 0, failedRead = false;
+    let revision = 0, failedRead = false, failedSave = false;
     const records: Record<string, unknown>[] = [];
     await context.route("**/api/**", async route => {
       const url = new URL(route.request().url());
@@ -50,6 +50,7 @@ test("观察代码校验、按保存 ID 定位与跨窗口正文冲突", {skip: 
         if (failedRead) { await route.fulfill({ status:503, json:{error:"unavailable",message:"读取失败"} }); return; }
         await route.fulfill({ json: { kinds: { criterion: { properties: {} } }, records: { criterion: records } } });
       } else if (url.pathname === "/api/ledger/criterion") {
+        if (failedSave) { await route.fulfill({ status:503, json:{error:"unavailable",message:"未保存"} }); return; }
         const data = route.request().postDataJSON();
         const prev = records.find(r => r.id === data.id);
         if (prev && data.updated_at !== prev.updated_at) {
@@ -71,6 +72,52 @@ test("观察代码校验、按保存 ID 定位与跨窗口正文冲突", {skip: 
     await page.goto(location + "?symbol=600001");
     const submit = page.getByRole("button", {name: "确认建立观察条件"});
     const symbol = page.getByLabel("股票代码");
+    await page.clock.setFixedTime(new Date("2026-09-30T02:00:00Z"));
+    await symbol.fill("600241");
+    await page.getByRole("button", {name:"涨幅达到（≥）"}).click();
+    await page.getByLabel("条件阈值").fill("3");
+    await page.getByRole("button", {name:"触达后收盘核验"}).click();
+    await page.getByRole("button", {name:"下个交易日"}).click();
+    const date = page.getByLabel("复核日期");
+    assert.equal(await date.inputValue(), "2026-10-08");
+    await date.fill("2026-10-13");
+    await page.getByLabel("观察什么").fill("核对第二只的读数");
+    await page.getByText("如何收到提醒", {exact:true}).click();
+    await page.getByText(/最近核对.*全部/).first().waitFor();
+    await page.setViewportSize({width:390,height:844});
+    await page.reload();
+    await page.getByText("已恢复草稿").waitFor();
+    assert.equal(await symbol.inputValue(), "600241");
+    assert.equal(await page.getByLabel("条件阈值").inputValue(), "3");
+    assert.equal(await date.inputValue(), "2026-10-13");
+    failedSave = true;
+    const failed = page.waitForResponse(r => r.url().endsWith("/api/ledger/criterion") && r.status() === 503);
+    await submit.click();
+    await failed;
+    await page.reload();
+    await page.getByText("已恢复草稿").waitFor();
+    failedSave = false;
+    await submit.click();
+    await page.getByRole("link", {name:/查看刚保存/}).waitFor();
+    assert.equal(records[0]?.symbol, "600241");
+    assert.equal(records[0]?.statement, "核对第二只的读数");
+    assert.equal(records[0]?.due, "2026-10-13");
+    assert.deepEqual(records[0]?.rule, {metric:"pct", operator:"gte", value:3, mode:"close"});
+    await page.reload();
+    await symbol.waitFor();
+    assert.equal(await page.getByLabel("观察什么").inputValue(), "");
+    assert.equal(await symbol.inputValue(), "600001");
+    records.length = 0;
+    await page.setViewportSize({width:1280,height:850});
+    await page.evaluate(() => sessionStorage.setItem("askill-draft:local:observation-new:600001::", "旧草稿 600241"));
+    await page.reload();
+    await page.getByText(/请重新核对股票和条件/).waitFor();
+    assert.equal(await page.getByLabel("观察什么").inputValue(), "旧草稿 600241");
+    assert.ok(await submit.isDisabled());
+    await page.getByRole("button", {name:"我已核对股票和条件"}).click();
+    await page.getByRole("button", {name:"放弃草稿",exact:true}).click();
+    await page.getByRole("button", {name:"确认放弃草稿"}).click();
+    assert.equal(await page.getByLabel("观察什么").inputValue(), "");
     await symbol.fill("???");
     await page.getByLabel("观察什么").fill("第一稿");
     await submit.click();
@@ -94,6 +141,10 @@ test("观察代码校验、按保存 ID 定位与跨窗口正文冲突", {skip: 
     await other.getByRole("button", {name: "保存正文"}).click();
     await other.getByText("甲窗口新稿").waitFor();
     assert.equal(await other.getByLabel("编辑观察正文").inputValue(), "乙窗口草稿");
+    await other.reload();
+    await other.getByRole("button", {name: "已核对最新记录"}).waitFor();
+    assert.equal(await other.getByLabel("编辑观察正文").inputValue(), "乙窗口草稿");
+    assert.ok(await other.getByRole("button", {name: "保存正文"}).isDisabled());
     await other.getByRole("button", {name: "已核对最新记录"}).click();
     await other.getByRole("button", {name: "保存正文"}).click();
     await other.getByText("乙窗口草稿", {exact: true}).waitFor();

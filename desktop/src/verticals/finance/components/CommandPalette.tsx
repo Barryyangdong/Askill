@@ -14,7 +14,9 @@ import { cn } from "@/lib/utils";
 import { backend } from "@/lib/backend";
 import { parseSearch, type SymbolMatch, matchTag } from "@/lib/symbolSearch";
 import { useShell } from "@/lib/shell";
-import { openStock, stockPageHref } from "@/lib/stockDrawer";
+import { openTools } from "./ToolLauncher";
+import { visibleStock, stockTaskHref } from "@/lib/researchTools";
+import { openStock, stockPageHref, useStockDrawer, useDrawerReplayAt } from "@/lib/stockDrawer";
 import { pushRecent, useRecents, type RecentItem } from "@/lib/recents";
 import { addWatch, loadWatch, watchNameOf } from "@/lib/watchlist";
 import { tradingDayActions } from "@/lib/tradingDay";
@@ -202,7 +204,23 @@ function PaletteDialog({ initial, onClose, onHelp, navigate }: { initial: string
       }
       case "theme": pushRecent({ kind: "theme", id: item.to, label: item.label, sub: item.sub }); close(); navigate(item.to); return;
       case "person": pushRecent({ kind: "person", id: item.id, label: item.label, sub: item.sub }); close(); navigate(item.to); return;
-      case "page": pushRecent({ kind: "page", id: item.to, label: item.label, sub: item.sub }); close(); navigate(item.to, item.state ? { state: item.state } : undefined); return;
+      case "page": {
+        pushRecent({ kind: "page", id: item.to, label: item.label, sub: item.sub });
+        close();
+        if (item.to === "/workbench?tab=research" || item.to === "/workbench?tab=debate") {
+          const task = item.to.endsWith("debate") ? "debate" : "research";
+          const stock = visibleStock(window.location, useStockDrawer.getState().current, !!useDrawerReplayAt.getState().at);
+          if (!stock || (task === "debate" && !/^\d{6}$/.test(stock.symbol))) openTools(task);
+          else {
+            useStockDrawer.getState().close();
+            const td = tradingDayActions.state();
+            navigate(stockTaskHref(task, stock, window.location, td.verified ? td.latest : undefined));
+          }
+          return;
+        }
+        navigate(item.to, item.state ? { state: item.state } : undefined);
+        return;
+      }
       case "day": close(); tradingDayActions.setDate(item.day); return;
       case "command": {
         if (item.command === "help") { onHelp(); return; }
@@ -211,6 +229,7 @@ function PaletteDialog({ initial, onClose, onHelp, navigate }: { initial: string
         else if (item.command === "day-next") tradingDayActions.step(1);
         else if (item.command === "day-latest") tradingDayActions.goLatest();
         else if (item.command === "mode-toggle") tradingDayActions.toggleMode();
+        else if (item.command === "ai-tools") openTools();
         else if (item.command === "ai-toggle") useAiDockState.getState().toggle();
         else if (item.command === "privacy") togglePrivacyMode();
         else if (item.command === "theme") toggleTheme();

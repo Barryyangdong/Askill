@@ -25,10 +25,11 @@ import { useTradingDay } from "@/lib/tradingDay";
 import { useAiDockState } from "../../../core/ai/dockState";
 import { useThemeCatalog } from "@/shortline/themeCatalog";
 import { Num } from "./ui/Num";
-import { Button } from "./ui/Button";
+import { stockTaskHref, watchHref } from "@/lib/researchTools";
+import { recordTool } from "@/lib/toolAccess";
+import { ToolLauncher } from "./ToolLauncher";
 import { IconButton } from "./ui/IconButton";
 import { Toolbar, ToolbarSeparator } from "./ui/Toolbar";
-import { Tooltip } from "./ui/Tooltip";
 import { Delta } from "./ui/Delta";
 import { MarketBadge } from "./ui/MarketBadge";
 import { DrawerCharts } from "./StockDrawerCharts";
@@ -220,9 +221,13 @@ function DrawerBody({ symbol, meta, onClose }: { symbol: string; meta: StockMeta
   const limitUp = q?.price != null && q.limit_up != null && q.price >= q.limit_up;
   const limitDown = q?.price != null && q.limit_down != null && q.price <= q.limit_down;
 
+  const [savingWatch, setSavingWatch] = useState(false);
   const addToWatch = async () => {
+    if (savingWatch || watching) return;
+    setSavingWatch(true);
     try { await addWatch(symbol); setWatching(true); setWatchMsg("已加入自选"); }
     catch (e) { setWatchMsg(e instanceof Error ? e.message : "没加上"); }
+    finally { setSavingWatch(false); }
   };
 
   return <>
@@ -231,8 +236,7 @@ function DrawerBody({ symbol, meta, onClose }: { symbol: string; meta: StockMeta
       <span className="num text-caption tracking-wide text-3">{symbol}</span>
       <Toolbar label="个股抽屉工具" className="ml-auto">
         <IconButton label="完整页面" shortcut={formatCombo("mod+enter")} icon={<ArrowUpRight />} tooltipAlign="end" onClick={openFull} />
-        <IconButton label="深度研究" icon={<FileSearch />} tooltipAlign="end" to={`/workbench?symbol=${encodeURIComponent(symbol)}&tab=research`} />
-        <IconButton label="多空辩论" icon={<Scale />} tooltipAlign="end" to={`/workbench?symbol=${encodeURIComponent(symbol)}&tab=debate`} />
+        <ToolLauncher source="drawer" />
         <ToolbarSeparator />
         <IconButton label="关闭个股抽屉" shortcut="Esc" icon={<X />} tooltipAlign="end" onClick={onClose} />
       </Toolbar>
@@ -296,12 +300,13 @@ function DrawerBody({ symbol, meta, onClose }: { symbol: string; meta: StockMeta
             : <p className="text-body text-3">{themesQ.data?.note ?? (themesQ.error ? `题材名单没读到：${themesQ.error instanceof Error ? themesQ.error.message : String(themesQ.error)}` : "没有记录。")}可以在题材管理里把它加进某个题材。</p>}
       </section>
     </div>
-    <footer className="flex h-12 shrink-0 items-center gap-2 border-t border-line/70 px-3">
-      <Tooltip label="完整个股页" shortcut={formatCombo("mod+enter")} align="start">
-        <Button variant="primary" size="sm" onClick={openFull} icon={<ArrowUpRight strokeWidth={1.75} />}>完整个股页</Button>
-      </Tooltip>
-      <Button size="sm" onClick={() => void addToWatch()} disabled={watching} icon={watching ? <Check strokeWidth={1.75} /> : <Plus strokeWidth={1.75} />}>{watching ? "已在自选" : "加入自选"}</Button>
-      {watchMsg && <span role="status" className="text-caption text-3">{watchMsg}</span>}
+    <footer className="stock-actions">
+      <Link to={stockTaskHref("debate", {symbol, meta}, location, td.verified ? td.latest : undefined)} onClick={() => recordTool("debate", "drawer")}><Scale />多空辩论</Link>
+      <Link to={stockTaskHref("research", {symbol, meta}, location, td.verified ? td.latest : undefined)} onClick={() => recordTool("research", "drawer")}><FileSearch />深度研究</Link>
+      <button type="button" onClick={openFull} title={formatCombo("mod+enter")}><ArrowUpRight />完整个股页</button>
+      {watching ? <Link to={watchHref(symbol)}><Check />查看自选</Link>
+        : <button type="button" onClick={() => void addToWatch()} disabled={savingWatch}><Plus />{savingWatch ? "保存中…" : "加入自选"}</button>}
+      {watchMsg && <span role="status" className={watching ? "sr-only" : "text-warn"}>{watchMsg}</span>}
     </footer>
   </>;
 }

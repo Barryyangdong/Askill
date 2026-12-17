@@ -221,7 +221,9 @@ export function Debate({ symbol, active = true, onBusy, name }: { symbol: string
     context: stages.length
       ? `多空辩论 · 标的 ${runCode}\n` + stages.map((s) => `【${s.label}】${s.done ? s.content : "（还在跑）"}`).join("\n\n")
       : "多空辩论：还没跑过。这一页会用同一份客观资料让多方与空方各自立论、互相质疑，最后由中立主持归纳分歧点与验证清单。",
-    suggestions: ["双方最大的分歧在哪", "哪一方的论据更硬", "验证清单该怎么排优先级"],
+    suggestions: hasResult ? ["双方最大的分歧在哪", "哪一方的论据更硬", "验证清单该怎么排优先级"]
+      : running ? ["目前完成了哪些环节", "如何识别尚未验证的论据"]
+      : ["辩论会用哪些资料", "多方和空方怎样互相质疑", "如何使用验证清单"],
   }, active && (!runCode || runCode === code));
 
   const canStart = market === "CN";

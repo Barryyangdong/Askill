@@ -28,7 +28,8 @@ import { LiveBand } from "../TodayDesk";
 import { PANEL_ICONS, WatchPanelView } from "./panelViews";
 import { useBoardStore } from "./stores";
 import { TemplateButton } from "./TemplateManager";
-import { templateOf, type BoardPanelItem, type BoardTemplate } from "./templates";
+import { Link } from "react-router-dom";
+import { addPanel, canAddPanel, templateOf, type BoardPanelItem, type BoardTemplate } from "./templates";
 
 /** 格子里的图表跟着格子高：图上面的工具行、标题行、下面的来源行要留出的高度（像素） */
 const CHART_FIT: Record<string, { reserve: number; min: number }> = {
@@ -185,12 +186,32 @@ export function useTemplateActions(open: () => void): MenuEntry[] {
 }
 
 /** 编辑器只渲染布局，背后的行情继续显示已保存的版本。 */
-export function TemplateBar() {
+export function TemplateBar({ live = false }: { live?: boolean } = {}) {
   const s = useBoardStore();
   useEffect(() => { void s.hydrate(); }, [s.hydrate]);
   const notes = <TemplateNotes sync={s.sync} notice={s.notice} saveError={s.saveError} conflict={s.conflict}
     onReload={() => void s.reloadServer()} onOverwrite={() => void s.overwriteMine()} onDismiss={s.dismissNotice} />;
-  return s.draft ? <WatchStudio draft={s.draft} initial={s.initialPanel} notes={notes} /> : notes;
+  if (s.draft) return <WatchStudio draft={s.draft} initial={s.initialPanel} notes={notes} />;
+  const current = templateOf(s.doc, s.activeId);
+  if (!live || current.builtin || current.items.some(it => it.panel === "watchStocks")) return notes;
+  const editable = s.sync === "server" && !s.conflict && !s.saving && canAddPanel(current.items, "watchStocks");
+  // 明确点击才进入编排草稿，取消后原模板不变。按最新状态校验，避免切模板时加错。
+  const addWatchPanel = async () => {
+    const next = addPanel(current.items, "watchStocks");
+    const added = next.find(it => it.panel === "watchStocks");
+    if (!added || useBoardStore.getState().draft) return;
+    await s.startEdit(added.i, current.id);
+    const editor = useBoardStore.getState();
+    if (editor.draft?.id === current.id && canAddPanel(editor.draft.items, "watchStocks")
+      && !editor.draft.items.some(it => it.panel === "watchStocks")) editor.setItems(addPanel(editor.draft.items, "watchStocks"));
+  };
+  return <>{notes}
+    <div className="flex flex-wrap items-center gap-x-3 px-3 text-caption text-2" data-capture-skip>
+      <span>当前模板未显示自选股</span>
+      <Link className="py-2 text-accent hover:underline" to="/my-stocks?tab=watch">我的股票</Link>
+      {editable && <button type="button" className="py-2 text-accent hover:underline" onClick={() => void addWatchPanel()}>添加自选股面板</button>}
+    </div>
+  </>;
 }
 
 /** 看板本体：当前模版的格子，逐格画面板 */

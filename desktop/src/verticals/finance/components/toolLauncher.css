@@ -1,0 +1,31 @@
+.tool-launcher, .guest-tools .tool-launcher {
+  display:inline-flex; flex:none; align-items:center; justify-content:center; gap:5px;
+  height:30px; padding-inline:10px; border-radius:8px; white-space:nowrap;
+  font-size:13px; font-weight:600; color:hsl(var(--accent)); background:hsl(var(--accent)/.105);
+  box-shadow:inset 0 0 0 1px hsl(var(--accent)/.22);
+}
+.tool-launcher:hover, .guest-tools .tool-launcher:hover {background:hsl(var(--accent)/.17)}
+@media(max-width:767px){
+  .tool-launcher,.guest-tools .tool-launcher {padding-inline:7px; gap:3px}
+}
+@media(max-width:400px){
+  .workspace-topbar .tool-launcher svg {display:none}
+  .guest-tools .tool-launcher {padding-inline:4px}
+}
+.stock-actions {
+  display:grid;grid-template-columns:repeat(4,minmax(0,1fr)); gap:5px; flex:none;
+  padding:10px 12px max(10px,env(safe-area-inset-bottom)); border-top:1px solid hsl(var(--line)/.7);
+}
+.stock-actions :is(button,a) {
+  display:flex; justify-content:center; align-items:center; gap:4px; font-weight:550;
+  font-size:13px; min-height:35px; color:hsl(var(--text-1)); border-radius:7px; background:hsl(var(--text-1)/.055);
+}
+.stock-actions a {color:hsl(var(--accent)); background:hsl(var(--accent)/.1)}
+.stock-actions :is(button,a):hover {background:hsl(var(--accent)/.18)}
+.stock-actions svg {width:15px;height:15px}
+.stock-actions [role=status] {grid-column:1/-1; font-size:12px}
+@media(max-width:455px){
+  .stock-actions {gap:4px;padding-inline:7px}
+  .stock-actions :is(button,a){font-size:12px; min-height:40px}
+  .stock-actions svg {display:none}
+}

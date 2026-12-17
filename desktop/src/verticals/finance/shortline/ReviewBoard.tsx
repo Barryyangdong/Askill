@@ -234,7 +234,7 @@ export function ReviewBoard({ panelLayout, heading, context, day, date, recentDa
   return <ReviewSelection day={shown ?? ""} themes={themes.state === "done" && themes.result?.date === shown ? themeRows : []}>
   <div className="review-feed" tabIndex={-1} onClick={revealLadder}>
     {comparisonSlot && createPortal(<DayComparison key={shown} readings={readings} day={shown} live={live || unsettled}
-      loading={comparisonLoading} />, comparisonSlot)}
+      loading={comparisonLoading} pool={data.R.short} ladder={ladder.state === "done" ? ladder.result : null} />, comparisonSlot)}
     {session.pulse && <LivePulse today={ctx?.last_trading_day} onClose={() => td.setMode("close")} />}
     <FeedHero heading={heading} readings={readings} loading={heroLoading} meta={meta} notice={note} map={overview}>
       {arrangement.band !== false && <MetricBand data={data} extra={band} readings={readings} live={live || unsettled} showLadderLink={showLadderLink} />}

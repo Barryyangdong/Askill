@@ -3,7 +3,8 @@ import {BacktestProgress} from '../components/BacktestProgress';
 import { SimulationTrace } from "../components/SimulationTrace";
 import {BacktestOutcome} from '../components/BacktestOutcome';
 import { useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { backtestSymbol } from "@/lib/researchTools";
+import { Link, useSearchParams } from "react-router-dom";
 import { BacktestStarters } from "../components/BacktestStarters";
 import { Bot, Loader2, Plus, Send, UserRound } from "lucide-react";
 import {ReportAnswer} from "../components/ReportAnswer";
@@ -50,6 +51,7 @@ export function Backtest() {
 }
 function BacktestWorkspace() {
   const [params,setParams]=useSearchParams();
+  const stock = backtestSymbol(params);
   const jobId=params.get("job")??"";
   const pendingKey = 'askill:backtest:pending:' + backtestSourceKey(params);
   const [restored] = useState(() => jobId ? null : readPendingTurn(pendingKey));
@@ -169,7 +171,7 @@ function BacktestWorkspace() {
         actions={messages.length > 0 && <ToolbarGroup><IconButton primary label="新建会话" icon={<Plus />} noTooltip disabled={running} onClick={reset}>新建会话</IconButton></ToolbarGroup>} />
 
 
-      {messages.length||jobId||running?<details className="mb-3 text-caption"><summary className="cursor-pointer text-2 hover:text-1">实验预设与规则说明</summary><div className="mt-3"><BacktestStarters draft={hide?"":draft} disabled={running||hide} onChoose={text=>setDraft(text)}/></div></details>:<BacktestStarters draft={hide?"":draft} disabled={running||hide} onChoose={text=>setDraft(text)} />}
+      {messages.length||jobId||running?<details className="mb-3 text-caption"><summary className="cursor-pointer text-2 hover:text-1">实验预设与规则说明</summary><div className="mt-3"><BacktestStarters symbol={stock} draft={hide?"":draft} disabled={running||hide} onChoose={text=>setDraft(text)}/></div></details>:<BacktestStarters symbol={stock} draft={hide?"":draft} disabled={running||hide} onChoose={text=>setDraft(text)} />}
       <BacktestOutcome result={result} hide={hide}/>
       {jobId&&<SimulationTrace key={jobId} job={jobId} result={result} hide={hide} view={view}/>}
       <section className="ai-surface overflow-hidden">
@@ -182,6 +184,7 @@ function BacktestWorkspace() {
           {messages.length === 0 && !running && <div className="mx-auto flex max-w-xl flex-col items-center py-5 text-center">
             <p className="text-title font-medium text-1">想验证什么，直接说。</p>
             <p className="mt-2 text-body leading-6 text-2">AI 会先确认标的、区间和规则，再调用回测工具。</p>
+            <Link className="mt-2 text-sm text-accent" to="/modes/tactics?lib=preset">验证首板、连板等规则？去战法回测 →</Link>
           </div>}
           {hide && (messages.length>0 || !!draft) && <p role="status" className="text-caption text-3">隐私模式已隐藏对话、草稿与报告正文。退出后可继续编辑。</p>}
           {!hide && messages.map((m) => <div key={m.id} className={`flex gap-3 ${m.role === "user" ? "justify-end" : "justify-start"}`}>
@@ -199,6 +202,13 @@ function BacktestWorkspace() {
         </div>
 
         <div className="ai-composer border-t border-line p-3">
+          {stock && !hide && !running && !messages.length && <div className="mb-2 text-caption text-2">
+            {draft ? "来自 " + stock + "，发送前请核对草稿中的标的和规则。" :
+              <button type="button" className="text-accent" onClick={e => {
+                setDraft("请用日线验证 " + stock + " 过去三年 MA20 高于 MA60 时持有、低于时空仓的表现。请先确认资金和费用假设，再与买入持有对比。");
+                e.currentTarget.closest(".ai-composer")?.querySelector("textarea")?.focus();
+              }}>用 {stock} 填写均线回测示例，可修改后发送</button>}
+          </div>}
           <div className="ai-input flex items-end gap-2 border p-1.5">
             <BacktestInput draft={draft} hide={hide} running={running} onChange={setDraft} onSend={()=>void send()}/>
             <button onClick={() => void send()} disabled={hide || !draft.trim() || running}

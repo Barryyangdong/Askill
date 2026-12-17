@@ -14,9 +14,9 @@ test("观察条件排序：观察中的按复核日（没写日期的最后）�
   });
 });
 
-test("观察条件的写法：涨停 / 跌停不用填数、条件写成人话、快捷复核日按工作日数", async () => {
+test("观察条件的写法：涨停 / 跌停不用填数、条件写成人话、含等号的阈值与结果一致", async () => {
   const { RULE_TEMPLATES, ruleText, addWeekdays, templateOf } = await import("../src/verticals/finance/lib/observationForm.ts");
-  assert.deepEqual(RULE_TEMPLATES.map((t) => t.label), ["只写文字", "涨停了提醒我", "跌停了提醒我", "涨到", "跌到", "涨幅超过", "成交额超过"]);
+  assert.deepEqual(RULE_TEMPLATES.map((t) => t.label), ["只写文字", "涨停了提醒我", "跌停了提醒我", "涨到", "跌到", "涨幅达到（≥）", "成交额达到（≥）"]);
   assert.equal(templateOf("limit_up").unit, null);
   assert.equal(templateOf("nope").key, "text");
   assert.equal(ruleText({ metric: "limit_up", operator: "gte", value: 0 }), "触及涨停价");
@@ -29,4 +29,56 @@ test("观察条件的写法：涨停 / 跌停不用填数、条件写成人话�
   assert.equal(addWeekdays("2026-12-04", 1), "2026-12-07", "周五的下个工作日是周一");
   assert.equal(addWeekdays("2026-12-05", 5), "2026-12-11");
   for (const t of RULE_TEMPLATES) assert.doesNotMatch(t.hint + t.label, /买入|卖出|目标价/);
+});
+
+test("复核日按所选市场公告跳过长假，缺失年份不按工作日猜", async () => {
+  const { observationDueDay } = await import("../src/verticals/finance/lib/observationCalendar.ts");
+  assert.equal(observationDueDay("2026-09-30", "CN", 1), "2026-10-08");
+  assert.equal(observationDueDay("2026-10-03", "CN", 1), "2026-10-08");
+  assert.equal(observationDueDay("2026-10-09", "CN", 1), "2026-10-12");
+  assert.equal(observationDueDay("2026-02-13", "CN", 5), "2026-03-02");
+  assert.equal(observationDueDay("2026-09-30", "HK", 1), "2026-10-02");
+  assert.equal(observationDueDay("2026-12-23", "HK", 1), "2026-12-24", "半日市仍能复核");
+  assert.equal(observationDueDay("2026-12-31", "US", 1), "2027-01-04");
+  assert.equal(observationDueDay("2026-12-31", "CN", 1), null);
+  assert.equal(observationDueDay("2026-12-01", null, 1), null);
+  assert.equal(observationDueDay("2026-02-30", "CN", 1), null);
+});
+
+test("跨页恢复整份观察草稿，入口、账号、关联论点、阈值和旧版核对状态彼此隔离", async t => {
+  const draft = await import("../src/verticals/finance/lib/observationDraft.ts");
+  const store = await import("../src/core/lib/draftStore.ts");
+  t.after(() => store.resetDraftsForTest());
+  let owner = "a";
+  store.configureDrafts({ scope: () => owner });
+  const slot = draft.observationSlot(new URLSearchParams({symbol:"600825", returnTo:"/workbench?symbol=600825"}));
+  const other = draft.observationSlot(new URLSearchParams({symbol:"600241"}));
+  const linked = draft.observationSlot(new URLSearchParams({symbol:"600825",thesis:"opinion"}));
+  const plain = draft.observationSlot(new URLSearchParams({symbol:"600825"}));
+  const form = { ...slot.empty, symbol:"600241", template:"pct_up", threshold:"3", mode:"close" as const, due:"2026-10-13", statement:"核对读数" };
+  draft.writeObservationDraft(slot, form);
+  assert.deepEqual(draft.readObservationDraft(plain), form);
+  assert.equal(draft.readObservationDraft(other), null);
+  assert.equal(draft.readObservationDraft(linked), null);
+  assert.equal(draft.changeObservation({ ...form, thesisId:"opinion" }, {symbol:"600000"}).thesisId, "");
+  assert.equal(draft.changeObservation(form, { template:"amount_up" }).threshold, "");
+  owner = "b";
+  assert.equal(draft.readObservationDraft(slot), null);
+  draft.writeObservationDraft(slot, { ...slot.empty, statement:"另一账号" });
+  owner = "a";
+  assert.deepEqual(draft.readObservationDraft(slot), form);
+  store.writeDraft(other.legacy, "旧版文字 600825");
+  assert.deepEqual(draft.readObservationDraft(other), { ...other.empty, statement:"旧版文字 600825", needsReview:true });
+  store.writeDraft(linked.key, JSON.stringify({ version:1, statement:"缺失规则", source:"https://example.invalid" }));
+  const incomplete = draft.readObservationDraft(linked)!;
+  assert.equal(incomplete.needsReview, true);
+  assert.equal(incomplete.statement, "缺失规则");
+  assert.equal(incomplete.source, null);
+  draft.writeObservationDraft(linked, { ...incomplete, threshold:"1" });
+  assert.equal(draft.readObservationDraft(linked)?.needsReview, true);
+  draft.writeObservationDraft(slot, null);
+  assert.equal(draft.readObservationDraft(slot), null);
+  assert.equal(draft.readObservationDraft(other)?.needsReview, true);
+  owner = "b";
+  assert.equal(draft.readObservationDraft(slot)?.statement, "另一账号");
 });

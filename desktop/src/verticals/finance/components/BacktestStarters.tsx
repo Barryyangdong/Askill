@@ -19,20 +19,22 @@ const symbols = [
   ["M6 5v14M42 5v14", "M6 12H42M6 9v6M42 9v6"],
 ];
 
-export function BacktestStarters({ onChoose, disabled = false, draft = "" }: {
+export function BacktestStarters({ onChoose, disabled = false, draft = "", symbol }: {
+  symbol?: string | null;
   onChoose: (text: string) => void; disabled?: boolean; draft?: string;
 }) {
-  const active = presets.find(p => p.question === draft);
+  const question = (text: string) => symbol ? "本次验证的股票是 " + symbol + "。" + text : text;
+  const active = presets.find(p => question(p.question) === draft);
   return (
     <section aria-label="回测实验预设" className="space-y-2">
       <div className="flex flex-wrap items-center gap-x-1.5 text-caption text-2">
-        <span>实验预设</span>
+        <span>实验预设{symbol && !disabled ? " · " + symbol : ""}</span>
         <InfoButton label="怎么用预设" described>选择规则 → 补齐实验范围 → 正式回测 → 对照结果</InfoButton>
         <span className="ml-auto text-micro text-3">点击填入草稿，确认后发送</span>
       </div>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
         {presets.map((p, index) => (
-          <button type="button" key={p.name} disabled={disabled} onClick={() => onChoose(p.question)}
+          <button type="button" key={p.name} disabled={disabled} onClick={() => onChoose(question(p.question))}
             title={p.rule} aria-pressed={active === p}
             className="flex min-h-11 flex-wrap items-center gap-x-2 rounded-lg border border-line bg-2 px-2.5 py-1.5 text-left text-body text-1 transition-colors hover:border-accent/50 hover:bg-accent/10 aria-pressed:border-accent/60 aria-pressed:bg-accent/10 disabled:opacity-50">
             <svg viewBox="0 0 48 24" aria-hidden="true" fill="none" className="w-8 shrink-0 text-accent sm:w-10" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

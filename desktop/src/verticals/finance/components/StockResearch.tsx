@@ -333,7 +333,10 @@ export function StockResearch({ symbol: chartSymbol, name: stockName, picked, ac
         (report?.availability === "ready" && report.run_id === activeRun.run_id && report.report ? `\n\n报告全文：\n${report.report.slice(0, 6000)}` : "")
       : (activeRun ? `另有一次研究运行 ${activeRun.run_id}（${activeCode ?? "另一只股票"}，状态 ${activeRun.status}），不是正在看的这只。\n` : "")
         + `研究归档共 ${runs.length} 次运行。六阶段研究支持 A 股、港股、美股。`),
-    suggestions: ["这份研究的裁决点是什么", "哪些数据有缺口", "反证部分说了什么"],
+    suggestions: activeRun && activeCode === chartSymbol && report?.availability === "ready" && report.run_id === activeRun.run_id && report.report
+      ? ["这份研究的裁决点是什么", "哪些数据有缺口", "反证部分说了什么"]
+      : researchBusy && activeCode === chartSymbol ? ["目前进行到哪一步", "接下来要核对哪些资料"]
+      : ["深度研究会查哪些资料", "如何选择取数范围", "如何核对报告里的证据"],
   }, active);
 
   const currentRun = report ? runs.find((r) => r.run_id === report.run_id) ?? null : null;

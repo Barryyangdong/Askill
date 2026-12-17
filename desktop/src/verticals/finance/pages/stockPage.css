@@ -122,3 +122,8 @@ button.sp-pool-line:hover strong { color:inherit; }
   .sp-page > [role=tablist] button[aria-selected=true] { color:hsl(var(--accent)); background:hsl(var(--accent) / .1); }
   .sp-page > [role=tablist] button::after { display:none; }
 }
+
+/* 手机直达研究时先显示选中的任务。行情和关注信息可在走势页查看。 */
+@media (max-width: 767px) {
+  .sp-page[data-research] > :is(.sp-focus, .sp-band, .sp-recent, .sp-identity-line) {display:none}
+}

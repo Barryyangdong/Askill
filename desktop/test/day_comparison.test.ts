@@ -102,3 +102,25 @@ test("收盘指标带沿用比较窗前值，盘中不把沪深盘中量和全�
     assert.match(render(), /\+20\.0%/);
   });
 });
+
+test("涨停人数只打开同日期、同口径的全量名单，部分明细或跨日读数不给下钻", async () => {
+  await withRenderer(async r => {
+    const { DayComparisonDialog, dailyLimitRoster } = await r.load(component);
+    const stocks = [{ code: "600001", name: "样本甲", boards: 3 }, { code: "600002", name: "样本乙", boards: 1 }];
+    const pool = { date: day, dates: { zt: day }, zt: 2, completePoolCount: 2, stocks };
+    const values = { ...props, readings: { ...readings, limitUp: 2 }, pool };
+    const html = (extra = {}) => r.html(DayComparisonDialog, { ...values, ...extra });
+    assert.match(html(), /aria-label="查看当日涨停名单 · 2家"/);
+    assert.deepEqual(dailyLimitRoster(values).members, stocks);
+    const ladder = { date: day, settled: true, ladder: { available: true, total_limit_up: 2, levels: stocks.map(s => ({ boards: s.boards, stocks: [s] })) } };
+    assert.match(html({ pool: null, ladder }), /查看当日涨停名单/);
+    for (const override of [
+      { live: true }, { day: previousDay }, { pool: { ...pool, dates: { zt: previousDay } } },
+      { pool: { ...pool, completePoolCount: null }, ladder },
+      { pool: { ...pool, stocks: [stocks[0], stocks[0]] } },
+      { pool: { ...pool, stocks: stocks.slice(0, 1) } },
+      { pool: null, ladder: { ...ladder, settled: false } },
+      { pool: null, ladder: { ...ladder, ladder: { ...ladder.ladder, levels: ladder.ladder.levels.slice(0, 1) } } },
+    ]) assert.doesNotMatch(html(override), /查看当日涨停名单/);
+  });
+});

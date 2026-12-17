@@ -15,6 +15,8 @@ import { TradingDayBar } from "../TradingDayBar";
 import { DataStatusLight } from "../DataStatusLight";
 import { CommandPalette } from "../CommandPalette";
 import { GlobalHotkeys } from "../GlobalHotkeys";
+import { ToolHost, ToolLauncher } from "../ToolLauncher";
+import { useStockDrawer, useDrawerReplayAt } from "@/lib/stockDrawer";
 import { StockDrawer } from "../StockDrawer";
 import { TradingDayUrlSync } from "@/lib/tradingDay";
 import { useShell } from "@/lib/shell";
@@ -75,7 +77,10 @@ export function Layout() {
       return next;
     });
   }, [pathname, search]);
+  const visibleSymbol = useStockDrawer(s => s.current?.symbol);
+  const replay = useDrawerReplayAt(s => !!s.at);
   const sidebarDestination = (to: string) => {
+    if (to === "/workbench" && visibleSymbol && !replay) return { to: workspaceHref(to, {symbol: visibleSymbol}) };
     // 游资：从侧栏进去不带任何参数，由页面自己定看谁（上次选的 → 当天已看盘的第一位）和默认栏目「今天怎么看」
     if (to === "/distillation") return { to };
     if (/^\/shortline(?:\/|$)/.test(pathname) && /^\/shortline(?:\/|$)/.test(to)) {
@@ -248,6 +253,7 @@ export function Layout() {
       <GlobalHotkeys />
       <CommandPalette />
       <StockDrawer />
+      <ToolHost />
       {/* biome-ignore lint/a11y/useValidAnchor: 跳到正文的链接，href 留给不跑脚本时用，点击时改为移动焦点 */}
       <a className="workspace-skip" href="#workspace-main" onClick={e => {
         e.preventDefault(); setMobileOpen(false);
@@ -321,7 +327,7 @@ export function Layout() {
               <TradingDayBar compact />
               <button type="button" onClick={() => openPalette("")} aria-label="搜索" className="grid h-8 w-8 place-items-center rounded text-2 hover:bg-layer"><Search className="h-4 w-4" strokeWidth={1.75} /></button>
               {/* 手机上的 AI 入口：放在顶栏里随文档流排，不浮在内容上（以前浮动的按钮会压住吸顶的章节导航） */}
-              {mobile && <Suspense fallback={null}><FinanceAiTrigger /></Suspense>}
+              {mobile && <ToolLauncher />}
             </div>
             <div className="hidden shrink-0 items-center gap-1 whitespace-nowrap md:flex">
               <DataStatusLight compact={dockSide} />
@@ -330,7 +336,7 @@ export function Layout() {
               <Link to="/inbox" aria-current={pathname === "/inbox" ? "page" : undefined} aria-label={`提醒${unread?`，${unread}条未读`:''}`} title="提醒" className="relative rounded p-1.5 text-muted-foreground hover:bg-muted"><Bell className="h-4 w-4"/>{unread>0&&<span className="status-dot absolute right-0.5 top-0.5 bg-accent"/>}</Link>
               {displayToggles}
               <span className="mx-1 h-4 w-px bg-line" aria-hidden="true" />
-              <Suspense fallback={null}><FinanceAiTrigger /></Suspense>
+              <ToolLauncher />
             </div>
           </header>
           <WorkspaceNavigation />

@@ -235,3 +235,22 @@ test("默认盯盘首屏在回填帧使用该帧的公开摘要，分档样本�
     assert.doesNotMatch(reading, /888|999/);
   });
 });
+
+test("无自选股的自建模板可查看我的股票和主动添加，回放不显示，浏览不改模板", async () => {
+  await app(async ({ wrap, load }) => {
+    const { TemplateBar } = await load(DIR + "/WatchBoardView.tsx");
+    const { useBoardStore } = await load(DIR + "/stores.ts");
+    const snapshot = useBoardStore.getState();
+    const backup = { ...snapshot };
+    const mine = { ...defaultTemplate("t"), id: "mine", builtin: false, items: defaultItems().filter(it => it.panel !== "watchStocks") };
+    try {
+      Object.assign(snapshot, {doc: {version: 1, templates: [mine], defaultId: mine.id}, activeId: mine.id, sync: "server"});
+      const html = wrap(createElement(TemplateBar, {live: true}));
+      assert.match(textOf(html), /当前模板未显示自选股.*我的股票.*添加自选股面板/);
+      assert.ok(html.includes('href="/my-stocks?tab=watch"'));
+      assert.doesNotMatch(textOf(wrap(createElement(TemplateBar, {live: false}))), /添加自选股面板/);
+      assert.equal(snapshot.draft, null);
+      assert.equal(mine.items.some(it => it.panel === "watchStocks"), false);
+    } finally { Object.assign(snapshot, backup); }
+  });
+});

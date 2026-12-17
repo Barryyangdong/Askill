@@ -26,8 +26,8 @@ export const RULE_TEMPLATES: RuleTemplate[] = [
   { key: "limit_down", label: "跌停了提醒我", metric: "limit_down", operator: "lte", unit: null, hint: "例：高位股会不会跌停兑现" },
   { key: "price_up", label: "涨到", metric: "price", operator: "gte", unit: "元", hint: "例：放量突破前高才算走出来" },
   { key: "price_down", label: "跌到", metric: "price", operator: "lte", unit: "元", hint: "例：回落到这里看承接" },
-  { key: "pct_up", label: "涨幅超过", metric: "pct", operator: "gte", unit: "%", hint: "例：竞价之后能不能走强" },
-  { key: "amount_up", label: "成交额超过", metric: "amount_yuan", operator: "gte", unit: "元", hint: "例：放量换手才算有分歧转一致" },
+  { key: "pct_up", label: "涨幅达到（≥）", metric: "pct", operator: "gte", unit: "%", hint: "例：竞价之后能不能走强" },
+  { key: "amount_up", label: "成交额达到（≥）", metric: "amount_yuan", operator: "gte", unit: "元", hint: "例：放量换手才算有分歧转一致" },
 ];
 export const templateOf = (key: string) => RULE_TEMPLATES.find((t) => t.key === key) ?? RULE_TEMPLATES[0]!;
 
@@ -57,12 +57,6 @@ export function addWeekdays(day: string, n: number): string {
   }
   return d.toISOString().slice(0, 10);
 }
-export const DUE_PRESETS = [
-  { label: "下个交易日", days: 1 },
-  { label: "一周后", days: 5 },
-  { label: "一个月后", days: 20 },
-] as const;
-
 
 /** 只转换单位和边界均明确的包容比较。比例、次数、严格不等式等均留给人工。 */
 export function debateRule(metric:string, threshold:string):ObservationRule|null {

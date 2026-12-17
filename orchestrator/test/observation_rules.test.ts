@@ -73,3 +73,15 @@ test("触达 / 收盘核验 / 人工复核三种方式:盘中首次触达只记�
   assert.equal(observationStep(rule(),undefined,{...hit("094200"),quote_time:"20261113094200"},day),undefined);
   assert.equal(observationStep(rule(),undefined,{status:"unknown",reason:"现价缺失"},day),undefined);
 });
+
+test("涨幅和成交额达到含等号，边界两侧按原规则核对", () => {
+  const now = new Date("2026-11-16T09:31:00+08:00");
+  const created = "2026-11-16T09:30:00+08:00";
+  for (const metric of ["pct", "amount_yuan"] as const) {
+    const value = metric === "pct" ? 3 : 5000000;
+    const rule = { metric, operator:"gte" as const, value };
+    const results = [value - 0.01, value, value + 0.01].map(n =>
+      evaluateRule(rule, { ...quote, [metric]: n }, now, created).status);
+    assert.deepEqual(results, ["waiting", "triggered", "triggered"]);
+  }
+});
