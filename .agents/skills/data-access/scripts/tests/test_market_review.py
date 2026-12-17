@@ -105,8 +105,21 @@ def test_before_package_publication_capture_closing_distribution_for_return_visi
     monkeypatch.setattr(eastmoney, "em_json", provider)
     result = market_breadth_history.historical_breadth("2026-10-09", tmp_path)
     assert len(result["buckets"]) == 23
+    mapped = mappers.em_market_breadth_map(result, _mctx("cn_market_breadth_history"))
+    assert mapped["status"] == "partial" and mapped["extra"]["not_yet_published"] is True, "当天 17 点前盘后包还没发布:不算故障"
     monkeypatch.setattr(eastmoney, "em_json", _boom)
     assert market_breadth_history.historical_breadth("2026-10-09", tmp_path)["buckets"] == result["buckets"]
+
+    class AfterPublish(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 10, 9, 17, 30, tzinfo=tz)
+
+    monkeypatch.setattr(common, "datetime", AfterPublish)
+    monkeypatch.setattr(market_breadth_history, "datetime", AfterPublish)
+    late = market_breadth_history.historical_breadth("2026-10-09", tmp_path)
+    mapped = mappers.em_market_breadth_map(late, _mctx("cn_market_breadth_history"))
+    assert mapped["status"] == "partial" and "not_yet_published" not in mapped["extra"], "17 点后还没取到盘后包就是真缺"
 
 
 # ---------- 涨跌分布 ----------

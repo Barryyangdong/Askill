@@ -210,7 +210,10 @@ def _status(series: list[Optional[int]]) -> tuple[str, Optional[int], bool]:
 
 def theme_rotation(date: str, days: int, tags: Optional[list[str]] = None) -> dict:
     if not S.is_settled(date):
-        return {"available": False, "reason": f"{date} 还没收盘：题材轮动按收盘后的涨停池算，收盘后再看"}
+        # 今天这一场还没收完(收盘后 5 分钟才算):到点就有,信封标 not_yet_published,来源健康不算故障;
+        # 2026-12-17 15:00–15:05 页面来取今天的,连着记了 9 次失败。未来日期、非交易日照旧是拒绝。
+        pending = S.iso(date) == S.today_sh() and S.is_trade_day(S.iso(date))
+        return {"available": False, "pending": pending, "reason": f"{date} 还没收盘：题材轮动按收盘后的涨停池算，收盘后再看"}
     dates = S.trade_dates_ending_at(date, days)
     if not dates or dates[-1] != date:
         return {"available": False, "reason": f"交易日历里排不出截至 {date} 的近 {days} 个交易日"}
