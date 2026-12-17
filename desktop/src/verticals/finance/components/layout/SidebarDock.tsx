@@ -361,7 +361,7 @@ const STATUS: Record<string, () => ReactNode> = {
   模式: ModeStatus,
   个股: () => <Status tone="off">点名称打开个股抽屉</Status>,
   研究: () => <Status tone="off">产业链 {sectorsData.sectors.length} 条 · 资料只在本机</Status>,
-  人物: () => <Status tone="off">游资每天按他的打法看一遍盘</Status>,
+  人物: () => <Status tone="off">请游资按各自的打法看盘、看票</Status>,
   我的: () => <Status tone="off">只存本机，不发给 AI</Status>,
   设置: () => <Status tone="off">接入、显示与数据</Status>,
 };
