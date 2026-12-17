@@ -99,13 +99,16 @@ def board_ladder(date: str, prev: Optional[str]) -> dict:
 
     rows = sorted(levels.values(), key=lambda lv: -lv["boards"])
     matched = sum(1 for r in zt if T.tags_of(reasons.get(r["code"], "")))
+    missing = _no_reason(zt, reasons) if reasons else []
     return {
         "available": True, "levels": rows, "total_limit_up": len(zt),
         "highest": max((lv["boards"] for lv in rows if lv["stocks"]), default=0),
         "consec_count": sum(1 for r in zt if int(r.get("boards") or 1) >= 2),
         "prev_available": prev_zt is not None, "prev_note": prev_note,
         "reason_available": bool(reasons), "reason_covered": matched, "reason_note": reason_note,
-        "reason_missing": _no_reason(zt, reasons) if reasons else [],
+        "reason_missing": missing,
+        # 当天、池子还没定稿:缺的是同花顺还没写(见 shortline_themes.reasons_pending)
+        "reason_pending": T.reasons_pending(date, missing),
     }
 
 
@@ -167,8 +170,9 @@ def _day_tags(day: str) -> dict:
     for t, g in tags.items():
         g["rank"] = 1 + sum(1 for o in tags.values() if o["count"] > g["count"])   # 并列同名次
         g["members"] = [n for _, n in sorted(g["members"], key=lambda m: -m[0])[:3]]
+    unknown = _no_reason(zt, reasons)
     return {"date": day, "available": True, "limit_up": len(zt), "covered": matched, "tags": tags,
-            "top": ranked[:3], "note": note, "unknown": len(_no_reason(zt, reasons))}
+            "top": ranked[:3], "note": note, "unknown": len(unknown), "unknown_pending": T.reasons_pending(day, unknown)}
 
 
 def _status(series: list[Optional[int]]) -> tuple[str, Optional[int], bool]:
@@ -260,7 +264,8 @@ def theme_rotation(date: str, days: int, tags: Optional[list[str]] = None) -> di
 def _day_head(x: dict) -> dict:
     if not x["available"]:
         return {"date": x["date"], "available": False, "reason": x["reason"]}
-    return {"date": x["date"], "available": True, "limit_up": x["limit_up"], "covered": x["covered"], "top": x["top"], "unknown": x["unknown"]}
+    return {"date": x["date"], "available": True, "limit_up": x["limit_up"], "covered": x["covered"], "top": x["top"], "unknown": x["unknown"],
+            "unknown_pending": x["unknown_pending"]}
 
 
 def build_theme_rotation(date: Optional[str] = None, days: int = 5, tags: Optional[list[str]] = None) -> dict:

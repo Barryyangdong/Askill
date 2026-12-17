@@ -13,6 +13,7 @@ from common import TZ_SH
 from test_registry_sources import _ctx
 from sources import iwencai
 from sources._http import DataNotAvailable
+from sources import limit_pools as LP
 from sources import mappers_shortline as M
 from sources import shortline as S
 from sources import shortline_themes as T
@@ -156,29 +157,40 @@ class TestIwencaiReasons:
         assert T.limit_reasons("2026-10-09")[0] == {"600000": "银行"}, "失败不能被记住"
 
 
-def _ths_env(rows: list[dict], total: int) -> dict:
-    return {"status_code": 0, "data": {"info": rows, "page": {"total": total}}}
+def _ths_env(rows: list[dict], total: int, d8: str = "20261009") -> dict:
+    return {"status_code": 0, "data": {"date": d8, "info": rows, "page": {"total": total}}}
 
 
 def _stamp(day: str = "2026-10-09", hm: str = "10:00") -> float:
     return datetime.strptime(f"{day} {hm}", "%Y-%m-%d %H:%M").replace(tzinfo=TZ_SH).timestamp()
 
 
+@pytest.mark.real_pool_check
 class TestThsReasons:
-    def test_every_row_must_belong_to_the_day(self, monkeypatch):
+    """涨停原因和涨停池的同花顺候补是同一份名单(limit_pools.ths_rows),核对规则同一套。"""
+
+    def test_list_must_be_that_days(self, monkeypatch):
         row = {"code": "600000", "first_limit_up_time": _stamp(), "reason_type": "银行+金融"}
-        monkeypatch.setattr(T, "http_json", lambda *a, **k: _ths_env([row], 1))
+        monkeypatch.setattr(LP, "http_json", lambda *a, **k: _ths_env([row], 1))
         reasons, note = T._ths_reasons("20261009")
         assert reasons == {"600000": "银行+金融"} and "1/1" in note
         row["first_limit_up_time"] = _stamp("2026-10-10")
-        with pytest.raises(ValueError, match="别的交易日"):
+        with pytest.raises(RuntimeError, match="不是这一天"):
             T._ths_reasons("20261009")
 
+    def test_just_sealed_row_does_not_void_the_list(self, monkeypatch):
+        """刚封板那一行封板时间还没填对:原来整份原因都不收,连板天梯、题材树跟着记一次「涨停原因没取到」。"""
+        rows = [{"code": "600000", "first_limit_up_time": _stamp(), "reason_type": "银行+金融"},
+                {"code": "600001", "first_limit_up_time": "", "reason_type": None}]
+        monkeypatch.setattr(LP, "http_json", lambda *a, **k: _ths_env(rows, 2))
+        reasons, note = T._ths_reasons("20261009")
+        assert reasons == {"600000": "银行+金融"} and "1/2" in note
+
     def test_missing_page_and_empty_list_are_refused(self, monkeypatch):
-        monkeypatch.setattr(T, "http_json", lambda *a, **k: _ths_env([], 1))
-        with pytest.raises(ValueError, match="分页缺失"):
+        monkeypatch.setattr(LP, "http_json", lambda *a, **k: _ths_env([], 1))
+        with pytest.raises(RuntimeError, match="分页缺失"):
             T._ths_reasons("20261009")
-        monkeypatch.setattr(T, "http_json", lambda *a, **k: _ths_env([], 0))
+        monkeypatch.setattr(LP, "http_json", lambda *a, **k: _ths_env([], 0))
         with pytest.raises(ValueError, match="核对不了"):
             T._ths_reasons("20261009")
 
@@ -190,7 +202,7 @@ class TestThsReasons:
             pages.append(params["page"])
             p = params["page"]
             return _ths_env(rows[(p - 1) * 200: p * 200], 250)
-        monkeypatch.setattr(T, "http_json", get)
+        monkeypatch.setattr(LP, "http_json", get)
         reasons, note = T._ths_reasons("20261009")
         assert pages == [1, 2] and len(reasons) == sum(1 for i in range(250) if i % 3)
         assert f"{len(reasons)}/250" in note
@@ -198,8 +210,8 @@ class TestThsReasons:
     def test_list_changing_between_pages_is_refused(self, monkeypatch):
         rows = [{"code": f"{600000 + i}", "first_limit_up_time": _stamp(), "reason_type": "题材"} for i in range(200)]
         totals = iter([250, 251])
-        monkeypatch.setattr(T, "http_json", lambda *a, **k: _ths_env(rows, next(totals)))
-        with pytest.raises(ValueError, match="名单变了"):
+        monkeypatch.setattr(LP, "http_json", lambda *a, **k: _ths_env(rows, next(totals)))
+        with pytest.raises(RuntimeError, match="名单变了"):
             T._ths_reasons("20261009")
 
 
@@ -359,7 +371,7 @@ class TestThemesNotOutYet:
     def test_reasons_not_written_yet(self, monkeypatch):
         _themes_result(monkeypatch, settled=False)
         _at(monkeypatch, "09:40")
-        not_written = "来源：同花顺涨停揭秘 2026-10-09；原因覆盖 0/2 只；封板时间逐行核对；"
+        not_written = "来源：同花顺涨停揭秘 2026-10-09；原因覆盖 0/2 只；按封板时间核对是这一天的；"
         monkeypatch.setattr(T, "limit_reasons", lambda d: ({}, not_written))
         r = M.shortline_themes_map(T.build_themes("2026-10-09"), _mctx("cn_shortline_themes"))
         assert r["status"] == "failed" and "原因覆盖 0/2" in r["reason"] and r["extra"]["not_yet_published"] is True

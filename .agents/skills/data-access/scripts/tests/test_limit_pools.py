@@ -299,7 +299,10 @@ class TestFallback:
         assert zb.source == LP.THS and zb.final and len(w.em_calls) == n
 
     def test_ths_rows_refuse_partial_or_foreign_lists(self, w):
-        w.ths[("limit_up_pool", "20261209")] = [_ths("600001", "2026-12-08")]
+        w.ths[("limit_up_pool", "20261209")] = [_ths("600001", "2026-12-08"), _ths("600002", "2026-12-08")]
+        with pytest.raises(RuntimeError, match="不是这一天"):
+            LP.ths_rows("zt", "20261209")
+        w.ths[("limit_up_pool", "20261209")] = [{**_ths("600001", "2026-12-09"), "first_limit_up_time": "", "last_limit_up_time": "0"}]
         with pytest.raises(RuntimeError, match="不是这一天"):
             LP.ths_rows("zt", "20261209")
         w.ths[("limit_up_pool", "20261209")] = [_ths("600001", "2026-12-09"), _ths("600001", "2026-12-09")]
@@ -308,6 +311,22 @@ class TestFallback:
         big = [_ths(f"6{i:05d}", "2026-12-09") for i in range(450)]
         w.ths[("limit_up_pool", "20261209")] = big
         assert len(LP.ths_rows("zt", "20261209")) == 450, "翻页取全"
+
+    @pytest.mark.parametrize("kind,api", [("zt", "limit_up_pool"), ("zb", "open_limit_pool")])
+    def test_just_sealed_row_with_unfilled_times_is_kept(self, w, kind, api):
+        """刚封板的那一行头十几秒封板时间常常还没填对(空、0、别的日子):这一行照收,对不上的时间当没有;
+        原来一行对不上整份不收,东财没取到时盘中池子跟着没有。"""
+        w.ths[(api, "20261209")] = [_ths("600001", "2026-12-09"),
+                                    {**_ths("600002", "2026-12-09"), "first_limit_up_time": "", "last_limit_up_time": None},
+                                    {**_ths("600003", "2026-12-09"), "first_limit_up_time": _ts("2026-12-08", "14:55:00")},
+                                    {**_ths("600004", "2026-12-09"), "first_limit_up_time": "0"}]
+        rows = {r["code"]: r for r in LP.ths_rows(kind, "20261209")}
+        assert list(rows) == ["600001", "600002", "600003", "600004"]
+        assert rows["600001"]["first_limit_up_time"] == _ts("2026-12-09", "09:31:00")
+        assert rows["600002"]["first_limit_up_time"] is None and rows["600002"]["last_limit_up_time"] is None
+        assert rows["600003"]["first_limit_up_time"] is None, "别的日子的时刻不读成这一天的"
+        assert rows["600003"]["last_limit_up_time"] == _ts("2026-12-09", "09:45:00")
+        assert LP._ths_em_row(kind, rows["600003"])["fbt"] is None and LP._ths_em_row(kind, rows["600001"])["fbt"] == 93100
 
 
 # ---------------------------------------------------------------- 昨日涨停池本机推算

@@ -5,9 +5,13 @@
 """
 from __future__ import annotations
 
+from datetime import datetime
+
 import pytest
 
+from common import TZ_SH
 from test_registry_sources import _ctx
+from sources import eastmoney as em
 from sources import mappers_shortline as M
 from sources import shortline as S
 from sources import shortline_boards as B
@@ -156,6 +160,59 @@ class TestBoardLadder:
         assert d["status"] == "partial" and "不缓存" in d["degraded"]
 
 
+def _at(monkeypatch, hm: str, today: str = DAY) -> None:
+    h, m = map(int, hm.split(":"))
+    y, mo, d = map(int, today.split("-"))
+    now = datetime(y, mo, d, h, m, tzinfo=TZ_SH)
+    monkeypatch.setattr(S, "now_sh", lambda: now)
+    monkeypatch.setattr(S, "today_sh", lambda: today)
+    monkeypatch.setattr(em, "_now_sh", lambda: now)
+
+
+class TestReasonsNotWrittenYet:
+    """当天、池子还没定稿(17:00)时缺原因的沪深涨停股,是同花顺还没写(盘中大约每 10 分钟成批写一次,有的票要等过好几批):
+    信封标 not_yet_published,来源健康不算故障;到了定稿还缺、往日缺、还缺别的,照算内容不全。页面照样写缺几只、是哪几只。"""
+
+    def _today(self, monkeypatch, hm, *, reasons=None, prev_zt=()):
+        _at(monkeypatch, hm)
+        zt = [_zt("600001", 2, first="093000"), _zt("600002", 1, first="094000")]
+        return _ladder(monkeypatch, {"zt": zt, "zb": [], "dt": []}, None if prev_zt is None else list(prev_zt),
+                       reasons=reasons or {"600001": "机器人"}, settled=hm >= "15:05")
+
+    @pytest.mark.parametrize("hm", ["09:41", "11:20", "15:10", "16:59"])
+    def test_before_the_pool_settles_it_is_not_written_yet(self, monkeypatch, hm):
+        r = self._today(monkeypatch, hm)
+        assert r["ladder"]["reason_missing"] == ["600002"] and r["ladder"]["reason_pending"] is True
+        d = M.shortline_board_ladder_map(r, _mctx("cn_shortline_board_ladder"))
+        assert d["status"] == "partial" and d["missing"] == [
+            {"field": "ladder_stock_reason", "period": DAY, "reason": "1 只沪深涨停股同花顺还没写涨停原因（600002）"}]
+        assert d["extra"]["not_yet_published"] is True
+
+    def test_still_missing_after_the_pool_settles_is_a_gap(self, monkeypatch):
+        r = self._today(monkeypatch, "17:00")
+        assert r["ladder"]["reason_pending"] is False
+        d = M.shortline_board_ladder_map(r, _mctx("cn_shortline_board_ladder"))
+        assert d["missing"][0]["reason"] == "1 只沪深涨停股没有涨停原因（600002）" and "not_yet_published" not in d["extra"]
+
+    def test_past_day_is_a_gap(self, monkeypatch):
+        _at(monkeypatch, "10:12", "2026-10-12")
+        r = _ladder(monkeypatch, {"zt": [_zt("600001", 1), _zt("600002", 1)], "zb": [], "dt": []}, [], reasons={"600001": "机器人"})
+        assert r["ladder"]["reason_missing"] == ["600002"] and r["ladder"]["reason_pending"] is False
+
+    def test_another_gap_keeps_it_a_fault(self, monkeypatch):
+        """还缺别的(前一天的池子没取到):不是只差还没写的原因,不标。"""
+        d = M.shortline_board_ladder_map(self._today(monkeypatch, "10:52", prev_zt=None), _mctx("cn_shortline_board_ladder"))
+        assert {m["field"] for m in d["missing"]} == {"ladder_tier_promotion_rate", "ladder_stock_reason"}
+        assert "not_yet_published" not in d["extra"]
+
+    def test_no_reason_at_all_is_not_this(self, monkeypatch):
+        """原因整份没取到(同花顺坏了)不归这条管。"""
+        _at(monkeypatch, "10:12")
+        r = _ladder(monkeypatch, {"zt": [_zt("600002", 1)], "zb": [], "dt": []}, [], reasons=None, settled=False)
+        assert r["ladder"]["reason_available"] is False and r["ladder"]["reason_pending"] is False
+        assert "not_yet_published" not in M.shortline_board_ladder_map(r, _mctx("cn_shortline_board_ladder"))["extra"]
+
+
 # ================================================================ 题材轮动
 DATES = ["2026-09-28", "2026-09-29", "2026-09-30", "2026-10-08", "2026-10-09"]
 
@@ -177,6 +234,30 @@ def _rotation(monkeypatch, per_day: dict, *, days: int = 5, settled: bool = True
     monkeypatch.setattr(S, "trade_dates_ending_at", lambda end, n: DATES[-n:])
     monkeypatch.setattr(S, "is_settled", lambda d: settled)
     return B.build_theme_rotation(DAY, days, tags)
+
+
+class TestRotationReasonsNotWrittenYet:
+    """题材轮动收盘后才算今天:15:10 同花顺可能还没写完今天的原因,池子定稿(17:00)前同样是还没写。"""
+
+    def _rot(self, monkeypatch, hm, gap_day):
+        _at(monkeypatch, hm)
+        per = {d: _day(机器人=(2, 1)) for d in DATES}
+        per[gap_day] = _day(机器人=(2, 1)) + [("600099", 1, "")]
+        return M.shortline_theme_rotation_map(_rotation(monkeypatch, per), _mctx("cn_shortline_theme_rotation"))
+
+    def test_today_before_the_pool_settles_is_not_written_yet(self, monkeypatch):
+        d = self._rot(monkeypatch, "15:10", DAY)
+        assert [m["reason"] for m in d["missing"]] == ["1 只沪深涨停股同花顺还没写涨停原因：这天没出现的题材按缺数处理，出现的只数是下限"]
+        assert d["extra"]["not_yet_published"] is True
+
+    def test_today_after_the_pool_settles_is_a_gap(self, monkeypatch):
+        d = self._rot(monkeypatch, "17:30", DAY)
+        assert "没有涨停原因" in d["missing"][0]["reason"] and "not_yet_published" not in d["extra"]
+
+    def test_past_day_unknown_is_a_gap(self, monkeypatch):
+        d = self._rot(monkeypatch, "15:10", "2026-10-08")
+        assert d["missing"][0]["period"] == "2026-10-08" and "没有涨停原因" in d["missing"][0]["reason"]
+        assert "not_yet_published" not in d["extra"]
 
 
 def _day(**tags) -> list:

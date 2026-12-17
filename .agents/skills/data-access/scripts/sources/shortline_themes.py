@@ -10,7 +10,7 @@
 
 移植自 Vibe AStock v2.0.0 的 duanxian/theme_tree.py、historical_sources.public_limit_reasons、vr/firstboard.py,改了几处:
 - 涨停原因统一走 `limit_reasons()`:配了 IWENCAI_API_KEY 先问问财(按日期问,用返回列名里的日期核对场次);
-  问财出错或没配 key,走同花顺涨停揭秘(逐行核对封板时间属于这一天)。VA 首板页的问财查询原来不核对场次,现在一样核对;
+  问财出错或没配 key,走同花顺涨停揭秘(和涨停池的同花顺候补同一份名单,按封板时间核对是这一天的)。VA 首板页的问财查询原来不核对场次,现在一样核对;
   VA 配了 key 而问财出错时整棵树不可用,现在改走同花顺。
 - 问财翻页上限从 3 页(150 只)放到 10 页,翻满还没完就当失败,不交半份名单。
 - 题材串清洗只按整个标签截断:VA 先拼好再截到 30 个字,会把末尾标签截成半个词(「控制权变更预」),半个词又会被当成一个新题材。
@@ -25,13 +25,13 @@ import os
 import re
 import sys
 import time
-from datetime import datetime
 from typing import Any, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from common import TZ_SH  # noqa: E402
+from sources import eastmoney as em  # noqa: E402
+from sources import limit_pools as LP  # noqa: E402
 from sources import shortline as S  # noqa: E402
-from sources._http import DataNotAvailable, http_json  # noqa: E402
+from sources._http import DataNotAvailable  # noqa: E402
 
 _GENERIC = {
     "国企改革", "央企改革", "破净", "低价股", "高送转", "摘帽", "壳资源",
@@ -44,16 +44,11 @@ _MAX_TAGS = 4
 _MAX_LEN = 40
 _IWC_PAGE = 50
 _IWC_PAGES = 10
-_THS_URL = "https://data.10jqka.com.cn/dataapi/limit_up/limit_up_pool"
-_THS_FIELDS = "199112,10,9001,330323,330324,330325,9002,330329,133971,133970,1968584,3475914,9003,9004"
-_THS_PAGE = 200
-_THS_PAGES = 20
 _THS_NOTE_HEAD = "来源：同花顺涨停揭秘"
 _THS_NO_ROWS = "没返回涨停记录"
 # 当天开盘后头一个小时:还没有涨停、同花顺还没列出当天的涨停、或列出了还没写原因(编辑归因有延迟),是还没出(到点就有),
 # 不是源站坏了(信封标 not_yet_published,来源健康不算故障);过了这个点还这样、往日这样,或者真没取到,照算故障
 _PENDING_UNTIL = (10, 30)
-_UA = "Mozilla/5.0"
 
 
 def _is_generic(tag: str) -> bool:
@@ -124,49 +119,16 @@ def _iwencai_reasons(d8: str) -> tuple[dict[str, str], str]:
 
 
 def _ths_reasons(d8: str) -> tuple[dict[str, str], str]:
-    """同花顺涨停揭秘:翻页拿全,逐行核对首次封板时间属于这一天(请求参数不算日期证据)。不含北交所。"""
-    day = datetime.strptime(d8, "%Y%m%d").date()
-    reasons: dict[str, str] = {}
-    seen: set[str] = set()
-    total: Optional[int] = None
-    for page in range(1, _THS_PAGES + 1):
-        env = http_json(_THS_URL, params={"page": page, "limit": _THS_PAGE, "field": _THS_FIELDS, "filter": "HS,GEM2STAR",
-                                          "order_field": "330324", "order_type": "0", "date": d8},
-                        headers={"User-Agent": _UA}, timeout=12)
-        if env.get("status_code") != 0:
-            raise ValueError("同花顺涨停揭秘没有成功返回")
-        data = env.get("data") or {}
-        rows = data.get("info") or []
-        count = int((data.get("page") or {}).get("total") or 0)
-        if total is not None and total != count:
-            raise ValueError("翻页期间名单变了,请重试")
-        total = count
-        if not rows and len(seen) < total:
-            raise ValueError("同花顺涨停揭秘分页缺失")
-        for row in rows:
-            code = str(row.get("code", ""))
-            if not re.fullmatch(r"\d{6}", code) or code in seen:
-                raise ValueError("同花顺涨停揭秘有重复或无效代码,分页不完整")
-            seen.add(code)
-            try:
-                stamp = float(row["first_limit_up_time"])
-                when = datetime.fromtimestamp(stamp, TZ_SH).date()
-            except (KeyError, TypeError, ValueError, OverflowError, OSError):
-                raise ValueError(f"{code} 缺少有效封板时间,核对不了是哪一天") from None
-            if when != day:
-                raise ValueError("同花顺返回的是别的交易日,未使用")
-            reason = row.get("reason_type")
-            if isinstance(reason, str) and reason.strip() and reason.strip() not in {"-", "暂无"}:
-                reasons[code] = clean_reason(reason)
-        if len(seen) >= total:
-            if len(seen) != total:
-                raise ValueError("同花顺涨停揭秘分页数量对不上")
-            break
-    else:
-        raise ValueError("同花顺涨停揭秘翻页超过上限,不交半份名单")
-    if not seen:
+    """同花顺涨停揭秘:和涨停池的同花顺候补是同一份名单(limit_pools.ths_rows 翻页拿全、核对是这一天的)。不含北交所。"""
+    rows = LP.ths_rows("zt", d8)
+    if not rows:
         raise ValueError(f"同花顺 {S.iso(d8)} {_THS_NO_ROWS},核对不了是哪一天")
-    return reasons, (f"{_THS_NOTE_HEAD} {S.iso(d8)}；原因覆盖 {len(reasons)}/{len(seen)} 只；封板时间逐行核对；"
+    reasons: dict[str, str] = {}
+    for row in rows:
+        reason = row.get("reason_type")
+        if isinstance(reason, str) and reason.strip() and reason.strip() not in {"-", "暂无"}:
+            reasons[str(row["code"])] = clean_reason(reason)
+    return reasons, (f"{_THS_NOTE_HEAD} {S.iso(d8)}；原因覆盖 {len(reasons)}/{len(rows)} 只；按封板时间核对是这一天的；"
                      "沪深主板 / 创业板 / 科创板，不含北交所；源站编辑归因非公司确认。")
 
 
@@ -212,6 +174,14 @@ def _opening_hour(date: str) -> bool:
         return False
     now = S.now_sh()
     return (now.hour, now.minute) < _PENDING_UNTIL
+
+
+def reasons_pending(date: str, missing: list[str]) -> bool:
+    """缺原因的这几只是同花顺还没写(连板天梯、题材轮动的信封标 not_yet_published,来源健康不算故障):当天、池子还没定稿
+    (17:00,eastmoney.pool_is_final)。同花顺盘中大约每 10 分钟成批写一次原因,有的票要等过好几批 —— 2026-12-17
+    10:05–10:16 封板的 10 只都是 10:20:50 那批才有(等了 5–15 分钟),10:17、10:19 封的 2 只 10:20:50、10:30:50 两批都没有;
+    往日定稿的沪深涨停股一只不缺。到了定稿还缺、往日缺,照算内容不全。"""
+    return bool(missing) and not em.pool_is_final(date)
 
 
 def _no_limit_up_yet(date: str) -> bool:
