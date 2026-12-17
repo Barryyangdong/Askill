@@ -32,6 +32,17 @@ test("真实根路由的四种时段、首次失败重试、行情池、历史�
     let fail = true, phase = "pre_open", phaseLabel = "盘前", stock = false;
     let ledgerError = false;
     const sample = "2026-10-08", review = fixture.date;
+    const rows = [10,10,2.9,-0.8,-2.9,10,10,10,10,10,10,5.5,5,3.9,3.7,3.6,3.5,3.4,1.7,1.5,0.2,
+      -0.4,-0.7,-1,-1.2,-1.4,-1.7,-1.9,-2.8,-3.1,-3.2,-5.3].map((pct,i) => ({
+      code:String(600001+i), name:"样本"+String(i+1).padStart(2,"0"), boards:i<1?3:i<5?2:1, label:"样本", sector:"",
+      pct, price:10, amount_yuan:null, quote_time:"20261009100000", today:true, at_limit:pct===10,
+    }));
+    const themes = Array.from({length:8},(_,i)=>({
+      tag:"测试题材"+i, limit_up:2, limit_down:0, highest:12,
+      stocks:[{code:"600001",name:"合成科技",boards:12,label:"12连板",pct:10.09,first_seal:"092500",broken_times:0},
+        {code:"300002",name:"合成长名称样本",boards:1,label:"首板",pct:19.99,first_seal:"103500",broken_times:0}],
+    }));
+    const idle={data:null,reason:"暂无",stale:false,as_of:null};
     const prefs = new Map<string,unknown>();
     const announcements:string[]=[];
     await page.route("**/api/**",async route=>{
@@ -56,7 +67,13 @@ test("真实根路由的四种时段、首次失败重试、行情池、历史�
       } else if(uri==="/view/shortline_watch" && !fail) json={
         date:phase==="weekend"?"2026-10-10":review,quote_day:review,clock:"10:00:00",phase,phase_label:phaseLabel,detecting:phase==="morning",
         trading_day:phase!=="weekend",poll_ms:60000,alerts:[],notes:[],source:"合成行情",rules:{surge_pct:1.5,window_min:3,cooldown_min:5},
-        holdings:[],bigcap:null,turnover:null,ladder:null,watchlist:stock?[{name:"合成股票",code:"002058",price:15,pct:1,amount_yuan:null,quote_time:"20261009100000",today:true}]:[],
+        holdings:[],bigcap:null,turnover:null,ladder:phase==="morning"?{sample_date:sample,quote_date:review,highest:3,rows}:null,watchlist:stock?[{name:"合成股票",code:"002058",price:15,pct:1,amount_yuan:null,quote_time:"20261009100000",today:true}]:[],
+      };
+      else if(uri==="/view/shortline_watch_board" && phase==="morning") json={
+        date:review,clock:"10:00:00",phase,trading_day:true,quote_day:review,session:true,poll_ms:60000,updating:false,
+        breadth:idle,ranks:idle,vane:idle,source:"合成",themes:{...idle,reason:null,data:{
+          date:review,prev_date:sample,total_limit_up:2,reason_covered:2,settled:false,priced:2,themes,
+        }},
       };
       else if(uri.startsWith("/page/shortline")) {
         const args=body.blockArgs??{};
@@ -107,6 +124,48 @@ test("真实根路由的四种时段、首次失败重试、行情池、历史�
     await page.reload();
     await status.filter({hasText:/上午连续竞价/}).waitFor();
     assert.equal(await pools.getByRole("tab",{name:"大票"}).getAttribute("aria-selected"),"true");
+    // 测量实际绘图区和文字边界，单看格子的宽度发现不了数字溢出。
+    await page.setViewportSize({width:2560,height:1152});
+    const ladder=page.locator('[data-panel="liveLadder"]');
+    await ladder.locator(".live-ladder-axis").waitFor();
+    const plotHeight=()=>ladder.evaluate(panel=>{
+      const body=panel.querySelector(".watch-panel-body")!;
+      const chart=panel.querySelector(".live-ladder")!;
+      return {height:panel.querySelector(".live-ladder-axis")!.clientHeight,
+        gap:body.getBoundingClientRect().bottom-chart.getBoundingClientRect().bottom};
+    });
+    const normal=await plotHeight();
+    assert.ok(Math.abs(normal.gap)<2,JSON.stringify(normal));
+    await ladder.getByRole("button",{name:"放大实时连板天梯"}).click();
+    await page.locator('[data-panel="liveLadder"][data-expanded]').waitFor();
+    const large=await plotHeight();
+    assert.ok(large.height>normal.height && Math.abs(large.gap)<2,JSON.stringify(large));
+    await page.keyboard.press("Escape");
+    const panelThemes=page.locator('[data-panel="themes"]');
+    for(const width of [2560,1440,390]){
+      await page.setViewportSize({width,height:900});
+      for(const n of [3,5,8]){
+        await panelThemes.getByRole("button",{name:n+" 栏"}).click();
+        await page.waitForFunction(count=>document.querySelectorAll('[data-panel="themes"] .watch-theme-col').length===count,n);
+        const metrics=await panelThemes.locator(".watch-theme-col li").evaluateAll(items=>items.map(li=>{
+          const range=document.createRange();
+          const textBox=(selector:string)=>{
+            range.selectNodeContents(li.querySelector(selector)!);
+            return range.getBoundingClientRect();
+          };
+          const pct=textBox(".watch-theme-pct"), time=textBox(".watch-theme-time");
+          const name=li.querySelector(".watch-theme-name")!;
+          const rect=li.getBoundingClientRect();
+          return {clipped:li.querySelector(".watch-theme-tag") && name.scrollWidth>name.clientWidth,
+            gap:time.left-pct.right,edge:rect.right-time.right,top:rect.top};
+        }));
+        assert.equal(metrics.length,2*n);
+        for(const m of metrics) assert.ok(!m.clipped && m.gap>=5 && m.edge>=4,JSON.stringify({width,n,m}));
+        if(await panelThemes.locator(".watch-themes").evaluate(el=>el.clientWidth)>=200*n)
+          assert.equal(new Set(metrics.map(m=>m.top)).size,2);
+      }
+    }
+    await page.setViewportSize({width:1440,height:900});
     await page.evaluate(()=>localStorage.removeItem("Askill-watch-pool"));
     phase="closed";phaseLabel="已收盘";
     await page.reload();

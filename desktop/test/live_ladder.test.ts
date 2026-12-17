@@ -126,6 +126,15 @@ function crowd(): Row[] {
   return out;
 }
 
+test("天梯变高后显示更多翻绿样本，手动指定折叠数仍优先", () => {
+  const rows = Array.from({ length: 9 }, (_, i) => row(String(600100 + i), 1, -i - 1));
+  const lane = (plotHeight: number, greenFold?: number) =>
+    fitLiveLadder(rows, { date: DAY, width: 900, plotHeight, greenFold }).layout.lanes[0]!;
+  assert.equal(lane(320).greens.length, 3);
+  assert.equal(lane(520).chips.length, 9);
+  assert.equal(lane(520, 4).greens.length, 5);
+});
+
 test("按容器宽度分赛道：1280 / 1440 / 1920 屏的内容区宽度下总宽都不超；只数多的赛道列数多，放不下的进「另有 N 只」", () => {
   const rows = crowd();
   let lastCols = 0;

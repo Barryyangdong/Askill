@@ -192,16 +192,23 @@
   .watch-breadth-dist { padding-left: 6px; padding-right: 6px; }
 }
 
-/* 题材涨停：一个题材一栏，栏数 3 / 5 / 8（--cols）；面板不够宽时每栏不小于 212px，多出来的栏折到下一行，不横向滚动 */
-.watch-themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(212px, calc(100% / var(--cols, 5) - 1px)), 1fr)); overflow: hidden; }
+/* 题材涨停：放不下的题材整栏换行。板数、涨幅、首封时间按实际字宽留位，名称占余宽。 */
+.watch-themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, max(200px, calc(100% / var(--cols, 5) - 1px))), 1fr)); overflow: hidden; }
 .watch-theme-col { min-width: 0; padding-bottom: 6px; box-shadow: -1px 0 0 hsl(var(--line)), 0 -1px 0 hsl(var(--line)); }
 .watch-theme-col > header { padding: 8px 10px 6px; }
-.watch-theme-col > ul > li { display: grid; grid-template-columns: minmax(0, 1fr) auto 50px 38px; align-items: center; gap: 6px; height: 26px; padding: 0 10px; font-size: var(--fs-body); }
+.watch-theme-col > ul { container: theme-column / inline-size; font-size: var(--fs-body); }
+.watch-theme-col > ul > li { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, max-content); align-items: center; column-gap: clamp(6px, 3cqi, 12px); height: 26px; padding: 0 10px; font-size: clamp(12px, 6cqi, 1em); }
 .watch-theme-col > ul > li:hover { background: hsl(var(--bg-2)); }
 .watch-theme-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; color: hsl(var(--text-1)); }
-.watch-theme-tag { grid-column: 2; padding: 0 4px; font-size: var(--fs-micro); line-height: 16px; color: hsl(var(--text-2)); border: 1px solid hsl(var(--line-strong)); border-radius: var(--radius-badge); white-space: nowrap; }
-.watch-theme-pct { grid-column: 3; text-align: right; font-size: var(--fs-caption); }
-.watch-theme-time { grid-column: 4; text-align: right; font-size: var(--fs-caption); color: hsl(var(--text-3)); }
+.watch-theme-tag { grid-column: 2; padding: 0 3px; font-size: max(11px, .875em); line-height: 16px; color: hsl(var(--text-2)); border: 1px solid hsl(var(--line-strong)); border-radius: var(--radius-badge); white-space: nowrap; }
+.watch-theme-pct, .watch-theme-time { text-align: right; white-space: nowrap; }
+.watch-theme-pct { grid-column: 3; }
+.watch-theme-time { grid-column: 4; min-width: 4.5ch; color: hsl(var(--text-3)); }
+@container theme-column (max-width: 199px) {
+  .watch-theme-col > ul > li { grid-template-columns: minmax(0, 1fr) max-content; min-height: 42px; }
+  .watch-theme-pct, .watch-theme-time { grid-column: auto; grid-row: 2; }
+  .watch-theme-pct { text-align: left; }
+}
 .watch-theme-col > .live-ladder-more-btn { margin: 4px 10px 0; }
 
 /* 综合排名：四张榜并排，面板窄了自动折成两列 / 一列 */

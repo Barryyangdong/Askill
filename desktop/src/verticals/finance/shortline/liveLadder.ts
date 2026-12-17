@@ -299,12 +299,15 @@ export function fitLiveLadder(rows: LadderWatchRow[], options: Omit<LiveLadderOp
 export const LADDER_LANES_MIN = 2;
 function fitLanes(rows: LadderWatchRow[], options: Omit<LiveLadderOptions, "gapPct" | "cols" | "colsOf"> & { width: number; plotHeight: number }): LiveLadderFit {
   const { width, plotHeight, ...rest } = options;
-  const gapPct = ladderGapPct(plotHeight - 2 * LADDER_PLOT_PAD_PX);
+  const plotPx = plotHeight - 2 * LADDER_PLOT_PAD_PX;
+  const gapPct = ladderGapPct(plotPx);
+  // 下半轴每多容得下一行，就多展示一只翻绿样本。零轴附近留一行给涨平股。
+  const greenFold = rest.greenFold ?? Math.max(6, Math.floor(plotPx / 2 / LADDER_CHIP_PX) - 1);
   const groups = ladderGroups(rows, rest.maxLanes);
   const gutter = groups.map(() => false);
   for (let round = 0; ; round++) {
     const sizes = ladderLaneSizes(groups.map((g, i) => ({ count: g.rows.length, merged: g.merged, gutter: gutter[i]! })), width);
-    const layout = liveLadderLayout(rows, { ...rest, gapPct, cols: Object.fromEntries(groups.map((g, i) => [g.key, sizes[i]!.cols])) });
+    const layout = liveLadderLayout(rows, { ...rest, greenFold, gapPct, cols: Object.fromEntries(groups.map((g, i) => [g.key, sizes[i]!.cols])) });
     const missing = layout.lanes.map((l, i) => l.more.length > 0 && !gutter[i]);
     if (!missing.some(Boolean) || round >= groups.length + 1) {
       return { layout, sizes, gapPct, total: LADDER_AXIS_PX + sizes.reduce((n, s) => n + s.width, 0) };

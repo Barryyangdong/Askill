@@ -11,7 +11,7 @@ import { DataState } from "@/components/ui/DataState";
 import { Panel } from "@/components/ui/Panel";
 import { cn } from "@/lib/utils";
 import { BoardTip } from "./watchBoardBits";
-import { LADDER_AXIS_PX, LADDER_TICKS, fitLiveLadder, ladderGroups, ladderSession, ladderTickLabels, ladderY, liveLadderLayout, type LadderItem, type LadderLane, type LiveLadderLayout } from "./liveLadder";
+import { LADDER_AXIS_PX, LADDER_COL_MAX_PX, LADDER_TICKS, fitLiveLadder, ladderGroups, ladderSession, ladderTickLabels, ladderY, liveLadderLayout, type LadderItem, type LadderLane, type LiveLadderLayout } from "./liveLadder";
 import type { LadderWatchRow, WatchView } from "./watchTypes";
 
 /** 还没量到容器时（首屏、服务端渲染）先按这个宽度和图高排 */
@@ -116,7 +116,8 @@ export function LiveLadderChart({ v, initialExpanded = [], box: initialBox = DEF
   // 面板窄、赛道被压窄时：标签里不写涨幅（高度就是涨幅，悬停有全文），把宽度让给名称，四个字的名称写得全
   const compact = (lane: LadderLane) => sizes[lanes.indexOf(lane)]?.compact === true;
   const sealedLabel = layout.sealedBy === "field" ? "已封板" : "涨停价";
-  const columns = `${LADDER_AXIS_PX}px ${sizes.map(s => `${s.width}px`).join(" ")}`;
+  // 宽屏样本少时把余宽分给各赛道，网格铺满，个股标签仍限制长度。
+  const columns = `${LADDER_AXIS_PX}px ${sizes.map(s => `minmax(${s.width}px, ${s.cols}fr)`).join(" ")}`;
   const anySealed = layout.sealed > 0, anyDown = layout.down > 0;
   const opened = lanes.find(l => l.key === detail);
   const toggleGreen = (key: string) => setExpanded(list => list.includes(key) ? list.filter(k => k !== key) : [...list, key]);
@@ -150,7 +151,7 @@ export function LiveLadderChart({ v, initialExpanded = [], box: initialBox = DEF
             {LADDER_TICKS.map(t => <i key={t} className="live-ladder-grid" data-zero={t === 0 ? "true" : undefined} style={{ top: `${ladderY(t) * 100}%` }} aria-hidden="true" />)}
             {l.chips.map(c => <span key={c.code} className="live-ladder-chip" data-tone={toneOf(c.pct)} data-compact={compact(l) ? "true" : undefined}
               title={`${c.name} ${c.code} ${signedPct(c.pct)}${c.clamped ? "（超出刻度，贴在边上）" : ""}`}
-              style={{ top: `${c.y * 100}%`, left: `calc((100% - ${gutterPx(l)}px) * ${c.col} / ${l.cols})`, width: `calc((100% - ${gutterPx(l)}px) / ${l.cols} - 4px)` }}>
+              style={{ top: `${c.y * 100}%`, maxWidth: LADDER_COL_MAX_PX - 4, left: `calc((100% - ${gutterPx(l)}px) * ${c.col} / ${l.cols})`, width: `calc((100% - ${gutterPx(l)}px) / ${l.cols} - 4px)` }}>
               <StockLink code={c.code} name={c.name} meta={{ boards: c.boards }} className="live-ladder-name" />
               <Tag item={c} showBoards={l.merged} />
               {!compact(l) && <span className="live-ladder-pct num">{shortPct(c.pct)}</span>}
