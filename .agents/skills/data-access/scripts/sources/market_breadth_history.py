@@ -8,7 +8,7 @@ from common import TZ_SH
 from sources import astock_ported, eastmoney
 from sources._http import DataNotAvailable, capture, current_capture, dump_json_bytes, record_raw
 from sources.shortline import review_day
-from sources.shortline_watch import is_a_share
+from sources.shortline_watch import _TDX_HOUR, is_a_share
 
 
 def archived_distribution(day, out_dir):
@@ -67,8 +67,11 @@ def historical_breadth(date=None, out_dir=None):
             distribution = archived_distribution(day, out_dir)
         if not distribution:
             raise
+        # 当天 17 点前盘后包本来就还没发布(_TDX_HOUR):缺的家数和成交额是还没有,信封标 not_yet_published、来源健康不算故障;
+        # 2026-12-17 16:08 记过一次失败。17 点后还没取到才算真缺。
         return {"date": day, "distribution_date": day, "buckets": distribution, "exchanges": [],
-                "notes": ["该日盘后包未取得，交易所家数和成交额暂缺。"]}
+                "notes": ["该日盘后包未取得，交易所家数和成交额暂缺。"],
+                "not_yet": day == now.date().isoformat() and now.hour < _TDX_HOUR}
 
     # 盘后包原文不落盘(这份快照永久留着),统计完把用到的结果和出处存一份小摘录当原文
     ref = None

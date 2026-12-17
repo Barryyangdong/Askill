@@ -254,6 +254,17 @@ class TestRotationReasonsNotWrittenYet:
         d = self._rot(monkeypatch, "17:30", DAY)
         assert "没有涨停原因" in d["missing"][0]["reason"] and "not_yet_published" not in d["extra"]
 
+    @pytest.mark.parametrize("trade_day", [True, False])
+    def test_today_before_close_is_not_out_yet(self, monkeypatch, trade_day):
+        """今天 15:00–15:05 来取:收盘后 5 分钟才算今天,这一段是还没有,不是取数故障(12-17 连着记了 9 次失败)。"""
+        _at(monkeypatch, "15:02")
+        monkeypatch.setattr(S, "is_trade_day", lambda d: trade_day)
+        r = _rotation(monkeypatch, {d: _day(机器人=(2, 1)) for d in DATES}, settled=False)
+        assert r["rotation"]["available"] is False and r["rotation"]["pending"] is trade_day
+        d = M.shortline_theme_rotation_map(r, _mctx("cn_shortline_theme_rotation"))
+        assert d["status"] == "failed" and "还没收盘" in str(d)
+        assert (d.get("extra") or {}).get("not_yet_published") is (True if trade_day else None), "非交易日照旧是拒绝"
+
     def test_past_day_unknown_is_a_gap(self, monkeypatch):
         d = self._rot(monkeypatch, "15:10", "2026-10-08")
         assert d["missing"][0]["period"] == "2026-10-08" and "没有涨停原因" in d["missing"][0]["reason"]
@@ -379,7 +390,7 @@ class TestThemeRotation:
         r = _rotation(monkeypatch, per, settled=False)
         assert r["rotation"]["available"] is False and "还没收盘" in r["rotation"]["reason"]
         d = M.shortline_theme_rotation_map(r, _mctx("cn_shortline_theme_rotation"))
-        assert d["status"] == "failed"
+        assert d["status"] == "failed" and "not_yet_published" not in (d.get("extra") or {}), "不是今天这一场:照旧算拒绝"
 
 
 @pytest.mark.parametrize("series, want", [

@@ -611,8 +611,10 @@ def shortline_theme_rotation_map(result: dict, ctx: dict) -> dict:
     day = result["date"]
     a = _Acc(ctx, day)
     rot: dict = result.get("rotation") or {}
-    waiting: list[dict] = []   # 当天、池子还没定稿时同花顺还没写的涨停原因
-    if a.block("theme_rotation", rot):
+    waiting: list[dict] = []   # 当天、池子还没定稿时同花顺还没写的涨停原因;今天还没收盘
+    if not a.block("theme_rotation", rot) and rot.get("pending"):
+        waiting.append(a.missing[-1])
+    if rot.get("available"):
         dates = rot["dates"]
         span = f"{dates[0]}..{dates[-1]}"
         for d in rot.get("days") or []:
