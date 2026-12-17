@@ -54,7 +54,7 @@ export const queryClient = createQueryClient();
  * 别的页面下次打开先摆旧的、再取新的。kb 里别的（如游资研判，重取要花 AI）不动。
  */
 const PERSONAL_WRITE = /^\/(ledger|notify\/|runs\/|research|debate|import|reports|preferences|mentors|view\/(watchlist|observation_checks|journal|holdings|va_import|shortline_verify|player_|plan_review))/;
-const KB_FOLLOWS_WRITES = ["runs", "mentor-load", "mentor-board"] as const;
+const KB_FOLLOWS_WRITES = ["runs", "mentor-load", "mentor-hall"] as const;
 export function markPersonalStale(client: QueryClient, path: string): void {
   if (!PERSONAL_WRITE.test(path)) return;
   void client.invalidateQueries({ queryKey: queryKeys.own.all, refetchType: "none" });

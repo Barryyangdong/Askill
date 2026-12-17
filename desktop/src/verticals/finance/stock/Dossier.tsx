@@ -123,7 +123,7 @@ export function DossierSummary({ symbol, date, onOpen }: { symbol: string; date?
               <span className="shrink-0 text-2">涨停 <span className="num">{t.limit_up}</span> · 第 <span className="num">{t.rank}</span>/<span className="num">{t.of}</span>{t.is_top ? " · 最高板" : ""}</span>
             </Link></li>
           ))}</ul>}
-          {d.dragon[0] && <p className="text-2">{d.dragon[0].date.slice(5)} 龙虎榜{d.dragon[0].hot.length ? `：${d.dragon[0].hot.slice(0, 2).map((s) => `${s.name} ${signedMoney(s.net)}`).join("，")}` : `，游资净额 ${signedMoney(d.dragon[0].hot_net)}`}</p>}
+          {d.dragon[0] && <p className="text-2">{d.dragon[0].date.slice(5)} 龙虎榜{d.dragon[0].hot.length ? `：${d.dragon[0].hot.slice(0, 2).map((s) => `${s.name} ${signedMoney(s.net)}`).join("，")}` : "，没有对上常见的游资席位"}</p>}
           {onOpen && <button type="button" onClick={onOpen} className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">完整档案 →</button>}
         </>
       )}</Loading>

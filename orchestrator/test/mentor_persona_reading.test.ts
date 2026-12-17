@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { readMentorPersona } from "../src/finance/mentor_persona.ts";
-import { buildPersonaReadingPrompt, checkPersonaReading, unverifiedNumbers, type PersonaReadingInput } from "../src/finance/mentor_persona_reading.ts";
+import { buildPersonaReadingPrompt, checkPersonaReading, type PersonaReadingInput } from "../src/finance/mentor_persona_reading.ts";
+import { unverifiedNumbers } from "../src/finance/mentor_voice.ts";
 
 const persona = readMentorPersona(fileURLToPath(new URL("../../", import.meta.url)), "tuixue")!;
 const input: PersonaReadingInput = {
@@ -12,6 +13,7 @@ const input: PersonaReadingInput = {
   recentDays: [{ date: "2026-11-27", text: "涨停 417 家" }],
 };
 const good = () => ({
+  line: "高标还封得住，这个盘我还敢看。",
   stageId: persona.cycle.stages[0].id, stageWhy: "涨停从 417 家回到 226 家，龙头还在。", core: "全筑股份 5 板，是眼下最高的。",
   modes: [{ modeId: persona.modes[0].id, fit: "差一步", have: ["有 5 板的高标"], lack: ["明天竞价要有量"] }],
   plan: { better: "高标继续封死，打板这张卡生效。", asExpected: "高标震荡，只看不动。", worse: "高标补跌，空仓。" },
@@ -25,7 +27,7 @@ test("提示词里同时有人格、当天盘面、题材多日演变和近期�
   assert.doesNotMatch(context, /前几天的手记/);
   assert.match(message, /第一人称/);
   assert.match(message, /不写具体价位/);
-  assert.match(message, /模拟视角没有账户/);
+  assert.match(message, /模拟视角，没有账户/);
   assert.match(message, /第一篇手记/);
   assert.ok(message.includes(persona.modes[0].id));
 });

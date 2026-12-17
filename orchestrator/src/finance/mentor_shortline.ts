@@ -1,4 +1,4 @@
-import { fetchEndpoint, type ServiceContext } from "../service.ts";
+import { fetchEndpoint,type ServiceContext } from "../service.ts";
 import { READINGS } from "./shortline/history.ts";
 import { ladderOf } from "./shortline/premarket.ts";
 

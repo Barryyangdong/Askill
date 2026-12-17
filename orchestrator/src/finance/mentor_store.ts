@@ -3,14 +3,14 @@
  *
  * 文档（编号按人物分层，磁盘路径与以前一致）：
  * - 人物包 `mentor-profiles/<id>.json`、学习记录 `mentor-study/<id>.json`、钉住的观察 `mentor-viewpoints/observations.json`
- * - 资料索引 `mentor-materials/<人物>/index.json`、手记 `mentor-journal/<人物>/<日期>.json`、
+ * - 资料索引 `mentor-materials/<人物>/index.json`、手记 `mentor-journal/<人物>/<日期>.json`、看票 `mentor-stock/<人物>/<代码>.json`、聊天 `mentor-chat/<人物>/talk.json`、
  *   观点 `mentor-viewpoints/<人物>/<日期>.json`、深入研判 `mentor-synthesis/<人物>/<日期>/<依据>.json`、
- *   规则草稿 `mentor-playbooks/<人物>/revisions.json`、原帖索引 `mentor-raw/<人物>/index.json`（只读）
+ *   规则草稿 `mentor-playbooks/<人物>/revisions.json`
  *
  * 文件：资料原文 `mentor-materials/<人物>/<id>.json`（与资料索引同目录，只按编号直接取，不列举）。
  */
 import type { ServiceContext } from "../service.ts";
-import { declareDocKind, userStore, UserStoreError } from "../user_store.ts";
+import { declareDocKind,userStore,UserStoreError } from "../user_store.ts";
 
 type Ctx = Pick<ServiceContext, "dataRoot">;
 
@@ -23,14 +23,16 @@ declareDocKind("mentor-view-watch", { dir: "mentor-viewpoints" });
 declareDocKind("mentor-material-index", { dir: "mentor-materials", maxBytes: 32 * 1024 * 1024 });
 /** 编号 `<人物>/<日期>` */
 declareDocKind("mentor-journal", { dir: "mentor-journal", maxBytes: 16 * 1024 * 1024 });
+/** 看票：编号 `<人物>/<代码>`，每看一次追加一版 */
+declareDocKind("mentor-stock", { dir: "mentor-stock", maxBytes: 8 * 1024 * 1024 });
+/** 聊两句：编号 `<人物>/talk` */
+declareDocKind("mentor-chat", { dir: "mentor-chat" });
 /** 编号 `<人物>/<日期>` */
 declareDocKind("mentor-viewpoint", { dir: "mentor-viewpoints", maxBytes: 16 * 1024 * 1024 });
 /** 编号 `<人物>/<日期>/<依据>` */
 declareDocKind("mentor-synthesis", { dir: "mentor-synthesis", maxBytes: 16 * 1024 * 1024 });
 /** 编号 `<人物>/revisions` */
 declareDocKind("mentor-playbook", { dir: "mentor-playbooks", maxBytes: 16 * 1024 * 1024 });
-/** 编号 `<人物>/index`；由整理脚本写，这里只读 */
-declareDocKind("mentor-raw-index", { dir: "mentor-raw", maxBytes: 64 * 1024 * 1024 });
 
 /** 与以前写盘的格式一致：两格缩进，末尾换行 */
 export const jsonText = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;

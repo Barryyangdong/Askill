@@ -1,12 +1,12 @@
 import fs from "node:fs";
-import { readJsonIfExists, sha256Text } from "../fsutil.ts";
+import { readJsonIfExists,sha256Text } from "../fsutil.ts";
 import { localClock } from "../notify.ts";
 import { fetchEndpoint, safePath, ServiceError, type FetchResult, type ServiceContext } from "../service.ts";
 import { cachedReviewDay, viewDayMarket, type MarketFrame } from "./mentor_insight_market.ts";
 import { resolveSession } from "./session.ts";
-import { cachedMarketSource, settledRows, themePools, type ThemeMember } from "./mentor_view_samples.ts";
-import { retentionFloor, validDate } from "./shortline/history.ts";
-import { fetchTodayCalendar, isWeekend, loadDay, validWindow, writeNewJson, type Snapshot } from "./shortline/intraday.ts";
+import { cachedMarketSource,settledRows,themePools,type ThemeMember } from "./mentor_view_samples.ts";
+import { retentionFloor,validDate } from "./shortline/history.ts";
+import { fetchTodayCalendar,isWeekend,loadDay,validWindow,writeNewJson,type Snapshot } from "./shortline/intraday.ts";
 
 export type MarketGroup="index"|"breadth"|"emotion"|"themes"|"flows"|"leaders"|"intraday"|"events";
 export interface ViewFact { id:string; label:string; text:string; source:string; group?:MarketGroup }
@@ -125,7 +125,7 @@ function intradayPath(snapshots:Snapshot[]):ViewFact[] {
     const details=[];
     if (finite(s.live?.limit_up)) details.push("涨停 "+s.live.limit_up+" 家");
     if (finite(s.live?.broken_rate)) details.push("炸板率 "+percent(s.live.broken_rate));
-    if (s.cohort.sample>0 && finite(s.cohort.median)) details.push("昨日涨停样本"+(s.basis==="open"?"开盘":"当时")+"涨幅中位数 "+s.cohort.median+"%（"+s.cohort.sample+"/"+s.cohort.expected+" 只）");
+    if (s.cohort.sample>0 && finite(s.cohort.median)) details.push("昨日涨停样本"+(s.basis==="open"?"开盘":"当时")+"涨幅中位数 "+s.cohort.median+"%（昨日涨停 "+s.cohort.expected+" 只，"+(s.cohort.sample===s.cohort.expected?"报价都取到了":"取到报价 "+s.cohort.sample+" 只")+"）");
     return details.length ? s.slot+" "+details.join("，") : "";
   }).filter(Boolean);
   const source="盘中情绪池与昨日涨停样本 · "+snapshots.map(s=>s.captured_at).join("、");
@@ -180,7 +180,6 @@ const reviewGroups:Record<string,MarketGroup>={
   "session-events":"events",firstboard:"leaders",rotation:"themes",volume:"index",ladder:"leaders",path:"intraday",
   breadth:"breadth",feedback:"emotion","index-ohlc":"index",themes:"themes",amount:"index",dragon:"flows",
 };
-export function reviewMarketGroup(key:string):MarketGroup|undefined {return reviewGroups[key.replace(/^day-/,"")];}
 function tradingDayFrame(date:string,base:ViewFrame|null,market:MarketFrame,snapshots:Snapshot[]):ViewFrame|null {
   const facts:ViewFact[]=market.reviewEvidence.map(e=>({id:"day-"+e.key,group:reviewGroups[e.key],label:e.title,
     text:(e.date!==date?"数据所属日 "+e.date+"。":"")+e.text,source:e.source+" · "+e.date}));

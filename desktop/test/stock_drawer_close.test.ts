@@ -96,3 +96,11 @@ test("档案也会回 stale：一两秒后再要；悬停预取把档案和所�
     assert.deepEqual(themesQuery("600000").queryKey.slice(-2), ["themes", "600000"]);
   });
 });
+
+test("抽屉里的「游资怎么看」：没带日期和复盘当天都有，往日没有", () =>
+  withRenderer(async (r) => {
+    const { takesShown } = await r.load("/src/verticals/finance/components/StockDrawer.tsx");
+    assert.equal(takesShown(undefined, "2026-12-17"), true);
+    assert.equal(takesShown("2026-12-17", "2026-12-17"), true);
+    assert.equal(takesShown("2026-12-16", "2026-12-17"), false);
+  }));

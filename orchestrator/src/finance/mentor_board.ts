@@ -1,11 +1,11 @@
-// 游资板块的三份只读视图：圆桌（各人当天怎么定性）、完整人格档案（带原帖出处）、对账（剧本和下一交易日实际读数并排）。
+// 游资板块的三份只读视图：各人当天的态度、完整人格档案（带原帖出处）、对账（剧本和下一交易日实际读数并排）。
 // 都只读人格档案、已保存的手记和程序算好的盘面读数；自己的成交、持仓、练习作答不进这里。
 import { localClock } from "../notify.ts";
-import { ServiceError, type ServiceContext } from "../service.ts";
-import { readJsonDoc } from "./mentor_store.ts";
-import { savedDates, versionsOf, type JournalEntry } from "./mentor_journal.ts";
-import { readMentorPersona, type MentorPersona } from "./mentor_persona.ts";
-import { dailySeries, validDate, type DayRow } from "./shortline/history.ts";
+import { type ServiceContext } from "../service.ts";
+import { collectRefs,readMentorSources } from "./mentor_sources.ts";
+import { savedDates,versionsOf,type JournalEntry } from "./mentor_journal.ts";
+import { readMentorPersona,type MentorPersona } from "./mentor_persona.ts";
+import { dailySeries,type DayRow } from "./shortline/history.ts";
 
 export type Attitude = "可出手" | "等信号" | "不做" | "未看盘";
 export type ScriptVerdict = "应验" | "落空" | "还在走" | "待对账";
@@ -28,62 +28,13 @@ export function attitudeOf(reading: { modes: { fit: string }[] } | undefined): A
   return "不做";
 }
 
-/** 圆桌：所有有档案的人物在同一个交易日的定性。不给日期就取任何一位最新手记的那天。 */
-export async function mentorBoard(ctx: ServiceContext, mentors: { id: string; name: string }[], date?: string) {
-  if (date !== undefined && !validDate(date)) throw new ServiceError("bad_request", "交易日格式不正确。");
-  const seats: { id: string; name: string; persona: MentorPersona; dates: string[]; entry?: JournalEntry }[] = [];
-  for (const m of mentors) {
-    const persona = personaOf(ctx, m.id);
-    if (persona) seats.push({ id: m.id, name: m.name, persona, dates: await savedDates(ctx, m.id) });
-  }
-  const day = date ?? seats.flatMap(s => s.dates.slice(0, 1)).sort().at(-1) ?? "";
-  if (day) for (const seat of seats) seat.entry = (await versionsOf(ctx, seat.id, day)).at(-1);
-  return {
-    date: day,
-    mentors: seats.map(seat => {
-      const entry = seat.entry;
-      const base = { id: seat.id, name: seat.name, attitude: attitudeOf(entry?.reading), lastDate: seat.dates[0] ?? null };
-      if (!entry) return base;
-      const r = entry.reading;
-      return {
-        ...base, date: day, slot: entry.slot, generatedAt: entry.generatedAt,
-        stageId: r.stageId, stageName: stageName(seat.persona, r.stageId), core: firstSentence(r.core),
-        watch: r.watch.map(w => w.stock),
-        ready: r.modes.filter(m => m.fit === "条件齐").length, near: r.modes.filter(m => m.fit === "差一步").length,
-      };
-    }),
-  };
-}
-
-function collectRefs(node: unknown, into: Set<number>) {
-  if (Array.isArray(node)) { for (const item of node) collectRefs(item, into); return; }
-  if (!node || typeof node !== "object") return;
-  for (const [key, value] of Object.entries(node)) {
-    if (key === "refs" && Array.isArray(value)) { for (const n of value) if (Number.isInteger(n)) into.add(n as number); }
-    else collectRefs(value, into);
-  }
-}
-
-/** 完整人格档案。本机有原帖索引时，把档案里用到的编号对成日期和网址；没有就只给 null，页面显示出处条数。 */
+/** 完整人格档案，连同档案里用到的原帖出处（随仓库发布的 sources 文件：编号对日期和网址，不含正文）。 */
 export async function mentorPersonaView(ctx: ServiceContext, mentorId: string) {
   const persona = personaOf(ctx, mentorId);
   if (!persona) return { available: false as const };
   const used = new Set<number>();
   collectRefs(persona, used);
-  let sources: { total: number; links: Record<string, { date: string; url: string }> } | null = null;
-  try {
-    const rows = await readJsonDoc<unknown>(ctx, "mentor-raw-index", `${mentorId}/index`);
-    if (Array.isArray(rows)) {
-      const links: Record<string, { date: string; url: string }> = {};
-      for (const row of rows as { i?: unknown; date?: unknown; url?: unknown }[]) {
-        if (!row || !Number.isInteger(row.i) || !used.has(row.i as number)) continue;
-        if (typeof row.url !== "string" || !/^https?:\/\//i.test(row.url)) continue;
-        links[String(row.i)] = { date: typeof row.date === "string" ? row.date.slice(0, 16) : "", url: row.url };
-      }
-      sources = { total: rows.length, links };
-    }
-  } catch { sources = null; }
-  return { available: true as const, persona, refCount: used.size, sources };
+  return { available: true as const, persona, refCount: used.size, sources: readMentorSources(ctx.repoRoot, mentorId) };
 }
 
 // ---------------------------------------------------------------- 对账

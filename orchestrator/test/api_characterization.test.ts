@@ -284,6 +284,21 @@ const CASES: Case[] = [
   { name: "mentors 未知学习操作", method: "POST", path: "/mentors/chartest/nope", body: { caseId: "c1" } },
   { name: "mentors 未知学习操作且未作答", method: "POST", path: "/mentors/chartest/nope", body: { caseId: "c2" } },
   { name: "mentors 档案(作答后)", method: "GET", path: "/mentors/chartest" },
+  // ---- 游资二代:看票、聊两句(没有人格档案的人物直接拒绝,不调模型)、公开视图 ----
+  { name: "mentors 看过的票", method: "GET", path: "/mentors/chartest/stocks" },
+  { name: "mentors 看票无档案", method: "POST", path: "/mentors/chartest/stocks", body: { symbol: "600000" } },
+  { name: "mentors 某只票的各版", method: "GET", path: "/mentors/chartest/stocks/600000" },
+  { name: "mentors 某只票代码无效", method: "GET", path: "/mentors/chartest/stocks/abc" },
+  { name: "mentors 看票路径过长", method: "GET", path: "/mentors/chartest/stocks/600000/x" },
+  { name: "mentors 聊天记录", method: "GET", path: "/mentors/chartest/talk" },
+  { name: "mentors 聊天无档案", method: "POST", path: "/mentors/chartest/talk", body: { message: "今天怎么看" } },
+  { name: "mentors 清空聊天", method: "DELETE", path: "/mentors/chartest/talk" },
+  { name: "view 游资大厅", method: "GET", path: "/view/mentor_hall" },
+  { name: "view 游资大厅多余参数", method: "GET", path: "/view/mentor_hall?x=1" },
+  { name: "view 游资房间不存在", method: "GET", path: "/view/mentor_room?mentor=nope" },
+  { name: "view 游资房间日期无效", method: "GET", path: "/view/mentor_room?mentor=nope&date=2026-1-1" },
+  { name: "view 游资看票代码无效", method: "GET", path: "/view/mentor_stock?symbol=abc" },
+  { name: "view 游资看票", method: "GET", path: "/view/mentor_stock?symbol=600000" },
 ];
 
 interface Recorded {

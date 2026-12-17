@@ -8,7 +8,7 @@
  */
 import { api } from "../api";
 import { backend } from "../backend";
-import { hallApi } from "../mentorHall";
+import { worldApi } from "../mentorWorld";
 import { tacticsApi } from "../tactics";
 import { tacticsViewQuery as sharedTacticsView } from "../../tactics/tacticsViewQuery";
 import { queryKeys } from "./keys";
@@ -33,12 +33,12 @@ export const myReportsQuery = () => ({
   staleTime: MIN5,
 });
 
-/** 游资圆桌：date 为空 = 最新一天（游资页不带日期打开时和侧栏「人物」是同一份） */
-export const mentorBoardQuery = (date = "") => ({
-  queryKey: queryKeys.kb.any("mentor-board", date || "latest"),
-  queryFn: ({ signal }: { signal: AbortSignal }) => hallApi.board(date, signal),
+/** 游资大厅：游资页、侧栏「人物」和命令面板是同一份 */
+export const mentorHallQuery = {
+  queryKey: queryKeys.kb.any("mentor-hall"),
+  queryFn: ({ signal }: { signal: AbortSignal }) => worldApi.hall(signal),
   staleTime: MIN5,
-});
+};
 
 /**
  * 个人台账、事件日历:定义在 personal.ts(只在内存、写后标旧),侧栏和页面用同一份——同一个键只能有一个取法。

@@ -10,6 +10,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent a
 import { useNavigate } from "react-router-dom";
 import { CornerDownLeft, Search } from "lucide-react";
 
+import { useQuery } from "@tanstack/react-query";
+import { mentorHallQuery } from "@/lib/query/shared";
 import { cn } from "@/lib/utils";
 import { backend } from "@/lib/backend";
 import { parseSearch, type SymbolMatch, matchTag } from "@/lib/symbolSearch";
@@ -25,7 +27,6 @@ import { togglePrivacyMode } from "@/hooks/usePrivacyMode";
 import { toggleTheme } from "@/hooks/useTheme";
 import { COMMANDS, GLOBAL_KEYS, GROUPS, GROUP_ORDER, pageItems, parseDayQuery, type CommandId } from "@/lib/commandItems";
 import { useThemeCatalog } from "@/shortline/themeCatalog";
-import { mentorApi } from "@/lib/distillation";
 import sectorsData from "@/data/sectors.json";
 import { flattenGroups, rankCommands, type CommandItem } from "../../../core/lib/commandSearch";
 import { formatCombo, isElfKey, setKeyboardElf, useHotkey, isImeComposing } from "../../../core/lib/hotkeys";
@@ -69,19 +70,6 @@ function useStockSearch(query: string, enabled: boolean) {
   return state;
 }
 
-/** 游资人物：打开面板时取一次 */
-let mentorCache: { id: string; name: string; persona?: boolean }[] | null = null;
-function useMentors(enabled: boolean) {
-  const [list, setList] = useState(mentorCache ?? []);
-  useEffect(() => {
-    if (!enabled || mentorCache) return;
-    let alive = true;
-    mentorApi.list().then((r) => { mentorCache = r.mentors.map((m) => ({ id: m.id, name: m.name, persona: m.persona })); if (alive) setList(mentorCache); }).catch(() => { /* 人物取不到：这一组不显示 */ });
-    return () => { alive = false; };
-  }, [enabled]);
-  return list;
-}
-
 const PAGES = pageItems();
 
 export function CommandPalette() {
@@ -120,7 +108,7 @@ function PaletteDialog({ initial, onClose, onHelp, navigate }: { initial: string
   const recents = useRecents();
   const stocks = useStockSearch(query, true);
   const { themes } = useThemeCatalog();
-  const mentors = useMentors(true);
+  const mentors = useQuery({ ...mentorHallQuery, retry: false }).data?.mentors ?? [];
 
   useEffect(() => {
     const el = input.current;
@@ -162,7 +150,7 @@ function PaletteDialog({ initial, onClose, onHelp, navigate }: { initial: string
     if (q) {
       for (const t of themes) out.push({ kind: "theme", id: `t:${t.name}`, to: `/shortline/themes?theme=${encodeURIComponent(t.name)}`, group: GROUPS.theme, label: t.name, sub: `${t.stocks.length} 只`, recentAt: at("theme", `/shortline/themes?theme=${encodeURIComponent(t.name)}`) });
       for (const s of sectorsData.sectors) out.push({ kind: "theme", id: `s:${s.key}`, to: `/sectors/${s.key}`, group: GROUPS.theme, label: s.label, sub: "产业链", keywords: [s.key], recentAt: at("theme", `/sectors/${s.key}`) });
-      for (const m of mentors) out.push({ kind: "person", id: m.id, to: `/distillation?mentor=${encodeURIComponent(m.id)}`, group: GROUPS.person, label: m.name, sub: m.persona ? "游资 · 今天怎么看" : "游资 · 原帖", recentAt: at("person", m.id) });
+      for (const m of mentors) out.push({ kind: "person", id: m.id, to: `/distillation?mentor=${encodeURIComponent(m.id)}`, group: GROUPS.person, label: m.name, sub: "游资 · " + m.card.tags[0], recentAt: at("person", m.id) });
       const day = parseDayQuery(q, beijingToday());
       if (day) out.push({ kind: "day", id: `day:${day}`, day, group: GROUPS.command, label: `看 ${dayLabel(day)}`, sub: day, prematched: true });
     }

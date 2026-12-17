@@ -3723,7 +3723,7 @@
     }
   },
   "mentors 看板": {
-    "status": 200,
+    "status": 400,
     "headerNames": [
       "Content-Type",
       "Content-Length",
@@ -3931,7 +3931,7 @@
     }
   },
   "mentors 导入保留编号": {
-    "status": 400,
+    "status": 200,
     "headerNames": [
       "Content-Type",
       "Content-Length",
@@ -3942,15 +3942,19 @@
     ],
     "headers": {
       "content-type": "application/json; charset=utf-8",
-      "content-length": "90",
+      "content-length": "104",
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
       "x-content-type-options": "nosniff",
       "connection": "close"
     },
     "body": {
-      "error": "bad_request",
-      "message": "该人物编号用于人物包接口，请更换编号"
+      "id": "board",
+      "name": "特征测试包",
+      "summary": "测试用",
+      "version": "1",
+      "caseCount": 2,
+      "quoteCount": 1
     }
   },
   "mentors 导入多余字段": {
@@ -4030,7 +4034,7 @@
     ],
     "headers": {
       "content-type": "application/json; charset=utf-8",
-      "content-length": "66",
+      "content-length": "57",
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
       "x-content-type-options": "nosniff",
@@ -4038,7 +4042,7 @@
     },
     "body": {
       "error": "bad_request",
-      "message": "没有找到该人物资料包"
+      "message": "未找到历史案例"
     }
   },
   "mentors 看板三段": {
@@ -4503,7 +4507,7 @@
     ],
     "headers": {
       "content-type": "application/json; charset=utf-8",
-      "content-length": "64",
+      "content-length": "57",
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
       "x-content-type-options": "nosniff",
@@ -4511,7 +4515,7 @@
     },
     "body": {
       "error": "bad_request",
-      "message": "内容缺失或过长：date"
+      "message": "未找到历史案例"
     }
   },
   "mentors 观察项无效": {
@@ -4526,7 +4530,7 @@
     ],
     "headers": {
       "content-type": "application/json; charset=utf-8",
-      "content-length": "78",
+      "content-length": "57",
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
       "x-content-type-options": "nosniff",
@@ -4534,7 +4538,7 @@
     },
     "body": {
       "error": "bad_request",
-      "message": "请指定观察操作及原观点日期。"
+      "message": "未找到历史案例"
     }
   },
   "mentors 对话": {
@@ -5048,6 +5052,325 @@
     },
     "bodySha": "66294a944ac453e8",
     "bodyBytes": 1907
+  },
+  "mentors 看过的票": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "12",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "takes": []
+    }
+  },
+  "mentors 看票无档案": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "87",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "这位人物还没有人格档案，看不了票。"
+    }
+  },
+  "mentors 某只票的各版": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "12",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "takes": []
+    }
+  },
+  "mentors 某只票代码无效": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "66",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "股票代码要写成 6 位。"
+    }
+  },
+  "mentors 看票路径过长": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "57",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "无效的人物路径"
+    }
+  },
+  "mentors 聊天记录": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "12",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "lines": []
+    }
+  },
+  "mentors 聊天无档案": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "84",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "这位人物还没有人格档案，聊不了。"
+    }
+  },
+  "mentors 清空聊天": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "12",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "lines": []
+    }
+  },
+  "view 游资大厅": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "37",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "date": null,
+      "mentors": [],
+      "table": []
+    }
+  },
+  "view 游资大厅多余参数": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "57",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "有不认识的参数"
+    }
+  },
+  "view 游资房间不存在": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "55",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "not_found",
+      "message": "找不到这位游资"
+    }
+  },
+  "view 游资房间日期无效": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "54",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "日期格式无效"
+    }
+  },
+  "view 游资看票代码无效": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "63",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "股票代码要写成 6 位"
+    }
+  },
+  "view 游资看票": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "30",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "symbol": "600000",
+      "takes": []
+    }
   },
   "cookie 关闭时 login": {
     "status": 404,

@@ -65,6 +65,7 @@ const series = (days: string[]): NonNullable<JournalDeps["series"]> => async (_c
     values: { limit_up: 417, highest_board: 6, broken_rate: 0.092, money_effect: 6.27, deep_loss: 2, promotion_1to2: 0.43 } })),
 });
 const draft = (journalTail = "") => ({
+  line: "高标还封得住，这个盘我还敢看。",
   stageId: persona.cycle.stages[0].id, stageWhy: "涨停 226 家，高标还在。", core: "全筑股份 5 板，是眼下最高的。",
   modes: persona.modes.map(m => ({ modeId: m.id, fit: "差一步", have: ["有 5 板的高标"], lack: ["明天竞价要有量"] })),
   watch: [{ stock: "全筑股份", modeId: persona.modes[0].id, why: "5 板，09:25 就封死。", need: "明天竞价有量。", drop: "开盘没人接。" }],
@@ -88,7 +89,7 @@ test("有档案的人物生成手记并落盘；再生成一次追加新版，�
   const first = await writeMentorJournal(ctx, "tuixue", { date, llm }, deps);
   assert.equal(first.versions, 1);
   assert.equal(first.entry.slot, "收盘");
-  assert.equal(first.entry.edition, "persona-1");
+  assert.equal(first.entry.edition, persona.edition);
   assert.ok(first.entry.promptRefs?.includes(promptRef("finance.persona.reading")), "每一版手记记下提示词版本");
   assert.deepEqual(first.entry.unverified, []);
   assert.equal(first.entry.reading.watch[0].stock, "全筑股份");
@@ -97,10 +98,14 @@ test("有档案的人物生成手记并落盘；再生成一次追加新版，�
   // 先读缓存，没有才现取；两份收盘资料顺着取
   assert.deepEqual(calls, ['cn_shortline_board_ladder:{"mode":"cache_only"}', 'cn_shortline_theme_rotation:{"mode":"cache_only"}']);
 
-  const second = await writeMentorJournal(ctx, "tuixue", { date, llm }, deps);
+  // 同一份盘面写过了就直接给那一篇，不再调模型；带 again 才重写一版
+  const same = await writeMentorJournal(ctx, "tuixue", { date, llm }, { ...deps, run: async () => assert.fail("写过的不再调模型") });
+  assert.equal(same.entry.id, first.entry.id);
+  const second = await writeMentorJournal(ctx, "tuixue", { date, llm, again: true }, deps);
   assert.equal(second.versions, 2);
   assert.notEqual(second.entry.id, first.entry.id);
-  const saved = JSON.parse(fs.readFileSync(path.join(ctx.dataRoot, "mentor-journal", "tuixue", date + ".json"), "utf8"));
+  // 只用公开行情写成，存在数据目录下的 mentor-public
+  const saved = JSON.parse(fs.readFileSync(path.join(ctx.dataRoot, "mentor-public", "journal", "tuixue", date + ".json"), "utf8"));
   assert.deepEqual(saved.map((v: { id: string }) => v.id), [first.entry.id, second.entry.id]);
 
   const listed = await listMentorJournal(ctx, "tuixue");
@@ -173,8 +178,8 @@ test("天梯、题材轮动和近期读数取不到时不传、记缺口，提�
   assert.deepEqual(out.entry.reading.watch, []);
 });
 
-test("盘中截面不带收盘定稿的天梯和题材轮动", async t => {
-  const ctx = setup(t), date = "2026-12-01";
+test("往日的盘中截面不带收盘定稿的天梯和题材轮动，也不补连板名单", async t => {
+  const ctx = setup(t), date = "2026-11-30";
   const intraday: ViewFrame = { ...closeFrame(date), id: date + "-intraday-0000000000000000", kind: "intraday", slot: "10:00", asOf: date + "T10:00:30+08:00" };
   const calls: string[] = [];
   let context = "";
@@ -184,7 +189,7 @@ test("盘中截面不带收盘定稿的天梯和题材轮动", async t => {
   assert.deepEqual(calls, []);
   assert.doesNotMatch(context, /当日个股明细|题材多日演变/);
   assert.equal(out.entry.slot, "10:00");
-  assert.match(out.entry.gaps[0], /盘中截面不带/);
+  assert.match(out.entry.gaps[0], /往日的盘中时点没有当时的连板名单/);
 });
 
 test("没有人格档案的人物：读取返回 available:false，生成直接拒绝", async t => {
@@ -209,11 +214,11 @@ test("点了明细外的股票：带着错误重试一次，仍不对就报错�
   const run: typeof lightChatTurn = async (opts, req) => { messages.push(req.message); return answer(stranger)(opts, req); };
   const deps: JournalDeps = { run, readFrames: frames([closeFrame(date)]), fetch: sources(date), series: series([]), now };
   await assert.rejects(writeMentorJournal(ctx, "tuixue", { date, llm }, deps),
-    (e: Error & { code?: string }) => e.code === "mentor_journal_invalid" && /不在当日个股明细里：某某科技/.test(e.message));
+    (e: Error & { code?: string }) => e.code === "mentor_voice_invalid" && /不在当日个股明细里：某某科技/.test(e.message));
   assert.equal(messages.length, 2);
   assert.doesNotMatch(messages[0], /上一稿没通过校验/);
   assert.match(messages[1], /上一稿没通过校验：盯的票不在当日个股明细里：某某科技/);
-  assert.equal(fs.existsSync(path.join(ctx.dataRoot, "mentor-journal", "tuixue", date + ".json")), false);
+  assert.equal(fs.existsSync(path.join(ctx.dataRoot, "mentor-public", "journal", "tuixue", date + ".json")), false);
 
   let turn = 0;
   const fixed: typeof lightChatTurn = async (opts, req) => answer(turn++ ? draft() : stranger)(opts, req);
@@ -249,23 +254,29 @@ test("AI 那边明确报了原因（比如没授权）：照实告诉用户，�
     (e: Error & { code?: string }) => e.code === "agent_not_ready" && /手记没生成：当前 AI 登录已失效/.test(e.message) && !/没答上来/.test(e.message));
   const other: JournalDeps = { ...deps, run: async () => { throw new Error("stderr 里的原始内容"); } };
   await assert.rejects(writeMentorJournal(ctx, "tuixue", { date, llm }, other),
-    (e: Error & { code?: string }) => e.code === "mentor_journal_unavailable" && !/stderr/.test(e.message), "未受控的异常正文不外露");
+    (e: Error & { code?: string }) => e.code === "mentor_voice_unavailable" && !/stderr/.test(e.message), "未受控的异常正文不外露");
 });
 
-test("换一个存储：手记各版本进新存储，读取一致，原数据目录下不落文件", async t => {
+test("换一个存储：手记写进数据目录下的 mentor-public，不进个人存储；旧的个人手记照常读出来", async t => {
   const { filesUnder, swapStore } = await import("./helpers/swap_store.ts");
-  const ctx = setup(t), date = "2026-11-30";
+  const ctx = setup(t), market = ctx.dataRoot, date = "2026-11-30";
   const other = swapStore(t, ctx.dataRoot);
   const deps: JournalDeps = { run: answer(draft()), readFrames: frames([closeFrame(date)]), fetch: sources(date), series: series([]), now };
   const first = await writeMentorJournal(ctx, "tuixue", { date, llm }, deps);
-  const second = await writeMentorJournal(ctx, "tuixue", { date, llm }, deps);
+  const second = await writeMentorJournal(ctx, "tuixue", { date, llm, again: true }, deps);
   assert.equal(second.versions, 2);
+  const saved = JSON.parse(fs.readFileSync(path.join(market, "mentor-public", "journal", "tuixue", date + ".json"), "utf8"));
+  assert.deepEqual(saved.map((v: { id: string }) => v.id), [first.entry.id, second.entry.id]);
+  assert.deepEqual(filesUnder(ctx.dataRoot).filter(f => f.startsWith("mentor-") && !f.startsWith("mentor-public")), []);
+  assert.equal(fs.existsSync(path.join(other, "mentor-journal")), false);
+  // 以前按用户存的手记（种类 mentor-journal）一并列出来
+  const legacy = { ...first.entry, id: "legacy", generatedAt: "2026-11-30T08:00:00.000Z" };
+  fs.mkdirSync(path.join(other, "mentor-journal", "tuixue"), { recursive: true });
+  fs.writeFileSync(path.join(other, "mentor-journal", "tuixue", date + ".json"), JSON.stringify([legacy]));
   const listed = await listMentorJournal(ctx, "tuixue");
   assert.ok(listed.available);
-  assert.equal(listed.days[0].versions, 2);
-  const saved = JSON.parse(fs.readFileSync(path.join(other, "mentor-journal", "tuixue", date + ".json"), "utf8"));
-  assert.deepEqual(saved.map((v: { id: string }) => v.id), [first.entry.id, second.entry.id]);
-  assert.deepEqual(filesUnder(ctx.dataRoot).filter(f => f.startsWith("mentor-")), []);
+  assert.equal(listed.days[0].versions, 3);
+  assert.equal(listed.days[0].latest.id, second.entry.id);
 });
 
 test("两个进程：别的进程在写同一篇时不重复调 AI，等它写完读它那篇；它没写成就自己写", async t => {

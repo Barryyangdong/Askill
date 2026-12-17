@@ -1,8 +1,7 @@
 // 游资板块各栏目共用的小件：标签、色块面板、带数字和股票名的句子、模拟视角标签。
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { Check, CircleDashed, EyeOff, Minus } from 'lucide-react';
-import { proseParts, type Attitude, type ScriptVerdict } from '@/lib/mentorHall';
-import type { ModeFit } from '@/lib/mentorJournal';
+import { ATTITUDE_WORD, proseParts, type Attitude, type ScriptVerdict } from '@/lib/mentorHall';
 import { StockLink } from './StockLink';
 import '../pages/mentorHall.css';
 
@@ -10,17 +9,6 @@ import '../pages/mentorHall.css';
 export function elapsedText(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
   return s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分 ${s % 60} 秒`;
-}
-
-/** 从 since 起已经过了多久，每秒走一次。now 只给测试用，给了就不走表 */
-export function ElapsedSince({since, now: fixedNow}: {since: number; now?: number}) {
-  const [tick, setTick] = useState(() => Date.now());
-  useEffect(() => {
-    if (fixedNow !== undefined) return;
-    const timer = window.setInterval(() => setTick(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [fixedNow]);
-  return <span className="num">{elapsedText((fixedNow ?? tick) - since)}</span>;
 }
 
 export const SIMULATED ='按公开发帖和交割单蒸馏的人格档案生成，不是本人发言，不构成买卖建议。';
@@ -48,15 +36,7 @@ const ATTITUDE: Record<Attitude, {tone: Tone; Icon: typeof Check; tip: string}> 
 /** 态度标签：由程序从模式适配推出。文字 + 图形，不只靠颜色 */
 export function AttitudeTag({attitude}: {attitude: Attitude}) {
   const {tone, Icon, tip} = ATTITUDE[attitude];
-  return <span className="mh-tag" data-tone={tone} title={tip}><Icon size={11} strokeWidth={2} aria-hidden="true"/>{attitude}</span>;
-}
-
-const FIT: Record<ModeFit, {tone: Tone; Icon: typeof Check}> = {
-  '条件齐': {tone: 'solid', Icon: Check}, '差一步': {tone: 'warn', Icon: CircleDashed}, '不适用': {tone: 'ghost', Icon: Minus},
-};
-export function FitTag({fit}: {fit: ModeFit}) {
-  const {tone, Icon} = FIT[fit];
-  return <span className="mh-tag" data-tone={tone}><Icon size={11} strokeWidth={2} aria-hidden="true"/>{fit}</span>;
+  return <span className="mh-tag" data-tone={tone} title={tip}><Icon size={11} strokeWidth={2} aria-hidden="true"/>{ATTITUDE_WORD[attitude]}</span>;
 }
 
 const VERDICT: Record<ScriptVerdict, {tone: Tone; Icon: typeof Check | null}> = {

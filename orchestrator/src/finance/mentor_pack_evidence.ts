@@ -18,10 +18,6 @@ export function caseDisclosureDay(c:{nextDate:string;reveal:{publishedAt?:string
   const day=stamp.slice(0,10);
   return packEvidenceAtClose(stamp,day) ? day : new Date(Date.parse(day+"T00:00:00Z")+86400000).toISOString().slice(0,10);
 }
-
-export function caseActionLabel(c:{evidenceType?:"author_post"}) {
-  return c.evidenceType==="author_post" ? "作者在公开帖中自述的操作" : "成交记录";
-}
 export function anchorsQuote(method:{quoteDate:string;quoteUrl?:string},quote:MentorPack["quotes"][number]) {
   return method.quoteDate===quote.date && (!method.quoteUrl || method.quoteUrl===quote.url) && quote.origin!=="secondary" && !isHoldingsSnapshot(quote.text);
 }

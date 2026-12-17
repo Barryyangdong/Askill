@@ -10,7 +10,7 @@ export const lightPrompt = (structured: boolean): string => structured
 
 /** 沿用所选大脑(本机订阅 Agent 或模型 API),但不挂任何产品工具、不起长流程。 */
 export async function lightChatTurn(
-  opts: Pick<Parameters<typeof chatSend>[0], "repoRoot" | "dataRoot" | "python" | "signal" | "contextText" | "reportSources" | "numberGate" | "outputSchema" | "timeoutMs">,
+  opts: Pick<Parameters<typeof chatSend>[0], "repoRoot" | "dataRoot" | "python" | "signal" | "contextText" | "reportSources" | "numberGate" | "outputSchema" | "timeoutMs" | "skipGate">,
   req: Parameters<typeof chatSend>[1],
   complete: typeof chatSend = chatSend,
 ) {

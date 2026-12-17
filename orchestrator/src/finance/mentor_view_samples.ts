@@ -1,6 +1,6 @@
-import { readSnapshot, snapshotKey } from "../snapshot.ts";
+import { readSnapshot,snapshotKey } from "../snapshot.ts";
 import type { FetchResult } from "../service.ts";
-import type { Basis, Quote } from "./shortline/intraday.ts";
+import type { Basis,Quote } from "./shortline/intraday.ts";
 
 export interface ThemeMember { code:string; name:string }
 export interface ThemePool { name:string; members:ThemeMember[]; count:number; previous:number|null; continued:number|null }

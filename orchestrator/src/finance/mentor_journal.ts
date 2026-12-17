@@ -1,22 +1,22 @@
-// 盘面手记：按人格档案看某个交易日的盘，每次生成存成新的一版，旧版不动。
+// 盘面手记：按人格档案看某个交易日的盘。只用公开行情写成，同一份盘面一位人物写一次；重写存成新的一版，旧版不动。
 // 数据包只放盘面事实、连板天梯个股明细、题材多日轮动、之前的情绪读数和他自己之前的手记；
 // 自己的成交、持仓和交易日志不进这里。
 import fs from "node:fs";
-import { renderPrompt } from "../prompt_catalog.ts";
 import path from "node:path";
 import { z } from "zod";
 import { sha256Text } from "../fsutil.ts";
 import { userStore } from "../user_store.ts";
-import { readJsonDoc, updateJsonDoc } from "./mentor_store.ts";
-import { aiOnce, onceName } from "./mentor_once.ts";
-import { ChatError } from "../chat.ts";
+import { addSharedJournal,sharedJournalDates,sharedJournals } from "./mentor_shared.ts";
+import { readJsonDoc } from "./mentor_store.ts";
+import { aiOnce,onceName } from "./mentor_once.ts";
 import { lightChatTurn } from "../light_chat.ts";
 import { localClock } from "../notify.ts";
 import { brainLabelOf, checkLlmShape, fetchEndpoint, ServiceError, type ServiceContext } from "../service.ts";
-import { readMentorPersona, type MentorPersona } from "./mentor_persona.ts";
-import { PERSONA_PROMPT_REFS, buildPersonaReadingPrompt, checkPersonaReading, personaReadingSchema, type PersonaReading, type PersonaReadingInput } from "./mentor_persona_reading.ts";
-import { readMentorViewFrames, type ViewFrame } from "./mentor_view_frames.ts";
-import { dailySeries, READINGS, validDate } from "./shortline/history.ts";
+import { readMentorPersona,type MentorPersona } from "./mentor_persona.ts";
+import { PERSONA_PROMPT_REFS,buildPersonaReadingPrompt,checkPersonaReading,personaReadingSchema,readingText as spokenReading,type PersonaReading,type PersonaReadingInput } from "./mentor_persona_reading.ts";
+import { parseJson,speak,type Llm } from "./mentor_voice.ts";
+import { readMentorViewFrames,type ViewFrame } from "./mentor_view_frames.ts";
+import { dailySeries,READINGS,validDate } from "./shortline/history.ts";
 import { isWeekend } from "./shortline/intraday.ts";
 
 export interface JournalEntry {
@@ -36,7 +36,6 @@ export interface JournalDeps {
   series?: typeof dailySeries;
   now?: Date;
 }
-type Llm = NonNullable<ReturnType<typeof checkLlmShape>>;
 
 const DAYS_LISTED = 20;
 const RECENT_DAYS = 10;
@@ -56,18 +55,19 @@ export function hasMentorPersona(repoRoot: string, mentorId: string) {
   return /^[a-z0-9-]+$/.test(mentorId) && fs.existsSync(path.join(repoRoot, "knowledge", "mentors", "personas", mentorId + ".json"));
 }
 
-/** 手记按天一份文档：种类 `mentor-journal`，编号 `<人物>/<日期>`，每生成一次追加一版 */
+/** 手记存在数据目录下的 mentor-public（mentor_shared.ts）；以前存在个人存储里的那些（种类 `mentor-journal`）照常读出来 */
 const JOURNAL = "mentor-journal";
 const dayKey = (mentorId: string, date: string) => `${mentorId}/${date}`;
 const validRows = (rows: unknown, mentorId: string, date: string): JournalEntry[] =>
   Array.isArray(rows) ? (rows as JournalEntry[]).filter(r => r && r.date === date && r.mentorId === mentorId && !!r.reading) : [];
 export async function versionsOf(ctx: ServiceContext, mentorId: string, date: string): Promise<JournalEntry[]> {
-  return validRows(await readJsonDoc<unknown>(ctx, JOURNAL, dayKey(mentorId, date)), mentorId, date);
+  const own = validRows(await readJsonDoc<unknown>(ctx, JOURNAL, dayKey(mentorId, date)), mentorId, date);
+  return [...own, ...validRows(sharedJournals(ctx, mentorId, date), mentorId, date)].sort((a, b) => a.generatedAt.localeCompare(b.generatedAt));
 }
 /** 有手记的交易日，新的在前。 */
 export async function savedDates(ctx: ServiceContext, mentorId: string): Promise<string[]> {
-  return (await userStore(ctx.dataRoot).docs.list(JOURNAL, mentorId)).map(d => d.id.slice(mentorId.length + 1))
-    .filter(n => validDate(n)).sort().reverse();
+  const own = (await userStore(ctx.dataRoot).docs.list(JOURNAL, mentorId)).map(d => d.id.slice(mentorId.length + 1)).filter(n => validDate(n));
+  return [...new Set([...own, ...sharedJournalDates(ctx, mentorId)])].sort().reverse();
 }
 
 /** 某人物的手记：按日期倒序，最近 20 个有手记的交易日，每天给最新一版和版数。 */
@@ -151,13 +151,13 @@ export function ladderStockLines(result: unknown): { lines: string[]; reason: st
 // ---------------------------------------------------------------- 取数（都走现有端点，只认当天的收盘定稿）
 
 interface CloseExtra { date?: unknown; settled?: unknown; text?: unknown; result?: unknown }
-async function closeExtra(ctx: ServiceContext, endpoint: string, date: string, fetch: typeof fetchEndpoint, signal: AbortSignal): Promise<CloseExtra | string> {
+async function closeExtra(ctx: ServiceContext, endpoint: string, date: string, fetch: typeof fetchEndpoint, signal: AbortSignal, live = false): Promise<CloseExtra | string> {
   let why = "没取到";
-  for (const mode of ["cache_only", "fresh"] as const) {
+  for (const mode of live ? ["fresh"] as const : ["cache_only", "fresh"] as const) {
     try {
       const r = await fetch(ctx, { endpoint, args: { date }, consistency: { mode }, signal, ...(mode === "fresh" && { timeout_ms: 40_000 }) });
       const env = r.envelope as { status?: unknown; extra?: CloseExtra };
-      if ((env.status === "ok" || env.status === "partial") && env.extra?.date === date && env.extra.settled === true) return env.extra;
+      if ((env.status === "ok" || env.status === "partial") && env.extra?.date === date && (live || env.extra.settled === true)) return env.extra;
       why = env.status === "failed" ? "来源没返回" : "还不是这个交易日的收盘定稿";
     } catch (e) {
       if (signal.aborted) return "超时";
@@ -207,8 +207,14 @@ async function gather(ctx: ServiceContext, mentorId: string, persona: MentorPers
     if (typeof rotation === "string") gaps.push(`题材轮动没取到（${rotation}），缺题材多日演变。`);
     else if (typeof rotation.text === "string" && rotation.text.trim()) input.themeRotation = rotation.text.trim();
     else gaps.push("题材轮动没有文字表，缺题材多日演变。");
+  } else if (date === localClock(now, "Asia/Shanghai").day) {
+    // 当天盘中写的：名单取写的这一刻的，没有未来数据；往日的盘中截面不补，补了就带进截面之后的事。
+    const ladder = await closeExtra(ctx, "cn_shortline_board_ladder", date, fetch, signal, true);
+    const lines = typeof ladder === "string" ? [] : ladderStockLines(ladder.result).lines;
+    if (lines.length) input.stocks = [`以下是 ${localClock(now, "Asia/Shanghai").hm} 的连板名单，还没收盘，会变`, ...lines];
+    else gaps.push("盘中的连板名单没取到，这篇不落到个股。");
   } else {
-    gaps.push("盘中截面不带连板天梯个股明细和题材轮动：这两份是收盘定稿，放进来就带了截面之后的数据。");
+    gaps.push("往日的盘中时点没有当时的连板名单，这篇不落到个股。");
   }
 
   let tradingDays: string[] | null = null;
@@ -234,63 +240,37 @@ async function gather(ctx: ServiceContext, mentorId: string, persona: MentorPers
 
 // ---------------------------------------------------------------- 生成
 
-function describe(e: unknown): string {
-  if (e instanceof z.ZodError) return e.issues.slice(0, 3).map(i => (i.path.join(".") || "整体") + " " + i.message).join("；").slice(0, 220);
-  if (e instanceof SyntaxError) return "输出不是一个完整的 JSON 对象";
-  return e instanceof Error ? e.message.slice(0, 180) : "输出没通过校验";
-}
-
 async function generate(ctx: ServiceContext, mentorId: string, persona: MentorPersona, frame: ViewFrame, llm: Llm, deps: JournalDeps, now: Date) {
-  const run = deps.run ?? lightChatTurn;
   const { input, gaps, reviewOf } = await gather(ctx, mentorId, persona, frame, deps, now);
   const { context, message } = buildPersonaReadingPrompt(input);
-  const outputSchema = z.toJSONSchema(personaReadingSchema);
   const brain = await brainLabelOf(ctx, llm);
-  let error = "";
-  for (let attempt = 0; attempt < 2; attempt++) {
-    let reply: string;
-    try {
-      // 手记提示词近两万字，本机订阅 Agent 写一稿常要两三分钟；默认两分钟会在快写完时被截断
-      const response = await run({ ...ctx, contextText: context, numberGate: false, outputSchema, timeoutMs: 300_000 },
-        { llm, session: "mentor-journal", message: attempt ? journalRetryMessage(message, error) : message });
-      reply = response.reply;
-    } catch (e) {
-      if (e instanceof ServiceError) throw e;
-      // 受控错误码的文案本身就是给用户看的（没授权、额度、超时……），照实转述，不再笼统说没答上来
-      if (e instanceof ChatError) throw new ServiceError(e.code, "手记没生成：" + e.message);
-      throw new ServiceError("mentor_journal_unavailable", "AI 这次没答上来，手记没生成。检查「接入 AI」后再试。");
-    }
-    try {
-      const raw = reply.trim().replace(/^\x60\x60\x60(?:json)?\s*/i, "").replace(/\s*\x60\x60\x60$/, "");
-      const checked = checkPersonaReading(JSON.parse(raw), input);
-      const generatedAt = new Date().toISOString();
-      // 只固定原始天梯中唯一匹配的代码，不用当前同名证券倒推历史。
-      const watchCodes:Record<string,string>={};
-      for(const watch of checked.reading.watch){
-        const codes=new Set((input.stocks??[]).flatMap(line=>{
-          const m=/^(.+?) (\d{6})(?:\.[A-Z]+)?｜/.exec(line);
-          return m&&[m[1],m[2],m[1]+" "+m[2]].includes(watch.stock)?[m[2]!]:[];
-        }));
-        if(codes.size===1)watchCodes[watch.stock]=[...codes][0]!;
-      }
-      const entry: JournalEntry = {
-        ...(reviewOf&&{reviewOf}),watchCodes,
-        id: sha256Text(JSON.stringify([mentorId, frame.id, generatedAt, checked.reading.journal])).slice(0, 32),
-        mentorId, date: frame.date, slot: frame.slot, asOf: frame.asOf, frameId: frame.id, generatedAt,
-        reading: checked.reading, unverified: checked.unverified, gaps, edition: persona.edition,
-        promptRefs: PERSONA_PROMPT_REFS(), ...(brain ? { model: brain } : {}),
-      };
-      const versions = await updateJsonDoc<unknown, number>(ctx, JOURNAL, dayKey(mentorId, frame.date), (cur) => {
-        const all = [...validRows(cur, mentorId, frame.date), entry];
-        return { value: all, result: all.length };
-      });
-      return { entry, versions };
-    } catch (e) {
-      if (e instanceof ServiceError) throw e;
-      error = describe(e);
-    }
+  // 手记提示词近两万字，本机订阅 Agent 写一稿常要两三分钟；默认两分钟会在快写完时被截断
+  const checked = await speak(ctx, {
+    llm, session: "mentor-journal", context, message, what: "手记", outputSchema: z.toJSONSchema(personaReadingSchema) as Record<string, unknown>,
+    ...(deps.run ? { run: deps.run } : {}),
+    accept: reply => checkPersonaReading(parseJson(reply), input),
+    spoken: c => spokenReading(c.reading),
+  });
+  const generatedAt = new Date().toISOString();
+  // 只固定原始天梯中唯一匹配的代码，不用当前同名证券倒推历史。
+  const watchCodes: Record<string, string> = {};
+  for (const watch of checked.reading.watch) {
+    const codes = new Set((input.stocks ?? []).flatMap(line => {
+      const m = /^(.+?) (\d{6})(?:\.[A-Z]+)?｜/.exec(line);
+      return m && [m[1], m[2], m[1] + " " + m[2]].includes(watch.stock) ? [m[2]!] : [];
+    }));
+    if (codes.size === 1) watchCodes[watch.stock] = [...codes][0]!;
   }
-  throw new ServiceError("mentor_journal_invalid", "手记两次都没通过校验，没有保存：" + error + "。可以重新生成。");
+  const entry: JournalEntry = {
+    ...(reviewOf && { reviewOf }), watchCodes,
+    id: sha256Text(JSON.stringify([mentorId, frame.id, generatedAt, checked.reading.journal])).slice(0, 32),
+    mentorId, date: frame.date, slot: frame.slot, asOf: frame.asOf, frameId: frame.id, generatedAt,
+    reading: checked.reading, unverified: checked.unverified, gaps, edition: persona.edition,
+    promptRefs: PERSONA_PROMPT_REFS(), ...(brain ? { model: brain } : {}),
+  };
+  addSharedJournal(ctx, mentorId, frame.date, entry);
+  const versions = (await versionsOf(ctx, mentorId, frame.date)).length;
+  return { entry, versions };
 }
 
 /** 生成一篇手记并追加为当天的新一版。同一人物、同一截面、同一模型的并发请求只生成一次(别的服务进程在写的也算)。 */
@@ -320,6 +300,11 @@ export async function writeMentorJournal(ctx: ServiceContext, mentorId: string, 
   if (!frame || !frame.facts.length || frame.date > today || date && frame.date !== date)
     return bad(`${date ?? "最近"} 没有可核验的盘面：可能不是交易日，或者还没采到。`);
 
+  // 同一份盘面他已经写过就直接给那一篇；要重写（换了大脑、不满意）带 again
+  if (input.again !== true) {
+    const rows = await versionsOf(ctx, mentorId, frame.date), entry = rows.filter(r => r.frameId === frame.id && r.edition === persona.edition && r.reading.line).at(-1);
+    if (entry) return { entry, versions: rows.length };
+  }
   const key = JSON.stringify([ctx.dataRoot, mentorId, frame.id, llm.provider, llm.model, llm.baseURL]);
   let task = pending.get(key);
   if (!task) {
@@ -336,9 +321,4 @@ export async function writeMentorJournal(ctx: ServiceContext, mentorId: string, 
     pending.set(key, task);
   }
   return task;
-}
-
-/** 手记上一稿没通过校验时的重写要求 */
-export function journalRetryMessage(message: string, error: string): string {
-  return message + "\n" + renderPrompt("finance.persona.retry", { error });
 }

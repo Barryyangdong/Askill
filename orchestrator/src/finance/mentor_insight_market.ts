@@ -6,7 +6,7 @@ import { fetchTodayCalendar, isWeekend } from "./shortline/intraday.ts";
 import { retentionFloor, validDate } from "./shortline/history.ts";
 import { closingBreadth } from "./shortline/sentiment_rhythm.ts";
 import { closedReviewBlock } from "./review_business_day.ts";
-import type {MethodSamples} from "./mentor_method_market.ts";
+import type { MethodSamples } from "./mentor_method_market.ts";
 
 interface Row { field?: string; record_key?: string; period?: string; source?: string; value?: unknown; unit?: string; note?: string }
 interface ReviewEvidence { key: string; title: string; text: string; source: string; date: string }
@@ -47,33 +47,12 @@ function dateRows(result: FetchResult | null, date: string, endpoint: string, kn
   const rows = input.evidence?.filter(row => row.period === date) ?? [];
   return rows.length ? rows : null;
 }
-function completeClose(endpoint:string,rows:Row[],result:FetchResult) {
-  if (result.envelope.status!=="ok") return false;
-  if (endpoint===daily) return fieldValue(rows,"money_effect_median_ret")!==null && fieldValue(rows,"ladder_highest")!==null &&
-    fieldValue(rows,"promotion_rate","1进2")!==null && fieldValue(rows,"broken_rate")!==null;
-  if (endpoint===theme) return rows.some(r=>r.field==="topic_limit_up" && numeric(r.value));
-  return true;
-}
 
 function argsFor(endpoint: string, date: string): Record<string,unknown> {
   return endpoint === dragon ? {day:date} : {date};
 }
 function snapshot(ctx: ServiceContext, endpoint: string, date: string) {
   return readSnapshot<FetchResult>(ctx.dataRoot, snapshotKey(endpoint, "", argsFor(endpoint,date)))?.payload ?? null;
-}
-async function readClose(ctx: ServiceContext, endpoint: string, date: string, signal: AbortSignal, refresh: boolean) {
-  const cached = snapshot(ctx,endpoint,date);
-  const valid = dateRows(cached,date,endpoint);
-  // The partial sources can improve after publication. Reuse them briefly.
-  if (valid && cached && !refresh && (completeClose(endpoint,valid,cached) || Date.now()-Date.parse(cached.fetched_at)<300_000)) return cached;
-  if ((endpoint === daily || endpoint === theme) && date < retentionFloor(new Date())) return valid ? cached : null;
-  if (endpoint === dragon && date < localClock(new Date(),"Asia/Shanghai").day) return valid ? cached : null;
-  try {
-    const result = await fetchEndpoint(ctx,{endpoint, args:argsFor(endpoint,date), consistency:{mode:"fresh"}, signal, timeout_ms:15_000});
-    const rows = dateRows(result,date,endpoint);
-    if (rows && (completeClose(endpoint,rows,result) || !cached || !valid || !completeClose(endpoint,valid,cached))) return result;
-  } catch { signal.throwIfAborted(); }
-  return valid ? cached : null;
 }
 function fieldValue(rows: Row[], field: string, record?: string) {
   const v = rows.find(r => r.field===field && (record === undefined || r.record_key===record))?.value;
@@ -282,13 +261,6 @@ export function frameFromResults(results: Record<string,FetchResult|null>, date:
   }
   return frame;
 }
-export async function marketFrame(ctx: ServiceContext,date: string,signal: AbortSignal,refresh: boolean) {
-  const entries = await Promise.all([daily,breadth,theme,dragon].map(async endpoint =>
-    [endpoint,await readClose(ctx,endpoint,date,signal,refresh)] as const));
-  const frame=frameFromResults(Object.fromEntries(entries),date);
-  reviewPanelEvidence(ctx,frame,date);
-  return frame;
-}
 
 /** Collect the review desk's market sources even if that page has never been opened. */
 type CloseInputs={daily:FetchResult|null;themes:FetchResult|null};
@@ -334,19 +306,6 @@ export async function viewDayMarket(ctx:ServiceContext,date:string,signal:AbortS
     [dragon]:collected.get(dragon)??null},date,knownBy());
   reviewPanelEvidence(ctx,frame,date,knownBy(),collected);
   return frame;
-}
-/** Read previous settled local sessions only. No historical quote downloads on re-entry. */
-export function previousFrames(ctx: ServiceContext,date: string) {
-  const before: { date: string; frame: MarketFrame }[] = [];
-  const day = new Date(date+"T00:00:00Z");
-  for (let i=0;i<35 && before.length<15;i++) {
-    day.setUTCDate(day.getUTCDate()-1);
-    const key = day.toISOString().slice(0,10);
-    if (isWeekend(key)) continue;
-    const result = snapshot(ctx,daily,key);
-    if (result && dateRows(result,key,daily)) before.push({date:key,frame:frameFromResults({[daily]:result},key)});
-  }
-  return before;
 }
 
 /** Only immutable calendar facts for this Shanghai date may serve as an offline fallback. */

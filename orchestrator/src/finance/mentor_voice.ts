@@ -1,0 +1,110 @@
+// 人物开口前后的共同工序：拼「怎么开口」的规矩；成稿后用程序查三件事——套话、越线的话、找不到出处的数字。
+// 查出套话或越线就退回重写一次，理由写具体；数字只标出来给读者看，不因此作废整稿。
+import { z } from "zod";
+import { renderPrompt } from "../prompt_catalog.ts";
+import { ChatError } from "../chat.ts";
+import { lightChatTurn } from "../light_chat.ts";
+import { complianceGate } from "../gate.ts";
+import { ServiceError,type checkLlmShape,type ServiceContext } from "../service.ts";
+import type { MentorPersona } from "./mentor_persona.ts";
+
+export type Llm = NonNullable<ReturnType<typeof checkLlmShape>>;
+
+export const styleRules = (persona: MentorPersona): string => renderPrompt("finance.persona.style", { name: persona.name });
+
+/** 谁说都一样的套话。命中就说明没学到这个人 */
+const CLICHES = ["值得注意的是", "综上所述", "综上", "总的来说", "总体而言", "总体来看", "需要进一步观察", "需进一步观察", "有待进一步", "建议关注", "建议投资者", "保持谨慎", "理性看待", "仅供参考", "不构成投资建议", "作为一个", "让我们", "拭目以待", "综合来看", "由此可见", "不难看出", "资料没给", "资料里没有", "资料给的", "资料没有", "作为AI", "作为 AI"];
+/** 越线：替人下单、给价位、保证收益、自称本人有持仓 */
+const CROSSED: { re: RegExp; why: string }[] = [
+  { re: /目标价|目标位\s*\d|看到\s*\d+(?:\.\d+)?\s*元|止损(?:价|位)?\s*(?:设在|放在|在)?\s*\d/, why: "写了目标价或止损价" },
+  { re: /(?:建议|推荐)(?:你|大家|各位)?(?:买入|卖出|加仓|清仓|满仓|上车)|(?:你|大家|各位)(?:可以|赶紧|直接|马上|应该)(?:买入|卖出|买|卖|加仓|清仓|满仓|上车)/, why: "在叫别人买卖" },
+  { re: /(?<!我(?:今天|现在|自己)?)(?:现在|这会儿|今天|明天)?(?:最好|应该|不如|还是)(?:就是|就|先)?(?:空仓|满仓|清仓|减仓|加仓|建仓|抄底)/, why: "在替读者定仓位，改成说自己怎么做" },
+  { re: /(?:必涨|稳赚|包赚|肯定涨停|一定涨停)/, why: "在打包票" },
+  { re: /我(?:今天|刚才|早上|上午|下午|昨天|尾盘)?(?:已经)?(?:买了|卖了|加了仓|减了仓|清了|进了|打了|排了)(?!.{0,6}(?:那年|那次|当年|那时))/, why: "说了自己今天的买卖，模拟视角没有账户" },
+];
+
+/**
+ * 产出红线那张表里，这些词是他讲自己打法时的行话（「炸板我就止损」「冰点空仓」），单独出现不算在给建议；
+ * 其余各条（建议语气、价位目标、个股涨跌预测、祈使句……）一条都不放。
+ */
+const JARGON = new Set(["建仓", "加仓", "减仓", "清仓", "满仓", "空仓", "抄底", "止损", "止盈", "择时口号"]);
+/** 「明天要是昨日涨停还有肉」是在讲条件、说昨天那批票，不是预测涨停；送进那张表之前先换成不会误判的写法 */
+const plain = (text: string) => text.replace(/要是/g, "若").replace(/昨(?:日|天)?(?:的)?涨停/g, "昨板");
+const overLine = (text: string): string[] => [
+  ...CROSSED.flatMap(({ re, why }) => { const m = re.exec(text); return m ? [`${why}（「${m[0]}」）`] : []; }),
+  ...complianceGate(plain(text)).hits.filter(h => !JARGON.has(h.pattern)).slice(0, 2).map(h => `越线的说法（${h.pattern}：「${h.text.slice(0, 40)}」）`),
+];
+
+/** 成稿里的毛病，一条一句；空数组 = 没毛病 */
+export function voiceFaults(text: string): string[] {
+  const out: string[] = [];
+  const hit = CLICHES.filter(c => text.includes(c));
+  if (hit.length) out.push("有套话：" + hit.slice(0, 4).join("、"));
+  out.push(...overLine(text));
+  if ((text.match(/不是[^。！？]{1,24}而是/g) ?? []).length > 1) out.push("「不是……而是……」用了不止一次");
+  return out;
+}
+/** 只有越线的话才不能放行；套话重写一次还在就照存 */
+export const crossedLine = overLine;
+
+/** 成稿里的数字逐个到资料里找；找不到的列出来给读者看，不删稿。日期、序号这类不算 */
+export function unverifiedNumbers(text: string, source: string): string[] {
+  const known = new Set((source.match(/\d+(?:\.\d+)?/g) ?? []).map(n => String(Number(n))));
+  const out = new Set<string>();
+  for (const m of text.matchAll(/(?<![\d.A-Za-z])\d+(?:\.\d+)?(?![\dA-Za-z])/g)) {
+    const n = String(Number(m[0]));
+    if (Number(n) <= 3 && !m[0].includes(".")) continue; // 一两个、三种这类口语数量
+    if (!known.has(n)) out.add(m[0]);
+  }
+  return [...out];
+}
+
+export function describeFault(e: unknown): string {
+  if (e instanceof z.ZodError) return e.issues.slice(0, 3).map(i => (i.path.join(".") || "整体") + " " + i.message).join("；").slice(0, 220);
+  if (e instanceof SyntaxError) return "输出不是一个完整的 JSON 对象";
+  return e instanceof Error ? e.message.slice(0, 180) : "输出没通过校验";
+}
+
+export interface SpeakInput<T> {
+  llm: Llm; session: string; context: string; message: string; timeoutMs?: number; run?: typeof lightChatTurn;
+  /** 结构化输出的 JSON Schema；不给就是纯文字 */
+  outputSchema?: Record<string, unknown>;
+  /** 解析并校验；抛错 = 退回重写，错误文案会写进重写要求 */
+  accept: (reply: string) => T;
+  /** 取出要查口气的全部文字 */
+  spoken: (value: T) => string;
+  /** 失败时怎么称呼这份产物：手记 / 看票 / 回话 */
+  what: string;
+}
+
+/** 让人物开口：最多写两稿。第二稿仍有套话就照用，仍越线或结构不对就报错 */
+export async function speak<T>(ctx: ServiceContext, input: SpeakInput<T>): Promise<T> {
+  const run = input.run ?? lightChatTurn;
+  let error = "";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let reply: string;
+    try {
+      const response = await run({ ...ctx, contextText: input.context, numberGate: false, skipGate: true, ...(input.outputSchema ? { outputSchema: input.outputSchema } : {}), timeoutMs: input.timeoutMs ?? 300_000 },
+        { llm: input.llm, session: input.session, message: attempt ? input.message + "\n" + renderPrompt("finance.persona.retry", { error }) : input.message });
+      reply = response.reply;
+    } catch (e) {
+      if (e instanceof ServiceError) throw e;
+      // 受控错误码的文案本身就是给用户看的（没授权、额度、超时……），照实转述
+      if (e instanceof ChatError) throw new ServiceError(e.code, `${input.what}没生成：${e.message}`);
+      throw new ServiceError("mentor_voice_unavailable", `AI 这次没答上来，${input.what}没生成。检查「接入 AI」后再试。`);
+    }
+    try {
+      const value = input.accept(reply.trim());
+      const faults = voiceFaults(input.spoken(value));
+      if (!faults.length || (attempt === 1 && !crossedLine(input.spoken(value)).length)) return value;
+      error = faults.join("；");
+    } catch (e) {
+      if (e instanceof ServiceError) throw e;
+      error = describeFault(e);
+    }
+  }
+  throw new ServiceError("mentor_voice_invalid", `${input.what}两次都没通过校验，没有保存：${error}。可以再试一次。`);
+}
+
+/** 模型常把 JSON 包在代码块里 */
+export const parseJson = (reply: string): unknown => JSON.parse(reply.replace(/^\x60\x60\x60(?:json)?\s*/i, "").replace(/\s*\x60\x60\x60$/, ""));

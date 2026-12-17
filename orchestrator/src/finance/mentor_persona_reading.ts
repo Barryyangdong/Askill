@@ -1,13 +1,17 @@
 // 人格看盘：把人格档案和当天的盘面、题材多日演变、近期情绪读数、他自己前几天的手记放进同一份提示词，
 // 让模型以这个人的周期观和模式给出判断。数字在成稿之后逐个核对并标出，不因此作废整稿。
-import { promptRefsWithPrefix, renderPrompt } from "../prompt_catalog.ts";
+import { promptRefsWithPrefix,renderPrompt } from "../prompt_catalog.ts";
 import { z } from "zod";
-import { personaBrief, type MentorPersona } from "./mentor_persona.ts";
+import { personaBrief,type MentorPersona } from "./mentor_persona.ts";
+import { styleRules,unverifiedNumbers } from "./mentor_voice.ts";
 
-const copy = z.string().trim().min(2).max(900);
+// 该写一段话的地方，模型有时交一个列表；照收，接成一段
+const copy = z.preprocess(v => Array.isArray(v) && v.every(x => typeof x === "string") ? v.map(x => x.replace(/[。；]$/, "")).join("；") : v, z.string().trim().min(2).max(900));
 // 模型常把条件写成一整句；一句也收，当成只有一条
 const points = z.preprocess(v => typeof v === "string" ? (v.trim() ? [v] : []) : v, z.array(copy).max(6));
 export const personaReadingSchema = z.object({
+  /** 他收盘后脱口而出的一句话，大厅和页头摆的就是它 */
+  line: z.string().trim().min(6).max(80),
   stageId: z.string(),
   stageWhy: copy,
   core: copy,
@@ -56,7 +60,7 @@ export function buildPersonaReadingPrompt(input: PersonaReadingInput): { context
       `${e.date}：${e.journal}` + (e.plan ? `｜当时的预案：超预期 ${e.plan.better}；符合 ${e.plan.asExpected}；不及 ${e.plan.worse}` : ""))] : []),
   ].join("\n");
   const message = renderPrompt("finance.persona.reading", {
-    name: persona.name,
+    name: persona.name, style: styleRules(persona),
     review_note: renderPrompt(input.earlier?.length ? "finance.persona.review-due" : "finance.persona.review-none"),
     stocks_block: input.stocks?.length ? "\n" + renderPrompt("finance.persona.stocks") : "",
     stages, modes,
@@ -64,18 +68,6 @@ export function buildPersonaReadingPrompt(input: PersonaReadingInput): { context
     ending: input.earlier?.length ? "、review。" : "。",
   });
   return { context, message };
-}
-
-/** 成稿里的数字逐个到资料里找；找不到的列出来给读者看，不删稿。日期、序号这类不算。 */
-export function unverifiedNumbers(text: string, source: string): string[] {
-  const known = new Set((source.match(/\d+(?:\.\d+)?/g) ?? []).map(n => String(Number(n))));
-  const out = new Set<string>();
-  for (const m of text.matchAll(/(?<![\d.A-Za-z])\d+(?:\.\d+)?(?![\dA-Za-z])/g)) {
-    const n = String(Number(m[0]));
-    if (Number(n) <= 3 && !m[0].includes(".")) continue; // 一两个、三种这类口语数量
-    if (!known.has(n)) out.add(m[0]);
-  }
-  return [...out];
 }
 
 export function checkPersonaReading(raw: unknown, input: PersonaReadingInput) {
@@ -89,10 +81,14 @@ export function checkPersonaReading(raw: unknown, input: PersonaReadingInput) {
   const strangers = reading.watch.filter(w => !listed.includes(w.stock)).map(w => w.stock);
   if (strangers.length) throw new Error("盯的票不在当日个股明细里：" + strangers.join("、"));
   const { context } = buildPersonaReadingPrompt(input);
-  const body = [reading.stageWhy, reading.core, reading.journal, reading.avoid, reading.review ?? "",
+  const body = [reading.line, reading.stageWhy, reading.core, reading.journal, reading.avoid, reading.review ?? "",
     reading.plan.better, reading.plan.asExpected, reading.plan.worse, ...reading.modes.flatMap(m => [...m.have, ...m.lack]), ...reading.watch.flatMap(w => [w.why, w.need, w.drop])].join("\n");
   return { reading, unverified: unverifiedNumbers(body, context) };
 }
+
+/** 手记里所有要查口气的文字 */
+export const readingText = (r: PersonaReading): string => [r.line, r.stageWhy, r.core, r.journal, r.avoid, r.review ?? "", ...Object.values(r.plan),
+  ...r.watch.flatMap(w => [w.why, w.need, w.drop])].join("\n");
 
 /** 人物手记用到的提示词(每一版手记记下 promptRef) */
 export const PERSONA_PROMPT_REFS = (): string[] => promptRefsWithPrefix("finance.persona.");

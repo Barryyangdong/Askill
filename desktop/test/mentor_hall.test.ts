@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createElement } from "react";
 import { withRenderer, textOf, type Renderer } from "./helpers/render.ts";
+import { hall, journalEntry as worldEntry, mentor, room } from "./helpers/mentorWorld.ts";
 
 const squash = (s: string) => s.replace(/\s+/g, "");
 async function mount(r: Renderer, path: string, name: string) {
@@ -11,7 +12,7 @@ async function mount(r: Renderer, path: string, name: string) {
   return { html, text: (props: Record<string, unknown>) => textOf(html(props)) };
 }
 
-test("栏目名说人话；旧链接落到新结构里对应的位置；站内链接默认栏目不带参数", async () => {
+test("档案栏目名说人话；旧链接落到新结构里对应的位置", async () => {
   await withRenderer(async r => {
     const lib = await r.load("/src/verticals/finance/lib/mentorHall.ts");
     assert.deepEqual(lib.HALL_TABS.map((t: { label: string }) => t.label), ["今天怎么看", "他的打法", "实际怎么做", "说过的对不对", "跟他练", "原帖"]);
@@ -27,116 +28,32 @@ test("栏目名说人话；旧链接落到新结构里对应的位置；站内�
     assert.deepEqual(at("tab=ledger&view=desk"), { tab: "ledger" }, "新参数优先");
     assert.deepEqual(at("tab=sources&seg=materials"), { tab: "sources", seg: "materials" });
     assert.deepEqual(at("tab=乱写的"), { tab: "today" });
-    assert.equal(lib.hallHref({ mentor: "tuixue" }), "/distillation?mentor=tuixue");
-    assert.equal(lib.hallHref({ mentor: "tuixue", tab: "ledger", date: "2026-11-30" }), "/distillation?mentor=tuixue&tab=ledger&date=2026-11-30");
   });
 });
 
-test("进板块先看谁：上次选的（有档案才算）→ 当天已看盘的第一位 → 退学炒股", async () => {
+test("进游资：大厅列出内置人物和自己加的人物；内置人物的房间能看盘、看票、聊；自己加的人物打开是原帖", async () => {
   await withRenderer(async r => {
-    const { defaultMentorId } = await r.load("/src/verticals/finance/lib/mentorHall.ts");
-    const mentors = [{ id: "ghzw" }, { id: "tgb-464623", persona: true }, { id: "tuixue", persona: true }, { id: "tgb-103830", persona: true }];
-    const board = { date: "2026-11-30", mentors: [{ id: "tgb-464623", attitude: "未看盘" }, { id: "tgb-103830", attitude: "等信号" }, { id: "tuixue", attitude: "可出手" }] };
-    assert.equal(defaultMentorId(mentors, board, "tgb-464623"), "tgb-464623", "上次选的");
-    assert.equal(defaultMentorId(mentors, board, "ghzw"), "tgb-103830", "上次选的没有档案不算，取当天已看盘的第一位");
-    assert.equal(defaultMentorId(mentors, { date: "", mentors: [] }, ""), "tuixue", "都没看盘取退学炒股");
-    assert.equal(defaultMentorId(mentors, undefined, ""), "tuixue", "圆桌没读到也有落点");
-    assert.equal(defaultMentorId([{ id: "ghzw" }], undefined, ""), "ghzw");
-    assert.equal(defaultMentorId([], undefined, ""), undefined);
-  });
-});
-
-const seats = [
-  { id: "tuixue", name: "退学炒股", attitude: "等信号", lastDate: "2026-11-30", date: "2026-11-30", stageName: "龙头在、强者恒强", core: "核心是算力。", watch: ["a", "b", "c"], ready: 0, near: 3 },
-  { id: "tgb-103830", name: "龙飞虎", attitude: "可出手", lastDate: "2026-11-30", date: "2026-11-30", stageName: "主升", core: "机器人。", watch: ["a"], ready: 1, near: 0 },
-  { id: "tgb-464623", name: "乔帮主", attitude: "未看盘", lastDate: "2026-11-27" },
-  { id: "tgb-494469", name: "令胡冲", attitude: "未看盘", lastDate: null },
-];
-test("圆桌条：每格是人物、当天的周期定性、态度和盯几只；看得出谁和谁不同；未接入 AI 时「全部看一遍」不能点并给入口", async () => {
-  await withRenderer(async r => {
-    const { html, text } = await mount(r, "/src/verticals/finance/components/MentorBoard.tsx", "MentorBoardView");
-    const props = { board: { date: "2026-11-30", mentors: seats }, currentId: "tuixue", aiReady: true, onSelect() {}, onRound() {}, onStop() {} };
-    const view = text(props);
-    assert.match(view, /圆桌 2026-11-30 2 位看了盘，态度分成 2 派/);
-    assert.match(view, /退学炒股 龙头在、强者恒强 等信号 盯 3 只 龙飞虎 主升 可出手 盯 1 只 乔帮主 上次看盘 11-27 令胡冲/);
-    assert.doesNotMatch(view, /还没看过盘|未看盘/, "未生成时，目录不重复状态");
-    assert.match(view, /全部看一遍/);
-    const markup = html(props);
-    assert.deepEqual([...markup.matchAll(/<button type="button" class="mh-seat" aria-pressed="(\w+)" data-attitude="([^"]+)"/g)].map(m => [m[1], m[2]]),
-      [["true", "等信号"], ["false", "可出手"], ["false", "未看盘"], ["false", "未看盘"]]);
-    assert.doesNotMatch(markup, /<button[^>]*disabled[^>]*>全部看一遍/);
-    const off = html({ ...props, aiReady: false });
-    assert.match(off, /<button[^>]*disabled[^>]*>全部看一遍<\/button>/);
-    assert.match(off, /<a[^>]*href="\/settings"[^>]*>接入 AI<\/a>/);
-    const running = text({ ...props, round: { done: 1, total: 4, name: "龙飞虎", failed: [] } });
-    assert.match(running, /1\/4 龙飞虎正在看盘 停下/);
-    assert.doesNotMatch(running, /全部看一遍/);
-    assert.doesNotMatch(running, /已用/, "没给开始时间就不报已用");
-    const timed = text({ ...props, round: { done: 1, total: 4, name: "龙飞虎", failed: [], since: Date.now() - 125_000 } });
-    assert.match(timed, /1\/4 龙飞虎正在看盘，已用 2 分 [5-7] 秒 停下/);
-    assert.match(text({ ...props, board: undefined, loading: true }), /正在请各位入座/);
-    assert.match(text({ ...props, board: undefined, error: "连不上" }), /圆桌没读到：连不上/);
-    const same = text({ ...props, board: { date: "2026-11-30", mentors: seats.map(s => ({ ...s, attitude: s.stageName ? "等信号" : s.attitude })) } });
-    assert.match(same, /2 位看了盘，态度一致/);
-  });
-});
-
-const persona = {
-  id: "tuixue", name: "退学炒股", edition: "persona-1", basis: { quotes: 597, from: "2015-08-11", to: "2018-04-04" },
-  portrait: "2013 年大二入市，1.67 万做职业。",
-  cycle: { note: "他判断阶段靠几样看得见的东西。", stages: [
-    { id: "s1", name: "恐慌杀跌", signs: ["千股跌停"], stance: "找独木。", position: "空仓或只留一个账户试", refs: [13, 43] },
-    { id: "s2", name: "强者恒强", signs: ["龙头封得住"], stance: "只做龙头。", position: "回撤 10 个点以内全仓", refs: [7] },
-  ] },
-  modes: [
-    { id: "m1", title: "打板（封死为先）", stages: ["s2", "s1"], setup: "有明确的强势方向。", pick: "市场自己选出来的龙头。", entry: "涨停价排板。", exit: "隔日，弱就卖。", size: "回撤线内全仓。", invalid: "当天封不死就是失败。",
-      mistakes: ["没看清是否二封就下单"], cases: [
-        { date: "2015-12-10", stock: "东兴证券", what: "赌风格切换去打券商。", outcome: "当天吃面，次日割掉。", refs: [264] },
-        { date: "2015-10-21", stock: "三丰智能", what: "换进三丰智能。", outcome: "收盘没封死。", refs: [227] }], refs: [264, 227, 42] },
-    { id: "m2", title: "次新开板接力", stages: ["s2"], setup: "最新开板的新股领涨。", pick: "最新一批。", entry: "率先涨停。", exit: "隔日。", size: "分仓。", invalid: "没人带头。", mistakes: [], cases: [], refs: [9] },
-  ],
-  principles: [{ text: "打板第一看能不能封死。", refs: [264, 42] }, { text: "要的是确定性而不是形式。", refs: [311] }, { text: "只买计划内的票。", refs: [5] }],
-  taboos: [{ text: "不买庄股。", refs: [235] }, { text: "不按技术指标操作。", refs: [260] }],
-  evolution: [{ period: "2015-10 至 2015-12", change: "退学做职业，起步 1.67 万。", refs: [53] }],
-  behavior: [
-    { topic: "出手频率", observed: "次日买入新股票的有 23/37（62%）。", sample: "2017-04-24 至 2017-06-27，37 个可核对的交易日" },
-    { topic: "重仓日也换股", observed: "7/15（47%） 次日仍买了新股票。", sample: "37 个可核对的交易日", conflict: "他写过卖出当天不再开新仓，交割单显示他经常在卖出当天换股。" },
-  ],
-  voice: { traits: ["盘中发言极短", "爱用「为什么……？」自问自答"] },
-  gaps: ["原料实际只到 2018-04-04"],
-};
-test("他的打法：周期观、常用打法、原则与禁区、交割单里的实际做法、打法演变、说话方式、档案缺口都有；说的和做的不一样用警告标出", async () => {
-  await withRenderer(async r => {
-    const { html, text } = await mount(r, "/src/verticals/finance/components/MentorMethod.tsx", "MentorMethodView");
-    const view = text({ view: { available: true, persona, refCount: 12, sources: null } });
-    assert.match(view, /退学炒股 模拟视角 .*依据 597 条公开发言 · 2015-08-11 至 2018-04-04/);
-    assert.match(view, /2 个周期阶段 2 条常用打法 3 条原则 · 2 条禁区 1 处说的和做的不一样 出处 12 条（本机没有原帖索引，不能点开）/);
-    assert.match(view, /他怎么看周期 2 个阶段 .*1 恐慌杀跌 2 强者恒强 看到这些，就是这个阶段 千股跌停 做法 找独木。 仓位 空仓或只留一个账户试 用得上 打板 出处 2 条/);
-    assert.match(view, /常用打法 2 条 .*1 打板 2 例 · 1 错 2 次新开板接力 0 例 打板（封死为先） 适用阶段 强者恒强 恐慌杀跌 背景 有明确的强势方向。 选股 .* 买点 涨停价排板。 卖点 隔日，弱就卖。 仓位 回撤线内全仓。 失效 当天封不死就是失败。/);
-    assert.match(view, /犯过的错 1 没看清是否二封就下单 真实案例 2 2015-10-21 三丰智能 换进三丰智能。 结果 收盘没封死。 出处 1 条 2015-12-10 东兴证券/, "案例按时间排");
-    assert.match(view, /原则 3 .*01 打板第一看能不能封死。 出处 2 条 02 要的是确定性而不是形式。/);
-    assert.match(view, /禁区 2 .*01 不买庄股。/);
-    assert.match(squash(view), /交割单里的实际做法2.*1处说的和做的不一样出手频率次日买入新股票的有23\/37（62%）。样本：.*重仓日也换股说的和做的不一样7\/15（47%）次日仍买了新股票。他写过卖出当天不再开新仓/);
-    assert.match(squash(view), /打法是怎么变过来的1段2015-10至2015-12退学做职业，起步1\.67万。/);
-    assert.match(view, /他怎么说话 2 .*盘中发言极短/);
-    assert.match(squash(view), /这份档案不知道的事1.*原料实际只到2018-04-04/);
-    assert.doesNotMatch(view, /\bs1\b|\bm1\b/, "不显示 id");
-    const markup = html({ view: { available: true, persona, refCount: 12, sources: null } });
-    assert.match(markup, /<li data-conflict="">/);
-    assert.equal((markup.match(/<li data-conflict/g) ?? []).length, 1);
-    assert.doesNotMatch(markup, /class="mh-ref num"/, "没有原帖索引时不出可点的出处");
-  });
-});
-
-test("他的打法：本机有原帖索引时出处是新标签页打开原帖的小标签，没对上网址的编号只计数", async () => {
-  await withRenderer(async r => {
-    const { html } = await mount(r, "/src/verticals/finance/components/MentorMethod.tsx", "MentorMethodView");
-    const sources = { total: 600, links: { "264": { date: "2015-12-10 15:20", url: "https://m.tgb.cn/a/x#1" }, "42": { date: "", url: "https://m.tgb.cn/a/y" } } };
-    const markup = html({ view: { available: true, persona, refCount: 12, sources } });
-    assert.match(markup, /<a class="mh-ref num" href="https:\/\/m\.tgb\.cn\/a\/x#1" target="_blank" rel="noreferrer" title="打开原帖（2015-12-10 15:20）">2015-12-10<\/a>/);
-    assert.match(markup, /<a class="mh-ref num" href="https:\/\/m\.tgb\.cn\/a\/y"[^>]*>#42<\/a>/);
-    assert.match(textOf(markup), /出处 2015-12-10 #42 共 3 条/, "常用打法 3 条出处里对上 2 条");
-    assert.match(textOf(markup), /出处可点开原帖/);
+    const { Distillation } = await r.load("/src/verticals/finance/pages/Distillation.tsx");
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const { queryKeys } = await r.load("/src/verticals/finance/lib/query/keys.ts");
+    const { mentorHallQuery } = await r.load("/src/verticals/finance/lib/query/shared.ts");
+    const client = r.queryClient();
+    const key = queryKeys.kb.any;
+    client.setQueryData(key("mentor-load", "list"), { mentors: [{ id: "my-person", name: "我导入的人", persona: false, quoteCount: 3 }] });
+    client.setQueryData(mentorHallQuery.queryKey, hall({ mentors: [mentor("m-a", "甲先生"), mentor("m-b", "乙先生")] }));
+    client.setQueryData(key("mentor-room", "m-a", ""), room({ entry: worldEntry() }));
+    const render = (entry: string) => r.html(() => createElement(MemoryRouter, { initialEntries: [entry] }, createElement(Distillation)), {}, { client });
+    try {
+      const lobby = textOf(render("/distillation"));
+      assert.match(lobby, /甲先生.*乙先生/);
+      assert.match(lobby, /我加的人物 .*我导入的人/);
+      assert.match(render("/distillation"), /placeholder="输入代码、名称或拼音"/, "拿一只票来问：代码、名称、拼音都能搜");
+      const inRoom = textOf(render("/distillation?mentor=m-a"));
+      assert.match(inRoom, /甲先生 打法对上了 .*AI 模拟 · 非本人 .*看盘 看票 聊两句/);
+      assert.match(inRoom, /12-16 收盘看的盘 .*今天这盘，高标还在。/);
+      assert.doesNotMatch(inRoom, /我导入的人/);
+      assert.match(textOf(render("/distillation?mentor=my-person&tab=sources")), /我导入的人 只有原帖，没有人格档案，不能看盘和看票/);
+    } finally { client.clear(); }
   });
 });
 
@@ -167,7 +84,7 @@ test("说过的对不对：每天的三种剧本和下一交易日实际读数�
     assert.match(view, /对账 3 天 模拟视角 .*有剧本应验 1 剧本落空 0 还在走 0 待对账 2/);
     assert.match(view, /只认他第二天手记的对账里点了名的那条剧本/);
     const day = view.slice(view.indexOf("2026-11-30 周一"), view.indexOf("2026-11-27 周五"));
-    assert.match(day, /2026-11-30 周一 强者恒强 等信号 算力是主线。 当天写的三种剧本 比预期强 应验 5 板走到 6 板。 和预期一样 待对账 涨停家数继续缩。 比预期弱 待对账 高位带头开板。/);
+    assert.match(day, /2026-11-30 周一 强者恒强 还差一步 算力是主线。 当天写的三种剧本 比预期强 应验 5 板走到 6 板。 和预期一样 待对账 涨停家数继续缩。 比预期弱 待对账 高位带头开板。/);
     assert.match(day, /下一交易日 2026-12-01 周二 实际 涨停家数 188家 较前一日 -38家 最高板 6板 较前一日 \+1板 炸板率 21\.5% 较前一日 \+8\.4点 昨日涨停溢价 没取到 缺 赚钱效应中位数/);
     assert.match(squash(day), /他第二天的定性强者恒强他自己的对账比预期强的那套兑现了，6板过了。/);
     assert.match(day, /当天盯的票 12-01 涨跌幅 证通电子 -3\.21% 天圣制药/);
@@ -207,7 +124,7 @@ test("跟他练：没提交前只有作答表单，他的看法一个字都不�
     const guess = { stageId: "s1", judgment: "我觉得是反弹。", plan: "缩量就走。", at: "2026-11-30T10:00:00.000Z" };
     const shown = text({ ...props, guess });
     assert.match(shown, /2026-11-30 的对照 你写的 恐慌杀跌 重写一遍 判断 我觉得是反弹。 预案 缩量就走。/);
-    assert.match(shown, /退学炒股写的 强者恒强 等信号 阶段和你不同 模拟视角 .*核心 核心是算力。 凭什么 涨停 226 家，高标没倒。 比预期强 5 板走到 6 板。 和预期一样 涨停家数继续缩。 比预期弱 高位带头开板。 看他这一天的完整判断/);
+    assert.match(shown, /退学炒股写的 强者恒强 还差一步 阶段和你不同 模拟视角 .*核心 核心是算力。 凭什么 涨停 226 家，高标没倒。 比预期强 5 板走到 6 板。 和预期一样 涨停家数继续缩。 比预期弱 高位带头开板。 看他这一天的完整判断/);
     assert.match(html({ ...props, guess }), /<a class="link" href="\/distillation\?mentor=tuixue&amp;date=2026-11-30"[^>]*>看他这一天的完整判断<\/a>/);
     assert.match(text({ ...props, guess: { ...guess, stageId: "s2" } }), /阶段和你一致/);
     assert.doesNotMatch(text({ ...props, guess: { ...guess, stageId: "unsure" } }), /阶段和你/);
@@ -220,13 +137,26 @@ test("跟他练：没提交前只有作答表单，他的看法一个字都不�
   });
 });
 
-test("没有档案的人物只有说明：为什么没有那几栏、现在能看什么；不出现旧的观点栏目", async () => {
+test("自己加的人物只有原帖：写明没有人格档案、不能看盘看票；能回大厅；不出现旧的观点栏目", async () => {
   await withRenderer(async r => {
-    const { text } = await mount(r, "/src/verticals/finance/pages/Distillation.tsx", "NoPersonaNote");
-    const view = text({ mentor: { id: "ghzw", name: "股海贼王", summary: "", version: "1", caseCount: 0, quoteCount: 7 } });
-    assert.match(view, /股海贼王还没有蒸馏出档案 只有原帖/);
-    assert.match(squash(view), /公开原帖太少（现有7条发言、0个可核对的案例）.*能看的是下面的原帖/);
-    assert.doesNotMatch(view, /观点跟踪|收盘复盘|盘面研判/);
+    const { Distillation } = await r.load("/src/verticals/finance/pages/Distillation.tsx");
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const { queryKeys } = await r.load("/src/verticals/finance/lib/query/keys.ts");
+    const { mentorHallQuery } = await r.load("/src/verticals/finance/lib/query/shared.ts");
+    const client = r.queryClient();
+    client.setQueryData(queryKeys.kb.any("mentor-load", "list"), { mentors: [{ id: "own-1", name: "自己加的人", summary: "", version: "1", caseCount: 0, quoteCount: 7 }] });
+    client.setQueryData(mentorHallQuery.queryKey, hall({ mentors: [mentor("m-a", "甲先生")] }));
+    const render = (entry: string) => r.html(() => createElement(MemoryRouter, { initialEntries: [entry] }, createElement(Distillation)), {}, { client });
+    try {
+      const html = render("/distillation?mentor=own-1&tab=sources");
+      const view = textOf(html);
+      assert.match(view, /^大厅 自己加的人 只有原帖，没有人格档案，不能看盘和看票/);
+      assert.match(html, /<a[^>]*href="\/distillation"[^>]*>大厅<\/a>/);
+      assert.doesNotMatch(view, /看盘 看票|观点跟踪|收盘复盘|盘面研判|AI 模拟/);
+      assert.match(textOf(render("/distillation?mentor=nobody")), /没有这位人物。 回大厅/);
+      const hallView = textOf(render("/distillation"));
+      assert.match(hallView, /我加的人物 自己收集原帖的人，只能看原帖 .*自己加的人 7/, "大厅底部列出自己加的人");
+    } finally { client.clear(); }
   });
 });
 
@@ -242,44 +172,12 @@ test("原帖：他说过的话、原帖问答、导入素材三段；没有发�
   });
 });
 
-test("页面还在读名单时只有标题和读取状态，不先画出某个人", async () => {
+test("页面还在读大厅时只有读取状态，不先画出某个人", async () => {
   await withRenderer(async r => {
     const { Distillation } = await r.load("/src/verticals/finance/pages/Distillation.tsx");
     const { MemoryRouter } = await r.load("react-router-dom");
-    const html = r.html(() => createElement(MemoryRouter, { initialEntries: ["/distillation?view=desk"] }, createElement(Distillation)), {});
-    assert.match(html, /<h1[^>]*>游资<\/h1>/);
-    assert.match(textOf(html), /正在读取资料/);
-    assert.doesNotMatch(textOf(html), /乔帮主|观点跟踪|收盘复盘|游资研判/);
-  });
-});
-
-test("未生成手记也能查档案：只标有明确关联的格子，展示当前打法案例、差异和出处", async () => {
-  await withRenderer(async r => {
-    const { html, text } = await mount(r, "/src/verticals/finance/components/MentorMethod.tsx", "MentorMethodView");
-    const sources = { total: 597, links: { "227": { date: "2015-10-21", url: "https://m.tgb.cn/a/x#2" } } };
-    const props = { view: { available: true, persona, refCount: 12, sources }, onOpen() {} };
-    const markup = html(props);
-    assert.equal((markup.match(/class="mx-hit"/g) ?? []).length, 3);
-    assert.doesNotMatch(markup, /aria-label="恐慌杀跌 · 次新开板接力"/);
-    assert.match(markup, /href="https:\/\/m\.tgb\.cn\/a\/x#2"/);
-    assert.match(textOf(markup), /完整打法.*阶段与打法.*三丰智能.*东兴证券.*重仓日也换股/);
-    const selected = text({ ...props, initialStage: "s2", initialMode: "m2" });
-    assert.match(selected, /最新开板的新股领涨。.*档案未列出该打法的案例/);
-    assert.doesNotMatch(selected, /三丰智能/);
-  });
-});
-
-test("同日圆桌按观察股去重统计，分时点对照，排除其他交易日", async () => {
-  await withRenderer(async r => {
-    const { text } = await mount(r, "/src/verticals/finance/components/MentorBoard.tsx", "MentorBoardView");
-    const mentors = [
-      {...seats[0], slot:"收盘", watch:["共同股","共同股","单独股"]},
-      {...seats[1], slot:"收盘", watch:["共同股"]},
-      {...seats[0], id:"third", slot:"午间", core:"午间观察", watch:["共同股"]},
-      {...seats[0], id:"older", date:"2026-11-28", core:"过期观察", watch:["共同股"]},
-    ];
-    const view = text({ board: { date:"2026-11-30", mentors }, aiReady:false, onSelect() {}, onRound() {}, onStop() {} });
-    assert.match(view, /同日观点对照.*3 位 · 2 个时点.*共同股 · 2 位.*单独股 · 1 位.*核心是算力。.*机器人。/);
-    assert.doesNotMatch(view, /午间观察|过期观察/);
+    const html = r.html(() => createElement(MemoryRouter, { initialEntries: ["/distillation?view=desk&mentor=m-a"] }, createElement(Distillation)), {});
+    assert.match(html, /aria-busy="true"/);
+    assert.doesNotMatch(textOf(html), /甲先生|观点跟踪|收盘复盘|游资研判/);
   });
 });

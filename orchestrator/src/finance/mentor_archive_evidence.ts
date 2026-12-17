@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { readJson } from "../fsutil.ts";
 import type { MentorPack } from "./mentors.ts";
 
 // The app builds these paths from the published archive. The browser may decode
@@ -36,15 +35,4 @@ export function archiveFingerprint(pack:MentorPack) { return sources.get(pack)?.
 export function shareArchive(source:MentorPack, copy:MentorPack) {
   const archive=sources.get(source);
   if (archive) sources.set(copy,archive);
-}
-export function archiveRecords(pack:MentorPack) {
-  const file=sources.get(pack)?.evidence;
-  return [
-    ...(file ? archiveRecordSchema.array().parse(readJson(file)) : []),
-    ...(pack.records ?? []),
-    ...(pack.dialogues ?? []).map(d=>({
-      kind:"dialogue" as const,origin:"secondary" as const,date:d.date,source:d.answerAuthor+"回复"+d.questionAuthor,
-      text:d.questionAuthor+"："+d.question+"\n"+d.answerAuthor+"："+d.answer,url:d.url,archivePath:d.archivePath,
-    })),
-  ];
 }

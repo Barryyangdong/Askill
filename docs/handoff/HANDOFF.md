@@ -107,6 +107,13 @@
 - 网站版同步：这一段都搬自网站版，网站版 `docs/web/askill-sync` 登记跳过到这次合并后的本地 main。
 - 检查：orchestrator 2370 例只剩缺 `.venv` 的 `kline_cache`、之前就挂着的 `page_query` 一条，和设了 `VRA_PYTHON` 时 API 特征快照多出 `env` 来源（不设时通过）；desktop 1153 例只剩缺 `.venv` 的 `kline_http_compat`，打包通过；Python 2114 例全过（`test_market_voice` 要 PATH 里有 node），mypy 无问题。
 
+## 2026-12-17 游资重做成大厅和房间，能看票、能聊（分支 mentor/port，搬自网站版）
+- 范围：网站版 `a87e6f6a..9499e898`（`mentor/next`），按补丁搬，品牌保持「短线王」；版本升到 2.13.0。详见 `worklog/mentor-next-done.md`。
+- 人物档案 23 位（`knowledge/mentors/personas/`、`sources/`），新增 8 位近期人物，档案多了说话方式、看票顺序、近况和名片；原帖出处随仓库发布（只有编号、日期、网址）。
+- 后端：`mentor_voice.ts`（口气、越线、数字核对，不过就重写一次）、`mentor_stock.ts` / `mentor_stock_facts.ts`（看票，态度由程序按逐条结果定）、`mentor_chat.ts`（聊天）、`mentor_shared.ts`（数据目录下 `mentor-public/`，不带提问的看盘看票写过就直接用）、`mentor_views.ts`（`mentor_hall` / `mentor_room` / `mentor_stock` 三个读取视图）。旧的研判、观点追问、圆桌、收盘剧本、观点证据与检索整条链路连同提示词和测试删掉。
+- 页面：`desktop/src/verticals/finance/mentor/`，大厅（一句大字、偏守—偏攻轴、拿一只票来问、大家都在盯、名片）和房间（看盘、看票、聊两句、他的打法、实战记录、说过的对不对、跟他练、原帖）；个股页、个股抽屉加「游资怎么看」。每处标「AI 模拟 · 非本人」，不给目标价和买卖建议。
+- 和网站版的差别：网站版 11:38、17:12 两趟后台看盘由平台的模型写，本机的模型 key 只在浏览器里、后台拿不到，所以本地不登记这两个任务，`mentor_daily.ts` 只留名单和焦点票排序；看盘、看票、聊天都由用户点了才写，大厅焦点票按最新那天各人点名多的现算。登录、访客、AI 次数、`/public/view/` 都不搬。
+
 ## 用户的偏好（项目主人是产品经理，用中文沟通）
 - 界面气质：扁平、极简、高级、有科技感、带一点炫酷，参考苹果和谷歌的克制；不要 AI 味（渐变铺色、光晕堆叠、emoji、胶囊按钮、仪表盘或粒子装饰、营销腔文案）。详见 `design-brief.md`。
 - 复盘要两种模式并存且都做深：非全屏是上下滚动的信息流；全屏“沉浸式”是大屏看板，不对面板做取舍，全部面板靠场景编排纳入。详见 `review-modes-spec.md`。
