@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { api, ApiError, gpuForwardOf, SAVED_REFRESH_FAILED } from "../src/verticals/finance/lib/api.ts";
-import { backend, type Evidence } from "../src/verticals/finance/lib/backend.ts";
+import { api, ApiError, SAVED_REFRESH_FAILED } from "../src/verticals/finance/lib/api.ts";
+import { backend } from "../src/verticals/finance/lib/backend.ts";
 import type { HoldingsView } from "../src/verticals/finance/lib/holdings.ts";
 import {runInNewContext} from "node:vm";
 import ts from "typescript";
@@ -125,25 +125,4 @@ test("C7 判据表单挂在个股页「走势」栏目的「我的观察」里",
   const chart = r.slice(r.indexOf('<div hidden={tab !== "chart"}'), r.indexOf('<div hidden={tab !== "fundamentals"}'));
   assert.ok(chart.includes("<ThesisPanel key={symbol} symbol={symbol} name={stockName || undefined} />"), "按股票区分实例");
   assert.match(src("components/ui/VerdictPanel.tsx"), /个股<\/Link> 页选一只股票[,，]「走势」栏目右侧的「我的观察」/);
-});
-
-const evd = (field: string, value: number | string | null, record_key: string): Evidence => ({
-  id: `ev-${field}`, symbol: "B200", market: "US", field, value, unit: "", currency: "n/a", period: "2026-11-01~2026-11-30", as_of: "2026-10-10",
-  source: "kalshi", endpoint: "gpu_rent_thermometer", fetched_at: "2026-10-10T00:00:00Z", adjustment: "none", raw_ref: null, record_key,
-});
-
-test("C8 GPU 远期：取到的最低档和概率要显示；没报价、取失败、缺一项分别说明；不补分布", () => {
-  const ok = gpuForwardOf({ evidence: [evd("gpu_forward_p_below_lowest_strike", 0.23, "KXB200MS:2026-11"), evd("gpu_forward_lowest_strike_usd", 2.5, "KXB200MS:2026-11")], errors: [] });
-  assert.deepEqual(ok, { lowest: { month: "2026-11", strike_usd: 2.5, p_below: 0.23 } });
-  assert.equal(ok?.months, undefined, "没有逐档阶梯就不造");
-  assert.deepEqual(gpuForwardOf({ evidence: [evd("gpu_forward_status", "unavailable", "KXB200MS")], errors: [] }),
-    { unavailable: true, note: "Kalshi 阶梯市场这次没有有效报价（未开盘或无成交）" });
-  assert.deepEqual(gpuForwardOf({ evidence: [], errors: ["B200: 超时", "forward: HTTP 502"] }), { err: "HTTP 502" });
-  assert.match(gpuForwardOf({ evidence: [evd("gpu_forward_p_below_lowest_strike", 0.23, "KXB200MS:2026-11")], errors: [] })?.err ?? "", /不完整/, "缺最低档不显示半截");
-  assert.match(gpuForwardOf({ evidence: [evd("gpu_forward_p_below_lowest_strike", 1.7, "KXB200MS:2026-11"), evd("gpu_forward_lowest_strike_usd", 2.5, "KXB200MS:2026-11")], errors: [] })?.err ?? "", /不完整/, "概率超出 0–1 不显示");
-  assert.equal(gpuForwardOf({ evidence: [], errors: [] }), null);
-  const page = src("components/GpuRentPanel.tsx");
-  assert.ok(page.includes(") : fw?.lowest ? ("), "页面有最低档这一支");
-  assert.ok(page.includes("这次的取数结果里没有远期这一项。"), "什么都没有时说明，不留空白");
-  assert.ok(src("lib/api.ts").includes("forward: gpuForwardOf(e),"));
 });

@@ -105,8 +105,7 @@ export function readIndustryFile(runDir: string): IndustryFile | null {
 }
 
 /** 确定性"下一个数据点"日期(第 15 层数据日历的规则部分,Codex 判定按同一规则复算):
- *  台股法定月营收每月 10 日前披露 → 最新资料期 M 的下一档 = M+1 月报,期限 = M+2 月 10 日;
- *  Kalshi 月度合约 → 合约月(record_key KXB200MS:YYYY-MM)结束后结算(具体结算时点以 Kalshi 规则为准,不造日期)。 */
+ *  台股法定月营收每月 10 日前披露 → 最新资料期 M 的下一档 = M+1 月报,期限 = M+2 月 10 日。 */
 /** 下一档法定期限按**今天**推(法定节律是日历驱动,不是数据驱动;Codex datacal-r1:按最新资料期推会把已过去的期限当"下一个数据点"):
  *  today ≤ 本月 10 日 → 期限 = 本月 10 日(数据月 = 上月);否则期限 = 下月 10 日(数据月 = 本月)。
  *  lagging = 最新资料期落后于"数据月 − 1"(中间有月份缺失,资料源滞后要出声,别把旧数当新)。 */
@@ -138,9 +137,6 @@ export function industryNextDateLines(runDir: string, today?: string): string[] 
     const n = twNextDisclosure(latest, today ?? new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10));
     if (n) lines.push(`台系月营收下一档:${n.data_month} 月报,法定 ${n.deadline} 前披露(台股月营收每月 10 日前;规则推算,非抓取)${n.lagging ? `;⚠️ 端点最新资料期仅到 ${latest.slice(0, 7)},中间月份缺失 = 资料源滞后,先补缺口再谈下一档` : ""}`);
   }
-  const gpu = readJsonIfExists<{ evidence?: { field?: string; record_key?: string }[] }>(path.join(runDir, "fetch", "gpu_rent_thermometer.json"));
-  const fwd = (gpu?.evidence ?? []).find((e) => e.field === "gpu_forward_p_below_lowest_strike" && /^KXB200MS:\d{4}-\d{2}$/.test(String(e.record_key)));
-  if (fwd) lines.push(`Kalshi KXB200MS 合约月 ${String(fwd.record_key).split(":")[1]}:合约月结束后结算(具体结算时点以 Kalshi 规则为准);现货中位为日更`);
   return lines;
 }
 

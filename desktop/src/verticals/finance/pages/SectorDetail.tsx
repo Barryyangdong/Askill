@@ -11,7 +11,6 @@ import { InfoButton } from "@/components/ui/InfoButton";
 import { StatusChip } from "@/components/ui/StatusChip";
 import { Tabs } from "@/components/ui/Tabs";
 import { Disclaimer } from "@/components/ui/Disclaimer";
-import { GpuRentPanel } from "@/components/GpuRentPanel";
 import { OverseasNewsPanel, SECTOR_OVERSEAS_INDUSTRY } from "@/components/OverseasNewsPanel";
 import sectorsData from "@/data/sectors.json";
 import { sectorSteps, sectorTabs, type SectorStep } from "@/lib/sectorPrompts";
@@ -22,11 +21,11 @@ export const LAST_SECTOR_KEY = "research-last-sector";
 const stepKey = (sector: string) => `research-sector-step:${sector}`;
 
 /**
- * 挂在板块下的产业信号（原 /signals 页并入）。信号是公开价格事实，跟着它所属的产业看，
- * 不再单独占一个栏目。以后加信号就在这里登记到对应板块。
+ * 撤掉的产业信号：原来挂在板块下的「产业信号」视图，来源都没了就整路撤掉，在原板块写一句交代。
+ * 旧链接（?view=signal、/signals）落回研究步骤。
  */
-export const SECTOR_SIGNALS: Record<string, { key: string; label: string; desc: string }[]> = {
-  "ai-computing": [{ key: "gpu-rent", label: "GPU 租金", desc: "近一年走势、现货中位价、远期资金预期" }],
+export const RETIRED_SIGNALS: Record<string, string> = {
+  "ai-computing": "原「产业信号 · GPU 租金」已撤（2026-12-17）：500.farm 不再开放匿名读取，Kalshi 的 GPU 算力合约已全部结算，找不到合法、免费、口径对得上的来源。",
 };
 
 /** 上次进的板块；没有或已下线时落到名单第一个 */
@@ -133,10 +132,9 @@ export function SectorDesk({ sectorKey }: { sectorKey: string }) {
   const send = useAiDraft();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const signals = sector ? SECTOR_SIGNALS[sector.key] ?? [] : [];
-  const rawView = params.get("view");
-  // 海外产业线索（原「市场资讯 · 赛道资讯」）每个板块都有；产业信号只挂在登记过的板块
-  const view: "steps" | "signal" | "overseas" = rawView === "overseas" ? "overseas" : signals.length && rawView === "signal" ? "signal" : "steps";
+  const retired = sector ? RETIRED_SIGNALS[sector.key] : undefined;
+  // 海外产业线索（原「市场资讯 · 赛道资讯」）每个板块都有
+  const view: "steps" | "overseas" = params.get("view") === "overseas" ? "overseas" : "steps";
   const [lastUsed, setLastUsed] = useState<{key:string; n:number} | null>(null);
   useEffect(() => {
     if (!sector) return;
@@ -154,8 +152,7 @@ export function SectorDesk({ sectorKey }: { sectorKey: string }) {
     context:
       `板块：${sector.label}\n定位：${sector.tagline}\n` +
       (sector.verified && sector.nodes.length ? `已核实的产业链环节：${sector.nodes.join("、")}\n` : "") +
-      `研究栏目（分步提示词，用户会逐步发来）：${sectorTabs(sector).join("、")}` +
-      (signals.length ? `\n挂在这个板块下的产业信号：${signals.map((s) => s.label).join("、")}（工具名 query_gpu_rent）` : ""),
+      `研究栏目（分步提示词，用户会逐步发来）：${sectorTabs(sector).join("、")}`,
     suggestions: ["第 1 步该先读哪些资料", "这个板块的产业链大致分几段", "哪个环节最可能卡脖子"],
   } : null);
 
@@ -222,24 +219,18 @@ export function SectorDesk({ sectorKey }: { sectorKey: string }) {
               </div>
             )}
             <Tabs variant="nav" label="板块视图" className="mt-6" value={view}
-              options={[{ key: "steps" as const, label: "研究步骤" }, ...signals.map((s) => ({ key: "signal" as const, label: `产业信号 · ${s.label}` })), { key: "overseas" as const, label: "海外产业线索" }]}
+              options={[{ key: "steps" as const, label: "研究步骤" }, { key: "overseas" as const, label: "海外产业线索" }]}
               onChange={(key) => setParams((previous) => {
                 const next = new URLSearchParams(previous);
                 if (key === "steps") next.delete("view"); else next.set("view", key);
                 return next;
               }, { replace: true })} />
+            {retired && <p className="mt-2 text-caption text-3">{retired}</p>}
           </section>
 
           {view === "overseas" ? (
             <Panel title="海外产业线索" info={<InfoButton label="海外产业线索的来源">106 个境外 / 科技媒体 RSS 源 × 12 个行业，近几天的公开资讯；做产业研究的线索，不是盘中消息。</InfoButton>}>
               <OverseasNewsPanel key={sector.key} industry={SECTOR_OVERSEAS_INDUSTRY[sector.key]} />
-            </Panel>
-          ) : view === "signal" ? (
-            <Panel title={signals[0]!.label} meta={signals[0]!.desc}>
-              <GpuRentPanel />
-              <p className="mt-4 border-t border-line pt-3 text-caption text-3">
-                公开价格与合约报价，不构成投资建议。
-              </p>
             </Panel>
           ) : (
             <ResearchSteps key={sector.key} steps={steps} last={lastUsed?.key === sector.key ? lastUsed.n : null}

@@ -39,7 +39,6 @@ const EXTRA_PAGES: { to: string; label: string; sub?: string; keywords: string[]
   { to: "/shortline/verify", label: "次日验证", sub: "复盘 · 日报", keywords: ["cryz", "mryz", "明日验证", "yanzheng", "验证条件"], state: { focusVerifyPlan: true } },
   { to: "/workbench?tab=research", label: "个股 · 深度研究", sub: "个股", keywords: ["ggsdyj", "sdyj", "ggyj", "shendu", "个股研究", "研究"] },
   { to: "/workbench?tab=debate", label: "个股 · 多空辩论", sub: "个股", keywords: ["ggdkbl", "dkbl", "dkgd", "duokong", "多空观点", "辩论"] },
-  { to: "/sectors/ai-computing?view=signal", label: "产业信号", sub: "产业链", keywords: ["cyxh", "xinhao", "gpu", "算力", "租金"] },
   { to: "/sectors/ai-computing?view=overseas", label: "海外产业线索", sub: "产业链", keywords: ["hwcyxs", "haiwai", "赛道资讯", "sdzx", "rss", "海外"] },
   { to: "/intel/filings", label: "我的票 · 公告与新闻", sub: "市场资讯", keywords: ["wdp", "gonggao", "公告", "xinwen", "新闻"] },
   { to: "/intel/outside", label: "政策与外围", sub: "市场资讯", keywords: ["zcywr", "xwlb", "新闻联播", "waiwei", "外盘", "事件概率", "sjgl"] },

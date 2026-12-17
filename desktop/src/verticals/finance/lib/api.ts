@@ -17,7 +17,7 @@ import { readLedger } from "./query/personal.ts";
 import type { LedgerOverview } from "../../../../../orchestrator/src/contract/ledger.ts";
 import {
   ApiError, backend, noteKV, num, round2, rows, scalar, str,
-  type Envelope, type Evidence,
+  type Envelope,
 } from "./backend.ts";
 import {
   currencyLabel, currencyOfSymbol, marketOfSymbol, normalizeMarketSymbol, quoteQueryOfSymbol, symbolFromQuoteKey,
@@ -128,46 +128,6 @@ export interface Industry {
   error?: string;
   /** 这个赛道有几个来源这次没取到（其余来源取到了）。下面的条目不含它们 */
   failedSources?: number;
-}
-
-// 产业信号 · GPU 租金
-export interface GpuSpot {
-  gpu: string; median?: number; asof_ts?: number;
-  available_gpus?: number | null; total_gpus?: number | null;
-  unavailable?: boolean; note?: string; err?: string;
-  stale?: boolean; fetch_error?: string; observed_at?: string | null;
-}
-export interface GpuHistSeries {
-  gpu: string; n_points?: number; points?: [number, number][]; latest?: number;
-  unavailable?: boolean; note?: string; err?: string;
-  stale?: boolean; fetch_error?: string; observed_at?: string | null;
-}
-export interface ForwardRung { strike: number; p_above: number; open_interest: number | null }
-export interface DistBin { label: string; lo: number | null; hi: number | null; p: number }
-export interface ImpliedMedian { value: number; bound: "exact" | "above" | "below" }
-export interface ForwardMonth {
-  month: string; close_date: string; rungs: ForwardRung[];
-  lowest_strike: number; p_below_lowest: number;
-  implied_median: ImpliedMedian | null;
-  distribution: DistBin[]; most_likely: DistBin;
-}
-export interface SettledMonth { month: string; lo: number | null; hi: number | null }
-export interface GpuForward {
-  months?: ForwardMonth[]; n_contracts?: number; n_months?: number;
-  settled?: SettledMonth[]; settled_error?: string | null;
-  unavailable?: boolean; note?: string; err?: string;
-  stale?: boolean; fetch_error?: string; observed_at?: string | null;
-  /** 取数层现行的读数：最近一个有报价的合约月、最低档（美元/卡时）、P(月均 < 最低档) */
-  lowest?: { month: string; strike_usd: number; p_below: number };
-}
-export interface GpuRentData {
-  generated_at: string | null;
-  how_to_read: string[];
-  spot_source: string; history_source: string; forward_source: string;
-  spot: { gpus: GpuSpot[] };
-  history: { gpus: GpuHistSeries[]; days: number };
-  forward: GpuForward | null;
-  errors: string[] | null;
 }
 
 // 事件概率（全球宏观预期概率 · 预测市场公开定价）
@@ -374,108 +334,6 @@ function radarIndustry(e: Envelope, key: string, name: string, i: number): Indus
     : !items.length && !ok ? { error: `${failures.length} 个来源都没取到（${typeof why === "string" && why ? why.slice(0, 120) : "没给原因"}）` }
     : { failedSources: failures.length };
   return { key, name, accent: RADAR_ACCENTS[i % RADAR_ACCENTS.length]!, total: items.length, items, ...status };
-}
-
-/**
- * 远期：取数层现在只给**最近一个有报价的合约月**的最低档和 P(月均 < 最低档)（`gpu_forward_*`），
- * 没有逐档阶梯和分布。以前这里固定返回 null，取到了也不显示（审计第三轮 C8）。
- * 没报价（`gpu_forward_status`）、取失败（errors 里的 `forward:`）分别说明；只按取到的原值显示，不补中位数和分布。
- */
-export function gpuForwardOf(e: { evidence: Evidence[]; errors: unknown[] }): GpuForward | null {
-  const p = e.evidence.find((x) => x.field === "gpu_forward_p_below_lowest_strike");
-  const k = e.evidence.find((x) => x.field === "gpu_forward_lowest_strike_usd" && x.record_key === p?.record_key);
-  const pv = typeof p?.value === "number" ? p.value : Number(p?.value);
-  const kv = typeof k?.value === "number" ? k.value : Number(k?.value);
-  const month = /^KXB200MS:(\d{4}-\d{2})$/.exec(String(p?.record_key ?? ""))?.[1];
-  if (p && k && month && Number.isFinite(pv) && pv >= 0 && pv <= 1 && Number.isFinite(kv) && kv > 0) {
-    return { lowest: { month, strike_usd: kv, p_below: pv } };
-  }
-  if (e.evidence.some((x) => x.field === "gpu_forward_status" && x.value === "unavailable")) {
-    return { unavailable: true, note: "Kalshi 阶梯市场这次没有有效报价（未开盘或无成交）" };
-  }
-  const err = e.errors.map(String).find((x) => x.startsWith("forward:"));
-  if (err) return { err: err.slice("forward:".length).trim() || "取数失败" };
-  if (p || k) return { err: "远期数据不完整（最低档或概率缺一项，或数值不对），不显示" };
-  return null;
-}
-
-async function gpuRentOf(refresh = false): Promise<GpuRentData> {
-  const e = (await backend.fetch("gpu_rent_thermometer", { refresh })).envelope;
-  /**
-   * 现货卡 = 曲线的最后一个点（取数层派生，见 industry._spot_from_history）⇒
-   * 卡片上的数字与曲线末端**严格一致**。
-   * 🔴 **不能只留有中位价的那些行**：某张卡暂时没有序列时它只有 `gpu_available_count`，
-   *    过滤掉的话那张卡的卡片会整个消失 —— 用户看到的是"少了一张卡"，而不是"这张卡暂时没数据"。
-   */
-  const numOrNull = (v: string | undefined) => {
-    const n = Number(v);
-    return v === undefined || v === "" || v === "None" || !Number.isFinite(n) ? null : n;
-  };
-  const spot = rows(e)
-    // 🔴 三种情况都要出卡片：有中位价 / 只有挂单卡数 / **未覆盖**（status 型证据）。
-    //    漏掉最后一种的话，取不到序列的那张卡会**整张消失** —— 用户看到的是"只有两张卡"，
-    //    而不是"第三张没覆盖到"，与"把没取到渲染成正常结果"是同一个坑的另一面。
-    .filter((r) => r.fields.gpu_spot_median_usd_per_gpu_hr || r.fields.gpu_available_count
-                || r.fields.gpu_spot_status)
-    .map((r) => {
-      const kv = noteKV(r.note);
-      const median = num(r.fields.gpu_spot_median_usd_per_gpu_hr);
-      return {
-        gpu: r.key,
-        ...(median === null ? { unavailable: true } : { median }),
-        available_gpus: numOrNull(kv.available_gpus),
-        total_gpus: numOrNull(kv.total_gpus),
-        asof_ts: numOrNull(kv.asof_ts) ?? undefined,
-        note: r.note,
-      } as GpuSpot;
-    });
-  /**
-   * 近一年逐日曲线 —— **取数层直接给**（500.farm 对 Vast 可租挂单的逐日中位统计，
-   * 与开源版同一个源、同一条查询）。
-   *
-   * 🔴 以前这里画的是**本机温度计历史序列**：那条序列只在完整研究运行时才追加，
-   *    新装的机器上就是几个点、跨度不到一天 —— 顶着"近一年走势"的标题画出来，
-   *    是让标题替数据打包票。现在曲线有自己的真实来源，序列继续留着做跨运行对账，
-   *    但不再拿它冒充一年。
-   * ⚠️ 三张卡各自成败：某一张拿不到就只少一条线，并把它自己的原因带出来。
-   */
-  const rawHist = (e.extra?.history ?? {}) as {
-    gpus?: GpuHistSeries[]; days?: number; source?: string; errors?: string[];
-  };
-  const histGpus = Array.isArray(rawHist.gpus) ? rawHist.gpus : [];
-  const usable = histGpus.filter((g) => (g.points?.length ?? 0) > 0);
-  const history = usable.length
-    ? { gpus: histGpus, days: rawHist.days ?? 0 }
-    : {
-        // 一条线都没有：**说清楚为什么**，不给一条空曲线冒充"没有波动"
-        gpus: [{
-          gpu: "B200",
-          unavailable: true,
-          note: rawHist.errors?.length ? rawHist.errors.join("；") : "统计站这次没有返回可用序列",
-        } as GpuHistSeries],
-        days: 0,
-      };
-  const spanDays = Math.max(
-    0,
-    ...usable.map((g) => {
-      const pts = g.points ?? [];
-      return pts.length > 1 ? Math.round((pts[pts.length - 1]![0] - pts[0]![0]) / 86400) : 0;
-    }),
-  );
-  const spanNote = usable.length ? `${usable.length} 张卡 · 覆盖 ${spanDays} 天` : "";
-
-  return {
-    generated_at: e.fetched_at,
-    // 🔴 读法直接照抄取数层的护栏句 —— 不改写、不省略
-    how_to_read: [...new Set(e.evidence.map((x) => (x.note ?? "").split("读法:")[1]).filter(Boolean) as string[])],
-    spot_source: (e.extra?.spot_source as string | undefined) ?? "现货 = 走势曲线的最新采样点",
-    history_source: `${rawHist.source ?? "统计站逐日中位"}${spanNote ? ` · ${spanNote}` : ""}`,
-    forward_source: "Kalshi 远期合约",
-    spot: { gpus: spot },
-    history,
-    forward: gpuForwardOf(e),
-    errors: e.errors.length ? e.errors.map((x) => String(x)) : null,
-  };
 }
 
 /* ---------- 事件概率 ---------- */
@@ -754,8 +612,6 @@ export const api = {
     return result;
   },
   radarIndustry: (key: string, refresh = false) => radarIndustryOf(key, refresh),
-  gpuRent: () => gpuRentOf(false),
-  gpuRentRefresh: () => gpuRentOf(true),
   portfolio: (method: CostMethod = "average") => portfolioOf(method),
   refreshPortfolio: (method: CostMethod = "average") => portfolioOf(method, true),
   addTrade: addTradeTo,

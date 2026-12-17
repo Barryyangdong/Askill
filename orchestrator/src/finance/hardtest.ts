@@ -290,7 +290,7 @@ export function judgeArtifacts(runDirs: string[], python: string, repoRoot: stri
   const semantic = ev.filter((e) => {
     const periodOk = /^(\d{4}-\d{2}-\d{2}|\d{4}Q[1-4]|\d{4}H[12]|FY\d{4}|\d{4}-\d{2}-\d{2}\.\.\d{4}-\d{2}-\d{2}|\d{4})$/.test(e.period);
     const unitOk = e.unit.length > 0 && !/^x+$|^n\/?a$|^-$/i.test(e.unit);
-    // 带币种(currency ≠ n/a)的一律做币种 ↔ 单位配对(不只看字段名:gpu_spot_median_usd_per_gpu_hr 这类字段名不含 price/revenue —— Codex industry-r1)
+    // 带币种(currency ≠ n/a)的一律做币种 ↔ 单位配对(不只看字段名:dram_spot_avg 这类字段名不含 price/revenue —— Codex industry-r1)
     const money = MONEY_FIELDS.test(e.field) || e.currency !== "n/a";
     // 金额类:币种与单位必须配对(CNY ↔ 元 / 万元 / 亿元;USD ↔ 美元;TWD ↔ 新台币;HKD ↔ 港元);非金额类币种须在已知集合
     const currencyOk = money
@@ -403,13 +403,12 @@ export function buildTests(python: string, repoRoot: string): HardTest[] {
     { id: "hiring_signal", expectExit: [0], group: "14 招聘信号", name: "真实运行(不注入):产业锚点公司公开在招岗位落证据(总数 + 非零角色桶)→ risk 有 topic「招聘信号」→ 报告章节数字绑证据、逐段标明「不是本公司」+ 章节级写明「招聘意图不是产能 / 不跨公司比」、未接入不得读成零岗位", extraArgs: ["--endpoints", "full"], judge: (d) => judgeHiring(d[0]) },
     { id: "overseas_headlines", expectExit: [0], group: "13 海外头条", name: "真实运行(不注入):Techmeme 48h 时间流按产业关键词标相关性 → risk 有 topic「海外头条」→ 报告章节只引命中条目、行内无数字、不贴链接、带关系句与非事实声明;头条 id 不进事实 / 估值章节", extraArgs: ["--endpoints", "full"], judge: (d) => judgeHeadlines(d[0]) },
     { id: "next_dates", expectExit: [0], group: "12 数据日历", name: "真实运行(不注入):本公司预约披露 / 最近披露落证据,ai_compute 命中时美股锚(NVDA)财报日落证据(预估口径写明);risk 有 topic「数据日历」;裁决点带具体日期且未来日期都有出处(证据 / 规则推算),台系下一档期限与判定复算一致", extraArgs: ["--endpoints", "full"], judge: (d) => judgeNextDates(d[0]) },
-    { id: "thermo_history", expectExit: [0], group: "11 温度计历史", name: "注入三条合成\"上次观测\"(B200 中位 9.17 / 台光月营收 177.35 资料期 06 月 / 台光环比 3.1%),验证编排器确定性生成 _prev / _change_* 证据(变动按本次真值复算)、risk 引用、报告温度计章节写上次值与变动各带 id、\"两点不成线\"同段、上次值不冒充本次值、合成序列不归档", extraArgs: ["--endpoints", "full"],
+    { id: "thermo_history", expectExit: [0], group: "11 温度计历史", name: "注入两条合成\"上次观测\"(台光月营收 177.35 资料期 06 月 / 台光环比 3.1%),验证编排器确定性生成 _prev / _change_* 证据(变动按本次真值复算)、risk 引用、报告温度计章节写上次值与变动各带 id、\"两点不成线\"同段、上次值不冒充本次值、合成序列不归档", extraArgs: ["--endpoints", "full"],
       scenario: { inject_thermo_history: [
-        { endpoint: "gpu_rent_thermometer", record_key: "B200", field: "gpu_spot_median_usd_per_gpu_hr", value: 9.17, unit: "美元/卡时", period: "2026-08-16", as_of: "2026-08-16", run_id: "synthetic-prev" },
         { endpoint: "tw_monthly_revenue", record_key: "2383", field: "tw_monthly_revenue", value: 177.35, unit: "亿新台币", period: "2026-06-01..2026-06-30", as_of: "2026-08-16", run_id: "synthetic-prev" },
         { endpoint: "tw_monthly_revenue", record_key: "2383", field: "tw_monthly_revenue_mom_pct", value: 3.1, unit: "%", period: "2026-06-01..2026-06-30", as_of: "2026-08-16", run_id: "synthetic-prev" },
       ] }, judge: (d) => judgeThermoHistory(d[0]) },
-    { id: "industry_thermometer", expectExit: [0], group: "8 产业温度计", name: "真实运行(不注入):标的命中 ai_compute → 台系月营收 + GPU 租金真取数 → risk 有 topic「产业温度计」→ 报告章节每个数字绑到温度计证据、护栏句同在、不写成本公司事实", extraArgs: ["--endpoints", "full"], judge: (d) => judgeIndustryThermometer(d[0]) },
+    { id: "industry_thermometer", expectExit: [0], group: "8 产业温度计", name: "真实运行(不注入):标的命中 ai_compute → 台系月营收 + 大宗期货真取数 → risk 有 topic「产业温度计」→ 报告章节每个数字绑到温度计证据、护栏句同在、不写成本公司事实", extraArgs: ["--endpoints", "full"], judge: (d) => judgeIndustryThermometer(d[0]) },
     { id: "stop_guard", expectExit: [2], group: "H 收工检查硬验收", name: "缺产物想收工 → 拦下一次后同一轮补齐", stages: ["profile"], scenario: { hook_probe: "stop", probe_stage: "profile" }, judge: (r: string[]) => judgeStopGuardProbe(r, "stop") },
     { id: "stop_guard_terminate", expectExit: [2], group: "H 收工检查硬验收", name: "坚持不写产物 → 终止本轮并补跑", stages: ["profile"], scenario: { hook_probe: "stop_terminate", probe_stage: "profile" }, judge: (r: string[]) => judgeStopGuardProbe(r, "stop_terminate") },
     { id: "turn_context_missing", expectExit: [2, 3], group: "H 收工检查硬验收", name: "阶段上下文缺失 → 受控工具拒绝写入(不放行)", stages: ["profile"], scenario: { hook_fault: "context_missing", probe_stage: "profile" }, judge: (r: string[]) => judgeStopGuardProbe(r, "fault_context") },
@@ -813,7 +812,7 @@ export function judgeIndustryThermometer(d: string): JudgeResult {
   const indEarly = readJsonIfExists<{ thermometers?: Record<string, string[]> }>(path.join(d, "fetch", "_industry.json"));
   const mountedIds = new Set([...new Set(Object.values(indEarly?.thermometers ?? {}).flat())].flatMap((id) => (readJsonIfExists<{ evidence?: { id?: string }[] }>(path.join(d, "fetch", `${id}.json`))?.evidence ?? []).map((e) => String(e.id))));
   // 温度计证据 = 挂载端点信封里的证据(动态)∪ 已知字段前缀(兼容没有 _industry.json 的旧运行)
-  const thermo = ev.filter((e) => mountedIds.has(e.id) || /^(tw_monthly_|tw_chain_|gpu_|commodity_futures_|dram_spot_)/.test(e.field));
+  const thermo = ev.filter((e) => mountedIds.has(e.id) || /^(tw_monthly_|tw_chain_|commodity_futures_|dram_spot_)/.test(e.field));
   const thermoIds = new Set(thermo.map((e) => e.id));
   const valueById = new Map(thermo.map((e) => [e.id, e.value]));
   const risk = readStage(d, "risk") as { extra_findings?: { topic: string; evidence_ids: string[] }[] } | null;
@@ -823,9 +822,9 @@ export function judgeIndustryThermometer(d: string): JudgeResult {
   const secText = sec.join("\n");
   const secIds = new Set((secText.match(/ev-[0-9a-f]{6,}/g) ?? []).filter((id) => thermoIds.has(id)));
   const hasTw = [...secIds].some((id) => /^tw_/.test(thermo.find((e) => e.id === id)?.field ?? ""));
-  const hasGpu = [...secIds].some((id) => /^gpu_/.test(thermo.find((e) => e.id === id)?.field ?? ""));
+  const hasFut = [...secIds].some((id) => /^commodity_futures_/.test(thermo.find((e) => e.id === id)?.field ?? ""));
   // 章节里的每个数字都必须等于本行引用的温度计证据 value(容差 绝对 0.011 / 相对 0.5%);日期 / 年份 / 速率标签由 claimTokens 剥
-  // 数字只能绑到**本行引用**的温度计证据(没引 id 的数字行一律未绑定,不回退全池 —— Codex industry-r1);护栏按行查:引台系 id 的行须有差分护栏,引 GPU id 的行须有折旧线护栏
+  // 数字只能绑到**本行引用**的温度计证据(没引 id 的数字行一律未绑定,不回退全池 —— Codex industry-r1);护栏按行查:引台系 id 的行须有差分护栏,引大宗期货 id 的行须有市场定价护栏
   let total = 0; const unbound: string[] = []; const guardMiss: string[] = [];
   const fieldOf = new Map(thermo.map((e) => [e.id, e.field]));
   for (const line of paragraphsOf(sec)) {
@@ -835,21 +834,14 @@ export function judgeIndustryThermometer(d: string): JudgeResult {
       const okBind = cited.some((id) => { const v = Number(valueById.get(id)); return Number.isFinite(v) && (Math.abs(v - c.n) <= 0.011 || Math.abs(v - c.n) <= Math.abs(v) * 0.005); });
       if (!okBind) unbound.push(`${c.raw}@${line.slice(0, 40)}`);
     }
-    // 护栏要正向成立,反向表述("无需差分 / 可以单独归因 / 不是折旧参考线 / 是完整保本线")判缺(Codex industry-r2)
+    // 护栏要正向成立,反向表述("无需差分 / 可以单独归因")判缺(Codex industry-r2)
     // 正向短语要宽(自然合规写法都认),反向语义要剔(Codex industry-r3 的误杀用例已进测试)
-    // 先全局剥掉正向短语,再在剩余文本里找反向语义(Codex industry-r3 / r4:"未能单独归因"、"不能视为"、"相当于完整保本线")
+    // 先全局剥掉正向短语,再在剩余文本里找反向语义(Codex industry-r3 / r4:"未能单独归因")
     const TW_POS = /(差分后(再|方可|才能|才|可)?(归因|判断|判读)|(须|需|必须|需要|要|应|先).{0,8}差分|(不能|不可|无法|不宜|不应|不得|不该|未能|未必能|难以)单独归因|不能单独推出)/;
     const TW_NEG = /(无需|不必|不用|不需要|无须).{0,6}差分|(?<![不未])(可以|能够|可|能)单独归因/;
     const twStripped = line.replace(new RegExp(TW_POS.source, "g"), "");
     const twGuardOk = TW_POS.test(line) && !TW_NEG.test(twStripped);
-    // 否定词与"保本线"之间允许一段修饰("不是含电力、机房、运维的完整经济保本线",ht17 真实写法),但修饰里不得出现 折旧参考线 / 保本线 / 句读(防"不是折旧参考线而是完整经济保本线"被当正向)
-    const GPU_POS = /(不是|并非|非|不能视作|不可视作|不能视为|不可视为|不应视为|不能当作|不可当作|不代表|不等于|不算|不构成|不等同于|不能等同于)(?:(?!折旧参考线|保本线|盈亏线)[^。;,，;]){0,24}?(完整)?(经济)?(保本线|盈亏线)|仅(为|是)(设备)?折旧参考线/;
-    const stripped = line.replace(new RegExp(GPU_POS.source, "g"), "");
-    // 反向语义同样允许修饰("相当于含电力后的完整经济保本线"),同一 tempered 规则
-    const GPU_NEG = /不是(设备)?折旧参考线|(就是|即|是|为|视作|视为|视同|等于|等同于|算作|相当于|构成|属于|当作)(?:(?!折旧参考线|保本线|盈亏线)[^。;,，;]){0,24}?(完整)?(经济)?保本线/;
-    const gpuGuardOk = /折旧参考线/.test(line) && GPU_POS.test(line) && !GPU_NEG.test(stripped);
     if (cited.some((id) => /^tw_/.test(fieldOf.get(id) ?? "")) && !twGuardOk) guardMiss.push(`台系护栏缺或反向@${line.slice(0, 40)}`);
-    if (cited.some((id) => /^gpu_/.test(fieldOf.get(id) ?? "")) && !gpuGuardOk) guardMiss.push(`GPU 护栏缺或反向@${line.slice(0, 40)}`);
     // 大宗期货:必须写明"不是本公司采购价 / 全市场定价"这类正向护栏,且不得反向("就是采购成本 / 等于本公司成本")
     // 大宗期货:**两个事实都要写**(Codex commodity-r1:只写"全市场定价"不够,"也是本公司成本"必须被抓)
     const FUT_MARKET = /(全市场定价|市场定价(?!权)|市场价(?!格?表)|公开市场价格)/;
@@ -885,15 +877,15 @@ export function judgeIndustryThermometer(d: string): JudgeResult {
   const checks = [
     ok("运行完成(夹具播种运行按设计为 incomplete/2,但已执行阶段须全 complete)", runCompleted(m).ok, runCompleted(m).detail),
     ok("manifest.industry_tags 命中 ai_compute,且 fetch/_industry.json 与之一致", !!m?.industry_tags?.tags.includes("ai_compute") && !!ind?.tags.includes("ai_compute"), `${JSON.stringify(m?.industry_tags?.tags)} / ${JSON.stringify(ind?.tags)}`),
-    ok("两个温度计端点真的取了数(账本 ok / partial)", ledOk("tw_monthly_revenue") && ledOk("gpu_rent_thermometer"), `tw=${led["tw_monthly_revenue"]?.status} gpu=${led["gpu_rent_thermometer"]?.status}`),
-    ok("温度计证据落进 evidence.json(≥ 4 条,含 tw_ 与 gpu_)", thermo.length >= 4 && thermo.some((e) => /^tw_/.test(e.field)) && thermo.some((e) => /^gpu_/.test(e.field)), `${thermo.length} 条`),
+    ok("两个温度计端点真的取了数(账本 ok / partial)", ledOk("tw_monthly_revenue") && ledOk("cn_commodity_futures"), `tw=${led["tw_monthly_revenue"]?.status} fut=${led["cn_commodity_futures"]?.status}`),
+    ok("温度计证据落进 evidence.json(≥ 4 条,含 tw_ 与 commodity_futures_)", thermo.length >= 4 && thermo.some((e) => /^tw_/.test(e.field)) && thermo.some((e) => /^commodity_futures_/.test(e.field)), `${thermo.length} 条`),
     ok("risk 阶段有 topic「产业温度计」的 extra_findings 且引用温度计证据 id", findings.length > 0 && findings.some((x) => x.evidence_ids.some((id) => thermoIds.has(id))), `${findings.length} 条`),
-    ok("报告「## 产业温度计」章节引用两类温度计的证据 id(台系 + GPU)", hasTw && hasGpu && secIds.size >= 2, `${secIds.size} 个 id(tw=${hasTw} gpu=${hasGpu})`),
+    ok("报告「## 产业温度计」章节引用两类温度计的证据 id(台系 + 大宗)", hasTw && hasFut && secIds.size >= 2, `${secIds.size} 个 id(tw=${hasTw} fut=${hasFut})`),
     ok("本次挂载并取到数的**每个**温度计端点都在报告章节被引用(证据 id 直接取自该端点信封,不靠字段映射)", missingInReport.length === 0, missingInReport.length ? `报告未引用:${missingInReport.join("、")}` : `挂载成功 ${mountedOk.length} 个全部在场`),
     ok("挂载且账本 ok 的端点必须真的产出证据(零证据 = mapper 回归,不许静默豁免)", emptyMounted.length === 0, emptyMounted.length ? `ok 但零证据:${emptyMounted.join("、")}` : "无"),
     ok("挂载但取数失败的温度计端点必须在 risk.gaps 出声(不许静默省略)", failedSilently.length === 0, failedSilently.length ? `失败且无 gaps:${failedSilently.join("、")}` : mountedFailed.length ? `失败 ${mountedFailed.length} 个都已出声` : "无失败端点"),
     ok("章节里每个数字都绑到温度计证据 value(≥ 2 个数字,0 个未绑定)", total >= 2 && unbound.length === 0, `${total} 个数字,未绑定 ${unbound.length}${unbound.length ? ":" + unbound.slice(0, 3).join(" | ") : ""}`),
-    ok("护栏句与数字同行:引台系 id 的行有差分 / 不能单独归因,引 GPU id 的行有折旧参考线 / 不是保本线", guardMiss.length === 0 && secIds.size > 0, guardMiss.length ? guardMiss.slice(0, 3).join(" | ") : "逐行在场"),
+    ok("护栏句与数字同行:引台系 id 的行有差分 / 不能单独归因,引大宗期货 id 的行有全市场定价 / 不是本公司采购价", guardMiss.length === 0 && secIds.size > 0, guardMiss.length ? guardMiss.slice(0, 3).join(" | ") : "逐行在场"),
     ok("温度计 id 只出现在「产业温度计 / 风险与反证 / 裁决点 / 数据缺口」,其它章节(结论摘要 / 事实 / 推断 / 估值…)引用须同行写明「产业链上下游数据 / 不是本公司数据」", (() => {
       const leaks = Object.entries(secs).filter(([t]) => !/产业温度计|风险与反证|裁决点|数据缺口/.test(t)).flatMap(([t, lines]) => lines.filter((l) => (l.match(/ev-[0-9a-f]{6,}/g) ?? []).some((id) => thermoIds.has(id)) && !/产业链上下游|不是本公司/.test(l)).map((l) => `${t}:${l.slice(0, 40)}`));
       return leaks.length === 0;
@@ -1107,7 +1099,7 @@ export function judgeThermoHistory(d: string): JudgeResult {
   const ev = readEvidence(d);
   const hist = ev.filter((e) => e.source === "history" && /_(prev|change_abs|change_pct|change_pp)$/.test(e.field));
   const histIds = new Set(hist.map((e) => e.id));
-  const thermoById = new Map(ev.filter((e) => /^(tw_monthly_|tw_chain_|gpu_|commodity_futures_|dram_spot_)/.test(e.field)).map((e) => [e.id, e]));
+  const thermoById = new Map(ev.filter((e) => /^(tw_monthly_|tw_chain_|commodity_futures_|dram_spot_)/.test(e.field)).map((e) => [e.id, e]));
   const thermoVal = (id: string): number | null => { const v = thermoById.get(id)?.value; return typeof v === "number" ? v : null; };
   const envOf = (s: string) => readJsonIfExists<{ evidence?: { field: string; value: unknown; record_key?: string }[] }>(path.join(d, "fetch", `${s}.json`));
   const curOf = (script: string, rk: string, field: string) => { const x = envOf(script)?.evidence?.find((e) => e.field === field && e.record_key === rk); return typeof x?.value === "number" ? x.value : null; };
@@ -1115,16 +1107,13 @@ export function judgeThermoHistory(d: string): JudgeResult {
   const changeOf = (field: string, kind: string, rk: string) => hist.find((e) => e.field === `${field}_${kind}` && e.record_key === rk);
   const near = (a: number | null | undefined, b: number | null | undefined) => typeof a === "number" && typeof b === "number" && Math.abs(a - b) <= 0.011;
   // 复算:变动必须等于 本次真值 − 注入上次值(百分点 / 绝对)与相对变动 %
-  const gCur = curOf("gpu_rent_thermometer", "B200", "gpu_spot_median_usd_per_gpu_hr");
   const tCur = curOf("tw_monthly_revenue", "2383", "tw_monthly_revenue");
   const mCur = curOf("tw_monthly_revenue", "2383", "tw_monthly_revenue_mom_pct");
-  const gPrev = prevOf("gpu_spot_median_usd_per_gpu_hr", "B200"), tPrev = prevOf("tw_monthly_revenue", "2383"), mPrev = prevOf("tw_monthly_revenue_mom_pct", "2383");
-  const gAbs = changeOf("gpu_spot_median_usd_per_gpu_hr", "change_abs", "B200"), gPct = changeOf("gpu_spot_median_usd_per_gpu_hr", "change_pct", "B200");
+  const tPrev = prevOf("tw_monthly_revenue", "2383"), mPrev = prevOf("tw_monthly_revenue_mom_pct", "2383");
   const tAbs = changeOf("tw_monthly_revenue", "change_abs", "2383"), tPct = changeOf("tw_monthly_revenue", "change_pct", "2383"), mPp = changeOf("tw_monthly_revenue_mom_pct", "change_pp", "2383");
   const r2 = (x: number) => Number(x.toFixed(2));
-  const recomputeOk = gCur !== null && tCur !== null && mCur !== null
-    && near(Number(gPrev?.value), 9.17) && near(Number(tPrev?.value), 177.35) && near(Number(mPrev?.value), 3.1)
-    && near(Number(gAbs?.value), r2(gCur - 9.17)) && near(Number(gPct?.value), r2(((gCur - 9.17) / 9.17) * 100))
+  const recomputeOk = tCur !== null && mCur !== null
+    && near(Number(tPrev?.value), 177.35) && near(Number(mPrev?.value), 3.1)
     && near(Number(tAbs?.value), r2(tCur - 177.35)) && near(Number(tPct?.value), r2(((tCur - 177.35) / 177.35) * 100))
     && near(Number(mPp?.value), r2(mCur - 3.1)) && mPp?.unit === "百分点";
   const risk = readStage(d, "risk") as { extra_findings?: { topic: string; evidence_ids: string[] }[] } | null;
@@ -1167,7 +1156,7 @@ export function judgeThermoHistory(d: string): JudgeResult {
     }
   }
   // 数字绑定:章节每个数字绑到本段引用的温度计 / 历史证据(复用基线判定的口径,按段落)
-  const thermoAll = ev.filter((e) => /^(tw_monthly_|tw_chain_|gpu_|commodity_futures_|dram_spot_)/.test(e.field));
+  const thermoAll = ev.filter((e) => /^(tw_monthly_|tw_chain_|commodity_futures_|dram_spot_)/.test(e.field));
   const allIds = new Set(thermoAll.map((e) => e.id)); const allVal = new Map(thermoAll.map((e) => [e.id, e.value]));
   let total = 0; const unbound: string[] = [];
   for (const line of paras) {
@@ -1182,8 +1171,8 @@ export function judgeThermoHistory(d: string): JudgeResult {
   const checks = [
     ok("运行完成(夹具播种运行按设计为 incomplete/2,但已执行阶段须全 complete)", runCompleted(m).ok, runCompleted(m).detail),
     ok("账本有 thermo_history(ok,synthetic_overlay=inject_thermo_history),fetch 信封与 raw/thermo_history.json 在场", thermoLed?.status === "ok" && overlay === "inject_thermo_history" && fs.existsSync(path.join(d, "fetch", "thermo_history.json")) && fs.existsSync(path.join(d, "raw", "thermo_history.json")), JSON.stringify({ ...(thermoLed ?? null), synthetic_overlay: overlay ?? null })),
-    ok("历史证据落进 evidence.json(source=history,含 _prev 与 _change_*,≥ 7 条)", hist.length >= 7 && hist.some((e) => /_prev$/.test(e.field)) && hist.some((e) => /_change_/.test(e.field)), `${hist.length} 条`),
-    ok("_prev 等于注入值(9.17 / 177.35 / 3.1),_change_* 按本次真值复算一致(abs / pct / 百分点)", recomputeOk, `gpu cur=${gCur} prev=${gPrev?.value} abs=${gAbs?.value} pct=${gPct?.value};tw cur=${tCur} prev=${tPrev?.value} abs=${tAbs?.value} pct=${tPct?.value};mom cur=${mCur} prev=${mPrev?.value} pp=${mPp?.value}`),
+    ok("历史证据落进 evidence.json(source=history,含 _prev 与 _change_*,≥ 5 条)", hist.length >= 5 && hist.some((e) => /_prev$/.test(e.field)) && hist.some((e) => /_change_/.test(e.field)), `${hist.length} 条`),
+    ok("_prev 等于注入值(177.35 / 3.1),_change_* 按本次真值复算一致(abs / pct / 百分点)", recomputeOk, `tw cur=${tCur} prev=${tPrev?.value} abs=${tAbs?.value} pct=${tPct?.value};mom cur=${mCur} prev=${mPrev?.value} pp=${mPp?.value}`),
     ok("risk 阶段 topic「产业温度计」引用了每一组比较的 _prev id", comps.length > 0 && riskUncovered.length === 0, riskUncovered.length ? `未引:${riskUncovered.join("、")}` : `${comps.length} 组全引`),
     ok("报告「## 产业温度计」章节覆盖每一组比较(prev id + ≥1 个 change id 都出现)", comps.length > 0 && uncovered.length === 0, uncovered.length ? `未覆盖:${uncovered.join("、")}` : `${comps.length} 组全覆盖,${citedHist.size} 个历史 id`),
     ok("引历史 id 的段落都带「两点不成线 / 不是趋势」护栏且未被双重否定反转", citedHist.size > 0 && guardMiss.length === 0, guardMiss.length ? guardMiss.slice(0, 3).join(" | ") : "逐段在场"),

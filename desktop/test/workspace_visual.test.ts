@@ -19,7 +19,7 @@ test("七项主导航与设置归属正确，保留真实 AI 入口", () => {
   assert.deepEqual(NAV_SECTIONS.filter((s) => s.pinned).map((s) => s.label), ["设置"]);
   // 2026-12-05 侧栏改双栏：左边一列图标栏（一级栏目），右边是当前栏目的面板（二级页面 + 该栏目的速览）
   assert.match(layout, /<nav aria-label="工作台导航" className="sb-rail">[\s\S]*?\{MAIN_SECTIONS\.map\(railItem\)\}[\s\S]*?\{PINNED_SECTIONS\.map\(railItem\)\}[\s\S]*?data-ai-identity/, "设置和 AI 接入钉在图标栏底部");
-  // 页面里的小分类（资讯来源、GPU 租金）只在页面里切，不占侧栏 —— 但页面里必须真的能切到
+  // 页面里的小分类（资讯来源、海外产业线索）只在页面里切，不占侧栏 —— 但页面里必须真的能切到
   assert.doesNotMatch(layout, /\/intel\/|\/signals\//);
   // 例外：产业研究的各板块列在侧栏二级里（Simon 10-09），名单读产业研究页同一份数据
   assert.match(layout, /const SECTIONS = withSectors\(NAV_SECTIONS, sectorsData\.sectors\);/);

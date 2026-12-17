@@ -12,7 +12,7 @@
  *   - "上次" = 严格更早日历日(Asia/Shanghai)的最近一次观测;同一天多次运行不互比(避免"同日重取变动 0"的噪音)。
  *   - 序列文件当**不可信数据**读:逐条 schema 校验,只取数字 / 日期 / 标识符,任何自由文本(note / 标题)都不进提示词;
  *     损坏的文件在归档时移到 `.corrupt-<时间>` 旁路并出声,召回时只出声不改文件。
- *   - 只比同一 (endpoint, record_key, field);record_key 自带合约月(KXB200MS:2026-12)的远期字段天然不跨月比。
+ *   - 只比同一 (endpoint, record_key, field);record_key 里自带期别的字段天然不跨期比。
  *   - scenario.inject_thermo_history 存在时**只用注入的观测、完全不读真实序列**(硬测试确定性),且该运行不归档。
  *   - Codex thermo-r1 之后的收紧:period 只认严格日期 / 日期区间(真实日历);上次观测的 unit 必须与本次一致才比;run_id 只留在 raw/(不进 note / 信封 extra);
  *     序列文件有字节数 / 条目数上限;归档前复核信封 sha256 = 账本(TOCTOU);端点级文件锁;资料期倒退不比、同期非零差写"修订 / 来源变化";
@@ -71,7 +71,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const FIELD_RE = /^[a-z0-9_]{1,80}$/;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
 /** 序列文件里会进提示词 / 证据 note 的短字段,按各自形状收紧(不信任序列文件;自由文本一律不收):
- *  record_key:B200 / 2383 / KXB200MS:2026-12 / 2383x2368;period:2026-08-16 / 2026-07-01..2026-07-31;unit:美元/卡时 / 亿新台币 / % / 小数 / 档;source:vast+kalshi / finmind */
+ *  record_key:2383 / 2383x2368 / CU0 / DDR5;period:2026-08-16 / 2026-07-01..2026-07-31;unit:亿新台币 / % / 小数 / 档;source:finmind */
 const RECORD_KEY_RE = /^[A-Za-z0-9:._x-]{1,32}$/;
 /** 资料期只认 YYYY-MM-DD 或 YYYY-MM-DD..YYYY-MM-DD,且每个日期都是真实日历日(Codex thermo-r1:字符白名单不能承担文本安全) */
 const PERIOD_RE = /^\d{4}-\d{2}-\d{2}(\.\.\d{4}-\d{2}-\d{2})?$/;

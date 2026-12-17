@@ -1,5 +1,5 @@
 /**
- * 资讯类公共读数后台常备:新闻联播、外围快讯(华尔街见闻)、事件概率(预测市场)、海外产业线索(RSS 12 个行业)、GPU 租金。
+ * 资讯类公共读数后台常备:新闻联播、外围快讯(华尔街见闻)、事件概率(预测市场)、海外产业线索(RSS 12 个行业)。
  *
  * 原来是用户打开页面时由请求带动取:快照过了端点有效期,谁先打开谁去打源站,点「刷新」更是每人一次
  * (海外线索一个行业一次十几个源)。现在后台进程按各自节拍取好放进数据根的快照(snapshots/,和页面读的是同一把快照键),
@@ -14,7 +14,7 @@
  * - 快照比 max_age 还旧(后台停了、一直取不到),API 进程退回平常的取数,页面不会一直看旧的。
  *
  * 页面的查询参数要和这里一字不差(快照键按参数算):OutsidePanel(cctv_news / wscn_lives / macro_probability)、
- * ThemeNews 第一页(wscn_lives A 股频道)、OverseasNewsPanel(rss_news,per_source 6)、GpuRentPanel(gpu_rent_thermometer)。
+ * ThemeNews 第一页(wscn_lives A 股频道)、OverseasNewsPanel(rss_news,per_source 6)。
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -71,8 +71,6 @@ export const probabilityEvery = (_now: Date) => 30 * MIN;
  * 盘中让给盯盘,午休补一轮(11:30–13:00 不算盘中)。
  */
 export const rssEvery = (now: Date) => (inSession(now) ? null : 30 * MIN);
-/** GPU 租金:曲线是逐日中位,远期合约逐档拉约 1 分钟。3 小时一轮,盘中不取 */
-export const gpuEvery = (now: Date) => (inSession(now) ? null : 3 * HOUR);
 
 const MODULE_REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
@@ -92,7 +90,6 @@ export function feedSpecs(repoRoot: string): FeedSpec[] {
     { id: "事件概率", endpoint: "macro_probability", args: {}, every: probabilityEvery, maxAgeMs: 2 * HOUR },
     // 盘中不取的两类:早上 09:15 前那轮要撑到午休、午休那轮撑到收盘后,最长约 4 小时
     ...rssIndustries(repoRoot).map((key): FeedSpec => ({ id: `海外线索·${key}`, endpoint: "rss_news", args: { industry: key, per_source: 6 }, every: rssEvery, maxAgeMs: 6 * HOUR })),
-    { id: "GPU 租金", endpoint: "gpu_rent_thermometer", args: {}, every: gpuEvery, maxAgeMs: 12 * HOUR },
   ];
 }
 
