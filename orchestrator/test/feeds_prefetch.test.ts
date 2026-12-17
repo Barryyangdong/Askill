@@ -13,7 +13,7 @@ import { registeredBackgroundServices } from "../src/background_services.ts";
 import { fetchEndpoint, type FetchResult, type ServiceContext } from "../src/service.ts";
 import { resetSnapshotMemory, snapshotKey, writeSnapshot } from "../src/snapshot.ts";
 import {
-  cctvEvery, due, feedSpecs, feedsOwnerFile, gpuEvery, initialState, keyOf, probabilityEvery, resetFeedsState, RETRY_MS, rssEvery, rssIndustries, runDue, wscnEvery,
+  cctvEvery, due, feedSpecs, feedsOwnerFile, initialState, keyOf, probabilityEvery, resetFeedsState, RETRY_MS, rssEvery, rssIndustries, runDue, wscnEvery,
   type FeedSpec, type FeedState,
 } from "../src/finance/feeds_prefetch.ts";
 import { deskFile, deskMaxAge, newsDesk, newsOwnerFile, resetDeskState, warmDesk } from "../src/finance/news/desk.ts";
@@ -65,12 +65,11 @@ test("节拍:快讯盘前到收盘 2 分钟、其余 5 分钟;联播 19:30–22:
   assert.equal(probabilityEvery(at("03:00")), 30 * MIN);
 });
 
-test("节拍:海外线索和 GPU 租金盘中不取(让出取数进程),午休、收盘后、周末照常", () => {
-  for (const hm of ["09:20", "10:00", "14:58"]) { assert.equal(rssEvery(at(hm)), null, hm); assert.equal(gpuEvery(at(hm)), null, hm); }
+test("节拍:海外线索盘中不取(让出取数进程),午休、收盘后、周末照常", () => {
+  for (const hm of ["09:20", "10:00", "14:58"]) assert.equal(rssEvery(at(hm)), null, hm);
   assert.equal(rssEvery(at("12:00")), 30 * MIN);
   assert.equal(rssEvery(at("16:00")), 30 * MIN);
   assert.equal(rssEvery(at("10:00", "2026-12-13")), 30 * MIN);
-  assert.equal(gpuEvery(at("12:00")), 180 * MIN);
   // 只读上限要盖住盘中不取的那段(09:15 前最后一轮撑到 11:30,13:00 撑到 15:00)
   for (const s of feedSpecs(REPO)) { const e = s.every(at("12:00")); if (e !== null) assert.ok(s.maxAgeMs > e, s.id); }
   assert.ok(feedSpecs(REPO).filter((s) => s.endpoint === "rss_news").every((s) => s.maxAgeMs >= 4 * 60 * MIN));
@@ -83,7 +82,6 @@ test("查询参数和页面一字不差(快照键按参数算,差一个字页面
   assert.ok(has("wscn_lives", { limit: 30, channel: "a-stock-channel" }), "ThemeNews 第一页");
   assert.ok(has("cctv_news", { with_content: true }), "OutsidePanel 联播");
   assert.ok(has("macro_probability", {}), "事件概率");
-  assert.ok(has("gpu_rent_thermometer", {}), "GPU 租金");
   const inds = rssIndustries(REPO);
   assert.equal(inds.length, 12);
   for (const k of inds) assert.ok(has("rss_news", { industry: k, per_source: 6 }), `海外线索 ${k}`);

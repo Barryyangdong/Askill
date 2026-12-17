@@ -66,7 +66,7 @@ export const router = createBrowserRouter([
       { path: workspaceRoute("/daily-review"), element: <Moved to="/shortline" /> },
       { path: workspaceRoute("/intel"), lazy: async () => ({ Component: (await import("@/pages/Intel")).Intel }) },
       { path: workspaceRoute("/intel/:tab"), lazy: async () => ({ Component: (await import("@/pages/Intel")).Intel }) },
-      // 产业信号并进「产业链 · AI 算力」的信号视图；页面本身只剩跳转（旧链接带的 /signals/gpu-rent 也落过去）
+      // 产业信号已撤；页面本身只剩跳转到「产业链 · AI 算力」（旧链接带的 /signals/gpu-rent 也落过去）
       { path: workspaceRoute("/signals"), lazy: async () => ({ Component: (await import("@/pages/Signals")).Signals }) },
       { path: workspaceRoute("/signals/:tab"), lazy: async () => ({ Component: (await import("@/pages/Signals")).Signals }) },
       { path: workspaceRoute("/sectors"), lazy: async () => ({ Component: (await import("@/pages/Sectors")).Sectors }) },

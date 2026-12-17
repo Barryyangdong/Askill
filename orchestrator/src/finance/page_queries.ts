@@ -193,7 +193,6 @@ export const FINANCE_PAGE_QUERIES: Record<string, PageQueryDef> = {
     title: "产业信号",
     intent: "上下游温度计:产业链本身冷还是热 —— 这些不是本公司的业绩,是它所在的链条",
     blocks: [
-      { id: "gpu_rent", title: "GPU 租金", note: "现货撮合中位 + 远期合约;需求侧温度。⚠️ 参考线是折旧口径,不是保本线" , endpoint: "gpu_rent_thermometer" },
       { id: "tw_revenue", title: "台系月营收", note: "法定月披露,滞后约 10 天 —— 追排产最快的硬数据。⚠️ 必须做差分归因,单看一家会归错因", endpoint: "tw_monthly_revenue" },
       { id: "dram", title: "DRAM 现货", note: "社区转录的影子指标,**不是官方一手价**,也不是 HBM 价格", endpoint: "dram_spot_thermo" },
       { id: "commodity", title: "大宗原材料", note: "全市场定价,**不是本公司的采购价**", endpoint: "cn_commodity_futures", collapsed: true },

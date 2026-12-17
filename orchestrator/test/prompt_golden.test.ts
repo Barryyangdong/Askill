@@ -196,8 +196,8 @@ function cases(): Record<string, string> {
   out["fin.research.prelude"] = reportPreludeText(["> PE 分位口径:…", "> 口径提示:…"], true);
   out["fin.research.prelude.nohints"] = reportPreludeText(["> PE 分位口径:…"], false);
   out["fin.research.prelude.empty"] = reportPreludeText([], false);
-  const industry = { tags: ["ai_compute", "memory"], matched: { ai_compute: ["光模块", "算力"], memory: ["DRAM"] }, titles: { ai_compute: "AI 算力" }, guards: { ai_compute: "护栏一", memory: "护栏二" }, thermometers: { ai_compute: ["tw_monthly_revenue", "gpu_rent_thermometer"] }, skipped: [], signals: 3 };
-  out["fin.research.industry"] = industryPromptText(industry, ["台系月营收:2026-11-10 前", "Kalshi 2026-11"]);
+  const industry = { tags: ["ai_compute", "memory"], matched: { ai_compute: ["光模块", "算力"], memory: ["DRAM"] }, titles: { ai_compute: "AI 算力" }, guards: { ai_compute: "护栏一", memory: "护栏二" }, thermometers: { ai_compute: ["tw_monthly_revenue", "cn_commodity_futures"] }, skipped: [], signals: 3 };
+  out["fin.research.industry"] = industryPromptText(industry, ["台系月营收:2026-11-10 前"]);
   out["fin.research.industry.nodates"] = industryPromptText(industry, []);
   const hit = (i: number, cats: string[], dup: string[] = []) => ({ id: `ev-${String(i).padStart(12, "0")}`, script: "em_stock_news", field: "title", date: `2026-10-${String(1 + (i % 28)).padStart(2, "0")}`, title: `标题 ${i}`, categories: cats, link: null, duplicates: dup });
   const choke = (hits: ReturnType<typeof hit>[]) => ({ scanned: 120, hits, by_category: { 涨价: 2, 扩产: 1 }, hints: { 涨价: "涨价提示", 扩产: "扩产提示" }, scripts: ["em_stock_news", "cninfo_announcements"] });

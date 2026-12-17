@@ -79,7 +79,6 @@ test("合页以后的直达项：个股栏目、交易日志栏目、记一笔�
   assert.equal(top("nlkd").to, "/journal/review");
   assert.equal(top("ajhlm").to, "/journal/plans");
   assert.equal(top("wdgpzl").to, "/my-stocks?tab=all");
-  assert.equal(top("cyxh").to, "/sectors/ai-computing?view=signal", "产业信号落到产业链的信号视图");
   const verify = top("cryz");
   assert.equal(verify.to, "/shortline/verify", "次日验证落到日报里的明日验证段");
   assert.deepEqual(verify.state, { focusVerifyPlan: true }, "并把焦点放进第一个输入");

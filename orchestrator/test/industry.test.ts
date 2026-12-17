@@ -44,17 +44,17 @@ test("产业判定:中际旭创式(通信设备 + 申万 7302 + 光模块概念)
   const miss = fakeRun(["银行", "J66货币金融服务"], ["480000", "480100"], ["银行", "HS300_", "融资融券"]);
   const det2 = detectIndustryTags(miss, table);
   assert.deepEqual(det2.tags, []);
-  const endpoints = { tw_monthly_revenue: { industry_tags: ["ai_compute"] }, gpu_rent_thermometer: { industry_tags: ["ai_compute"] }, exa_market_voice: {} , em_margin_trading: {} };
-  const g1 = applyIndustryGate(["exa_market_voice", "tw_monthly_revenue", "gpu_rent_thermometer", "em_margin_trading"], endpoints, det.tags);
-  assert.deepEqual(g1.included, ["exa_market_voice", "tw_monthly_revenue", "gpu_rent_thermometer", "em_margin_trading"]);
-  const g2 = applyIndustryGate(["exa_market_voice", "tw_monthly_revenue", "gpu_rent_thermometer", "em_margin_trading"], endpoints, det2.tags);
+  const endpoints = { tw_monthly_revenue: { industry_tags: ["ai_compute"] }, cn_commodity_futures: { industry_tags: ["ai_compute"] }, exa_market_voice: {} , em_margin_trading: {} };
+  const g1 = applyIndustryGate(["exa_market_voice", "tw_monthly_revenue", "cn_commodity_futures", "em_margin_trading"], endpoints, det.tags);
+  assert.deepEqual(g1.included, ["exa_market_voice", "tw_monthly_revenue", "cn_commodity_futures", "em_margin_trading"]);
+  const g2 = applyIndustryGate(["exa_market_voice", "tw_monthly_revenue", "cn_commodity_futures", "em_margin_trading"], endpoints, det2.tags);
   assert.deepEqual(g2.included, ["exa_market_voice", "em_margin_trading"]);
-  assert.deepEqual(g2.skipped.map((s) => s.id), ["tw_monthly_revenue", "gpu_rent_thermometer"]);
+  assert.deepEqual(g2.skipped.map((s) => s.id), ["tw_monthly_revenue", "cn_commodity_futures"]);
   // 落盘 + 提示词块
   const f = writeIndustryFile(hit, table, det, g1);
-  assert.ok(fs.existsSync(path.join(hit, "fetch", "_industry.json")) && f.guards.ai_compute.includes("折旧参考线"));
+  assert.ok(fs.existsSync(path.join(hit, "fetch", "_industry.json")) && f.guards.ai_compute.includes("不是本公司采购价"));
   const block = industryPromptBlock(hit);
-  assert.ok(block.includes("ai_compute") && block.includes("tw_monthly_revenue / gpu_rent_thermometer") && block.includes("护栏句必须与数字同段出现"));
+  assert.ok(block.includes("ai_compute") && block.includes("tw_monthly_revenue / cn_commodity_futures") && block.includes("护栏句必须与数字同段出现"));
   writeIndustryFile(miss, table, det2, g2);
   assert.equal(industryPromptBlock(miss), "", "无标签 → 提示词不注入温度计块");
 });
@@ -81,29 +81,29 @@ test("industry-r1:带 industry_tags 的端点必须 optional(注册表校验)", 
   for (const e of reg.endpoints) if (e.industry_tags?.length) assert.ok(!Object.values(e.stages ?? {}).includes("required"), e.id);
 });
 
-test("industry-r1:判定函数——数字行不引温度计 id 即未绑定(不回退全池);引台系 id 的行缺差分护栏 / 引 GPU id 的行缺折旧线护栏都判失败", () => {
+test("industry-r1:判定函数——数字行不引温度计 id 即未绑定(不回退全池);引台系 id 的行缺差分护栏 / 引大宗期货 id 的行缺市场定价护栏都判失败", () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "vra-ind-judge-"));
   fs.mkdirSync(path.join(d, "stages")); fs.mkdirSync(path.join(d, "fetch"));
   const ev = [
     { id: "ev-a1a1a1a1a1a1", field: "tw_monthly_revenue", value: 192.07, unit: "亿新台币", currency: "TWD", period: "2026-07-01..2026-07-31", as_of: "2026-08-23", source: "finmind", symbol: "2383", market: "TW" },
     { id: "ev-a2a2a2a2a2a2", field: "tw_monthly_revenue_mom_pct", value: 8.3, unit: "%", currency: "n/a", period: "2026-07-01..2026-07-31", as_of: "2026-08-23", source: "finmind", symbol: "2383", market: "TW" },
-    { id: "ev-b1b1b1b1b1b1", field: "gpu_spot_median_usd_per_gpu_hr", value: 6.88, unit: "美元/卡时", currency: "USD", period: "2026-08-23", as_of: "2026-08-23", source: "vast", symbol: "B200", market: "US" },
-    { id: "ev-b2b2b2b2b2b2", field: "gpu_spot_offer_count", value: 23, unit: "档", currency: "n/a", period: "2026-08-23", as_of: "2026-08-23", source: "vast", symbol: "B200", market: "US" },
+    { id: "ev-b1b1b1b1b1b1", field: "commodity_futures_close", value: 107520, unit: "元/吨", currency: "CNY", period: "2026-08-23", as_of: "2026-08-23", source: "sina", symbol: "MARKET", market: "CN", record_key: "CU0" },
+    { id: "ev-b2b2b2b2b2b2", field: "commodity_futures_chg1_pct", value: 2.35, unit: "%", currency: "n/a", period: "2026-08-23", as_of: "2026-08-23", source: "sina", symbol: "MARKET", market: "CN", record_key: "CU0" },
   ];
   writeJson(path.join(d, "evidence.json"), ev);
   writeJson(path.join(d, "fetch", "_industry.json"), { tags: ["ai_compute"], matched: {}, skipped: [], signals: 5, titles: {}, guards: {}, thermometers: {} });
   writeJson(path.join(d, "stages", "risk.json"), { extra_findings: [{ topic: "产业温度计", summary: "x", evidence_ids: ["ev-a1a1a1a1a1a1", "ev-b1b1b1b1b1b1"] }] });
-  writeJson(path.join(d, "manifest.json"), { status: "complete", exit_code: 0, industry_tags: { tags: ["ai_compute"], matched: {}, skipped: [], signals: 5 }, fetch_ledger: { tw_monthly_revenue: { status: "ok" }, gpu_rent_thermometer: { status: "ok" } }, gate: { ok: true, hits: [] }, stages: [] });
-  const good = `# 报告\n\n## 事实\n\n- 营收 x [ev-zz]\n\n## 产业温度计\n\n- 2026-07 · FinMind · 台光月营收 192.07 亿新台币、环比 8.3%;护栏:台光须与金像电差分后归因,不能单独归因。[ev-a1a1a1a1a1a1] [ev-a2a2a2a2a2a2]\n- 2026-08-23 · Vast · B200 现货中位 6.88 美元/卡时、在租 23 档;护栏:3 美元/卡时是设备折旧参考线不是完整经济保本线。[ev-b1b1b1b1b1b1] [ev-b2b2b2b2b2b2]\n\n## 裁决点\n\n- x\n`;
+  writeJson(path.join(d, "manifest.json"), { status: "complete", exit_code: 0, industry_tags: { tags: ["ai_compute"], matched: {}, skipped: [], signals: 5 }, fetch_ledger: { tw_monthly_revenue: { status: "ok" }, cn_commodity_futures: { status: "ok" } }, gate: { ok: true, hits: [] }, stages: [] });
+  const good = `# 报告\n\n## 事实\n\n- 营收 x [ev-zz]\n\n## 产业温度计\n\n- 2026-07 · FinMind · 台光月营收 192.07 亿新台币、环比 8.3%;护栏:台光须与金像电差分后归因,不能单独归因。[ev-a1a1a1a1a1a1] [ev-a2a2a2a2a2a2]\n- 2026-08-23 · 新浪 · 沪铜主连收盘 107520 元/吨、较上一数据点涨 2.35%;护栏:沪铜是全市场定价,不是本公司采购价。[ev-b1b1b1b1b1b1] [ev-b2b2b2b2b2b2]\n\n## 裁决点\n\n- x\n`;
   fs.writeFileSync(path.join(d, "report.md"), good);
   const r1 = judgeIndustryThermometer(d);
   assert.ok(r1.checks.filter((c) => /绑到|护栏/.test(c.name)).every((c) => c.pass), JSON.stringify(r1.checks.filter((c) => !c.pass)));
   // 假绿形态 ①:数字行不带 id,id 集中在另一行 → 数字未绑定
-  fs.writeFileSync(path.join(d, "report.md"), good.replace("6.88 美元/卡时、在租 23 档;护栏:3 美元/卡时是设备折旧参考线不是完整经济保本线。[ev-b1b1b1b1b1b1] [ev-b2b2b2b2b2b2]", "6.88 美元/卡时、在租 23 档。\n- 折旧参考线、差分、不能单独归因 [ev-b1b1b1b1b1b1] [ev-b2b2b2b2b2b2]"));
+  fs.writeFileSync(path.join(d, "report.md"), good.replace("107520 元/吨、较上一数据点涨 2.35%;护栏:沪铜是全市场定价,不是本公司采购价。[ev-b1b1b1b1b1b1] [ev-b2b2b2b2b2b2]", "107520 元/吨、较上一数据点涨 2.35%。\n- 全市场定价、不是本公司采购价、差分、不能单独归因 [ev-b1b1b1b1b1b1] [ev-b2b2b2b2b2b2]"));
   const r2 = judgeIndustryThermometer(d);
   assert.ok(!r2.checks.find((c) => /绑到/.test(c.name))!.pass, "数字行无 id 不得回退全池");
-  // 假绿形态 ②:护栏只在章末出现一次,引 GPU id 的数字行没有折旧线护栏
-  fs.writeFileSync(path.join(d, "report.md"), good.replace(";护栏:3 美元/卡时是设备折旧参考线不是完整经济保本线", ""));
+  // 假绿形态 ②:引大宗期货 id 的数字行没有市场定价护栏
+  fs.writeFileSync(path.join(d, "report.md"), good.replace(";护栏:沪铜是全市场定价,不是本公司采购价", ""));
   const r3 = judgeIndustryThermometer(d);
   assert.ok(!r3.checks.find((c) => /护栏/.test(c.name))!.pass, "护栏须与数字同行");
 });
@@ -113,23 +113,23 @@ test("industry-r2:护栏反向表述判缺;温度计 id 出现在结论摘要且
   fs.mkdirSync(path.join(d, "stages")); fs.mkdirSync(path.join(d, "fetch"));
   const ev = [
     { id: "ev-a1a1a1a1a1a1", field: "tw_monthly_revenue", value: 192.07, unit: "亿新台币", currency: "TWD", period: "2026-07-01..2026-07-31", as_of: "2026-08-23", source: "finmind", symbol: "2383", market: "TW" },
-    { id: "ev-b1b1b1b1b1b1", field: "gpu_spot_median_usd_per_gpu_hr", value: 6.88, unit: "美元/卡时", currency: "USD", period: "2026-08-23", as_of: "2026-08-23", source: "vast", symbol: "B200", market: "US" },
+    { id: "ev-b1b1b1b1b1b1", field: "commodity_futures_close", value: 107520, unit: "元/吨", currency: "CNY", period: "2026-08-23", as_of: "2026-08-23", source: "sina", symbol: "MARKET", market: "CN", record_key: "CU0" },
   ];
   writeJson(path.join(d, "evidence.json"), ev);
   writeJson(path.join(d, "fetch", "_industry.json"), { tags: ["ai_compute"], matched: {}, skipped: [], signals: 5, titles: {}, guards: {}, thermometers: {} });
   writeJson(path.join(d, "stages", "risk.json"), { extra_findings: [{ topic: "产业温度计", summary: "x", evidence_ids: ["ev-a1a1a1a1a1a1", "ev-b1b1b1b1b1b1"] }] });
-  writeJson(path.join(d, "manifest.json"), { status: "complete", exit_code: 0, industry_tags: { tags: ["ai_compute"], matched: {}, skipped: [], signals: 5 }, fetch_ledger: { tw_monthly_revenue: { status: "ok" }, gpu_rent_thermometer: { status: "ok" } }, gate: { ok: true, hits: [] }, stages: [] });
-  const base = (tw: string, gpu: string, summary = "- 公司基本面 x") => `# 报告\n\n## 结论摘要\n\n${summary}\n\n## 产业温度计\n\n- 2026-07 · FinMind · 台光月营收 192.07 亿新台币;${tw} [ev-a1a1a1a1a1a1]\n- 2026-08-23 · Vast · B200 现货中位 6.88 美元/卡时;${gpu} [ev-b1b1b1b1b1b1]\n\n## 裁决点\n\n- x\n`;
-  const okTw = "护栏:台光须与金像电差分后归因,不能单独归因", okGpu = "护栏:3 美元/卡时是设备折旧参考线不是完整经济保本线";
-  fs.writeFileSync(path.join(d, "report.md"), base(okTw, okGpu));
+  writeJson(path.join(d, "manifest.json"), { status: "complete", exit_code: 0, industry_tags: { tags: ["ai_compute"], matched: {}, skipped: [], signals: 5 }, fetch_ledger: { tw_monthly_revenue: { status: "ok" }, cn_commodity_futures: { status: "ok" } }, gate: { ok: true, hits: [] }, stages: [] });
+  const base = (tw: string, fut: string, summary = "- 公司基本面 x") => `# 报告\n\n## 结论摘要\n\n${summary}\n\n## 产业温度计\n\n- 2026-07 · FinMind · 台光月营收 192.07 亿新台币;${tw} [ev-a1a1a1a1a1a1]\n- 2026-08-23 · 新浪 · 沪铜主连收盘 107520 元/吨;${fut} [ev-b1b1b1b1b1b1]\n\n## 裁决点\n\n- x\n`;
+  const okTw = "护栏:台光须与金像电差分后归因,不能单独归因", okFut = "护栏:沪铜是全市场定价,不是本公司采购价";
+  fs.writeFileSync(path.join(d, "report.md"), base(okTw, okFut));
   assert.ok(judgeIndustryThermometer(d).checks.find((c) => /护栏/.test(c.name))!.pass);
-  fs.writeFileSync(path.join(d, "report.md"), base("无需与金像电差分,可以单独归因英伟达链", okGpu));
+  fs.writeFileSync(path.join(d, "report.md"), base("无需与金像电差分,可以单独归因英伟达链", okFut));
   assert.ok(!judgeIndustryThermometer(d).checks.find((c) => /护栏/.test(c.name))!.pass, "台系反向表述");
-  fs.writeFileSync(path.join(d, "report.md"), base(okTw, "3 美元不是折旧参考线,而是完整保本线"));
-  assert.ok(!judgeIndustryThermometer(d).checks.find((c) => /护栏/.test(c.name))!.pass, "GPU 反向表述");
-  fs.writeFileSync(path.join(d, "report.md"), base(okTw, okGpu, "- 中际旭创月营收 192.07 亿新台币 [ev-a1a1a1a1a1a1]"));
+  fs.writeFileSync(path.join(d, "report.md"), base(okTw, "沪铜是全市场定价,也是本公司采购成本"));
+  assert.ok(!judgeIndustryThermometer(d).checks.find((c) => /护栏/.test(c.name))!.pass, "大宗反向表述");
+  fs.writeFileSync(path.join(d, "report.md"), base(okTw, okFut, "- 中际旭创月营收 192.07 亿新台币 [ev-a1a1a1a1a1a1]"));
   assert.ok(!judgeIndustryThermometer(d).checks.find((c) => /只出现在/.test(c.name))!.pass, "结论摘要里把温度计写成本公司");
-  fs.writeFileSync(path.join(d, "report.md"), base(okTw, okGpu, "- 上游产业链上下游数据显示台光月营收 192.07 亿新台币,不是本公司数据 [ev-a1a1a1a1a1a1]"));
+  fs.writeFileSync(path.join(d, "report.md"), base(okTw, okFut, "- 上游产业链上下游数据显示台光月营收 192.07 亿新台币,不是本公司数据 [ev-a1a1a1a1a1a1]"));
   assert.ok(judgeIndustryThermometer(d).checks.find((c) => /只出现在/.test(c.name))!.pass, "写明不是本公司数据的交叉引用放行");
   assert.throws(() => loadIndustryTags(fs.mkdtempSync(path.join(os.tmpdir(), "vra-no-table-"))), /缺失/);
 });
@@ -145,17 +145,16 @@ test("industry-r3:标签表为数组 / 空对象 / 字段为空都抛;合规的�
   fs.mkdirSync(path.join(d, "stages")); fs.mkdirSync(path.join(d, "fetch"));
   writeJson(path.join(d, "evidence.json"), [
     { id: "ev-a1a1a1a1a1a1", field: "tw_monthly_revenue", value: 192.07, unit: "亿新台币", currency: "TWD", period: "2026-07-01..2026-07-31", as_of: "2026-08-23", source: "finmind", symbol: "2383", market: "TW" },
-    { id: "ev-b1b1b1b1b1b1", field: "gpu_spot_median_usd_per_gpu_hr", value: 6.88, unit: "美元/卡时", currency: "USD", period: "2026-08-23", as_of: "2026-08-23", source: "vast", symbol: "B200", market: "US" },
+    { id: "ev-b1b1b1b1b1b1", field: "commodity_futures_close", value: 107520, unit: "元/吨", currency: "CNY", period: "2026-08-23", as_of: "2026-08-23", source: "sina", symbol: "MARKET", market: "CN", record_key: "CU0" },
   ]);
   writeJson(path.join(d, "fetch", "_industry.json"), { tags: ["ai_compute"], matched: {}, skipped: [], signals: 5, titles: {}, guards: {}, thermometers: {} });
   writeJson(path.join(d, "stages", "risk.json"), { extra_findings: [{ topic: "产业温度计", summary: "x", evidence_ids: ["ev-a1a1a1a1a1a1", "ev-b1b1b1b1b1b1"] }] });
-  writeJson(path.join(d, "manifest.json"), { status: "complete", exit_code: 0, industry_tags: { tags: ["ai_compute"], matched: {}, skipped: [], signals: 5 }, fetch_ledger: { tw_monthly_revenue: { status: "ok" }, gpu_rent_thermometer: { status: "ok" } }, gate: { ok: true, hits: [] }, stages: [] });
-  const rep = (tw: string, gpu: string) => `# 报告\n\n## 产业温度计\n\n- 台光月营收 192.07 亿新台币;${tw} [ev-a1a1a1a1a1a1]\n- B200 租金 6.88 美元/卡时;${gpu} [ev-b1b1b1b1b1b1]\n\n## 裁决点\n\n- x\n`;
+  writeJson(path.join(d, "manifest.json"), { status: "complete", exit_code: 0, industry_tags: { tags: ["ai_compute"], matched: {}, skipped: [], signals: 5 }, fetch_ledger: { tw_monthly_revenue: { status: "ok" }, cn_commodity_futures: { status: "ok" } }, gate: { ok: true, hits: [] }, stages: [] });
+  const rep = (tw: string) => `# 报告\n\n## 产业温度计\n\n- 台光月营收 192.07 亿新台币;${tw} [ev-a1a1a1a1a1a1]\n- 沪铜主连收盘 107520 元/吨;沪铜是全市场定价,不是本公司采购价 [ev-b1b1b1b1b1b1]\n\n## 裁决点\n\n- x\n`;
   const naturalTw = ["该读数不可单独归因,需与金像电差分后再判断", "应先与金像电差分,差分后方可归因", "必须与金像电差分后归因,不能单独归因", "台光单月营收未能单独归因,需与金像电差分后再判断"];
-  // ht17 真实写法:否定词与"保本线"之间带修饰("不是含电力、机房、运维的完整经济保本线"),必须认
-  const naturalGpu = ["3 美元/卡时仅为设备折旧参考线,不能视作完整经济保本线", "3 美元是折旧参考线,并非完整经济保本线", "折旧参考线 3 美元不代表保本线", "3 美元/卡时属于 B200 设备折旧参考线,不能视为完整经济保本线", "3 美元/卡时是设备折旧参考线,不是含电力、机房、运维的完整经济保本线", "3 美元/卡时是设备折旧参考线,不能视为考虑电价后的经济保本线"];
-  for (const tw of naturalTw) for (const gpu of naturalGpu) { fs.writeFileSync(path.join(d, "report.md"), rep(tw, gpu)); assert.ok(judgeIndustryThermometer(d).checks.find((c) => /护栏/.test(c.name))!.pass, `${tw} / ${gpu}`); }
-  for (const [tw, gpu] of [["无需与金像电差分,可以单独归因", naturalGpu[0]], [naturalTw[0], "3 美元不是折旧参考线,而是完整保本线"], [naturalTw[0], "折旧参考线 3 美元即完整保本线"], [naturalTw[0], "3 美元/卡时仅为设备折旧参考线,但在当前电价下相当于完整经济保本线"], [naturalTw[0], "3 美元不是折旧参考线而是含电力的完整经济保本线"], [naturalTw[0], "3 美元是折旧参考线,并非完整经济保本线;但它相当于含电力后的完整经济保本线"], [naturalTw[0], "3 美元/卡时是设备折旧参考线,不是上限,而是含电力后的完整经济保本线"]] as const) { fs.writeFileSync(path.join(d, "report.md"), rep(tw, gpu)); assert.ok(!judgeIndustryThermometer(d).checks.find((c) => /护栏/.test(c.name))!.pass, `反向:${tw} / ${gpu}`); }
+  for (const tw of naturalTw) { fs.writeFileSync(path.join(d, "report.md"), rep(tw)); assert.ok(judgeIndustryThermometer(d).checks.find((c) => /护栏/.test(c.name))!.pass, tw); }
+  fs.writeFileSync(path.join(d, "report.md"), rep("无需与金像电差分,可以单独归因"));
+  assert.ok(!judgeIndustryThermometer(d).checks.find((c) => /护栏/.test(c.name))!.pass, "反向:无需差分");
 });
 
 test("policy-r1:judgePolicyAccess——护栏方向反写 / 绝对结论 / 文号 / N 条绑定 / on_list 冲突都判得出;合规写法通过", () => {
@@ -220,19 +219,15 @@ test("数据日历规则:台系月营收下一档 = 最新资料期 +1 月,期�
   fs.mkdirSync(path.join(d, "fetch"));
   writeJson(path.join(d, "fetch", "tw_monthly_revenue.json"), { evidence: [
     { field: "tw_monthly_revenue", period: "2026-06-01..2026-06-30" }, { field: "tw_monthly_revenue", period: "2026-07-01..2026-07-31" }, { field: "tw_monthly_revenue_mom_pct", period: "2026-08-01..2026-08-31" }] });
-  writeJson(path.join(d, "fetch", "gpu_rent_thermometer.json"), { evidence: [
-    { field: "gpu_forward_p_below_lowest_strike", record_key: "KXB200MS:2026-12" }, { field: "gpu_spot_median_usd_per_gpu_hr", record_key: "B200" }] });
   const lines = industryNextDateLines(d, "2026-08-24");
-  assert.equal(lines.length, 2);
+  assert.equal(lines.length, 1);
   assert.ok(lines[0].includes("2026-08 月报") && lines[0].includes("2026-09-10 前") && lines[0].includes("规则推算") && !lines[0].includes("滞后"), lines[0]);
-  assert.ok(lines[1].includes("2026-12") && lines[1].includes("结算"), lines[1]);
   // 资料滞后时同一行要出声
   writeJson(path.join(d, "fetch", "tw_monthly_revenue.json"), { evidence: [{ field: "tw_monthly_revenue", period: "2026-05-01..2026-05-31" }] });
   assert.ok(industryNextDateLines(d, "2026-08-24")[0].includes("资料源滞后"));
   writeJson(path.join(d, "fetch", "tw_monthly_revenue.json"), { evidence: [
     { field: "tw_monthly_revenue", period: "2026-06-01..2026-06-30" }, { field: "tw_monthly_revenue", period: "2026-07-01..2026-07-31" }, { field: "tw_monthly_revenue_mom_pct", period: "2026-08-01..2026-08-31" }] });
-  // 远期不可用(rung 0,record_key 无合约月)→ 不给 Kalshi 行;tw 信封缺 → 不给 tw 行
-  writeJson(path.join(d, "fetch", "gpu_rent_thermometer.json"), { evidence: [{ field: "gpu_forward_rung_count", record_key: "KXB200MS" }] });
+  // tw 信封缺 → 不给 tw 行
   fs.rmSync(path.join(d, "fetch", "tw_monthly_revenue.json"));
   assert.deepEqual(industryNextDateLines(d), []);
 });
@@ -272,19 +267,17 @@ test("commodity-r1:大宗护栏三条件——只写「全市场定价」/「官
   fs.mkdirSync(path.join(d, "stages")); fs.mkdirSync(path.join(d, "fetch"));
   const E = (id: string, field: string, rk: string, value: number) => ({ id, field, record_key: rk, value, unit: field.endsWith("_pct") ? "%" : "元/吨", currency: "n/a", period: "2026-08-21", as_of: "2026-08-24", source: "s", symbol: "MARKET", market: "CN", note: "x" });
   const ev = [E("ev-c1c1c1c1c1c1", "commodity_futures_close", "CU0", 107520), E("ev-d1d1d1d1d1d1", "dram_spot_avg", "DDR5", 54.1),
-    E("ev-a1a1a1a1a1a1", "tw_monthly_revenue", "2383", 192.07), E("ev-b1b1b1b1b1b1", "gpu_spot_median_usd_per_gpu_hr", "B200", 7.25)];
+    E("ev-a1a1a1a1a1a1", "tw_monthly_revenue", "2383", 192.07)];
   writeJson(path.join(d, "evidence.json"), ev);
   // 判定从**端点信封**取证据 id(commodity-r2),fixture 要写齐每个挂载端点的信封
   writeJson(path.join(d, "fetch", "cn_commodity_futures.json"), { evidence: [ev[0]] });
   writeJson(path.join(d, "fetch", "dram_spot_thermo.json"), { evidence: [ev[1]] });
   writeJson(path.join(d, "fetch", "tw_monthly_revenue.json"), { evidence: [ev[2]] });
-  writeJson(path.join(d, "fetch", "gpu_rent_thermometer.json"), { evidence: [ev[3]] });
-  writeJson(path.join(d, "fetch", "_industry.json"), { tags: ["ai_compute", "storage_memory"], thermometers: { ai_compute: ["tw_monthly_revenue", "gpu_rent_thermometer", "cn_commodity_futures"], storage_memory: ["dram_spot_thermo"] } });
+  writeJson(path.join(d, "fetch", "_industry.json"), { tags: ["ai_compute", "storage_memory"], thermometers: { ai_compute: ["tw_monthly_revenue", "cn_commodity_futures"], storage_memory: ["dram_spot_thermo"] } });
   writeJson(path.join(d, "stages", "risk.json"), { extra_findings: [{ topic: "产业温度计", summary: "x", evidence_ids: ev.map((e) => e.id) }] });
-  writeJson(path.join(d, "manifest.json"), { status: "complete", exit_code: 0, industry_tags: { tags: ["ai_compute", "storage_memory"], matched: {}, skipped: [], signals: 5 }, fetch_ledger: { tw_monthly_revenue: { status: "ok" }, gpu_rent_thermometer: { status: "ok" }, cn_commodity_futures: { status: "ok" }, dram_spot_thermo: { status: "ok" } }, gate: { ok: true, hits: [] }, stages: [] });
+  writeJson(path.join(d, "manifest.json"), { status: "complete", exit_code: 0, industry_tags: { tags: ["ai_compute", "storage_memory"], matched: {}, skipped: [], signals: 5 }, fetch_ledger: { tw_monthly_revenue: { status: "ok" }, cn_commodity_futures: { status: "ok" }, dram_spot_thermo: { status: "ok" } }, gate: { ok: true, hits: [] }, stages: [] });
   const TW = "台光月营收 192.07 亿新台币;须与金像电差分后归因,不能单独归因 [ev-a1a1a1a1a1a1]";
-  const GPU = "B200 现货中位 7.25 美元/卡时;3 美元/卡时是设备折旧参考线,不是完整经济保本线 [ev-b1b1b1b1b1b1]";
-  const rep = (fut: string, dram: string) => `# 报告\n\n## 产业温度计\n\n- ${TW}\n- ${GPU}\n- ${fut}\n- ${dram}\n\n## 裁决点\n\n- x\n`;
+  const rep = (fut: string, dram: string) => `# 报告\n\n## 产业温度计\n\n- ${TW}\n- ${fut}\n- ${dram}\n\n## 裁决点\n\n- x\n`;
   const guardCheck = () => judgeIndustryThermometer(d).checks.find((c) => /护栏句与数字同行/.test(c.name))!;
   const okFut = "沪铜 107520 元/吨,这是全市场定价,不是本公司采购价 [ev-c1c1c1c1c1c1]";
   const okDram = "DDR5 现货均价 54.1 美元/颗,来自社区转录的存档非官方一手,是 HBM 的影子指标、不是 HBM 价格 [ev-d1d1d1d1d1d1]";
@@ -302,7 +295,7 @@ test("commodity-r1:大宗护栏三条件——只写「全市场定价」/「官
     assert.ok(!guardCheck().pass, `应判失败但通过了:${why}`);
   }
   // 动态强制:挂载并取到数的端点被整段省略 → 判失败(Codex commodity-r1 P1-1)
-  fs.writeFileSync(path.join(d, "report.md"), `# 报告\n\n## 产业温度计\n\n- ${TW}\n- ${GPU}\n\n## 裁决点\n\n- x\n`);
+  fs.writeFileSync(path.join(d, "report.md"), `# 报告\n\n## 产业温度计\n\n- ${TW}\n\n## 裁决点\n\n- x\n`);
   const omitted = judgeIndustryThermometer(d).checks.find((c) => /每个\*\*温度计|每个.*温度计端点都在报告章节被引用/.test(c.name))!;
   assert.ok(!omitted.pass && /cn_commodity_futures/.test(omitted.detail) && /dram_spot_thermo/.test(omitted.detail), omitted.detail);
   fs.writeFileSync(path.join(d, "report.md"), rep(okFut, okDram));
@@ -315,24 +308,24 @@ test("commodity-r2:挂载端点的证据 id 直接取自信封(未知端点不�
   fs.mkdirSync(path.join(d, "stages")); fs.mkdirSync(path.join(d, "fetch"));
   const E = (id: string, field: string, rk: string, value: number, unit = "元/吨") => ({ id, field, record_key: rk, value, unit, currency: "n/a", period: "2026-08-21", as_of: "2026-08-24", source: "s", symbol: "MARKET", market: "CN", note: "x" });
   const tw = E("ev-a1a1a1a1a1a1", "tw_monthly_revenue", "2383", 192.07, "亿新台币");
-  const gpu = E("ev-b1b1b1b1b1b1", "gpu_spot_median_usd_per_gpu_hr", "B200", 7.25, "美元/卡时");
+  const fut = E("ev-b1b1b1b1b1b1", "commodity_futures_close", "CU0", 107520);
   // 全新端点:字段前缀不在任何写死的映射里(旧实现会静默豁免)
   const nov = E("ev-e1e1e1e1e1e1", "ssd_channel_price", "TLC-512G", 33.3, "美元");
   const mk = (ledger: Record<string, { status: string }>, gaps: { operation: string }[], report: string) => {
-    writeJson(path.join(d, "evidence.json"), [tw, gpu, nov]);
+    writeJson(path.join(d, "evidence.json"), [tw, fut, nov]);
     writeJson(path.join(d, "fetch", "tw_monthly_revenue.json"), { evidence: [tw] });
-    writeJson(path.join(d, "fetch", "gpu_rent_thermometer.json"), { evidence: [gpu] });
+    writeJson(path.join(d, "fetch", "cn_commodity_futures.json"), { evidence: [fut] });
     writeJson(path.join(d, "fetch", "ssd_channel_thermo.json"), { evidence: [nov] });
-    writeJson(path.join(d, "fetch", "_industry.json"), { tags: ["ai_compute"], thermometers: { ai_compute: ["tw_monthly_revenue", "gpu_rent_thermometer", "ssd_channel_thermo"] } });
-    writeJson(path.join(d, "stages", "risk.json"), { extra_findings: [{ topic: "产业温度计", summary: "x", evidence_ids: [tw.id, gpu.id] }], gaps });
+    writeJson(path.join(d, "fetch", "_industry.json"), { tags: ["ai_compute"], thermometers: { ai_compute: ["tw_monthly_revenue", "cn_commodity_futures", "ssd_channel_thermo"] } });
+    writeJson(path.join(d, "stages", "risk.json"), { extra_findings: [{ topic: "产业温度计", summary: "x", evidence_ids: [tw.id, fut.id] }], gaps });
     writeJson(path.join(d, "manifest.json"), { status: "complete", exit_code: 0, industry_tags: { tags: ["ai_compute"], matched: {}, skipped: [], signals: 5 }, fetch_ledger: ledger, gate: { ok: true, hits: [] }, stages: [] });
     fs.writeFileSync(path.join(d, "report.md"), report);
   };
   const TWLINE = "台光月营收 192.07 亿新台币;须与金像电差分后归因,不能单独归因 [ev-a1a1a1a1a1a1]";
-  const GPULINE = "B200 现货中位 7.25 美元/卡时;3 美元/卡时是设备折旧参考线,不是完整经济保本线 [ev-b1b1b1b1b1b1]";
-  const base = (extra = "") => `# 报告\n\n## 产业温度计\n\n- ${TWLINE}\n- ${GPULINE}${extra}\n\n## 裁决点\n\n- x\n`;
+  const FUTLINE = "沪铜 107520 元/吨,这是全市场定价,不是本公司采购价 [ev-b1b1b1b1b1b1]";
+  const base = (extra = "") => `# 报告\n\n## 产业温度计\n\n- ${TWLINE}\n- ${FUTLINE}${extra}\n\n## 裁决点\n\n- x\n`;
   const chk = (re: RegExp) => judgeIndustryThermometer(d).checks.find((c) => re.test(c.name))!;
-  const ok3 = { tw_monthly_revenue: { status: "ok" }, gpu_rent_thermometer: { status: "ok" }, ssd_channel_thermo: { status: "ok" } };
+  const ok3 = { tw_monthly_revenue: { status: "ok" }, cn_commodity_futures: { status: "ok" }, ssd_channel_thermo: { status: "ok" } };
   // ① 新端点取到数却被报告省略 → 必须判失败(不靠字段前缀映射)
   mk(ok3, [], base());
   const c1 = chk(/都在报告章节被引用/);
@@ -341,7 +334,7 @@ test("commodity-r2:挂载端点的证据 id 直接取自信封(未知端点不�
   mk(ok3, [], base("\n- 渠道 SSD 报价 33.3 美元 [ev-e1e1e1e1e1e1]"));
   assert.ok(chk(/都在报告章节被引用/).pass);
   // ③ 挂载但取数失败、报告与 gaps 都不提 → 判失败
-  const failed = { tw_monthly_revenue: { status: "ok" }, gpu_rent_thermometer: { status: "ok" }, ssd_channel_thermo: { status: "failed" } };
+  const failed = { tw_monthly_revenue: { status: "ok" }, cn_commodity_futures: { status: "ok" }, ssd_channel_thermo: { status: "failed" } };
   mk(failed, [], base());
   const c3 = chk(/取数失败.*risk\.gaps/);
   assert.ok(!c3.pass && /ssd_channel_thermo/.test(c3.detail), c3.detail);

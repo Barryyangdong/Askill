@@ -2934,38 +2934,6 @@
       ]
     },
     {
-      "id": "gpu_rent_thermometer",
-      "cache_max_age_sec": 3600,
-      "title": "产业温度计 · GPU 租金(近一年逐日中位 + 现货 + Kalshi 远期概率):算力缺不缺的一根线",
-      "layer": "13 产业温度计",
-      "market": [
-        "CN"
-      ],
-      "source": "500farm+kalshi",
-      "compliance": "public-api-free(500.farm Prometheus 代理 + api.elections.kalshi.com trade-api v2,无 key)",
-      "module": "industry",
-      "function": "gpu_rent_thermometer",
-      "mapper": "gpu_rent_thermometer_map",
-      "mapper_module": "mappers_industry",
-      "endpoint_label": "500.farm/vastai grafana proxy query_range + kalshi markets KXB200MS",
-      "symbol_kind": "none",
-      "symbol_param": "code",
-      "stages": {
-        "risk": "optional"
-      },
-      "industry_tags": [
-        "ai_compute"
-      ],
-      "enabled": true,
-      "args": {},
-      "notes": "曲线 = 500.farm 对 Vast 可租挂单的逐日中位(按机型档位分组统计后聚合,**不是**逐张挂单精确中位);🔴 现货 = 曲线的最新采样点,同源同算法 ⇒ 卡片数字与曲线末端严格一致(旧版现货走 Vast bundles,与曲线对不上且只有两张卡);型号名用统计站 label 原文(H100 SXM / A100 SXM4,写错只会安静返回空序列);Prometheus 空窗会给 NaN/Inf,必须丢弃(进 JSON 会让整条端点失败);挂单卡数是规模读数不是信号本体,拿不到给 None 不算失败;Kalshi 三分判定(格式变 / 未开盘 / 有报价);$3 是折旧参考线不是保本线;证据 market=US / symbol=GPU 型号;曲线走 extra(序列不是证据)",
-      "history_fields": [
-        "gpu_spot_median_usd_per_gpu_hr",
-        "gpu_forward_p_below_lowest_strike",
-        "gpu_forward_lowest_strike_usd"
-      ]
-    },
-    {
       "id": "policy_access",
       "title": "管制与准入 · 美方名单状态(1260H 全文检索 / BIS 规则提及 / FCC Covered List)+ 中方出口管制公告事件流",
       "layer": "14 管制与准入",
