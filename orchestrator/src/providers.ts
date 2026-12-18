@@ -38,6 +38,11 @@ export interface ProviderProfileFile {
   verified_at?: string | null;
   notes?: string[];
   /**
+   * 这家接口认的两类请求参数。不写 = 产品不发这些参数(请求和以前一样,用量由那家的默认值决定)。
+   * 调用方只说「这件事要不要多想、最多写多长」,具体参数名由模板给 —— 各家写法不一样,不能写死在代码里。
+   */
+  request_controls?: RequestControls;
+  /**
    * **产品对这家 Chat Completions 端点的实测记录**。缺省(不写这一段)= **没测过**:
    * 照样能用,但结构化要求只写进提示词,界面与运行记录都如实标「未实测」,不是静默降级。
    *
@@ -84,6 +89,20 @@ export function providerUrlError(value: string): string | null {
   if (url.protocol === "http:" && /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(value)) return null;
   return "远程模型地址必须使用 HTTPS;HTTP 仅允许 localhost、127.0.0.1 或 [::1] 的本机服务";
 }
+/**
+ * 一次请求「想多深」的档位。`none` = 不要思考过程(写稿、打标签这类照着材料写的事);`low` = 少想;`high` = 这家的默认深度。
+ * 思考过程按输出计费,而且通常比成品长得多:不需要它的调用必须明说 `none`。
+ */
+export type RequestEffort = "none" | "low" | "high";
+export const REQUEST_EFFORTS: readonly RequestEffort[] = ["none", "low", "high"];
+export interface RequestControls {
+  /** 每个档位要并进请求体的参数。没列的档位 = 不发,按那家的默认 */
+  effort?: Partial<Record<RequestEffort, Record<string, unknown>>>;
+  /** 输出上限的参数名(多数是 max_tokens)。不写 = 不发上限 */
+  output_cap?: string;
+}
+/** 模板不许借这两类参数改掉请求的主体 */
+const RESERVED_BODY_KEYS = ["model", "messages", "tools", "tool_choice", "response_format", "stream"];
 const ENV_KEY_RE = "^[A-Z][A-Z0-9_]*$";
 /** key 会以这个变量名注入子进程环境:不许借用系统变量名 */
 const FORBIDDEN_ENV = ["PATH", "HOME", "USER", "SHELL", "CODEX_HOME", "TMPDIR", "LANG", "TERM"];
@@ -104,6 +123,16 @@ export const providerProfileSchema = {
     known_incompatibilities: { type: "array", items: { type: "string" } },
     verified_at: { type: ["string", "null"], pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
     notes: { type: "array", items: { type: "string" } },
+    request_controls: {
+      type: "object", additionalProperties: false,
+      properties: {
+        effort: {
+          type: "object", additionalProperties: false,
+          properties: Object.fromEntries(REQUEST_EFFORTS.map((k) => [k, { type: "object", minProperties: 1, propertyNames: { not: { enum: RESERVED_BODY_KEYS } } }])),
+        },
+        output_cap: { type: "string", pattern: "^[a-z][a-z0-9_]{0,39}$", not: { enum: RESERVED_BODY_KEYS } },
+      },
+    },
     // ⚠️ TS 类型改了不会报错,运行时的门是这份 schema —— 两份真理源,加字段时必须一起改。
     direct: {
       type: "object", additionalProperties: false, required: ["supported", "structured_output"],
@@ -130,7 +159,7 @@ export type StructuredOutputMode = "server_schema" | "prompt";
  * 外观一模一样,调用方必须把前者说出来,否则用户会以为那是产品的结论。
  */
 export type ApiCapability =
-  | { usable: true; baseURL: string; model: string | null; structuredOutput: StructuredOutputMode; verified: boolean; reason: string }
+  | { usable: true; baseURL: string; model: string | null; structuredOutput: StructuredOutputMode; verified: boolean; reason: string; controls?: RequestControls }
   | { usable: false; code: "api_unsupported" | "needs_base_url"; reason: string };
 
 export function apiCapabilityOf(prof: ProviderProfileFile): ApiCapability {
@@ -141,12 +170,13 @@ export function apiCapabilityOf(prof: ProviderProfileFile): ApiCapability {
     return { usable: false, code: "api_unsupported",
       reason: `${prof.id} 的模板声明其 Chat Completions 端点实测不可用${d.verified_at ? `(${d.verified_at})` : ""}` };
   }
+  const controls = prof.request_controls ? { controls: prof.request_controls } : {};
   if (!baseURL) return { usable: false, code: "needs_base_url", reason: `${prof.id} 的模板没有给端点地址,请填 Base URL` };
   if (!d) {
-    return { usable: true, baseURL, model, structuredOutput: "prompt", verified: false,
+    return { usable: true, baseURL, model, structuredOutput: "prompt", verified: false, ...controls,
       reason: `${prof.id} 的 Chat Completions 端点产品还没实测过:结构化要求写进提示词,产物照常由产品自己的校验把关` };
   }
-  return { usable: true, baseURL, model, structuredOutput: d.structured_output, verified: true,
+  return { usable: true, baseURL, model, structuredOutput: d.structured_output, verified: true, ...controls,
     reason: `${prof.id} 实测可用${d.verified_at ? `(${d.verified_at})` : ""};结构化输出=${d.structured_output}` };
 }
 

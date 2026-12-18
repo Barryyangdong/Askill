@@ -10,12 +10,15 @@ export const lightPrompt = (structured: boolean): string => structured
 
 /** 沿用所选大脑(本机订阅 Agent 或模型 API),但不挂任何产品工具、不起长流程。 */
 export async function lightChatTurn(
-  opts: Pick<Parameters<typeof chatSend>[0], "repoRoot" | "dataRoot" | "python" | "signal" | "contextText" | "reportSources" | "numberGate" | "outputSchema" | "timeoutMs" | "skipGate">,
+  opts: Pick<Parameters<typeof chatSend>[0], "repoRoot" | "dataRoot" | "python" | "signal" | "contextText" | "reportSources" | "numberGate" | "outputSchema" | "timeoutMs" | "skipGate" | "thinkingEnabled" | "reasoningEffort" | "maxTokens" | "modelApiEffort">,
   req: Parameters<typeof chatSend>[1],
   complete: typeof chatSend = chatSend,
 ) {
   const response=await complete({
     // 带页面数据的消息与 Agent 路径同一个上限(长度在服务层先查过)
+    // 轻任务照着给的材料写,模型 API 不要思考过程(它按输出计费、比成品长得多);确实要多想的调用方自己给档位。
+    // 只改模型 API 的档位:本机 CLI 大脑照旧按使用者自己的设置
+    ...(opts.thinkingEnabled === undefined && !opts.reasoningEffort && !opts.modelApiEffort ? { modelApiEffort: "none" as const } : {}),
     ...opts, tools: undefined, persistent: false, timeoutMs: opts.timeoutMs ?? 120_000, maxMessage: MAX_WITH_PAGE,
     preambleText: "", developerInstructions: lightPrompt(opts.outputSchema !== undefined),
   }, req);

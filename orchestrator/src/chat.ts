@@ -29,7 +29,7 @@ import { complianceGate } from "./gate.ts";
 import { currentPlugin } from "./plugin.ts";
 import { LocalAgentError, runLocalAgent, type LocalAgentId, type RunLocalAgentOptions } from "./local_agent_runtime.ts";
 import { loadProductConfig } from "./productConfig.ts";
-import { withOutputSchema } from "./providers.ts";
+import { withOutputSchema, type RequestEffort } from "./providers.ts";
 import { gateNumbers } from "./number_gate.ts";
 import { reportCitationErrors, type ReportSourceRef } from "./report_library.ts";
 import { RuntimeProviderError, resolveSelectedRuntime, type LlmOverride, type ResolvedApiProvider, type ResolvedRuntimeProvider } from "./runtime_provider.ts";
@@ -64,6 +64,13 @@ export interface ChatSendOptions {
   onPreview?: (text: string) => void;
   /** Internal bounded task reasoning; supported CLIs apply it without changing model/account. */
   reasoningEffort?: RunLocalAgentOptions["reasoningEffort"];
+  /** 这一轮最多写多少 token(模型 API 才用;那家模板没声明上限参数时不发)。写到头会报「回答被截断」,要留足余量 */
+  maxTokens?: number;
+  /**
+   * 只给模型 API 的思考档位:调用方没给 thinkingEnabled / reasoningEffort 时才用。
+   * 本机 CLI 大脑不看它 —— 那边沿用使用者自己的设置,行为不因为省 token 而变。
+   */
+  modelApiEffort?: RequestEffort;
   repoRoot: string;
   dataRoot?: string;
   /** 调用方顺带传的解释器路径;对话本身用不到 */
@@ -308,6 +315,19 @@ async function apiToolResult(executor: ToolExecutor, call: ChatToolCall, budgetL
 }
 
 /**
+ * 调用方说的「不要思考 / 少想」换成模型 API 的档位。两个都没说 = 不发,按那家的默认。
+ * 🔴 原来这两个设置只传给本机 CLI,模型 API 这条路整个丢了:声明了「不要思考」的调用照样按最深的档位想,
+ *    思考过程比成品长好几倍,全按输出价计费。
+ */
+export function apiEffort(opts: Pick<ChatSendOptions, "thinkingEnabled" | "reasoningEffort" | "modelApiEffort">): RequestEffort | undefined {
+  if (opts.thinkingEnabled === false) return "none";
+  if (opts.reasoningEffort === "low") return "low";
+  if (opts.reasoningEffort) return "high";
+  if (opts.thinkingEnabled === true) return "high";
+  return opts.modelApiEffort;
+}
+
+/**
  * 模型 API 的一轮。没有工具 = 单次请求;有工具 = function calling 循环,工具在本进程里执行。
  *
  * ⚠️ **工具循环期间绝不带 response_format**(与阶段执行器同一条实测结论):两者同时给,
@@ -332,8 +352,10 @@ async function apiTurn(
     ...history.map((t) => ({ role: t.role, content: t.text })),
     { role: "user", content: shaped.prompt },
   ];
+  const effort = apiEffort(opts);
   const request = (extra: Pick<ChatRequest, "tools" | "responseFormat">) => complete({
     baseURL: api.baseURL, apiKey: api.apiKey, model: api.model, messages,
+    ...(api.controls ? { controls: api.controls } : {}), ...(effort ? { effort } : {}), ...(opts.maxTokens ? { maxTokens: opts.maxTokens } : {}),
     timeoutMs: Math.max(1, deadline - Date.now()), signal: controller.signal, ...extra,
   }).then((reply) => {
     if (reply.finishReason === "length") throw new ChatError("reply_truncated", REPLY_TRUNCATED);
