@@ -90,7 +90,7 @@ export function Hall({ hall, mine }: { hall: HallData; mine?: ReactNode }) {
   const hot = hall.mentors.filter(m => m.card.tier === 'hot'), classic = hall.mentors.filter(m => m.card.tier !== 'hot');
   return <div className="mx-page">
     <Stage hall={hall}/>
-    <div className="mx-askbar"><div><h2>拿一只票来问</h2><p>同一只票，听几位按各自的打法怎么说</p></div><AskStock onPick={ask}/></div>
+    <div className="mx-askbar"><div><h2>拿一只票来问</h2><p>挑一位游资，听他按自己的打法怎么说</p></div><AskStock onPick={ask}/></div>
     {hall.table.length > 0 && <Section title="大家都在盯" note={`${hall.table[0]!.date.slice(5)} ${hall.table[0]!.takes[0]!.slot} · 同一只票，各看各的`}>
       <div className="mx-consults">{hall.table.map(s => <Consult key={s.symbol} stock={s} people={people}/>)}</div>
     </Section>}
