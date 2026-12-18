@@ -3,6 +3,12 @@
 格式遵循 Keep a Changelog，并采用语义化版本。v1.1.3 及更早的条目保留旧版原文。
 底座（Vibe Research）此前的变化见 [Vibe Research 的 CHANGELOG](https://github.com/simonlin1212/Vibe-Research/blob/main/CHANGELOG.md)。
 
+## [2.15.1] - 2026-12-18
+
+### 接入 AI
+
+- 用 Codex 接入时，游资看盘（「请他现在看一眼」）、看票等要按固定格式交稿的功能不再一律报「本地 Agent 本轮没有返回可用结果」。Codex 按 OpenAI 严格模式提交格式要求，格式里有可选的字段或长度限制时整份被拒；现在交给 Codex 前先改写成严格模式收得下的写法，回答回来再还原，交稿内容照旧由程序逐项核对。Claude Code、WorkBuddy 和模型 API 不受影响。
+
 ## [2.15.0] - 2026-12-18
 
 ### AI 用量（给模型的内容和调用方式逐项核过一遍，搬自网站版）
