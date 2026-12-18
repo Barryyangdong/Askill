@@ -14,6 +14,7 @@ import { GAP_REASON_CODES, type RunConfig, type Stage } from "../config.ts";
 import type { Ledger } from "../fetchrun.ts";
 import { stageOutputSchema } from "../schemas.ts";
 import { renderPrompt } from "../prompt_catalog.ts";
+import { MAX_READ_CHARS } from "../run_tools.ts";
 import { methodologyBlock } from "./methodology.ts";
 import { GLOBAL_STAGE_BODY, globalExtGuide, globalMarket, marketLabel } from "./stages_global.ts";
 
@@ -41,13 +42,22 @@ export function knowledgeFor(cfg: RunConfig): { as_of: string; text: string; sta
   return cfg.scenario?.knowledge ?? cfg.knowledge ?? null;
 }
 
-export function commonHeader(cfg: RunConfig, ledger?: Ledger): string {
+/**
+ * 各阶段共用的执行环境与硬规则。**不带任何每次都变的东西**(run-id、标的、取数状态、知识档案都在 runHeader):
+ * 它排在提示词最前,和后面的宪法、计算契约、通用手册一起构成各阶段、各次运行逐字节相同的前缀,吃模型 API 的前缀缓存。
+ * 所有大脑(本机订阅 Agent / 模型 API)走同一套受控工具,所以只有这一份施工说明 —— 别再按大脑分叉出第二份。
+ */
+export function commonHeader(): string {
+  return renderPrompt("finance.research.common-header", { gap_codes: GAP_REASON_CODES.join("|"), read_chunk: String(MAX_READ_CHARS) });
+}
+
+/** 本次运行的信息(run-id、标的、取数状态、知识档案):每次都变,放在固定内容之后 */
+export function runHeader(cfg: RunConfig, ledger?: Ledger): string {
   const fetched = ledger ? Object.values(ledger).map((l) => `${l.script}=${l.status}`).join(", ") : "(见 fetch/_ledger.json)";
   const knowledge = knowledgeFor(cfg);
-  // 所有大脑(本机订阅 Agent / 模型 API)走同一套受控工具,所以只有这一份施工说明 —— 别再按大脑分叉出第二份
-  return renderPrompt("finance.research.common-header", {
+  return renderPrompt("finance.research.run-header", {
     market_label: marketLabel(cfg.market), run_id: cfg.runId, symbol: cfg.symbol, market_suffix: cfg.market ? " / " + cfg.market : "",
-    fetched, gap_codes: GAP_REASON_CODES.join("|"),
+    fetched,
     knowledge_block: knowledge ? "\n" + renderPrompt("finance.research.knowledge-block", {
       as_of: knowledge.as_of,
       status_note: knowledge.status ? renderPrompt("finance.research.knowledge-status", { status: knowledge.status }) : "",
@@ -55,6 +65,9 @@ export function commonHeader(cfg: RunConfig, ledger?: Ledger): string {
     }) : "",
   });
 }
+
+/** 固定部分的结尾:前面各阶段共用,后面是本阶段任务与本次运行信息(提示词顺序调了以后,用它把模型的注意力引到本阶段任务上) */
+export const stageDivider = (): string => renderPrompt("finance.research.stage-divider");
 
 function schemaText(stage: Stage): string {
   return JSON.stringify(stageOutputSchema(stage));
@@ -101,26 +114,39 @@ export function stageStatusBlock(stageStatusSoFar: Record<string, string>): stri
   return renderPrompt("finance.research.stage-status", { status_json: JSON.stringify(stageStatusSoFar) });
 }
 
+/**
+ * 一个阶段一次尝试的首条提示词。
+ * 🔴 **顺序按「越不变越靠前」排**:模型 API 的缓存只认从开头起完全相同的前缀(命中价约为全价 1/50)。
+ *   ① 执行规则 → 宪法 → 计算函数契约 → 通用手册:各阶段、各次运行逐字节相同;
+ *   ② 本阶段专业手册 → 分隔 → 本阶段施工单:同一阶段各次运行相同;
+ *   ③ 本次运行才有的(扩展数据清单、产业 / 温度计线索、任务关注点、报告固定披露、run-id / 标的 / 取数状态 / 知识档案、前序状态);
+ *   ④ 补跑的校验错误放最后 —— 补跑与第一次共用 ①–③ 的前缀。
+ * 只调顺序,不删内容(报告阶段「章节丢失」的教训:别为省钱精简输入)。
+ */
 export function buildStagePrompt(stage: Stage, cfg: RunConfig, ctx: PromptContext): string {
   const body = (globalMarket(cfg.market) ? GLOBAL_STAGE_BODY : STAGE_BODY)[stage](cfg);
-  const parts = [commonHeader(cfg, ctx.ledger), methodologyBlock(cfg, stage), body + optionalEndpointsNote(cfg, stage) + ((stage === "risk" || stage === "report") ? industryPromptBlock(cfg.runDir) + chokePromptBlock(cfg.runDir) + thermoHistoryPromptBlock(cfg.runDir) : "") + (stage === "report" ? extraSectionsPromptBlock(readRiskStageOutput(cfg.runDir)) : "")];
+  const parts = [
+    commonHeader(), methodologyBlock(cfg, stage), stageDivider(),
+    body + optionalEndpointsNote(cfg, stage) + ((stage === "risk" || stage === "report") ? industryPromptBlock(cfg.runDir) + chokePromptBlock(cfg.runDir) + thermoHistoryPromptBlock(cfg.runDir) : "") + (stage === "report" ? extraSectionsPromptBlock(readRiskStageOutput(cfg.runDir)) : ""),
+  ];
   if (cfg.taskObjective) {
     const focus = cfg.taskObjective.replace(/<<<TASK_(?:FOCUS_BEGIN|FOCUS_END)>>>/g, "<task-focus-marker-removed>");
     parts.push(taskFocusBlock(focus));
   }
   if (stage === "report") parts.push(reportPreludePrompt(cfg.runDir));
+  parts.push(runHeader(cfg, ctx.ledger));
+  if (ctx.stageStatusSoFar && Object.keys(ctx.stageStatusSoFar).length) {
+    parts.push(stageStatusBlock(ctx.stageStatusSoFar));
+  }
+  const probe = hookProbeText(stage, cfg, ctx.attempt);
+  if (probe) parts.push(probe);
   if (ctx.attempt > 0 && ctx.validatorErrors?.length) {
     parts.push(retryBlock(ctx.attempt, ctx.validatorErrors));
     if (stage === "report") {
       parts.push(reportRepairBlock());
     }
   }
-  if (ctx.stageStatusSoFar && Object.keys(ctx.stageStatusSoFar).length) {
-    parts.push(stageStatusBlock(ctx.stageStatusSoFar));
-  }
-  const probe = hookProbeText(stage, cfg, ctx.attempt);
-  if (probe) parts.push(probe);
-  return parts.join("\n\n");
+  return parts.filter(Boolean).join("\n\n");
 }
 
 /** 收工检查硬验收探针(仅真机验收用;只注入到指定阶段的第 1 次 attempt) */
@@ -139,11 +165,7 @@ export function hookProbeText(stage: Stage, cfg: RunConfig, attempt: number): st
 
 /** 合规 gate 命中后的重写提示。改的是整份报告,所以带报告阶段的全套方法论(宪法 + 报告 SOP + 计算函数契约),不只宪法 */
 export function buildGateRewritePrompt(cfg: RunConfig, hits: { line: number; pattern: string; text: string }[]): string {
-  return `${commonHeader(cfg)}
-
-${methodologyBlock(cfg, "report")}
-
-${gateRewriteInstruction(hits)}`;
+  return [commonHeader(), methodologyBlock(cfg, "report"), stageDivider(), runHeader(cfg), gateRewriteInstruction(hits)].join("\n\n");
 }
 
 /** 合规重写提示的指令部分(命中行清单 + 交付要求) */

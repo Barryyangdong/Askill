@@ -15,25 +15,51 @@ type Obj = Record<string, unknown>;
 
 const obj = (v: unknown): Obj | null => (v && typeof v === "object" && !Array.isArray(v) ? v as Obj : null);
 
-/** 每条证据里模型用不上的内部字段 */
-const ROW_INTERNAL = new Set(["raw_ref"]);
-/** 附加信息里模型用不上的内部字段 */
-const EXTRA_INTERNAL = new Set(["raw_files", "raw_binding", "provenance"]);
+/** 每条证据里对话用不上的内部字段(研究线程要拿 raw_ref 喂序列计算,那边不去掉,见 compactEnvelopeText) */
+const ROW_INTERNAL: ReadonlySet<string> = new Set(["raw_ref"]);
+/** 附加信息里模型用不上的内部字段(原始文件清单、绑定方式、运行环境版本、子进程报错尾巴) */
+const EXTRA_INTERNAL = new Set(["raw_files", "raw_binding", "provenance", "traceback_tail"]);
 
 const same = (a: unknown, b: unknown) => a === b || (typeof a === "object" && JSON.stringify(a) === JSON.stringify(b));
 
-/** 所有条目都有、且值都一样的字段 → 提出来只写一次 */
-export function hoistShared(rows: Obj[]): { shared: Obj; rows: Obj[] } {
-  if (rows.length < 2) return { shared: {}, rows };
+/** 所有条目都有、且值都一样的字段 → 提出来只写一次;`drop` 里的字段每条都去掉 */
+export function hoistShared(rows: Obj[], drop: ReadonlySet<string> = ROW_INTERNAL): { shared: Obj; rows: Obj[] } {
+  if (rows.length < 2) return { shared: {}, rows: drop.size ? rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !drop.has(k)))) : rows };
   const shared: Obj = {};
   for (const [key, value] of Object.entries(rows[0]!)) {
-    if (key === "id" || ROW_INTERNAL.has(key)) continue;
+    if (key === "id" || drop.has(key)) continue;
     if (rows.every((r) => key in r && same(r[key], value))) shared[key] = value;
   }
   return {
     shared,
-    rows: rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !(k in shared) && !ROW_INTERNAL.has(k)))),
+    rows: rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !(k in shared) && !drop.has(k)))),
   };
+}
+
+/** 信封里除 evidence 外的部分,附加信息去掉内部字段 */
+function envelopeShell(env: Obj): Obj {
+  const out: Obj = {};
+  const extra = obj(env.extra);
+  for (const [key, value] of Object.entries(env)) {
+    if (key === "evidence") continue;
+    out[key] = key === "extra" && extra ? Object.fromEntries(Object.entries(extra).filter(([k]) => !EXTRA_INTERNAL.has(k))) : value;
+  }
+  return out;
+}
+
+/**
+ * 一份取数信封(顶层有 evidence 数组和 status)→ 交给模型读的紧凑文本;不是信封返回 null。
+ * 无损:每条证据的字段一个不少(raw_ref 也留着,序列计算要照抄它),只是各条相同的提到 `evidence_shared` 写一次;
+ * 不缩进,每条 evidence 单占一行(分段读时可以在条目之间断开)。只去掉附加信息里的内部字段。
+ */
+export function compactEnvelopeText(env: unknown): string | null {
+  const e = obj(env);
+  if (!e || !Array.isArray(e.evidence) || !("status" in e)) return null;
+  const rows = e.evidence as unknown[];
+  const { shared, rows: slim } = rows.every((r) => obj(r) !== null) ? hoistShared(rows as Obj[], new Set()) : { shared: {}, rows: rows as Obj[] };
+  const head = JSON.stringify({ ...envelopeShell(e), ...(Object.keys(shared).length ? { evidence_shared: shared } : {}) });
+  const list = slim.length ? `[\n${slim.map((r) => JSON.stringify(r)).join(",\n")}\n]` : "[]";
+  return `${head.slice(0, -1)}${head.length > 2 ? "," : ""}"evidence":${list}}`;
 }
 
 const TRUNCATED_NOTE = "条目太多，只给了前面这些；总数以 total 为准，不要拿给出的条数当总数。整份摘要见 extra.text（若有）。";
@@ -44,14 +70,7 @@ export function presentFetchResult(result: unknown, maxChars: number): unknown {
   const env = obj(top?.envelope);
   if (!top || !env) return result;
   const rawRows = Array.isArray(env.evidence) ? env.evidence : null;
-  const extra = obj(env.extra);
-  const cleanEnv: Obj = {};
-  for (const [key, value] of Object.entries(env)) {
-    if (key === "evidence") continue;
-    cleanEnv[key] = key === "extra" && extra
-      ? Object.fromEntries(Object.entries(extra).filter(([k]) => !EXTRA_INTERNAL.has(k)))
-      : value;
-  }
+  const cleanEnv = envelopeShell(env);
   const shell = (rows: unknown[] | null, shared: Obj, truncated?: { shown: number; total: number }) => ({
     envelope: {
       ...cleanEnv,

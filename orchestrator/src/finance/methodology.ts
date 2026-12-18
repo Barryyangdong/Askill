@@ -1,5 +1,5 @@
 /**
- * **方法论注入**(finance 插件):每个阶段的提示词都带上研究宪法全文 + 本阶段要用的 SOP skill 全文 + 计算函数契约(calc/SPEC.md)。
+ * **方法论注入**(finance 插件):每个阶段的提示词都带上研究宪法全文 + 计算函数契约(calc/SPEC.md) + 本阶段要用的 SOP skill 全文。
  *
  * v1 靠旧引擎按目录约定自己去发现 AGENTS.md 与 .agents/skills;v2 的大脑五花八门(本机订阅 Agent / 任意模型 API),
  * 没有一个能保证"自己会去读",而且研究线程只有受控工具、根本读不到仓库文件 ⇒ 由产品显式放进提示词,
@@ -50,11 +50,27 @@ export function constitutionBlock(cfg: Pick<RunConfig, "constitutionPath">): str
   return renderPrompt("finance.research.constitution-block", { constitution: neutralize(text) });
 }
 
-export function stageSkillsBlock(cfg: Pick<RunConfig, "repoRoot" | "scriptsRel">, stage: Stage): string {
-  const names = STAGE_SKILLS[stage] ?? ["company-research"];
+/** 每个阶段都带的手册(company-research 总流程)。由 STAGE_SKILLS 推出,不另写一份名单 */
+export const COMMON_SKILLS: readonly string[] = Object.values(STAGE_SKILLS)
+  .reduce<string[]>((acc, names, i) => (i === 0 ? [...names] : acc.filter((n) => names.includes(n))), []);
+
+function skillItems(cfg: Pick<RunConfig, "repoRoot" | "scriptsRel">, names: readonly string[]): string {
   const dir = skillsDirOf(cfg);
-  const bodies = names.map((name) => renderPrompt("finance.research.skill-item", { name, body: neutralize(readMethodologyFile(path.join(dir, name, "SKILL.md"), `skill ${name}`)) }));
-  return renderPrompt("finance.research.skills-block", { names: names.join("、"), bodies: bodies.join("\n\n") });
+  return names.map((name) => renderPrompt("finance.research.skill-item", { name, body: neutralize(readMethodologyFile(path.join(dir, name, "SKILL.md"), `skill ${name}`)) })).join("\n\n");
+}
+
+/**
+ * 方法手册分两块:各阶段通用的(逐字节相同)在前,本阶段专业手册在后。
+ * 🔴 通用那块不能带阶段名:模型 API 的缓存按「从开头起完全相同的前缀」命中,
+ *    阶段名一旦出现在通用手册之前,六个阶段这一万多字就各算一次全价。
+ */
+export function stageSkillsBlock(cfg: Pick<RunConfig, "repoRoot" | "scriptsRel">, stage: Stage): string {
+  const names = STAGE_SKILLS[stage] ?? COMMON_SKILLS;
+  const common = names.filter((n) => COMMON_SKILLS.includes(n));
+  const own = names.filter((n) => !COMMON_SKILLS.includes(n));
+  const blocks = [renderPrompt("finance.research.skills-block", { names: common.join("、"), bodies: skillItems(cfg, common) })];
+  if (own.length) blocks.push(renderPrompt("finance.research.stage-skills-block", { names: own.join("、"), bodies: skillItems(cfg, own) }));
+  return blocks.join("\n\n");
 }
 
 /**
@@ -70,6 +86,10 @@ export function calcContractBlock(cfg: Pick<RunConfig, "repoRoot" | "calcCliRel"
   return renderPrompt("finance.research.calc-spec-block", { spec: neutralize(text) });
 }
 
+/**
+ * 方法论全文。顺序 = 宪法 → 计算函数契约 → 通用手册 → 本阶段手册:越往前越是各阶段、各次运行都一样的内容,
+ * 让模型 API 的前缀缓存尽量长(命中缓存的输入价约为全价的 1/50)。只调顺序,一个字不删。
+ */
 export function methodologyBlock(cfg: Pick<RunConfig, "constitutionPath" | "repoRoot" | "scriptsRel" | "calcCliRel">, stage: Stage): string {
-  return `${constitutionBlock(cfg)}\n\n${stageSkillsBlock(cfg, stage)}\n\n${calcContractBlock(cfg)}`;
+  return `${constitutionBlock(cfg)}\n\n${calcContractBlock(cfg)}\n\n${stageSkillsBlock(cfg, stage)}`;
 }
