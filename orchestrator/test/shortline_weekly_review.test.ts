@@ -396,3 +396,19 @@ test("中途停:只能用周报的停止;日复盘和周报合计最多同时两
     assert.deepEqual((await ledgerList(ctx, "shortline_weekly_review")).shortline_weekly_review ?? [], []);
   } finally { cleanup(ctx); }
 });
+
+test("公开段复用:情绪走势再写一版时用上次写好的(核对干净的才存);验证回看和汇总每次重写", async () => {
+  const ctx = fakeCtx();
+  try {
+    ctx.setCfg(CFG); ctx.writeItems(ITEMS);
+    const brain = "DeepSeek · deepseek-chat";
+    const first = fakeTurn(TEXTS);
+    await reviewFinished((await startWeeklyReview(ctx, { date: "2026-10-09" }, sig(), NOW, { turn: first, brain })).id);
+    assert.equal(first.seen.length, 4);
+    const second = fakeTurn({ ...TEXTS, trend: "不该再写" });
+    const r = await reviewFinished((await startWeeklyReview(ctx, { date: "2026-10-09" }, sig(), NOW, { turn: second, brain })).id);
+    // 题材那段引了不存在的编号,没存:照样重写
+    assert.deepEqual(second.seen.map((x) => x.session.split("-").at(-1)), ["themes", "verify", "summary"]);
+    assert.equal(r.stages.find((x) => x.id === "trend")!.text, TEXTS.trend);
+  } finally { cleanup(ctx); }
+});

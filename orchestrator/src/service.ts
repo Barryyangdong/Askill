@@ -32,7 +32,7 @@ import { FETCH_ENV_KEYS, RUN_ID_RE, stages as packStages, fetchEnv } from "./con
 import { researchFailure } from "./research_failure.ts";
 import { runAlerts, InsufficientRunsError } from "./alerts.ts";
 import { NOFOLLOW_FLAG, nowIso, readJson, readJsonIfExists, tailLines } from "./fsutil.ts";
-import { ChatError, REPLY_TRUNCATED, applyGate, chatSend as chatSendCore, llmProbe as llmProbeCore, parseHeadlineTranslationReply, prepareHeadlineTranslation, translateHeadlines as translateHeadlinesCore, type HeadlineTranslationResult, type LlmProbeResult } from "./chat.ts";
+import { ChatError, REPLY_TRUNCATED, applyGate, chatSend as chatSendCore, type ChatSendOptions, llmProbe as llmProbeCore, parseHeadlineTranslationReply, prepareHeadlineTranslation, translateHeadlines as translateHeadlinesCore, type HeadlineTranslationResult, type LlmProbeResult } from "./chat.ts";
 import { DirectTransportError, chatCompletion } from "./engines/direct_transport.ts";
 import { REQUEST_LLM_META_VAR, RUNTIME_KEY_VAR, assertExecutionMode, defaultLlm, requestLlmMeta, resolveDirectProvider, resolveRuntimeProvider, resolveSelectedRuntime, runtimeBrainLabel, runtimeSourceFingerprint, RuntimeProviderError, templateMatrix, type LlmOverride, type DefaultSourceOptions } from "./runtime_provider.ts";
 import { promptRef, renderPrompt } from "./prompt_catalog.ts";
@@ -1925,7 +1925,7 @@ export async function debateBackground(ctx: ServiceContext, req: Parameters<type
  * 垂类视图里要调 AI(一轮、全新会话、不留记忆)时用:来源检查、来源指纹、单条上限和超时都和多空辩论同一套。
  * 在取数之前调 —— 没接 AI 就别白取一遍数。
  */
-export async function agentTurnFor(ctx: ServiceContext, req: { llm?: unknown; executionMode?: unknown }): Promise<{
+export async function agentTurnFor(ctx: ServiceContext, req: { llm?: unknown; executionMode?: unknown }, controls: Pick<ChatSendOptions, "apiDefaults" | "maxTokens"> = {}): Promise<{
   fingerprint: string;
   /** 落盘时记的大脑标识(runtimeBrainLabel):不含地址和 key */
   brain: string;
@@ -1948,7 +1948,7 @@ export async function agentTurnFor(ctx: ServiceContext, req: { llm?: unknown; ex
         throw new ServiceError("ai_source_changed", "开工以后 AI 来源改了(后台默认换了别家,或换了模型 / key);这次就停在这里,没写完的请重新开始");
       }
       return (await chatSendCore(
-        { repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot, python: ctx.python, persistent: false, maxMessage: MAX_DEBATE_MESSAGE, timeoutMs: DEBATE_TURN_TIMEOUT_MS, signal },
+        { repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot, python: ctx.python, persistent: false, maxMessage: MAX_DEBATE_MESSAGE, timeoutMs: DEBATE_TURN_TIMEOUT_MS, signal, ...controls },
         { message, session, llm },
       )).reply;
     },

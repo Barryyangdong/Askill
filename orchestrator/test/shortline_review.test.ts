@@ -621,3 +621,49 @@ test("两个进程:一处开写,另一处查得到进度、停得掉(标记);同
     await assert.rejects(cancelReview(ctx, "nope"), (e: unknown) => e instanceof ServiceError && e.code === "not_found");
   } finally { reviewLimits.cancelCheckMs = saved; cleanup(ctx); }
 });
+
+test("公开段复用:同一天同一份资料包、同一个模型,再写一版时公开段直接用上次写好的(照样核对);汇总段、换了模型、换了数据都重写", async () => {
+  const { SHARED_DIR, pruneShared } = await import("../src/finance/shortline/review_shared.ts");
+  const ctx = fakeCtx();
+  try {
+    ctx.setCfg(CFG);
+    const first = fakeTurn(TEXTS);
+    const ra = await reviewFinished((await startReview(ctx, { date: DATE }, sig(), NOW, { turn: first, brain: "DeepSeek · deepseek-chat" })).id);
+    assert.equal(ra.outcome, "completed");
+    assert.equal(first.seen.length, 5);
+    // 引了不存在的编号的情绪段、算式 4+1=6 算错的龙头段不存:有毛病的话不让下一版照搬
+    const files = fs.readdirSync(path.join(ctx.dataRoot, SHARED_DIR, "shortline_review", DATE)).map((f) => f.split("-")[0]).sort();
+    assert.deepEqual(files, ["capital", "mainline"]);
+
+    await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "688981", name: "中芯国际" } });
+    const second = fakeTurn({ ...TEXTS, mainline: "不该再写", capital: "不该再写" });
+    const rb = await reviewFinished((await startReview(ctx, { date: DATE }, sig(), NOW, { turn: second, brain: "DeepSeek · deepseek-chat" })).id);
+    assert.deepEqual(second.seen.map((x) => x.session.split("-").at(-1)), ["cycle", "leader", "summary"], "主线、资金用上次写好的;其余重写");
+    assert.ok(second.seen.find((x) => x.session.endsWith("-summary"))!.message.includes("688981"), "汇总段带着自选,每次重写");
+    const mainline = rb.stages.find((x) => x.id === "mainline")!;
+    assert.equal(mainline.text, ra.stages.find((x) => x.id === "mainline")!.text);
+    assert.ok(mainline.audit && mainline.audit.total > 0 && mainline.cited!.length === 1, "用上次写好的也照样核对、给出依据");
+    assert.ok(rb.saved_id, "照样存成新的一版");
+    assert.notEqual(rb.saved_id, ra.saved_id);
+
+    const other = fakeTurn(TEXTS);
+    await reviewFinished((await startReview(ctx, { date: DATE }, sig(), NOW, { turn: other, brain: "另一个模型" })).id);
+    assert.equal(other.seen.length, 5, "换了模型不复用");
+    // 资料包变了(固态电池涨停 4 → 5):主线那段的提示词对不上,重写;资金那段没变,照样复用
+    ctx.setCfg({ ...CFG, cn_shortline_themes: { [DATE]: ok([{ ...E.theme, value: 5 }]) } });
+    await fetchEndpoint(ctx, { endpoint: "cn_shortline_themes", args: { date: DATE }, refresh: true });
+    const changed = fakeTurn(TEXTS);
+    await reviewFinished((await startReview(ctx, { date: DATE }, sig(), NOW, { turn: changed, brain: "DeepSeek · deepseek-chat" })).id);
+    assert.deepEqual(changed.seen.map((x) => x.session.split("-").at(-1)), ["cycle", "mainline", "leader", "summary"]);
+
+    // 只留近几天写进来的
+    pruneShared(ctx.dataRoot, Date.now() + 11 * 86_400_000);
+    assert.deepEqual(fs.readdirSync(path.join(ctx.dataRoot, SHARED_DIR, "shortline_review")), []);
+  } finally { cleanup(ctx); }
+});
+
+test("复盘、周报各段:走模型 API 时不要思考、最多写 3000;本机 CLI 的思考设置不动", async () => {
+  const { REVIEW_CONTROLS } = await import("../src/finance/shortline/review.ts");
+  assert.deepEqual(REVIEW_CONTROLS, { apiDefaults: { thinkingEnabled: false }, maxTokens: 3000 });
+  assert.equal("thinkingEnabled" in REVIEW_CONTROLS, false, "不直接给 thinkingEnabled:那会改掉本机 CLI 的行为");
+});
