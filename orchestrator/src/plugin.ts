@@ -522,6 +522,11 @@ export interface Plugin {
     /** 读结果时的垂类边界(如不给哪类建议) */
     readonly boundaries?: string;
   };
+  /**
+   * 垂类给对话助手加的工具(可选),和 Core 的工具一起交给模型。适合「按需查一小块已整理好的读数」这类:
+   * 模型点名要什么,只回相关的几行,不必整份取数据源。名字不能和 Core 的工具重名(重名的不给)。
+   */
+  readonly assistantTools?: (ctx: import("./service.ts").ServiceContext) => readonly import("./assistant_bridge.ts").AssistantTool[];
   readonly lexicon: Lexicon;
 }
 
@@ -1055,7 +1060,7 @@ function checkApiMounts(mounts: unknown): void {
 const NON_SCHEMA_SLOTS = [
   "quoteDecision", "baselinePeriod", "marketRegion", "buildStagePrompt", "buildRewritePrompt",
   "apiMounts",
-  "wrapToolRequest",
+  "wrapToolRequest", "assistantTools",
   "lexicon", "afterFetch", "beforeFetch", "transformFetch", "afterRun", "doctorChecks", "seriesFor",
   "gate", "pageContext", "reportRecall", "mcpGuide", "runNameSources", "savedCredentials", "debateDossier",
 ] as const;
@@ -1487,6 +1492,7 @@ function register(plugin: Plugin): void {
   const buildStagePrompt = plugin.buildStagePrompt;
   const apiMounts = plugin.apiMounts;
   const wrapToolRequest = plugin.wrapToolRequest;
+  const assistantTools = plugin.assistantTools;
   // 可选函数插槽:同样**只读一次**,且不进 ajv 投影(那里 additionalProperties:false,函数过不去)
   const afterFetch = plugin.afterFetch;
   if (afterFetch !== undefined && typeof afterFetch !== "function") throw new Error("Plugin.afterFetch 必须是函数或不提供");
@@ -1655,6 +1661,7 @@ function register(plugin: Plugin): void {
   }
   if (apiMounts !== undefined) checkApiMounts(apiMounts);
   if (wrapToolRequest !== undefined && typeof wrapToolRequest !== "function") throw new Error("Plugin.wrapToolRequest 必须是函数");
+  if (assistantTools !== undefined && typeof assistantTools !== "function") throw new Error("Plugin.assistantTools 必须是函数或不提供");
   // ⓪ 原对象的键集:ajv 只看得到投影后的 `decl`,多余字段得在这里比
   // 🔴 允许的键**从 schema 派生**,不手写第二份。
   //    原来这里是一份手抄的清单 —— 加一个可选槽位要同时改两处,漏了就是
@@ -1746,6 +1753,7 @@ function register(plugin: Plugin): void {
     ...(d.tools === undefined ? {} : { tools: d.tools }),
     ...(apiMounts === undefined ? {} : { apiMounts: Object.freeze(apiMounts.map((m) => Object.freeze({ ...m, ...(m.bodyLimits && { bodyLimits: Object.freeze(m.bodyLimits.map((b) => Object.freeze({ ...b }))) }) }))) }),
     ...(wrapToolRequest === undefined ? {} : { wrapToolRequest }),
+    ...(assistantTools === undefined ? {} : { assistantTools }),
     ...(debateDossier === undefined ? {} : { debateDossier }),
     // pageContext 含函数,没进 ajv 的 decl —— 从原插件对象直接带过来(同 quoteDecision 那批)
     ...(plugin.pageContext === undefined ? {} : { pageContext: plugin.pageContext }),

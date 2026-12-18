@@ -27,6 +27,7 @@ import { appendThermoLedger, applyThermometerHistory, readThermoLedger, thermoDi
 import { PRODUCT_NAME } from "../brand.ts";
 import { sourceFallbackCheck } from "./source_fallback_doctor.ts";
 import { financeToolRequest } from "./tool_cache.ts";
+import { marketLookupTool } from "./assistant_market.ts";
 
 /** 阶段顺序:摸清公司 → 财务 → 一致预期 → 估值 → 风险 → 成文 */
 export const FINANCE_STAGES = ["profile", "financials", "estimates", "valuation", "risk", "report"] as const;
@@ -41,6 +42,8 @@ export const FINANCE_PLUGIN: Plugin = {
     bodyLimits: [{ method: "POST", path: "import-pack", maxBytes: 32 * 1024 * 1024 }],
   }],
   wrapToolRequest: financeToolRequest,
+  // 对话助手的「盘面速查」:按点名的题材 / 个股只回几行整理好的读数,不必整份取涨停池、题材树
+  assistantTools: (ctx) => [marketLookupTool(ctx)],
   stages: FINANCE_STAGES,
 
   /** 每阶段必需 / 可选的取数脚本(由编排器执行;fetch/<script>.json 必须存在且有账本记录) */

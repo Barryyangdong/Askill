@@ -184,3 +184,14 @@ test("仅采集时刻有效的扫描报价参与盘中涨跌家数，缺报与�
   assert.equal(freshScanBreadth(ctxFor(dir),day,sh(day,"09:59:59")),null);
   assert.equal(freshScanBreadth(ctxFor(dir),day,sh(day,"10:01:30")),null);
 });
+
+test("截面编号只按读数算：同样的读数换个取数时间（含隔天补采）编号不变，读数变了编号才变",()=>{
+  const daily=(stamp:string,limitUp:number)=>source(prev,stamp,[{field:"limit_up_count",value:limitUp},{field:"broken_rate",value:0.25}]);
+  const at=(stamp:string,limitUp=50)=>closeViewFrame(prev,daily(stamp,limitUp),themes(prev,stamp),sh(day,"20:00").getTime())!;
+  const first=at(sh(prev,"16:20").toISOString()), again=at(sh(prev,"17:40").toISOString()), nextDay=at(sh(day,"09:10").toISOString());
+  assert.notEqual(first.asOf,again.asOf);
+  assert.equal(nextDay.slot,"补采收盘");
+  assert.equal(again.id,first.id);
+  assert.equal(nextDay.id,first.id);
+  assert.notEqual(at(sh(prev,"16:20").toISOString(),51).id,first.id);
+});

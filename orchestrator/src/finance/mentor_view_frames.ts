@@ -33,9 +33,21 @@ const membershipId=(day:string,name:string,members:ThemeMember[])=>shortHash(JSO
 const finite=(v:unknown):v is number=>typeof v==="number" && Number.isFinite(v);
 const percent=(fraction:number)=>Number((fraction*100).toFixed(2))+"%";
 
+/**
+ * 截面编号只按读数本身算：事实的编号、标题、正文，候选题材的成员和计数；收盘版不含时点（取数时间、出处里的取得时刻、
+ * 「补采收盘」这类按取数日变的标签、缺口说明都不进）。同样的读数补跑一次编号不变，已经写过这份盘面的人物不再重写；
+ * 盘中截面的时点就是它是哪一张，按时点区分。
+ */
+export function frameKey(frame:Omit<ViewFrame,"id">):string {
+  const body={
+    date:frame.date,kind:frame.kind,...(frame.kind==="intraday"?{slot:frame.slot}:{}),...(frame.marketScope?{marketScope:frame.marketScope}:{}),
+    facts:frame.facts.map(f=>[f.id,f.label,f.text,f.group??""]),
+    candidates:frame.candidates.map(({source:_source,...c})=>c),
+  };
+  return frame.date+"-"+frame.kind+"-"+shortHash(JSON.stringify(body));
+}
 function seal(frame:Omit<ViewFrame,"id">):ViewFrame {
-  const id=frame.date+"-"+frame.kind+"-"+shortHash(JSON.stringify(frame));
-  return {id,...frame};
+  return {id:frameKey(frame),...frame};
 }
 
 export function intradayViewFrame(s:Snapshot):ViewFrame {

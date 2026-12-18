@@ -87,8 +87,8 @@ test("callRunTool 按 registry 的 schema 校验参数(谁也别想绕开这次�
   // 缺必填项
   assert.throws(() => callRunTool(fakeCtx, "read_run_file", {}),
     (e: unknown) => e instanceof RunToolsError && e.code === "bad_arguments");
-  // 越界:limit_chars 超上限
-  assert.throws(() => callRunTool(fakeCtx, "read_run_file", { path: "fetch/a.json", limit_chars: 999_999_999 }),
+  // 越界:limit_chars 不是正数(超上限不拒,按上限给,见 run_tools_read.test.ts)
+  assert.throws(() => callRunTool(fakeCtx, "read_run_file", { path: "fetch/a.json", limit_chars: 0 }),
     (e: unknown) => e instanceof RunToolsError && e.code === "bad_arguments");
   // 未知工具名要明确报错,不能静默当成别的工具
   assert.throws(() => callRunTool(fakeCtx, "rm_rf", {}),

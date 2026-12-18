@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { PROVIDER_ID_RE, apiCapabilityOf, apiVerificationOf, loadProviderProfile, providerUrlError, renamedProviderHint, type StructuredOutputMode } from "./providers.ts";
+import { PROVIDER_ID_RE, apiCapabilityOf, apiVerificationOf, loadProviderProfile, providerUrlError, renamedProviderHint, type RequestControls, type StructuredOutputMode } from "./providers.ts";
 import { loadProductConfig } from "./productConfig.ts";
 import { currentRequestIsRemote } from "./request_origin.ts";
 import type { LocalAgentId } from "./local_agent_runtime.ts";
@@ -48,6 +48,8 @@ export interface ResolvedApiProvider {
   apiKey: string;
   model: string;
   structuredOutput: StructuredOutputMode;
+  /** 这家认的「想多深 / 最多写多长」参数(模板给的);没有 = 不发这些参数 */
+  controls?: RequestControls;
   /** 产品是否实测过这家的 Chat Completions。false = **没测过**,界面与运行记录都要如实说 */
   verified: boolean;
   reason: string;
@@ -164,7 +166,8 @@ export async function resolveRuntimeProvider(
     return {
       runtime: "api",
       api: Object.freeze({ name: id, label: profile.name, baseURL: cap.baseURL, apiKey: key, model: chosenModel,
-        structuredOutput: cap.structuredOutput, verified: cap.verified, reason: cap.reason, envKey: profile.env_key }),
+        structuredOutput: cap.structuredOutput, verified: cap.verified, reason: cap.reason, envKey: profile.env_key,
+        ...(cap.controls ? { controls: cap.controls } : {}) }),
       // 按模板声明的变量名注入,子进程(六阶段研究)按同一个名字取
       env: { ...baseEnv, [profile.env_key]: key },
     };

@@ -236,6 +236,7 @@ def theme_tree(date: str, prev: Optional[str] = None, top: int = 10) -> dict:
     zt, zb, dt = p["zt"], p["zb"], p["dt"]
     zt_by_code = {r["code"]: r for r in zt}
     zb_codes = {r["code"] for r in zb}
+    zb_by_code = {r["code"]: r for r in zb}
     dt_codes = {r["code"] for r in dt}
 
     # 昨日各票的题材与板位:算「这个题材昨天的涨停股今天怎么样」
@@ -251,7 +252,7 @@ def theme_tree(date: str, prev: Optional[str] = None, top: int = 10) -> dict:
     def g(tag: str) -> dict:
         return groups.setdefault(tag, {
             "tag": tag, "limit_up": 0, "first_boards": 0, "consec_boards": 0, "highest": 0, "broken": 0, "limit_down": 0,
-            "seal_times": [], "members": [], "prev_members": 0, "prev_still_up": 0, "prev_broken_or_down": 0,
+            "seal_times": [], "members": [], "broken_members": [], "prev_members": 0, "prev_still_up": 0, "prev_broken_or_down": 0,
         })
 
     matched = 0   # 题材串里真正对上当天涨停池的只数(问财 / 同花顺口径和东财涨停池会有出入)
@@ -291,6 +292,12 @@ def theme_tree(date: str, prev: Optional[str] = None, top: int = 10) -> dict:
             for tag in tags_of(reasons.get(code) or prev_reasons.get(code) or ""):
                 if tag in groups:
                     groups[tag][key] += 1
+                    if key == "broken":
+                        # 「炸 N」是哪几只:和个数同一口径(按这只票的涨停原因归组),页面和对话都照这份名单说
+                        row = zb_by_code.get(code) or {}
+                        groups[tag]["broken_members"].append({
+                            "code": code, "name": row.get("name") or code, "broken_times": S.opt_int(row.get("broken_times")),
+                        })
 
     # 延续:昨天这个题材里的涨停股,今天还在不在
     for code, reason in prev_reasons.items():

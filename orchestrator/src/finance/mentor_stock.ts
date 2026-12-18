@@ -41,6 +41,8 @@ export interface StockTakeDeps extends StockFactsDeps { run?: typeof lightChatTu
 
 const KIND = "mentor-stock";
 const WAIT_MS = 11 * 60_000, LISTED = 30;
+/** 一次看票最多写多少 token：成品 JSON 约 1.5 千 token，留足余量 */
+export const STOCK_TAKE_MAX_TOKENS = 4000;
 const bad = (message: string): never => { throw new ServiceError("bad_request", message); };
 const key = (mentorId: string, symbol: string) => `${mentorId}/${symbol}`;
 const rowsOf = (v: unknown): StockTakeEntry[] => Array.isArray(v) ? (v as StockTakeEntry[]).filter(r => r?.take && r.symbol) : [];
@@ -88,13 +90,18 @@ export function buildStockPrompt(persona: MentorPersona, facts: StockFacts, ques
 export function checkStockTake(raw: unknown, persona: MentorPersona, facts: StockFacts, context: string) {
   const take = stockTakeSchema.parse(raw);
   const ids = new Set(persona.modes.map(m => m.id)), steps = persona.look.order.map(o => o.step), days = new Set(facts.bars.map(b => b.date));
-  for (const m of take.modes) if (!ids.has(m.modeId)) throw new Error("模式不在档案里：" + m.modeId);
+  // 模式卡编号对不上档案的那张丢掉，不为它重写；一张都不剩才退回
+  const dropped = take.modes.filter(m => !ids.has(m.modeId)).map(m => "模式不在档案里：" + m.modeId);
+  take.modes = take.modes.filter(m => ids.has(m.modeId));
+  if (!take.modes.length) throw new Error("模式卡一张都对不上档案，modeId 只能取：" + [...ids].join("、"));
   for (const e of take.eyes) if (!steps.includes(e.step)) throw new Error(`「${e.step}」不是他的看票步骤，只能取：${steps.join("、")}`);
   // 圈错日子、比错案例不值得整稿重写，丢掉那一条就行
+  const marks = take.marks.length;
   take.marks = take.marks.filter((m, i, all) => days.has(m.date) && all.findIndex(x => x.date === m.date) === i).sort((a, b) => a.date.localeCompare(b.date));
-  if (take.like && !casesOf(persona).some(c => c.date === take.like!.date && c.stock === take.like!.stock)) delete take.like;
+  if (take.marks.length < marks) dropped.push(`圈的日子不在日 K 里或重复：${marks - take.marks.length} 个`);
+  if (take.like && !casesOf(persona).some(c => c.date === take.like!.date && c.stock === take.like!.stock)) { dropped.push("比的案例不在档案里：" + take.like.date + " " + take.like.stock); delete take.like; }
   if (!take.like) delete take.like;
-  return { take, unverified: unverifiedNumbers(takeText(take), context) };
+  return { take, unverified: unverifiedNumbers(takeText(take), context), dropped };
 }
 const takeText = (t: StockTake) => [t.line, ...t.eyes.flatMap(e => [e.see, e.say]), ...t.marks.map(m => m.note), ...t.modes.map(m => m.why), t.want, t.drop, t.like?.why ?? "", t.talk].join("\n");
 
@@ -106,9 +113,9 @@ async function generate(ctx: ServiceContext, mentorId: string, persona: MentorPe
   const brain = await brainLabelOf(ctx, llm);
   const { take, unverified } = await speak(ctx, {
     llm, session: "mentor-stock", context, message, what: "看票", outputSchema: z.toJSONSchema(stockTakeSchema) as Record<string, unknown>,
-    ...(deps.run ? { run: deps.run } : {}),
+    maxTokens: STOCK_TAKE_MAX_TOKENS, ...(deps.run ? { run: deps.run } : {}),
     accept: reply => checkStockTake(parseJson(reply), persona, facts, context),
-    spoken: v => takeText(v.take),
+    spoken: v => takeText(v.take), repaired: v => v.dropped,
   });
   const generatedAt = new Date().toISOString(), own = ownSeatsOf(persona, facts);
   const entry: StockTakeEntry = {

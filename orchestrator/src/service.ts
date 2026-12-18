@@ -26,13 +26,13 @@ import { lightChatTurn } from "./light_chat.ts";
 import { chatLengthProblem } from "./page_context.ts";
 import { NUMBER_GATE_RULE, gateNumbers } from "./number_gate.ts";
 import type { AssistantTool, ToolCite } from "./assistant_bridge.ts";
-import { presentFetchResult } from "./tool_present.ts";
+import { DETAIL_MAX, presentFetchResult, type FetchDetail } from "./tool_present.ts";
 
 import { FETCH_ENV_KEYS, RUN_ID_RE, stages as packStages, fetchEnv } from "./config.ts";
 import { researchFailure } from "./research_failure.ts";
 import { runAlerts, InsufficientRunsError } from "./alerts.ts";
 import { NOFOLLOW_FLAG, nowIso, readJson, readJsonIfExists, tailLines } from "./fsutil.ts";
-import { ChatError, REPLY_TRUNCATED, applyGate, chatSend as chatSendCore, llmProbe as llmProbeCore, parseHeadlineTranslationReply, prepareHeadlineTranslation, translateHeadlines as translateHeadlinesCore, type HeadlineTranslationResult, type LlmProbeResult } from "./chat.ts";
+import { ChatError, REPLY_TRUNCATED, applyGate, chatSend as chatSendCore, type ChatSendOptions, llmProbe as llmProbeCore, parseHeadlineTranslationReply, prepareHeadlineTranslation, translateHeadlines as translateHeadlinesCore, type HeadlineTranslationResult, type LlmProbeResult } from "./chat.ts";
 import { DirectTransportError, chatCompletion } from "./engines/direct_transport.ts";
 import { REQUEST_LLM_META_VAR, RUNTIME_KEY_VAR, assertExecutionMode, defaultLlm, requestLlmMeta, resolveDirectProvider, resolveRuntimeProvider, resolveSelectedRuntime, runtimeBrainLabel, runtimeSourceFingerprint, RuntimeProviderError, templateMatrix, type LlmOverride, type DefaultSourceOptions } from "./runtime_provider.ts";
 import { promptRef, renderPrompt } from "./prompt_catalog.ts";
@@ -270,6 +270,34 @@ export function listEndpoints(ctx: ServiceContext, filter: { layer?: string; mar
       // 缺省视为 ui:绝大多数端点本来就是给人看的,只有显式标了别的才被挡
       && (!filter.for_ui || (e.exposure ?? "ui") === "ui"))
     .map((e) => ({ id: e.id, title: e.title, layer: e.layer, market: e.market, source: e.source, compliance: e.compliance, symbol_kind: e.symbol_kind, stages: e.stages ?? {}, enabled: e.enabled !== false, auth_env: e.auth_env, computed: e.computed === true, notes: e.notes, args: e.args }));
+}
+
+/** 标题括号前那一段(括号里是说明) */
+const shortTitle = (t: string | undefined) => String(t ?? "").split(/[(（]/)[0]!.trim();
+
+/**
+ * 给对话助手看的端点目录(页面、MCP 用的 listEndpoints 不变)。
+ * 🔴 整份目录六七万字,超过单次结果上限会被整份拒给、白跑一轮;每次新塞进去的字都按全价计费。所以:
+ *    不带关键词 = 按层分组、只列编号和短标题;带关键词 = 只回匹配的(最多 20 个):编号、完整标题、参数和默认值、说明的开头一句。
+ */
+export function assistantEndpointList(ctx: ServiceContext, filter: { q?: string; market?: string } = {}): unknown {
+  const all = listEndpoints(ctx, { market: filter.market, enabled_only: true });
+  const words = String(filter.q ?? "").toLowerCase().split(/[\s,，、]+/).filter(Boolean).slice(0, 8);
+  if (!words.length) {
+    const layers: Record<string, string[]> = {};
+    for (const e of all) (layers[e.layer || "其他"] ??= []).push(`${e.id} ${shortTitle(e.title)}`);
+    return { total: all.length, layers, hint: "带 q（关键词，可空格分开几个）再查一次，能看到参数和说明。" };
+  }
+  const scored = all.map((e) => {
+    const hay = `${e.id} ${e.title ?? ""} ${e.source ?? ""} ${e.layer ?? ""}`.toLowerCase();
+    return { e, hits: words.filter((w) => hay.includes(w)).length };
+  }).filter((x) => x.hits > 0).sort((a, b) => b.hits - a.hits);
+  const picked = scored.slice(0, 20).map(({ e }) => ({
+    id: e.id, title: e.title, market: e.market, symbol_kind: e.symbol_kind,
+    ...(e.args && Object.keys(e.args).length ? { args: e.args } : {}),
+    ...(e.notes ? { notes: e.notes.length > 120 ? `${e.notes.slice(0, 120)}…` : e.notes } : {}),
+  }));
+  return { matched: scored.length, endpoints: picked, ...(scored.length > picked.length ? { note: `匹配 ${scored.length} 个，只给了最相关的 ${picked.length} 个；换更具体的关键词。` } : {}) };
 }
 
 export function endpointDef(ctx: ServiceContext, id: unknown): EndpointDef {
@@ -1782,8 +1810,8 @@ export async function debateAdvance(ctx: ServiceContext, req: { id: string; llm?
       { repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot, python: ctx.python, signal,
         onState: state => progress?.({ type: "state", state }), onPreview: (stage, text) => progress?.({ type: "preview", stage, text }) },
       { id: String(req.id), sourceFingerprint, ...(req.stageId ? { stageId: req.stageId } : {}) },
-      llm ? async (message, session, signal, timeoutMs) => (await chatSendCore(
-        { repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot, python: ctx.python, persistent: false, preambleText: debatePreamble(), thinkingEnabled: false, reasoningEffort: "low", maxMessage: MAX_DEBATE_MESSAGE, timeoutMs: timeoutMs ?? DEBATE_TURN_TIMEOUT_MS, signal,
+      llm ? async (message, session, signal, timeoutMs, maxTokens) => (await chatSendCore(
+        { repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot, python: ctx.python, persistent: false, preambleText: debatePreamble(), thinkingEnabled: false, reasoningEffort: "low", ...(maxTokens ? { maxTokens } : {}), maxMessage: MAX_DEBATE_MESSAGE, timeoutMs: timeoutMs ?? DEBATE_TURN_TIMEOUT_MS, signal,
           onPreview: text => progress?.({ type: "preview", stage: req.stageId ?? "", text }) },
         { message, session, llm },
       )).reply : undefined,
@@ -1897,7 +1925,7 @@ export async function debateBackground(ctx: ServiceContext, req: Parameters<type
  * 垂类视图里要调 AI(一轮、全新会话、不留记忆)时用:来源检查、来源指纹、单条上限和超时都和多空辩论同一套。
  * 在取数之前调 —— 没接 AI 就别白取一遍数。
  */
-export async function agentTurnFor(ctx: ServiceContext, req: { llm?: unknown; executionMode?: unknown }): Promise<{
+export async function agentTurnFor(ctx: ServiceContext, req: { llm?: unknown; executionMode?: unknown }, controls: Pick<ChatSendOptions, "apiDefaults" | "maxTokens"> = {}): Promise<{
   fingerprint: string;
   /** 落盘时记的大脑标识(runtimeBrainLabel):不含地址和 key */
   brain: string;
@@ -1920,7 +1948,7 @@ export async function agentTurnFor(ctx: ServiceContext, req: { llm?: unknown; ex
         throw new ServiceError("ai_source_changed", "开工以后 AI 来源改了(后台默认换了别家,或换了模型 / key);这次就停在这里,没写完的请重新开始");
       }
       return (await chatSendCore(
-        { repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot, python: ctx.python, persistent: false, maxMessage: MAX_DEBATE_MESSAGE, timeoutMs: DEBATE_TURN_TIMEOUT_MS, signal },
+        { repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot, python: ctx.python, persistent: false, maxMessage: MAX_DEBATE_MESSAGE, timeoutMs: DEBATE_TURN_TIMEOUT_MS, signal, ...controls },
         { message, session, llm },
       )).reply;
     },
@@ -2237,7 +2265,7 @@ export function assistantTools(ctx: ServiceContext, llm?: LlmOverride, proposals
   const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
   const id = z.string().min(1).max(100);
   const empty = z.object({}).strict();
-  return [
+  const core = [
     tool("search_web", "联网搜索公开网页，返回真实链接和摘录。搜索摘要仅是线索，重要内容继续 read_web_page 核对。", z.object({ query: z.string().min(1).max(500), limit: z.number().int().min(1).max(10).default(5) }).strict(),
       (a, signal) => retrievePublicWeb(ctx, { action: "search", ...a }, signal),
       (a, r) => {
@@ -2251,9 +2279,11 @@ export function assistantTools(ctx: ServiceContext, llm?: LlmOverride, proposals
         const url = typeof v.url === "string" ? v.url : a.url;
         return { label: "读取网页", links: [{ title: "", url }], ...(typeof v.fetched_at === "string" ? { as_of: v.fetched_at } : {}), ...(v.truncated === true ? { partial: true } : {}) };
       }),
-    tool("list_endpoints", "发现产品数据源及参数，先查询再取数。", z.object({ q: z.string().max(200).optional(), market: z.string().max(20).optional() }).strict(), (a) => listEndpoints(ctx, a)),
-    tool("fetch_endpoint", "调用数据源获取最新数据，保留 evidence、期间、单位和 errors；partial 不等于完整。", z.object({ endpoint: id, symbol: z.string().max(40).optional(), args: z.record(z.string(), z.unknown()).optional() }).strict(),
-      (a, signal) => fetchEndpoint(ctx, { ...a, session: `chat-${crypto.randomUUID()}`, consistency: { mode: "fresh" }, signal }),
+    tool("list_endpoints", "查找产品数据源。不带 q 只列编号和标题；带 q（关键词）时给出匹配的数据源及参数说明。", z.object({ q: z.string().max(200).optional(), market: z.string().max(20).optional() }).strict(), (a) => assistantEndpointList(ctx, a)),
+    tool("fetch_endpoint", "调用数据源获取最新数据。有整份摘要的数据源默认只给摘要；要逐条明细时带 detail.match（关键词：名称、代码、字段名）只取匹配的几条。保留 evidence 编号、期间、单位和 errors；partial 不等于完整。",
+      z.object({ endpoint: id, symbol: z.string().max(40).optional(), args: z.record(z.string(), z.unknown()).optional(),
+        detail: z.object({ match: z.array(z.string().min(1).max(40)).max(10).optional(), limit: z.number().int().min(1).max(DETAIL_MAX).optional() }).strict().optional() }).strict(),
+      ({ detail: _detail, ...a }, signal) => fetchEndpoint(ctx, { ...a, session: `chat-${crypto.randomUUID()}`, consistency: { mode: "fresh" }, signal }),
       (a, r) => {
         const def = loadRegistry(ctx.repoRoot)?.endpoints.find((e) => e.id === a.endpoint);
         const env = obj(obj(r).envelope);
@@ -2268,7 +2298,7 @@ export function assistantTools(ctx: ServiceContext, llm?: LlmOverride, proposals
           ...(Array.isArray(env.evidence) ? { count: env.evidence.length } : {}),
           ...(env.status === "partial" ? { partial: true } : {}), ...(obj(r).cached === true ? { cached: true } : {}),
         };
-      }, presentFetchResult),
+      }, (result, maxChars, a: { detail?: FetchDetail }) => presentFetchResult(result, maxChars, a.detail)),
     tool("list_runs", "列出本产品研究任务。", z.object({ limit: z.number().int().min(1).max(100).default(20) }).strict(), (a) => listRuns(ctx, a.limit)),
     tool("research_status", "查询任务真实进度，不要把启动当作完成。", z.object({ run_id: id }).strict(), (a) => researchStatus(ctx, a.run_id, 10)),
     tool("get_report", "读取已通过校验的研究报告，保留缺口说明。", z.object({ run_id: id }).strict(), (a) => getReport(ctx, a.run_id),
@@ -2294,6 +2324,10 @@ export function assistantTools(ctx: ServiceContext, llm?: LlmOverride, proposals
         return { confirmation_required: true, ...proposal, started: false };
       }),
   ];
+  // 垂类的按需查询工具排在最前:模型先看到「只取相关几行」的那个
+  const own = new Set(core.map((t) => t.name));
+  const extra = (currentPlugin().assistantTools?.(ctx) ?? []).filter((t) => !own.has(t.name));
+  return [...extra, ...core];
 }
 
 async function retrievePublicWeb(ctx: ServiceContext, input: unknown, signal: AbortSignal): Promise<unknown> {

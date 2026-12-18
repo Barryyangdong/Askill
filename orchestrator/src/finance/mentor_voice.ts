@@ -1,5 +1,7 @@
 // 人物开口前后的共同工序：拼「怎么开口」的规矩；成稿后用程序查三件事——套话、越线的话、找不到出处的数字。
-// 查出套话或越线就退回重写一次，理由写具体；数字只标出来给读者看，不因此作废整稿。
+// 程序能安全去掉的套话（句首的「综上，」、单独一句的「仅供参考。」）直接去掉，不为它重写；
+// 越线、结构不对、去不掉的套话才退回重写一次，理由写具体；数字只标出来给读者看，不因此作废整稿。
+// 每一稿写了几次、为什么重写、程序修了什么，都打一行结构化日志（event: mentor_voice），用来统计重写率。
 import { z } from "zod";
 import { renderPrompt } from "../prompt_catalog.ts";
 import { ChatError } from "../chat.ts";
@@ -35,6 +37,26 @@ const overLine = (text: string): string[] => [
   ...complianceGate(plain(text)).hits.filter(h => !JARGON.has(h.pattern)).slice(0, 2).map(h => `越线的说法（${h.pattern}：「${h.text.slice(0, 40)}」）`),
 ];
 
+/** 句首的连接套话：去掉后句子照样通，由程序删，不为它重写 */
+const OPENERS = ["综上所述", "综上", "总的来说", "总体而言", "总体来看", "综合来看", "由此可见", "不难看出", "值得注意的是"];
+/** 自成一句的空话：整句删掉不影响上下文 */
+const FILLERS = ["仅供参考", "不构成投资建议", "让我们拭目以待", "拭目以待", "保持谨慎", "理性看待"];
+const BOUNDARY = "(^|[。！？；!?;\\n])";
+const OPENER_RE = new RegExp(BOUNDARY + "\\s*(?:" + OPENERS.join("|") + ")\\s*[，,：:、]\\s*", "g");
+const FILLER_RE = new RegExp(BOUNDARY + "\\s*(?:" + FILLERS.join("|") + ")\\s*(?:[。！!；;]|(?=\\n|$))", "g");
+
+/** 程序删掉能安全删的套话；删了会让句子不通的（嵌在句子中间的）原样留着，交给口气核对 */
+export function tidyCliches(text: string): string {
+  return text.replace(OPENER_RE, "$1").replace(FILLER_RE, "$1").trim();
+}
+const tidyDeep = (v: unknown): unknown =>
+  typeof v === "string" ? tidyCliches(v) : Array.isArray(v) ? v.map(tidyDeep) :
+    v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, tidyDeep(x)])) : v;
+/** 模型交来的整稿：是 JSON 就逐个字段删套话再交回 JSON，不是就按纯文字删 */
+export function tidyReply(reply: string): string {
+  try { return JSON.stringify(tidyDeep(parseJson(reply))); } catch { return tidyCliches(reply); }
+}
+
 /** 成稿里的毛病，一条一句；空数组 = 没毛病 */
 export function voiceFaults(text: string): string[] {
   const out: string[] = [];
@@ -67,44 +89,70 @@ export function describeFault(e: unknown): string {
 
 export interface SpeakInput<T> {
   llm: Llm; session: string; context: string; message: string; timeoutMs?: number; run?: typeof lightChatTurn;
+  /** 这一稿最多写多少 token（不要思考过程，只算成品）；写到上限按截断报错，宁松勿紧 */
+  maxTokens: number;
   /** 结构化输出的 JSON Schema；不给就是纯文字 */
   outputSchema?: Record<string, unknown>;
-  /** 解析并校验；抛错 = 退回重写，错误文案会写进重写要求 */
+  /** 解析并校验；抛错 = 退回重写，错误文案会写进重写要求。能由程序修的（丢掉一条不成立的）在这里修，不抛错 */
   accept: (reply: string) => T;
   /** 取出要查口气的全部文字 */
   spoken: (value: T) => string;
+  /** 程序替这一稿修了什么（丢掉了哪几条），记进日志 */
+  repaired?: (value: T) => string[];
   /** 失败时怎么称呼这份产物：手记 / 看票 / 回话 */
   what: string;
 }
 
-/** 让人物开口：最多写两稿。第二稿仍有套话就照用，仍越线或结构不对就报错 */
+/** 一稿的写稿记录：drafts = 写了几次，rewrites = 每次重写的原因，repaired = 程序修掉的，tidied = 程序删过套话 */
+export interface VoiceLog { event: "mentor_voice"; what: string; session: string; ok: boolean; drafts: number; rewrites: string[]; repaired: string[]; tidied: boolean }
+export const logVoice = (row: VoiceLog): void => { console.log(JSON.stringify(row)); };
+
+/**
+ * 让人物开口：最多写两稿。走模型 API 时不要思考过程（按输出计费、比成品长得多），只写成品；本机 CLI 照旧按使用者自己的设置。
+ * 重写只为这几样：越线、结构不对（解析不了、必填的空了、程序修完不成立）、程序去不掉的套话；第二稿仍有套话就照用，仍越线或结构不对就报错。
+ * 重写时上下文原样在前、只在末尾加一句重写要求，模型接口能按相同前缀命中缓存。
+ */
 export async function speak<T>(ctx: ServiceContext, input: SpeakInput<T>): Promise<T> {
   const run = input.run ?? lightChatTurn;
+  const rewrites: string[] = [];
+  let tidied = false;
+  const log = (ok: boolean, drafts: number, repaired: string[] = []) => logVoice({ event: "mentor_voice", what: input.what, session: input.session, ok, drafts, rewrites, repaired, tidied });
   let error = "";
   for (let attempt = 0; attempt < 2; attempt++) {
     let reply: string;
     try {
-      const response = await run({ ...ctx, contextText: input.context, numberGate: false, skipGate: true, ...(input.outputSchema ? { outputSchema: input.outputSchema } : {}), timeoutMs: input.timeoutMs ?? 300_000 },
+      const response = await run({ ...ctx, contextText: input.context, numberGate: false, skipGate: true, apiDefaults: { thinkingEnabled: false }, maxTokens: input.maxTokens,
+        ...(input.outputSchema ? { outputSchema: input.outputSchema } : {}), timeoutMs: input.timeoutMs ?? 300_000 },
         { llm: input.llm, session: input.session, message: attempt ? input.message + "\n" + renderPrompt("finance.persona.retry", { error }) : input.message });
       reply = response.reply;
     } catch (e) {
+      log(false, attempt + 1);
       if (e instanceof ServiceError) throw e;
       // 受控错误码的文案本身就是给用户看的（没授权、额度、超时……），照实转述
       if (e instanceof ChatError) throw new ServiceError(e.code, `${input.what}没生成：${e.message}`);
       throw new ServiceError("mentor_voice_unavailable", `AI 这次没答上来，${input.what}没生成。检查「接入 AI」后再试。`);
     }
     try {
-      const value = input.accept(reply.trim());
+      const raw = reply.trim(), clean = tidyReply(raw), before = parseJsonOrNull(raw);
+      if (clean !== (before === null ? raw : JSON.stringify(before))) tidied = true;
+      const value = input.accept(clean);
       const faults = voiceFaults(input.spoken(value));
-      if (!faults.length || (attempt === 1 && !crossedLine(input.spoken(value)).length)) return value;
+      if (!faults.length || (attempt === 1 && !crossedLine(input.spoken(value)).length)) {
+        log(true, attempt + 1, input.repaired?.(value) ?? []);
+        return value;
+      }
       error = faults.join("；");
     } catch (e) {
       if (e instanceof ServiceError) throw e;
       error = describeFault(e);
     }
+    rewrites.push(error);
   }
+  log(false, 2);
   throw new ServiceError("mentor_voice_invalid", `${input.what}两次都没通过校验，没有保存：${error}。可以再试一次。`);
 }
+
+const parseJsonOrNull = (reply: string): unknown => { try { return parseJson(reply); } catch { return null; } };
 
 /** 模型常把 JSON 包在代码块里 */
 export const parseJson = (reply: string): unknown => JSON.parse(reply.replace(/^\x60\x60\x60(?:json)?\s*/i, "").replace(/\s*\x60\x60\x60$/, ""));

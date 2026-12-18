@@ -254,6 +254,8 @@ class TestThemeTree:
         assert (ss["first_seal"], ss["last_seal"]) == ("092500", "093700")
         assert (ss["prev_members"], ss["prev_still_up"], ss["continuation_rate"]) == (2, 1, 0.5)
         assert ss["broken_rate"] == round(1 / 3, 3)
+        assert [m["code"] for m in ss["broken_members"]] == ["600004"], "「炸 1」是哪一只跟着个数一起给,同一口径"
+        assert g["储能"]["broken_members"] == []
         assert g["储能"]["state"] == "今日新出现"
         assert tree["concentration"] == round(2 / 3, 3)
 
@@ -280,6 +282,7 @@ class TestThemeTree:
         tree = _tree(monkeypatch, today, prev, {"600001": "光模块"}, {"600002": "机器人"}, top=3)
         old = next(t for t in tree["themes"] if t["tag"] == "机器人")
         assert old["limit_up"] == 0 and old["broken"] == 1 and old["continuation_rate"] == 0
+        assert [m["code"] for m in old["broken_members"]] == ["600002"], "今天没涨停原因的炸板票按昨日原因归组,名单也照这个口径"
         assert old["state"] == "昨日题材未再涨停"
 
     def test_partial_yesterday_reasons_cannot_claim_brand_new_theme(self, monkeypatch):

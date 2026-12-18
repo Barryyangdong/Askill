@@ -15,6 +15,7 @@ import { maskKnownSecret } from "../agent_runner.ts";
 import { NON_PUBLIC_CODE, publicOnlyPost } from "../net_guard.ts";
 import { remotePageBaseUrlError } from "../runtime_provider.ts";
 import { currentRequestIsRemote } from "../request_origin.ts";
+import type { RequestControls, RequestEffort } from "../providers.ts";
 
 /** 一条对话消息。`tool` 角色用于把工具执行结果喂回模型。 */
 export interface ChatMessage {
@@ -58,6 +59,13 @@ export interface ChatRequest {
   tools?: ChatFunctionSpec[];
   /** 服务端结构化输出约束;provider 不支持时由调用方改走提示词,**不要在这里静默丢掉** */
   responseFormat?: Record<string, unknown>;
+  /**
+   * 这件事要想多深、最多写多长。只有 `controls`(这家模板声明的参数写法)里有对应项才会发出去;
+   * 没有模板声明的接口照旧不带这些参数。思考过程按输出计费,照着材料写的调用应当给 `effort: "none"`。
+   */
+  effort?: RequestEffort;
+  maxTokens?: number;
+  controls?: RequestControls;
   timeoutMs: number;
   /** 外部取消(编排器的 turn 超时 / 用户中止) */
   signal?: AbortSignal;
@@ -214,6 +222,16 @@ function scrubArgs(raw: string, m: (s: string) => string): string {
   return changed ? JSON.stringify(out) : raw;
 }
 
+/** 把「想多深、最多写多长」换成这家接口认的参数;模板没声明的一律不发 */
+export function controlParams(req: Pick<ChatRequest, "effort" | "maxTokens" | "controls">): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const c = req.controls;
+  if (!c) return out;
+  if (req.effort && c.effort?.[req.effort]) Object.assign(out, c.effort[req.effort]);
+  if (c.output_cap && typeof req.maxTokens === "number" && Number.isFinite(req.maxTokens) && req.maxTokens >= 1) out[c.output_cap] = Math.floor(req.maxTokens);
+  return out;
+}
+
 function joinUrl(baseURL: string, pathname: string): string {
   return `${baseURL.replace(/\/+$/, "")}/${pathname.replace(/^\/+/, "")}`;
 }
@@ -233,6 +251,7 @@ export async function chatCompletion(req: ChatRequest): Promise<ChatReply> {
     body.tool_choice = "auto";
   }
   if (req.responseFormat) body.response_format = req.responseFormat;
+  Object.assign(body, controlParams(req));
 
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(), Math.max(1_000, req.timeoutMs));

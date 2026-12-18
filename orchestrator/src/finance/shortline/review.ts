@@ -19,6 +19,8 @@
  *   之后数据补全、更新过,打开这一版时提示可以重写一版(只读快照比,不取数)。
  * 🔴 资料包只放取数层的确定性数字(和辩论同一条契约);股票名、题材名这类外部文字只在证据行里出现,剥控制字符、限长。
  * 分段跑、核对、存台账这套(launchRun 起)AI 周报(./weekly_review.ts)也用:两边只在资料包和各段提示词上不同。
+ * 只用公开数据的段(情绪周期、主线、龙头、资金)同一份资料包、同一个模型写过,再写一版时直接用上一次写好的(./review_shared.ts),
+ * 写进新的一版、照样核对;汇总段带自选和明日验证,每次重写。
  */
 import crypto from "node:crypto";
 import path from "node:path";
@@ -40,9 +42,21 @@ import { DIRECTIONS, DIRECTION_LABELS, VERIFY_METRICS, type Direction } from "./
 import { declareDocKind, userStore } from "../../user_store.ts";
 import { nowIso } from "../../fsutil.ts";
 import type { ReviewDataChange } from "../contract/shortline.ts";
+import { readShared, sharable, writeShared, type SharedPlace } from "./review_shared.ts";
 import { capRows, dataChanges, periodEnd, printOf, statusOf, upTo, validRows, type Cap, type ChangeMemo, type DataPrint, type PrintStatus } from "./review_fingerprint.ts";
 
 export const LEDGER_KIND = "shortline_review";
+/**
+ * 复盘、周报各段:照着资料包写,走模型 API 时不要思考过程(按输出计费,比成品长得多);一段成品几百字,汇总段带 json,上限留足。
+ * 本机 CLI 大脑不受影响(apiDefaults 只给模型 API)。
+ */
+export const REVIEW_CONTROLS = { apiDefaults: { thinkingEnabled: false }, maxTokens: 3000 } as const;
+/** 日复盘里只用公开数据的段(汇总段带自选和明日验证,不在里面) */
+export const SHARED_SECTIONS: readonly ReviewSectionId[] = ["cycle", "mainline", "leader", "capital"];
+/** 测试注入的大脑:只给 turn 时不复用(认不出模型);带上 brain 才按模型复用 */
+export type AgentInput = TurnFn | { turn: TurnFn; brain: string };
+export const agentOf = async (ctx: ServiceContext, body: Record<string, unknown>, given?: AgentInput): Promise<{ turn: TurnFn; brain: string }> =>
+  !given ? await agentTurnFor(ctx, body, REVIEW_CONTROLS) : typeof given === "function" ? { turn: given, brain: "" } : given;
 /** 一段资料包的上限:太长会把角色指令挤掉;超了截断并在缺口里说 */
 export const MAX_DOSSIER = 20000;
 /** 每个使用者(数据目录)同时在跑的复盘和周报上限(每段一次 AI 调用,跑满一次要几分钟) */
@@ -559,6 +573,8 @@ export interface RunSpec {
   extra: Record<string, unknown>;
   /** 这种稿用到的提示词版本(promptRef),存台账时一并记下 */
   promptRefs: string[];
+  /** 只用公开数据的段,同一份资料包再写一版时用上次写好的(见 ./review_shared.ts);不给 = 每段都重写 */
+  share?: SharedPlace;
 }
 
 /** 本进程里正在写 / 刚写完的(带资料包和取消开关);别的进程写的只在文档里 */
@@ -680,35 +696,34 @@ export function summaryInputs(s: Session): string[] {
   ];
 }
 
+/**
+ * 一段的提示词按「固定的在前、变的在后」排:模型接口按从开头起逐字相同的前缀算缓存(命中的输入便宜几十倍)。
+ * 分项段:写法与读法边界(各段一样)→ 角色(同一段每天一样)→ 日期 → 资料包 → 缺口 → 交付格式;
+ * 汇总段:角色(篇幅要求里说的「上面的格式」指它)→ 写法 → 日期 → 前面各段 → 资料包 → 缺口 → 交付格式。
+ */
 export function messageFor(s: Session, st: StageState): string {
   const def = SECTIONS.find((x) => x.id === st.id)!;
   const head = renderPrompt("finance.review.head", {
     date: s.date, unsettled_note: s.settled === false ? renderPrompt("finance.review.unsettled-note") : "",
   });
-  if (def.id === "summary") {
-    const own = s.dossiers.get("summary");
-    return [
-      head,
-      ...summaryInputs(s),
-      ...(own?.count ? [renderPrompt("finance.review.dossier", { dossier: own.text }), own.gaps.length ? renderPrompt("finance.review.gaps", { gaps: own.gaps.join("\n") }) : ""] : []),
-      renderPrompt("finance.review.role", { role: def.prompt() }),
-      rules(true),
-      renderPrompt("finance.review.delivery"),
-    ].filter(Boolean).join("\n\n");
-  }
-  const d = s.dossiers.get(def.id)!;
-  return [head, ...sectionFrame(d, def.prompt(), rules(false))].filter(Boolean).join("\n\n");
+  if (def.id === "summary") return summaryFrame(head, summaryInputs(s), s.dossiers.get("summary"), def.prompt(), rules(true));
+  return sectionFrame(head, s.dossiers.get(def.id)!, def.prompt(), rules(false));
 }
 
-/** 分项段(日复盘与周报共用):资料框、缺口、角色、写法、交付格式 */
-export function sectionFrame(d: { text: string; gaps: string[] }, role: string, rulesText: string): string[] {
-  return [
-    renderPrompt("finance.review.dossier", { dossier: d.text }),
-    d.gaps.length ? renderPrompt("finance.review.gaps", { gaps: d.gaps.join("\n") }) : "",
-    renderPrompt("finance.review.role", { role }),
-    rulesText,
-    renderPrompt("finance.review.delivery"),
-  ];
+/** 资料框和缺口(没有资料就都不放) */
+const dossierBlocks = (d: { text: string; gaps: string[]; count?: number } | undefined): string[] => (d && (d.count ?? 1) ? [
+  renderPrompt("finance.review.dossier", { dossier: d.text }),
+  d.gaps.length ? renderPrompt("finance.review.gaps", { gaps: d.gaps.join("\n") }) : "",
+] : []);
+
+/** 分项段(日复盘与周报共用):写法 → 角色 → 日期说明 → 资料框 → 缺口 → 交付格式 */
+export function sectionFrame(head: string, d: { text: string; gaps: string[] }, role: string, rulesText: string): string {
+  return [rulesText, renderPrompt("finance.review.role", { role }), head, ...dossierBlocks(d), renderPrompt("finance.review.delivery")].filter(Boolean).join("\n\n");
+}
+
+/** 汇总段(日复盘与周报共用):角色 → 写法 → 日期说明 → 前面各段 → 自己的资料框 → 缺口 → 交付格式 */
+export function summaryFrame(head: string, inputs: string[], own: Dossier | undefined, role: string, rulesText: string): string {
+  return [renderPrompt("finance.review.role", { role }), rulesText, head, ...inputs, ...dossierBlocks(own), renderPrompt("finance.review.delivery")].filter(Boolean).join("\n\n");
 }
 
 /** 日复盘用到的提示词(存台账时记下 promptRef) */
@@ -727,14 +742,18 @@ async function runStage(s: Session, st: StageState, turn: TurnFn): Promise<void>
   try {
     const message = s.spec.message(s, st);
     const key = `review-${s.id}-${st.id}`;
-    let text = await turn(message, key, signal);
+    const place = sharable(s.spec.share, st.id) ? s.spec.share : null;
+    // 上一次用同一份公开资料包、同一个模型写过这一段:直接用,下面照样核对
+    const reused = place ? readShared(place, s.date, st.id, message) : null;
+    let text = reused ?? await turn(message, key, signal);
     if (signal.aborted) throw new ServiceError("cancelled", "已停止");
-    if (!formatOk(text)) {
+    if (!reused && !formatOk(text)) {
       text = await turn(formatRetryMessage(message), `${key}-format-retry`, signal);
       if (signal.aborted) throw new ServiceError("cancelled", "已停止");
       if (!formatOk(text)) throw new ServiceError("bad_output_format", "模型没有交回可用的中文正文,已重试一次");
     }
     let body = text.trim();
+    const whole = body.length <= SECTION_TEXT_MAX;
     if (summary && s.spec.conditions) {
       const p = parseConditions(body);
       body = p.body;
@@ -755,6 +774,8 @@ async function runStage(s: Session, st: StageState, turn: TurnFn): Promise<void>
     st.cited = c.cited;
     st.unknown_cites = c.unknown;
     st.status = "done";
+    // 只存核对干净、没截断的段
+    if (place && !reused && whole && !st.audit.bad_math.length && !c.unknown.length) writeShared(place, s.date, st.id, message, body);
   } catch (e) {
     if ((e instanceof ChatError && e.code === "agent_shutdown_failed") || (e instanceof ServiceError && e.code === "ai_source_changed")) {
       // 停没停下来不确定 / AI 来源中途换了(审计 2026-10-11 Codex 范围 2 第 6 条):后面的一律不再调 AI
@@ -892,7 +913,7 @@ export async function launchRun(ctx: ServiceContext, spec: RunSpec, init: { date
  * 开一次复盘:先确认接了 AI,再取一次资料包,然后在后台一段段跑。立即返回当前状态。
  * `turn` 只给测试注入(不真去起 AI)。
  */
-export async function startReview(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal, now = new Date(), turn?: TurnFn): Promise<ReviewRun> {
+export async function startReview(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal, now = new Date(), turn?: AgentInput): Promise<ReviewRun> {
   const date = typeof body.date === "string" ? body.date : "";
   if (!validDate(date)) throw new ServiceError("bad_request", "date 要写成 YYYY-MM-DD");
   const today = localClock(now, SCHEDULE_TZ).day;
@@ -905,9 +926,9 @@ export async function startReview(ctx: ServiceContext, body: Record<string, unkn
   }
 }
 
-async function prepareReview(ctx: ServiceContext, body: Record<string, unknown>, date: string, today: string, signal: AbortSignal, now: Date, cap: Capacity, turn?: TurnFn): Promise<ReviewRun> {
+async function prepareReview(ctx: ServiceContext, body: Record<string, unknown>, date: string, today: string, signal: AbortSignal, now: Date, cap: Capacity, turn?: AgentInput): Promise<ReviewRun> {
   // 没接 AI 就别白取一遍数
-  const agent = turn ? { turn, fingerprint: "", brain: "" } : await agentTurnFor(ctx, body);
+  const agent = await agentOf(ctx, body, turn);
   const ai = aiName(body);
 
   const used = [...new Set(SECTIONS.flatMap((d) => d.sources))].filter((k) => k !== "watch");
@@ -933,7 +954,10 @@ async function prepareReview(ctx: ServiceContext, body: Record<string, unknown>,
   const gaps = [...new Set([...fetched.values()].flatMap((f) => f.gaps))];
   // 🔴 指纹只来自取数单元(全市场公开数据);自选那份是从台账挑的,不带指纹
   const prints = [...fetched.values()].flatMap((f) => f.prints ?? []);
-  const spec: RunSpec = { kind: LEDGER_KIND, group: date, noun: "复盘", message: messageFor, conditions: true, summarySkip: "前面几段都没写成,不汇总", extra: {}, promptRefs: REVIEW_PROMPT_REFS() };
+  const spec: RunSpec = {
+    kind: LEDGER_KIND, group: date, noun: "复盘", message: messageFor, conditions: true, summarySkip: "前面几段都没写成,不汇总", extra: {}, promptRefs: REVIEW_PROMPT_REFS(),
+    share: { root: ctx.dataRoot, kind: LEDGER_KIND, model: agent.brain, sections: SHARED_SECTIONS },
+  };
   return await launchRun(ctx, spec, { date, settled: emotion.settled, ai, ...(agent.brain ? { model: agent.brain } : {}), stages, gaps, dossiers, prints }, agent.turn, now, cap);
 }
 

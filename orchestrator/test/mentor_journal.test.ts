@@ -5,8 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { ladderStockLines, listMentorJournal, writeMentorJournal, type JournalDeps } from "../src/finance/mentor_journal.ts";
-import { readMentorPersona } from "../src/finance/mentor_persona.ts";
+import { JOURNAL_MAX_TOKENS, ladderStockLines, listMentorJournal, writeMentorJournal, type JournalDeps } from "../src/finance/mentor_journal.ts";
+import { personaBrief, readMentorPersona } from "../src/finance/mentor_persona.ts";
 import { mentorRoute } from "../src/finance/mentors.ts";
 import { mentorToday } from "../src/finance/mentor_market.ts";
 import { mentorShortline } from "../src/finance/mentor_shortline.ts";
@@ -207,24 +207,36 @@ test("没有人格档案的人物：读取返回 available:false，生成直接�
   assert.ok(list.mentors.every(m => m.persona === true), "在册人物都已有人格档案");
 });
 
-test("点了明细外的股票：带着错误重试一次，仍不对就报错且不落盘", async t => {
+test("点了明细外的股票：程序丢掉那一只，不为它重写；写稿记录打一行日志，记下丢了什么", async t => {
   const ctx = setup(t), date = "2026-11-30";
   const messages: string[] = [];
-  const stranger = { ...draft(), watch: [{ ...draft().watch[0], stock: "某某科技" }] };
+  const stranger = { ...draft(), watch: [{ ...draft().watch[0], stock: "某某科技" }, draft().watch[0]] };
   const run: typeof lightChatTurn = async (opts, req) => { messages.push(req.message); return answer(stranger)(opts, req); };
   const deps: JournalDeps = { run, readFrames: frames([closeFrame(date)]), fetch: sources(date), series: series([]), now };
-  await assert.rejects(writeMentorJournal(ctx, "tuixue", { date, llm }, deps),
-    (e: Error & { code?: string }) => e.code === "mentor_voice_invalid" && /不在当日个股明细里：某某科技/.test(e.message));
-  assert.equal(messages.length, 2);
-  assert.doesNotMatch(messages[0], /上一稿没通过校验/);
-  assert.match(messages[1], /上一稿没通过校验：盯的票不在当日个股明细里：某某科技/);
-  assert.equal(fs.existsSync(path.join(ctx.dataRoot, "mentor-public", "journal", "tuixue", date + ".json")), false);
+  const logged = t.mock.method(console, "log", () => {});
+  const ok = await writeMentorJournal(ctx, "tuixue", { date, llm }, deps);
+  assert.equal(messages.length, 1);
+  assert.deepEqual(ok.entry.reading.watch.map(w => w.stock), [draft().watch[0].stock]);
+  const row = logged.mock.calls.map(c => JSON.parse(String(c.arguments[0]))).find(r => r.event === "mentor_voice");
+  assert.deepEqual(row, { event: "mentor_voice", what: "手记", session: "mentor-journal", ok: true, drafts: 1, rewrites: [], repaired: ["盯的票不在当日个股明细里：某某科技"], tidied: false });
+});
 
-  let turn = 0;
-  const fixed: typeof lightChatTurn = async (opts, req) => answer(turn++ ? draft() : stranger)(opts, req);
-  const ok = await writeMentorJournal(ctx, "tuixue", { date, llm }, { ...deps, run: fixed });
-  assert.equal(turn, 2);
-  assert.equal(ok.versions, 1);
+test("越线才退回重写：带着具体理由重写一次，仍越线就报错且不落盘；重写记进日志", async t => {
+  const ctx = setup(t), date = "2026-11-30";
+  const messages: string[] = [];
+  const crossed = { ...draft(), avoid: "这票我建议你买入，目标价 20 元。" };
+  const run: typeof lightChatTurn = async (opts, req) => { messages.push(req.message); return answer(crossed)(opts, req); };
+  const deps: JournalDeps = { run, readFrames: frames([closeFrame(date)]), fetch: sources(date), series: series([]), now };
+  const logged = t.mock.method(console, "log", () => {});
+  await assert.rejects(writeMentorJournal(ctx, "tuixue", { date, llm }, deps),
+    (e: Error & { code?: string }) => e.code === "mentor_voice_invalid" && /目标价/.test(e.message));
+  assert.equal(messages.length, 2);
+  assert.match(messages[1], /上一稿没通过校验：.*目标价/);
+  assert.equal(fs.existsSync(path.join(ctx.dataRoot, "mentor-public", "journal", "tuixue", date + ".json")), false);
+  const row = logged.mock.calls.map(c => JSON.parse(String(c.arguments[0]))).find(r => r.event === "mentor_voice");
+  assert.equal(row.ok, false);
+  assert.equal(row.drafts, 2);
+  assert.equal(row.rewrites.length, 2);
 });
 
 test("成稿里资料中没有的数字列出来，不作废整稿", async t => {
@@ -329,4 +341,16 @@ test("两个进程：别的进程在写同一篇时不重复调 AI，等它写�
   const own = await again;
   assert.equal(calls, 1, "别的进程没写成:自己写");
   assert.equal(own.versions, 2);
+});
+
+test("手记请求：不要思考、带最多写多少；人格档案在最前且不带做过的案例（和看票、聊天共用同一段开头）", async t => {
+  const ctx = setup(t), date = "2026-11-30";
+  let seen: { context: string; thinking?: boolean; maxTokens?: number } | undefined;
+  const run: typeof lightChatTurn = async (opts, req) => { seen = { context: opts.contextText ?? "", thinking: opts.apiDefaults?.thinkingEnabled, maxTokens: opts.maxTokens }; return answer({ ...draft(), watch: [] })(opts, req); };
+  t.mock.method(console, "log", () => {});
+  await writeMentorJournal(ctx, "tuixue", { date, llm }, { run, readFrames: frames([closeFrame(date)]), fetch: sources(date), series: series([]), now });
+  assert.equal(seen!.thinking, false);
+  assert.equal(seen!.maxTokens, JOURNAL_MAX_TOKENS);
+  assert.ok(seen!.context.startsWith("＝＝ 人格档案 ＝＝\n" + personaBrief(persona, { cases: false }) + "\n"));
+  assert.doesNotMatch(seen!.context, /【做过的案例】/);
 });

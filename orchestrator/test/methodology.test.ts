@@ -44,8 +44,12 @@ test("每个阶段的提示词都带上真仓库的研究宪法与本阶段手�
       assert.ok(!prompt.includes(`name: ${name}\n`), `${stage}:${name} 的 frontmatter 不该进提示词`);
       assert.ok(body.includes("# ") && prompt.includes(body.split("\n").find((l) => l.startsWith("# "))!), `${stage}:${name} 正文没进来`);
     }
-    // 方法论在施工说明之后、阶段施工单之前:先立规矩,再派活
+    // 方法论在施工说明之后、阶段施工单之前:先立规矩,再派活;计算契约在通用手册前,本阶段手册在通用手册后
     assert.ok(prompt.indexOf("<<<CONSTITUTION_BEGIN>>>") > prompt.indexOf("【执行环境】"));
+    assert.ok(prompt.indexOf("<<<CALC_SPEC_END>>>") < prompt.indexOf("<<<SKILL_BEGIN company-research>>>"));
+    for (const name of (STAGE_SKILLS[stage] ?? []).filter((n) => n !== "company-research")) {
+      assert.ok(prompt.indexOf(`<<<SKILL_BEGIN ${name}>>>`) > prompt.indexOf("<<<SKILL_END company-research>>>"), `${stage}:本阶段手册应在通用手册之后`);
+    }
     assert.ok(prompt.indexOf("<<<CONSTITUTION_END>>>") < prompt.indexOf(`【阶段 `) || !prompt.includes("【阶段 "), stage);
   }
 });
@@ -142,4 +146,30 @@ test("港股 / 美股运行换一份施工单:财务只认按公告日筛过的�
     const p = buildStagePrompt(stage as Stage, cn, { attempt: 0 });
     assert.ok(!p.includes("(港美股)】") && p.includes("你正在执行 A 股个股研究"), `A 股 ${stage}`);
   }
+});
+
+test("缓存友好的顺序:任意两个阶段共用「执行规则 + 宪法 + 计算契约 + 通用手册」这段前缀,同一阶段换个运行共用到施工单,补跑与首次共用整段", () => {
+  const lcp = (a: string, b: string) => { let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++; return i; };
+  const ledger = { a: { script: "fetch_quote", status: "ok" } } as never;
+  const runA = makeConfig({ symbol: "600519", market: "SH", repoRoot: REPO, runId: "cache-a" });
+  const runB = { ...makeConfig({ symbol: "000066", market: "SZ", repoRoot: REPO, runId: "cache-b" }), knowledge: { as_of: "2026-12-01", text: "旧档案" } };
+  const a = stages().map((s) => buildStagePrompt(s as Stage, runA, { attempt: 0, ledger }));
+  const b = stages().map((s) => buildStagePrompt(s as Stage, runB, { attempt: 0 }));
+  // 公共前缀至少要盖住通用手册的结束分隔符
+  const commonEnd = a[0]!.indexOf("<<<SKILL_END company-research>>>") + "<<<SKILL_END company-research>>>".length;
+  assert.ok(commonEnd > a[0]!.indexOf("<<<CALC_SPEC_END>>>") && a[0]!.indexOf("<<<CALC_SPEC_END>>>") > a[0]!.indexOf("<<<CONSTITUTION_END>>>"));
+  for (let i = 0; i < a.length; i++) {
+    for (let j = 0; j < a.length; j++) {
+      if (i !== j) assert.ok(lcp(a[i]!, b[j]!) >= commonEnd, `${stages()[i]} 与另一运行的 ${stages()[j]} 公共前缀不够长`);
+    }
+    // 同一阶段、不同运行:前缀一直共用到施工单正文
+    const stageHead = a[i]!.indexOf("【阶段 ");
+    assert.ok(stageHead > commonEnd && lcp(a[i]!, b[i]!) > stageHead, `${stages()[i]} 跨运行前缀没覆盖到施工单`);
+    // 每次都变的内容都在施工单之后
+    for (const v of ["cache-a", "600519", "fetch_quote=ok"]) assert.ok(a[i]!.indexOf(v) > stageHead, `${stages()[i]}:${v} 跑到了固定内容前面`);
+  }
+  // 补跑:首条提示词就是第一次的全文 + 校验错误(错误清单在最后)
+  const first = buildStagePrompt("financials", runA, { attempt: 0, ledger, stageStatusSoFar: { profile: "complete" } });
+  const retry = buildStagePrompt("financials", runA, { attempt: 1, ledger, stageStatusSoFar: { profile: "complete" }, validatorErrors: ["缺 calc quarterize"] });
+  assert.ok(retry.startsWith(first) && retry.trimEnd().endsWith("缺 calc quarterize"));
 });

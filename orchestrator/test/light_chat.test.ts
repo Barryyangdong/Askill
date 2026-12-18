@@ -54,3 +54,15 @@ test("WorkBuddy 原生结构化工具的 data 包装遵循本轮要求的根结�
     assert.deepEqual(JSON.parse(result.reply),expected);
   }
 });
+
+test("轻任务默认只让模型 API 不要思考；本机 CLI 的思考设置不动；调用方给了档位就照它", async () => {
+  const seen: Array<{ thinkingEnabled?: boolean; reasoningEffort?: string; apiDefaults?: unknown; maxTokens?: number }> = [];
+  const run = (extra: Record<string, unknown>) => lightChatTurn({ repoRoot: "/unused", ...extra }, { llm: { provider: "cli-codebuddy" }, message: "写一句" },
+    async (opts) => { seen.push({ thinkingEnabled: opts.thinkingEnabled, reasoningEffort: opts.reasoningEffort, apiDefaults: opts.apiDefaults, maxTokens: opts.maxTokens }); return { session: "t", reply: "好", redacted: 0, duration_ms: 0 }; });
+  await run({});
+  await run({ reasoningEffort: "medium" });
+  await run({ thinkingEnabled: true, maxTokens: 900 });
+  assert.deepEqual(seen[0], { thinkingEnabled: undefined, reasoningEffort: undefined, apiDefaults: { thinkingEnabled: false }, maxTokens: undefined }, "CLI 不收到 thinkingEnabled:false");
+  assert.equal(seen[1]!.reasoningEffort, "medium");
+  assert.deepEqual(seen[2], { thinkingEnabled: true, reasoningEffort: undefined, apiDefaults: { thinkingEnabled: false }, maxTokens: 900 });
+});

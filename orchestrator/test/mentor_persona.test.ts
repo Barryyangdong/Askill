@@ -64,3 +64,13 @@ test("交割单里的实际做法进了档案和人格正文，言行不一的�
   delete legacy.behavior;
   assert.deepEqual(personaSchema.parse(legacy).behavior, []);
 });
+
+test("做过的案例单列在人格正文最后；手记不带案例，看票、聊天带，案例之前的部分逐字相同（同一个人的几次请求共用前缀）", () => {
+  const persona = readMentorPersona(root, "tuixue")!;
+  const full = personaBrief(persona), lean = personaBrief(persona, { cases: false });
+  const c = persona.modes.flatMap(m => m.cases)[0]!;
+  assert.ok(full.includes(c.date + " " + c.stock));
+  assert.ok(!lean.includes("【做过的案例】"));
+  assert.ok(full.startsWith(lean + "\n\n【做过的案例】"));
+  assert.ok(full.indexOf("【做过的案例】") > full.indexOf("开口样例"));
+});

@@ -41,6 +41,8 @@ const DAYS_LISTED = 20;
 const RECENT_DAYS = 10;
 const EARLIER_DAYS = 3;
 const SECOND_BOARD_LIMIT = 20;
+/** 一篇手记最多写多少 token：成品 JSON 约 2 千 token（各字段上限加起来约 4 千字），留足余量 */
+export const JOURNAL_MAX_TOKENS = 5000;
 const pending = new Map<string, Promise<{ entry: JournalEntry; versions: number }>>();
 /** 别的进程在写同一篇时最多等多久(一稿两次尝试、每次至多五分钟) */
 const JOURNAL_WAIT_MS = 11 * 60_000;
@@ -244,12 +246,12 @@ async function generate(ctx: ServiceContext, mentorId: string, persona: MentorPe
   const { input, gaps, reviewOf } = await gather(ctx, mentorId, persona, frame, deps, now);
   const { context, message } = buildPersonaReadingPrompt(input);
   const brain = await brainLabelOf(ctx, llm);
-  // 手记提示词近两万字，本机订阅 Agent 写一稿常要两三分钟；默认两分钟会在快写完时被截断
+  // 本机订阅 Agent 写一稿常要两三分钟；默认两分钟会在快写完时被截断
   const checked = await speak(ctx, {
     llm, session: "mentor-journal", context, message, what: "手记", outputSchema: z.toJSONSchema(personaReadingSchema) as Record<string, unknown>,
-    ...(deps.run ? { run: deps.run } : {}),
+    maxTokens: JOURNAL_MAX_TOKENS, ...(deps.run ? { run: deps.run } : {}),
     accept: reply => checkPersonaReading(parseJson(reply), input),
-    spoken: c => spokenReading(c.reading),
+    spoken: c => spokenReading(c.reading), repaired: c => c.dropped,
   });
   const generatedAt = new Date().toISOString();
   // 只固定原始天梯中唯一匹配的代码，不用当前同名证券倒推历史。
