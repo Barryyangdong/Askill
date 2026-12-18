@@ -23,6 +23,11 @@ export interface AssistantTool {
   run: (args: never, signal: AbortSignal) => unknown | Promise<unknown>;
   /** 这次调用用到了什么来源(界面「本轮来源」用);失败时 result 是 undefined。不提供 = 这个工具不算来源 */
   cite?: (args: never, result: unknown) => ToolCite | null | undefined;
+  /**
+   * 交给模型看的样子(去掉重复和内部字段;放不下时自己裁,并写明裁了多少)。maxChars 是这一次的上限。
+   * 只改模型看到的文本:来源说明和失败判定仍按 run 的原始结果算。不提供 = 原样给。
+   */
+  present?: (result: unknown, maxChars: number) => unknown;
 }
 
 
@@ -81,7 +86,7 @@ function citeOf(tool: AssistantTool | undefined, args: unknown, result: unknown)
 
 /** 每轮最多执行几次工具 */
 export const MAX_TOOL_CALLS_PER_TURN = 30;
-/** 单次结果的缺省上限(字符)。超了不截断(坏 JSON 只会更糊涂),而是告诉模型缩小范围 */
+/** 单次结果的缺省上限(字符)。超了不在中间硬切(坏 JSON 只会更糊涂):工具有 present 的由它按条裁剪,裁不下或没有 present 的告诉模型缩小范围 */
 export const MAX_TOOL_RESULT_CHARS = 120_000;
 
 export type ToolCallOutcome =
@@ -150,7 +155,12 @@ export function createToolExecutor(tools: AssistantTool[], signal: AbortSignal,
         parsed = args;
         const result = await tool.run(args as never, signal);
         if (signal.aborted) throw new Error("turn_finished");
-        const text = JSON.stringify(result);
+        let shown: unknown = result;
+        if (tool.present) {
+          // 整理出错不连累这次调用:退回原样,由下面的大小检查兜底
+          try { shown = tool.present(result, cap); } catch { shown = result; }
+        }
+        const text = JSON.stringify(shown);
         if (text.length > cap) {
           const cite = citeOf(tool, args, undefined);
           receipts.push({ name, ok: false, duration_ms: Date.now() - start, ...(cite ? { cite } : {}) });

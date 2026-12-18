@@ -26,6 +26,7 @@ import { lightChatTurn } from "./light_chat.ts";
 import { chatLengthProblem } from "./page_context.ts";
 import { NUMBER_GATE_RULE, gateNumbers } from "./number_gate.ts";
 import type { AssistantTool, ToolCite } from "./assistant_bridge.ts";
+import { presentFetchResult } from "./tool_present.ts";
 
 import { FETCH_ENV_KEYS, RUN_ID_RE, stages as packStages, fetchEnv } from "./config.ts";
 import { researchFailure } from "./research_failure.ts";
@@ -2230,7 +2231,8 @@ export async function confirmChatResearch(ctx: ServiceContext, req: { id?: unkno
 export function assistantTools(ctx: ServiceContext, llm?: LlmOverride, proposals: ResearchProposal[] = []): AssistantTool[] {
   const tool = <S extends z.ZodType>(name: string, description: string, schema: S,
     run: (args: z.output<S>, signal: AbortSignal) => unknown | Promise<unknown>,
-    cite?: (args: z.output<S>, result: unknown) => ToolCite | null): AssistantTool => ({ name, description, schema, run, ...(cite ? { cite } : {}) });
+    cite?: (args: z.output<S>, result: unknown) => ToolCite | null,
+    present?: AssistantTool["present"]): AssistantTool => ({ name, description, schema, run, ...(cite ? { cite } : {}), ...(present ? { present } : {}) });
   const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
   const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
   const id = z.string().min(1).max(100);
@@ -2266,7 +2268,7 @@ export function assistantTools(ctx: ServiceContext, llm?: LlmOverride, proposals
           ...(Array.isArray(env.evidence) ? { count: env.evidence.length } : {}),
           ...(env.status === "partial" ? { partial: true } : {}), ...(obj(r).cached === true ? { cached: true } : {}),
         };
-      }),
+      }, presentFetchResult),
     tool("list_runs", "列出本产品研究任务。", z.object({ limit: z.number().int().min(1).max(100).default(20) }).strict(), (a) => listRuns(ctx, a.limit)),
     tool("research_status", "查询任务真实进度，不要把启动当作完成。", z.object({ run_id: id }).strict(), (a) => researchStatus(ctx, a.run_id, 10)),
     tool("get_report", "读取已通过校验的研究报告，保留缺口说明。", z.object({ run_id: id }).strict(), (a) => getReport(ctx, a.run_id),
