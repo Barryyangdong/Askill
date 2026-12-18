@@ -9,24 +9,24 @@ import { ChevronDown, Plus, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { isImeComposing } from "../../../core/lib/hotkeys";
 import { DraftImpact } from "./ConditionStudy";
-import type { PanelStatus, RunSettings, BuyGroupTemplate, Indicator, TacticAst, TacticError, TacticOp } from "@/lib/tactics";
+import { CreationRun, runBlocker } from "./CreationRun";
+import { DEFAULT_RUN_SETTINGS, presetKind, type Condition, type PanelStatus, type PresetTactic, type RunSettings, type BuyGroupTemplate, type Indicator, type TacticAst, type TacticError, type TacticOp } from "@/lib/tactics";
 import { Button } from "@/components/ui/Button";
 import { Input, Select } from "@/components/ui/Field";
 import { Notice } from "@/components/ui/Notice";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
+import { Tabs } from "@/components/ui/Tabs";
 import {
   BUY_GROUP_ITEMS_MAX, BUY_GROUP_MAX, CUSTOM_EXIT_LAYERS, CUSTOM_EXIT_MAX, EXIT_MAX, EXIT_TYPES, HOLD_MAX, HOLD_RANGE, LAYERS, LAYER_MAX, OP_LABEL,
-  astToForm, catalogOf, changeIndicator, conditionErrors, fieldErrors, formToAst, holdChoices, holdToAdd, indicatorCaveat, indicatorGroups, isDirty, itemErrors,
+  astToForm, catalogOf, changeIndicator, conditionErrors, conditionToForm, draftSummary, emptyTactic, fieldErrors, formToAst, holdChoices, holdToAdd, indicatorCaveat, indicatorGroups, isDirty, itemErrors,
   isTimeIndicator, layerItems, looseErrors, newBuyGroup, timeFieldInput, timeFieldValue, unitText, TIME_MAX, TIME_MIN, newCondition, newExit, ownErrors, sessionOf, startHint, templateToGroup, valueKind, withLayerItems,
   type BuyGroupForm, type Catalog, type CondForm, type ExitForm, type LayerKey, type PickLayers, type TacticForm,
 } from "./editorModel";
 import "./tactics.css";
 
-const OFFSETS: { key: string; label: string }[] = [{ key: "0", label: "T" }, { key: "-1", label: "T−1" }, { key: "-2", label: "T−2" }];
-
 export function Errors({ items }: { items: string[] }) {
   if (!items.length) return null;
-  return <div className="mt-1 space-y-0.5">{items.map((m) => <Notice key={m} tone="error" role="alert" className="text-caption text-2">{m}</Notice>)}</div>;
+  return <div className="mt-1 space-y-0.5" data-field-error="" tabIndex={-1}>{items.map((m) => <Notice key={m} tone="error" role="alert" className="text-caption text-2">{m}</Notice>)}</div>;
 }
 
 /** 目录里的小标记：近似、自定算法 */
@@ -90,7 +90,7 @@ export function IndicatorPicker({ indicators, layer, value, onPick, only, label,
   return (
     <span className="tc-pop-anchor" ref={anchor}>
       <button type="button" aria-haspopup="listbox" aria-expanded={open} aria-label={label} onClick={() => setOpen(!open)}
-        onKeyDown={(e) => { if (e.key === "ArrowDown" && !open) { e.preventDefault(); setOpen(true); } }}
+        onKeyDown={(e) => { if (!isImeComposing(e) && e.key === "ArrowDown" && !open) { e.preventDefault(); setOpen(true); } }}
         className="inline-flex h-7 max-w-[13rem] items-center gap-1 rounded border border-line-strong bg-selected px-2 text-caption text-1 hover:bg-layer">
         <span className="truncate">{current?.label ?? (value || "选指标")}</span><ChevronDown className="h-3 w-3 shrink-0 text-3" strokeWidth={1.75} />
       </button>
@@ -119,8 +119,10 @@ function TimeField({ label, value, onChange }: { label: string; value: string; o
 }
 
 /** 一条条件：指标 / 参数 / 比较符 / 值 / 取哪一天 / 删除。战法的四层和模式的仓位档位、启用条件、风控规则都用它 */
-export function ConditionRow({ c, indicators, catalog, layer, errors, only, ops, plain, onChange, onRemove }: {
+export function ConditionRow({ c, indicators, catalog, layer, errors, only, ops, plain, screening, onChange, onRemove }: {
   c: CondForm; indicators: readonly Indicator[]; catalog: Catalog; layer: PickLayers; errors: string[];
+  /** 仅选股层以选股日为基准，卖出和模式规则使用各自的判断日。 */
+  screening?: boolean;
   /** 这个位置只认其中几个比较符（开仓判定的判据没有「介于」） */
   ops?: readonly TacticOp[];
   /** 只取当天的读数：不给「取哪一天」，也不列别的层 */
@@ -140,7 +142,7 @@ export function ConditionRow({ c, indicators, catalog, layer, errors, only, ops,
       <div className="tc-cond">
         <IndicatorPicker indicators={indicators} layer={layer} only={only} others={!plain} value={c.ind} label="指标" onPick={(i) => onChange(changeIndicator(c, i))} />
         {ind?.param && (
-          <label className="inline-flex items-center gap-1 text-caption text-3">N
+          <label className="inline-flex items-center gap-1 text-caption text-3">{ind.param.label.includes("分钟") ? "分钟数" : ind.param.label.includes("板") ? "板数" : "天数"}
             <Input size="sm" className="num w-14" inputMode="numeric" aria-label={`${name} 的参数 N（${ind.param.min} 到 ${ind.param.max}）`}
               title={`${ind.param.label}，${ind.param.min} 到 ${ind.param.max}`} value={c.param} onChange={(e) => onChange({ ...c, param: e.target.value })} />
           </label>
@@ -178,7 +180,12 @@ export function ConditionRow({ c, indicators, catalog, layer, errors, only, ops,
           </span>
         )}
         {kind === "text" && <Input size="sm" className="w-48" aria-label={`${name} 的值`} placeholder={c.op === "is" ? "一个题材词" : "多个用顿号隔开"} value={c.a} onChange={(e) => onChange({ ...c, a: e.target.value })} />}
-        {ind?.offsets && !plain && <SegmentedToggle label={`${name} 取哪一天`} value={String(c.offset)} options={OFFSETS} onChange={(v) => onChange({ ...c, offset: Number(v) as 0 | -1 | -2 })} />}
+        {ind?.offsets && !plain && <Select size="sm" aria-label={`${name} 取哪一天`} value={c.offset}
+          onChange={e => onChange({ ...c, offset: Number(e.target.value) as CondForm["offset"] })}>
+          <option value="0">{screening ? "选股当天" : "判断当天"}</option>
+          <option value="-1">上个交易日</option>
+          <option value="-2">上上个交易日</option>
+        </Select>}
         <button type="button" onClick={onRemove} aria-label={`删掉条件：${name}`} title="删掉这条" className="ml-auto rounded p-1 text-3 hover:bg-layer hover:text-1"><X className="h-3.5 w-3.5" strokeWidth={1.75} /></button>
       </div>
       {caveat && <p className="pb-1 text-micro leading-5 text-3">{caveat}</p>}
@@ -208,7 +215,7 @@ function Layer({ layerKey, form, indicators, catalog, errors, onForm }: {
       </div>
       {locked && !items.length ? <p className="text-caption text-3">选股范围是「独立个股」，这一层不用填。</p> : <>
         {items.map((c, i) => (
-          <ConditionRow key={c.key} c={c} indicators={indicators} catalog={catalog} layer={def.layer} errors={conditionErrors(errors, layerKey, i)}
+          <ConditionRow key={c.key} c={c} screening indicators={indicators} catalog={catalog} layer={def.layer} errors={conditionErrors(errors, layerKey, i)}
             onChange={(next) => setItems(items.map((x) => (x.key === c.key ? next : x)))} onRemove={() => setItems(items.filter((x) => x.key !== c.key))} />
         ))}
         {!items.length && <p className="text-caption text-3">{layerKey === "timing" ? "不限，每个交易日都选。" : "还没有条件。"}</p>}
@@ -270,7 +277,7 @@ function BuyGroups({ form, indicators, catalog, errors, templates, onForm }: {
     <section className="tc-section" aria-label="盘中买点组">
       <div className="tc-section-head">
         <h4 className="text-body font-semibold text-1">盘中买点组</h4><span className="num text-caption text-3">{groups.length}/{BUY_GROUP_MAX}</span>
-        <span className="text-caption text-3">不填就按下面的开盘或收盘买；填了就在 T+1 盘中逐分钟判，任一组满足即买，组内要同一分钟全部满足</span>
+        <span className="text-caption text-3">选填。下一个交易日盘中逐分钟检查，组内条件要在同一分钟全部满足。任一组触发后，下一分钟尝试买入。</span>
       </div>
       {groups.map((g, i) => {
         const base = `buy_groups[${i}]`;
@@ -351,7 +358,7 @@ function HoldAdd({ current, onAdd }: { current: readonly number[]; onAdd: (d: nu
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5">
       <Input size="sm" className="num w-14" inputMode="numeric" aria-label={`加一档持有天数（${HOLD_RANGE[0]} 到 ${HOLD_RANGE[1]}）`} placeholder="天数" value={text}
-        onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} />
+        onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (!isImeComposing(e) && e.key === "Enter") { e.preventDefault(); add(); } }} />
       <Button size="sm" variant="ghost" icon={<Plus />} disabled={typeof result !== "number"} onClick={add}>加一档</Button>
       {typeof result === "string" && <span className="text-caption text-3">{result}</span>}
     </span>
@@ -388,7 +395,8 @@ export function TacticEditorForm({ form, indicators, errors, templates = [], onF
         </Row>
       </section>
 
-      <p className="tc-part">买入规则 · T 日收盘后选股</p>
+      <p className="tc-part">选股当天收盘后筛选，下一个交易日再模拟买入。</p>
+      <p className="mt-1 text-caption leading-5 text-2">例如周一选股，若没有节假日，上个交易日是上周五，上上个交易日是上周四。只数交易日，周末和休市日都跳过。</p>
       {LAYERS.map((l) => <Layer key={l.key} layerKey={l.key} form={form} indicators={indicators} catalog={catalog} errors={errors} onForm={onForm} />)}
 
       <section className="tc-section" aria-label="每天取前几只">
@@ -396,7 +404,7 @@ export function TacticEditorForm({ form, indicators, errors, templates = [], onF
         <Row label="排序依据" errors={[...fieldErrors(errors, "rank.by"), ...fieldErrors(errors, "rank.param")]}>
           <IndicatorPicker indicators={indicators} layer="stock" value={form.rank.by} label="排序依据" only={(i) => i.rankable} others={false}
             onPick={(i) => onForm({ ...form, rank: { ...form.rank, by: i.id, param: i.param ? String(i.param.default) : "" } })} />
-          {rankInd?.param && <label className="inline-flex items-center gap-1 text-caption text-3">N<Input size="sm" className="num w-14" inputMode="numeric" aria-label="排序依据的参数 N" value={form.rank.param} onChange={(e) => onForm({ ...form, rank: { ...form.rank, param: e.target.value } })} /></label>}
+          {rankInd?.param && <label className="inline-flex items-center gap-1 text-caption text-3">天数<Input size="sm" className="num w-14" inputMode="numeric" aria-label="排序依据的参数 N" value={form.rank.param} onChange={(e) => onForm({ ...form, rank: { ...form.rank, param: e.target.value } })} /></label>}
           <SegmentedToggle label="排序方向" value={form.rank.dir} options={[{ key: "desc", label: "从大到小" }, { key: "asc", label: "从小到大" }]} onChange={(v) => onForm({ ...form, rank: { ...form.rank, dir: v } })} />
         </Row>
         <Row label="取前" errors={[...fieldErrors(errors, "rank.top"), ...fieldErrors(errors, "rank.dir")]}>
@@ -404,8 +412,8 @@ export function TacticEditorForm({ form, indicators, errors, templates = [], onF
           <span className="text-caption text-3">只（1 到 50）</span>
           <Select size="sm" aria-label="连续去重" value={form.rank.dedupe ?? (form.rank.skip_prev_selected ? "passed" : "none")}
             onChange={e => onForm({ ...form, rank: { ...form.rank, dedupe: e.target.value as TacticAst["rank"]["dedupe"], skip_prev_selected: e.target.value !== "none" } })}>
-            <option value="passed">排除昨日曾达标</option>
-            <option value="ranked">排除昨日原始前 {form.rank.top} 名</option>
+            <option value="passed">排除上个交易日达标的股票</option>
+            <option value="ranked">排除上个交易日原始前 {form.rank.top} 名</option>
             <option value="none">不去重</option>
           </Select>
         </Row>
@@ -417,7 +425,7 @@ export function TacticEditorForm({ form, indicators, errors, templates = [], onF
         <div className="tc-section-head"><h4 className="text-body font-semibold text-1">回测成交</h4></div>
         <Row label="买入" errors={fieldErrors(errors, "fill.at")}>
           <SegmentedToggle label="买入时点" value={intraday ? "intraday" : form.fill.at} disabled={form.buy_groups.length > 0}
-            options={[{ key: "open", label: "T+1 开盘" }, { key: "close", label: "T+1 收盘" }, { key: "intraday", label: "盘中触发后下一分钟成交" }]}
+            options={[{ key: "open", label: "下个交易日开盘" }, { key: "close", label: "下个交易日收盘" }, { key: "intraday", label: "盘中触发后下一分钟成交" }]}
             onChange={(v) => onForm({ ...form, fill: { ...form.fill, at: v } })} />
           <Check on={form.fill.skip_limit_open} onChange={(v) => onForm({ ...form, fill: { ...form.fill, skip_limit_open: v } })}>{intraday ? "下一分钟开在涨停价视为买不进，继续等下一次触发" : form.fill.at === "open" ? "开盘涨停视为买不进" : "收盘涨停视为买不进"}</Check>
         </Row>
@@ -433,8 +441,9 @@ export function TacticEditorForm({ form, indicators, errors, templates = [], onF
       <section className="tc-section" aria-label="卖点">
         <div className="tc-section-head">
           <h4 className="text-body font-semibold text-1">卖点</h4><span className="num text-caption text-3">{form.exits.length}/{EXIT_MAX}</span>
-          <span className="text-caption text-3">任一触发即卖，同一类只能一条</span>
+          <span className="text-caption text-3">满足任一条件就尝试卖出，同一类只能选一条。</span>
         </div>
+        <p className="mb-1 text-caption text-2">严格回测中，收盘后才确认的条件会在下个交易日开盘尝试卖出。「当天收盘卖」只在探索回测中生效。</p>
         {form.exits.map((e, i) => {
           const def = EXIT_TYPES.find((t) => t.type === e.type);
           const base = `exits[${i}]`;
@@ -462,7 +471,7 @@ export function TacticEditorForm({ form, indicators, errors, templates = [], onF
                 </>}
                 <button type="button" aria-label={`删掉卖点：${def?.label ?? e.type}`} title="删掉这条" onClick={() => onForm({ ...form, exits: form.exits.filter((_, j) => j !== i) })} className="ml-auto rounded p-1 text-3 hover:bg-layer hover:text-1"><X className="h-3.5 w-3.5" strokeWidth={1.75} /></button>
               </div>
-              <p className="pb-1 text-micro leading-5 text-3">{def?.hint}{e.type === "board_break" && e.when === "watch" && "；断板后观察：这几个交易日内重新涨停就不卖，否则最后一天收盘卖"}</p>
+              <p className="pb-1 text-micro leading-5 text-3">{def?.hint}{e.type === "board_break" && e.when === "watch" && "。观察期内重新涨停就取消这次卖出，否则严格回测在观察期结束后的下个交易日开盘尝试卖出。"}</p>
               {e.type === "custom" && (
                 <div className="pb-1 pl-3">
                   <CondList items={e.items} base={`${base}.items`} layer={CUSTOM_EXIT_LAYERS} max={CUSTOM_EXIT_MAX} indicators={indicators} catalog={catalog} errors={errors}
@@ -508,6 +517,168 @@ export function TacticEditorForm({ form, indicators, errors, templates = [], onF
   );
 }
 
+type EditorMode = "quick" | "full";
+const hasSelection = (form: TacticForm) => form.stock.items.length > 0 || (form.scope === "theme" && form.theme.items.length > 0);
+
+const quickSettingErrors = (form: TacticForm, errors: readonly TacticError[]) => {
+  const stop = form.exits.findIndex(e => e.type === "stop_loss");
+  return errors.filter(e => e.path === "rank.top" || (stop >= 0 && e.path === `exits[${stop}].pct`));
+};
+
+const examples: { id: string; caption: string }[] = [
+  { id: "first_board", caption: "从当天首板开始" },
+  { id: "ice_turnover_first", caption: "加上大盘和换手条件" },
+  { id: "second_board", caption: "观察连续两天涨停" },
+];
+
+const filterExamples: Record<"timing" | "stock", [string, Condition][]> = {
+  timing: [
+    ["涨停不超过 35 家", { ind: "zt_count", op: "<=", value: 35 }],
+    ["跌停少于 20 家", { ind: "dt_count", op: "<", value: 20 }],
+  ],
+  stock: [
+    ["收盘涨停", { ind: "zt", op: "is", value: true }],
+    ["上个交易日未涨停", { ind: "zt", op: "is", value: false, offset: -1 }],
+    ["换手率至少 5%", { ind: "turnover", op: ">=", value: 5 }],
+    ["成交额至少 5 亿", { ind: "amount", op: ">=", value: 5 }],
+  ],
+};
+
+/** 一键添加常用条件，点说明就能在原处修改。高级设置的任一条件组不自动追加筛选。 */
+function QuickLayer({ layerKey, form, onForm, indicators, catalog, summary, errors }: {
+  layerKey: "timing" | "stock"; form: TacticForm; onForm: (f: TacticForm) => void;
+  indicators: readonly Indicator[]; catalog: Catalog; summary?: string; errors: readonly TacticError[];
+}) {
+  const { mode, items } = form[layerKey];
+  const choices = mode !== "all" || items.length >= LAYER_MAX ? [] : filterExamples[layerKey].filter(([, c]) => {
+    const ind = catalog.get(c.ind);
+    return ind?.available && ind.ops.includes(c.op) && (!c.offset || ind.offsets)
+      && !items.some(item => item.ind === c.ind && item.offset === (c.offset ?? 0));
+  });
+  return <div>
+    <details className="tc-filter">
+      <summary>
+        <strong>{layerKey === "timing" ? "什么行情才选" : "选哪些股票"}</strong>
+        <span>{summary || (layerKey === "timing" ? "不限行情" : "添加选股条件")}</span>
+        <span className="!text-accent">修改</span>
+      </summary>
+      <Layer layerKey={layerKey} form={form} indicators={indicators} catalog={catalog} errors={errors} onForm={onForm} />
+    </details>
+    {choices.length > 0 && <div className="tc-filter-add mt-2">
+      {choices.map(([text, c]) => <button key={text} type="button"
+        onClick={() => onForm(withLayerItems(form, layerKey, [...items, conditionToForm(c)]))}>＋ {text}</button>)}
+    </div>}
+  </div>;
+}
+
+function QuickCreate({ form, onForm, presets, source, catalog, settings, panel, indicators, initial, onSource, onFull, errors }: {
+  form: TacticForm; onForm: (f: TacticForm) => void; presets: readonly PresetTactic[];
+  source: PresetTactic | null; catalog: Catalog; settings: RunSettings; panel?: PanelStatus | null; indicators: readonly Indicator[]; initial: TacticAst; onSource: (preset: PresetTactic) => void; onFull: () => void;
+  errors: readonly TacticError[];
+}) {
+  const usable = presets.filter(p => p.valid);
+  const strict = settings.execution !== "explore";
+  const rules = draftSummary(form, catalog, strict);
+  const starters = examples.flatMap(x => {
+    const preset = usable.find(p => p.id === x.id);
+    return preset ? [{ preset, caption: x.caption }] : [];
+  });
+  const rankable = indicators.filter(i => i.layer === "stock" && i.rankable && (i.available || i.id === form.rank.by));
+  const rank = catalog.get(form.rank.by);
+  const choose = (id: string) => {
+    const next = usable.find(p => p.id === id);
+    if (!next || next.id === source?.id) return;
+    onSource(next);
+  };
+  const intraday = form.buy_groups.length > 0 || form.fill.at === "intraday";
+  const stop = form.exits.find(e => e.type === "stop_loss");
+  const hasShape = hasSelection(form);
+  return <div className="tc-quick">
+    <section>
+      <h3>选一个起点</h3>
+      <p>点一个示例带入整套规则，或<button type="button" className="ts-link mx-1" onClick={onFull}>自己填写条件</button>。改动只留在当前草稿。</p>
+      {starters.length > 0 && <div className="tc-seeds" role="group" aria-label="常用战法示例">
+        {starters.map(({ preset, caption }) => <button type="button" key={preset.id}
+          aria-pressed={source?.id === preset.id} onClick={() => choose(preset.id)}>
+          <b>{preset.tactic.name}</b><span>{caption}</span>
+        </button>)}
+      </div>}
+      <div className="tc-quick-fields">
+        <label className="tc-wide-mobile">战法模板
+          <Select block value={source?.id ?? ""} onChange={e => choose(e.target.value)} disabled={!usable.length}>
+            <option value="" disabled>{usable.length ? "选择模板（可选）" : "暂无可用模板"}</option>
+            {usable.map(p => <option key={p.id} value={p.id}>{p.tactic.name} · {presetKind(p)}{p.explore ? "（样本少）" : ""}</option>)}
+          </Select>
+        </label>
+        <label className="tc-wide-mobile">战法名称
+          <Input block maxLength={40} placeholder="可修改，最多 40 字" value={form.name} onChange={e => onForm({ ...form, name: e.target.value })} />
+        </label>
+      </div>
+      <Errors items={fieldErrors(errors, "name")} />
+      {source && (source.experimental || source.explore) && <p className="tc-compact text-warn">{source.experimental && "实验模板经过历史筛选，换一段行情可能表现不同。"}{source.explore && "样本通常很少，仅供探索。"}</p>}
+    </section>
+    <section>
+      <h3>收盘后怎么选股</h3>
+      <p>点条件说明可修改或删除。下方加号会增加一条必须满足的条件。</p>
+      <QuickLayer layerKey="timing" form={form} onForm={onForm} catalog={catalog} indicators={indicators} errors={errors} summary={rules.find(([name]) => name === "大盘条件")?.[1]} />
+      <QuickLayer layerKey="stock" form={form} onForm={onForm} catalog={catalog} indicators={indicators} errors={errors} summary={rules.find(([name]) => name === "收盘后选股")?.[1]} />
+      {form.scope === "theme" && <p className="tc-compact">还要满足题材条件 · {rules.find(([name]) => name === "题材条件")?.[1]}。可在「完整设置」中修改。</p>}
+      <p className="tc-compact text-3">选股当天是判断基准。比如周一选股，若没有节假日，上个交易日是上周五，上上个交易日是上周四。</p>
+      <h4>超过名额时优先选谁</h4>
+      <div className="tc-quick-fields">
+        <label>排序依据
+          <Select block value={form.rank.by} onChange={e => {
+            const item = catalog.get(e.target.value);
+            if (item) onForm({ ...form, rank: { ...form.rank, by: item.id, param: item.param ? String(item.param.default) : "" } });
+          }}>
+            {!rankable.some(i => i.id === form.rank.by) && <option value={form.rank.by}>{rank?.label || form.rank.by}</option>}
+            {rankable.map(i => <option key={i.id} value={i.id}>{i.label}</option>)}
+          </Select>
+        </label>
+        <label>优先顺序
+          <Select block value={form.rank.dir} onChange={e => onForm({ ...form, rank: { ...form.rank, dir: e.target.value as "desc" | "asc" } })}>
+            <option value="desc">从大到小</option><option value="asc">从小到大</option>
+          </Select>
+        </label>
+        {rank?.param && <label>{rank.param.label}
+          <Input block type="number" min={rank.param.min} max={rank.param.max} value={form.rank.param} onChange={e => onForm({ ...form, rank: { ...form.rank, param: e.target.value } })} />
+        </label>}
+        <label>每天最多选几只
+          <Input block type="number" min={1} max={50} placeholder="1 到 50" value={form.rank.top} onChange={e => onForm({ ...form, rank: { ...form.rank, top: e.target.value } })} />
+        </label>
+      </div>
+      {hasShape && <DraftImpact quick initial={initial} current={formToAst(form, catalog)} panel={panel} settings={settings} />}
+    </section>
+    <section>
+      <h3>何时模拟买卖</h3>
+      <div className="tc-quick-fields">
+        <label>最长持有多久
+          <Select block value={form.default_hold} onChange={e => onForm({ ...form, default_hold: Number(e.target.value) })}>
+            {form.hold_days.map(d => <option key={d} value={d}>{d} 个交易日</option>)}
+          </Select>
+        </label>
+        {!intraday && <label>选股后何时模拟买入
+          <Select block value={form.fill.at} onChange={e => onForm({ ...form, fill: { ...form.fill, at: e.target.value as "open" | "close" } })}>
+            <option value="open">下个交易日开盘</option><option value="close">下个交易日收盘</option>
+          </Select>
+        </label>}
+        {stop && <label>跌多少触发止损（%）
+          <Input block inputMode="decimal" value={stop.pct} onChange={e => onForm({ ...form, exits: form.exits.map(r => r === stop ? { ...r, pct: e.target.value } : r) })} />
+        </label>}
+      </div>
+      <p className="tc-compact">如需调整卖出条件、增加持有天数或设置盘中买点，请切换到「完整设置」。</p>
+      <Errors items={quickSettingErrors(form, errors).map(e => e.message)} />
+    </section>
+    <section>
+      <h3>核对模拟规则</h3>
+      {hasShape ? <dl className="tc-quick-summary">
+        {rules.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
+      </dl> : <p>还没有选股条件。选一个战法模板，或在「完整设置」里添加条件。</p>}
+      {hasShape && <p className="text-caption">{strict ? "当前按严格回测规则展示。" : "当前为探索回测，可能使用无法成交的价格。"}历史统计不代表未来收益，不构成投资建议。</p>}
+    </section>
+  </div>;
+}
+
 export interface TacticEditorProps {
   panel?: PanelStatus | null;
   settings?: RunSettings;
@@ -516,23 +687,53 @@ export interface TacticEditorProps {
   version: number;
   initial: TacticAst;
   indicators: readonly Indicator[];
+  /** 只有从空白新建时提供。修改已保存版本、另存变体仍直接打开完整设置。 */
+  presets?: readonly PresetTactic[];
   /** 盘中买点组的模板 */
   templates?: readonly BuyGroupTemplate[];
   /** 保存：返回校验错误（空数组 = 存好了，由上层关抽屉） */
-  onSave: (tactic: TacticAst) => Promise<TacticError[]>;
+  onSave: (tactic: TacticAst, settings: RunSettings, runNow: boolean) => Promise<TacticError[]>;
   onClose: () => void;
 }
 
-export function TacticEditor({ panel, settings, title, version, initial, indicators, templates, onSave, onClose }: TacticEditorProps) {
+export function TacticEditor({ panel, settings = DEFAULT_RUN_SETTINGS, title, version, initial, indicators, templates, presets, onSave, onClose }: TacticEditorProps) {
   const catalog = useMemo(() => catalogOf(indicators), [indicators]);
   const start = useMemo(() => astToForm(initial), [initial]);
+  const [run, setRun] = useState(settings);
+  const blocked = runBlocker(run, panel);
   const [form, setForm] = useState<TacticForm>(start);
+  const [mode, setMode] = useState<EditorMode>(presets ? "quick" : "full");
+  const [source, setSource] = useState<PresetTactic | null>(null);
+  const [pending, setPending] = useState<PresetTactic | null>(null);
+  const body = useRef<HTMLDivElement>(null);
   const [errors, setErrors] = useState<TacticError[]>([]);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState("");
   const [asking, setAsking] = useState(false);
   const dirty = isDirty(start, form, catalog);
-  const tryClose = () => { if (dirty && !busy) setAsking(true); else if (!busy) onClose(); };
+  const missing = mode !== "quick" ? "" : !hasSelection(form) ? "先选模板或自己填写条件。" : !form.name.trim() ? "请填写战法名称。" : "";
+  const update = (next: TacticForm) => { setFailed(""); setForm(next); };
+  const applyPreset = (preset: PresetTactic) => {
+    setSource(preset); setPending(null); setErrors([]); update(astToForm(preset.tactic));
+  };
+  const choosePreset = (preset: PresetTactic) => {
+    if (isDirty(astToForm(source?.tactic ?? emptyTactic()), form, catalog)) setPending(preset);
+    else applyPreset(preset);
+  };
+  useEffect(() => { if (body.current) body.current.scrollTop = 0; }, [mode]);
+  useEffect(() => {
+    if (!body.current || !errors.length) return;
+    const field = body.current.querySelector<HTMLElement>("[data-field-error]");
+    if (field) {
+      field.focus({ preventScroll: true });
+      field.scrollIntoView({ block: "center" });
+    } else body.current.scrollTop = 0;
+  }, [errors]);
+  const unsaved = dirty || JSON.stringify(run) !== JSON.stringify(settings);
+  const tryClose = () => {
+    if (pending) { setPending(null); return; }
+    if (unsaved && !busy) setAsking(true); else if (!busy) onClose();
+  };
   const closeRef = useRef(tryClose);
   closeRef.current = tryClose;
   useEffect(() => {
@@ -540,9 +741,17 @@ export function TacticEditor({ panel, settings, title, version, initial, indicat
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  const save = async () => {
+  const save = async (runNow: boolean) => {
+    if (pending || busy) return;
     setBusy(true); setFailed(""); setAsking(false);
-    try { setErrors(await onSave(formToAst(form, catalog))); }
+    try {
+      const problems = await onSave(formToAst(form, catalog), run, runNow);
+      if (problems.length) {
+        const visible = quickSettingErrors(form, problems).length + fieldErrors(problems, "name").length;
+        if (visible < problems.length) setMode("full");
+        setErrors(problems);
+      }
+    }
     catch (e) { setFailed(e instanceof Error ? e.message : "没存上"); }
     finally { setBusy(false); }
   };
@@ -555,17 +764,37 @@ export function TacticEditor({ panel, settings, title, version, initial, indicat
           <span className="num text-caption text-3">{version ? `v${version} → 保存为 v${version + 1}` : "保存为 v1"}</span>
           <button type="button" onClick={tryClose} aria-label="关上" title="关上（Esc）" className="ml-auto rounded p-1 text-3 hover:bg-layer hover:text-1"><X className="h-4 w-4" strokeWidth={1.75} /></button>
         </div>
-        <DraftImpact panel={panel} settings={settings} initial={initial} current={formToAst(form, catalog)} />
-        <div className="tc-drawer-body"><TacticEditorForm form={form} indicators={indicators} errors={errors} templates={templates} onForm={setForm} /></div>
+        {presets && <div className="tc-create-switch" inert={!!pending || busy || asking}>
+          <Tabs<EditorMode> label="战法创建方式" variant="segment" size="sm" value={mode} onChange={setMode}
+            options={[{ key: "quick", label: "快速创建" }, { key: "full", label: "完整设置" }]} />
+          <span className="text-caption text-3">切换时保留草稿</span>
+        </div>}
+        {mode === "full" && <DraftImpact panel={panel} settings={run} initial={initial} current={formToAst(form, catalog)} />}
+        {pending && <div role="alert" className="flex flex-wrap items-center gap-2 border-b border-line bg-layer px-4 py-3 text-caption text-2">
+          <span className="mr-auto">用「{pending.tactic.name}」替换草稿里的名称和规则？</span>
+          <Button size="sm" onClick={() => applyPreset(pending)}>替换草稿</Button>
+          <Button size="sm" variant="ghost" autoFocus onClick={() => setPending(null)}>保留当前草稿</Button>
+        </div>}
+        <div ref={body} className="tc-drawer-body" inert={busy || !!pending || asking}>
+          {mode === "quick" && presets
+            ? <QuickCreate form={form} onForm={update} presets={presets} source={source} catalog={catalog} settings={run} panel={panel} initial={initial} indicators={indicators} errors={errors}
+                onSource={choosePreset} onFull={() => setMode("full")} />
+            : <TacticEditorForm form={form} indicators={indicators} errors={errors} templates={templates} onForm={update} />}
+          <CreationRun settings={run} panel={panel} onChange={setRun} />
+        </div>
         <div className="tc-drawer-foot">
           {asking ? <>
             <span role="alert" className="text-caption text-1">有没保存的改动。</span>
             <Button size="sm" variant="danger" icon={<Trash2 />} onClick={onClose}>放弃改动</Button>
             <Button size="sm" onClick={() => setAsking(false)}>接着改</Button>
           </> : <>
-            <Button variant="primary" loading={busy} disabled={!dirty && version > 0} onClick={() => void save()}>保存为新版本</Button>
+            {!blocked && <Button variant="primary" loading={busy} disabled={!!pending || !!missing || (!dirty && version > 0)} onClick={() => void save(true)}>保存并回测</Button>}
+            <Button variant={blocked ? "primary" : "secondary"} loading={busy && !!blocked} disabled={busy || !!pending || !!missing || (!dirty && version > 0)} onClick={() => void save(false)}>{version ? "保存为新版本" : "保存战法"}</Button>
             <Button variant="ghost" disabled={busy} onClick={tryClose}>取消</Button>
-            <span className="text-caption text-3">{failed ? <Notice tone="error" as="span" role="alert">{failed}</Notice> : dirty ? "保存即生成新版本，旧版本和它的回测留着；规则变了要重新回测。" : "没有改动。"}</span>
+            <span className="min-w-0 flex-1 text-caption text-3">{failed ? <Notice tone="error" as="span" role="alert">{failed}</Notice>
+              : pending ? "请先确认是否替换草稿。"
+              : !version ? "草稿尚未保存。" + (missing || blocked || "保存到「我的战法」，不会真实下单。")
+              : dirty ? "旧版本和回测记录会保留。" + (blocked ?? "") : "没有改动。"}</span>
           </>}
         </div>
       </aside>

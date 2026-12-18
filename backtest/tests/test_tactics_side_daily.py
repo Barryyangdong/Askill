@@ -5,9 +5,10 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any
 
-from backtest.tactics import panel
-from backtest.tactics import columnar
-from backtest.tactics.sources import backfill, capital, lhb, store
+import pytest
+
+from backtest.tactics import columnar, panel
+from backtest.tactics.sources import backfill, capital, lhb, store, themes
 
 
 class Frame:
@@ -226,7 +227,7 @@ def test_ex_right_days_and_daily_rederive_after_late_dividend(tmp_path, monkeypa
     seed(tmp_path, at="2026-03-01", full_at="2026-03-01", codes=codes)
     client = Client(div={"600007": (2026, 3, 4, 5.0)})
     monkeypatch.setattr(capital.tdx, "connect", lambda *a, **k: client)
-    monkeypatch.setattr(backfill.themes, "snapshot_days", lambda root=None: [date.today().isoformat()])
+    monkeypatch.setattr(backfill.themes, "snapshot_days", lambda root=None: [themes.current_day()])
     monkeypatch.setattr(backfill.lhb, "backfill", lambda days, **k: {"fetched": 0, "stopped": None, "pending": [], "days": 0})
     monkeypatch.setattr(backfill, "run_minute", lambda *a, **k: {"fetched": 0, "stopped": None, "left": 0, "days": 0})
     panel.rederive(root=tmp_path)                                                   # 股本表从无到有：先让指纹对上
@@ -275,6 +276,40 @@ def test_revision_from_effective_day_and_reproducible_snapshot(tmp_path):
     assert panel.status(tmp_path)["snapshot"] == corrected
 
 
+def test_theme_snapshot_rejects_past_and_future_days_before_any_fetch(tmp_path, monkeypatch):
+    monkeypatch.setattr(themes, "current_day", lambda: "2026-12-18")
+    for day in ("2026-12-17", "2026-12-19"):
+        with pytest.raises(themes.SnapshotDateError, match="当前板块成分"):
+            themes.snapshot(day, root=tmp_path, get=lambda *_: pytest.fail("不能下载今天的成分"))
+    assert themes.snapshot_days(tmp_path) == []
+
+
+def test_theme_history_skips_backdated_and_future_memberships(tmp_path):
+    for day, fetched in (("2026-12-02", "2026-12-02"), ("2026-12-03", "2026-12-08"), ("2026-12-07", "2026-12-07")):
+        store.write_json(store.side_dir(tmp_path) / "themes" / f"{day}.json.gz", {
+            "date": day, "fetched_at": fetched + "T17:30:00",
+            "themes": {day: {"kind": "industry", "members": ["600001"]}},
+        })
+    assert themes.membership("2026-12-01", tmp_path) is None
+    current = themes.membership("2026-12-04", tmp_path)
+    assert current and current["ref"] == "2026-12-02" and current["by_code"] == {"600001": ["2026-12-02"]}
+    latest = themes.membership("2026-12-07", tmp_path)
+    assert latest and latest["ref"] == "2026-12-07"
+
+
+def test_theme_coverage_distinguishes_first_snapshot_and_first_usable_session(tmp_path):
+    store.write_json(store.side_dir(tmp_path) / "themes" / "2026-03-03.json.gz", {
+        "date": "2026-03-03", "fetched_at": "2026-03-03T17:30:00+08:00",
+        "themes": {"行业": {"kind": "industry", "members": ["600001", "600002"]}},
+    })
+    panel.build("2026-03-02", "2026-03-05", root=tmp_path, today=date(2026, 3, 10), sleep=lambda _: None,
+                fetcher=lambda day: raw_rows({}))
+    assert panel.read_day("2026-03-02", tmp_path)["themes"] is None
+    assert panel.read_day("2026-03-05", tmp_path)["themes"]["ref"] == "2026-03-03"
+    col = panel.status(tmp_path)["columns"]["theme"]
+    assert col["exact_from"] == "2026-03-03" and col["start"] == "2026-03-04" and col["days"] == 2
+
+
 def test_prepanel_refreshes_calendar_and_takes_todays_theme_snapshot_once(tmp_path, monkeypatch):
     taken: list[str] = []
     have: list[str] = []
@@ -287,7 +322,7 @@ def test_prepanel_refreshes_calendar_and_takes_todays_theme_snapshot_once(tmp_pa
         return {"themes": 500}
     monkeypatch.setattr(backfill.themes, "snapshot", snap)
     out = backfill.run("prepanel", root=tmp_path)
-    assert out == {"calendar": {"through": "2026-12-31"}, "themes": {"themes": 500}} and taken == [date.today().isoformat()]
+    assert out == {"calendar": {"through": "2026-12-31"}, "themes": {"themes": 500}} and taken == [themes.current_day()]
     # 同一天再跑（21:00 夜间补齐的 daily 里也有这一步）：已有快照就跳过
     assert backfill.run("prepanel", root=tmp_path)["themes"] == {"skipped": "今天已有快照"} and len(taken) == 1
     # 一项失败不挡另一项
@@ -323,7 +358,7 @@ def test_derive_version_change_never_mixes_old_and_new_days(tmp_path, monkeypatc
     assert panel.ready_days(tmp_path) == days[:2]
 
     # 这时候的 daily：旁路数据照补，面板一天都不重算，把待重算原样报出来
-    monkeypatch.setattr(backfill.themes, "snapshot_days", lambda root=None: [date.today().isoformat()])
+    monkeypatch.setattr(backfill.themes, "snapshot_days", lambda root=None: [themes.current_day()])
     monkeypatch.setattr(backfill.lhb, "backfill", lambda days, **k: {"fetched": 0, "stopped": None, "pending": [], "days": 0})
     monkeypatch.setattr(backfill, "run_minute", lambda *a, **k: {"fetched": 0, "stopped": None, "left": 0, "days": 0})
     monkeypatch.setattr(capital.tdx, "connect", lambda *a, **k: Client())

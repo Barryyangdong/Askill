@@ -26,8 +26,10 @@ export function legacyModesUrl(search: string, hash = ""): string | null {
   const pattern = q.get("pattern");
   const preset = pattern ? PATTERN_PRESETS[pattern] : undefined;
   const toTactics = view === "tactics" || q.has("tactic") || q.has("preset") || q.has("lib") || !!preset;
-  if (!toTactics && !DROP.some((k) => q.has(k))) return null;
-  for (const k of DROP) q.delete(k);
+  // 战法报告带入的 version 锁定本次回测版本，只有旧观察链接的 version 应当清除。
+  const drop = q.has("simulate") && !toTactics ? DROP.filter(k => k !== "version") : DROP;
+  if (!toTactics && !drop.some((k) => q.has(k))) return null;
+  for (const k of drop) q.delete(k);
   if (preset && !q.has("tactic")) { q.set("preset", preset); q.set("lib", "preset"); }
   const s = q.toString();
   return `${toTactics ? "/modes/tactics" : "/modes"}${s ? `?${s}` : ""}${hash}`;

@@ -92,6 +92,36 @@ test("战法库：我的 N / 预设 N；每行名称加胜率与盈亏比；未�
   });
 });
 
+test("实验模板和原示例分开标记，预设可筛选，详情按执行口径展示服务端规则", async () => {
+  await withRenderer(async r => {
+    const { TacticLibrary } = await r.load("/src/verticals/finance/tactics/Library.tsx");
+    const { TacticDetail } = await r.load("/src/verticals/finance/tactics/Detail.tsx");
+    const experiment = preset({
+      id: "experiment", experimental: true, tactic: { ...AST, name: "首板对照", exits: [{ type: "board_break", when: "same_day" }] },
+      description: "非一字首板按成交额排序。", note: "已参考历史样本，仍需前向验证。",
+      rules_text: ["【择股】收盘涨停（原始规则）", "【卖点】断板当天收盘卖"],
+      strict_rules_text: ["【择股】收盘涨停（严格口径）", "【卖点】断板后次日开盘卖"],
+    });
+    const library = view({ presets: [preset(), experiment] });
+    const props = { view: library, selected: null, onTab: noop, onSelect: noop, onNew: noop, onMove: noop, onToggle: noop, onDelete: noop };
+    const html = r.html(TacticLibrary, { ...props, tab: "preset" });
+    assert.match(html, /<option[^>]*>实验模板<\/option>/);
+    assert.match(textOf(html), /01 首板 前 5 只 示例参数，非推荐 02 首板对照 前 5 只 实验模板，非推荐/);
+    assert.doesNotMatch(textOf(r.html(TacticLibrary, { ...props, tab: "mine" })), /实验模板/);
+
+    const detail = async (execution?: "strict" | "explore") => textOf(await router(r, createElement(TacticDetail, {
+      target: { kind: "preset", preset: experiment }, view: library, settings: { ...run().settings, execution },
+      onSettings: noop, onRun: noop, onEdit: noop, onClone: noop, onToggle: noop, onHistory: noop, onPanelUpdate: noop,
+    })));
+    const initial = await detail();
+    assert.match(initial, /首板对照 预设 · 实验模板，非推荐.*另存为我的战法.*非一字首板按成交额排序。 已参考历史样本，仍需前向验证。/);
+    assert.match(initial, /收盘确认的退出延至下一可交易时点.*择股 收盘涨停（严格口径）/);
+    assert.doesNotMatch(initial, /示例参数|样本极少/);
+    assert.match(await detail("strict"), /择股 收盘涨停（严格口径）/);
+    assert.match(await detail("explore"), /允许理想化假设.*择股 收盘涨停（原始规则）/);
+  });
+});
+
 test("战法详情：头部操作、六格统计、规则文字版、回测设置和本机数据覆盖范围", async () => {
   await withRenderer(async (r) => {
     const { TacticDetail } = await r.load("/src/verticals/finance/tactics/Detail.tsx");
@@ -102,7 +132,7 @@ test("战法详情：头部操作、六格统计、规则文字版、回测设�
     assert.match(text, /我的首板.*启用.*编辑.*回测.*规则与筛选 回测结果 历史回测 3/);
     assert.match(text, /笔数 289 胜率 39\.8% 盈亏比 1\.29 平均收益 -0\.44% 最大单笔盈利 \+60\.05% 最大单笔亏损 -25\.16%/);
     assert.match(text, /v2 · 2026-09-03 至 2026-12-03 · 60 个交易日 · 默认看 5 日/);
-    assert.match(text, /规则流程 对比战法 完整规则.*股票池 独立个股.*形态条件 收盘涨停.*排序保留 成交额前 5.*模拟成交 T\+1 开盘.*退出规则 默认 5 日/);
+    assert.match(text, /规则流程 对比战法 完整规则.*股票池 独立个股.*形态条件 收盘涨停.*排序保留 成交额前 5.*模拟成交 次日开盘.*退出规则 默认 5 日/);
     assert.match(text, /择股 （全部满足）收盘涨停：是；连板数 = 1 板/, "选中环节逐条使用服务端文字");
     assert.match(text, /近 12 个月 · 佣金万 2\.5 · 滑点 0\.1% · 样本外 30%/);
     assert.match(text, /本机数据从 2026-04-03 起，不够 12 个月，实际从 2026-04-03 起算/);
@@ -236,7 +266,17 @@ test("面板状态：已下载到哪天、已算好到哪天、正在补哪一�
     const refused = { reason: "另一个任务正在补到最近交易日，等它结束再更新", remedy: "面板一次只能有一个任务在写；等它结束后再点一次" };
     assert.match(textOf(show({}, { refused })), /另一个任务正在补到最近交易日，等它结束再更新 （面板一次只能有一个任务在写；等它结束后再点一次）/);
     assert.match(textOf(show({ update_refused: refused })), /另一个任务正在补到最近交易日/);
-    assert.match(textOf(show({ empty: true, first: null, last: null })), /本机还没有面板数据，回测跑不了/);
+    const empty = { empty: true, first: null, last: null, days: 0 };
+    const first = show(empty);
+    assert.match(textOf(first), /本机还没有面板数据.*日线行情需联网.*预计 10–20 分钟/);
+    assert.match(first, /<button[^>]*>(?:(?!<\/button>).)*下载近 3 个月行情/);
+    assert.doesNotMatch(textOf(first), /命令行|补到最近交易日/);
+    assert.doesNotMatch(text, /下载近 3 个月行情/);
+    const starting = show({ ...empty, updating: building });
+    assert.match(starting, /<button[^>]*disabled[^>]*>(?:(?!<\/button>).)*正在补/);
+    assert.match(textOf(starting), /正在下载行情，到 2025-04-07/);
+    assert.match(textOf(show({ ...empty, update_error: "下载超时" })), /下载超时/);
+    assert.match(textOf(show(empty, { refused })), /等它结束再更新/);
     assert.match(textOf(show(null, { errors: ["面板状态没读到：Python 没起来"] })), /面板状态没读到：Python 没起来/);
     // 补到最近交易日问得勤，回补历史问得稀
     assert.equal(panelPollMs({ ...building, action: "update" }), 4000);
@@ -382,5 +422,15 @@ test("战法库同页显示进度、断网重连与历史入口，不能串到�
     assert.ok(!sameVersion(live.owner, {...live.owner,version:1}));
     assert.ok(!sameVersion(live.owner, {...live.owner,id:"other"}));
     assert.ok(!sameVersion(live.owner, {kind:"preset",id:live.owner.id,version:null}));
+  });
+});
+
+test("题材数据把首次记录和可用于回测的起点分开，缺分钟线时仍解释历史缺口", async () => {
+  await withRenderer(async (r) => {
+    const { SideCoverage } = await r.load("/src/verticals/finance/tactics/Detail.tsx");
+    const text = textOf(r.html(SideCoverage, { side: { theme: { exact_from: "2026-12-04", start: "2026-12-07", days: 10 } } }));
+    assert.match(text, /从\s*2026-12-07\s*起，\s*10\s*天/);
+    assert.match(text, /首次记录于\s*2026-12-04\s*，此前无法判断龙头池/);
+    assert.match(text, /选股当天或此前最近一次记录/);
   });
 });

@@ -24,9 +24,9 @@ export function Preflight({ state, ast, target, settings, published, onSettings 
         <button type="button" aria-pressed={!strict} onClick={() => onSettings({ ...settings, execution: "explore" })}>历史探索</button>
       </div>
       <span className="ts-tip">{!strict ? "允许理想化假设，不能用于冻结验证" : same ? "收盘确认的退出延至下一可交易时点" : "只按决策时可知的信息执行"}</span>
-      <Link className="ts-jump" to={simulationHref(target, settings)}>建立虚拟模式 ↗</Link>
+      <Link className="ts-jump" to={simulationHref(target, settings)}>用这条战法新建模式 →</Link>
     </div>
-    <div className="ts-tip">初始净值 1.00 · 每日新开仓最多用昨收净值的 1/{ast.default_hold} · 同日委托等分 · 无需设置本金</div>
+    <div className="ts-tip">每天最多用前一交易日总资产的 1/{ast.default_hold} 买入，按当天委托数均分。未成交的部分保留为现金。</div>
     {lag>5 && <div className="ts-row text-warn" role="status">历史数据截至 {published}，距今 {lag} 个自然日。回测与筛选仅反映该日及以前的行情。</div>}
     {state.loading && <div className="ts-tip" role="status">正在核对回测区间与规则依赖…</div>}
     {state.error && <div className="ts-row text-warn" role="alert">{state.error}<button className="ts-link" onClick={state.retry}>重新预检</button></div>}

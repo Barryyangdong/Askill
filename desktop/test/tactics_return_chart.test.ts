@@ -10,6 +10,25 @@ const point = (date: string, ret = 0, drawdown = 0): ReturnPoint => ({
   cash_pct: 100, buys: 0, sells: 0, holdings: 0,
 });
 
+test("收益概览区分区间平均仓位和期末仓位，旧报告缺项与真实零仓位分开显示", async () => {
+  await withRenderer(async r => {
+    const { ReturnOverview } = await r.load("/src/verticals/finance/tactics/ReturnOverview.tsx");
+    const view = (fields: { avg_position_pct?: number | null }, cash = 60) => {
+      const nav = {
+        available: true, hold_days: 5, trades: [], skipped: 0, closed: 0, return_pct: 0,
+        max_drawdown_pct: 0, win_rate: null, avg_return_pct: null, ...fields,
+        points: [point("2026-01-05"), { ...point("2026-01-06"), cash_pct: cash }],
+      };
+      return textOf(r.html(ReturnOverview, { record: { report: { nav } } }));
+    };
+    assert.match(view({ avg_position_pct: 20 }), /平均仓位 20\.0% 期末仓位 40\.0%/);
+    assert.match(view({ avg_position_pct: 0 }, 100), /平均仓位 0\.0% 期末仓位 0\.0%/);
+    for (const fields of [{}, { avg_position_pct: null }]) {
+      assert.match(view(fields), /平均仓位 — 期末仓位 40\.0%.*这份报告未记录平均仓位/);
+    }
+  });
+});
+
 test("累计曲线按选中交易日联动回撤、买卖与个股成交，跨年坐标带年份", async () => {
   await withRenderer(async r => {
     const { ReturnChart } = await r.load(chart);

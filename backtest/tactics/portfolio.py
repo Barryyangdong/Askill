@@ -484,6 +484,7 @@ class Simulator:
         self.dividend_log: list[dict] = []
         self.dividends_today: list[dict] = []
         self.gate_last: Optional[dict] = None
+        self.screening: list[dict] = []
         self._after: list[dict] = []  # 按风控发生时刻保留不可变快照，买入只能读早于本次撮合的约束。
         self._risk_today: list[dict] = []
         self.initial = float(capital)
@@ -937,13 +938,38 @@ class Simulator:
     def _select(self, ctxs: dict[int, DayCtx], ctx: DayCtx) -> None:
         mode = self.mode
         lists: list[list[Candidate]] = []
+        self.screening = []
         for i in self.active:
             engine, spec = self.engines[i], mode["strategies"][i]
+            blocked, unknown = engine.timing_blocked_days, engine.timing_missing_days
+            missing, repeated = engine.funnel["missing"], engine.funnel["consecutive"]
             engine._select(ctxs[i], record=True)
             fresh, engine.pending, engine.samples = engine.pending, [], []
             gate = spec["gate"]
             is_open = True if gate["mode"] == "always" else self._market(self.gates[i], gate["mode"], "gate")
             self.gate_open[i] = is_open
+            # 同一次筛选的增量；不另跑选股，且不把未能判断的股票计作落选。
+            reason = ""
+            if blocked != engine.timing_blocked_days or unknown != engine.timing_missing_days:
+                checks = []
+                for cond in engine.timing:
+                    v = engine.value(cond, None)
+                    if compare(v, cond.op, cond.value) is True:
+                        continue
+                    actual = "缺数据" if v is None else str(v) + str(cond.spec.get("unit") or "")
+                    checks.append(f"{cond.text}（实际 {actual}）")
+                reason = ("择时未通过" if blocked != engine.timing_blocked_days else "择时数据不足") + " · " + "，".join(checks)
+            elif not is_open:
+                reason = "启用条件缺数据" if self._unknown_market else "未满足模式的战法启用条件"
+            elif not fresh:
+                if engine.funnel["consecutive"] > repeated:
+                    reason = "剔除连续入选后没有新候选"
+                elif engine.funnel["missing"] > missing:
+                    reason = "部分筛选或排序数据缺失，其余股票未入选"
+                else:
+                    reason = "没有股票满足选股条件"
+            self.screening.append({"index": i, "name": _strategy_label(spec), "shortlist": len(fresh),
+                                   "missing": engine.funnel["missing"] - missing, "reason": reason})
             cap = len(fresh) if spec["pick_cap"] == "auto" else int(spec["pick_cap"])
             mine: list[Candidate] = []
             for n, s in enumerate(fresh):
@@ -989,6 +1015,11 @@ class Simulator:
                 seen.add(code)
                 taken += 1
                 self.pending.append(cand)
+
+        for item in self.screening:
+            item["taken"] = sum(1 for c in self.pending if c.si == item["index"] and c.sample.event_date == ctx.date)
+            if not item["reason"] and not item["taken"]:
+                item["reason"] = "与其他候选重复或超出模式候选上限"
 
     def _mark(self, c: Candidate, status: str) -> None:
         self.samples[c.rec].update({"status": status, "status_label": FUNNEL_LABEL[status]})
@@ -1161,7 +1192,7 @@ class Simulator:
                 "free_slots": max(0, mode["max_holdings"] - len(self.positions)),
                 "slots_freed_if_planned_sells_fill": selling, "max_holdings": mode["max_holdings"],
                 "risk_triggered": self.next["risk"], "open_gate": self.next.get("open_gate"),
-                "candidates": candidates, "holdings": plan_holdings,
+                "candidates": candidates, "holdings": plan_holdings, "screening": self.screening,
                 "note": "候选按这个顺序在下一个交易日尝试买入；能不能买进、买多少，要到那天按成交假设、名额、仓位上限、"
                         "同题材上限和现金逐只判。金额按今天收盘的总资产算。",
             },
@@ -1257,7 +1288,7 @@ class Simulator:
             "pending": [{"sample": asdict(c.sample), "si": c.si, "rec": c.rec, "themes": c.themes,
                          "rank_value": c.rank_value} for c in self.pending],
             "samples": self.samples, "curve": self.curve, "risk_log": self.risk_log, "next": self.next,
-            "dividend_log": self.dividend_log, "dividends_today": self.dividends_today, "gate_last": self.gate_last,
+            "dividend_log": self.dividend_log, "dividends_today": self.dividends_today, "gate_last": self.gate_last, "screening": self.screening,
             "no_new_left": self.no_new_left, "gate_open": {str(k): v for k, v in self.gate_open.items()},
             "theme_known_days": self.theme_known_days, "missing_days": self.missing_days, "account": self.account,
             "buys_today": self.buys_today, "sells_today": self.sells_today, "skipped_today": self.skipped_today,
@@ -1272,6 +1303,7 @@ class Simulator:
             legs = {int(k): Leg(**v) for k, v in (fields.pop("legs") or {}).items()}
             return Sample(**fields, legs=legs)
 
+        self.screening = state.get("screening", [])
         self.start, self.as_of, self.days = state["start"], state["as_of"], int(state["days"])
         self.initial, self.cash = float(state["initial"]), float(state["cash"])
         self.equity, self.peak = float(state["equity"]), float(state["peak"])
@@ -1533,7 +1565,7 @@ DISCLOSURES = [
     "费用：佣金按成交金额单边计，每笔最低 5 元；印花税、过户费按成交日的费率；滑点买入加价、卖出减价。单笔收益按这一笔实际的现金进出算。",
     "区间最后一天之后不再选股，没卖掉的持仓接着记到卖出或面板最后一天（capital.tracked）；资金曲线和复利总收益只算区间内。",
     "超额为相同时点的上证指数对照。没有同频基准时不计算该笔超额。压力测算固定成交路径，使用上一交易日成交额观察容量，不模拟真实排队。",
-    "题材 = 入选当天的主题材（板块成分快照；第一份快照之前的日子用那份快照回看，是近似）。没有题材数据的日子「同题材上限」不生效。",
+    "题材按入选当天的主题材计算。成分取当天或此前最近的名单，首次记录前缺成分数据。没有题材数据的日子「同题材上限」不生效。",
     "开仓判定、情绪指数等读数是对已发生盘面的分类，是用户自己设的权重和阈值算出来的，不是开仓建议。",
 ]
 
@@ -1658,7 +1690,7 @@ def state_key(mode: dict, capital: float, cfg: Config, start: str) -> str:
 
 def book_days(mode: dict, days: Iterable[dict], start: str, *, config: Optional[Config] = None,
               starts: Optional[dict[str, Optional[str]]] = None, capital: float = DEFAULT_CAPITAL,
-              state: Optional[dict] = None, key_start: Optional[str] = None, day_keys: Optional[list[str]] = None,
+              state: Optional[dict] = None, key_start: Optional[str] = None, day_keys: Optional[list[str]] = None, recent: int = 0,
               calendar: Optional[Callable[[str, int], tuple[list[str], bool]]] = None) -> dict:
     """账本与次日计划的纯函数：days 是截至 T 日的面板（升序，含 start 之前的预热日），T = days 的最后一天。
 
@@ -1678,6 +1710,9 @@ def book_days(mode: dict, days: Iterable[dict], start: str, *, config: Optional[
     if not day_keys:
         raise Refused("没有面板数据", "先回补行情")
     last = day_keys[-1]
+    # 首次记账一次推进多日，逐日收盘当场留档。只保存所需末段，避免反复启动进程和重读预热行情。
+    keep = set(day_keys[-min(recent, 20):-1]) if recent > 1 else set()
+    snapshots: list[dict] = []
     if state is None and start > last:
         raise Refused(f"开始记账日 {start} 晚于面板最后一天 {last}", "把开始记账日改到有行情的日子")
     resume: Optional[str] = None
@@ -1699,11 +1734,14 @@ def book_days(mode: dict, days: Iterable[dict], start: str, *, config: Optional[
         else:
             sim.step(day)
             steps.append(json.loads(json.dumps(sim.day_summary())))
+            if d in keep:
+                snapshots.append(copy.deepcopy(sim.book()))
     if sim.as_of is None:
         raise Refused(f"{start} 之后还没有交易日的行情", "等有行情了再看")
     new_state = sim.to_state()
     new_state["key"] = key
-    return {"sim": sim.book(), "state": json.loads(json.dumps(new_state)), "steps": steps}
+    return {"sim": sim.book(), "state": json.loads(json.dumps(new_state)), "steps": steps,
+            **({"recent": snapshots} if recent else {})}
 
 
 def mode_book(req: dict, *, root: Optional[Path] = None, today: Optional[date] = None) -> dict:
@@ -1747,7 +1785,7 @@ def mode_book(req: dict, *, root: Optional[Path] = None, today: Optional[date] =
                                     minute_from=resume or first)
         out = book_days(req["mode"], loaded, first, config=cfg, starts=report.effective_starts(status),
                         day_keys=[d for d in usable if d >= load_from],
-                        capital=capital, state=state, key_start=start,
+                        capital=capital, state=state, key_start=start, recent=20 if req.get("recent") is True else 0,
                         calendar=lambda after, n: calendar_src.next_open_days(after, n, root, usable))
         return out, notes, status, days
 
@@ -1762,5 +1800,11 @@ def mode_book(req: dict, *, root: Optional[Path] = None, today: Optional[date] =
     book_start = str(sim.get("start") or start)
     sim["calendar"] = {"days": [d for d in days if d >= book_start and (as_of is None or d <= as_of)],
                        "source": "面板里真实有行情的交易日", "first": book_start, "last": sim.get("as_of")}
+    for snap in out.get("recent", []):
+        snap["notes"] = sim["notes"]
+        snap["requested_start"] = start
+        snap["computed_at"] = sim["computed_at"]
+        snap["costs"] = sim["costs"]
     return {"sim": sim, "steps": out["steps"], "statement": STATEMENT,
+            **({"recent": out["recent"]} if "recent" in out else {}),
             "state": out["state"] if req.get("include_state", True) else None}

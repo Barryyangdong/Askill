@@ -4,6 +4,7 @@
  * 回测样本不登记给 AI（这个目录不引用页面上下文登记）。
  */
 import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 
 import { cn } from "@/lib/utils";
 import { toneOf, type FunnelItem, type RunRecord, type SamplePage, type TacticFunnel, type TacticReport, type TacticSample, type TacticStats } from "@/lib/tactics";
@@ -13,6 +14,7 @@ import { Panel } from "@/components/ui/Panel";
 import { Switch } from "@/components/ui/Switch";
 import { usePalette } from "@/components/ui/chartPalette";
 import { StudyReport, SampleCompare, useSampleCompare } from "./StudyReport";
+import { reportTarget, simulationHref } from "./studio";
 import { ReturnOverview } from "./ReturnOverview";
 import { ReportFreeze } from "./Validation";
 import { DeltaTd, DeltaText, DeltaTh } from "./Delta";
@@ -61,7 +63,7 @@ export function ReportView({ record, defaultCompare = false, samplesFirst }: Rep
         {report.nav?.available && <button type="button" onClick={() => document.getElementById("return-top")?.scrollIntoView()}>返回收益曲线 ↑</button>}
       </div>
       {comparing && report.audit && <SampleCompare state={check}/>}
-      <StudyReport key={record.run_id} report={report} record={record}/>
+      <StudyReport key={"study:" + record.run_id} report={report} record={record}/>
       {report.audit && <ReportFreeze record={record}/>}
       <Rules report={report} record={record} />
       <StatsGrid stats={report.stats} clustered={!!report.audit} deltas={deltas} meta={<>默认档：最长持有 <span className="num">{report.default_hold}</span> 日；收益已扣费用和滑点</>} />
@@ -103,13 +105,14 @@ function Head({ record, report, compare, onCompare, cmp, tablesMissing }: { reco
         <div className="ml-auto flex flex-wrap items-center gap-2 text-caption text-2">
           <Switch on={compare} onChange={onCompare} disabled={!cmp.available} title={cmp.available ? "统计格下面写上一次的值和差值；档位、按月、样本内外、样本去向各表多出「较上次」一列" : cmp.reason}>对比上一次</Switch>
           {!cmp.available && <span className="text-3">{cmp.reason}</span>}
+          <Link className="ts-jump" to={simulationHref(reportTarget(record), record.settings)}>用这条战法新建模式 →</Link>
         </div>
       </div>
       {rangeClamped(h.range) && <p className="mt-2 text-caption text-warn">已按可用数据缩短回测区间。</p>}
       {h.missing_dates.length > 0 && <p className="mt-2 text-caption text-warn">数据缺口 {h.missing_dates.length} 日，详见数据与口径。</p>}
       <details className="mt-1 text-caption text-2">
         <summary className="cursor-pointer hover:text-1">数据与口径 · 截至 {h.data_as_of} · 默认持有上限 {report.default_hold} 日</summary>
-        <p className="mt-1 text-3">出自战法「{record.name}」{record.owner.kind === "tactic" ? `第 ${record.owner.version} 版` : "（预设，示例参数）"}，程序按规则回测，没有经过模型。</p>
+        <p className="mt-1 text-3">出自战法「{record.name}」{record.owner.kind === "tactic" ? `第 ${record.owner.version} 版` : "（预设）"}，程序按规则回测，没有经过模型。</p>
         <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
           <Fact k="回测时间"><When iso={h.ran_at} zone /></Fact>
           <Fact k="数据截止">{h.data_as_of}</Fact>

@@ -131,7 +131,7 @@ def _probe(root: Optional[Path], now: date) -> dict:
 
     source.history_limit = min(lookback, HISTORY)
     loaded = 0
-    # 当前 13 条预设均为日线输入。省去分钟旁路，止盈止损同日冲突按下行优先。
+    # 此处只复核日线预设。省去分钟旁路，止盈止损同日冲突按下行优先。
     for day in report.stream_days(prep.load_from, prep.end, prep.days, root):
         _memory_guard()
         source._ingest(day)

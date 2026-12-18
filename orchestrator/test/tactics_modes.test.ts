@@ -50,7 +50,7 @@ function fakePython(over: Record<string, Handler> = {}, panelLast = "2026-12-03"
   const base: Record<string, Handler> = {
     indicators: () => ({ ok: true, result: { indicators: [{ id: "zt" }], not_in_phase1: [], note: "" } }),
     presets: () => ({ ok: true, result: { note: "示例", presets: [{ id: "second_board", note: "示例", description: "二板", tactic: { ...AST, name: "二板确认" }, valid: true, rules_text: ["【选股范围】独立个股"] }] } }),
-    panel_status: () => ({ ok: true, result: { empty: false, first: "2026-04-03", last: panelLast, days: 164, ready: true, updating: null } }),
+    panel_status: () => ({ ok: true, result: { empty: false, first: "2025-10-03", last: panelLast, days: 280, ready: true, updating: null, columns: { cap: { start: "2025-10-03" } } } }),
     validate: (req) => ({ ok: true, result: { valid: true, errors: [], rules: [], rules_text: ["【选股范围】独立个股"], tactic: { ...(req.tactic as object), default_hold: 10 } } }),
     run: () => ({ ok: true, result: { header: {}, default_hold: 5, stats: { n: 1 }, rules_text: [] } }),
     mode_validate: (req) => {
@@ -897,4 +897,101 @@ test("报告只关联同一版本、同一区间与执行成本，重跑不借�
   const record = await act(ctx, { action: "mode_run_get", run_id: diff.run_id }) as ModeRunRecord;
   assert.equal(record.previous, null);
   await assert.rejects(act(ctx, { action: "mode_run", id: m.id, settings: { ...SETTINGS, execution: "explore" } }), /严格/);
+}));
+
+test("示例独立记账，加载只读、锁定规则、重复进入复用结果，复制后不继承记录", async () => withRoot(async ctx => {
+  const calls = fakePython();
+  const before = await view(ctx);
+  assert.equal(before.modes.length, 0);
+  assert.equal(before.examples?.length, 2);
+  const sample = before.examples![0] as ModeView;
+  assert.equal(sample.last_run, null);
+  assert.equal(sample.book, null);
+  assert.equal(calls.filter(c => c.action === "mode_run").length, 0);
+  await act(ctx, { action: "mode_examples_sync", settings: { ...SETTINGS, capital: 800000 } });
+  await tacticModesIdle();
+  const after = await view(ctx);
+  assert.equal(after.examples_error, null);
+  assert.equal(after.modes.length, 0);
+  for (const item of after.examples as ModeView[]) {
+    assert.equal(item.last_run?.status, "done");
+    assert.equal(item.last_run?.settings.capital, 200000);
+    assert.deepEqual(item.last_run?.settings.range, { months: 12 });
+    assert.equal(item.book?.as_of, "2026-12-03");
+    const record = await act(ctx, { action: "mode_run_get", run_id: item.last_run!.run_id }) as ModeRunRecord;
+    assert.equal(record.report?.statement, report().statement);
+    await assert.rejects(act(ctx, { action:"mode_delete", id:item.id }));
+    await assert.rejects(act(ctx, { action:"mode_toggle", id:item.id, enabled:false }));
+    await assert.rejects(act(ctx, { action:"mode_run", id:item.id, settings:SETTINGS }));
+    await assert.rejects(act(ctx, { action:"mode_save", id:item.id, base_version:1, mode:item.versions[0]!.spec }));
+  }
+  await act(ctx, { action: "mode_examples_sync" });
+  await tacticModesIdle();
+  assert.equal(calls.filter(c => c.action === "mode_run").length, 2);
+  const copy = await act(ctx, {action:"mode_save", base_version:0, mode:sample.versions[0]!.spec}) as {view:View};
+  assert.equal(copy.view.modes.length, 1);
+  const own = copy.view.modes[0]!;
+  assert.notEqual(own.id, sample.id);
+  assert.equal(own.book, null);
+  assert.equal(own.run_count, 0);
+}));
+
+test("同日更正行情后示例账本重算，首次留存不变，回测已完成但账本落后时单独修复", async () => withRoot(async (ctx, root) => {
+  const dir = path.join(root, "tactics", "panel");
+  fs.mkdirSync(dir, { recursive: true });
+  const publish = (snapshot: string) => fs.writeFileSync(path.join(dir, "meta.json"), JSON.stringify({ snapshot }));
+  const sync = async () => { await act(ctx, { action: "mode_examples_sync" }); await tacticModesIdle(); };
+  const calls = fakePython();
+  publish("first");
+  await sync();
+  const before = (await view(ctx)).examples![0] as ModeView;
+  const bookPath = path.join(root, "tactics", "books", `${before.id}.json`);
+  const storePath = path.join(root, "tactics", "modes.json");
+  const old = fs.readFileSync(bookPath, "utf8");
+  assert.equal(before.book?.snapshot, "first");
+  publish("corrected");
+  calls.length = 0;
+  await sync();
+  assert.equal(calls.filter(c => c.action === "mode_run").length, 2);
+  assert.deepEqual(calls.filter(c => c.action === "mode_book").map(c => c.state), [null, null]);
+  const file = JSON.parse(fs.readFileSync(bookPath, "utf8"));
+  assert.equal(file.snapshot, "corrected");
+  assert.equal(file.originals["2026-12-03"].snapshot, "first");
+  // 模拟报告写完、账本还没刷新时进程退出。
+  const store = JSON.parse(fs.readFileSync(storePath, "utf8"));
+  store.books[before.id].snapshot = "first";
+  fs.writeFileSync(storePath, JSON.stringify(store));
+  fs.writeFileSync(bookPath, old);
+  calls.length = 0;
+  await sync();
+  await sync();
+  assert.equal(calls.filter(c => c.action === "mode_run").length, 0);
+  assert.deepEqual(calls.filter(c => c.action === "mode_book").map(c => c.state), [null]);
+  assert.equal(((await view(ctx)).examples![0] as ModeView).book?.snapshot, "corrected");
+}));
+
+test("只启用系统示例时定时任务也标明等待原因，失败传给调度器，成功重试清除提示", async () => withRoot(async ctx => {
+  fakePython();
+  await act(ctx, { action: "mode_examples_sync" });
+  await tacticModesIdle();
+  const j = { ctx, signal, day: "2026-12-03" };
+  await assert.rejects(tacticModeBooksJob({ ...j, day: "2026-12-04" }), /面板还没到今天/);
+  for (const m of (await view(ctx)).examples as ModeView[]) assert.match(m.book!.pending!, /面板还没到今天/);
+  const dir = path.join(ctx.dataRoot, "tactics", "panel");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "meta.json"), JSON.stringify({ snapshot: "new" }));
+  fakePython({ mode_book: () => ({ ok: false, error: "记账超时" }) });
+  await assert.rejects(tacticModeBooksJob(j), /记账超时/);
+  const failed = await view(ctx);
+  assert.match(failed.examples_error!, /记账超时/);
+  for (const m of failed.examples as ModeView[]) {
+    assert.equal(m.book?.as_of, "2026-12-03");
+    assert.notEqual(m.book?.snapshot, "new");
+  }
+  const calls = fakePython();
+  assert.match((await tacticModeBooksJob(j)).note!, /账本记到 2026-12-03/);
+  assert.equal(calls.some(c => c.action === "mode_run"), false);
+  const done = await view(ctx);
+  assert.equal(done.examples_error, null);
+  for (const m of done.examples as ModeView[]) assert.deepEqual([m.book?.pending, m.book?.error], [null, null]);
 }));

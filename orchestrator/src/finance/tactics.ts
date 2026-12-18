@@ -75,15 +75,20 @@ export interface RunRecord extends StoredRun {
  * 已存的版本在下次打开战法页时、旧报告在下次打开时，按新写法重渲染一次（规则本身不动）
  */
 export const RULES_REV = 2;
+// 战法详情可切换两种撮合口径，补齐严格规则文本。历史报告仍沿用报告生成时的口径。
+const VERSION_RULES_REV = 3;
 
-export interface Version { version: number; created_at: string; name: string; tactic: Ast; rules_text: string[]; rules: RuleLine[]; rules_rev?: number }
+export interface Version { version: number; created_at: string; name: string; tactic: Ast; rules_text: string[]; strict_rules_text?: string[]; rules: RuleLine[]; rules_rev?: number }
 export interface StoredTactic { id: string; enabled: boolean; from_preset: string | null; versions: Version[] }
 /** 回收区里的一条战法：战法本身、它的回测摘要、什么时候删的。报告文件留在原处，清理时一起删 */
 export interface TrashedTactic { tactic: StoredTactic; runs: RunSummary[]; deleted_at: string }
 export interface Store { schema: 1; freezes?: Frozen[]; attempts?: Record<string, number>; tactics: StoredTactic[]; runs: Record<string, RunSummary[]>; trash: TrashedTactic[] }
 /** 回收区的一行（战法和模式同一形状） */
 export interface TrashItem { id: string; name: string; version: number; deleted_at: string; purge_at: string; run_count: number; booking?: boolean }
-export interface Preset { id: string; note: string; description: string; tactic: Ast; valid: boolean; rules_text: string[]; explore?: boolean }
+export interface Preset {
+  id: string; note: string; description: string; tactic: Ast; valid: boolean;
+  rules_text: string[]; strict_rules_text?: string[]; explore?: boolean; experimental?: boolean;
+}
 /** 盘中买点组的模板：一键带进编辑器的一组条件 */
 export interface BuyGroupTemplate { id: string; name: string; note: string; description: string; group: Record<string, unknown>; valid: boolean; text: string }
 
@@ -106,6 +111,9 @@ export interface TacticsView {
   running: { run_id: string; owner: RunOwner; started_at: string }[];
   /** 模式（多战法 + 仓位、名额、风控的虚拟账户）：`tactic_modes.ts` 填；那个模块没加载时是空数组 */
   modes: unknown[];
+  examples?: unknown[];
+  examples_updating?: boolean;
+  examples_error?: string | null;
   /** 回收区：删掉的战法和模式，`TRASH_DAYS` 天内可恢复，到期连回测记录一起清理 */
   trash: { days: number; tactics: TrashItem[]; modes: TrashItem[] };
   errors: string[];
@@ -147,6 +155,8 @@ export const tacticsLimits = {
   pythonOutputMiB: 64, singleTacticOutputMiB: 96,
 };
 const PANEL_UPDATE_TIMEOUT_MS = 600_000;
+/** 首次约 60 个交易日，每个盘后包约 10 秒，另留出重试、派生和列式转换时间。 */
+const PANEL_BUILD_TIMEOUT_MS = 30 * 60_000;
 /** 夜里 02:00 那一趟：每 7 天一轮的股本全量约半小时，加上 21:00 没做成的整条重算 */
 const SIDE_TIMEOUT_MS = 3_000_000;
 /** 派生口径版本变了的整条重算（21:00 夜间补齐开头）：实测 152 天约 130 秒，留足余量 */
@@ -644,18 +654,38 @@ export async function panelUpdating(ctx: ServiceContext, status: Record<string, 
     };
   }
   if (!(await panelBusy(ctx))) return null;
+  if (status.empty === true) return { active: true, inferred: false, pid: null, since: null, action: "build", range: null, phase: null, current: null, text: "正在准备近 3 个月的日线行情" };
   return { active: true, inferred: false, pid: null, since: null, action: "update", range: null, phase: null, current: null, text: "正在把面板补到最近交易日" };
+}
+
+/** 两条示例都用到换手率。只有日线或只有最近几天的涨停池时，不能算一年的示例收益。 */
+export function exampleHistoryProblem(status: Record<string, unknown>): string | null {
+  const first = strOrNull(status.first), last = strOrNull(status.last);
+  if (!first || !last || !DAY_RE.test(last)) return "本机尚未准备好日线行情和股本。";
+  const year = Number(last.slice(0, 4)) - 1;
+  const start = last.endsWith("-02-29") ? year + "-02-28" : year + last.slice(4);
+  const inYear = (d: unknown): d is string => typeof d === "string" && d >= start && d <= last;
+  const sessions = Array.isArray(status.sessions) ? status.sessions.filter(inYear) : null;
+  const gaps = [status.gaps, status.missing_sessions].some(days => Array.isArray(days) && days.some(inYear));
+  if (first > start || (sessions?.length ?? Number(status.days)) < 220 || gaps) return "本机日线不足一年或中间有缺日。";
+  const cap = objOf(status.coverage).cap;
+  const available = new Set(Array.isArray(cap) ? cap : []);
+  const capStart = strOrNull(objOf(objOf(status.columns).cap).start);
+  if (sessions && Array.isArray(cap) ? sessions.some(d => !available.has(d)) : !capStart || capStart > start) {
+    return "股本数据不足，无法完整计算近一年的换手率。";
+  }
+  return null;
 }
 
 /** 视图里的面板状态：Python 的 panel_status 原样，加上本服务的更新状态 */
 export async function panelView(ctx: ServiceContext, status: Record<string, unknown>): Promise<PanelView> {
   const update = panelUpdateState(ctx);
-  return { ...status, updating: await panelUpdating(ctx, status), update_error: update.error, update_refused: update.refused, update_last_at: update.last_at };
+  return { ...status, example_history_problem: exampleHistoryProblem(status), updating: await panelUpdating(ctx, status), update_error: update.error, update_refused: update.refused, update_last_at: update.last_at };
 }
 
 /** 模式那一段由 `tactic_modes.ts` 加载时接进来：视图多一个 modes，`mode_*` 动作交给它 */
 export const tacticsModeHooks: {
-  view: ((ctx: ServiceContext, store: Store, presets: Preset[]) => Promise<unknown[]>) | null;
+  view: ((ctx: ServiceContext, store: Store, presets: Preset[]) => Promise<Pick<TacticsView, "modes" | "examples" | "examples_updating" | "examples_error">>) | null;
   act: ((ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>) | null;
   trash: ((ctx: ServiceContext) => Promise<TrashItem[]>) | null;
   sweep: ((ctx: ServiceContext) => Promise<void>) | null;
@@ -688,13 +718,14 @@ function tacticTrashItems(store: Store): TrashItem[] {
   }).sort((a, b) => b.deleted_at.localeCompare(a.deleted_at));
 }
 
-type Rendered = { valid: boolean; rules: RuleLine[]; rules_text: string[] };
+type Rendered = { valid: boolean; rules: RuleLine[]; rules_text: string[]; strict_rules_text?: string[] };
 const renderedOf = (x: unknown): Rendered | null => {
   if (!x || typeof x !== "object") return null;
   const o = x as Record<string, unknown>;
   return {
     valid: o.valid === true,
     rules: Array.isArray(o.rules) ? (o.rules as RuleLine[]).map((l) => ({ section: String(l?.section ?? ""), text: String(l?.text ?? "") })) : [],
+    strict_rules_text: Array.isArray(o.strict_rules_text) ? o.strict_rules_text.map(String) : undefined,
     rules_text: Array.isArray(o.rules_text) ? (o.rules_text as unknown[]).map(String) : [],
   };
 };
@@ -703,7 +734,7 @@ const renderedOf = (x: unknown): Rendered | null => {
 export async function refreshVersionRules(ctx: ServiceContext, signal?: AbortSignal): Promise<number> {
   const store = await readStore(ctx);
   const stale = [...store.tactics, ...store.trash.map((t) => t.tactic)]
-    .flatMap((t) => t.versions.filter((v) => v.rules_rev !== RULES_REV).map((v) => ({ id: t.id, version: v.version, tactic: v.tactic })))
+    .flatMap((t) => t.versions.filter((v) => v.rules_rev !== VERSION_RULES_REV).map((v) => ({ id: t.id, version: v.version, tactic: v.tactic })))
     .slice(0, 500);
   if (!stale.length) return 0;
   const r = await py(ctx, { action: "render", tactics: stale.map((x) => x.tactic) }, { timeoutMs: QUICK_TIMEOUT_MS, signal });
@@ -714,10 +745,10 @@ export async function refreshVersionRules(ctx: ServiceContext, signal?: AbortSig
     stale.forEach((x, i) => {
       const got = items[i];
       const v = [...s.tactics, ...s.trash.map((t) => t.tactic)].find((t) => t.id === x.id)?.versions.find((y) => y.version === x.version);
-      if (!got || !v || v.rules_rev === RULES_REV) return;
+      if (!got || !v || v.rules_rev === VERSION_RULES_REV) return;
       // 没通过现在的校验（规则比引擎旧）：留着原来的文字，只记上已经看过，不反复重试
-      if (got.valid) { v.rules = got.rules; v.rules_text = got.rules_text; n += 1; }
-      v.rules_rev = RULES_REV;
+      if (got.valid) { v.rules = got.rules; v.rules_text = got.rules_text; v.strict_rules_text = got.strict_rules_text; n += 1; }
+      v.rules_rev = VERSION_RULES_REV;
     });
     return n;
   });
@@ -774,7 +805,7 @@ export async function tacticsView(ctx: ServiceContext, _query: Record<string, st
     panel: status.ok ? await panelView(ctx, status.result) : null,
     running: Object.values(settledRuns).flat().filter((r) => r.status === "running")
       .map((r) => ({ run_id: r.run_id, owner: r.owner, started_at: r.started_at })),
-    modes: tacticsModeHooks.view ? await tacticsModeHooks.view(ctx, store, "error" in pre ? [] : pre.presets) : [],
+    ...(tacticsModeHooks.view ? await tacticsModeHooks.view(ctx, store, "error" in pre ? [] : pre.presets) : { modes: [] }),
     trash: { days: TRASH_DAYS, tactics: tacticTrashItems(store), modes: tacticsModeHooks.trash ? await tacticsModeHooks.trash(ctx) : [] },
     errors,
   };
@@ -782,7 +813,7 @@ export async function tacticsView(ctx: ServiceContext, _query: Record<string, st
 
 // ---------------------------------------------------------------- 战法的增删改
 
-export interface Validated { tactic: Ast; rules_text: string[]; rules: RuleLine[]; name: string; rules_rev: number }
+export interface Validated { tactic: Ast; rules_text: string[]; strict_rules_text?: string[]; rules: RuleLine[]; name: string; rules_rev: number }
 
 /** 规则由 Python 校验；通过时拿回补完默认值的 AST 和渲染好的规则文字，界面不再另拼一套 */
 export async function validate(ctx: ServiceContext, tactic: unknown, signal?: AbortSignal): Promise<{ ok: true; value: Validated } | { ok: false; errors: TacticError[] }> {
@@ -797,7 +828,8 @@ export async function validate(ctx: ServiceContext, tactic: unknown, signal?: Ab
   return {
     ok: true,
     value: {
-      tactic: ast as Ast, name, rules_rev: RULES_REV,
+      tactic: ast as Ast, name, rules_rev: VERSION_RULES_REV,
+      strict_rules_text: Array.isArray(r.result.strict_rules_text) ? r.result.strict_rules_text.map(String) : undefined,
       rules_text: Array.isArray(r.result.rules_text) ? (r.result.rules_text as unknown[]).map(String) : [],
       rules: Array.isArray(r.result.rules) ? (r.result.rules as RuleLine[]).map((x) => ({ section: String(x?.section ?? ""), text: String(x?.text ?? "") })) : [],
     },
@@ -1665,12 +1697,22 @@ interface PanelOutcome {
   upgrade?: boolean;
 }
 
+/** 只接受服务端固定区间。示例多留四个月给均线、上市天数等前置计算。 */
+function initialPanelRequest(months: 3 | 16) {
+  const now = new Date();
+  const y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
+  const end = new Date(Date.UTC(y, m, d));
+  const start = new Date(Date.UTC(y, m - months + 1, 0));
+  start.setUTCDate(Math.min(d, start.getUTCDate()));
+  return { action: "panel_build", start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10) };
+}
+
 /**
  * 补到最近交易日。`stopped` 是 `null` 或 `{date, reason}`（契约第 0 节）：某一天重试后仍下载失败，停在那儿了 ——
  * 这次算没成，下次从那天接着来。别的进程正在写面板时 Python 直接拒绝，原样记下 reason / remedy，不当成出错。
  */
-async function runPanelUpdate(ctx: ServiceContext, opts: PyOpts): Promise<PanelOutcome> {
-  const r = await py(ctx, { action: "panel_update" }, opts);
+async function runPanelUpdate(ctx: ServiceContext, opts: PyOpts, initial: boolean | "examples" = false): Promise<PanelOutcome> {
+  const r = await py(ctx, initial ? initialPanelRequest(initial === "examples" ? 16 : 3) : { action: "panel_update" }, opts);
   let out: PanelOutcome;
   if (!r.ok) out = "refused" in r ? { ok: false, note: "", error: null, refused: r.refused } : { ok: false, note: "", error: r.error };
   else {
@@ -1685,6 +1727,8 @@ async function runPanelUpdate(ctx: ServiceContext, opts: PyOpts): Promise<PanelO
       const date = typeof o.date === "string" ? o.date : "某一天";
       const reason = typeof o.reason === "string" && o.reason ? o.reason : typeof failedMap[date] === "string" ? (failedMap[date] as string) : "";
       out = { ok: false, note: "", error: redact(`停在 ${date}${reason ? `：${reason}` : ""}（面板到 ${last}，这次补了 ${fetched} 天）`, 300) };
+    } else if (initial && !strOrNull(status.last)) {
+      out = { ok: false, note: "", error: "近 3 个月没有可用的日线行情，请检查数据源后重试。" };
     } else {
       const deferred = deferredNote(status.rederive_due);
       out = deferred
@@ -1712,14 +1756,19 @@ async function sideAfterPanel(ctx: ServiceContext, last: string, waitMs: number,
   return { done: true, note: out.notes.join("；") };
 }
 
-/** 页面点的「更新面板」：后台跑，占上就返回。已经在更新就什么都不做。面板补完接着补那一天的旁路数据 */
-async function startPanelUpdate(ctx: ServiceContext): Promise<void> {
+/** 页面主动更新。普通首建只下载日线，用户点了补齐示例行情后才准备长区间和股本。 */
+async function startPanelUpdate(ctx: ServiceContext, initial: boolean | "examples"): Promise<void> {
   const release = await sharedCoord(ctx).tryHold(PANEL_HOLD);
   if (!release) return;
   const id = `panel-${crypto.randomBytes(3).toString("hex")}`;
   const job = (async () => {
-    const out = await runPanelUpdate(ctx, { timeoutMs: PANEL_UPDATE_TIMEOUT_MS });
-    if (out.ok && out.last && !out.upgrade) await sideAfterPanel(ctx, out.last, SIDE_LIGHT_TIMEOUT_MS + 60_000);
+    const timeoutMs = initial === "examples" ? 4 * PANEL_BUILD_TIMEOUT_MS : initial ? PANEL_BUILD_TIMEOUT_MS : PANEL_UPDATE_TIMEOUT_MS;
+    const out = await runPanelUpdate(ctx, { timeoutMs }, initial);
+    if (initial === "examples" && out.ok && out.last) {
+      const side = await startSideBackfill(ctx, "heavy", out.last);
+      if (side) await side.job;
+    }
+    if (!initial && out.ok && out.last && !out.upgrade) await sideAfterPanel(ctx, out.last, SIDE_LIGHT_TIMEOUT_MS + 60_000);
   })().then(() => undefined, () => undefined).finally(async () => { await release().catch(() => { /* 占位到期自己会放 */ }); panelJobs.delete(id); });
   panelJobs.set(id, job);
 }
@@ -1729,12 +1778,14 @@ const panelJobs = new Map<string, Promise<void>>();
  * 页面点「更新面板」：别的进程正在写面板（命令行在回补历史、定时任务在补……）就不起新的，
  * 把那句进度说明原样回给页面（`refused`）；否则后台开始补。
  */
-async function panelUpdateAction(ctx: ServiceContext, signal: AbortSignal) {
+async function panelUpdateAction(ctx: ServiceContext, signal: AbortSignal, examples = false) {
   const status = await py(ctx, { action: "panel_status" }, { timeoutMs: QUICK_TIMEOUT_MS, signal });
-  const busy = status.ok ? await panelUpdating(ctx, status.result) : null;
+  if (!status.ok) return fail(`面板状态没读到：${why(status)}`, "tactics_unavailable");
+  const busy = await panelUpdating(ctx, status.result);
   if (busy) return { ok: true as const, refused: { reason: `${busy.text}，等它结束再更新`, remedy: "面板一次只能有一个任务在写；等它结束后再点一次" }, view: await tacticsView(ctx, {}, signal) };
   if (await sideRunning(ctx)) return { ok: true as const, refused: { reason: "旁路数据（题材成分、龙虎榜、分钟线、股本）正在回补，等它结束再更新面板", remedy: "回补完会自己让面板重算；过几分钟再点一次" }, view: await tacticsView(ctx, {}, signal) };
-  await startPanelUpdate(ctx);
+  signal.throwIfAborted();
+  await startPanelUpdate(ctx, examples ? "examples" : status.result.empty === true);
   return { ok: true as const, refused: null, view: await tacticsView(ctx, {}, signal) };
 }
 /** 等本进程里后台的面板更新收尾（测试用） */
@@ -1767,7 +1818,7 @@ async function prePanel(ctx: ServiceContext, day: string, signal: AbortSignal): 
  */
 export async function tacticsPanelJob(j: Pick<JobContext, "ctx" | "signal"> & { day?: string }): Promise<JobResult> {
   const began = Date.now();
-  const empty = await panelReady(j, "面板还是空的，先回补一段历史（python -m backtest.tactics.panel build），之后每天收盘后自动接着补");
+  const empty = await panelReady(j, "面板还是空的，先在战法库点「下载近 3 个月行情」，之后每天收盘后自动接着补");
   if (empty) return empty;
   const pre = await prePanel(j.ctx, j.day ?? shanghaiClock(new Date()).day, j.signal);
   if (!pre.done) throw new Error(pre.reason);
@@ -2001,6 +2052,7 @@ export async function tacticsAction(ctx: ServiceContext, body: Record<string, un
     case "runs": return runsOfTarget(ctx, body);
     case "today": return todayAction(ctx, body, signal);
     case "panel_update": return panelUpdateAction(ctx, signal);
+    case "panel_prepare_examples": return panelUpdateAction(ctx, signal, true);
     case "open_gate": return openGateAction(ctx, body, signal);
     case "side_status": return sideStatusAction(ctx, signal);
     default:

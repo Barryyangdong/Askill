@@ -258,6 +258,7 @@ test("区间被夹过要写出来；预设写「预设」；对比上一次：�
     clamped.header.range.requested_start = "2026-06-01";
     clamped.header.notes = ["请求从 2026-06-01 起，本机面板从 2026-08-20 才有"];
     const preset = view({ record: record({ owner: { kind: "preset", id: "first_board", version: null }, name: "首板" }, clamped) });
+    assert.match(preset, /用这条战法新建模式/);
     assert.match(preset, /首板预设/);
     assert.match(preset, /要的是2026-06-01至2026-12-02，本机面板只有2026-08-20至2026-12-02/);
     assert.doesNotMatch(preset, /面板还在补/);

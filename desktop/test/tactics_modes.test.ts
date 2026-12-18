@@ -323,6 +323,41 @@ test("仓位与候选：只读列出档位、名额、候选、战法分配、�
   });
 });
 
+test("新建模式从可用战法快速创建，保留带入的版本，编辑已有模式仍展示完整设置", async () => {
+  await withRenderer(async r => {
+    const { ModeEditor, QuickModeForm } = await r.load("/src/verticals/finance/tactics/ModeEditor.tsx");
+    const m = await r.load("/src/verticals/finance/tactics/modeModel.ts");
+    const props = { title: "新建模式", indicators: INDICATORS, tactics: MINE, presets: PRESETS, version: 0,
+      initial: m.emptyMode(), onClose: noop, onSave: async () => [] };
+    const show = (over = {}) => r.html(ModeEditor, { ...props, ...over });
+    const quick = show();
+    assert.match(textOf(quick), /快速创建 完整设置.*选一条战法.*设置模拟仓位.*确认模式.*保存模式/);
+    assert.match(quick, /value="我的首板 · v3 模拟"/);
+    assert.match(textOf(quick), /收益可能与单条战法不同/);
+    assert.match(textOf(quick), /按 5 只等分，每只计划投入总资产的 10%，单只上限 20%/);
+    assert.match(textOf(quick), /下一交易日开盘尝试买入.*未另设账户风控.*历史统计不代表未来收益，不构成投资建议/);
+    assert.doesNotMatch(textOf(quick), /战法分配|仓位档位|没有改动/);
+    const imported = m.singleModeDraft(new URLSearchParams("simulate=t1&version=2"), MINE, PRESETS, run().settings);
+    assert.match(show({ initial: imported.initial }), /value="tactic:t1@2" selected/);
+    const disabled = MINE.map(t => ({ ...t, enabled: false }));
+    const presetOnly = show({ tactics: disabled, presets: [{ ...PRESETS[0], experimental: true, note: "历史筛选，仍需验证。" }] });
+    assert.match(presetOnly, /value="二板确认 · 预设 模拟"/);
+    assert.match(textOf(presetOnly), /二板确认（实验模板）.*历史筛选，仍需验证/);
+    assert.doesNotMatch(textOf(presetOnly), /我的首板/);
+    const none = show({ tactics: disabled, presets: [{ ...PRESETS[0], valid: false }] });
+    assert.match(textOf(none), /暂无可用战法/);
+    assert.match(none, /<button[^>]*disabled[^>]*>[^<]*保存模式/);
+    const existing = textOf(show({ version: 1, initial: SPEC }));
+    assert.match(existing, /战法分配.*仓位档位.*风控规则.*保存为新版本/);
+    assert.doesNotMatch(existing, /快速创建/);
+    const form = m.specToForm(SPEC);
+    const custom = textOf(r.html(QuickModeForm, { ...props, form, onForm: noop, errors: [{ path: "risk", message: "请核对风控条件" }] }));
+    assert.match(custom, /请核对风控条件.*已保留 2 条战法.*其他规则会一起保存/);
+    assert.doesNotMatch(custom, /未另设账户风控|按 5 只等分/);
+    assert.deepEqual(m.formToSpec(form, new Map(INDICATORS.map(i => [i.id, i]))), SPEC);
+  });
+});
+
 test("模式编辑抽屉的表单：战法分配、仓位档位、名额、候选、风控；校验错误显示在对应位置", async () => {
   await withRenderer(async (r) => {
     const { ModeEditorForm } = await r.load("/src/verticals/finance/tactics/ModeEditor.tsx");
@@ -577,7 +612,7 @@ test("我的模式：无模式时三步起步；账本与计划跟随所选日�
     const { ModesStart } = await r.load("/src/verticals/finance/tactics/ModesTab.tsx");
     const html = await router(r, createElement(ModesStart, { onNew: noop }));
     const t = textOf(html);
-    assert.match(t, /还没有模式。三步起步： 01 挑一条战法 .* 02 组成模式 .* 03 开始记账/);
+    assert.match(t, /创建第一个模拟账户.*01 选一条战法 .* 02 回测历史表现 .* 03 按需启用记账/);
     assert.match(html, /href="\/modes\/tactics"[^>]*>去战法库/);
     assert.match(t, /新建模式/);
 
@@ -628,5 +663,31 @@ test("原计划复核按交易日、战法和原信号日核对，不用别的�
     assert.match(await show({}), /回放核对.*1 只候选.*1 笔模拟成交.*通富微电.*32,100\.00 元 · 容量缩量/);
     assert.match(await show({ prior: { ...prior, matches: false } }), /不匹配，无法核对/);
     assert.match(await show({ step: { ...day.step, buys_list: [{ ...fill, event_date: "2026-11-30" }] } }), /0 笔模拟成交.*待核实/);
+  });
+});
+
+test("系统模式展示独立历史存档、可复制，个人模式不借用示例收益，隐私模式隐藏金额和曲线", async () => {
+  await withRenderer(async r => {
+    const { ModeOverview, ModeHead } = await r.load("/src/verticals/finance/tactics/ModeOverview.tsx");
+    const { ModeDaily, NewModeChooser } = await r.load("/src/verticals/finance/tactics/ModeDesk.tsx");
+    const demo = mode({ example: { key:"ice_relay", description:"试验首板", settings:run().settings }, name:"示例甲", last_run:null, book:null, run_count:0 });
+    const show = async (c: any, props: object) => textOf(await router(r,createElement(c,props)));
+    const head = await show(ModeHead,{ mode:demo, panel:PANEL, onCopy:noop });
+    assert.match(head,/复制到我的模式/);
+    assert.doesNotMatch(head,/删除模式|启用记账|编辑/);
+    assert.match(await show(NewModeChooser,{modes:[demo], selected:demo, onClose:noop, onChoose:noop}),/复制示例甲.*从空白开始/);
+    const args = { mode:demo, settings:run().settings, panel:null, record:null, onSettings:noop, onRun:noop, onHistory:noop };
+    const offline = await show(ModeOverview,args);
+    assert.match(offline,/历史示例 · 离线存档.*资金曲线/);
+    assert.match(offline,/分段收益.*前 70% 交易日.*后 30% 交易日.*平仓交易来自 \d+ 个选股日/);
+    assert.doesNotMatch(offline,/查看报告|回测设置/);
+    assert.doesNotMatch(await show(ModeOverview,{...args, hide:true}),/200,000/);
+    assert.doesNotMatch(await show(ModeOverview,{...args, mode:{ ...demo,example:undefined }}),/历史示例|资金曲线/);
+    const sim = {...SIM, plan:{ ...SIM.plan, candidates:[], screening:[{index:0,name:"冰点首板",shortlist:0,taken:0,missing:0,reason:"涨停家数 ≤ 35 家（实际 61 家）"}] }};
+    const day = await show(ModeDaily,{sim, mode:demo, historical:true, hide:true});
+    assert.match(day,/模拟总资产.*••••.*历史计划.*0 只候选.*涨停家数 ≤ 35 家（实际 61 家）/);
+    assert.doesNotMatch(day,/167,321|120,000|下一交易日计划|5\.32|5\.45/);
+    const plan = await show(ModeDaily,{sim:{...SIM,plan:{...SIM.plan,open:true,free_slots:0}},mode:demo,historical:false});
+    assert.match(plan,/下一交易日计划.*持股名额已满.*按「成交额」从大到小.*持仓卖出条件.*5\.32.*约 2026-12-09/);
   });
 });

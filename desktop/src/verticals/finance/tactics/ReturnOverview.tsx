@@ -64,17 +64,18 @@ function Performance({ path }: { path: ReturnPath }) {
       <div><dt>累计收益率</dt><dd className={toneOf(path.return_pct)}>{pct(path.return_pct)}</dd>
         <dd>净值 1.00 → {end.nav.toFixed(4)}</dd></div>
       <div><dt>最大回撤</dt><dd className={toneOf(dd)}>{fmtPct(dd)}</dd><dd>{drawdownDates(path.points)}</dd></div>
-      <div><dt>买入笔数</dt><dd>{path.trades.length}</dd><dd>已平仓 {path.closed} 笔</dd></div>
+      <div><dt>买入笔数</dt><dd>{path.trades.length}</dd><dd>已平仓 {path.closed} · 持有 {end.holdings}</dd></div>
       <div><dt>平仓胜率</dt><dd>{fmtPct(path.win_rate, 1)}</dd>
         <dd>{!path.closed ? "暂无平仓" : path.closed < LOW_SAMPLE_N ? <span className="text-warn">不足 {LOW_SAMPLE_N} 笔</span> : "盈利笔数占比"}</dd></div>
       <div><dt>单笔平均收益</dt><dd className={toneOf(path.avg_return_pct)}>{pct(path.avg_return_pct)}</dd><dd>仅已平仓 · 等权</dd></div>
-      <div><dt>期末仓位</dt><dd>{exposure(end)}</dd><dd>持有 {end.holdings} 笔</dd></div>
+      <div><dt>平均仓位</dt><dd>{fmtPct(path.avg_position_pct, 1)}</dd><dd>期末仓位 {exposure(end)}</dd></div>
     </dl>
     <div className="tro-notes">
       <details>
         <summary>净值计算规则 · 每日新开仓上限 {fmtPct(limit, Number.isInteger(limit) ? 0 : 2)} · 含费用及滑点</summary>
         <p>初始净值 1.00。每日从昨收净值中最多划出 1/{path.hold_days}（默认持有上限 {path.hold_days} 日），以可用现金为限，在当日待买委托间等分。未成交份额留作现金，卖出资金次日可用。</p>
         <p>按比例模拟，不设本金、整手或最低佣金限制。每日净值为现金与持仓收盘市值之和，总收益率 =（期末净值 ÷ 初始净值 − 1）× 100%。区间末仍持有的股票计入浮动盈亏。</p>
+        <p>每天收盘时，持仓市值占净值的比例就是当日仓位。{path.avg_position_pct == null ? "这份报告未记录平均仓位。" : "平均仓位按全部交易日计算，包含空仓日。"}期末仓位取最后一个交易日的值。</p>
       </details>
       <nav aria-label="回测报告快捷导航">
         <button type="button" onClick={() => jump("return-trades")}>逐笔交易</button>

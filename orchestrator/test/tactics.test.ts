@@ -8,7 +8,7 @@ import "../src/finance/register.ts";
 import { spawn, spawnSync } from "node:child_process";
 import {
   py, tacticsAction, tacticsView, tacticsDeps, tacticsIdle, tacticsPanelIdle, tacticsPanelJob, tacticsSideIdle, tacticsNightJob, tacticsHeavyJob, tacticsPreJob, localCatchUp, checkSettings, sweepTacticTrash, tacticsLimits,
-  runTimeoutFor, summarizeSide, usesMinute, panelRederives,
+  runTimeoutFor, summarizeSide, usesMinute, panelRederives, exampleHistoryProblem,
   MAX_RUNS_PER_TACTIC, MINUTE_RUN_TIMEOUT_MS, RUN_TIMEOUT_MS, TRASH_DAYS, type PyReply, type RunRecord, type RunSummary, type TacticsView,
 } from "../src/finance/tactics.ts";
 import { csvField, digestOf, modeSampleSpec, pageSamples, parseQuery, samplesCsv, shortStatus, sortRows, tacticSampleSpec } from "../src/finance/tactic_samples.ts";
@@ -673,6 +673,69 @@ test("Python 不可用时视图照常给出我的战法，并写明哪几块没�
   assert.deepEqual(view.errors, ["指标目录没读到：Python 没起来：ENOENT", "预设战法没读到：Python 没起来：ENOENT", "面板状态没读到：面板读不了；重建"]);
 }));
 
+test("页面主动初始化空面板只下载本机近三个月的日线，月底截到月末，沿用更新占位", async t => withRoot(async ctx => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2028, 4, 31, 0, 30) });
+  const side = fakeBackfill();
+  let finish!: (reply: PyReply) => void;
+  const pending = new Promise<PyReply>(resolve => { finish = resolve; });
+  const calls = fakePython({ panel_status: () => ({ ok: true, result: { empty: true } }), panel_build: () => pending });
+  const fake = tacticsDeps.python;
+  let timeout = 0;
+  tacticsDeps.python = (context, req, opts) => {
+    if (req.action === "panel_build") timeout = opts.timeoutMs;
+    return fake(context, req, opts);
+  };
+  try {
+    await tacticsView(ctx);
+    assert.ok(!calls.some(c => c.action === "panel_build"), "只打开页面不下载");
+    await assert.rejects(act(ctx, { action: "panel_build", start: "2022-01-01", end: "2028-01-01" }), /不支持/);
+    const clicked = await act(ctx, { action: "panel_update", start: "2022-01-01", end: "2100-01-01", timeoutMs: 1 }) as { view: TacticsView };
+    assert.equal(clicked.view.panel?.updating?.action, "build");
+    const again = await act(ctx, { action: "panel_update" }) as { refused: { reason: string } };
+    assert.match(again.refused.reason, /近 3 个月.*等它结束/);
+    assert.deepEqual(calls.filter(c => ["panel_build", "panel_update"].includes(String(c.action))),
+      [{ action: "panel_build", start: "2028-02-29", end: "2028-05-31" }]);
+    assert.equal(timeout, 30 * 60_000);
+  } finally {
+    finish({ ok: true, result: { fetched: ["2028-05-31"], stopped: null, status: { last: "2028-05-31" } } });
+    await tacticsPanelIdle();
+  }
+  assert.deepEqual(side, [], "首次下载不追加旁路任务");
+  const panel = (await tacticsView(ctx)).panel!;
+  assert.deepEqual([panel.updating, panel.update_error, panel.update_refused], [null, null, null]);
+}));
+
+test("补齐示例行情固定取 16 个月再补股本，缺股本、缺日均不采用本机示例", async t => withRoot(async ctx => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2028, 5, 30, 16) });
+  const side = fakeBackfill();
+  const calls = fakePython({ panel_build: () => ({ ok:true, result:{status:{last:"2028-06-30"}} }) });
+  await act(ctx, {action:"panel_prepare_examples", start:"2019-01-01", end:"2099-01-01"});
+  await tacticsPanelIdle();
+  assert.deepEqual(calls.filter(c => c.action === "panel_build"), [{ action:"panel_build", start:"2027-02-28", end:"2028-06-30" }]);
+  assert.deepEqual(side, [["nightly"]]);
+  const sessions = Array.from({length:230}, (_,i)=>new Date(Date.UTC(2027,7,1+i)).toISOString().slice(0,10));
+  const ready = {first:"2027-02-28", last:"2028-06-30", sessions, coverage:{cap:sessions}};
+  assert.equal(exampleHistoryProblem(ready),null);
+  assert.match(exampleHistoryProblem({...ready,coverage:{cap:sessions.slice(1)}})!,/股本/);
+  assert.match(exampleHistoryProblem({...ready,missing_sessions:["2027-07-03"]})!,/缺日/);
+  assert.match(exampleHistoryProblem({...ready,first:"2028-02-28"})!,/不足一年/);
+}));
+
+test("空面板没有可用行情或首建失败会说明原因，状态读取失败不发出下载请求", async () => withRoot(async ctx => {
+  const calls = fakePython({ panel_status: () => ({ ok: false, error: "读取失败" }) });
+  await assert.rejects(act(ctx, { action: "panel_update" }), /面板状态没读到.*读取失败/);
+  assert.deepEqual(calls, [{ action: "panel_status" }]);
+  const empty: Handler = () => ({ ok: true, result: { empty: true } });
+  fakePython({ panel_status: empty, panel_build: () => ({ ok: true, result: { fetched: [], stopped: null, status: { last: null } } }) });
+  await act(ctx, { action: "panel_update" });
+  await tacticsPanelIdle();
+  assert.match((await tacticsView(ctx)).panel!.update_error!, /没有可用的日线行情/);
+  fakePython({ panel_status: empty, panel_build: () => ({ ok: false, error: "下载超时" }) });
+  await act(ctx, { action: "panel_update" });
+  await tacticsPanelIdle();
+  assert.equal((await tacticsView(ctx)).panel!.update_error, "下载超时");
+}));
+
 test("页面点更新面板：后台跑，成功清掉上次的原因，失败记下原因", async () => withRoot(async (ctx) => {
   let finish!: (r: PyReply) => void;
   const calls = fakePython({ panel_update: () => new Promise<PyReply>((resolve) => { finish = resolve; }) });
@@ -752,7 +815,7 @@ test("收盘后的定时任务：补成写一句结果，没补成抛出原因�
   const calls = fakePython({ panel_status: () => ({ ok: true, result: { empty: true } }) });
   const empty = await tacticsPanelJob(j);
   assert.match(empty.note!, /面板还是空的/);
-  assert.equal(calls.some((c) => c.action === "panel_update"), false, "空面板不去联网");
+  assert.equal(calls.some((c) => c.action === "panel_update" || c.action === "panel_build"), false, "空面板不去联网");
 
   fakePython({ panel_status: () => ({ ok: false, error: "Python 没起来" }) });
   await assert.rejects(tacticsPanelJob(j), /面板状态没读到/);
@@ -777,10 +840,15 @@ test("真 Python 冒烟：首板预设能校验、能另存为我的战法", { s
   assert.ok(view.indicators.length >= 40);
   const preset = view.presets.find((p) => p.id === "first_board")!;
   assert.equal(preset.valid, true);
+  assert.ok(preset.strict_rules_text?.some(line => line.includes("断板") && line.includes("次日开盘")));
+  const experiments = view.presets.filter(p => p.experimental);
+  assert.deepEqual(experiments.map(p => p.id), ["breadth_decline_narrow", "breadth_divergence_narrow", "ice_turnover_first"]);
+  assert.ok(experiments.every(p => p.valid && p.strict_rules_text?.length));
   assert.equal(view.panel!.empty, true, "临时数据根下面板是空的：Python 读的是交过去的数据根，不是仓库的 .local");
   const cloned = (await act(ctx, { action: "clone_preset", preset: "first_board" })) as { id: string; version: number; view: TacticsView };
   const mine = cloned.view.tactics[0]!;
   assert.deepEqual([mine.name, mine.from_preset, mine.version], ["首板", "first_board", 1]);
+  assert.deepEqual(mine.versions[0]!.strict_rules_text, preset.strict_rules_text);
   assert.ok(mine.versions[0]!.rules_text.some((line) => line.startsWith("【择股】")));
   const bad = (await act(ctx, { action: "save", id: cloned.id, base_version: 1, tactic: { ...preset.tactic, stock: { mode: "all", items: [{ ind: "zt", op: ">=", value: 1 }] } } })) as { ok: boolean; errors: { path: string; message: string }[] };
   assert.equal(bad.ok, false);

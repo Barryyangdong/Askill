@@ -202,7 +202,7 @@ def test_offline_probe_shares_daily_load_and_redacts_details(tmp_path, monkeypat
     monkeypatch.setattr(report, "stream_days", capture)
     result = probe.probe(tmp_path)
     assert seen == D[:8] and result["loaded_days"] == len(seen)
-    assert len(result["presets"]) == result["ordered_matches"] == 13
+    assert len(result["presets"]) == result["ordered_matches"] == 16
     text = json.dumps(result, ensure_ascii=False)
     assert "股票001" not in text and str(tmp_path) not in text
     monkeypatch.setattr(probe, "_rss", lambda: 340.0)

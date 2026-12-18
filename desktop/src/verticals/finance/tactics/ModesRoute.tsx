@@ -15,7 +15,7 @@ export function ModesRoute() {
   if (moved) return <Navigate replace state={state} to={moved} />;
   return (
     <div>
-      <PageHeader title="我的模式" description="模式 = 几条战法 + 仓位和风控，按规则自动记账的虚拟账户。" />
+      <PageHeader title="我的模式" description="模式是按战法分配资金、模拟交易的账户。复制示例即可开始。" actions={<Link className="text-caption text-2 hover:underline" to="/modes/tactics">战法库 ↗</Link>} />
       <ModesTab />
     </div>
   );
@@ -24,7 +24,7 @@ export function ModesRoute() {
 export function TacticsRoute() {
   return (
     <div>
-      <PageHeader title="战法库" description="战法是一条买卖规则：什么样的票、什么时候买、什么时候卖。程序按规则回测历史样本，几条战法可以组成一个模式。" />
+      <PageHeader title="战法库" description="战法规定选哪些股票、何时买卖。可从预设开始回测。" />
       <TacticsTab />
       <p className="mt-4 border-t border-line pt-3 text-caption text-3">
         规则写不出来？<Link className="text-2 underline underline-offset-2 hover:text-1" to="/backtest">去 AI 回测问</Link>

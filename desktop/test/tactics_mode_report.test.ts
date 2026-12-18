@@ -242,6 +242,18 @@ test("模式报告的对比上一次：资金和统计格写上次的值和差�
   });
 });
 
+test("模式报告隐私状态只显示提示和返回链接，已载入的报告及错误均不显示", async () => {
+  await withRenderer(async r => {
+    const { ModeReportBody } = await r.load("/src/verticals/finance/tactics/ModeReportPage.tsx");
+    for (const load of [{ state: "ready", record: record() }, { state: "missing", why: "测试敏感金额 115,210" }, { state: "loading" }]) {
+      const html = await render(r, createElement(ModeReportBody, { load, hide: true }));
+      assert.match(textOf(html), /隐私模式.*回我的模式/);
+      assert.match(html, /href="\/modes"/);
+      assert.doesNotMatch(html, /200,000|115,210|资金曲线|对比上一次|样本明细|导出|测试敏感金额|首板 \+ 二板|正在读取/);
+    }
+  });
+});
+
 test("模式报告页的几种状态：读取中、没找到、回测中（能取消）、已取消、被拒绝、出错；资金对不上写明；明细没取到不写成没有", async () => {
   await withRenderer(async (r) => {
     const { ModeReportBody } = await r.load("/src/verticals/finance/tactics/ModeReportPage.tsx");

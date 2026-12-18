@@ -4,7 +4,7 @@
  * 只放公开读数和自己的自选；持仓、成交、金额不放（隐私模式下也没有可遮的金额）。
  */
 import { useMemo, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
 import { ATTITUDE_WORD } from "@/lib/mentorHall";
@@ -173,6 +173,7 @@ function ModeStatus() {
   const modes = q.data?.modes ?? [];
   if (q.isError) return <Status tone="off">没取到：{errText(q.error)}</Status>;
   if (!q.data) return <Status tone="off">正在取…</Status>;
+  if (q.data.examples?.length) return <Status tone="live">{q.data.examples.length} 个示例 · {modes.length} 个自建</Status>;
   const booked = modes.filter(m => m.book?.enabled).length;
   return <Status tone={booked ? "live" : "off"}>{modes.length} 个模式 · {booked} 个在模拟记账</Status>;
 }
@@ -180,10 +181,21 @@ function ModeStatus() {
 function ModeDock({ onPick }: { onPick: () => void }) {
   const q = useTactics();
   const modes = q.data?.modes ?? [];
-  const booked = modes.find(m => m.book?.enabled) ?? null;
+  const examples = q.data?.examples ?? [];
+  const location = useLocation();
+  const requested = new URLSearchParams(location.search).get("m");
+  const all = [...examples, ...modes];
+  const active = all.find(m => m.id === requested) ?? all[0];
+  const booked = location.pathname === "/modes" && active?.book?.enabled ? active : null;
   const plan = useQuery({ ...modeBookQuery(booked?.id ?? ""), enabled: !!booked });
   const p = plan.data?.sim?.plan ?? null;
   return <>
+    {examples.length > 0 && <Block title="系统示例">
+      {examples.map(m => <Link key={m.id} to={`/modes?m=${encodeURIComponent(m.id)}`} onClick={onPick} className="sbd-row sbd-two">
+        <span className="flex items-center gap-1.5"><Dot tone={m.book?.as_of ? "live" : "off"} /><span className="n">{m.name}</span><span className="sbd-chip num">v{m.version}</span></span>
+        <small>{m.running ? "回测进行中" : m.book?.as_of ? "模拟至 " + m.book.as_of : "查看示例"}</small>
+      </Link>)}
+    </Block>}
     <Block title="我的模式" more={<Link to="/modes" onClick={onPick}>全部</Link>}>
       {q.isError ? <Empty>没取到：{errText(q.error)}</Empty>
         : !q.data ? <Empty>读取中…</Empty>
@@ -192,7 +204,7 @@ function ModeDock({ onPick }: { onPick: () => void }) {
               <span className="flex items-center gap-1.5"><Dot tone={m.book?.enabled ? "live" : "off"} /><span className="n">{m.name}</span><span className="sbd-chip num">v{m.version}</span></span>
               <small>{m.running ? "回测进行中" : m.book?.enabled ? `模拟记账中${m.book.as_of ? ` · 记到 ${m.book.as_of.slice(5)}` : ""}` : m.last_run ? "已回测过" : "还没回测"}</small>
             </Link>)
-          : <Empty>还没有创建模式</Empty>}
+          : <Empty>{examples.length ? "可从系统示例复制" : "还没有创建模式"}</Empty>}
     </Block>
     <Block title="战法库" more={<Link to="/modes/tactics" onClick={onPick}>{q.data ? `全部 ${q.data.tactics.length + q.data.presets.length}` : "全部"}</Link>}>
       {q.data && (() => {
@@ -214,7 +226,8 @@ function ModeDock({ onPick }: { onPick: () => void }) {
         {plan.isError ? <p className="sbd-k">没取到：{errText(plan.error)}</p>
           : !p ? <p className="sbd-k">{plan.isPending ? "正在取…" : "这个模式还没有算出候选"}</p>
           : <>
-              <p className="sbd-k"><span>{p.for ? `${p.for.slice(5)} ` : ""}{p.open ? "可以开仓" : "不开新仓"}</span><span className="num">{p.candidates.length} 只</span></p>
+              <p className="sbd-k"><span>{!p.open ? "不开新仓" : !p.free_slots ? "暂无空位" : p.candidates.length ? `空余 ${p.free_slots} 个名额` : "无候选"}</span><span className="num">{p.candidates.length} 只</span></p>
+              <p className="sbd-note">依据 {p.based_on} 收盘数据</p>
               {!p.open && p.open_reason && <p className="sbd-k" style={{ marginTop: 4 }}>{p.open_reason}</p>}
               {p.candidates.slice(0, 4).map(c => <button key={c.code} type="button" data-stock-code={c.code} className="flex w-full justify-between gap-2 pt-1.5 text-caption hover:text-1" onClick={() => { openStock(c.code, { name: c.name }); onPick(); }}>
                 <span className="truncate">{c.name}</span><span className="shrink-0 text-micro text-3">{c.strategy_name}</span>

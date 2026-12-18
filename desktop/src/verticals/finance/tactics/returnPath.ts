@@ -44,6 +44,7 @@ export interface ReturnPath {
   win_rate: number | null;
   closed: number;
   avg_return_pct: number | null;
+  avg_position_pct?: number | null;
 }
 
 export interface PathStats {
@@ -51,6 +52,7 @@ export interface PathStats {
   nav_drawdown_pct?: number | null;
   nav_closed?: number;
   nav_avg_return_pct?: number | null;
+  nav_avg_position_pct?: number | null;
   nav_win_rate?: number | null;
   nav_reason?: string | null;
   nav_trades?: number;

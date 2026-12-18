@@ -2,9 +2,9 @@
  * 我的模式的几块：模式切换条、模式头（名字、记账开关、编辑、删除）、回测概览（九格、资金曲线、已启用战法、历史回测）。纯展示，取数和动作在 ModesTab。
  * 统计只来自最近一次回测；没回测过、在跑、没跑成各写各的，不写成 0。
  */
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { BookOpen, Pencil, Play, Plus, Settings2, Trash2, X } from "lucide-react";
+import { BookOpen, Copy, Pencil, Play, Plus, Settings2, Trash2, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { Floating } from "./Floating";
@@ -19,7 +19,7 @@ import { Notice } from "@/components/ui/Notice";
 import { Panel } from "@/components/ui/Panel";
 import { Switch } from "@/components/ui/Switch";
 import { RunSettingsForm } from "./Detail";
-import { EquityCurve } from "./ModeCharts";
+import { ModePerformance, exampleArchive } from "./ModeDesk";
 import { MODE_FOOTNOTE, bookStartProblem, defaultBookStart, modeBrief, modeCells, refStateText, refVersionText } from "./modeModel";
 import { rangeNote, settingsBrief, settingsProblem } from "./settingsModel";
 import "./tactics.css";
@@ -43,36 +43,57 @@ function Pop({ button, label, width = "24rem", align, children }: { button: (p: 
 // ------------------------------------------------------------------ 切换条
 
 export function ModeSwitcher({ modes, selected, onSelect, onNew, max }: { modes: readonly ModeView[]; selected: string | null; onSelect: (id: string) => void; onNew: () => void; max?: number }) {
+  const full = max !== undefined && modes.filter(m => !m.example).length >= max;
+  const current = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const button = current.current, strip = button?.parentElement;
+    if (!button || !strip) return;
+    const reveal = () => {
+      const item = button.getBoundingClientRect(), frame = strip.getBoundingClientRect();
+      if (item.left < frame.left) strip.scrollLeft += item.left - frame.left;
+      else if (item.right > frame.right) strip.scrollLeft += item.right - frame.right;
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(strip);
+    observer.observe(button);
+    return () => observer.disconnect();
+  }, [selected, modes.length]);
   return (
-    <div className="flex min-w-0 flex-wrap items-stretch gap-1.5" role="tablist" aria-label="切换模式">
+    <div className="md-switch">
+      <div role="group" aria-label="切换模式">
       {modes.map((m) => {
         const b = modeBrief(m);
         const on = m.id === selected;
         const booking = !!m.book?.enabled;
+        const archived = exampleArchive(m);
+        const done = m.last_run?.status === "done" ? m.last_run.capital : null;
+        const cap = done ?? archived;
         return (
-          <button key={m.id} type="button" role="tab" aria-selected={on} onClick={() => onSelect(m.id)}
-            className={cn("flex min-w-0 max-w-[18rem] flex-col items-start rounded border px-2.5 py-1.5 text-left", on ? "border-accent/60 bg-selected" : "border-line-strong hover:bg-layer")}>
+          <button key={m.id} type="button" ref={on ? current : undefined} aria-pressed={on} onClick={() => onSelect(m.id)}
+            className="md-mode">
             <span className="flex w-full min-w-0 items-center gap-1.5">
               <span className={cn("truncate text-body font-medium", on ? "text-1" : "text-2")}>{m.name}</span>
-              {booking && <span className="shrink-0 rounded-sm border border-line-strong px-1 text-micro text-2" title="程序每天收盘后按规则记一笔模拟账">记账中</span>}
+              {m.example ? <span className="md-label">系统示例</span> : booking && <span className="shrink-0 rounded-sm border border-line-strong px-1 text-micro text-2" title="程序每天收盘后按规则记一笔模拟账">记账中</span>}
             </span>
             <span className="num mt-0.5 text-micro text-3">
               {m.last_run && m.last_run.mode_version !== m.version && <span className="mr-1 text-warn">v{m.last_run.mode_version}</span>}
-              {b.text || <>胜率 <span className="text-2">{b.winRate ?? "—"}</span> · 盈亏比 <span className="text-2">{b.ratio ?? "—"}</span></>}
-              {!booking && <span className="ml-1.5">未记账</span>}
+              {m.example && cap ? <>回测 <b className={toneOf(cap.total_return_pct)}>{fmtPct(cap.total_return_pct,2,true)}</b>　回撤 {fmtPct(cap.max_drawdown_pct)}{archived && " · 存档"}</> : b.text || <>胜率 <span className="text-2">{b.winRate ?? "—"}</span> · 盈亏比 <span className="text-2">{b.ratio ?? "—"}</span></>}
+              {!booking && !m.example && <span className="ml-1.5">未记账</span>}
             </span>
           </button>
         );
       })}
-      <Button size="sm" variant="secondary" icon={<Plus />} className="self-center" disabled={max !== undefined && modes.length >= max} title={max !== undefined && modes.length >= max ? `模式最多 ${max} 个，先删掉不用的` : undefined} onClick={onNew}>新建模式</Button>
+      </div>
+      <Button variant="primary" icon={<Plus />} disabled={full} title={full ? `最多 ${max} 个个人模式` : undefined} onClick={onNew}>新建模式</Button>
     </div>
   );
 }
 
 // ------------------------------------------------------------------ 概览
 
-function BookEnable({ panel, busy, settings, previous, onEnable, close }: {
-  panel: PanelStatus | null; busy?: boolean; settings?: ModeRunSettings; previous: ModeBookSummary | null;
+function BookEnable({ panel, busy, settings, previous, onEnable, close, hide }: {
+  panel: PanelStatus | null; busy?: boolean; hide?: boolean; settings?: ModeRunSettings; previous: ModeBookSummary | null;
   onEnable: (start: string, capital: number, commission: number, slippage: number) => void; close: () => void;
 }) {
   const [start, setStart] = useState(() => previous?.start ?? (settings && "start" in settings.range ? settings.range.start : defaultBookStart(panel)));
@@ -91,7 +112,7 @@ function BookEnable({ panel, busy, settings, previous, onEnable, close }: {
           <Input size="sm" block type="date" className="num mt-1" min={panel?.first ?? undefined} max={panel?.last ?? undefined} value={start} onChange={(e) => setStart(e.target.value)} />
         </label>
         <label className="text-caption text-2">初始资金（元）
-          <Input size="sm" block className="num mt-1" inputMode="numeric" value={capital} onChange={(e) => setCapital(e.target.value)} />
+          <Input size="sm" block className="num mt-1" type={hide ? "password":"text"} inputMode="numeric" value={capital} onChange={(e) => setCapital(e.target.value)} />
         </label>
         <label className="text-caption text-2">佣金（万分之）
           <Input size="sm" block className="num mt-1" inputMode="decimal" value={commission} onChange={(e) => setCommission(e.target.value)} />
@@ -135,6 +156,9 @@ export interface ModeHeadProps {
   busy?: boolean;
   notice?: ReactNode;
   onEdit: () => void;
+  onCopy?: () => void;
+  full?: boolean;
+  hide?: boolean;
   /** 删除 = 移进回收区 */
   onDelete: () => void;
   /** 回收区留几天 */
@@ -149,21 +173,22 @@ export function ModeHead(p: ModeHeadProps) {
   const book: ModeBookSummary | null = mode.book;
   const [asking, setAsking] = useState(false);
   return (
-    <section className="panel min-w-0 p-4" aria-label="模式">
+    <section className="md-heading" aria-label="模式">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h2 className="min-w-0 truncate text-title font-semibold text-1">{mode.name}</h2>
         <span className="num text-caption text-3">v{mode.version}</span>
-        {book?.enabled
+        {mode.example ? <span className="text-caption text-2">{mode.example.description}</span> : book?.enabled
           ? <Switch on disabled={p.busy} title="停用后不再往下记，已经记的账本留着" onChange={() => p.onBook({ enabled: false })}><span className="text-caption text-2">记账中</span></Switch>
           : <Pop label="启用记账" width="22rem" button={({ open, toggle }) => <Button size="sm" variant="secondary" icon={<BookOpen />} aria-haspopup="dialog" aria-expanded={open} disabled={p.busy || broken} title={broken ? "模式里有战法已经删了，先改好" : undefined} onClick={toggle}>启用记账</Button>}>
-              {(close) => <BookEnable panel={p.panel} settings={p.settings} previous={book} busy={p.busy} close={close} onEnable={(start, capital, commission_bps, slippage_pct) => p.onBook({ enabled: true, start, capital, commission_bps, slippage_pct })} />}
+              {(close) => <BookEnable hide={p.hide} panel={p.panel} settings={p.settings} previous={book} busy={p.busy} close={close} onEnable={(start, capital, commission_bps, slippage_pct) => p.onBook({ enabled: true, start, capital, commission_bps, slippage_pct })} />}
             </Pop>}
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
-          <Button size="sm" icon={<Pencil />} disabled={p.busy} onClick={p.onEdit}>编辑</Button>
+          {p.onCopy && <Button size="sm" icon={<Copy/>} onClick={p.onCopy} disabled={p.busy || p.full} title={p.full ? "个人模式名额已满" : undefined}>{mode.example ? "复制到我的模式" : "复制"}</Button>}
+          {!mode.example && <><Button size="sm" icon={<Pencil />} disabled={p.busy} onClick={p.onEdit}>编辑</Button>
           {asking ? <span className="inline-flex flex-wrap items-center gap-1.5 text-caption text-1" role="alert">把这个模式移进回收区？{p.trashDays ?? 30} 天内可恢复，回测记录和账本跟着走，到期一起清理{book?.enabled ? "；记账先停，恢复后接着记" : ""}。
             <Button size="sm" variant="danger" icon={<Trash2 />} disabled={p.busy} onClick={() => { setAsking(false); p.onDelete(); }}>删除</Button>
             <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>不删</Button></span>
-            : <Button size="sm" variant="ghost" disabled={p.busy} onClick={() => setAsking(true)}>删除模式</Button>}
+            : <Button size="sm" variant="ghost" disabled={p.busy} onClick={() => setAsking(true)}>删除模式</Button>}</>}
         </div>
       </div>
       {p.notice && <div className="mt-2 text-caption text-2">{p.notice}</div>}
@@ -188,6 +213,7 @@ export interface ModeOverviewProps {
   onCancel?: () => void;
   cancelling?: boolean;
   onHistory: () => void;
+  hide?: boolean;
 }
 
 /** 回测概览：回测操作（历史回测、报告、设置、回测 / 取消）、九格、资金曲线、各战法拆分 */
@@ -200,17 +226,18 @@ export function ModeOverview(p: ModeOverviewProps) {
   const broken = mode.refs.some((r) => r.state === "deleted" || r.state === "missing_version");
   const cells = !running && last?.status === "done" && last.stats ? modeCells(last, false) : [];
   const reportTo = last && last.status !== "running" ? `/modes/mode-report/${encodeURIComponent(last.run_id)}` : null;
+  const saved = exampleArchive(mode);
   const stale = last?.status === "done" && last.mode_version !== mode.version;
-  const report = p.record && p.record.run_id === last?.run_id ? p.record.report : null;
+
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      <section className="panel min-w-0 p-4" aria-label="回测概览">
+      <section className="panel min-w-0 md-overview" aria-label="回测概览">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <h3 className="text-body font-semibold text-1">{last ? "最近一次回测" : "模拟回测"}{stale && <span className="num ml-2 text-caption text-warn">历史版本 v{last.mode_version}</span>}</h3>
+          <h3 className="text-body font-semibold text-1">{saved ? "历史示例 · 离线存档" : last ? "最近一次回测" : "模拟回测"}{stale && <span className="num ml-2 text-caption text-warn">历史版本 v{last.mode_version}</span>}</h3>
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
             {(mode.run_count > 0 || p.history) && <Button size="sm" variant="ghost" aria-expanded={!!p.history} onClick={p.onHistory}>历史回测（<span className="num">{mode.run_count}</span> 次）</Button>}
             {reportTo && <Link to={reportTo} className="inline-flex h-7 items-center rounded px-2 text-caption font-medium text-2 hover:bg-layer hover:text-1">查看报告</Link>}
-            <Pop label="回测设置" button={({ open, toggle }) => <Button size="sm" variant="ghost" icon={<Settings2 />} aria-haspopup="dialog" aria-expanded={open} onClick={toggle}>回测设置</Button>} align="right">
+            {!mode.example && <><Pop label="回测设置" button={({ open, toggle }) => <Button size="sm" variant="ghost" icon={<Settings2 />} aria-haspopup="dialog" aria-expanded={open} onClick={toggle}>回测设置</Button>} align="right">
               {() => <>
                 <RunSettingsForm settings={settings} panel={p.panel} onChange={(s) => p.onSettings({ ...settings, ...s, capital: settings.capital })} />
                 <label className="block px-3 pb-3 text-caption text-2">同数据对照 · 只放开一项
@@ -218,24 +245,17 @@ export function ModeOverview(p: ModeOverviewProps) {
                     <option value="none">仅跑原组合</option><option value="slots">持股名额 · 保留原单笔预算</option><option value="theme">同题材上限</option><option value="liquidity">前日成交额限制</option><option value="picks">模式候选上限</option>
                   </select></label>
                 <label className="block px-3 pb-3 text-caption text-2">初始资金（元）
-                  <Input size="sm" block className="num mt-1" inputMode="numeric" defaultValue={String(settings.capital)} key={settings.capital}
+                  <Input size="sm" block className="num mt-1" type={p.hide ? "password":"text"} inputMode="numeric" defaultValue={String(settings.capital)} key={settings.capital}
                     onBlur={(e) => { const v = Number(e.target.value); p.onSettings({ ...settings, capital: e.target.value.trim() !== "" && Number.isFinite(v) ? v : settings.capital }); }} />
                 </label>
               </>}
             </Pop>
             <Button size="sm" variant="primary" icon={<Play />} loading={running} disabled={running || !!problem || p.busy || broken} title={broken ? "模式里有战法已经删了，先改好" : problem ?? undefined} onClick={p.onRun}>{running ? "回测中" : "回测"}</Button>
-            {running && p.onCancel && <Button size="sm" variant="ghost" icon={<X />} loading={p.cancelling} disabled={p.cancelling} title="停掉这次回测；不留半截的统计" onClick={p.onCancel}>取消</Button>}
+            {running && p.onCancel && <Button size="sm" variant="ghost" icon={<X />} loading={p.cancelling} disabled={p.cancelling} title="停掉这次回测；不留半截的统计" onClick={p.onCancel}>取消</Button>}</>}
           </div>
         </div>
 
-        {cells.length > 0 && <dl className="metric-strip mt-3 grid-cols-3 rounded bg-layer xl:grid-cols-9" aria-label="最近一次回测">
-          {cells.map((c) => (
-            <div key={c.label} className="metric-strip-cell">
-              <dt className="truncate text-micro text-2">{c.label}</dt>
-              <dd className={cn("num mt-1 font-semibold", c.muted ? "text-caption leading-5 text-3" : cn("truncate text-metric", c.tone ?? "text-1"))} title={c.value}>{c.value}</dd>
-            </div>
-          ))}
-        </dl>}
+        {(cells.length > 0 || saved) && <ModePerformance mode={mode} cells={cells} record={p.record} error={p.recordError} hide={p.hide}/>}
         <div className="mt-2 space-y-1 text-caption text-3" role="status">
           {!running && last?.status === "done" && !cells.length && <Notice>回测已完成，统计缺失。</Notice>}
           {!running && last?.status === "refused" && !last.refused && <Notice>回测未执行，缺少原因。</Notice>}
@@ -249,11 +269,13 @@ export function ModeOverview(p: ModeOverviewProps) {
           {last?.status === "refused" && last.refused && <Notice>上次没跑成：{last.refused.reason}{last.refused.remedy && <span className="text-3">（{last.refused.remedy}）</span>}</Notice>}
           {last?.status === "failed" && <Notice tone="error">上次回测出错：{last.error ?? "原因不明"}</Notice>}
           {last?.status === "cancelled" && !running && <p>上次回测已取消，没有统计。</p>}
-          {!last && !running && <p>未回测</p>}
+          {saved && <p>{saved.start} 至 {saved.end} · 随版本提供的历史统计，未计入本机账本。</p>}
+          {mode.example && running && <p>正在按本机行情重新计算…</p>}
+          {!last && !running && !saved && <p>未回测</p>}
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-2.5">
-          <span className="num text-caption text-2">{settingsBrief(settings)} · 初始资金 {fmtMoney(settings.capital)}</span>
+          <span className="num text-caption text-2">{mode.example ? "系统示例 · " : "回测设置 · "}{settingsBrief(settings)} · 初始资金 {p.hide ? "••••" : fmtMoney(settings.capital)} 元 · 严格成交</span>
           {problem ? <Notice tone="error" as="span" className="text-caption text-2">{problem}</Notice> : rangeNote(settings.range, cov) && <span className="text-caption text-warn">{rangeNote(settings.range, cov)}</span>}
         </div>
       </section>
@@ -269,22 +291,8 @@ export function ModeOverview(p: ModeOverviewProps) {
         </Panel>
       )}
 
-      {!running && last?.status === "done" && <div className="grid min-w-0 gap-2 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <Panel title="资金曲线" meta={report ? <span className="num">{report.header.range.start} 至 {report.header.range.end}（交易日）· 最大回撤的起止、峰值和谷值标在图上</span> : undefined}>
-          {report ? <>
-            <EquityCurve curve={report.curve} drawdown={report.capital.max_drawdown} initial={report.capital.initial} />
-            <p className="num mt-1 text-caption text-3">
-              最大回撤 {fmtPct(report.capital.max_drawdown.pct)}
-              {report.capital.max_drawdown.peak_date && <>（{report.capital.max_drawdown.peak_date} 至 {report.capital.max_drawdown.trough_date}，{report.capital.max_drawdown.recovered_date ? `${report.capital.max_drawdown.recovered_date} 修复` : report.capital.max_drawdown.note ?? "还没修复"}）</>}
-              {" · "}空仓日占 {fmtPct(report.capital.flat_days_pct, 1)}
-              {report.execution_stress && <> · 最长回撤 {report.execution_stress.underwater} 日 · 税费 {fmtMoney(report.execution_stress.fees, 2)} 元</>}
-            </p>
-          </> : <p className="text-caption text-3">{p.recordError ? `回测记录没读到：${p.recordError}` : "正在读取…"}</p>}
-        </Panel>
-        <StrategyTable mode={mode} record={report ? p.record : null} />
-      </div>}
-      {(running || last?.status !== "done") && <StrategyTable mode={mode} record={null} />}
-      <p className="px-1 text-micro leading-5 text-3">{MODE_FOOTNOTE}。回测是程序按规则记的虚拟账户，规则和数字都不经过模型。</p>
+      {!mode.example && (running || last?.status !== "done") && <StrategyTable mode={mode} record={null} />}
+      <p className="px-1 text-micro leading-5 text-3">{mode.example && "示例按历史表现筛选，可能集中在少数交易日。"}{MODE_FOOTNOTE}。</p>
     </div>
   );
 }

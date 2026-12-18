@@ -328,6 +328,7 @@ export type RefState = "ok" | "stale" | "disabled" | "deleted" | "missing_versio
 /** 模式里每条战法现在的情况 */
 export interface ModeRefInfo {
   index: number; kind: "tactic" | "preset"; id: string; version: number | null; name: string;
+  experimental?: boolean;
   /** 战法库里最新到第几版 */
   latest_version: number | null;
   /** stale = 战法已有更新的版本；disabled = 战法库里停用了；deleted = 战法删了 */
@@ -545,6 +546,7 @@ export interface SimPlan {
   free_slots: number; slots_freed_if_planned_sells_fill: number; max_holdings: number;
   risk_triggered: { rule: number; action: RiskAction | "unverified"; value?: number | null; text: string; sell: string[] }[];
   candidates: PlanCandidate[];
+  screening?: { index: number; name: string; shortlist: number; taken: number; missing: number; reason: string }[];
   holdings: PlanHolding[];
   note: string;
   /** 按 based_on 那天收盘的读数判的开仓风险；enforced = 模式配了「高风险不开新仓」 */
@@ -598,6 +600,7 @@ export interface ModeBookDay {
 }
 
 export interface ModeView {
+  example?: { key: string; description: string; settings: ModeRunSettings };
   id: string;
   /** 最新版本号 */
   version: number;
@@ -663,6 +666,7 @@ export interface RunRecord extends RunSummary {
 }
 
 export interface TacticVersion {
+  strict_rules_text?: string[];
   version: number;
   created_at: string;
   name: string;
@@ -686,6 +690,8 @@ export interface MyTactic {
 
 export interface PresetTactic {
   id: string;
+  /** 经历史数据筛选的实验模板，和样本极少的标记相互独立。 */
+  experimental?: boolean;
   /** 样本极少，仅探索 */
   explore?: boolean;
   note: string;
@@ -693,9 +699,12 @@ export interface PresetTactic {
   tactic: TacticAst;
   valid: boolean;
   rules_text: string[];
+  strict_rules_text?: string[];
   last_run: RunSummary | null;
   run_count: number;
 }
+
+export const presetKind = (p: Pick<PresetTactic, "experimental">) => p.experimental ? "实验模板" : "示例参数";
 
 export interface PanelSpan { first: string | null; last: string | null; days: number }
 /** 已下载、还没算好派生数据的日子 */
@@ -709,6 +718,7 @@ export interface PanelUpdating {
 }
 
 export interface PanelStatus {
+  example_history_problem?: string | null;
   /** 一个文件都没有才是 true */
   empty: boolean;
   /** first / last / days：已算好派生数据、回测能用的连续日期段 */
@@ -777,6 +787,9 @@ export interface TacticsView {
   running: { run_id: string; owner: RunOwner; started_at: string }[];
   /** 模式（多战法 + 仓位、名额、风控的虚拟账户）；老服务端没有这个字段 */
   modes?: ModeView[];
+  examples?: ModeView[];
+  examples_updating?: boolean;
+  examples_error?: string | null;
   /** 回收区；老服务端没有这个字段 */
   trash?: TacticsTrash;
   /** 这次没读到的部分及原因（指标目录、预设、面板状态） */
@@ -856,8 +869,10 @@ export const tacticsApi = {
   today: (target: TodayTarget, signal?: AbortSignal, date?: string) => post<TodayReply>({ action: "today", ...target, ...(date ? { date } : {}) }, signal),
   /** 别的进程正在写面板时不起新的，refused 里是那句进度说明 */
   panelUpdate: () => post<{ ok: true; refused?: { reason: string; remedy: string } | null; view: TacticsView }>({ action: "panel_update" }),
+  prepareExamples: () => post<{ ok: true; refused?: { reason: string; remedy: string } | null; view: TacticsView }>({ action: "panel_prepare_examples" }),
 
   /** 新建（不带 id，base_version 传 0）或保存为新版本 */
+  syncExamples: () => post<{ ok: true; view: TacticsView }>({ action: "mode_examples_sync" }),
   modeSave: (req: { id?: string; base_version: number; mode: ModeSpec }) => post<ModeSaveResult>({ action: "mode_save", ...req }),
   modeRemove: (id: string) => post<{ ok: true; view: TacticsView }>({ action: "mode_delete", id }),
   modeRestore: (id: string) => post<{ ok: true; view: TacticsView }>({ action: "mode_restore", id }),
@@ -868,7 +883,7 @@ export const tacticsApi = {
   /** 启用记账要给开始记账日和初始资金；停用只传 enabled: false */
   modeToggle: (id: string, req: { enabled: false } | { enabled: true; start: string; capital: number; commission_bps?: number; slippage_pct?: number }) =>
     post<{ ok: true; view: TacticsView }>({ action: "mode_toggle", id, ...req }),
-  modeRun: (id: string, settings: ModeRunSettings) => post<{ run_id: string; status: RunStatus }>({ action: "mode_run", id, settings }),
+  modeRun: (id: string, settings: ModeRunSettings, version?: number) => post<{ run_id: string; status: RunStatus }>({ action: "mode_run", id, settings, version }),
   /** samples: false 时不带样本明细（模式概览只要统计、资金曲线和各战法拆分） */
   modeRunGet: (runId: string, opts: { samples?: boolean } = {}, signal?: AbortSignal) => post<ModeRunRecord>({ action: "mode_run_get", run_id: runId, ...opts }, signal),
   modeRuns: (id: string, signal?: AbortSignal) => post<{ runs: ModeRunSummary[] }>({ action: "mode_runs", id }, signal),

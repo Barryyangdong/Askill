@@ -862,8 +862,7 @@ def refresh_meta(meta: dict, root: Optional[Path] = None) -> dict:
 
     last_gap = gaps[-1] if gaps else None
     chain = [d for d in days if last_gap is None or d >= last_gap]
-    theme_from = first_with("theme")
-    theme_days = [d for d in days if theme_from and d >= theme_from]
+    theme_days = [d for d in days if info.get(d, {}).get("theme")]
     meta.update({
         "schema": SCHEMA, "source": "通达信盘后包（不复权日线）", "first": days[0] if days else None,
         "last": days[-1] if days else None, "days": len(days), "gaps": gaps, "pool_days": pool_days,
@@ -884,8 +883,8 @@ def refresh_meta(meta: dict, root: Optional[Path] = None) -> dict:
                        "days": sum(1 for d in days if info.get(d, {}).get("minute")),
                        "note": "只覆盖分钟池（当日或前两个交易日触及过涨停的沪深股票）；从最近的交易日往回补"},
             "theme": {"start": theme_days[1] if len(theme_days) > 1 else None, "source": "腾讯板块成分（概念 + 申万二级行业）",
-                      "exact_from": first_with("theme_exact"),
-                      "note": "exact_from 之前用的是后来的成分快照回看，是近似；入池天数、升降这类要用到前一日的读数从第二天起有"},
+                      "exact_from": first_with("theme_exact"), "days": max(len(theme_days) - 1, 0),
+                      "note": "使用选股当天或此前最近一次记录的成分。首份快照之前缺成分数据，入池天数和升降等读数从第二个交易日起可用。"},
             "roll": {"start": chain[119] if len(chain) >= 120 else None, "source": "自算",
                      "note": "近 1 年（250 个面板日）的涨停次数与封板成功率：面板不足 250 日时按已有天数算，至少 120 日"},
             "algo": {"start": chain[19] if len(chain) >= 20 else None, "source": "自算",

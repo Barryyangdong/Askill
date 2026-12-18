@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 
 import { storageGet, storageSet } from "@/lib/storage";
+import { labApi } from "@/lib/tacticLab";
 import { DEFAULT_RUN_SETTINGS, tacticsApi, type PanelUpdating, type RunOwner, type RunSettings, type RunSummary, type TacticAst, type TacticError, type TacticsView } from "@/lib/tactics";
 import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
@@ -43,7 +44,8 @@ export function targetOf(view: TacticsView, selected: Selection): DetailTarget |
   return preset ? { kind: "preset", preset } : null;
 }
 
-type Editing = { id: string | null; version: number; initial: TacticAst; title: string };
+type Editing = { id: string | null; version: number; initial: TacticAst; title: string; create?: boolean };
+const freshDraft = (): Editing => ({ id: null, version: 0, initial: emptyTactic(), title: "新增战法", create: true });
 
 export function TacticsTab() {
   const [view, setView, client] = useSharedTacticsView();
@@ -78,7 +80,7 @@ export function TacticsTab() {
   const wantsNew = params.get("new") === "1";
   useEffect(() => {
     if (!view || !wantsNew) return;
-    setEditing((e) => e ?? { id: null, version: 0, initial: emptyTactic(), title: "新增战法" });
+    setEditing((e) => e ?? freshDraft());
     setParams((previous) => { const next = new URLSearchParams(previous); next.delete("new"); return next; }, { replace: true });
   }, [view, wantsNew, setParams]);
 
@@ -104,7 +106,7 @@ export function TacticsTab() {
     finally { if (alive.current) setBusy(false); }
   };
 
-  const startNew = () => setEditing({ id: null, version: 0, initial: emptyTactic(), title: "新增战法" });
+  const startNew = () => setEditing(freshDraft());
   const updatePanel = () => void act(() => tacticsApi.panelUpdate()).then((r) => setPanelRefused(r?.refused ?? null));
 
   if (!view) {
@@ -188,13 +190,33 @@ export function TacticsTab() {
       if (currentRoute.current===routeKey) setHistory({ key: ownerKey, runs: r.runs });
     } catch (e) { if (currentRoute.current===routeKey) setHistory({ key: ownerKey, runs: [], error: e instanceof Error ? e.message : "历史回测没读到" }); }
   };
-  const save = async (tactic: TacticAst): Promise<TacticError[]> => {
+  const save = async (tactic: TacticAst, draft: RunSettings, runNow: boolean): Promise<TacticError[]> => {
     if (!editing) return [];
     const r = await tacticsApi.save({ ...(editing.id ? { id: editing.id } : {}), base_version: editing.version, tactic });
     if (!r.ok) return r.errors;
-    setView(r.view); setEditing(null); setHistory(null);
-    setNotice({ id: r.id, node: <Notice role="status">已保存为 v{r.version}。规则变了，要重新回测。</Notice> });
-    patch({ tactic: r.id, preset: null, lib: "mine" });
+    // 保存和申请回测是两步。第二步失败也要切到刚存好的版本，避免重复保存或误跑原战法。
+    const source = { kind: "tactic" as const, id: r.id, version: r.version };
+    const target = { tactic_id: r.id, version: r.version };
+    let job: Awaited<ReturnType<typeof tacticsApi.run>> | undefined;
+    let reason = "";
+    if (runNow) {
+      try {
+        const check = await labApi.preflight(target, draft);
+        if (check.ready) job = await tacticsApi.run(target, draft);
+        else reason = check.blockers.join("。") || "回测数据暂不可用。";
+      } catch (e) { reason = e instanceof Error ? e.message : "请刷新并核对回测状态。"; }
+    }
+    if (!alive.current) return [];
+    setEditing(null);
+    if (job?.status === "running") track(job.run_id, source);
+    if (currentRoute.current !== routeKey) { void load(); return []; }
+    setView(r.view); setSettings(draft); setHistory(null); setRulesOnly(false); setError("");
+    setFocus(job ? { id: job.run_id, owner: source } : null);
+    setNotice(job ? null : { id: r.id, node: <Notice role="status">战法已保存为 v{r.version}。{reason
+      ? `未确认回测已启动。${reason} 请先核对回测状态，无需重复保存。`
+      : "确认「回测设置」里的日期范围后，点「回测」查看历史表现。"}</Notice> });
+    patch({ tactic: r.id, version: String(r.version), preset: null, lib: "mine" });
+    if (reason) void load();
     return [];
   };
   const move = (id: string, delta: -1 | 1) => {
@@ -232,7 +254,7 @@ export function TacticsTab() {
             open, retrying:!!activeRun && retry.has(activeRun.run_id), rules:()=>{ setRulesOnly(true); setHistory(null); }
           }}>
           <TacticDetail key={target.kind === "preset" ? target.preset.id : target.tactic.id+"@"+(activeVersion?.version ?? target.tactic.version)} target={target} view={view} settings={settings} running={!!activeRun} busy={busy}
-            notice={target.kind === "mine" && activeVersion?.version === target.tactic.version && notice?.id === target.tactic.id ? notice.node : undefined}
+            notice={target.kind === "mine" && !activeRun && !selectedReport && activeVersion?.version === target.tactic.version && notice?.id === target.tactic.id ? notice.node : undefined}
             history={history?.key === ownerKey ? history.runs : null} historyError={history?.key === ownerKey ? history.error : undefined}
             version={activeVersion?.version}
             onVersion={(v) => target.kind === "mine" && patch({ tactic: target.tactic.id, version: String(v) })}
@@ -266,7 +288,8 @@ export function TacticsTab() {
           </div>
         )}
       </div>
-      {editing && <TacticEditor settings={settings} panel={view.panel} key={`${editing.id}@${editing.version}`} title={editing.title} version={editing.version} initial={editing.initial} indicators={view.indicators} templates={view.buy_group_templates} onSave={save} onClose={() => setEditing(null)} />}
+      {editing && <TacticEditor settings={settings} panel={view.panel} key={`${editing.id}@${editing.version}`} title={editing.title} version={editing.version} initial={editing.initial}
+        indicators={view.indicators} presets={editing.create ? view.presets : undefined} templates={view.buy_group_templates} onSave={save} onClose={() => setEditing(null)} />}
     </div>
   );
 }

@@ -3,7 +3,7 @@
  * 「成」= 总资产的十分之一。数字全部来自程序按规则算的回测和模拟账本，这里只排版，不改写。
  */
 import {
-  LOW_SAMPLE_N, fmtMoney, fmtNum, fmtPct, toneOf,
+  LOW_SAMPLE_N, fmtMoney, fmtNum, fmtPct, presetKind, toneOf,
   type CatalogLayer, type Condition, type GateCriterion, type GateItem, type Indicator, type ModeBookSummary, type ModeRefInfo, type ModeRisk, type ModeRunSettings, type ModeRunSummary, type ModeSpec, type ModeStrategy, type ModeView,
   type MyTactic, type OpenGateConfig, type OpenGateReading, type PlanHolding, type PresetTactic, type RiskAction, type StrategyRef, type TacticError, type TacticOp,
 } from "../lib/tactics";
@@ -204,6 +204,26 @@ export function emptyMode(): ModeSpec {
   return { name: "", strategies: [], tiers: [], default_tier: 5, max_holdings: 5, max_per_stock: 2, max_per_theme: null, pick_cap: 10, take_order: "by_order", risk: [], open_gate: null };
 }
 
+/** 只从可运行的版本起步，避免把已停用或版本缺失的战法带入新模式。 */
+export function firstModeRef(tactics: readonly MyTactic[], presets: readonly PresetTactic[]): StrategyRef | null {
+  const mine = tactics.find(t => t.enabled && t.versions.some(v => v.version === t.version));
+  if (mine) return { kind: "tactic", id: mine.id, version: mine.version };
+  const preset = presets.find(p => p.valid);
+  return preset ? { kind: "preset", id: preset.id } : null;
+}
+
+export function modeSource(ref: StrategyRef | null, tactics: readonly MyTactic[], presets: readonly PresetTactic[]) {
+  if (!ref) return null;
+  const preset = ref.kind === "preset" ? presets.find(p => p.id === ref.id && p.valid) : null;
+  const version = ref.kind === "tactic"
+    ? tactics.find(t => t.id === ref.id && t.enabled)?.versions.find(v => v.version === ref.version) : null;
+  const tactic = preset?.tactic ?? version?.tactic;
+  if (!tactic) return null;
+  const label = version?.name ?? tactic.name;
+  const source = ref.kind === "preset" ? "预设" : `v${ref.version}`;
+  return { tactic, preset, name: `${label.slice(0, 28)} · ${source} 模拟` };
+}
+
 /** `gateDefault`：开仓判定的默认配置（服务端视图里带着）；没有就只读地带着原配置 */
 export function specToForm(spec: ModeSpec, gateDefault?: OpenGateConfig | null): ModeForm {
   return {
@@ -323,7 +343,7 @@ export function refChoices(tactics: readonly MyTactic[], presets: readonly Prese
   if (current?.kind === "tactic" && !tactics.some((t) => t.id === current.id)) mine.push({ key: refKey(current), ref: current, label: "已删除的战法", disabled: true, note: "" });
   return {
     mine,
-    presets: presets.map((p) => ({ key: `preset:${p.id}`, ref: { kind: "preset" as const, id: p.id }, label: `${p.tactic.name}（预设）`, disabled: !p.valid, note: p.valid ? "" : "这条预设没通过校验" })),
+    presets: presets.map((p) => ({ key: `preset:${p.id}`, ref: { kind: "preset" as const, id: p.id }, label: `${p.tactic.name}（${p.experimental ? "实验模板" : "预设"}）`, disabled: !p.valid, note: p.valid ? "" : "这条预设没通过校验" })),
   };
 }
 
@@ -333,7 +353,7 @@ export function refStateText(r: ModeRefInfo): { text: string; warn: boolean } {
   if (r.state === "disabled") return { text: "战法库里停用了，不参与", warn: true };
   if (r.state === "stale") return { text: `战法已有 v${r.latest_version}，模式还用 v${r.version}`, warn: true };
   if (!r.enabled) return { text: "模式里没启用", warn: false };
-  return { text: r.kind === "preset" ? "示例参数" : "", warn: false };
+  return { text: r.kind === "preset" ? presetKind(r) : "", warn: false };
 }
 export const refVersionText = (r: Pick<ModeRefInfo, "kind" | "version">): string => (r.kind === "preset" ? "预设" : r.version === null ? "—" : `v${r.version}`);
 
@@ -447,18 +467,12 @@ export function stepRiskText(r: { rule: number; action: RiskAction | "unverified
 /** 仅接受本人的确切版本或目录中可用的预设，外部链接只能创建未保存草稿。 */
 export function singleModeDraft(params: URLSearchParams, tactics: readonly MyTactic[], presets: readonly PresetTactic[], defaults: ModeRunSettings) {
   const id = params.get("simulate") ?? "";
-  let label: string, ref: StrategyRef;
-  if (id.startsWith("preset:")) {
-    const p = presets.find((x) => x.id === id.slice(7) && x.valid);
-    if (!p) return { error: "预设不存在或尚未通过校验，请回战法库检查。" } as const;
-    label = p.tactic.name;
-    ref = { kind: "preset", id: p.id };
-  } else {
-    const owner = tactics.find((x) => x.id === id);
-    const selected = owner?.versions.find((v) => String(v.version) === params.get("version"));
-    if (!owner || !selected || !owner.enabled) return { error: "该版本不存在或战法已停用，请回战法库检查。" } as const;
-    label = selected.name;
-    ref = { kind: "tactic", id, version: selected.version };
+  const version = params.get("version");
+  const ref: StrategyRef = id.startsWith("preset:") ? { kind: "preset", id: id.slice(7) }
+    : { kind: "tactic", id, version: Number(version) };
+  const selected = modeSource(ref, tactics, presets);
+  if (!selected || (ref.kind === "tactic" && String(ref.version) !== version)) {
+    return { error: ref.kind === "preset" ? "预设不存在或尚未通过校验，请回战法库检查。" : "该版本不存在或战法已停用，请回战法库检查。" } as const;
   }
   const months = Number(params.get("months"));
   const start = params.get("start"), end = params.get("end");
@@ -471,9 +485,8 @@ export function singleModeDraft(params: URLSearchParams, tactics: readonly MyTac
   };
   const settings: ModeRunSettings = { range, capital: defaults.capital, commission_bps: number("commission_bps", 30),
     slippage_pct: number("slippage_pct", 2), oos_ratio: number("oos_ratio", 0.5) };
-  const source = ref.kind === "preset" ? "预设" : `v${ref.version}`;
-  const initial: ModeSpec = { ...emptyMode(), name: `${label.slice(0, 28)} · ${source} 模拟`, strategies: [
+  const initial: ModeSpec = { ...emptyMode(), name: selected.name, strategies: [
     { ref, enabled: true, pick_cap: "auto", lot: "equal", gate: { mode: "always", items: [] }, reserve: 0 },
   ] };
-  return { initial, settings, title: `单战法模拟 · ${source} · 严格撮合 · 复权` } as const;
+  return { initial, settings, title: "新建模式 · 严格撮合 · 复权" } as const;
 }

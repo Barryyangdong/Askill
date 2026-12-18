@@ -35,7 +35,7 @@ export const EXIT_TYPES: { type: ExitType; label: string; hint: string; hasPct: 
   { type: "stop_loss", label: "止损", hint: "相对买入价", hasPct: true },
   { type: "take_profit", label: "止盈", hint: "相对买入价", hasPct: true },
   { type: "trailing", label: "移动止损", hint: "从买入后最高价回落", hasPct: true },
-  { type: "limit_broken", label: "炸板卖出", hint: "触及涨停没封住，当天收盘卖", hasPct: false },
+  { type: "limit_broken", label: "炸板卖出", hint: "盘中触及涨停，收盘没封住。严格回测在下一交易日开盘尝试卖出", hasPct: false },
   { type: "below_vwap", label: "跌破分时均价", hint: "用 1 分钟线判，按下一分钟开盘价卖；那天没有分钟线就不判", hasPct: false },
   { type: "theme_fade", label: "题材退潮", hint: "入选时的主题材退出龙头池，或天梯等级一天降这么多级", hasPct: false },
   { type: "custom", label: "自定义条件", hint: "每天收盘后判；可用持仓、个股盘后、大盘三层的指标", hasPct: false },
@@ -53,8 +53,8 @@ export interface CondForm {
   a: string;
   /** 「介于」的上限 */
   b: string;
-  /** 是 / 否 */
-  flag: boolean;
+  /** 仅布尔条件有值，指标目录缺失时仍能区分「否」和空文本 */
+  flag?: boolean;
   /** 枚举多选 */
   picks: string[];
   offset: 0 | -1 | -2;
@@ -127,7 +127,7 @@ export function conditionToForm(c: Condition): CondForm {
     key: nextKey(), ind: c.ind, op: c.op,
     a: numbers ? text(list[0]) : words.length ? words.join("、") : text(v),
     b: numbers ? text(list[1]) : "",
-    flag: v === true,
+    flag: typeof v === "boolean" ? v : undefined,
     picks: words,
     offset: c.offset === -1 || c.offset === -2 ? c.offset : 0,
     param: c.param === undefined || c.param === null ? "" : String(c.param),
@@ -141,16 +141,20 @@ const numOr = (s: string): number | string => {
 };
 export const splitWords = (s: string): string[] => s.split(/[、,，;；\s]+/).map((x) => x.trim()).filter(Boolean);
 
+// 目录和规则分开加载。目录暂缺时沿用表单已有的类型、参数和偏移，换指标则由 newCondition 重新初始化。
+const hasParam = (ind: Indicator | undefined, param: string) => ind ? !!ind.param : param !== "";
+const isFlag = (ind: Indicator | undefined, f: CondForm) => ind ? ind.type === "bool" : f.flag !== undefined && !f.a;
+
 export function formToCondition(f: CondForm, catalog: Catalog): Condition {
   const ind = catalog.get(f.ind);
   let value: ConditionValue;
   if (f.op === "between") value = [numOr(f.a), numOr(f.b)] as unknown as ConditionValue;
-  else if (f.op === "in" || f.op === "not_in") value = ind?.type === "enum" ? f.picks : splitWords(f.a);
-  else if (f.op === "is") value = ind?.type === "bool" ? f.flag : ind?.type === "enum" ? (f.picks[0] ?? "") : f.a.trim();
+  else if (f.op === "in" || f.op === "not_in") value = ind?.type === "enum" || f.a === f.picks.join("、") ? f.picks : splitWords(f.a);
+  else if (f.op === "is") value = isFlag(ind, f) ? !!f.flag : ind?.type === "enum" ? (f.picks[0] ?? "") : f.a.trim();
   else value = numOr(f.a);
   const out: Condition = { ind: f.ind, op: f.op, value };
-  if (ind?.offsets && f.offset !== 0) out.offset = f.offset;
-  if (ind?.param) out.param = numOr(f.param) as number;
+  if ((!ind || ind.offsets) && f.offset !== 0) out.offset = f.offset;
+  if (hasParam(ind, f.param)) out.param = numOr(f.param) as number;
   return out;
 }
 
@@ -285,7 +289,7 @@ export function formToAst(f: TacticForm, catalog: Catalog): TacticAst {
     name: f.name.trim(), scope: f.scope,
     pool_exclude: f.pool_exclude.map((c) => formToCondition(c, catalog)),
     timing: group(f.timing), theme: group(f.theme), stock: group(f.stock),
-    rank: { by: f.rank.by, ...(rankInd?.param ? { param: numOr(f.rank.param) as number } : {}), dir: f.rank.dir, top: numOr(f.rank.top) as number, ...(f.rank.dedupe ? { dedupe: f.rank.dedupe } : {}), skip_prev_selected: f.rank.skip_prev_selected },
+    rank: { by: f.rank.by, ...(hasParam(rankInd, f.rank.param) ? { param: numOr(f.rank.param) as number } : {}), dir: f.rank.dir, top: numOr(f.rank.top) as number, ...(f.rank.dedupe ? { dedupe: f.rank.dedupe } : {}), skip_prev_selected: f.rank.skip_prev_selected },
     buy_groups: buyGroups,
     // 有买点组就是盘中成交（Python 的 normalize 也这么归）；选了盘中而一组都没填，照样交上去让校验写明
     fill: { at: buyGroups.length ? "intraday" : f.fill.at, skip_limit_open: f.fill.skip_limit_open, defer_days: numOr(f.fill.defer_days) as number },
@@ -300,10 +304,65 @@ export function isDirty(initial: TacticForm, current: TacticForm, catalog: Catal
   return JSON.stringify(formToAst(initial, catalog)) !== JSON.stringify(formToAst(current, catalog));
 }
 
+/** 快速创建只读同一份草稿。完整设置改过条件后，不沿用原模板的描述。 */
+export function draftSummary(form: TacticForm, catalog: Catalog, strict: boolean): [string, string][] {
+  const label = (id: string, param: string) => (catalog.get(id)?.label ?? id).replace("N", param || "待填");
+  const words = { ...OP_LABEL, ">=": "至少", "<=": "不超过", "<": "低于", ">": "高于" };
+  const condition = (c: CondForm) => {
+    const ind = catalog.get(c.ind);
+    const day = c.offset === -1 ? "上个交易日的" : c.offset === -2 ? "上上个交易日的" : "";
+    const title = day + label(c.ind, c.param).replace(/^是否\s*/, "");
+    if (isFlag(ind, c)) {
+      if (c.flag) return title;
+      if (c.ind === "zt") return day + "收盘未涨停";
+      if (c.ind === "dt") return day + "收盘未跌停";
+      if (c.ind === "yz") return day + "非一字涨停";
+      return `「${title}」为否`;
+    }
+    if (ind?.type === "enum" || ind?.type === "text") {
+      const options = ind.type === "enum" ? c.picks.map(v => indValueText(v, ind)).join("、") : c.a;
+      return title + OP_LABEL[c.op] + (options || "待填");
+    }
+    const show = (n: string) => !n.trim() ? "待填" : isTimeIndicator(ind) ? timeFieldValue(n) : n + (ind?.unit ?? "");
+    if (c.ind === "list_days" && c.op === "<") return day + "上市不足 " + c.a + " 个交易日";
+    if (c.op === "between") return title + (c.a === c.b ? "为" + show(c.a) : `在 ${show(c.a)} 到 ${show(c.b)} 之间`);
+    return title + words[c.op] + show(c.a);
+  };
+  const group = (g: GroupForm) => g.items.map(condition).join(g.mode === "all" ? "，且" : "，或");
+  const lines: [string, string][] = [];
+  if (form.pool_exclude.length) lines.push(["先排除", form.pool_exclude.map(condition).join("、")]);
+  if (form.timing.items.length) lines.push(["大盘条件", group(form.timing)]);
+  if (form.scope === "theme") lines.push(["题材条件", group(form.theme) || "不限题材"]);
+  if (form.stock.items.length) lines.push(["收盘后选股", group(form.stock)]);
+  const rank = form.rank;
+  const skip = rank.dedupe === "ranked" ? "先排除上一交易日原始前 " + rank.top + " 名，" :
+    rank.skip_prev_selected ? "先排除上一交易日达标的股票，" : "";
+  lines.push(["如何排序", `${skip}按${label(rank.by, rank.param)}${rank.dir === "desc" ? "从大到小" : "从小到大"}取前 ${rank.top || "待填"} 只，同值按代码顺序。`]);
+  const { fill } = form;
+  const buy = form.buy_groups.length ? "盘中任一买点组触发后，按下一分钟开盘价模拟买入"
+    : fill.at === "intraday" ? "盘中买点组待填" : (fill.at === "open" ? "开盘" : "收盘") + "模拟买入";
+  const defer = fill.defer_days === "0" ? "不顺延" : `最多顺延 ${fill.defer_days || "待填"} 个交易日`;
+  lines.push(["模拟买入", `选股后的下一个交易日${buy}。${strict || fill.skip_limit_open ? "涨停价不成交。" : ""}当天买不进，${defer}。`]);
+  const exits = form.exits.map(e => {
+    const when = strict || e.when === "observe" ? "下一交易日开盘" : "当天收盘";
+    switch (e.type) {
+      case "board_break": return e.when === "watch" ? `断板后 ${e.days} 个交易日内未重新涨停，${when}尝试卖出` : `收盘没涨停，${when}尝试卖出`;
+      case "limit_broken": return `触及涨停但没封住，${when}尝试卖出`;
+      case "custom": return `${group(e) || "自定义条件待填"}，${when}尝试卖出`;
+      case "theme_fade": return `题材退潮后，${when}尝试卖出`;
+      case "below_vwap": return `${e.after} 起跌破分时均价 ${e.pct || "0"}%`;
+      default: return `${EXIT_TYPES.find(x => x.type === e.type)?.label} ${e.pct || "待填"}%`;
+    }
+  });
+  lines.push(["模拟卖出", "买入当天不能卖。" + (exits.length ? exits.join("。") + "。" : "未设提前卖出条件，持有到期。")]);
+  lines.push(["持有期限", form.hold_days.length ? `买入后的第 ${form.default_hold} 个交易日${form.expire_at === "open" ? "开盘" : "收盘"}到期。${strict || form.defer_on_limit_down ? "跌停卖不出会顺延。" : ""}` : "请在完整设置中勾选持有天数。"]);
+  return lines;
+}
+
 /** 选了一个指标后这条条件的初始样子：第一个可用比较符、参数取默认值 */
 export function newCondition(ind: Indicator): CondForm {
   return {
-    key: nextKey(), ind: ind.id, op: ind.ops[0] ?? "is", a: "", b: "", flag: true,
+    key: nextKey(), ind: ind.id, op: ind.ops[0] ?? "is", a: "", b: "", flag: ind.type === "bool" ? true : undefined,
     picks: [], offset: 0, param: ind.param ? String(ind.param.default) : "",
   };
 }

@@ -209,7 +209,7 @@ def run(action: str, *, root: Optional[Path] = None, start: Optional[str] = None
     if action == "lhb":
         return lhb.backfill(panel_days(root, start, end), root=root, log=_log)
     if action == "themes":
-        return themes.snapshot(day or date.today().isoformat(), root=root, log=_log)
+        return themes.snapshot(day or themes.current_day(), root=root, log=_log)
     if action == "calendar":
         return calendar.refresh(root=root)
     if action == "minute":
@@ -217,7 +217,8 @@ def run(action: str, *, root: Optional[Path] = None, start: Optional[str] = None
     today = date.today().isoformat()
 
     def themes_step() -> Any:
-        return (themes.snapshot(today, root=root, log=_log) if today not in themes.snapshot_days(root)
+        trading_day = themes.current_day()
+        return (themes.snapshot(trading_day, root=root, log=_log) if trading_day not in themes.snapshot_days(root)
                 else {"skipped": "今天已有快照"})
 
     if action == "prepanel":
@@ -271,6 +272,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         out = run(args.action, start=args.start, end=args.end, workers=args.workers, limit=args.limit,
                   refresh=args.refresh, day=args.date)
+    except themes.SnapshotDateError as exc:
+        print(json.dumps({"ok": False, "refused": {"reason": str(exc), "remedy": "请核对日期"}}, ensure_ascii=False))
+        return 2
     except store.Busy as exc:
         print(json.dumps({"ok": False, "refused": {"reason": str(exc), "remedy": "等它结束"}}, ensure_ascii=False))
         return 2

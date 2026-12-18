@@ -71,7 +71,7 @@ function summaries(a: TacticAst, rules: RuleLine[]) {
     a.scope ? (a.scope === "theme" ? "题材内择股" : "独立个股") + (a.pool_exclude?.length ? ` · 剔除 ${a.pool_exclude.length} 项` : "") : null,
     shapeLabel(a),
     rankLabel(a, rules),
-    a.buy_groups?.length ? `盘中 · ${a.buy_groups.length} 组` : a.fill?.at ? `T+1 ${{ open: "开盘", close: "收盘", intraday: "盘中" }[a.fill.at]}` : null,
+    a.buy_groups?.length ? `盘中 · ${a.buy_groups.length} 组` : a.fill?.at ? `次日${{ open: "开盘", close: "收盘", intraday: "盘中" }[a.fill.at]}` : null,
     a.default_hold ? `默认 ${a.default_hold} 日` : null,
   ];
 }
@@ -123,23 +123,27 @@ function Lines({ rules }: { rules: RuleLine[] }) {
     <div key={i}><dt>{r.section || "规则"}</dt><dd>{r.text}</dd></div>)}</dl>;
 }
 
-export function RuleFlow({ current, ast, view, meta, screen, history, onStudy, reportId }: { onStudy?: (path?:string,code?:string)=>void; reportId?:string|null; screen?: TodayResult; history?: TacticStats | null; current: RuleSet; ast: TacticAst; view: TacticsView; meta: ReactNode }) {
+export function RuleFlow({ current, executionRules, ast, view, meta, screen, history, onStudy, reportId }: { onStudy?: (path?:string,code?:string)=>void; reportId?:string|null; screen?: TodayResult; history?: TacticStats | null; current: RuleSet; executionRules?: RuleLine[]; ast: TacticAst; view: TacticsView; meta: ReactNode }) {
   const [mode, setMode] = useState("规则流程");
   const [step, setStep] = useState(1);
-  const labels = summaries(ast, current.rules);
+  const rules = executionRules ?? current.rules;
+  const labels = summaries(ast, rules);
   const data = [screen && "行情 "+screen.counts.stocks+" 只", screen && "达标 "+screen.counts.passed+" 只",
     screen && "入选 "+screen.counts.picked+" 只", history?.covered_days != null && "历史覆盖 "+history.covered_days+" 日",
     history && "历史统计 "+history.n+" 笔"];
   const items = outlineConditions(ast).filter(p=>step===0 ? p.path.startsWith("pool_exclude.") : step===1 && !p.path.startsWith("pool_exclude."));
   const stages = screen?.stages?.filter(s=>step===0 ? s.label==="股票池" : step===1 ?
     ["择时","择股","择题材"].includes(s.label) : step===2 && ["去重","排序有效","入选"].includes(s.label));
-  const selected = current.rules.filter(r => steps[step]!.sections.includes(r.section));
+  const selected = rules.filter(r => steps[step]!.sections.includes(r.section));
   return <Panel className="tc-rules" title="规则" meta={meta}
     actions={<div className="tc-rule-tools" role="group" aria-label="规则视图">
       {["规则流程", "对比战法", "完整规则"].map(label => <button key={label} type="button" aria-pressed={mode === label} onClick={() => setMode(label)}>{label}</button>)}
     </div>}>
-    {!current.rules.length ? <p className="text-caption text-3">这条规则没通过校验，没有文字版。</p> : <>
-      {mode === "对比战法" && <RuleCompare current={current} options={choices(view, current.key)} />}
+    {!rules.length ? <p className="text-caption text-3">这条规则没通过校验，没有文字版。</p> : <>
+      {mode === "对比战法" && <>
+        <p className="ts-tip">两侧对比原始规则。实际成交时点以回测报告为准。</p>
+        <RuleCompare current={current} options={choices(view, current.key)} />
+      </>}
       {mode === "规则流程" && <>
         {screen && <p className="ts-tip">前三步 · {screen.date} 收盘筛选　后两步 · 当前版本最近完成的回测（如有）</p>}
         <div className="tc-flow" role="group" aria-label="选择规则环节" onKeyDown={e => {
@@ -175,8 +179,8 @@ export function RuleFlow({ current, ast, view, meta, screen, history, onStudy, r
         </div>}
         {step>=3 && reportId && <ReportLink className="ts-link" id={reportId} samples>逐笔复核成交与退出 →</ReportLink>}
       </>}
-      {mode === "完整规则" && <Lines rules={current.rules}/>}
+      {mode === "完整规则" && <Lines rules={rules}/>}
     </>}
-    <p className="mt-2 text-micro leading-5 text-3">回测怎么算：程序按规则计算。T 日收盘后选股，次日起模拟成交，买入当天不能卖。总收益按净值变化计算，单笔均值仅统计已平仓交易。</p>
+    <p className="mt-2 text-caption leading-5 text-3">选股当天记为 T。收盘后选股，下一个交易日（T+1）才模拟成交，买入当天不能卖。累计收益包含未平仓盈亏，单笔均值只算已平仓交易。</p>
   </Panel>;
 }

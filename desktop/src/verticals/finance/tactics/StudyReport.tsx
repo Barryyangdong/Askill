@@ -1,10 +1,9 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
 import { Panel } from "@/components/ui/Panel";
 import { labApi } from "@/lib/tacticLab";
 import { fmtPct, toneOf, type RunRecord, type TacticReport, type TacticAudit } from "@/lib/tactics";
 import { SampleChange } from "./ConditionStudy";
-import { reportTarget, simulationHref, useResearch } from "./studio";
+import { useResearch } from "./studio";
 import "./studio.css";
 
 export function useSampleCompare(r: RunRecord, active: boolean) {
@@ -78,8 +77,7 @@ export function StudyReport({ report, record }: { report:TacticReport; record:Ru
     ["独立股票", a.stock_count],["模拟成交率",fmtPct(a.fill_pct)],["排序缺数",a.rank_missing],
     ["先后不明",a.ambiguous],["跨界剔除",a.cross_boundary]
   ] as const;
-  return <Panel title="实验诊断" meta={<span className={strict?"text-accent":"text-warn"}>{record.forward ? "前向验证 · 严格执行" : strict?"严格执行":"历史探索 · 含理想化假设"} · 默认持有档</span>}
-    actions={<Link className="ts-jump" to={simulationHref(reportTarget(record),record.settings)}>建立虚拟模式 ↗</Link>}>
+  return <Panel title="实验诊断" meta={<span className={strict?"text-accent":"text-warn"}>{record.forward ? "前向验证 · 严格执行" : strict?"严格执行":"历史探索 · 含理想化假设"} · 默认持有档</span>}>
     <div className="ts-study">
       <dl className="ts-metrics">
         {metrics.map(([label,value],i)=><div key={label}><dt>{label}</dt><dd className={"num "+(i>1 && value ? "text-warn" : "text-1")}>{value ?? "—"}</dd></div>)}

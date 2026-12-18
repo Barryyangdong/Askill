@@ -9,6 +9,7 @@ import { ArrowLeft, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import { Panel } from "@/components/ui/Panel";
+import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { When } from "./When";
 import { rangeLabel, tacticsApi, type ModeRunRecord } from "@/lib/tactics";
 import { ModeReportView } from "./ModeReportView";
@@ -27,7 +28,13 @@ const backTo = (id?: string) => `/modes${id ? `?m=${encodeURIComponent(id)}` : "
 export interface ReportCancel { onCancel: () => void; busy: boolean; error: string }
 
 /** 取到之后的样子（不含取数）：测试直接传状态渲染。`cancel`：回测中时给「取消」用 */
-export function ModeReportBody({ load, onRetry, cancel }: { load: ModeReportLoad; onRetry?: () => void; cancel?: ReportCancel }) {
+export function ModeReportBody({ load, onRetry, cancel, hide }: { load: ModeReportLoad; onRetry?: () => void; cancel?: ReportCancel; hide?: boolean }) {
+  if (hide) return (
+    <Panel title="模式报告">
+      <p role="status" className="text-body text-2">隐私模式已隐藏完整报告。关闭隐私模式后即可查看模拟资金、曲线和逐笔交易。</p>
+      <Link className={`${backClass} mt-3`} to={backTo()}><ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />回我的模式</Link>
+    </Panel>
+  );
   if (load.state === "loading") {
     return <Panel title="模式报告"><p role="status" className="text-caption text-3">正在读取…</p><div className="skeleton mt-2 h-4 w-1/2" /><div className="skeleton mt-2 h-4 w-2/3" /></Panel>;
   }
@@ -104,6 +111,13 @@ export function ModeReportBody({ load, onRetry, cancel }: { load: ModeReportLoad
 
 export function ModeReportPage() {
   const { runId = "" } = useParams();
+  const { on: hide } = usePrivacyMode();
+  // 开启隐私模式时卸载请求和轮询，关闭后再读取当前地址的报告。
+  if (hide) return <ModeReportBody hide load={{ state: "loading" }} />;
+  return <VisibleModeReport key={runId} runId={runId} />;
+}
+
+function VisibleModeReport({ runId }: { runId: string }) {
   const [load, setLoad] = useState<ModeReportLoad>({ state: "loading" });
   const [tick, setTick] = useState(0);
   const [cancel, setCancel] = useState({ busy: false, error: "" });

@@ -28,8 +28,28 @@ export function SelectionChange({ before, after }: { before: TodayResult; after:
   </div>;
 }
 
-export function DraftImpact({ initial, current, panel, settings }: {
-  initial: TacticAst; current: TacticAst; panel?: PanelStatus | null; settings?: RunSettings;
+/** 未保存草稿只能核对选股，不把入选数当作后续可成交数。 */
+export function DayPreview({ data }: { data: TodayResult }) {
+  const { timing, counts, stages = [] } = data;
+  return <div className="tc-day-output" role="status">
+    <b>草稿「{data.tactic_name}」 · {data.date} 收盘筛选</b>
+    {timing.result !== true ? <>
+      <span className="text-warn">{timing.result === null ? "大盘条件缺数据" : "大盘条件未通过"}，这一天不选股。</span>
+      {timing.items.filter(i => i.ok !== true).map((i, n) =>
+        <p key={n}>{i.condition} · {i.ok == null ? i.reason || "缺数据" : `当日读数 ${i.value}`}</p>)}
+    </> : <>
+      <ol>{stages.map(s => <li key={s.label}>{s.label} <b>{s.passed} 只</b>{s.missing > 0 && `（缺数 ${s.missing}）`}</li>)}</ol>
+      <p>达标 {counts.passed} 只 · 入选 {counts.picked} 只 · 缺数 {counts.missing} 只</p>
+      {data.picks.length
+        ? <ol>{data.picks.map(p => <li key={p.code}>{p.order}. {p.name} {p.code} <span className="text-3">{p.rank_shown}</span></li>)}</ol>
+        : <p>{counts.passed === 0 ? "没有确认达标的股票。" : "去重和排序后没有可用候选。"}</p>}
+    </>}
+    <p>这里只检查选股条件。能否成交要看下一交易日的行情。</p>
+  </div>;
+}
+
+export function DraftImpact({ initial, current, panel, settings, quick }: {
+  initial: TacticAst; current: TacticAst; panel?: PanelStatus | null; settings?: RunSettings; quick?: boolean;
 }) {
   const [day, setDay] = useState("");
   const date = day || panel?.last || "";
@@ -38,11 +58,21 @@ export function DraftImpact({ initial, current, panel, settings }: {
   const task = useExperiment([initial,current,options,panel?.built_at], async signal => {
     const screen = async (t: TacticAst) => unwrapPreview(await labApi.preview({ tactic:{...t,name:t.name || "未保存草稿"} }, options, signal));
     const after = await screen(current);
-    const before = changed && initial.name ? await screen(initial) : null;
+    const before = !quick && changed && initial.name ? await screen(initial) : null;
     return { before, after };
   });
   const data = task.data;
   if (!panel?.first || !panel?.last || panel.ready === false) return null;
+  if (quick) return <div className="tc-day">
+    <div className="tc-day-row">
+      <strong>选股预览</strong>
+      <input aria-label="草稿筛选日" type="date" className="ts-control" min={panel.first} max={panel.last} value={date} onChange={e=>setDay(e.target.value)} />
+      <Button size="sm" loading={task.loading} onClick={task.run}>试选这一天</Button>
+      <span className="text-3">不保存草稿</span>
+    </div>
+    {task.error && <p className="text-warn" role="alert">{task.error}</p>}
+    {data && <DayPreview data={data.after} />}
+  </div>;
   return <div className="ts-draft">
     <div className="ts-row"><strong>盘后预演</strong>
       <input aria-label="草稿筛选日" type="date" className="ts-control" min={panel.first} max={panel.last} value={date} onChange={e=>setDay(e.target.value)} />

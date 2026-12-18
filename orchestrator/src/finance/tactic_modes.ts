@@ -23,6 +23,7 @@ import type { Release } from "../coordination.ts";
 import { declareDocKind, userStore } from "../user_store.ts";
 import type { JobContext, JobResult } from "../notify.ts";
 import {
+  exampleHistoryProblem,
   DAY_RE, holdRun, settleRunLists, QUICK_TIMEOUT_MS, SLOTS_FULL, TRASH_DAYS, acquireRunSlot, cachedPy, checkSettings, fail, findReportDir, inFlight, newRunId, numOrNull, panelRederives, panelUpdating, purgeAt, py,
   readReport, readRunState, readStore, runProvenance, type RunSummary, requestCancel, sideRunning, strOrNull, tacticsLimits, tacticsModeHooks, tacticsView, userCoord, watchCancel, why, writeReport,
   type Preset, type PyReply, type RuleLine, type RunSettings, type RunStatus, type Store, type TacticError, type TrashItem,
@@ -68,6 +69,8 @@ export interface ModeRunRecord extends StoredModeRun {
 }
 /** 账本摘要：设置（用户定的）加最近一次记到哪（程序算的）。完整的每日账本在 books/<模式>.json */
 export interface BookSummary {
+  /** 最近一次完成记账所用的行情快照，独立于滚动回测和首次留存的计划。 */
+  snapshot?: string; engine?: string; rule?: string;
   enabled: boolean; start: string; capital: number; commission_bps: number; slippage_pct: number; enabled_at: string;
   mode_version: number | null; as_of: string | null; days: number | null;
   equity: number | null; day_pnl: number | null; total_pnl: number | null; total_pnl_pct: number | null; position_pct: number | null; holdings: number | null;
@@ -83,7 +86,7 @@ export interface BookSummary {
 }
 /** 回收区里的一个模式：模式本身、回测摘要、账本摘要、什么时候删的。报告文件和账本文件留在原处，清理时一起删 */
 interface TrashedMode { mode: StoredMode; runs: ModeRunSummary[]; book: BookSummary | null; deleted_at: string }
-interface ModeStore { schema: 1; modes: StoredMode[]; runs: Record<string, ModeRunSummary[]>; books: Record<string, BookSummary>; trash: TrashedMode[] }
+interface ModeStore { examples_error?: string | null; schema: 1; modes: StoredMode[]; runs: Record<string, ModeRunSummary[]>; books: Record<string, BookSummary>; trash: TrashedMode[] }
 /**
  * 账本文件。schema 2（契约第 8、13 节）：Python 的账本状态升到 2（每笔佣金最低 5 元、现金分红单独记、科创板和北交所的手数），
  * 旧状态接不上；这里多了 `steps`（每个交易日一条流水：资金曲线的一个点加当天的买入、卖出、没买成、分红、风控）
@@ -97,6 +100,7 @@ interface FrozenPlan {
 interface BookFile {
   originals?: Record<string, FrozenPlan>;
   engine?: string;
+  snapshot?: string;
   schema: 2; mode_id: string; fingerprint: string; mode_version: number; start: string; capital: number; commission_bps: number; slippage_pct: number;
   state: unknown; as_of: string | null; days: Record<string, Json>; steps: Record<string, Json>; calendar: string[]; updated_at: string;
 }
@@ -106,6 +110,7 @@ const staleState = (b: BookFile) => isObj(b.state) && typeof b.state.schema === 
 export type RefState = "ok" | "stale" | "disabled" | "deleted" | "missing_version";
 export interface RefInfo {
   index: number; kind: "tactic" | "preset"; id: string; version: number | null; name: string; latest_version: number | null; state: RefState; enabled: boolean;
+  experimental?: boolean;
   /** 战法删了、但还在回收区（恢复它，这一条就又能用） */
   in_trash?: boolean;
 }
@@ -156,7 +161,7 @@ function parseModes(body: string | null): ModeStore {
   const raw: unknown = JSON.parse(body);
   const s = (raw && typeof raw === "object" ? raw : {}) as Partial<ModeStore>;
   return {
-    schema: 1, modes: Array.isArray(s.modes) ? s.modes : [],
+    schema: 1, examples_error: s.examples_error ?? null, modes: Array.isArray(s.modes) ? s.modes : [],
     runs: s.runs && typeof s.runs === "object" ? s.runs : {}, books: s.books && typeof s.books === "object" ? s.books : {},
     trash: Array.isArray(s.trash) ? s.trash.filter((t) => t && t.mode && typeof t.deleted_at === "string") : [],
   };
@@ -252,7 +257,8 @@ function refInfos(spec: ModeSpec, tactics: Store, presets: Preset[]): RefInfo[] 
     if (!ref) return { index, kind: "tactic", id: "", version: null, name: "没选战法", latest_version: null, state: "deleted", enabled };
     if (ref.kind === "preset") {
       const p = presets.find((x) => x.id === ref.id);
-      return { index, kind: "preset", id: ref.id, version: null, name: typeof p?.tactic?.name === "string" ? p.tactic.name : ref.id, latest_version: null, state: "ok", enabled };
+      return { index, kind: "preset", id: ref.id, version: null, name: typeof p?.tactic?.name === "string" ? p.tactic.name : ref.id,
+        latest_version: null, state: "ok", enabled, ...(p?.experimental ? { experimental: true } : {}) };
     }
     const stored = tactics.tactics.find((t) => t.id === ref.id);
     if (!stored) {
@@ -281,10 +287,29 @@ function refProblems(refs: RefInfo[]): string[] {
 
 // ---------------------------------------------------------------- 视图
 
-async function modesView(ctx: ServiceContext, tactics: Store, presets: Preset[]): Promise<ModeView[]> {
+// 示例是随代码发布的只读定义。只将计算产物写到保留编号下，绝不往个人模式列表插入记录。
+interface ExampleMode extends StoredMode { example: { key: string; description: string; settings: ModeRunSettings } }
+const EXAMPLES_HOLD = "tactics/examples";
+const definitions = JSON.parse(fs.readFileSync(new URL("../../../backtest/tactics/mode_presets.json", import.meta.url), "utf8")) as {
+  settings: ModeRunSettings;
+  presets: { id: string; version: number; description: string; spec: ModeSpec }[];
+};
+const exampleSettings = definitions.settings;
+const examples: ExampleMode[] = definitions.presets.map(({ id, version, description, spec }) => {
+  // v8 自定义命名空间，与个人模式的 randomUUID (v4) 不相交，升级版本不串账。
+  const h = crypto.createHash("sha256").update(`mode-example/${id}/${version}`).digest("hex");
+  if (spec.strategies.some(s => s.ref.kind !== "preset")) throw new Error("系统示例只能引用预设战法");
+  return {
+    id: `${h.slice(0,8)}-${h.slice(8,12)}-8${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`,
+    versions: [{ version, name: spec.name, spec, created_at: "", rules_text: [], rules: [] }],
+    example: { key: id, description, settings: exampleSettings },
+  };
+});
+
+async function modesView(ctx: ServiceContext, tactics: Store, presets: Preset[]) {
   const store = await readModes(ctx);
   const settledRuns = await settleRunLists(ctx, store.runs, runHold, readModes);
-  return Promise.all(store.modes.map(async (m) => {
+  const one = async (m: StoredMode): Promise<ModeView> => {
     const latest = m.versions.at(-1)!;
     const runs = settledRuns[m.id] ?? [];
     const refs = refInfos(latest.spec, tactics, presets);
@@ -294,7 +319,12 @@ async function modesView(ctx: ServiceContext, tactics: Store, presets: Preset[])
       last_run: runs.at(-1) ?? null, run_count: runs.length, running: runs.some((r) => r.status === "running"),
       book: book ? { ...book, updating: await userCoord(ctx).held(bookHold(m.id)) } : null,
     };
-  }));
+  };
+  return {
+    modes: await Promise.all(store.modes.map(one)),
+    examples: await Promise.all(examples.map(async (m) => ({ ...await one(m), example: m.example }))),
+    examples_updating: await userCoord(ctx).held(EXAMPLES_HOLD), examples_error: store.examples_error ?? null,
+  };
 }
 
 // ---------------------------------------------------------------- 增删改
@@ -512,10 +542,10 @@ function finishRun(base: StoredModeRun, reply: PyReply, finishedAt: string): Sto
   };
 }
 
-async function startRun(ctx: ServiceContext, body: Json): Promise<{ run_id: string; status: RunStatus }> {
+async function startRun(ctx: ServiceContext, body: Json, example?: ExampleMode): Promise<{ run_id: string; status: RunStatus }> {
   const id = modeId(body.id);
   const settings = checkModeSettings(body.settings);
-  const stored = (await readModes(ctx)).modes.find((m) => m.id === id);
+  const stored = example ?? (await readModes(ctx)).modes.find((m) => m.id === id);
   if (!stored) fail("这个模式已经不在了");
   const version = body.version === undefined ? stored.versions.at(-1)! : stored.versions.find((v) => v.version === body.version);
   if (!version) fail("这个版本不存在");
@@ -745,7 +775,7 @@ export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?
   if (!release) return { status: "busy", note: "账本正在更新" };
   try {
     const store = await readModes(ctx);
-    const mode = store.modes.find((m) => m.id === id);
+    const mode = store.modes.find((m) => m.id === id) ?? examples.find(m => m.id === id);
     const conf = store.books[id];
     if (!mode || !conf) return { status: "off", note: "模式不在了" };
     if (!conf.enabled) return { status: "off", note: "没有启用记账" };
@@ -776,7 +806,12 @@ export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?
     // 旁路数据晚到（龙虎榜、分钟线、分红明细）、面板因此把账本已经记过的日子重算过：那几天是按不全的数据记的
     const late = book?.as_of ? panelRederives(ctx).filter((e) => e.at > book!.updated_at && e.since <= book!.as_of!).map((e) => e.since).sort()[0] : undefined;
     const engineChanged = book && (staleState(book) || (book.engine && book.engine !== source.engine));
-    if (book && (opts.full || book.schema !== BOOK_SCHEMA || book.mode_version !== version.version || book.fingerprint !== print || late || engineChanged)) {
+    // 同一天在服务外重建面板不会有 panelRederives 记录，也没有新交易日可推进。
+    // 正常追加交易日仍接续旧状态。旧版示例没有签名，首次同步时补算一次。
+    const batch = examples.some(m => m.id === id);
+    const snapshotChanged = book?.as_of && (book.as_of > last ||
+      (book.as_of === last && (batch || !!book.snapshot) && book.snapshot !== source.snapshot));
+    if (book && (opts.full || book.schema !== BOOK_SCHEMA || book.mode_version !== version.version || book.fingerprint !== print || late || engineChanged || snapshotChanged)) {
       const whyReset = opts.full ? "手动重算，账本已从开始记账日重算"
         : book.schema !== BOOK_SCHEMA ? SCHEMA_RESET
         : engineChanged ? "执行口径更新，按当前数据重算，首次留存的计划保留供核对"
@@ -784,6 +819,7 @@ export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?
         : book.start !== conf.start || book.capital !== conf.capital || book.commission_bps !== conf.commission_bps || book.slippage_pct !== conf.slippage_pct
           ? `${RESET_REASON}（初始资金、费率或开始记账日变了）`
         : book.fingerprint !== print ? `${RESET_REASON}（引用的战法启停变了）`
+        : !late ? "行情快照已更新，账本已从开始记账日重算，首次留存的计划保留供核对"
         : `${late} 起的龙虎榜、分钟线或分红明细是后来才补到的（面板从那天起重算过），账本已从开始记账日按补齐后的数据重算`;
       reset = { at: new Date().toISOString(), reason: whyReset };
       book = null;
@@ -800,10 +836,15 @@ export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?
     const persist = async () => {
       if ((await bookSource()).snapshot !== source.snapshot) throw new Error("行情快照已变动，请刷新账本后继续");
       trim(cur.days); trim(cur.steps); trim(originals); cur.originals = originals; cur.engine = source.engine;
+      cur.snapshot = source.snapshot;
       cur.updated_at = new Date().toISOString();
       await userStore(ctx.dataRoot).docs.put("tactic-book", id, JSON.stringify(cur));
       const sim = cur.as_of ? cur.days[cur.as_of] : undefined;
-      await patchBook(ctx, id, { ...(sim ? summaryFromSim(sim) : { as_of: null, days: null, equity: null, day_pnl: null, total_pnl: null, total_pnl_pct: null, position_pct: null, holdings: null }), mode_version: cur.mode_version, updated_at: cur.updated_at, ...(reset ? { reset } : {}) });
+      await patchBook(ctx, id, {
+        ...(sim ? summaryFromSim(sim) : { as_of: null, days: null, equity: null, day_pnl: null, total_pnl: null, total_pnl_pct: null, position_pct: null, holdings: null }),
+        snapshot: cur.snapshot, engine: source.engine, rule: source.rule,
+        mode_version: cur.mode_version, updated_at: cur.updated_at, ...(reset ? { reset } : {}),
+      });
     };
 
     let retried = false;
@@ -811,7 +852,7 @@ export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?
       // 照面板里真实的交易日记：最近 BOOK_STEP_DAYS 天一天一步（每天都留完整的账本和次日计划），更早的一步算到位（只留每天的流水）
       const todo = panelTradingDays(ctx, cur.as_of, conf.start, last) ?? weekdaysBetween(cur.as_of, conf.start, last);
       const head = todo.slice(0, Math.max(0, todo.length - BOOK_STEP_DAYS));
-      const targets = head.length ? [head.at(-1)!, ...todo.slice(head.length)] : todo;
+      const targets = batch ? todo.slice(-1) : head.length ? [head.at(-1)!, ...todo.slice(head.length)] : todo;
       let failed: string | null = null;
       let mismatch = false;
       let n = 0;
@@ -819,7 +860,7 @@ export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?
         if (opts.signal?.aborted) { failed = "已取消"; break; }
         const r = await py(ctx, {
           action: "mode_book", mode: resolved.mode, start: conf.start, as_of: day, capital: conf.capital,
-          commission_bps: conf.commission_bps, slippage_pct: conf.slippage_pct, state: cur.state ?? null, include_state: true,
+          commission_bps: conf.commission_bps, slippage_pct: conf.slippage_pct, state: cur.state ?? null, include_state: true, ...(batch ? { recent: true } : {}),
           ...await tacticContext(ctx, resolved.mode),
         }, { timeoutMs: BOOK_STEP_TIMEOUT_MS, signal: opts.signal });
         if (!r.ok) {
@@ -839,6 +880,17 @@ export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?
         // 交易日历只留一份最新的，不在每天的账本里各存一遍
         const { calendar, ...rest } = sim;
         if (isObj(calendar) && Array.isArray(calendar.days)) cur.calendar = (calendar.days as unknown[]).filter((d): d is string => typeof d === "string");
+        if (batch && Array.isArray(r.result.recent)) {
+          for (const snap of r.result.recent) {
+            if (!isObj(snap) || typeof snap.as_of !== "string" || !todo.includes(snap.as_of)
+              || snap.as_of >= asOf || !isObj(snap.plan) || snap.plan.based_on !== snap.as_of) continue;
+            cur.days[snap.as_of] = snap;
+            originals[snap.as_of] ??= {
+              plan: snap.plan, version: version.version, fingerprint: print, recorded_at: new Date().toISOString(),
+              source: "replay", snapshot: source.snapshot, engine: source.engine,
+            };
+          }
+        }
         if (isObj(rest.plan)) originals[asOf] ??= {
           plan: rest.plan, version: version.version, fingerprint: print, recorded_at: new Date().toISOString(),
           source: asOf === last ? "latest" : "replay", snapshot: source.snapshot, engine: source.engine,
@@ -852,6 +904,8 @@ export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?
         cur = fresh();
         continue;
       }
+      // 示例批量计算只有一次调用，失败时不能拿未完成的空账本覆盖上一份有效记录。
+      if (batch && failed) return await stop(`账本没记完：${failed}`);
       await persist();
       if (failed) return await stop(`账本没记完：${failed}`);
       break;
@@ -921,6 +975,7 @@ async function bookGet(ctx: ServiceContext, body: Json) {
 
 async function bookRefresh(ctx: ServiceContext, body: Json): Promise<void> {
   const id = modeId(body.id);
+  if (examples.some(m => m.id === id)) fail("系统示例由程序统一更新");
   const conf = (await readModes(ctx)).books[id];
   if (!conf?.enabled) fail("这个模式没有启用记账");
   startBookAdvance(ctx, id, body.full === true);
@@ -934,19 +989,21 @@ export async function tacticModeBooksJob(j: Pick<JobContext, "ctx" | "signal"> &
   try { await sweepModeTrash(j.ctx); } catch { /* 回收区没清成不挡记账 */ }
   const store = await readModes(j.ctx);
   const ids = store.modes.map((m) => m.id).filter((id) => store.books[id]?.enabled);
-  if (!ids.length) return { messages: [], note: "没有启用记账的模式" };
+  const exampleIds = examples.map(m => m.id).filter(id => store.books[id]?.enabled);
+  if (!ids.length && !exampleIds.length) return { messages: [], note: "没有启用记账的模式" };
   const status = await py(j.ctx, { action: "panel_status" }, { timeoutMs: QUICK_TIMEOUT_MS, signal: j.signal });
   if (j.signal.aborted) throw new Error("已取消");
   if (!status.ok) throw new Error(`面板状态没读到：${why(status)}`);
   const last = strOrNull(status.result.last);
   const writing = await panelUpdating(j.ctx, status.result);
   const hold = async (reason: string): Promise<never> => {
-    for (const id of ids) await patchBook(j.ctx, id, { pending: reason });
+    for (const id of [...ids, ...exampleIds]) await patchBook(j.ctx, id, { pending: reason });
     throw new Error(reason);
   };
   if (!j.manual && j.day && (!last || last < j.day)) {
     await hold(`面板还没到今天（${j.day}）${last ? `，只到 ${last}` : ""}${writing ? `：${writing.text}` : ""}，今天的账本和次日计划还没记；面板补到后自动接着记`);
   }
+  if (!j.manual && writing) await hold(`${writing.text}，面板更新完成后再记账`);
   // 当天的分钟线、龙虎榜和除权明细还在取：这时候记，挂了盘中买点组的战法会全记成「缺分钟数据」
   if (!j.manual && (await sideRunning(j.ctx))) await hold("今天的分钟线、龙虎榜还在取，取完面板要把今天重算一遍；账本和次日计划等它结束再记");
   const notes: string[] = [];
@@ -956,8 +1013,102 @@ export async function tacticModeBooksJob(j: Pick<JobContext, "ctx" | "signal"> &
     const out = await advanceBook(j.ctx, id, { signal: j.signal });
     if (out.status === "error") errors.push(out.note); else if (out.status !== "off") notes.push(out.note);
   }
+  if (j.signal.aborted) throw new Error("已取消");
+  if (exampleIds.length) {
+    try { notes.push(...await syncExamples(j.ctx, j.signal)); }
+    catch (e) { errors.push(e instanceof Error ? e.message : "系统示例更新失败"); }
+  }
   if (errors.length) throw new Error(errors.join("；"));
   return { messages: [], note: notes.join("；") || "没有要记的账本" };
+}
+
+// 回测使用滚动一年，示例账本从首次使用时最近 20 个交易日起算，此后保留起点。
+// 独占一个调度锁，串行预跑，给用户手动回测留一个并发位。同快照、同规则复用报告。
+// 页面请求只发起同步。定时任务传入取消信号，等待结果并把失败交给调度器重试。
+async function syncExamples(ctx: ServiceContext, signal?: AbortSignal): Promise<string[]> {
+  const release = await userCoord(ctx).tryHold(EXAMPLES_HOLD);
+  if (!release) {
+    if (signal) throw new Error("系统示例正在更新，请稍后重试");
+    return [];
+  }
+  const key = EXAMPLES_HOLD + "/" + ctx.dataRoot;
+  const notes: string[] = [];
+  let failure: string | null = null;
+  const job = (async () => {
+    const status = await cachedPy(ctx, "panel_status", { timeoutMs: QUICK_TIMEOUT_MS, signal });
+    if (!status.ok) throw new Error(why(status));
+    const last = strOrNull(status.result.last), first = strOrNull(status.result.first);
+    if (!last || !first || await panelUpdating(ctx, status.result)) return;
+    if (exampleHistoryProblem(status.result)) return;
+    const start = (panelTradingDays(ctx, null, first, last) ?? weekdaysBetween(null, first, last)).slice(-BOOK_STEP_DAYS)[0];
+    if (!start) return;
+    const tactics = await readStore(ctx);
+    const errors: string[] = [];
+    const sources = new Map<string, Awaited<ReturnType<typeof runProvenance>>>();
+    for (const example of examples) {
+      if (signal?.aborted) throw new Error("已取消");
+      const { id } = example;
+      const version = example.versions[0]!;
+      const store = await readModes(ctx);
+      const latest = (await settledAll(ctx, id, store.runs[id] ?? [])).at(-1);
+      const source = await runProvenance(ctx, resolveMode(version.spec, tactics, true).mode, exampleSettings);
+      const fresh = latest?.status === "done" && latest.provenance?.signature === source.signature
+        && latest.provenance.rule === source.rule && latest.range?.end === last;
+      try {
+        if (!fresh) {
+          const run = await startRun(ctx, { id, settings: exampleSettings }, example);
+          await inFlight.get(run.run_id);
+          const done = (await readModes(ctx)).runs[id]?.at(-1);
+          if (done?.status !== "done") throw new Error(done?.refused?.reason ?? done?.error ?? "回测未完成");
+          if (done.provenance?.snapshot !== source.snapshot) throw new Error("行情快照已变动，请重新同步");
+        }
+        sources.set(id, source);
+        if (!store.books[id]) {
+          const { capital, commission_bps, slippage_pct } = exampleSettings;
+          await mutate(ctx, s => {
+            s.books[id] ??= {
+              enabled: true, start, capital, commission_bps, slippage_pct, enabled_at: new Date().toISOString(),
+              mode_version: null, as_of: null, days: null, equity: null, day_pnl: null, total_pnl: null,
+              total_pnl_pct: null, position_pct: null, holdings: null, updated_at: null, error: null, pending: null, notes: [], reset: null,
+            };
+          });
+        }
+      } catch (e) { errors.push(version.name + " · " + redact(e instanceof Error ? e.message : "更新失败", 200)); }
+    }
+    // 两份回测先可见，再补各自的逐日持仓、计划与首次留存。
+    const books = (await readModes(ctx)).books;
+    for (const { id, versions } of examples) {
+      if (signal?.aborted) throw new Error("已取消");
+      const book = books[id];
+      const source = sources.get(id);
+      if (!book || !source) continue;
+      if (book.snapshot === source.snapshot && book.engine === source.engine && book.rule === source.rule
+        && book.as_of === last && !book.error && !book.pending) {
+        notes.push(`「${versions[0]!.name}」账本已记到 ${last}`);
+        continue;
+      }
+      const out = await advanceBook(ctx, id, { signal });
+      if (out.status !== "ok") errors.push(out.note);
+      else if ((await readModes(ctx)).books[id]?.snapshot !== source.snapshot) errors.push("行情快照已变动，请重新同步");
+      else notes.push(out.note);
+    }
+    failure = errors.join("；") || null;
+    if (((await readModes(ctx)).examples_error ?? null) !== failure) await mutate(ctx, s => { s.examples_error = failure; });
+  })().catch(async (e: unknown) => {
+    failure = redact(e instanceof Error ? e.message : "系统示例更新失败", 200);
+    await mutate(ctx, s => { s.examples_error = failure; });
+  }).finally(async () => {
+    await release();
+    bookJobs.delete(key);
+  });
+  bookJobs.set(key, job);
+  if (signal) {
+    await job;
+    if (signal.aborted) throw new Error("已取消");
+    if (failure) throw new Error(failure);
+    if (!notes.length) throw new Error("示例账本等待行情补齐后重试");
+  }
+  return notes;
 }
 
 // ---------------------------------------------------------------- 动作入口
@@ -965,6 +1116,7 @@ export async function tacticModeBooksJob(j: Pick<JobContext, "ctx" | "signal"> &
 async function modesAction(ctx: ServiceContext, body: Json, signal: AbortSignal): Promise<unknown> {
   const withView = async () => ({ ok: true as const, view: await tacticsView(ctx, {}, signal) });
   switch (body.action) {
+    case "mode_examples_sync": await syncExamples(ctx); return withView();
     case "mode_save": return save(ctx, body, signal);
     case "mode_delete": await remove(ctx, body); return withView();
     case "mode_restore": await restore(ctx, body); return withView();

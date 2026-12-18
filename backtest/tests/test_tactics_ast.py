@@ -108,12 +108,12 @@ def test_render_rule_text():
     assert render_text(t) == [
         "【选股范围】看题材（题材 = 板块成分快照里的概念和行业；没有快照的日子退回涨停原因里的题材词）",
         "【股票池】满足任一条即剔除：是否 ST：是；上市交易日数 < 60 日；板块 属于 北交所、科创板",
-        "【择时】（任一满足）涨停家数 ≥ 30 家；T−1 日 炸板率 ≤ 35.5%",
+        "【择时】（任一满足）涨停家数 ≥ 30 家；上个交易日（T−1）炸板率 ≤ 35.5%",
         "【择题材】（全部满足）题材涨停家数 ≥ 5 家",
         "【择股】（全部满足）连板数 = 2 板；近 10 日涨幅 介于 5% 到 30%；首封时间 ≤ 10:00；涨停原因题材 不属于 ST板块；"
-        "T−2 日 一字涨停：否",
+        "上上个交易日（T−2）一字涨停：否",
         "【每天取前几只】先去掉前一交易日曾达标的，再按「近 5 日涨幅」从小到大取前 3 只（同值按代码顺序）",
-        "【回测成交】T 日收盘后选股，T+1 开盘价买入；开盘即涨停视为买不进；买不进或停牌最多顺延 2 个交易日",
+        "【回测成交】收盘后选股，下个交易日（T+1）开盘价买入；开盘即涨停视为买不进；买不进或停牌最多顺延 2 个交易日",
         "【卖点】断板卖出（收盘没涨停，观察到次日开盘卖）；止损 7%（相对买入价）；止盈 12.5%（相对买入价）；"
         "移动止损 6%（从买入后最高价回落）；炸板卖出（触及涨停没封住，当天收盘卖）（任一触发即卖；买入当天不能卖）",
         "【最长持有】1 / 3 / 5 / 10 个交易日分别回测，默认看 5 日；到期按开盘价卖出；跌停卖不出顺延到能卖出的那天",
@@ -149,10 +149,14 @@ def test_presets_are_valid_and_marked_as_examples():
     assert [p["id"] for p in presets] == ["first_board", "second_board", "third_board_plus", "space_leader", "streak_first_down",
                                           "break_then_rebound", "broken_board_next_day", "weak_to_strong",
                                           "low_first_board", "ice_point_first_board", "first_board_pullback",
-                                          "zt_pullback_low_buy", "floor_to_ceiling"]
+                                          "zt_pullback_low_buy", "floor_to_ceiling",
+                                          "breadth_decline_narrow", "breadth_divergence_narrow", "ice_turnover_first"]
     for p in presets:
-        assert p["valid"] and p["rules_text"] and "示例参数，非推荐" in p["note"]
-    assert presets[-1]["explore"] and "样本" in presets[-1]["note"]
+        assert p["valid"] and p["rules_text"] and p["strict_rules_text"] == render_text(p["tactic"], strict=True)
+        assert ("实验模板，非推荐" if p.get("experimental") else "示例参数，非推荐") in p["note"]
+    assert [p["id"] for p in presets if p.get("experimental")] == ["breadth_decline_narrow", "breadth_divergence_narrow", "ice_turnover_first"]
+    assert [p["id"] for p in presets if p.get("explore") and "样本" in p["note"]] == ["floor_to_ceiling"]
+    assert "次日开盘卖" in "".join(presets[0]["strict_rules_text"])
     templates = out["result"]["buy_group_templates"]
     assert templates[0]["id"] == "auction_weak_to_strong" and all(t["valid"] and t["text"] and "非推荐" in t["note"] for t in templates)
     # 开仓判定的默认配置随预设一起给：模式编辑器拿它当起点；它自己能通过校验，改了它不影响引擎里的默认值
@@ -206,7 +210,7 @@ def test_time_indicators_render_as_clock_time():
     from backtest.tactics.ast import condition_text
     assert condition_text({"ind": "i_time", "op": "<=", "value": 925}) == "当前时间 ≤ 09:25"
     assert condition_text({"ind": "first_seal", "op": "between", "value": [930, 1000]}) == "首封时间 介于 09:30 到 10:00"
-    assert condition_text({"ind": "first_seal", "op": "<", "value": 1030, "offset": -1}) == "T−1 日 首封时间 < 10:30"
+    assert condition_text({"ind": "first_seal", "op": "<", "value": 1030, "offset": -1}) == "上个交易日（T−1）首封时间 < 10:30"
     templates = cli.handle({"action": "presets"})["result"]["buy_group_templates"]
     assert "当前时间 ≤ 09:25" in templates[0]["text"]
 

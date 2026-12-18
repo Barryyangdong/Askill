@@ -257,7 +257,7 @@ def check_condition(cond: Any, path: str, layer: Any, err) -> None:
         err(f"{path}.value", f"「{label}」的值必须是数字")
     offset = cond.get("offset", 0)
     if offset not in OFFSETS or isinstance(offset, bool):
-        err(f"{path}.offset", "日偏移只能是 0（T 日）、-1（T−1 日）或 -2（T−2 日）")
+        err(f"{path}.offset", "日偏移只能是 0（当天）、-1（上个交易日）或 -2（上上个交易日）")
     elif offset != 0 and not spec["offsets"]:
         err(f"{path}.offset", f"「{label}」不支持日偏移")
     _check_param(spec, cond.get("param"), "param" in cond and cond["param"] is not None, f"{path}.param", err)
@@ -426,7 +426,10 @@ def condition_text(cond: dict) -> str:
     else:
         body = f"{label} {OP_TEXT[op]} {fmt(value)}{unit}"
     offset = cond.get("offset", 0)
-    return body if offset == 0 else f"T−{-offset} 日 {body}"
+    if offset == 0:
+        return body
+    day = "上个交易日" if offset == -1 else "上上个交易日"
+    return f"{day}（T−{-offset}）{body}"
 
 
 def _block_text(block: dict) -> str:
@@ -469,16 +472,16 @@ def render(tactic: dict, *, strict: bool = False) -> list[dict]:
         name = f"「{group['name']}」" if group.get("name") else ""
         add("盘中买点", f"第 {i + 1} 组{name}（同一分钟全部满足）" + "；".join(condition_text(c) for c in group["items"]))
     if t["buy_groups"]:
-        when = "T+1 盘中逐分钟判买点组（任一组满足即触发），按触发后下一分钟的开盘价买入，14:57 起不再买"
+        when = "下个交易日（T+1）盘中逐分钟判买点组（任一组满足即触发），按触发后下一分钟的开盘价买入，14:57 起不再买"
         limit = "下一分钟开在涨停价视为买不进，继续等下一次触发" if fill["skip_limit_open"] else "涨停也按能买进算"
         defer = (f"没触发、买不进或停牌最多顺延 {fill['defer_days']} 个交易日" if fill["defer_days"]
                  else "没触发、买不进或停牌不顺延，这一笔不计入") + "；买入日没有分钟数据的记为「缺分钟数据」，不计入"
     else:
-        when = "T+1 开盘价买入" if fill["at"] == "open" else "T+1 收盘价买入"
+        when = "下个交易日（T+1）开盘价买入" if fill["at"] == "open" else "下个交易日（T+1）收盘价买入"
         limit = ("开盘即涨停视为买不进" if fill["at"] == "open" else "收盘封在涨停价视为买不进") if fill["skip_limit_open"] \
             else "涨停也按能买进算"
         defer = f"买不进或停牌最多顺延 {fill['defer_days']} 个交易日" if fill["defer_days"] else "买不进或停牌不顺延，这一笔不计入"
-    add("回测成交", f"T 日收盘后选股，{when}；{limit}；{defer}")
+    add("回测成交", f"收盘后选股，{when}；{limit}；{defer}")
     exits = []
     for item in t["exits"]:
         kind = item["type"]

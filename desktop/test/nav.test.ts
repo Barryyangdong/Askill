@@ -69,6 +69,8 @@ import {legacyModesUrl,PATTERN_PRESETS} from '../src/verticals/finance/lib/modeR
 test('「模式研究」一页三段时的旧地址落到我的模式或战法库，参数保留',()=>{
  assert.equal(legacyModesUrl(''),null,'新地址不跳');
  assert.equal(legacyModesUrl('?m=m1'),null,'选中的模式照用');
+ assert.equal(legacyModesUrl('?simulate=t1&version=2&months=3'),null,'从回测报告创建模式时保留战法版本');
+ assert.equal(legacyModesUrl('?view=modes&simulate=t1&version=2'),'/modes?simulate=t1&version=2');
  for(const q of ['?view=watch','?view=rules','?view=patterns','?run=abc','?mode=c1&version=2','?view=modes'])assert.equal(legacyModesUrl(q),'/modes',q);
  assert.equal(legacyModesUrl('?view=modes&m=m1'),'/modes?m=m1');
  assert.equal(legacyModesUrl('?view=tactics'),'/modes/tactics');

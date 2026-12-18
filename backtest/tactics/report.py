@@ -825,7 +825,8 @@ def header_of(prep: Prepared, costs: dict) -> dict:
         "no_package_weekdays": {"count": len(no_package), "dates": no_package,
                                 "note": "源站没有盘后包的工作日：节假日，或源站缺包（缺包会在下一天被判成缺口并列在 missing_dates）"},
         "pool_snapshot_days": {"count": len(pool_days), "first": pool_days[0] if pool_days else None,
-                               "note": panel.POOL_MISSING + "；这些日子的首封时间、封单、开板次数、换手率、流通市值、题材为缺数据"},
+                               "note": "缺少定稿快照时，封单金额不可用，首封时间和开板次数可用分钟行情近似。"
+                                       "换手率、流通市值优先按当日股本计算，缺股本才取涨停池数据。两者都缺时跳过相关判定。"},
         "costs": costs,
         "notes": prep.notes + extras.active().notes(history=True),
     }

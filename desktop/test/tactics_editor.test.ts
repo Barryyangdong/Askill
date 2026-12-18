@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createElement } from "react";
 import { withRenderer, textOf } from "./helpers/render.ts";
 import {
-  LAYER_MAX, astToForm, catalogOf, changeIndicator, conditionErrors, conditionToForm, emptyTactic, fieldErrors, formToAst, formToCondition,
+  LAYER_MAX, astToForm, catalogOf, changeIndicator, conditionErrors, conditionToForm, draftSummary, emptyTactic, fieldErrors, formToAst, formToCondition,
   hhmmText, hhmmValue, holdChoices, indValueText, isTimeIndicator, timeFieldInput, timeFieldValue, unitText, holdToAdd, indicatorGroups, isDirty, looseErrors, newCondition, newExit, splitWords, startHint, templateToGroup, valueKind, withLayerItems,
 } from "../src/verticals/finance/tactics/editorModel.ts";
 import { monthsNote, monthsStart, parseSettings, rangeNote, settingsBrief, settingsProblem } from "../src/verticals/finance/tactics/settingsModel.ts";
@@ -44,6 +44,35 @@ const TACTIC: TacticAst = {
 
 test("表单和 AST 互转：读进来再转回去，一个字段都不变", () => {
   assert.deepEqual(formToAst(astToForm(TACTIC), CATALOG), TACTIC);
+});
+
+test("指标目录缺失时改名仍保留交易日、条件和排序参数、真假及原有文本分组", () => {
+  const tactic: TacticAst = {
+    ...TACTIC,
+    rank: { ...TACTIC.rank, by: "ret_n", param: 20 },
+    stock: { mode: "all", items: [
+      ...TACTIC.stock.items,
+      { ind: "reason_tag", op: "is", value: "AI 芯片" },
+      { ind: "reason_tag", op: "in", value: ["AI 芯片", "算力"] },
+    ] },
+    exits: [{ type: "custom", when: "observe", mode: "all", items: [{ ind: "zt", op: "is", value: false, offset: -2 }] }],
+  };
+  const form = astToForm(tactic);
+  form.name = "只改名";
+  for (const catalog of [catalogOf([]), catalogOf([CATALOG.get("lb")!])]) {
+    assert.deepEqual(formToAst(form, catalog), { ...tactic, name: form.name });
+    assert.match(draftSummary(form, catalog, true).flat().join(" "), /收盘未涨停/);
+  }
+});
+
+test("切换指标后即使目录暂缺也不恢复旧值、偏移或参数", () => {
+  const prior = conditionToForm({ ind: "ret_n", op: "<=", value: 40, offset: -2, param: 10 });
+  const next = changeIndicator(prior, CATALOG.get("zt")!);
+  const missing = catalogOf([]);
+  assert.deepEqual(formToCondition(next, missing), { ind: "zt", op: "is", value: true });
+  const text = changeIndicator(next, CATALOG.get("reason_tag")!);
+  assert.deepEqual(formToCondition({ ...text, a: "机器人" }, missing), { ind: "reason_tag", op: "is", value: "机器人" });
+  assert.deepEqual(formToCondition({ ...changeIndicator(next, CATALOG.get("ret_n")!), a: "3" }, missing), { ind: "ret_n", op: ">=", value: 3, param: 5 });
 });
 
 test("条件转 AST：介于给两个数、是否给布尔、枚举给数组、题材词按顿号拆、偏移和参数只在指标支持时带上", () => {
@@ -211,13 +240,16 @@ test("编辑器渲染：各层带 n/10、全部满足 / 任一满足、取前几
     assert.match(text, /择题材 0\/10.*选股范围是「独立个股」，这一层不用填/);
     assert.match(text, /择股 3\/10/);
     assert.match(text, /近 N 日涨幅.*「近 N 日涨幅」要填参数 N（2 到 60）/);
-    assert.match(text, /每天取前几只.*排序依据.*成交额.*从大到小.*排除昨日曾达标/);
-    assert.match(text, /回测成交.*T\+1 开盘.*T\+1 收盘.*开盘涨停视为买不进.*买不进顺延/);
+    assert.match(text, /每天取前几只.*排序依据.*成交额.*从大到小.*排除上个交易日达标的股票/);
+    assert.match(text, /回测成交.*下个交易日开盘.*下个交易日收盘.*开盘涨停视为买不进.*买不进顺延/);
+    assert.match(text, /周一选股.*上周五.*上周四.*选股当天 上个交易日 上上个交易日/);
+    assert.doesNotMatch(text, /T[−+\-][12]/);
+    assert.match(html, /<option value="-1" selected="">上个交易日/);
     assert.match(text, /卖点 3\/8.*断板卖出.*当天收盘卖.*次日开盘卖.*断板后观察.*止损.*「止损」的百分比必须大于 0、不超过 50.*炸板卖出/);
     assert.match(text, /加卖点 止盈 移动止损 跌破分时均价 题材退潮 自定义条件/, "已有的卖点类型不再出现在可加的里面，新类型都能加");
     assert.doesNotMatch(text, /这一期不支持/);
     assert.match(text, /盘中买点组 0\/5.*没有买点组：按下面「回测成交」里选的开盘或收盘买/);
-    assert.match(text, /回测成交.*T\+1 开盘.*T\+1 收盘.*盘中触发后下一分钟成交/);
+    assert.match(text, /回测成交.*下个交易日开盘.*下个交易日收盘.*盘中触发后下一分钟成交/);
     assert.match(text, /最长持有 4\/6.*1 日.*20 日.*默认看.*到期.*开盘卖.*收盘卖.*跌停卖不出顺延/);
     // 介于的两个框、T−1 的偏移、参数 N 都在
     assert.match(html, /aria-label="连板数 的下限"[^>]*value="2"|value="2"[^>]*aria-label="连板数 的下限"/);
@@ -256,13 +288,13 @@ test("编辑器渲染：各层带 n/10、全部满足 / 任一满足、取前几
       exits: [{ type: "board_break", when: "watch", days: 2 }, { type: "below_vwap", pct: 0, after: 935 }, { type: "theme_fade", drop: 2, when: "observe" }, { type: "custom", mode: "all", items: [{ ind: "hold_float_pct", op: "<=", value: -5 }], when: "same_day" }],
     });
     const gtext = textOf(r.html(TacticEditorForm, { form: withGroups, indicators: intra, templates, errors: [{ path: "buy_groups[0].items[0].value", message: "下限不能大于上限" }], onForm: () => undefined }));
-    assert.match(gtext, /盘中买点组 1\/5 .*任一组满足即买，组内要同一分钟全部满足/);
+    assert.match(gtext, /盘中买点组 1\/5 .*组内条件要在同一分钟全部满足。任一组触发后，下一分钟尝试买入/);
     assert.match(gtext, /第 1 组 · 同一分钟全部满足 1\/10 竞价涨幅.*下限不能大于上限/);
     assert.match(gtext, /加一组 套用模板 竞价弱转强 均价线上放量走强/, "第一个模板是竞价弱转强");
     assert.match(gtext, /模板是什么（\s?2 个，示例参数，非推荐）/);
     assert.match(gtext, /填了盘中买点组，就按盘中买点成交/);
     assert.match(gtext, /下一分钟开在涨停价视为买不进/);
-    assert.match(gtext, /断板卖出 当天收盘卖 次日开盘卖 断板后观察 个交易日 当日收盘没涨停；断板后观察：这几个交易日内重新涨停就不卖/);
+    assert.match(gtext, /断板卖出 当天收盘卖 次日开盘卖 断板后观察 个交易日 当日收盘没涨停。观察期内重新涨停就取消这次卖出.*下个交易日开盘尝试卖出/);
     assert.match(gtext, /跌破分时均价 低于均价 %（0 = 一跌破就算） 从 起判/);
     assert.match(gtext, /题材退潮 天梯等级一天降 级以上，或退出龙头池 当天收盘卖 次日开盘卖/);
     assert.match(gtext, /自定义条件 全部满足 任一满足 当天收盘卖 次日开盘卖 1\/10.*持仓浮盈亏/);
@@ -280,6 +312,40 @@ test("新增战法的起点能通过自己的表单往返，择股留空等用�
   const t = emptyTactic();
   assert.equal(t.stock.items.length, 0);
   assert.deepEqual(formToAst(astToForm(t), CATALOG), t);
+});
+
+test("新建可快速套入整条战法，也能自行设置。已有版本直接完整编辑", async () => {
+  await withRenderer(async r => {
+    const { TacticEditor, ConditionRow } = await r.load("/src/verticals/finance/tactics/Editor.tsx");
+    const shared = { title: "新增战法", indicators: INDICATORS, onClose() {}, onSave: async () => [] };
+    const preset = { id: "second", tactic: TACTIC, valid: true, experimental: true };
+    const quick = textOf(r.html(TacticEditor, { ...shared, initial: emptyTactic(), version: 0, presets: [preset, { ...preset, id: "no", valid: false, tactic: { ...TACTIC, name: "无效模板" } }] }));
+    assert.match(quick, /快速创建 完整设置.*自己填写条件.*二板确认 · 实验模板.*战法名称.*每天最多选几只.*最长持有多久.*保存战法.*尚未保存/);
+    assert.doesNotMatch(quick, /无效模板|盘中买点组/);
+    const draft = textOf(r.html(TacticEditor, { ...shared, initial: TACTIC, version: 0, presets: [preset] }));
+    assert.match(draft, /核对模拟规则.*上个交易日的涨停家数至少30家.*近 10 日涨幅.*成交额从大到小取前 5 只.*模拟买入.*下一个交易日开盘.*下一交易日开盘尝试卖出.*止损 7%.*买入后的第 5 个交易日收盘到期/);
+    const existing = textOf(r.html(TacticEditor, { ...shared, initial: TACTIC, version: 1 }));
+    assert.match(existing, /基本信息.*盘中买点组.*卖点.*最长持有.*保存为新版本/);
+    assert.doesNotMatch(existing, /快速创建/);
+    const other = textOf(r.html(ConditionRow, { c: conditionToForm(TACTIC.timing.items[0]!), catalog: CATALOG, indicators: INDICATORS, layer: "market", errors: [], onChange() {}, onRemove() {} }));
+    assert.match(other, /判断当天 上个交易日 上上个交易日/);
+    assert.doesNotMatch(other, /选股当天/);
+  });
+});
+
+test("摘要随草稿更新，严格成交说明和探索口径分开，预设原件不变", () => {
+  const original = { ...TACTIC, exits: [{ type: "board_break", when: "same_day" }] } as TacticAst;
+  const f = astToForm(original);
+  f.rank.top = "2";
+  f.default_hold = 3;
+  f.fill.at = "close";
+  f.stock.items[0]!.offset = -2;
+  const strict = draftSummary(f, CATALOG, true).map(([, line]) => line).join(" ");
+  assert.match(strict, /上上个交易日的连板数为2板.*取前 2 只.*下一个交易日收盘模拟买入.*下一交易日开盘尝试卖出.*第 3 个交易日收盘到期/);
+  assert.match(draftSummary(f, CATALOG, false).flat().join(" "), /当天收盘尝试卖出/);
+  assert.equal(formToAst(f, CATALOG).stock.items[0]?.offset, -2);
+  assert.equal(original.stock.items[0]?.offset, undefined);
+  assert.equal(original.rank.top, 5);
 });
 
 

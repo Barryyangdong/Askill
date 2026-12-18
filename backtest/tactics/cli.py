@@ -98,7 +98,8 @@ def presets() -> dict:
     out = []
     for item in data["presets"]:
         errors = validate(item["tactic"])
-        out.append({**item, "valid": not errors, "rules_text": render_text(item["tactic"]) if not errors else []})
+        out.append({**item, "valid": not errors, "rules_text": render_text(item["tactic"]) if not errors else [],
+                    "strict_rules_text": render_text(item["tactic"], strict=True) if not errors else []})
     templates = []
     for item in data.get("buy_group_templates", []):
         probe = {"name": "模板", "stock": {"mode": "all", "items": [{"ind": "zt", "op": "is", "value": True}]},
@@ -124,7 +125,8 @@ def render_many(tactics: Any) -> dict:
         if validate(t):
             items.append({"valid": False, "rules": [], "rules_text": []})
         else:
-            items.append({"valid": True, "rules": render(t), "rules_text": render_text(t)})
+            items.append({"valid": True, "rules": render(t), "rules_text": render_text(t),
+                          "strict_rules_text": render_text(t, strict=True)})
     return {"items": items}
 
 
@@ -157,7 +159,8 @@ def handle(req: Any) -> dict:
                 return {"ok": True, "result": {"valid": False, "errors": errors, "rules": [], "rules_text": []}}
             tactic = req["tactic"]
             return {"ok": True, "result": {"valid": True, "errors": [], "rules": render(tactic),
-                                           "rules_text": render_text(tactic), "tactic": normalize(tactic)}}
+                                           "rules_text": render_text(tactic), "strict_rules_text": render_text(tactic, strict=True),
+                                           "tactic": normalize(tactic)}}
         if action == "render":
             return {"ok": True, "result": render_many(req.get("tactics"))}
         if action == "replay_until":

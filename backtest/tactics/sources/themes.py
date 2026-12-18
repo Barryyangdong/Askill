@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import time
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -22,6 +23,15 @@ KIND_LABEL = {"concept": "概念", "industry": "行业"}
 PAGE = 200
 MIN_SIZE, MAX_SIZE = 5, 300
 SYMBOL = re.compile(r"(?:sh|sz|bj)(\d{6})")
+TZ_SH = timezone(timedelta(hours=8))
+
+
+class SnapshotDateError(ValueError):
+    """当前成分只能记入实际取数日。"""
+
+
+def current_day() -> str:
+    return datetime.now(TZ_SH).date().isoformat()
 
 
 def _get(url: str, params: dict) -> dict:
@@ -49,7 +59,9 @@ def _pages(url: str, params: dict, get: Callable[[str, dict], dict], pause: floa
 
 def snapshot(day: str, *, root: Optional[Path] = None, pause: float = 0.15, get: Callable[[str, dict], dict] = _get,
              log: Callable[[str], None] = lambda _m: None) -> dict:
-    """取一份当前成分快照，记在 day 名下。断点续传：中途的进度存在 `.partial-<日期>.json.gz`。"""
+    """当前成分只能记录在请求当天。断点续传只允许在同一天内进行。"""
+    if day != current_day():
+        raise SnapshotDateError("腾讯只返回当前板块成分，不能指定其他日期补历史题材")
     with store.locked("themes", root):
         target = store.side_dir(root) / "themes" / f"{day}.json.gz"
         partial = store.side_dir(root) / "themes" / f".partial-{day}.json.gz"
@@ -86,8 +98,11 @@ def snapshot(day: str, *, root: Optional[Path] = None, pause: float = 0.15, get:
                 store.progress("themes", root, done=n + 1, total=len(data["boards"]))
                 log(f"题材成分 {n + 1}/{len(data['boards'])}")
             time.sleep(pause)
+        fetched_at = datetime.now(TZ_SH)
+        if fetched_at.date().isoformat() != day:
+            raise SnapshotDateError("取题材成分时已跨日，请重新抓取当天快照")
         out = {"date": day, "source": "腾讯板块成分（概念 + 申万二级行业），当前口径",
-               "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "themes": data["themes"]}
+               "fetched_at": fetched_at.isoformat(timespec="seconds"), "themes": data["themes"]}
         store.write_json(target, out)
         try:
             partial.unlink()
@@ -106,8 +121,13 @@ NOT_A_THEME = re.compile(r"^昨日|^ST概念$|预增$|预减$|业绩反转$|重�
 
 
 @lru_cache(maxsize=4)
-def _universe(path: str, mtime: float) -> dict:
-    data = store.read_json(Path(path)) or {}
+def _universe(path: str, mtime_ns: int) -> dict:
+    file = Path(path)
+    data = store.read_json(file) or {}
+    # 旧版允许给当前成分传入过去日期。不能把这类晚于署名日才抓取的文件用于回测。
+    day = file.name[:10]
+    if data.get("date") != day or str(data.get("fetched_at") or "")[:10] > day:
+        return {}
     themes: dict[str, dict] = {}
     by_code: dict[str, list[str]] = {}
     for name, item in (data.get("themes") or {}).items():
@@ -119,22 +139,19 @@ def _universe(path: str, mtime: float) -> dict:
         themes[name] = {"kind": item.get("kind") or "concept", "members": members}
         for code in members:
             by_code.setdefault(code, []).append(name)
-    return {"themes": themes, "by_code": by_code}
+    return {"themes": themes, "by_code": by_code} if themes else {}
 
 
 def membership(day: str, root: Optional[Path] = None) -> Optional[dict]:
-    """→ {"ref": 快照日, "approx": 是否用了晚于 day 的快照, "themes": {题材: {kind, members}}, "by_code": {代码: [题材]}}；
-    本机一份快照都没有是 None。"""
-    days = snapshot_days(root)
-    if not days:
-        return None
-    earlier = [d for d in days if d <= day]
-    if not earlier:
-        return None
-    ref = earlier[-1]
-    path = store.side_dir(root) / "themes" / f"{ref}.json.gz"
-    try:
-        universe = _universe(str(path), path.stat().st_mtime)
-    except OSError:
-        return None
-    return {"ref": ref, "approx": ref > day, **universe}
+    """用不晚于该交易日的最近有效快照。保留原始快照日，找不到则留缺。"""
+    for ref in reversed(snapshot_days(root)):
+        if ref > day:
+            continue
+        path = store.side_dir(root) / "themes" / f"{ref}.json.gz"
+        try:
+            universe = _universe(str(path), path.stat().st_mtime_ns)
+        except OSError:
+            continue
+        if universe:
+            return {"ref": ref, "approx": False, **universe}
+    return None

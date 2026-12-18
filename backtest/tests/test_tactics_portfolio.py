@@ -751,3 +751,19 @@ def test_isolated_contrast_retains_original(tmp_path, monkeypatch):
     assert out["contrast"]["first"] and out["contrast"]["changed"] > 0
     reference = run_mode(dict(req, mode=mode), root=tmp_path, today=date.fromisoformat(D[20]))
     assert out["contrast"]["total"] == reference["capital"]["total_return_pct"]
+
+
+def test_recent_plan_snapshots_are_as_of_that_day_and_explain_empty_signals():
+    stock = {"600011": {1: "zt", 3: "zt"}}
+    days = days_of(6, stock)
+    timing = {"mode": "all", "items": [{"ind": "zt_count", "op": ">=", "value": 1}]}
+    m = mode({"tactic": hold(timing=timing)})
+    batch = book_days(m, days, D[0], recent=4)
+    assert len(batch["recent"]) == 3
+    for i, snapshot in enumerate(batch["recent"], 2):
+        assert book_days(m, days[:i + 1], D[0])["sim"] == snapshot
+        row = snapshot["plan"]["screening"][0]
+        if i == 3:
+            assert row["taken"] == 1 and not row["reason"]
+        else:
+            assert "择时未通过" in row["reason"] and "实际 0" in row["reason"] and row["taken"] == 0
