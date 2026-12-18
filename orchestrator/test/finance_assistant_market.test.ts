@@ -188,3 +188,13 @@ test("相近的题材名算同一条线:半导体和半导体设备、海南自�
   for (const [x, y] of [["消费", "消费电子"], ["科技", "量子科技"], ["AI", "AI眼镜"], ["电力", "锂电力学"], ["上海自贸区", "海南自贸区"], ["AI智能体", "AI智能硬件"], ["存储芯片", "半导体"], ["跨境电商", "跨境支付"]] as const)
     assert.equal(kinTheme(x, y), false, `${x} / ${y}`);
 });
+
+test("点名题材:「炸 N」是哪几只照题材树给的名单列出来,和个数同一口径;旧存档没有名单就不写这一行", async () => {
+  const withNames = THEMES.map((t) => (t.tag === "半导体设备" ? { ...t, broken: 2, broken_members: [{ code: "603051", name: "鹿山新材", broken_times: 2 }, { code: "688210", name: "统联精密", broken_times: null }] } : t));
+  const got = ok({ result: { date: DAY, settled: true, tree: { available: true, themes: withNames } } });
+  const r = await marketLookup({ themes: ["半导体设备"] }, fakeDeps({ failing: { cn_shortline_themes: got } }), signal);
+  assert.match(r.text, /炸2/);
+  assert.match(r.text, /炸板股：鹿山新材\(603051\) 开板2次；统联精密\(688210\)/);
+  const old = await marketLookup({ themes: ["半导体设备"] }, fakeDeps(), signal);
+  assert.doesNotMatch(old.text, /炸板股：/);
+});

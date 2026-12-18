@@ -54,7 +54,7 @@ export const LOOKUP_SCHEMA = z.object({
 export type LookupArgs = z.output<typeof LOOKUP_SCHEMA>;
 
 export const LOOKUP_DESCRIPTION = "盘面速查：按需取某个交易日已经整理好的盘面读数，只回相关的几行短文字（约 4 千字以内）。"
-  + "want 可选 overview（情绪读数 + 涨停最多的前 10 个题材）、themes（点名的题材：涨停家数、首封、涨停股及原因、近几日轮动；不点名给前列题材）、"
+  + "want 可选 overview（情绪读数 + 涨停最多的前 10 个题材）、themes（点名的题材：涨停家数、首封、涨停股及原因、炸板的票、近几日轮动；不点名给前列题材）、"
   + "stocks（点名的股票：涨停 / 炸板 / 跌停、几板、首封、涨停原因、所属题材、涨跌幅）、ladder（连板天梯）、rotation（近几日题材轮动）。"
   + "themes / stocks 填名称或代码；day 不填 = 最近一个交易日。问盘面、题材、个股当天表现时先用它，不够再去取数据源明细。";
 
@@ -213,7 +213,7 @@ function textBlock(want: Want, title: string, got: LookupGot | null, note: Note,
 }
 
 /** 题材事件树里的一个题材 */
-interface TreeTheme { tag: string; limit_up: number; first_boards: number | null; consec_boards: number | null; highest: number | null; broken: number | null; first_seal: string; last_seal: string; state: string; prev_members: number | null; prev_still_up: number | null; members: { code: string; name: string; label: string; first_seal: string; broken_times: number | null }[] }
+interface TreeTheme { broken_members: { code: string; name: string; broken_times: number | null }[]; tag: string; limit_up: number; first_boards: number | null; consec_boards: number | null; highest: number | null; broken: number | null; first_seal: string; last_seal: string; state: string; prev_members: number | null; prev_still_up: number | null; members: { code: string; name: string; label: string; first_seal: string; broken_times: number | null }[] }
 function treeThemes(got: LookupGot | null): TreeTheme[] | null {
   if (!got || failed(got.envelope)) return null;
   const t = obj(obj(obj(got.envelope.extra).result).tree);
@@ -223,6 +223,7 @@ function treeThemes(got: LookupGot | null): TreeTheme[] | null {
     highest: num(x.highest), broken: num(x.broken), first_seal: hhmm(x.first_seal), last_seal: hhmm(x.last_seal), state: str(x.state),
     prev_members: num(x.prev_members), prev_still_up: num(x.prev_still_up),
     members: arr(x.members).map(obj).map((m) => ({ code: str(m.code), name: str(m.name), label: str(m.label), first_seal: hhmm(m.first_seal), broken_times: num(m.broken_times) })),
+    broken_members: arr(x.broken_members).map(obj).filter((m) => str(m.code)).map((m) => ({ code: str(m.code), name: str(m.name) || str(m.code), broken_times: num(m.broken_times) })),
   }));
 }
 function themeLine(t: TreeTheme): string {
@@ -303,6 +304,9 @@ function memberPct(name: string, deps: LookupDeps, day: string): string | null {
   return `板块「${hit.name}」成分股 ${pcts.length} 只平均涨跌 ${signed(avg)}`;
 }
 
+/** 一个题材最多列几只炸板的票 */
+const BROKEN_MAX = 10;
+
 async function themesBlock(names: string[], c: { tree: () => Promise<LookupGot | null>; ladder: () => Promise<LookupGot | null>; rotation: () => Promise<LookupGot | null>; note: Note; deps: LookupDeps; keyDayOf: () => string; live: () => boolean }): Promise<Block> {
   const treeGot = await c.tree();
   const s = c.note(treeGot);
@@ -342,6 +346,8 @@ async function themesBlock(names: string[], c: { tree: () => Promise<LookupGot |
         part.push(themeLine(h));
         const shown = h.members.slice(0, MEMBERS_MAX).map((m) => `${m.name}(${m.code}) ${m.label || "1板"} 首封${m.first_seal || "?"}${reasons.get(m.code) ? ` ${reasons.get(m.code)}` : ""}`);
         if (shown.length) part.push(`  涨停股：${shown.join("；")}${h.members.length > MEMBERS_MAX ? `；还有 ${h.members.length - MEMBERS_MAX} 只没列` : ""}`);
+        const broke = h.broken_members.slice(0, BROKEN_MAX).map((m) => `${m.name}(${m.code})${m.broken_times ? ` 开板${m.broken_times}次` : ""}`);
+        if (broke.length) part.push(`  炸板股：${broke.join("；")}${h.broken_members.length > BROKEN_MAX ? `；还有 ${h.broken_members.length - BROKEN_MAX} 只没列` : ""}`);
         const r = rotLine(h.tag);
         if (r) part.push(r);
       }

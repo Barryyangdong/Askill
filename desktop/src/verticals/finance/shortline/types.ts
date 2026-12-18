@@ -138,6 +138,8 @@ export interface ThemeNode {
   broken: number; limit_down: number; broken_rate: number | null;
   first_seal: string | null; last_seal: string | null;
   prev_members: number; prev_still_up: number; prev_broken_or_down: number;
+  /** 「炸 N」是哪几只(和个数同一口径);旧存档里没有这一项 */
+  broken_members?: { code: string; name: string; broken_times: number | null }[];
   continuation_rate: number | null;
   members: { code: string; name: string; boards: number; label?: string; first_seal: string | null; broken_times: number | null }[];
 }

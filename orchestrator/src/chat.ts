@@ -127,7 +127,7 @@ const HISTORY_TURNS = 24;
 const HISTORY_CHARS = 32_000;
 const MAX_SESSIONS = 64;
 /** 模型 API 的工具循环:每轮最多几次往返;到顶后禁用工具要最终回答 */
-const MAX_API_TOOL_ROUNDS = 12;
+const MAX_API_TOOL_ROUNDS = 16;
 /**
  * 模型返回 `finish_reason: "length"` = 输出到上限被截断了。
  * 🔴 以前照常当成功回答显示、还记进对话历史当正式发言(Codex 审计第三轮 A5)。普通问答和直连一次性问答共用这句。
