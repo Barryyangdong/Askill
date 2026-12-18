@@ -9,7 +9,7 @@ export type { ReportSource, ToolCite, ToolReceipt };
 export const TOOL_LABEL: Record<string, string> = {
   search_web: "联网搜索", read_web_page: "读取网页", list_endpoints: "查找数据源", fetch_endpoint: "获取数据", list_runs: "查询任务",
   research_status: "查询进度", get_report: "读取报告", get_evidence: "核对证据", knowledge_recall: "读取研究记忆", read_ledger: "读取台账",
-  list_tools: "查看工具", run_tool: "运行分析工具", start_research: "准备研究",
+  list_tools: "查看工具", run_tool: "运行分析工具", start_research: "准备研究", market_lookup: "盘面速查",
 };
 
 /** 数据源代号 → 中文名;没列到的照原样显示,不硬翻 */

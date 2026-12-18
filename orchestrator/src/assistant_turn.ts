@@ -14,6 +14,11 @@ import { declareDocKind, userStore } from "./user_store.ts";
 const HISTORY_KIND = "assistant-history";
 declareDocKind(HISTORY_KIND, { dir: "sessions/assistant", sealed: true });
 const IDLE_MS = 7_200_000;
+/** 历史一共留多少字、每条旧回答留多少字:历史每轮都要重发,留太多只是花钱 */
+export const HISTORY_CHARS = 12_000;
+export const HISTORY_REPLY_CHARS = 1_500;
+const HISTORY_TURNS = 24;
+const REPLY_CUT_NOTE = "……（这条回答较长，后面省略）";
 const MAX_HISTORIES = 64;
 type Turn = { role: string; text: string };
 const busyName = (id: string) => `sessions/busy/assistant-${id}`;
@@ -48,6 +53,16 @@ async function reserveSlot(dataRoot: string, self: string): Promise<void> {
   }
   if (count >= MAX_HISTORIES) throw new ChatError("chat_busy", "当前会话繁忙，请稍后重试");
 }
+/** 记进历史的回答只留开头,截断处写明 */
+export const clipReply = (text: string): string => (text.length > HISTORY_REPLY_CHARS ? `${text.slice(0, HISTORY_REPLY_CHARS)}${REPLY_CUT_NOTE}` : text);
+
+/** 历史限量:旧回答只留开头,超过条数或字数从最老的一问一答删起 */
+export function boundHistory(turns: Turn[]): Turn[] {
+  const out = turns.map((t) => (t.role === "assistant" ? { ...t, text: clipReply(t.text) } : t));
+  while (out.length > 2 && (out.length > HISTORY_TURNS || JSON.stringify(out).length > HISTORY_CHARS)) out.splice(0, 2);
+  return out;
+}
+
 /** Agent 对话的开发者指令(prompts/core/chat/assistant.md) */
 export const assistantPrompt = (): string => renderPrompt("core.chat.assistant", { product_name: PRODUCT_NAME, number_gate_rule: NUMBER_GATE_RULE });
 
@@ -73,15 +88,17 @@ export async function assistantTurn(
   try {
     let turns = await loadHistory(dataRoot, key);
     if (!turns) { await reserveSlot(dataRoot, key); turns = []; }
+    turns = boundHistory(turns);
     const { sourceKey: _sourceKey, ...chatOptions } = opts;
     const turn = await complete({
       ...chatOptions, persistent: false, timeoutMs: 600_000, maxMessage: MAX_WITH_PAGE,
       developerInstructions: assistantPrompt(), preambleText: "",
-      contextText: [opts.contextText ?? "", turns.length ? `【历史对话，仅作上下文】\n${JSON.stringify(turns)}` : ""].filter(Boolean).join("\n\n"),
+      // 走模型 API 时缺省少想、限制输出长度(调用方自己指定了就按调用方的)
+      apiDefaults: opts.apiDefaults ?? { reasoningEffort: "low", maxTokens: 6_000 },
+      history: turns.map((t) => ({ role: t.role === "assistant" ? "assistant" as const : "user" as const, text: t.text })),
     }, req);
-    // 历史只记问题:页面数据每轮都会重新带上,记进去只会把历史挤满、把早先的对话挤掉
-    turns.push({ role: "user", text: question }, { role: "assistant", text: turn.reply });
-    while (turns.length > 24 || JSON.stringify(turns).length > 32_000) turns.splice(0, 2);
+    // 历史只记问题:页面数据每轮都会重新带上,记进去只会把历史挤满、把早先的对话挤掉。旧回答只留开头
+    turns = boundHistory([...turns, { role: "user", text: question }, { role: "assistant", text: turn.reply }]);
     await userStore(dataRoot).docs.put(HISTORY_KIND, key, JSON.stringify({ turns }));
     return { ...turn, tool_activity: turn.tool_activity ?? [] };
   } finally {

@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { apiEffort } from "../src/chat.ts";
+import { apiEffort, apiRequestControls } from "../src/chat.ts";
 import { chatCompletion, controlParams } from "../src/engines/direct_transport.ts";
 import { apiCapabilityOf, loadProviderProfile, validateProfile, type ProviderProfileFile, type RequestControls } from "../src/providers.ts";
 
@@ -61,8 +61,9 @@ test("调用方的「不要思考 / 少想」换成档位", () => {
   assert.equal(apiEffort({ reasoningEffort: "medium" }), "high");
   assert.equal(apiEffort({ thinkingEnabled: true }), "high");
   assert.equal(apiEffort({}), undefined, "都没说：不发，按那家默认");
-  assert.equal(apiEffort({ modelApiEffort: "none" }), "none", "只给模型 API 的档位");
-  assert.equal(apiEffort({ modelApiEffort: "none", reasoningEffort: "medium" }), "high", "调用方明说的优先");
+  assert.deepEqual(apiRequestControls({ apiDefaults: { thinkingEnabled: false, maxTokens: 800 } }), { effort: "none", maxTokens: 800 }, "只给模型 API 的缺省");
+  assert.deepEqual(apiRequestControls({ reasoningEffort: "medium", maxTokens: 300, apiDefaults: { thinkingEnabled: false, maxTokens: 800 } }), { effort: "high", maxTokens: 300 }, "调用方明说的优先");
+  assert.deepEqual(apiRequestControls({}), {});
 });
 
 test("DeepSeek 模板声明了三档和上限参数，随能力一起给到调用方", () => {

@@ -8,8 +8,8 @@ import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
 import { openAssistantBridge, type AssistantTool } from "../src/assistant_bridge.ts";
-import { assistantTurn } from "../src/assistant_turn.ts";
-import { assistantTools, confirmChatResearch, serviceContext, type ResearchProposal, type startResearch } from "../src/service.ts";
+import { assistantTurn, HISTORY_CHARS, HISTORY_REPLY_CHARS } from "../src/assistant_turn.ts";
+import { assistantEndpointList, assistantTools, confirmChatResearch, listEndpoints, serviceContext, type ResearchProposal, type startResearch } from "../src/service.ts";
 import { runtimeSourceFingerprint } from "../src/runtime_provider.ts";
 import "../src/finance/register.ts";
 
@@ -104,8 +104,11 @@ test("assistant retains bounded same-source history, isolates changed provider a
     assert.equal(opts.persistent, false);
     assert.equal("sourceKey" in opts, false, "隔离键只在这里用,不往下传");
     assert.doesNotMatch(opts.developerInstructions!, /你没有本地工具/);
-    if (++n === 2) assert.match(opts.contextText!, /第一句/);
-    if (n === 3) assert.doesNotMatch(opts.contextText!, /第一句/);
+    // 历史当成真正的对话消息排在本轮之前,不再塞进本轮问题里
+    if (++n === 2) assert.deepEqual(opts.history, [{ role: "user", text: "第一句" }, { role: "assistant", text: "已回答" }]);
+    if (n === 3) assert.deepEqual(opts.history, []);
+    assert.equal(opts.contextText, undefined);
+    assert.deepEqual(opts.apiDefaults, { reasoningEffort: "low", maxTokens: 6_000 }, "走模型 API 时缺省少想、限输出");
     return { session: req.session!, reply: "已回答", redacted: 0, duration_ms: 1 };
   };
   const opts = { repoRoot: repo, dataRoot: tmpRoot(t), tools, sourceKey: "a" };
@@ -117,7 +120,7 @@ test("assistant retains bounded same-source history, isolates changed provider a
 test("手打上限只管问题：页面数据多也能问，历史只记问题（每日复盘一点就报「消息须为 1–4000 字符」）", async (t) => {
   const seen: { message: string; maxMessage?: number; contextText?: string }[] = [];
   const complete: Parameters<typeof assistantTurn>[2] = async (opts, req) => {
-    seen.push({ message: req.message, maxMessage: opts.maxMessage, contextText: opts.contextText });
+    seen.push({ message: req.message, maxMessage: opts.maxMessage, contextText: JSON.stringify(opts.history ?? []) });
     return { session: req.session!, reply: "已回答", redacted: 0, duration_ms: 1 };
   };
   const opts = { repoRoot: repo, dataRoot: tmpRoot(t), tools: [] as AssistantTool[], sourceKey: "a" };
@@ -137,9 +140,32 @@ test("手打上限只管问题：页面数据多也能问，历史只记问题�
   assert.equal(seen.length, 2, "被拦下的都没发出去");
 });
 
+test("历史限量:旧回答只留开头并写明,总字数超了从最老的一问一答删起;调用方指定的档位不被覆盖", async (t) => {
+  const seen: { history: unknown; apiDefaults: unknown }[] = [];
+  const complete: Parameters<typeof assistantTurn>[2] = async (opts, req) => {
+    seen.push({ history: opts.history, apiDefaults: opts.apiDefaults });
+    return { session: req.session!, reply: `${req.message}:` + "答".repeat(5_000), redacted: 0, duration_ms: 1 };
+  };
+  const opts = { repoRoot: repo, dataRoot: tmpRoot(t), tools: [] as AssistantTool[], sourceKey: "a", apiDefaults: { maxTokens: 100 } };
+  for (let i = 0; i < 12; i++) await assistantTurn(opts, { session: "long", message: `问题${i}` }, complete);
+  const last = seen.at(-1)!.history as { role: string; text: string }[];
+  assert.ok(JSON.stringify(last).length <= HISTORY_CHARS);
+  assert.ok(last.length >= 2 && last.length % 2 === 0);
+  assert.equal(last.at(-2)!.text, "问题10");
+  assert.ok(last.at(-1)!.text.length <= HISTORY_REPLY_CHARS + 20);
+  assert.match(last.at(-1)!.text, /后面省略/);
+  assert.ok(!last.some((x) => x.text === "问题0"), "最老的删掉了");
+  assert.deepEqual(seen[0]!.apiDefaults, { maxTokens: 100 });
+});
+
 test("tool catalog opens web, data, compute and task tools without accepting provider or destructive flags", () => {
   const tools = assistantTools(serviceContext({ repoRoot: repo }), { provider: "cli-claude", model: "", apiKey: "" });
-  for (const name of ["search_web", "read_web_page", "fetch_endpoint", "run_tool", "start_research", "knowledge_recall"]) assert.ok(tools.find((t) => t.name === name));
+  for (const name of ["search_web", "read_web_page", "fetch_endpoint", "run_tool", "start_research", "knowledge_recall", "market_lookup"]) assert.ok(tools.find((t) => t.name === name));
+  assert.equal(tools[0]!.name, "market_lookup", "垂类的按需查询排在最前");
+  assert.equal(new Set(tools.map((t) => t.name)).size, tools.length, "不重名");
+  const fetchTool = tools.find((t) => t.name === "fetch_endpoint")!;
+  assert.equal(fetchTool.schema.safeParse({ endpoint: "x", detail: { match: ["半导体"], limit: 20 } }).success, true);
+  assert.equal(fetchTool.schema.safeParse({ endpoint: "x", detail: { match: ["a"], limit: 999 } }).success, false);
   const start = tools.find((t) => t.name === "start_research")!;
   assert.equal(start.schema.safeParse({ symbol: "300308", overwrite: true }).success, false);
   assert.equal(start.schema.safeParse({ symbol: "300308", llm: { provider: "other" } }).success, false);
@@ -172,7 +198,7 @@ test("Agent 对话历史存在共享存储里:另一个进程接得上;同一会
   const blocked = new Promise<void>((resolve) => { release = resolve; });
   const seen: string[] = [];
   const complete: Parameters<typeof assistantTurn>[2] = async (opts, req) => {
-    seen.push(opts.contextText ?? "");
+    seen.push(JSON.stringify(opts.history ?? []));
     if (req.message === "慢问题") await blocked;
     return { session: req.session!, reply: `答:${req.message}`, redacted: 0, duration_ms: 1 };
   };
@@ -212,4 +238,22 @@ test("待确认的研究存在共享存储里:另一个进程能确认,两边同
   assert.equal(calls, 1, "只启动一个任务");
   const failed = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
   assert.equal((failed.reason as { code?: string }).code, "confirmation_expired");
+});
+
+test("给对话助手的端点目录:不带关键词只列编号和短标题(1.2 万字以内),带关键词给参数和说明开头", () => {
+  const ctx = serviceContext({ repoRoot: repo });
+  const list = assistantTools(ctx).find((t) => t.name === "list_endpoints")!;
+  const all = listEndpoints(ctx, {});
+  const brief = assistantEndpointList(ctx, {}) as { total: number; layers: Record<string, string[]> };
+  assert.ok(JSON.stringify(brief).length <= 12_000, `${JSON.stringify(brief).length}`);
+  assert.equal(Object.values(brief.layers).flat().length, brief.total);
+  assert.ok(brief.total >= all.filter((e) => e.enabled).length);
+  const line = Object.values(brief.layers).flat().find((x) => x.startsWith("cn_shortline_theme_rotation "))!;
+  assert.ok(line && !/[(（]/.test(line), "标题括号里的说明不给");
+  const found = assistantEndpointList(ctx, { q: "题材 轮动" }) as { matched: number; endpoints: { id: string; args?: unknown; notes?: string }[] };
+  assert.equal(found.endpoints[0]!.id, "cn_shortline_theme_rotation", "两个词都中的排前面");
+  assert.ok(found.endpoints[0]!.args);
+  assert.ok(found.endpoints.every((e) => !e.notes || e.notes.length <= 121));
+  assert.ok(JSON.stringify(found).length < 12_000);
+  assert.equal(list.schema.safeParse({ q: "题材" }).success, true);
 });
