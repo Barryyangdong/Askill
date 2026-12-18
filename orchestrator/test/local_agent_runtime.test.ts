@@ -196,6 +196,15 @@ let input='';process.stdin.setEncoding('utf8');process.stdin.on('data',x=>input+
   if(process.env.FAKE_CODEX_TOOL){ev({type:'item.started',item:{id:'item_t',type:'mcp_tool_call',server:process.env.FAKE_CODEX_TOOL.split(':')[0],tool:process.env.FAKE_CODEX_TOOL.split(':')[1],arguments:{},status:'in_progress'}});}
   ev({type:'item.completed',item:{id:'item_2',type:'agent_message',text:'先说一句过程话'}});
   const schemaAt=a.indexOf('--output-schema');
+  if(schemaAt>=0){
+    // 和真 Codex 一样按 OpenAI 严格模式收 schema：字段必须全部必填、不许多出字段、不认长度限制
+    const bad=(s)=>!s||typeof s!=='object'?false:Array.isArray(s)?s.some(bad):
+      ('minLength' in s||'maxLength' in s||'default' in s||
+       (s.properties&&(s.additionalProperties!==false||JSON.stringify([...(s.required||[])].sort())!==JSON.stringify(Object.keys(s.properties).sort())))||
+       Object.values(s).some(bad));
+    if(bad(JSON.parse(fs.readFileSync(a[schemaAt+1],'utf8')))){ev({type:'turn.failed',error:{message:"Invalid schema for response_format 'codex_output_schema'"}});process.exit(1)}
+  }
+  if(process.env.FAKE_CODEX_REPLY){ev({type:'item.completed',item:{id:'item_3',type:'agent_message',text:process.env.FAKE_CODEX_REPLY}});ev({type:'turn.completed',usage:{input_tokens:1,output_tokens:1}});return}
   const images=a.filter(x=>x.startsWith('--image=')).map(x=>x.slice(8));
   const report={
     input,
@@ -347,9 +356,33 @@ test("Codex 执行：正文走 stdin，API key 进不了子进程，用户 CODEX
     assert.equal(report.apiKey, false);
     assert.equal(report.home, f.home);
     assert.equal(report.cwdIsC, true);
-    assert.deepEqual(report.schema, { type: "object", properties: { a: { type: "string" } } });
+    assert.deepEqual(report.schema, { type: "object", properties: { a: { type: ["string", "null"] } }, required: ["a"], additionalProperties: false });
     assert.deepEqual(report.images, [{ ext: ".png", bytes: 8 }]);
     assert.equal(report.noPromptInArgv, true);
+  } finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test("Codex 结构化输出：可选字段、长度限制改写成严格模式收得下的写法，回答里多出的 null 去掉；写不出来就改用提示词说明格式", async () => {
+  const f = fakeCodex();
+  try {
+    const env = { ...PLATFORM_ENV, CODEX_BIN: f.bin, PATH: "", CODEX_HOME: f.home };
+    // 原样交给严格模式会被拒：有可选字段 review、有长度限制、有默认值
+    const schema = { $schema: "https://json-schema.org/draft/2020-12/schema", type: "object", additionalProperties: false,
+      required: ["line", "items"],
+      properties: {
+        line: { type: "string", minLength: 6, maxLength: 80 },
+        items: { type: "array", default: [], maxItems: 6, items: { type: "object", required: ["name"], properties: { name: { type: "string" }, note: { type: "string" } } } },
+        review: { type: "string", minLength: 2 },
+      } };
+    const raw = await runLocalAgent("codex", { systemPrompt: "S", userPrompt: "U", outputSchema: schema,
+      env: { ...env, FAKE_CODEX_REPLY: JSON.stringify({ line: "一句话写在这", items: [{ name: "甲", note: null }], review: null }) } });
+    assert.deepEqual(JSON.parse(raw), { line: "一句话写在这", items: [{ name: "甲" }] });
+
+    // 键名不固定的对象在严格模式里写不出来：不走 --output-schema，格式要求写进提示词
+    const record = { type: "object", additionalProperties: { type: "string" } };
+    const report = JSON.parse(await runLocalAgent("codex", { systemPrompt: "S", userPrompt: "U", outputSchema: record, env })) as { input: string; schema: unknown };
+    assert.equal(report.schema, null);
+    assert.match(report.input, /additionalProperties/);
   } finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
 });
 
