@@ -108,7 +108,7 @@ test("assistant retains bounded same-source history, isolates changed provider a
     if (++n === 2) assert.deepEqual(opts.history, [{ role: "user", text: "第一句" }, { role: "assistant", text: "已回答" }]);
     if (n === 3) assert.deepEqual(opts.history, []);
     assert.equal(opts.contextText, undefined);
-    assert.deepEqual(opts.apiDefaults, { reasoningEffort: "low", maxTokens: 6_000 }, "走模型 API 时缺省少想、限输出");
+    assert.deepEqual(opts.apiDefaults, { reasoningEffort: "low", maxTokens: 12_000 }, "走模型 API 时缺省少想、限输出");
     return { session: req.session!, reply: "已回答", redacted: 0, duration_ms: 1 };
   };
   const opts = { repoRoot: repo, dataRoot: tmpRoot(t), tools, sourceKey: "a" };

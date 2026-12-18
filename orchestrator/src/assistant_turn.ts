@@ -94,7 +94,7 @@ export async function assistantTurn(
       ...chatOptions, persistent: false, timeoutMs: 600_000, maxMessage: MAX_WITH_PAGE,
       developerInstructions: assistantPrompt(), preambleText: "",
       // 走模型 API 时缺省少想、限制输出长度(调用方自己指定了就按调用方的)
-      apiDefaults: opts.apiDefaults ?? { reasoningEffort: "low", maxTokens: 6_000 },
+      apiDefaults: opts.apiDefaults ?? { reasoningEffort: "low", maxTokens: 12_000 },
       history: turns.map((t) => ({ role: t.role === "assistant" ? "assistant" as const : "user" as const, text: t.text })),
     }, req);
     // 历史只记问题:页面数据每轮都会重新带上,记进去只会把历史挤满、把早先的对话挤掉。旧回答只留开头

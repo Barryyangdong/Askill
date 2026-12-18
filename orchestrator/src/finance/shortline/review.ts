@@ -53,7 +53,7 @@ export const LEDGER_KIND = "shortline_review";
 export const REVIEW_CONTROLS = { apiDefaults: { thinkingEnabled: false }, maxTokens: 3000 } as const;
 /** 日复盘里只用公开数据的段(汇总段带自选和明日验证,不在里面) */
 export const SHARED_SECTIONS: readonly ReviewSectionId[] = ["cycle", "mainline", "leader", "capital"];
-/** 测试注入的大脑:只给 turn 时不共用(认不出模型);带上 brain 才按模型共用 */
+/** 测试注入的大脑:只给 turn 时不复用(认不出模型);带上 brain 才按模型复用 */
 export type AgentInput = TurnFn | { turn: TurnFn; brain: string };
 export const agentOf = async (ctx: ServiceContext, body: Record<string, unknown>, given?: AgentInput): Promise<{ turn: TurnFn; brain: string }> =>
   !given ? await agentTurnFor(ctx, body, REVIEW_CONTROLS) : typeof given === "function" ? { turn: given, brain: "" } : given;

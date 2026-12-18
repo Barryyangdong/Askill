@@ -208,10 +208,10 @@ const MAX_DOSSIER = 36000;
 export const MAX_DEBATE_MESSAGE = 60000;
 /**
  * 每个环节最多写多少 token。不要思考过程,只写正文:陈述约 600 字(中文一字约 1 token 上下,
- * 加证据编号和小标题),给到 2–3 倍;综合判断另带一份结构化结论代码块,给足。写到上限会按截断报错。
+ * 加证据编号和小标题),上限只为拦住失控的输出,放得宽;综合判断另带一份结构化结论代码块,再多给。写到上限会按截断报错。
  */
-export const DEBATE_STAGE_MAX_TOKENS = 3000;
-export const DEBATE_VERDICT_MAX_TOKENS = 6000;
+export const DEBATE_STAGE_MAX_TOKENS = 6000;
+export const DEBATE_VERDICT_MAX_TOKENS = 8000;
 export const debateStageMaxTokens = (verdict: boolean): number => verdict ? DEBATE_VERDICT_MAX_TOKENS : DEBATE_STAGE_MAX_TOKENS;
 /** Long dossier synthesis may exceed ordinary chat's three-minute deadline. */
 export const DEBATE_TURN_TIMEOUT_MS = 180_000;
