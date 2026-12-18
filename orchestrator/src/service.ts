@@ -1810,8 +1810,8 @@ export async function debateAdvance(ctx: ServiceContext, req: { id: string; llm?
       { repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot, python: ctx.python, signal,
         onState: state => progress?.({ type: "state", state }), onPreview: (stage, text) => progress?.({ type: "preview", stage, text }) },
       { id: String(req.id), sourceFingerprint, ...(req.stageId ? { stageId: req.stageId } : {}) },
-      llm ? async (message, session, signal, timeoutMs) => (await chatSendCore(
-        { repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot, python: ctx.python, persistent: false, preambleText: debatePreamble(), thinkingEnabled: false, reasoningEffort: "low", maxMessage: MAX_DEBATE_MESSAGE, timeoutMs: timeoutMs ?? DEBATE_TURN_TIMEOUT_MS, signal,
+      llm ? async (message, session, signal, timeoutMs, maxTokens) => (await chatSendCore(
+        { repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot, python: ctx.python, persistent: false, preambleText: debatePreamble(), thinkingEnabled: false, reasoningEffort: "low", ...(maxTokens ? { maxTokens } : {}), maxMessage: MAX_DEBATE_MESSAGE, timeoutMs: timeoutMs ?? DEBATE_TURN_TIMEOUT_MS, signal,
           onPreview: text => progress?.({ type: "preview", stage: req.stageId ?? "", text }) },
         { message, session, llm },
       )).reply : undefined,

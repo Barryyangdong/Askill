@@ -51,7 +51,7 @@ export function buildPersonaReadingPrompt(input: PersonaReadingInput): { context
   const stages = persona.cycle.stages.map(s => `${s.id}=${s.name}`).join("；");
   const modes = persona.modes.map(m => `${m.id}=${m.title}`).join("；");
   const context = [
-    "＝＝ 人格档案 ＝＝", personaBrief(persona),
+    "＝＝ 人格档案 ＝＝", personaBrief(persona, { cases: false }),
     "", `＝＝ ${input.date} ${input.slot} 盘面 ＝＝`, ...input.facts.map(f => "· " + f),
     ...(input.stocks?.length ? ["", "＝＝ 当日个股明细 ＝＝", ...input.stocks] : []),
     ...(input.themeRotation ? ["", "＝＝ 题材多日演变 ＝＝", input.themeRotation] : []),
@@ -70,20 +70,32 @@ export function buildPersonaReadingPrompt(input: PersonaReadingInput): { context
   return { context, message };
 }
 
+/**
+ * 校验并修一稿手记。程序能修的直接修、不为它重写：模式卡编号不在档案里的那张丢掉，
+ * 盯的票不在当日个股明细里、或挂在不存在的模式卡下的那只丢掉；丢掉了什么记在 dropped 里。
+ * 修完不成立（周期阶段不在档案里、一张模式卡都不剩）才抛错退回重写。
+ */
 export function checkPersonaReading(raw: unknown, input: PersonaReadingInput) {
   const reading = personaReadingSchema.parse(raw);
   const { persona } = input;
   if (!persona.cycle.stages.some(s => s.id === reading.stageId)) throw new Error("周期阶段不在档案里：" + reading.stageId);
   const ids = new Set(persona.modes.map(m => m.id));
-  for (const m of reading.modes) if (!ids.has(m.modeId)) throw new Error("模式不在档案里：" + m.modeId);
-  for (const w of reading.watch) if (!ids.has(w.modeId)) throw new Error("模式不在档案里：" + w.modeId);
+  const dropped: string[] = [];
+  const strayModes = reading.modes.filter(m => !ids.has(m.modeId));
+  if (strayModes.length) {
+    dropped.push("模式不在档案里：" + strayModes.map(m => m.modeId).join("、"));
+    reading.modes = reading.modes.filter(m => ids.has(m.modeId));
+  }
+  if (!reading.modes.length) throw new Error("模式卡一张都对不上档案，modeId 只能取：" + [...ids].join("、"));
   const listed = (input.stocks ?? []).join("\n");
-  const strangers = reading.watch.filter(w => !listed.includes(w.stock)).map(w => w.stock);
-  if (strangers.length) throw new Error("盯的票不在当日个股明细里：" + strangers.join("、"));
+  const strangers = reading.watch.filter(w => !listed.includes(w.stock)), offCard = reading.watch.filter(w => listed.includes(w.stock) && !ids.has(w.modeId));
+  if (strangers.length) dropped.push("盯的票不在当日个股明细里：" + strangers.map(w => w.stock).join("、"));
+  if (offCard.length) dropped.push("盯的票挂的模式不在档案里：" + offCard.map(w => `${w.stock}（${w.modeId}）`).join("、"));
+  if (strangers.length || offCard.length) reading.watch = reading.watch.filter(w => listed.includes(w.stock) && ids.has(w.modeId));
   const { context } = buildPersonaReadingPrompt(input);
   const body = [reading.line, reading.stageWhy, reading.core, reading.journal, reading.avoid, reading.review ?? "",
     reading.plan.better, reading.plan.asExpected, reading.plan.worse, ...reading.modes.flatMap(m => [...m.have, ...m.lack]), ...reading.watch.flatMap(w => [w.why, w.need, w.drop])].join("\n");
-  return { reading, unverified: unverifiedNumbers(body, context) };
+  return { reading, unverified: unverifiedNumbers(body, context), dropped };
 }
 
 /** 手记里所有要查口气的文字 */

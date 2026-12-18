@@ -206,7 +206,7 @@ export function withOutputSchema(
 ): { prompt: string; outputSchema?: unknown } {
   if (schema === undefined || schema === null) return { prompt };
   if (mode === "server_schema") return { prompt, outputSchema: schema };
-  return { prompt: `${prompt}\n\n---\n\n` + renderPrompt("core.chat.output-schema-note", { schema: JSON.stringify(schema, null, 2) }) };
+  return { prompt: `${prompt}\n\n---\n\n` + renderPrompt("core.chat.output-schema-note", { schema: JSON.stringify(schema) }) };
 }
 
 export function validateProfile(p: unknown, label: string): ProviderProfileFile {
