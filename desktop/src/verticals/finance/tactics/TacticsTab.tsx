@@ -14,7 +14,9 @@ import { Notice } from "@/components/ui/Notice";
 import { TacticDetail, type DetailTarget } from "./Detail";
 import { RunDesk, RunObserver, sameVersion, type ResultTarget, type Running } from "./runDesk";
 import { TacticEditor } from "./Editor";
-import { TacticLibrary, type LibraryTab, type Selection } from "./Library";
+import { ModeReturn, SourceMode, modeHome } from "./ModeReturn";
+import { reportTarget } from "./studio";
+import { firstPreset, TacticLibrary, type LibraryTab, type Selection } from "./Library";
 import { emptyTactic } from "./editorModel";
 import { parseSettings } from "./settingsModel";
 import { fetchTacticsView, useSharedTacticsView } from "./tacticsViewQuery";
@@ -33,7 +35,8 @@ export function resolveSelection(view: TacticsView, params: URLSearchParams): { 
   if (tactic && view.tactics.some((t) => t.id === tactic)) return { tab: "mine", selected: { kind: "mine", id: tactic } };
   if (preset && view.presets.some((p) => p.id === preset)) return { tab: "preset", selected: { kind: "preset", id: preset } };
   const tab: LibraryTab = lib === "preset" || lib === "mine" ? lib : view.tactics.length ? "mine" : "preset";
-  const first: Selection = tab === "mine" ? (view.tactics[0] ? { kind: "mine", id: view.tactics[0].id } : null) : (view.presets[0] ? { kind: "preset", id: view.presets[0].id } : null);
+  const featured = firstPreset(view.presets);
+  const first: Selection = tab === "mine" ? (view.tactics[0] ? { kind: "mine", id: view.tactics[0].id } : null) : (featured ? { kind: "preset", id: featured.id } : null);
   return { tab, selected: first };
 }
 
@@ -60,7 +63,7 @@ export function TacticsTab() {
   const { key: routeKey } = useLocation();
   const currentRoute = useRef(routeKey);
   useEffect(() => { currentRoute.current = routeKey; }, [routeKey]);
-  const [settings, setSettingsState] = useState<RunSettings>(() => parseSettings(storageGet(SETTINGS_KEY), DEFAULT_RUN_SETTINGS));
+  const [settings, setSettingsState] = useState<RunSettings>(() => parseSettings(storageGet(SETTINGS_KEY), { ...DEFAULT_RUN_SETTINGS, range: { months:12 } }));
   const [editing, setEditing] = useState<Editing | null>(null);
   const [notice, setNotice] = useState<{ id: string; node: ReactNode } | null>(null);
   const [history, setHistory] = useState<{ key: string; runs: RunSummary[]; error?: string } | null>(null);
@@ -115,6 +118,7 @@ export function TacticsTab() {
       : <div className="panel space-y-2 p-4"><p role="status" className="text-caption text-3">正在读取战法…</p><div className="skeleton h-4 w-2/3" /><div className="skeleton h-4 w-1/2" /></div>;
   }
 
+  const fromMode = [...view.modes ?? [], ...view.examples ?? []].find(m=>m.id===params.get("fromMode"));
   const { tab, selected } = resolveSelection(view, params);
   const target = targetOf(view, selected);
   const ownerKey = selected ? `${selected.kind}:${selected.id}` : "";
@@ -214,7 +218,7 @@ export function TacticsTab() {
     setFocus(job ? { id: job.run_id, owner: source } : null);
     setNotice(job ? null : { id: r.id, node: <Notice role="status">战法已保存为 v{r.version}。{reason
       ? `未确认回测已启动。${reason} 请先核对回测状态，无需重复保存。`
-      : "确认「回测设置」里的日期范围后，点「回测」查看历史表现。"}</Notice> });
+      : "点「验证战法」看历史结果，或用这条规则模拟资金。"}</Notice> });
     patch({ tactic: r.id, version: String(r.version), preset: null, lib: "mine" });
     if (reason) void load();
     return [];
@@ -229,6 +233,11 @@ export function TacticsTab() {
 
   return (
     <div>
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-caption text-2">
+        <Link className="text-accent hover:underline" to={modeHome(fromMode)}>← {fromMode ? fromMode.name : "交易模式"}</Link>
+        <span> / </span>
+        <span>{fromMode && !fromMode.example ? "选好战法后，点「加入」预览新组合，保存后生效。" : "选战法 → 验证历史表现 → 用模拟资金建模式"}</span>
+      </div>
       {observers}
       {error && <p role="alert" className="mb-2 text-caption text-2"><Notice tone="error" as="span">{error}</Notice></p>}
       {view.errors.length > 0 && <div className="mb-2 space-y-1 text-caption text-2">{view.errors.map((e) => <Notice key={e}>{e}</Notice>)}</div>}
@@ -249,11 +258,13 @@ export function TacticsTab() {
             : <Button size="sm" onClick={() => patch({ version: null })}>查看最新版</Button>}
         </div>}
         {target && !missingVersion && (
+          <SourceMode.Provider value={fromMode}>
           <RunDesk.Provider value={{
             focus:selectedReport, collapsed:rulesOnly, live:activeRun, opening:!!owner && !!opening && sameVersion(owner,opening),
             open, retrying:!!activeRun && retry.has(activeRun.run_id), rules:()=>{ setRulesOnly(true); setHistory(null); }
           }}>
-          <TacticDetail key={target.kind === "preset" ? target.preset.id : target.tactic.id+"@"+(activeVersion?.version ?? target.tactic.version)} target={target} view={view} settings={settings} running={!!activeRun} busy={busy}
+          <TacticDetail key={target.kind === "preset" ? target.preset.id : target.tactic.id+"@"+(activeVersion?.version ?? target.tactic.version)} target={target} view={view} settings={settings}
+            modeAction={fromMode && owner ? <ModeReturn target={reportTarget({owner})} settings={settings}/> : undefined} running={!!activeRun} busy={busy}
             notice={target.kind === "mine" && !activeRun && !selectedReport && activeVersion?.version === target.tactic.version && notice?.id === target.tactic.id ? notice.node : undefined}
             history={history?.key === ownerKey ? history.runs : null} historyError={history?.key === ownerKey ? history.error : undefined}
             version={activeVersion?.version}
@@ -276,14 +287,15 @@ export function TacticsTab() {
             panelRefused={panelRefused}
             onPanelUpdate={updatePanel} />
           </RunDesk.Provider>
+          </SourceMode.Provider>
         )}
         {!target && !missingVersion && (
           <div className="panel p-6">
             <p className="text-body text-2">{tab === "mine" ? "左边还没有自己的战法。" : "预设没读到。"}</p>
-            <p className="mt-1 text-caption text-3">战法是一条可回测的买卖规则：分层写选股条件，定卖点和持有天数，程序按规则算历史样本的统计。</p>
+            <p className="mt-1 text-caption text-3">可以先试用预设，再改成自己的选股和买卖规则。</p>
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <Button variant="primary" size="sm" onClick={startNew}>新增战法</Button>
-              <Link className="text-caption text-2 underline underline-offset-2 hover:text-1" to="/modes/tactics?lib=preset">看预设</Link>
+              <Link className="text-caption text-2 underline underline-offset-2 hover:text-1" to={"/modes/tactics?lib=preset"+(fromMode ? "&fromMode="+encodeURIComponent(fromMode.id) : "")}>看预设</Link>
             </div>
           </div>
         )}

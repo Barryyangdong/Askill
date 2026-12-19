@@ -4,7 +4,6 @@
  * 回测样本不登记给 AI（这个目录不引用页面上下文登记）。
  */
 import { Fragment, useMemo, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
 
 import { cn } from "@/lib/utils";
 import { toneOf, type FunnelItem, type RunRecord, type SamplePage, type TacticFunnel, type TacticReport, type TacticSample, type TacticStats } from "@/lib/tactics";
@@ -14,7 +13,8 @@ import { Panel } from "@/components/ui/Panel";
 import { Switch } from "@/components/ui/Switch";
 import { usePalette } from "@/components/ui/chartPalette";
 import { StudyReport, SampleCompare, useSampleCompare } from "./StudyReport";
-import { reportTarget, simulationHref } from "./studio";
+import { reportTarget } from "./studio";
+import { ModeReturn } from "./ModeReturn";
 import { ReturnOverview } from "./ReturnOverview";
 import { ReportFreeze } from "./Validation";
 import { DeltaTd, DeltaText, DeltaTh } from "./Delta";
@@ -105,7 +105,7 @@ function Head({ record, report, compare, onCompare, cmp, tablesMissing }: { reco
         <div className="ml-auto flex flex-wrap items-center gap-2 text-caption text-2">
           <Switch on={compare} onChange={onCompare} disabled={!cmp.available} title={cmp.available ? "统计格下面写上一次的值和差值；档位、按月、样本内外、样本去向各表多出「较上次」一列" : cmp.reason}>对比上一次</Switch>
           {!cmp.available && <span className="text-3">{cmp.reason}</span>}
-          <Link className="ts-jump" to={simulationHref(reportTarget(record), record.settings)}>用这条战法新建模式 →</Link>
+          <ModeReturn target={reportTarget(record)} settings={record.settings}/>
         </div>
       </div>
       {rangeClamped(h.range) && <p className="mt-2 text-caption text-warn">已按可用数据缩短回测区间。</p>}

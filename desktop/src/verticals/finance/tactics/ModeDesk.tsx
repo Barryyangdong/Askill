@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/Button";
 import { isImeComposing } from "../../../core/lib/hotkeys";
 import { fmtMoney, fmtNum, fmtPct, toneOf, type ModeRunRecord, type ModeSim, type ModeView, type TacticsView } from "@/lib/tactics";
 import { type ModeCell, holdDayText, latestSellText, refVersionText, sellConditionText, sourceText } from "./modeModel";
+import { ruleUrl } from "./ModeMap";
 import archive from "./exampleHistory.json";
 import "./modeDesk.css";
 
@@ -76,9 +77,8 @@ export function ModePerformance({ mode, cells, record, error, hide }: {
       <div><h4>战法贡献</h4><span>{matching ? "平仓胜率 / 盈亏（元）" : "按取票顺序"}</span></div>
       {mode.refs.filter(r => r.enabled).map(r => {
         const row = matching ? report.strategies.find(x => x.index === r.index && x.version === r.version && x.id === (r.kind === "preset" ? "preset:"+r.id : r.id)) : null;
-        const target = r.kind === "preset" ? "preset="+r.id : "tactic="+r.id+"&version="+r.version;
         return <div className="md-part" key={r.index}>
-          <Link to={"/modes/tactics?"+target}>{r.name} <ArrowUpRight size={13}/></Link>
+          <Link to={ruleUrl(mode,r)}>{r.name} <ArrowUpRight size={13}/></Link>
           <span className="num">{row ? <>{row.n} 笔 · {fmtPct(row.win_rate,1)}　<b className={toneOf(row.pnl)}>{hide ? "••••" : row.pnl == null ? "—" : fmtMoney(row.pnl,0,true)}</b></> : refVersionText(r)}</span>
         </div>;
       })}
@@ -108,12 +108,13 @@ export function NewModeChooser({ modes, selected, onChoose, onClose }: {
     onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
     <div>
       <div className="flex items-center justify-between"><h2 id="md-start" className="text-title font-semibold">新建模式</h2><Button size="sm" variant="ghost" aria-label="关闭" icon={<X/>} onClick={onClose}/></div>
-      <p>选好起点，再确认名称、资金和持股数量。</p>
+      <p>选一个起点，再调整资金和持股数量。</p>
       {options.map(m => <button type="button" className="md-start-choice" key={m.id} onClick={() => onChoose(m)}>
         <Copy size={18}/><span><strong>复制{m.example ? "" : "当前模式 · "}{m.name}</strong>
-        <small>{m.refs.filter(r=>r.enabled).length} 条战法 · 最多持有 {m.versions.at(-1)?.spec.max_holdings} 只</small></span><ChevronRight size={16}/>
+        <small>{m.refs.filter(r=>r.enabled).map(r=>r.name).join("、")}</small><small>{m.refs.filter(r=>r.enabled).length} 条战法 · 最多持有 {m.versions.at(-1)?.spec.max_holdings} 只</small></span><ChevronRight size={16}/>
       </button>)}
-      <button type="button" className="md-start-choice" onClick={()=>onChoose()}><Plus size={18}/><span><strong>从空白开始</strong><small>自己选择战法，安排仓位和优先级</small></span><ChevronRight size={16}/></button>
+      <button type="button" className="md-start-choice" onClick={()=>onChoose()}><Plus size={18}/><span><strong>自己选战法</strong><small>从空白开始，选一条就能运行</small></span><ChevronRight size={16}/></button>
+      <Link className="md-start-choice" to="/modes/tactics?new=1"><Plus size={18}/><span><strong>自己写选股条件</strong><small>先验证战法，再用它建模式</small></span><ChevronRight size={16}/></Link>
       <p>只复制规则和回测设置。新账户独立记账，保存前可以随时取消。</p>
     </div>
   </dialog>;
@@ -167,12 +168,12 @@ export function ModeTactics({ mode, view }: { mode: ModeView; view: TacticsView 
   return <section className="panel md-tactics">
     <header><button type="button" aria-pressed={!library} onClick={()=>setLibrary(false)}>模式内战法 {mode.refs.length}</button>
       <button type="button" aria-pressed={library} onClick={()=>setLibrary(true)}>预设战法 {view.presets.length}</button>
-      <Link className="ml-auto" to="/modes/tactics">战法库</Link>
-      <Link to="/modes/tactics?new=1">＋ 新建战法</Link>
+      <Link className="ml-auto" to={ruleUrl(mode)}>{mode.example ? "战法库" : "从战法库添加"}</Link>
+      <Link to={ruleUrl(mode,undefined,true)}>＋ 新建战法</Link>
     </header>
     {rows.map(r=><details key={r.key}><summary>{r.name}</summary>
       {r.lines.map((l,i)=><p key={i}>{l}</p>)}
-      <Link to={"/modes/tactics?"+r.target}>查看战法与回测 ↗</Link>
+      <Link to={ruleUrl(mode)+"&"+r.target}>查看战法与回测 ↗</Link>
     </details>)}
   </section>;
 }

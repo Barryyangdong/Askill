@@ -90,7 +90,7 @@ export function ModeBook({ book, day, error, busy, onDate, onRefresh, source = "
     return (
       <Panel title={<span className="inline-flex items-center gap-2">当日账本<SimTag /></span>} meta={SIM_NOTE}>
         <p className="text-body text-2">这个模式还没启用记账。</p>
-        <p className="mt-1 text-caption text-3">在模式名字旁边点「启用记账」，给一个开始记账日和初始资金，程序从那天起按规则逐日记，之后每天收盘后接着记，并列出下一个交易日按规则会怎么做。</p>
+        <p className="mt-1 text-caption text-3">点「开始每日模拟」，确认起算日和本金。每天收盘后更新模拟持仓、成交和次日计划。</p>
       </Panel>
     );
   }

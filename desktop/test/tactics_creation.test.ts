@@ -30,7 +30,11 @@ test("快速建战法能直接试选一天，解释具体卖出条件，保存�
     assert.match(text, /上个交易日的收盘未涨停/);
     assert.match(text, /持有天数至少1日，且收盘未涨停.*下一交易日开盘/);
     assert.match(text, /试选这一天/);
-    assert.match(text, /近 12 个月.*保存并回测.*保存战法/);
+    assert.match(text, /验证战法 每天最多用前一日总资产的 20% 买入.*加入模式后.*收益可能不同/);
+    assert.match(html, /aria-label="战法创建步骤"/);
+    assert.match(html, /aria-current="step".*选股/);
+    assert.doesNotMatch(text, /T-[12]/);
+    assert.match(text, /近 12 个月.*保存并验证战法.*保存战法/);
     const missing = textOf(r.html(TacticEditor, { ...props, title: "新建战法", initial: tactic, panel: null }));
     assert.match(missing, /保存战法.*先更新/);
     assert.doesNotMatch(missing, /试选这一天/);
@@ -50,7 +54,11 @@ test("多战法副本保留顺序和分配，按单票上限测算空仓时的�
     assert.match(text,/首板.*二板确认/);
     assert.match(text,/每只计划 30%.*单只上限 20%/);
     assert.match(text,/模拟初始资金.*40,000 元/);
-    assert.match(text,/保存并回测.*保存模式/);
+    assert.match(text,/保存并回测模式.*保存模式/);
+    assert.match(text,/计划投入 60% · 现金 40%.*合计最多投入 120,000 元.*预留现金 80,000 元/);
+    assert.match(text,/将上限调至 30%/);
+    assert.match(html,/aria-label="增加持股名额"/);
+    assert.match(html,/type="range".*aria-label="总投入上限"/);
     const masked = show(true);
     assert.match(masked,/type="password"/);
     assert.doesNotMatch(textOf(masked), /40,000|200,000/);
@@ -67,4 +75,34 @@ test("试选一天解释市场未通过和条件缺数据，避免把缺数当�
     const unknown = { ...data, timing: { result: null, items: [{ condition: "涨停家数", ok: null, value: "—", reason: "行情缺失" }] } };
     assert.match(textOf(r.html(DayPreview, { data: unknown })), /大盘条件缺数据.*行情缺失/);
   });
+});
+
+test("同一条战法转入模式解释资金口径；已有模式可仅回测，也能确认带入战法", async () => {
+  await withRenderer(async r => {
+    const { ModeEditor } = await r.load(path + "ModeEditor.tsx");
+    const { emptyMode } = await r.load(path + "modeModel.ts");
+    const initial = { ...emptyMode(), name: "单条战法", strategies: [
+      { ref: { kind: "preset", id: presets[0]!.id }, enabled: true, pick_cap: "auto", lot: "equal", gate: { mode: "always", items: [] }, reserve: 0 },
+    ] };
+    const render = (extra = {}) => textOf(r.html(ModeEditor, { ...props, title: "模式", initial, tactics: [],
+      settings: { ...settings, capital: 200000 }, onRunOnly: async () => {}, ...extra }));
+    assert.match(render({ fromTactic: true }), /战法验证 每日最多新买入 20%.*模式回测.*单只预算最高 20,000 元/);
+    assert.match(render({ version: 1 }), /按当前设置回测.*原账本不变/);
+    assert.match(render({ version: 1, addedTactic: "首板" }), /已将「首板」带入草稿，保存后才生效.*保存并回测模式/);
+  });
+});
+
+test("仓位预览按实际受限后的比例分格，保留不同战法的独立计划", async () => {
+  const { allocation } = await import("../src/verticals/finance/tactics/allocation.ts");
+  const form = { default_tier: "10", max_holdings: "3", max_per_stock: "3" };
+  const fixed = { lotEqual: false, lot: "3" };
+  const equal = { lotEqual: true, lot: "1" };
+  assert.deepEqual(allocation(form, [fixed])?.parts, [3, 3, 3]);
+  assert.equal(allocation(form, [fixed, equal])?.mixed, true);
+  assert.equal(allocation(form, [equal])?.total, 9);
+  assert.deepEqual(allocation({ ...form, default_tier: "5" }, [fixed])?.parts, [3, 2]);
+  assert.equal(allocation({ ...form, max_holdings: "" }, [fixed]), null);
+  assert.equal(allocation({ ...form, max_holdings: "1.5" }, [fixed]), null);
+  assert.equal(allocation({ ...form, default_tier: "" }, [fixed]), null);
+  assert.equal(allocation(form, []), null);
 });

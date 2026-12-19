@@ -247,7 +247,7 @@ test("模式报告隐私状态只显示提示和返回链接，已载入的报�
     const { ModeReportBody } = await r.load("/src/verticals/finance/tactics/ModeReportPage.tsx");
     for (const load of [{ state: "ready", record: record() }, { state: "missing", why: "测试敏感金额 115,210" }, { state: "loading" }]) {
       const html = await render(r, createElement(ModeReportBody, { load, hide: true }));
-      assert.match(textOf(html), /隐私模式.*回我的模式/);
+      assert.match(textOf(html), /隐私模式.*回交易模式/);
       assert.match(html, /href="\/modes"/);
       assert.doesNotMatch(html, /200,000|115,210|资金曲线|对比上一次|样本明细|导出|测试敏感金额|首板 \+ 二板|正在读取/);
     }
@@ -262,7 +262,7 @@ test("模式报告页的几种状态：读取中、没找到、回测中（能�
     assert.match(await show({ state: "loading" }), /正在读取/);
     const missing = await show({ state: "missing", why: "回测记录不存在（每个模式只留最近 20 次）" });
     assert.match(missing, /这份模式回测没找到：回测记录不存在（每个模式只留最近 20 次）/);
-    assert.match(missing, /回我的模式/);
+    assert.match(missing, /回交易模式/);
     const running = record({ status: "running", report: null, stats: null, capital: null, finished_at: null });
     assert.match(await show({ state: "ready", record: running }), /回测中/);
     assert.doesNotMatch(await show({ state: "ready", record: running }), /取消/, "没给取消动作时不画按钮");

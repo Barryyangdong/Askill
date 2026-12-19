@@ -54,7 +54,7 @@ test('2026-12 目标导航：各栏目二级入口', () => {
  assert.deepEqual(pages('今日'), ['盯盘 /watch','市场资讯 /intel']);
  assert.deepEqual(pages('个股'), ['个股 /workbench']);
  assert.equal(isGroup(NAV_SECTIONS.find(s => s.label === '个股')!), false, '只有一项：侧栏直接是一级链接');
- assert.deepEqual(pages('模式'), ['我的模式 /modes','战法库 /modes/tactics','AI 回测 /backtest']);
+ assert.deepEqual(pages('模式'), ['交易模式 /modes','战法库 · 进阶 /modes/tactics','AI 回测 /backtest']);
  assert.deepEqual(pages('研究'), ['产业链 /sectors','资料库 /my-reports']);
  assert.equal(NAV_SECTIONS.find(s => s.label === '研究')!.related, undefined, '产业信号、条件筛选不再挂 related');
  assert.deepEqual(pages('人物'), ['游资 /distillation','选手 /player-analysis']);

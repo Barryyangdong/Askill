@@ -1,7 +1,7 @@
-import { Link } from "react-router-dom";
+import { dailyAllowance } from "./allocation";
 import { labApi } from "@/lib/tacticLab";
 import type { RunSettings, TodayTarget, TacticAst } from "@/lib/tactics";
-import { historyLag, simulationHref, useResearch } from "./studio";
+import { historyLag, useResearch } from "./studio";
 import "./studio.css";
 
 export function usePreflight(target: TodayTarget, settings: RunSettings, publish: string, blocked: boolean) {
@@ -9,9 +9,9 @@ export function usePreflight(target: TodayTarget, settings: RunSettings, publish
     signal => labApi.preflight(target, settings, signal), 280);
 }
 
-export function Preflight({ state, ast, target, settings, published, onSettings }: {
+export function Preflight({ state, ast, settings, published, onSettings }: {
   published?: string|null;
-  state: ReturnType<typeof usePreflight>; ast: TacticAst; target: TodayTarget;
+  state: ReturnType<typeof usePreflight>; ast: TacticAst;
   settings: RunSettings; onSettings: (s: RunSettings) => void;
 }) {
   const lag = historyLag(published);
@@ -24,9 +24,8 @@ export function Preflight({ state, ast, target, settings, published, onSettings 
         <button type="button" aria-pressed={!strict} onClick={() => onSettings({ ...settings, execution: "explore" })}>历史探索</button>
       </div>
       <span className="ts-tip">{!strict ? "允许理想化假设，不能用于冻结验证" : same ? "收盘确认的退出延至下一可交易时点" : "只按决策时可知的信息执行"}</span>
-      <Link className="ts-jump" to={simulationHref(target, settings)}>用这条战法新建模式 →</Link>
     </div>
-    <div className="ts-tip">每天最多用前一交易日总资产的 1/{ast.default_hold} 买入，按当天委托数均分。未成交的部分保留为现金。</div>
+    <div className="ts-tip"><b>单独验证战法</b> · 每天最多用前一日总资产的 {dailyAllowance(ast.default_hold)} 买入，按当天委托数平分。加入模式后按账户仓位计算。</div>
     {lag>5 && <div className="ts-row text-warn" role="status">历史数据截至 {published}，距今 {lag} 个自然日。回测与筛选仅反映该日及以前的行情。</div>}
     {state.loading && <div className="ts-tip" role="status">正在核对回测区间与规则依赖…</div>}
     {state.error && <div className="ts-row text-warn" role="alert">{state.error}<button className="ts-link" onClick={state.retry}>重新预检</button></div>}

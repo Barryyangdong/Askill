@@ -66,7 +66,7 @@ function rankLabel(a: TacticAst, rules: RuleLine[]) {
   return `${name}${r.dir === "asc" ? "最低" : "前"} ${r.top}`;
 }
 
-function summaries(a: TacticAst, rules: RuleLine[]) {
+export function ruleSummaries(a: TacticAst, rules: RuleLine[]) {
   return [
     a.scope ? (a.scope === "theme" ? "题材内择股" : "独立个股") + (a.pool_exclude?.length ? ` · 剔除 ${a.pool_exclude.length} 项` : "") : null,
     shapeLabel(a),
@@ -127,7 +127,7 @@ export function RuleFlow({ current, executionRules, ast, view, meta, screen, his
   const [mode, setMode] = useState("规则流程");
   const [step, setStep] = useState(1);
   const rules = executionRules ?? current.rules;
-  const labels = summaries(ast, rules);
+  const labels = ruleSummaries(ast, rules);
   const data = [screen && "行情 "+screen.counts.stocks+" 只", screen && "达标 "+screen.counts.passed+" 只",
     screen && "入选 "+screen.counts.picked+" 只", history?.covered_days != null && "历史覆盖 "+history.covered_days+" 日",
     history && "历史统计 "+history.n+" 笔"];

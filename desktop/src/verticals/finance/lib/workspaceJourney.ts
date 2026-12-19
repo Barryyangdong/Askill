@@ -17,9 +17,9 @@ const fields: Record<string,Record<string,Validator>> = {
  // 我的模式：m 是选中的模式。从回测报告点进个股页再「返回」，要回到原来选中的那个。
  // view / run / mode / version / pattern / tactic / preset / lib 是 2026-12-04 以前「模式研究」一页三段时的参数：旧记录里的来源链接照样认，
  // 打开后由路由落到我的模式或战法库（lib/modeRoutes.ts）
- '/modes':{m:identity,run:identity,mode:identity,version:positive,pattern:identity,view:choice('tactics','modes','watch','patterns','rules'),tactic:identity,preset:identity,lib:choice('mine','preset')},
+ '/modes':{m:identity,pane:choice('daily','rules'),run:identity,mode:identity,version:positive,pattern:identity,view:choice('tactics','modes','watch','patterns','rules'),tactic:identity,preset:identity,lib:choice('mine','preset')},
  // 战法库：tactic / preset / lib 是选中的那条；new=1 打开新建编辑器
- '/modes/tactics':{tactic:identity,preset:identity,lib:choice('mine','preset'),new:choice('1')},
+ '/modes/tactics':{fromMode:identity,version:positive,tactic:identity,preset:identity,lib:choice('mine','preset'),new:choice('1')},
  // 旧「条件筛选」：地址保留，路由跳战法库新建
  '/candidates':{pattern:identity,mode:identity,version:positive,rule:identity},
  '/backtest':{job:identity,mode:identity,version:positive,pattern:identity},

@@ -327,7 +327,7 @@ test("模式一级的两页：/modes 是我的模式，/modes/tactics 是战法�
     const page = (path: string, C: unknown) => textOf(r.html(() => createElement(MemoryRouter, { initialEntries: [path] }, createElement(C as never)), {}));
     for (const path of ["/modes", "/modes?m=6f1c2a34-0000-4000-8000-000000000001"]) {
       const mine = page(path, ModesRoute);
-      assert.match(mine, /我的模式/, path);
+      assert.match(mine, /交易模式/, path);
       assert.match(mine, /正在读取模式…/, path);
       assert.doesNotMatch(mine, /正在读取战法|战法 模式 观察|我的规则|经典战法/, path);
     }

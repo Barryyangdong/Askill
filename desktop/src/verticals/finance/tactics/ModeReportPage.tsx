@@ -32,7 +32,7 @@ export function ModeReportBody({ load, onRetry, cancel, hide }: { load: ModeRepo
   if (hide) return (
     <Panel title="模式报告">
       <p role="status" className="text-body text-2">隐私模式已隐藏完整报告。关闭隐私模式后即可查看模拟资金、曲线和逐笔交易。</p>
-      <Link className={`${backClass} mt-3`} to={backTo()}><ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />回我的模式</Link>
+      <Link className={`${backClass} mt-3`} to={backTo()}><ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />回交易模式</Link>
     </Panel>
   );
   if (load.state === "loading") {
@@ -44,7 +44,7 @@ export function ModeReportBody({ load, onRetry, cancel, hide }: { load: ModeRepo
         <p className="text-body text-2">这份模式回测没找到：{load.why}</p>
         <p className="mt-1 text-caption text-3">每个模式只留最近 20 次回测，更早的会被清掉；模式删了会先进回收区，30 天内恢复它，回测也跟着回来。</p>
         <p className="mt-3 flex flex-wrap items-center gap-3">
-          <Link className={backClass} to={backTo()}><ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />回我的模式</Link>
+          <Link className={backClass} to={backTo()}><ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />回交易模式</Link>
           {onRetry && <button type="button" className={backClass} onClick={onRetry}>再读一次</button>}
         </p>
       </Panel>
@@ -52,7 +52,7 @@ export function ModeReportBody({ load, onRetry, cancel, hide }: { load: ModeRepo
   }
   const r = load.record;
   const title = <>{r.name} <span className="num font-normal text-3">v{r.mode_version}</span></>;
-  const back = <Link className={backClass} to={backTo(r.mode_id)}><ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />回我的模式</Link>;
+  const back = <Link className={backClass} to={backTo(r.mode_id)}><ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />回交易模式</Link>;
   if (r.status === "running") {
     return (
       <div className="mx-auto max-w-screen-xl">
