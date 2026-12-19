@@ -16,6 +16,8 @@ import { promisify } from "node:util";
 import { StringDecoder } from "node:string_decoder";
 import { LocalTextStream } from "./local_text_stream.ts";
 import { settleOwnedProcessGroup } from "./research_process.ts";
+import { renderPrompt } from "./prompt_catalog.ts";
+import { restoreFromStrict, toStrictSchema } from "./strict_schema.ts";
 
 const execFileAsync = promisify(execFile);
 const MAX_ACTIVE_LOCAL_AGENTS = 4;
@@ -1549,7 +1551,13 @@ export async function runLocalAgent(
     throw new LocalAgentError("agent_busy", `本机 Agent 已有 ${MAX_ACTIVE_LOCAL_AGENTS} 个任务在运行，请稍后再试`);
   }
   const baseEnv = opts.env ?? process.env;
-  const input = localAgentInput(agent, opts.userPrompt, opts.userImages);
+  // Codex 的 --output-schema 一律按严格模式提交，普通 schema（有可选字段、长度限制）整份被拒、这一轮直接失败。
+  // 先改写成严格模式收得下的写法；写不出来就不走 --output-schema，把格式要求写进提示词（回答照样由调用方校验）。
+  const codexSchema = agent === "codex" && opts.outputSchema !== undefined ? toStrictSchema(opts.outputSchema) : undefined;
+  const userPrompt = codexSchema === null
+    ? `${opts.userPrompt}\n\n---\n\n${renderPrompt("core.chat.output-schema-note", { schema: JSON.stringify(opts.outputSchema, null, 2) })}`
+    : opts.userPrompt;
+  const input = localAgentInput(agent, userPrompt, opts.userImages);
   let bin = agent === "codebuddy" ? await locateCodeBuddy(baseEnv) : findExecutable(command, baseEnv);
   // Windows 找 WorkBuddy 可能要等系统登记查询:等完再看一次取消和容量,占槽位前不能让别的请求挤过检查
   if (opts.signal?.aborted) throw new LocalAgentError("agent_cancelled", `${label} 请求已取消`);
@@ -1642,9 +1650,9 @@ export async function runLocalAgent(
   }
   if (agent === "codex") {
     try {
-      if (opts.outputSchema !== undefined) {
+      if (codexSchema) {
         outputSchemaFile = path.join(tmpDir, "output-schema.json");
-        fs.writeFileSync(outputSchemaFile, JSON.stringify(opts.outputSchema), { mode: 0o600 });
+        fs.writeFileSync(outputSchemaFile, JSON.stringify(codexSchema), { mode: 0o600 });
       }
       for (const [i, image] of (opts.userImages ?? []).entries()) {
         const file = path.join(tmpDir, `image-${i + 1}${IMAGE_EXTENSIONS[image.mimeType] ?? ".bin"}`);
@@ -1896,7 +1904,7 @@ export async function runLocalAgent(
         try {
           const finalStream = visibleStream ? new LocalTextStream(() => {}) : null;
           finalStream?.push(stdout + "\n");
-          resolve(agent === "claude" ? parseClaudeOutput(stdout) : codexStream ? codexStream.result() : parseCodeBuddyOutput(finalStream ? finalStream.finish() : stdout));
+          resolve(agent === "claude" ? parseClaudeOutput(stdout) : codexStream ? (codexSchema ? restoreFromStrict(codexStream.result(), opts.outputSchema) : codexStream.result()) : parseCodeBuddyOutput(finalStream ? finalStream.finish() : stdout));
         } catch (error) {
           // CodeBuddy 2.143.1 在未登录时会以 exit 0 输出一行纯文本，而不是 JSON。
           // 只有解析已经失败时才把已知的登录 / 限流诊断升级为受控错误，避免误读正常模型回答。

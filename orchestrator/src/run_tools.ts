@@ -25,8 +25,15 @@ import { currentPlugin } from "./plugin.ts";
 import { calcRecordSchema, validateStageOutput } from "./schemas.ts";
 import { stageComplianceErrors } from "./stage_gate.ts";
 import { complianceGate } from "./gate.ts";
+import { compactEnvelopeText } from "./tool_present.ts";
 
-export const MAX_READ_CHARS = 1_000_000;
+/**
+ * 单条工具结果交回模型的上限(直连引擎按它判「过大」)。
+ * read_run_file 单次最多给 MAX_READ_CHARS 字,加上第一行读取信息也在这个上限以内 ——
+ * 原来默认一次读 20 万字、结果超 2.4 万就整份拒给,模型白跑一轮再分段读。
+ */
+export const TOOL_RESULT_CAP = 24_000;
+export const MAX_READ_CHARS = 20_000;
 const CALC_FILE_RE = /^\d{2}_[a-z0-9][a-z0-9_]{0,80}\.json$/;
 const CALC_FUNCTION_RE = /^[a-z][a-z0-9_]{0,80}$/;
 const CALC_OWNERS_REL = path.join(".vibe", "calc-owners.json");
@@ -103,10 +110,18 @@ function safeReadable(ctx: RunToolsContext, rel: string): string {
   return target;
 }
 
-function boundedText(text: string, offset = 0, limit = 200_000): { text: string; offset: number; next_offset: number | null; total_chars: number } {
+/**
+ * 按字符分段。窗口后半段里有换行就在换行处断开(取数文件每条证据一行,断点落在条目之间);
+ * 偏移一律按交给模型的那份文本算。limit 超过上限按上限给,不拒(拒了就是白跑一轮)。
+ */
+function boundedText(text: string, offset = 0, limit = MAX_READ_CHARS): { text: string; offset: number; next_offset: number | null; total_chars: number } {
   const start = Math.max(0, Math.min(Number.isInteger(offset) ? offset : 0, text.length));
-  const size = Math.max(1, Math.min(Number.isInteger(limit) ? limit : 200_000, MAX_READ_CHARS));
-  const end = Math.min(text.length, start + size);
+  const size = Math.max(1, Math.min(Number.isInteger(limit) ? limit : MAX_READ_CHARS, MAX_READ_CHARS));
+  let end = Math.min(text.length, start + size);
+  if (end < text.length) {
+    const nl = text.lastIndexOf("\n", end - 1);
+    if (nl >= start + Math.floor(size / 2)) end = nl + 1;
+  }
   return { text: text.slice(start, end), offset: start, next_offset: end < text.length ? end : null, total_chars: text.length };
 }
 
@@ -128,13 +143,36 @@ export function listRunFiles(ctx: RunToolsContext): { files: { path: string; byt
   return { files, stage: currentStage(ctx) };
 }
 
+/**
+ * 读一个运行文件交给模型。取数信封(fetch/ 下顶层有 evidence 的)给紧凑版(见 tool_present.ts 的 compactEnvelopeText:
+ * 各条相同的字段只写一次、不缩进,字段一个不少);其余文件(账本、计算记录、阶段产物、报告)原样给。
+ * 🔴 只改交给模型的文本,磁盘上的文件不动 —— 校验、证据溯源都按磁盘上那份。
+ */
 export function readRunFile(ctx: RunToolsContext, rel: string, offset?: number, limit?: number): ReturnType<typeof boundedText> & { path: string } {
   const file = safeReadable(ctx, rel);
   // 末级在检查与打开之间被换成链接也不跟随
   const fd = fs.openSync(file, fs.constants.O_RDONLY | NOFOLLOW_FLAG);
   let text: string;
   try { text = fs.readFileSync(fd, "utf8"); } finally { fs.closeSync(fd); }
-  return { path: path.relative(ctx.runDir, file).split(path.sep).join("/"), ...boundedText(text, offset, limit) };
+  const relPath = path.relative(ctx.runDir, file).split(path.sep).join("/");
+  if (relPath.startsWith("fetch/")) {
+    let parsed: unknown = null;
+    try { parsed = JSON.parse(text); } catch { /* 不是合法 JSON 就原样给 */ }
+    text = compactEnvelopeText(parsed) ?? text;
+  }
+  return { path: relPath, ...boundedText(text, offset, limit) };
+}
+
+/**
+ * 工具结果交给模型的文本(直连引擎与 MCP 入口共用)。
+ * read_run_file 第一行是读取信息、第二行起是文件内容原文 —— 不把内容再包成 JSON 字符串(那样每个引号、换行都要多一层转义)。
+ */
+export function runToolResultText(name: string, value: unknown): string {
+  if (name === "read_run_file" && value && typeof value === "object" && typeof (value as { text?: unknown }).text === "string") {
+    const { text, ...meta } = value as { text: string } & Record<string, unknown>;
+    return `${JSON.stringify(meta)}\n${text}`;
+  }
+  return JSON.stringify(value ?? null);
 }
 
 export function runCalculation(ctx: RunToolsContext, input: {
@@ -257,8 +295,8 @@ const TOOL_DEFS: RunToolDef[] = [
   {
     name: "read_run_file",
     title: "读取本次运行文件",
-    description: "只读本次运行的净化 JSON 或报告；大文件可用 offset/limit_chars 分段。",
-    inputShape: { path: z.string(), offset: z.number().int().min(0).optional(), limit_chars: z.number().int().min(1).max(MAX_READ_CHARS).optional() },
+    description: `只读本次运行的净化 JSON 或报告。单次最多给 ${MAX_READ_CHARS} 字:返回第一行是读取信息(total_chars 全长;next_offset 不为 null 表示没读完,把它作 offset 再调一次接着读),第二行起是文件内容。取数文件给紧凑版:每条 evidence 一行,evidence_shared 里的字段对每条都适用。`,
+    inputShape: { path: z.string(), offset: z.number().int().min(0).optional(), limit_chars: z.number().int().min(1).optional() },
     concurrency: "parallel_safe",
     run: (ctx: RunToolsContext, a: Record<string, unknown>) => readRunFile(ctx, a.path as string, a.offset as number | undefined, a.limit_chars as number | undefined),
   },

@@ -5,6 +5,28 @@
   "env_key": "DEEPSEEK_API_KEY",
   "default_model": "deepseek-flash",
   "context_limit_tokens": null,
+  "request_controls": {
+    "effort": {
+      "none": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "low": {
+        "thinking": {
+          "type": "enabled"
+        },
+        "reasoning_effort": "low"
+      },
+      "high": {
+        "thinking": {
+          "type": "enabled"
+        },
+        "reasoning_effort": "high"
+      }
+    },
+    "output_cap": "max_tokens"
+  },
   "verified_at": "2026-10-07",
   "known_incompatibilities": [
     "思考模式默认开启;带工具调用时,之前每一轮回复里的思考内容(reasoning_content)必须原样传回,漏了接口直接报 400。产品的工具循环整条回传,自己改代码时别按字段重新拼消息。",
@@ -14,6 +36,7 @@
     "2026-10-07 按官方文档(api-docs.deepseek.com)核实地址与模型名。",
     "模型:deepseek-flash(DeepSeek-V4.1-Flash,官方推荐的名字,本模板默认)/ deepseek-v4-pro(更强、更慢)。旧名 deepseek-v4-flash 已退役但仍被接受,实际由 V4.1-Flash 应答。",
     "官方数字:上下文 1M、最长输出 384K。",
-    "产品还没用真实 key 跑过这家的研究全流程(没有 direct 段 = 未实测)。"
+    "产品还没用真实 key 跑过这家的研究全流程(没有 direct 段 = 未实测)。",
+    "2026-12-18 按官方文档核实:思考模式默认开启且强度默认 high;thinking.type=disabled 关闭,reasoning_effort 取 none/low/high/max;未设 max_tokens 时非思考默认 8K、思考默认 64K。价格(元/百万 token,高峰/空闲):输入未命中缓存 2/1、命中 0.04/0.02、输出 8/4;北京时间工作日 9–12 点、14–18 点为高峰。"
   ]
 }

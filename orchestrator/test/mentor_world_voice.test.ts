@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readMentorPersona } from "../src/finance/mentor_persona.ts";
-import { appetiteOf, lookAtStock } from "../src/finance/mentor_stock.ts";
-import { talkToMentor } from "../src/finance/mentor_chat.ts";
-import { crossedLine, parseJson, speak, unverifiedNumbers, voiceFaults } from "../src/finance/mentor_voice.ts";
+import { appetiteOf, lookAtStock, STOCK_TAKE_MAX_TOKENS } from "../src/finance/mentor_stock.ts";
+import { CHAT_MAX_TOKENS, talkToMentor } from "../src/finance/mentor_chat.ts";
+import { crossedLine, parseJson, speak, tidyCliches, tidyReply, unverifiedNumbers, voiceFaults } from "../src/finance/mentor_voice.ts";
 import type { lightChatTurn } from "../src/light_chat.ts";
 import { closeFrame, frames, llm, repoRoot, reply, stockDeps, stockDraft, userCtx } from "./helpers/mentor_world.ts";
 
@@ -16,7 +16,7 @@ function drafts(...says: string[]) {
   return { run, sent };
 }
 const say = (t: test.TestContext, run: typeof lightChatTurn) => speak(userCtx(t), {
-  llm, session: "unit", context: "资料", message: "原提示", what: "回话", run,
+  llm, session: "unit", context: "资料", message: "原提示", what: "回话", maxTokens: 1000, run,
   accept: r => (parseJson(r) as { say: string }).say, spoken: s => s,
 });
 
@@ -87,4 +87,45 @@ test("看票和聊天成稿里的未核数字都标出来", async t => {
   const out = await talkToMentor(ctx, "tuixue", { message: "今天怎么看？", llm }, { run, readFrames: frames([closeFrame("2026-11-30")]) });
   assert.deepEqual(out.reply.unverified, ["8731"]);
   assert.equal(out.lines.length, 2);
+});
+
+test("套话：句首的「综上，」和单独一句的「仅供参考。」由程序删掉；嵌在句子中间、删了不通的原样留着交给口气核对", () => {
+  assert.equal(tidyCliches("综上，高标还封得住。总的来说：我还敢看。仅供参考。"), "高标还封得住。我还敢看。");
+  assert.equal(tidyCliches("值得注意的是，龙头没开板。\n拭目以待"), "龙头没开板。");
+  assert.equal(tidyCliches("仅供参考的那几只我不看。"), "仅供参考的那几只我不看。", "不是自成一句的不删");
+  assert.equal(tidyCliches("我会保持谨慎一点。"), "我会保持谨慎一点。");
+  assert.deepEqual(JSON.parse(tidyReply('```json\n{"a":"综上所述，空着。","b":["总体来看，弱。"],"n":3}\n```')), { a: "空着。", b: ["弱。"], n: 3 });
+});
+
+test("开口：能由程序删的套话不重写，删完直接用；不要思考、带最多写多少", async t => {
+  const sent: { message: string; thinking?: boolean; maxTokens?: number }[] = [];
+  const run: typeof lightChatTurn = async (opts, req) => { sent.push({ message: req.message, thinking: opts.apiDefaults?.thinkingEnabled, maxTokens: opts.maxTokens }); return reply({ say: "综上所述，位置太高，我不碰。仅供参考。" })(opts, req); };
+  t.mock.method(console, "log", () => {});
+  assert.equal(await say(t, run), "位置太高，我不碰。");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.thinking, false);
+  assert.equal(sent[0]!.maxTokens, 1000);
+});
+
+test("开口：删了会不通的套话（夹在句中）仍退回重写一次", async t => {
+  t.mock.method(console, "log", () => {});
+  const { run, sent } = drafts("这票保持谨慎为好，我不碰。", "位置太高，我不碰。");
+  assert.equal(await say(t, run), "位置太高，我不碰。");
+  assert.equal(sent.length, 2);
+  assert.match(sent[1]!, /有套话：保持谨慎/);
+});
+
+test("看票：对不上档案的模式卡由程序丢掉，不重写；看票、聊天都不要思考并带各自的最多写多少，上下文带做过的案例", async t => {
+  t.mock.method(console, "log", () => {});
+  const ctx = userCtx(t);
+  const base = stockDraft(persona);
+  const draft = { ...base, modes: [{ modeId: "made-up", fit: "条件齐", why: "编的。" }, ...base.modes] };
+  const seen: { context: string; thinking?: boolean; maxTokens?: number }[] = [];
+  const spy = (body: unknown): typeof lightChatTurn => async (opts, req) => { seen.push({ context: opts.contextText ?? "", thinking: opts.apiDefaults?.thinkingEnabled, maxTokens: opts.maxTokens }); return reply(body)(opts, req); };
+  const take = await lookAtStock(ctx, "tuixue", { symbol: "600003", llm }, { ...stockDeps("2026-12-16"), run: spy(draft) });
+  assert.equal(seen.length, 1);
+  assert.deepEqual(take.take.modes.map(m => m.modeId), [persona.modes[0]!.id]);
+  await talkToMentor(ctx, "tuixue", { message: "今天怎么看？", llm }, { run: spy({ say: "高标还封得住，我还敢看。" }), readFrames: frames([closeFrame("2026-11-30")]) });
+  assert.deepEqual(seen.map(s => [s.thinking, s.maxTokens]), [[false, STOCK_TAKE_MAX_TOKENS], [false, CHAT_MAX_TOKENS]]);
+  for (const s of seen) assert.match(s.context, /^＝＝ 人格档案 ＝＝\n[\s\S]*【做过的案例】/);
 });

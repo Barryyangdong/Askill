@@ -24,7 +24,7 @@ import { renderPrompt } from "../prompt_catalog.ts";
 
 import { nowIso } from "../fsutil.ts";
 import { withOutputSchema } from "../providers.ts";
-import { RUN_TOOLS, RunToolsError, callRunTool, runToolsAsFunctionSpecs, type RunToolsContext } from "../run_tools.ts";
+import { RUN_TOOLS, RunToolsError, TOOL_RESULT_CAP, callRunTool, runToolResultText, runToolsAsFunctionSpecs, type RunToolsContext } from "../run_tools.ts";
 import { EventsLog, type AgentRunner, type CommandRecord, type TurnOutcome } from "../agent_runner.ts";
 import type { RunApiInfo, Stage } from "../config.ts";
 import type { ResearchFailureCode } from "../research_failure.ts";
@@ -32,8 +32,6 @@ import { MAX_STOP_BLOCKS, MAX_TOTAL_STOP_BLOCKS, StopGuard } from "../stop_guard
 import { DirectTransportError, chatCompletion, type ChatMessage } from "./direct_transport.ts";
 import { withTransportRetry, type RetryOptions } from "./transport_retry.ts";
 
-/** 单条工具结果喂回模型的上限。超了给结构化说明,不截断 JSON。 */
-const TOOL_RESULT_CAP = 24_000;
 
 /** 传输层错误 → 研究级故障码。只收**再跑也不会好**、必须整次停下的配置错误;其余照旧由编排按文字分类。 */
 function researchFailureOf(err: DirectTransportError | null): ResearchFailureCode | undefined {
@@ -68,15 +66,18 @@ export interface DirectStageAgentOptions {
   retry?: Pick<RetryOptions, "maxRetries" | "baseDelayMs" | "maxDelayMs" | "maxRetryAfterMs" | "sleep" | "random">;
 }
 
-/** 把工具返回值转成喂给模型的文本;过大时给结构化说明而不是坏 JSON */
-function toolResultText(value: unknown): string {
-  const text = JSON.stringify(value ?? null);
+/**
+ * 把工具返回值转成喂给模型的文本;过大时给结构化说明而不是坏 JSON。
+ * read_run_file 单次给的量已经在上限以内(run_tools.ts 的 MAX_READ_CHARS),不会走到这条说明。
+ */
+function toolResultText(name: string, value: unknown): string {
+  const text = runToolResultText(name, value);
   if (text.length <= TOOL_RESULT_CAP) return text;
   return JSON.stringify({
     error: "result_too_large",
     bytes: text.length,
     cap: TOOL_RESULT_CAP,
-    hint: "结果过大,已未返回内容。请改用 read_run_file 的 offset 与 limit_chars 分段读取。",
+    hint: "结果过大,未返回内容。读文件请用 read_run_file 按 next_offset 分段读取。",
   });
 }
 
@@ -228,7 +229,7 @@ export class DirectStageAgent implements AgentRunner {
           //    "改写了受保护的编排产物",于是每次计算都变成违规。
           for (const abs of writtenPathsOf(this.opts.toolCtx.runDir, name, args, value)) if (!fileChanges.includes(abs)) fileChanges.push(abs);
           this.log(stage, "direct.tool_ok", { attempt, round, tool: name });
-          messages.push({ role: "tool", tool_call_id: call.id, content: toolResultText(value) });
+          messages.push({ role: "tool", tool_call_id: call.id, content: toolResultText(name, value) });
         } catch (e) {
           // ② 工具失败回喂结构化错误,不中断循环 —— 让模型换个招继续(第一版 tools.py 的做法,值得继承)
           const code = e instanceof RunToolsError ? e.code : "internal";

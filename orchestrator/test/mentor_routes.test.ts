@@ -99,13 +99,13 @@ test("plan and review follow the close data; coach input excludes private answer
     reveal:{action:"open",summary:"公开的历史动作",sources:["公开出处"]}};
   fs.writeFileSync(path.join(dir,"person.json"),JSON.stringify({id:"person",name:"案例",version:"2",summary:"",quotes:[],cases:[item]}));
   const ctx={repoRoot:root,dataRoot:path.join(root,"local"),python:"python",node:process.execPath};
-  let date="2025-03-03",sent="";
+  let date="2025-03-03",sent="",coachOpts:{thinkingEnabled?:boolean;apiDefaults?:{thinkingEnabled?:boolean};maxTokens?:number}={};
   let status:"ready"|"unavailable"="ready";
   const services={
     shortline:async (_ctx:unknown,date:string)=>({date,groups:[]}),
     today:async()=>({date,status,asOf:date+"T15:00:00+08:00",summary:"公开的历史动作",market:item.market,
       matches:[{caseId:"k",date:item.date,action:"open",summary:"公开的历史动作"}]}),
-    coach:async (_ctx:unknown,req:{message:string})=>{sent=req.message;return {reply:"模型追问",session:"mentor",redacted:0,duration_ms:1}},
+    coach:async (opts:{thinkingEnabled?:boolean;apiDefaults?:{thinkingEnabled?:boolean};maxTokens?:number},req:{message:string})=>{sent=req.message;coachOpts=opts;return {reply:"模型追问",session:"mentor",redacted:0,duration_ms:1}},
   };
   const request=(method:string,route:string,body:Record<string,unknown>={})=>mentorRoute(ctx,method,["person",route],async()=>body,services);
   // 旧的「今日对照」入口已删
@@ -131,6 +131,9 @@ test("plan and review follow the close data; coach input excludes private answer
   assert.doesNotMatch(sent,/private-|事后复核/);
   assert.match(sent,/独立作答/);
   assert.match(sent,/提及指数/);
+  assert.equal(coachOpts.apiDefaults?.thinkingEnabled,false,"点评走模型 API 时不要思考过程");
+  assert.equal(coachOpts.thinkingEnabled,undefined,"本机 CLI 的思考设置不动");
+  assert.ok((coachOpts.maxTokens??0)>=1000,"点评带最多写多少");
 });
 
 

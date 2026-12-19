@@ -198,6 +198,7 @@ test("🔴 服务端不认 schema 时降级到提示词 —— 损失的是命�
   assert.equal(b.outputSchema, undefined, "不能再硬传 —— 不认 schema 的服务端会整轮拒掉");
   assert.ok(b.prompt.startsWith("原提示词"), "原提示词要留在前面");
   assert.ok(b.prompt.includes('"integer"'), "schema 本体要进提示词,不能只说一句'请输出 JSON'");
+  assert.ok(b.prompt.includes(JSON.stringify(schema)), "schema 按紧凑 JSON 写进去,不缩进换行(空格和换行也按输入计费)");
   for (const m of ["server_schema", "prompt"] as const) {
     assert.deepEqual(withOutputSchema("x", undefined, m), { prompt: "x" });
     assert.deepEqual(withOutputSchema("x", null, m), { prompt: "x" });

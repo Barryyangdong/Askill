@@ -17,6 +17,8 @@ export interface ChatDeps extends StockFactsDeps { run?: typeof lightChatTurn }
 // 走结构化输出：轻量对话的通用开发者指令要求「简洁、带资料引用」，会把口气压平
 const replySchema = z.object({ say: z.string() });
 const KIND = "mentor-chat", KEPT = 60, CARRIED = 12, MAX_MESSAGE = 500, MAX_REPLY = 900;
+/** 一句回话最多写多少 token：回话上限 900 字，外面再包一层 JSON */
+export const CHAT_MAX_TOKENS = 1500;
 const docId = (mentorId: string) => `${mentorId}/talk`;
 const bad = (message: string): never => { throw new ServiceError("bad_request", message); };
 const linesOf = (v: unknown): ChatLine[] => Array.isArray(v) ? (v as ChatLine[]).filter(l => l && typeof l.text === "string" && (l.from === "me" || l.from === "mentor")) : [];
@@ -56,7 +58,7 @@ export async function talkToMentor(ctx: ServiceContext, mentorId: string, input:
     ...(typeof facts === "object" ? [stockFactsText(facts)] : typeof facts === "string" ? [`＝＝ ${symbol} ＝＝\n${facts}`] : [market])].join("\n");
   const history = before.slice(-CARRIED);
   const text = await speak(ctx, {
-    llm, session: "mentor-chat", context, what: "回话", timeoutMs: 180_000, outputSchema: z.toJSONSchema(replySchema) as Record<string, unknown>, ...(deps.run ? { run: deps.run } : {}),
+    llm, session: "mentor-chat", context, what: "回话", timeoutMs: 180_000, maxTokens: CHAT_MAX_TOKENS, outputSchema: z.toJSONSchema(replySchema) as Record<string, unknown>, ...(deps.run ? { run: deps.run } : {}),
     message: renderPrompt("finance.persona.chat", {
       name: persona.name, style: styleRules(persona), message,
       history: history.length ? "【前面聊到】\n" + history.map(l => `${l.from === "me" ? "对方" : persona.name}：${l.text}`).join("\n") : "这是第一句。",

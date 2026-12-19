@@ -24,10 +24,10 @@ export interface AssistantTool {
   /** 这次调用用到了什么来源(界面「本轮来源」用);失败时 result 是 undefined。不提供 = 这个工具不算来源 */
   cite?: (args: never, result: unknown) => ToolCite | null | undefined;
   /**
-   * 交给模型看的样子(去掉重复和内部字段;放不下时自己裁,并写明裁了多少)。maxChars 是这一次的上限。
+   * 交给模型看的样子(去掉重复和内部字段;放不下时自己裁,并写明裁了多少)。maxChars 是这一次的上限,args 是这次调用校验过的参数。
    * 只改模型看到的文本:来源说明和失败判定仍按 run 的原始结果算。不提供 = 原样给。
    */
-  present?: (result: unknown, maxChars: number) => unknown;
+  present?: (result: unknown, maxChars: number, args: never) => unknown;
 }
 
 
@@ -158,7 +158,7 @@ export function createToolExecutor(tools: AssistantTool[], signal: AbortSignal,
         let shown: unknown = result;
         if (tool.present) {
           // 整理出错不连累这次调用:退回原样,由下面的大小检查兜底
-          try { shown = tool.present(result, cap); } catch { shown = result; }
+          try { shown = tool.present(result, cap, args as never); } catch { shown = result; }
         }
         const text = JSON.stringify(shown);
         if (text.length > cap) {

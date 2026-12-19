@@ -934,3 +934,25 @@ test("会话上文经统一的用户数据接口存取:换一个存储后行为�
   assert.equal(fs.existsSync(path.join(root, "sessions", "chat")), false);
   assert.equal(fs.readdirSync(path.join(other, "sessions", "chat")).filter((n) => n.endsWith(".json")).length, 1);
 });
+
+test("调用方保管的历史排在本轮问题之前、当成真正的对话消息;走模型 API 的缺省档位和上限只在调用方没指定时生效", async () => {
+  resetChatSessions();
+  const root = tmp();
+  try {
+    const history = [{ role: "user" as const, text: "上一问" }, { role: "assistant" as const, text: "上一答" }];
+    const seen: ChatRequest[] = [];
+    await chatSend({ repoRoot: REPO, dataRoot: root, persistent: false, history, apiDefaults: { reasoningEffort: "low", maxTokens: 6_000 }, apiComplete: fakeApi("好", seen) }, { message: "这一问", llm: API });
+    const msgs = seen[0]!.messages.filter((m) => m.role !== "system");
+    assert.deepEqual(msgs.map((m) => [m.role, m.content]), [["user", "上一问"], ["assistant", "上一答"], ["user", "这一问"]]);
+    assert.equal(seen[0]!.effort, "low");
+    assert.equal(seen[0]!.maxTokens, 6_000);
+    await chatSend({ repoRoot: REPO, dataRoot: root, persistent: false, thinkingEnabled: false, maxTokens: 900, apiDefaults: { reasoningEffort: "low", maxTokens: 6_000 }, apiComplete: fakeApi("好", seen) }, { message: "再问", llm: API });
+    assert.equal(seen[1]!.effort, "none", "调用方说了不要思考,缺省档位不覆盖");
+    assert.equal(seen[1]!.maxTokens, 900);
+    // 本机 CLI:历史拼进用户层,缺省档位不传
+    const calls: LocalCall[] = [];
+    await chatSend({ repoRoot: REPO, dataRoot: root, persistent: false, history, apiDefaults: { reasoningEffort: "low" }, localAgentRunner: fakeLocal("好", calls) }, { message: "这一问", llm: CLAUDE });
+    assert.match(calls[0]!.opts.userPrompt, /上一问[\s\S]*上一答[\s\S]*这一问/);
+    assert.equal(calls[0]!.opts.reasoningEffort, undefined);
+  } finally { resetChatSessions(); fs.rmSync(root, { recursive: true, force: true }); }
+});

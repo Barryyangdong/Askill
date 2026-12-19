@@ -17,7 +17,7 @@ import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
-import { RUN_TOOLS, RunToolsError, callRunTool, type RunToolsContext } from "../run_tools.ts";
+import { RUN_TOOLS, RunToolsError, callRunTool, runToolResultText, type RunToolsContext } from "../run_tools.ts";
 import { productVersion } from "../version.ts";
 import "./register.ts";
 
@@ -28,16 +28,16 @@ export {
   type RunToolDef, type RunToolsContext,
 } from "../run_tools.ts";
 
-function result(value: unknown, isError = false) {
-  return { content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }], ...(isError ? { isError: true } : {}) };
+function result(text: string, isError = false) {
+  return { content: [{ type: "text" as const, text }], ...(isError ? { isError: true } : {}) };
 }
 
-function wrap<T>(fn: () => T) {
-  try { return result(fn()); }
+function wrap<T>(name: string, fn: () => T) {
+  try { return result(runToolResultText(name, fn())); }
   catch (error) {
-    if (error instanceof RunToolsError) return result({ error: error.code, message: error.message }, true);
+    if (error instanceof RunToolsError) return result(JSON.stringify({ error: error.code, message: error.message }), true);
     console.error(`[vra-run-tools] ${error instanceof Error ? error.message : String(error)}`);
-    return result({ error: "internal" }, true);
+    return result(JSON.stringify({ error: "internal" }), true);
   }
 }
 
@@ -46,7 +46,7 @@ export function buildRunToolsServer(ctx: RunToolsContext): McpServer {
   for (const def of RUN_TOOLS) {
     // 注册用的是 registry 里那份 inputShape;执行走 callRunTool —— 与直连引擎同一个入口、同一次校验。
     server.registerTool(def.name, { title: def.title, description: def.description, inputSchema: def.inputShape },
-      (args: unknown) => wrap(() => callRunTool(ctx, def.name, args)));
+      (args: unknown) => wrap(def.name, () => callRunTool(ctx, def.name, args)));
   }
   return server;
 }

@@ -1,6 +1,7 @@
 // 游资新界面：大厅、房间、几位一起看、看票详情、聊两句、个股页的「游资怎么看」。都把组件渲染出来，断言用户看得到的内容。
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { createElement } from "react";
 import { textOf, withRenderer, type Renderer } from "./helpers/render.ts";
 import { card, hall, journalEntry, mentor, room, stockTake, take, today } from "./helpers/mentorWorld.ts";
@@ -151,22 +152,29 @@ async function table(r: Renderer, takes: unknown[] | null, entry = "/distillatio
   return { view: text(props, client), markup: html(props, client) };
 }
 
-test("几位一起看·空态：先选人，默认勾上前三位当红；写明一次最多 4 位、每位用接入的 AI 看一遍；还没读到时是读取状态", async () => {
+test("一只票的看法页·空态：先选一位，默认谁都不勾；写明一次请一位、用接入的 AI 看一遍；没有一次请几位的入口；还没读到时是读取状态", async () => {
   await withRenderer(async r => {
     const { view, markup } = await table(r, []);
     assert.match(view, /^大厅 600001 600001 AI 模拟 · 非本人/, "还没人看过：没有名字时用代码，不写人数");
-    assert.match(view, /请谁来看 一次最多 4 位，每位用你接入的 AI 看一遍；刚看过的直接给你，不再调 AI/);
-    assert.match(view, /甲先生 乙先生 丙先生 丁先生 戊先生 己先生 请这 3 位看看/);
-    assert.deepEqual([...markup.matchAll(/aria-pressed="true"[^>]*>.*?<\/span>([^<]+)<\/button>/g)].map(m => m[1]), ["甲先生", "乙先生", "丙先生"]);
-    assert.doesNotMatch(markup, /class="mx-chip[^"]*"[^>]*disabled=""/, "选了 3 位，还没到 4 位的上限");
-    assert.doesNotMatch(view, /再请几位看看|追问他/);
+    assert.match(view, /请谁来看 一次请一位，用你接入的 AI 看一遍；刚看过的直接给你，不再调 AI/);
+    assert.match(view, /甲先生 乙先生 丙先生 丁先生 戊先生 己先生 先选一位/);
+    assert.equal(count(markup, /class="mx-chip[^"]*"[^>]*aria-pressed="false"/g), 6, "默认谁都不勾：每请一位都是用户自己点的");
+    assert.doesNotMatch(markup, /class="mx-chip[^"]*"[^>]*aria-pressed="true"/);
+    assert.doesNotMatch(markup, /class="mx-chip[^"]*"[^>]*disabled=""/, "没人在看时每一位都能选");
+    assert.match(markup, /<button type="button" class="mx-btn mx-btn-main" disabled="">先选一位<\/button>/);
+    assert.doesNotMatch(view, /再请一位看看|追问他/);
+    assert.doesNotMatch(view, /一次最多|请这 \d+ 位|几位看看/, "不再有一次请几位的说法");
+    // 「绝不能出现」：这一页请人看票一次只发一条，不许并发
+    const source = fs.readFileSync(new URL("../src/verticals/finance/mentor/Table.tsx", import.meta.url), "utf8");
+    assert.doesNotMatch(source, /Promise\.all/, "请游资看票不许一次发好几条");
+    assert.equal(count(source, /worldApi\.look\(/g), 1);
     const loading = await table(r, null);
     assert.match(loading.markup, /aria-busy="true"/);
     assert.doesNotMatch(loading.view, /请谁来看/);
   });
 });
 
-test("几位一起看·写作中：按他看票的顺序一步步亮，照实写已等了多久、一般要多久", async () => {
+test("一只票的看法页·写作中：按他看票的顺序一步步亮，照实写已等了多久、一般要多久", async () => {
   await withRenderer(async r => {
     const { Looking } = await r.load(`${M}/parts.tsx`);
     const markup = r.html(Looking, { name: "甲先生", steps: ["先看情绪", "再看位置", "最后看量"] });
@@ -177,7 +185,7 @@ test("几位一起看·写作中：按他看票的顺序一步步亮，照实写
   });
 });
 
-test("几位一起看·有结果：一句话数人数；按对胃口到不碰排；每位一张卡写他的顺序和等什么；点开一位看完整看法和「追问他」；看过的不再请", async () => {
+test("一只票的看法页·有结果：一句话数人数；按对胃口到不碰排；每位一张卡写他的顺序和等什么；点开一位看完整看法和「追问他」；看过的不再请；再请也是一次一位", async () => {
   await withRenderer(async r => {
     const takes = [stockTake("b", { appetite: "不碰" }, { line: "乙：不追。", want: "乙等回封。" }), stockTake("a", { appetite: "对胃口" }, { line: "甲：能做。" })];
     const { view, markup } = await table(r, takes);
@@ -186,10 +194,10 @@ test("几位一起看·有结果：一句话数人数；按对胃口到不碰排
     assert.match(view, /乙先生 12-16 收盘 不碰 乙：不追。 先看情绪 再看位置 最后看量 等 乙等回封。/);
     assert.deepEqual([...markup.matchAll(/<li data-ok="([^"]+)" title="[^"]*"><i><\/i>([^<]+)<\/li>/g)].slice(0, 3).map(m => [m[1], m[2]]),
       [["过关", "先看情绪"], ["存疑", "再看位置"], ["不过", "最后看量"]]);
-    assert.match(view, /再请几位看看 一次最多 4 位/);
-    const invite = view.slice(view.indexOf("再请几位看看"));
+    assert.match(view, /再请一位看看 一次请一位/);
+    const invite = view.slice(view.indexOf("再请一位看看"));
     assert.doesNotMatch(invite, /甲先生|乙先生/, "看过的不在邀请里");
-    assert.match(invite, /丙先生 丁先生 戊先生 己先生 请这 1 位看看/, "默认勾的三位里只剩丙没看过");
+    assert.match(invite, /丙先生 丁先生 戊先生 己先生 先选一位/, "剩下的人里默认谁都不勾");
     assert.doesNotMatch(view, /追问他/, "没点开时不出完整看法");
 
     const opened = await table(r, takes, "/distillation?stock=600001&open=b");
@@ -276,7 +284,7 @@ test("个股页「游资怎么看」：每人一句、最多 4 位，点进去�
     const none = fresh(r);
     none.setQueryData(mentorHallQuery.queryKey, hall({ mentors: people }));
     none.setQueryData(stockKey("600001"), { symbol: "600001", takes: [] });
-    assert.equal(text({ symbol: "600001" }, none), "还没人看过这只票。挑几位让他们按自己的打法说说。 请他们看看 → AI 模拟 · 非本人");
+    assert.equal(text({ symbol: "600001" }, none), "还没人看过这只票。挑一位让他按自己的打法说说。 请一位看看 → AI 模拟 · 非本人");
     assert.equal(html({ symbol: "AAPL" }), "", "不是 A 股不出这一块");
   });
 });

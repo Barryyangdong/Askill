@@ -413,6 +413,9 @@ async function answered(body: SegmentRequest["body"], env: StudyEnv) {
   return {...p, entry};
 }
 
+/** 跟他练的一段点评最多写多少 token */
+export const COACH_MAX_TOKENS = 1500;
+
 async function coachAction(body: SegmentRequest["body"], env: StudyEnv) {
   const {pack,services,ctx} = env;
   const {input,item,entry} = await answered(body, env);
@@ -430,7 +433,8 @@ async function coachAction(body: SegmentRequest["body"], env: StudyEnv) {
     [{title:m.title,principle:m.principle,limits:m.limits,example:e.note}] : []));
   const message = coachMessage(item.evidenceType === "author_post", JSON.stringify({date:item.date,prompt:item.prompt,action:item.reveal.action,summary:entry.reveal.summary,context:item.context,scene:item.scene,holdingCount:item.holdingCount,positionPct:item.positionPct,methods,reasoning}));
   let text: string;
-  try { text = (await services.coach(ctx,{llm,message,session:"mentor-coach"})).reply; }
+  // 点评是几句话：模型 API 不要思考过程，最多写 COACH_MAX_TOKENS（本机 CLI 照旧按使用者自己的设置）
+  try { text = (await services.coach({...ctx,apiDefaults:{thinkingEnabled:false},maxTokens:COACH_MAX_TOKENS},{llm,message,session:"mentor-coach"})).reply; }
   catch { throw new ServiceError("mentor_coach_unavailable","AI 教练暂不可用，请检查接入 AI。初答和本地反馈已保存。"); }
   if (item.evidenceType==="author_post" && /交割单|账户验证|新开仓|开新仓|加仓|满仓|重仓|轻仓/.test(text)) {
     text = "本题依据作者对次日买入情况的公开自述。回到前一天收盘，你写下的哪个条件能用当时的资料核对？";

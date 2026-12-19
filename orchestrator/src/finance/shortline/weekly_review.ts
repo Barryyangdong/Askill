@@ -15,18 +15,20 @@
 import crypto from "node:crypto";
 import { localClock } from "../../notify.ts";
 import { promptRefs, promptRefsWithPrefix, renderPrompt } from "../../prompt_catalog.ts";
-import { ServiceError, agentTurnFor, ledgerList, type ServiceContext } from "../../service.ts";
+import { ServiceError, ledgerList, type ServiceContext } from "../../service.ts";
 import { SCHEDULE_TZ, pool } from "../schedule.ts";
 import { tradeWindow, validDate } from "./history.ts";
 import {
-  aiName, ensureCapacity, fetchSource, launchRun, renderDossier, runsOf, safeNote, savedOf, cancelRun, summaryInputs, sectionFrame,
-  type Capacity, type Dossier, type Evidence, type Fetched, type ReviewRun, type RunSpec, type SavedReview, type Session, type SourceDef, type StageState, type TurnFn,
+  agentOf, aiName, ensureCapacity, fetchSource, launchRun, renderDossier, runsOf, safeNote, savedOf, cancelRun, summaryInputs, sectionFrame, summaryFrame,
+  type AgentInput, type Capacity, type Dossier, type Evidence, type Fetched, type ReviewRun, type RunSpec, type SavedReview, type Session, type SourceDef, type StageState, type TurnFn,
 } from "./review.ts";
 import { WEEKLY_SECTIONS, type WeeklySectionId } from "./review_defs.ts";
 import { dataChanges, type ChangeMemo } from "./review_fingerprint.ts";
 import { shortlineVerify, type ItemResult } from "./verification.ts";
 
 export const LEDGER_KIND = "shortline_weekly_review";
+/** 周报里只用公开数据的段(验证回看、汇总带个人的明日验证,不在里面) */
+export const WEEKLY_SHARED: readonly WeeklySectionId[] = ["trend", "themes"];
 const FETCH_CONCURRENCY = 3;
 /** 每天的题材:前几个(涨停多的)和后几个(端点把「昨日有、今天没再涨停」的排在后面) */
 const THEME_HEAD = 6;
@@ -164,17 +166,8 @@ export function messageFor(week: WeekInfo) {
       renderPrompt("finance.weekly.evidence-dated"),
       s.settled === false ? renderPrompt("finance.weekly.unsettled-note", { last }) : "",
     ].join("");
-    if (def.id === "summary") {
-      return [
-        head,
-        ...summaryInputs(s),
-        renderPrompt("finance.review.role", { role: def.prompt() }),
-        rules(true),
-        renderPrompt("finance.review.delivery"),
-      ].filter(Boolean).join("\n\n");
-    }
-    const d = s.dossiers.get(def.id)!;
-    return [head, ...sectionFrame(d, def.prompt(), rules(false))].filter(Boolean).join("\n\n");
+    if (def.id === "summary") return summaryFrame(head, summaryInputs(s), undefined, def.prompt(), rules(true));
+    return sectionFrame(head, s.dossiers.get(def.id)!, def.prompt(), rules(false));
   };
 }
 
@@ -211,7 +204,7 @@ async function dayChecks(ctx: ServiceContext, days: string[], signal: AbortSigna
  * 开一份周报:确认接了 AI → 列出本周和上周的交易日 → 取资料包 → 后台一段段写。立即返回当前状态。
  * `turn` 只给测试注入。
  */
-export async function startWeeklyReview(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal, now = new Date(), turn?: TurnFn): Promise<ReviewRun> {
+export async function startWeeklyReview(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal, now = new Date(), turn?: AgentInput): Promise<ReviewRun> {
   const end = typeof body.date === "string" ? body.date : "";
   if (!validDate(end)) throw new ServiceError("bad_request", "date 要写成 YYYY-MM-DD");
   const today = localClock(now, SCHEDULE_TZ).day;
@@ -225,8 +218,8 @@ export async function startWeeklyReview(ctx: ServiceContext, body: Record<string
   }
 }
 
-async function prepareWeekly(ctx: ServiceContext, body: Record<string, unknown>, end: string, ws: string, today: string, signal: AbortSignal, now: Date, cap: Capacity, turn?: TurnFn): Promise<ReviewRun> {
-  const agent = turn ? { turn, fingerprint: "", brain: "" } : await agentTurnFor(ctx, body);
+async function prepareWeekly(ctx: ServiceContext, body: Record<string, unknown>, end: string, ws: string, today: string, signal: AbortSignal, now: Date, cap: Capacity, turn?: AgentInput): Promise<ReviewRun> {
+  const agent = await agentOf(ctx, body, turn);
   const ai = aiName(body);
 
   const { window, gap } = await tradeWindow(ctx, end, WINDOW_DAYS, signal);
@@ -285,6 +278,8 @@ async function prepareWeekly(ctx: ServiceContext, body: Record<string, unknown>,
   const spec: RunSpec = {
     kind: LEDGER_KIND, group: ws, noun: "周报", message: messageFor(week), conditions: false,
     summarySkip: "前面三段都没写成,不汇总", extra: { week_start: ws, days }, promptRefs: WEEKLY_PROMPT_REFS(),
+    // 情绪走势、题材轮动只用公开数据,同一份资料包再写一版时直接用上一次写好的;验证回看带自己的明日验证,每次重写
+    share: { root: ctx.dataRoot, kind: LEDGER_KIND, model: agent.brain, sections: WEEKLY_SHARED },
   };
   return await launchRun(ctx, spec, { date: last, settled: trendOf(last).settled, ai, ...(agent.brain ? { model: agent.brain } : {}), stages, gaps, dossiers, prints }, agent.turn, now, cap);
 }

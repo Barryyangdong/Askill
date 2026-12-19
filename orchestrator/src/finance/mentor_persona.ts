@@ -101,8 +101,13 @@ export function voiceBrief(persona: MentorPersona): string {
     "开口样例（学句子长短、用词和态度，内容要换成眼前的事实）：", ...v.samples.map(s => `· ${s.scene}：${s.say}`)].join("\n");
 }
 
-/** 交给模型的人格正文。refs 不进提示词，避免模型把编号当内容复述。 */
-export function personaBrief(persona: MentorPersona): string {
+/**
+ * 交给模型的人格正文。refs 不进提示词，避免模型把编号当内容复述。
+ * 做过的案例单列在最后（cases: false 时不带）：手记用不上案例；看票、聊天带上。
+ * 🔴 案例之前的部分对同一个人的手记、看票、聊天逐字相同，请求又都以它开头，模型接口能把这一大段当相同前缀命中缓存；
+ *    往前面插每次不同的内容就会让后面整段吃不到缓存。
+ */
+export function personaBrief(persona: MentorPersona, opts: { cases?: boolean } = {}): string {
   const out: string[] = [persona.name + "：" + persona.portrait, "", "【怎么看周期】" + persona.cycle.note];
   for (const s of persona.cycle.stages) out.push(`· ${s.name}｜信号：${s.signs.join("；")}｜做法：${s.stance}｜仓位：${s.position}`);
   out.push("", "【模式】");
@@ -111,7 +116,6 @@ export function personaBrief(persona: MentorPersona): string {
     out.push(`▍${m.title}（适用：${m.stages.map(s => stageName.get(s)).join("、")}）`,
       `背景：${m.setup}`, `选股：${m.pick}`, `买点：${m.entry}`, `卖点：${m.exit}`, `仓位：${m.size}`, `失效：${m.invalid}`);
     if (m.mistakes.length) out.push("犯过的错：" + m.mistakes.join("；"));
-    for (const c of m.cases) out.push(`例 ${c.date} ${c.stock}：${c.what} → ${c.outcome}`);
   }
   out.push("", "【原则】", ...persona.principles.map(p => "· " + p.text), "", "【不做】", ...persona.taboos.map(p => "· " + p.text));
   if (persona.evolution.length) out.push("", "【打法演变】", ...persona.evolution.map(e => `· ${e.period}：${e.change}`));
@@ -121,6 +125,8 @@ export function personaBrief(persona: MentorPersona): string {
   }
   if (persona.now.length) out.push("", "【他最近的看法】（新的在前，比老说法优先）", ...[...persona.now].sort((a, b) => b.date.localeCompare(a.date)).map(n => `· ${n.date}：${n.view}`));
   out.push("", lookBrief(persona), "", voiceBrief(persona));
+  const cases = persona.modes.flatMap(m => m.cases.map(c => `· ${c.date} ${c.stock}（${m.title}）：${c.what} → ${c.outcome}`));
+  if (opts.cases !== false && cases.length) out.push("", "【做过的案例】", ...cases);
   return stripPostRefs(out.join("\n"));
 }
 

@@ -48,11 +48,17 @@ test("成稿里的数字逐个核对：资料里有的放行，没有的列出�
   assert.deepEqual(unverifiedNumbers("就两三只能看，13.10% 的炸板率", "炸板率 13.1%"), []);
 });
 
-test("档案里没有的周期阶段或模式会被拒绝", () => {
+test("档案里没有的周期阶段拒绝；对不上档案的模式卡由程序丢掉，一张都不剩才拒绝", () => {
   assert.throws(() => checkPersonaReading({ ...good(), stageId: "made-up" }, input), /周期阶段不在档案里/);
   const draft = good();
-  draft.modes[0].modeId = "made-up";
-  assert.throws(() => checkPersonaReading(draft, input), /模式不在档案里/);
+  draft.modes = [{ ...draft.modes[0], modeId: "made-up" }, draft.modes[0]];
+  const fixed = checkPersonaReading(draft, input);
+  assert.deepEqual(fixed.reading.modes.map(m => m.modeId), [persona.modes[0].id]);
+  assert.ok(fixed.reading.modes.every(m => m.modeId !== "made-up"));
+  assert.deepEqual(fixed.dropped, ["模式不在档案里：made-up"]);
+  const none = good();
+  for (const m of none.modes) m.modeId = "made-up";
+  assert.throws(() => checkPersonaReading(none, input), /模式卡一张都对不上档案/);
 });
 
 test("条件写成一整句而不是数组时也收下，当成一条", () => {
@@ -76,7 +82,11 @@ test("给了个股明细才要求落到个股；点到的票必须在明细里�
   assert.equal(ok.reading.watch[0].stock, "全筑股份");
   assert.deepEqual(ok.unverified, []);
   assert.deepEqual(checkPersonaReading({ ...good(), watch: [{ ...pick, why: "封单 9.9 亿。" }] }, withStocks).unverified, ["9.9"]);
-  assert.throws(() => checkPersonaReading({ ...good(), watch: [{ ...pick, stock: "某某科技" }] }, withStocks), /不在当日个股明细里：某某科技/);
-  assert.throws(() => checkPersonaReading({ ...good(), watch: [{ ...pick, modeId: "made-up" }] }, withStocks), /模式不在档案里/);
+  const stranger = checkPersonaReading({ ...good(), watch: [{ ...pick, stock: "某某科技" }, pick] }, withStocks);
+  assert.deepEqual(stranger.reading.watch.map(w => w.stock), ["全筑股份"], "明细外的票丢掉，其余照留");
+  assert.deepEqual(stranger.dropped, ["盯的票不在当日个股明细里：某某科技"]);
+  const offCard = checkPersonaReading({ ...good(), watch: [{ ...pick, modeId: "made-up" }] }, withStocks);
+  assert.deepEqual(offCard.reading.watch, []);
+  assert.match(offCard.dropped.join(""), /模式不在档案里/);
   assert.deepEqual(checkPersonaReading(good(), withStocks).reading.watch, []);
 });

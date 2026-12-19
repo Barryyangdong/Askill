@@ -1,4 +1,4 @@
-// 个股页、个股抽屉里的「游资怎么看」：已有的看法每人一句，点开去几位一起看。
+// 个股页、个股抽屉里的「游资怎么看」：已有的看法每人一句，点开去这只票的看法页（请人来看一次一位）。
 import { Link } from 'react-router-dom';
 import { hasDossier } from '@/stock/Dossier';
 import { mentorHallQuery } from '@/lib/query/shared';
@@ -18,7 +18,7 @@ export function StockTakesCard({ symbol, onLeave }: { symbol: string; onLeave?: 
   return <div className="mx-side">
     {takes.length > 0 ? <ul>{takes.map(({ t, m }) => <li key={t.id} className="mx-tone" style={tone(m.card.hue)}><Link to={tableHref(symbol) + '&open=' + m.id} onClick={onLeave}>
       <Avatar card={m.card} size={28}/><span><b>{m.name}</b><AppetiteMark value={t.appetite}/><small>{t.take.line}</small></span></Link></li>)}</ul>
-      : <p>还没人看过这只票。挑几位让他们按自己的打法说说。</p>}
-    <footer><Link to={tableHref(symbol)} onClick={onLeave} className="mx-more">{takes.length ? '都怎么看' : '请他们看看'} →</Link><span className="mx-dim mx-small">AI 模拟 · 非本人</span></footer>
+      : <p>还没人看过这只票。挑一位让他按自己的打法说说。</p>}
+    <footer><Link to={tableHref(symbol)} onClick={onLeave} className="mx-more">{takes.length ? '都怎么看' : '请一位看看'} →</Link><span className="mx-dim mx-small">AI 模拟 · 非本人</span></footer>
   </div>;
 }

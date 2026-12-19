@@ -514,3 +514,28 @@ test("换一个存储:场次照样开、推进、读得到,原数据目录下不
   assert.ok(!fs.existsSync(path.join(D, "debate-sessions")));
   assert.ok(fs.existsSync(path.join(other, "debate-sessions", "swapped.json")));
 });
+
+test("各环节请求开头是逐字节相同的整份资料包（准备时间整场固定），模型接口能按相同前缀命中缓存；每环节带最多写多少", async () => {
+  reset();
+  const id = "shared-prefix";
+  await startDebate({dataRoot:D, id, symbol: "600825", depth: "2", envelopes: [ENV(Array.from({ length: 40 }, (_, i) => ({ id: `ev-${i}`, field: "f", value: i, note: "共同资料".repeat(10) })))], gaps: ["某一块没取到"] });
+  const seen: { stage: string; message: string; maxTokens?: number }[] = [];
+  for (const stage of (await getDebate(D,id))!.stages) {
+    await new Promise((r) => setTimeout(r, 3));
+    await advanceDebate({ repoRoot: process.cwd(), dataRoot: D }, { id, stageId: stage.id }, async (message, _s, _sig, _t, maxTokens) => {
+      seen.push({ stage: stage.id, message, ...(maxTokens ? { maxTokens } : {}) });
+      return `${stage.id} 的陈述 [ev-1]`;
+    });
+  }
+  assert.equal(seen.length, 7);
+  const end = seen[0]!.message.indexOf("【资料包结束】");
+  assert.ok(end > 1000);
+  for (let i = 1; i < seen.length; i++) {
+    const [a, b] = [seen[i - 1]!.message, seen[i]!.message];
+    let k = 0;
+    while (k < a.length && a[k] === b[k]) k++;
+    assert.ok(k > end, `${seen[i - 1]!.stage} → ${seen[i]!.stage} 的公共前缀（${k}）要盖住整份资料包（${end}）`);
+  }
+  for (const x of seen) assert.ok((x.maxTokens ?? 0) >= (x.stage === "referee" ? 5000 : 2000), `${x.stage} 要带最多写多少`);
+  assert.ok(seen.find((x) => x.stage === "referee")!.maxTokens! > seen[0]!.maxTokens!, "综合判断带结构化结论，给得更多");
+});

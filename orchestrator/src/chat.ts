@@ -29,7 +29,7 @@ import { complianceGate } from "./gate.ts";
 import { currentPlugin } from "./plugin.ts";
 import { LocalAgentError, runLocalAgent, type LocalAgentId, type RunLocalAgentOptions } from "./local_agent_runtime.ts";
 import { loadProductConfig } from "./productConfig.ts";
-import { withOutputSchema } from "./providers.ts";
+import { withOutputSchema, type RequestEffort } from "./providers.ts";
 import { gateNumbers } from "./number_gate.ts";
 import { reportCitationErrors, type ReportSourceRef } from "./report_library.ts";
 import { RuntimeProviderError, resolveSelectedRuntime, type LlmOverride, type ResolvedApiProvider, type ResolvedRuntimeProvider } from "./runtime_provider.ts";
@@ -64,6 +64,18 @@ export interface ChatSendOptions {
   onPreview?: (text: string) => void;
   /** Internal bounded task reasoning; supported CLIs apply it without changing model/account. */
   reasoningEffort?: RunLocalAgentOptions["reasoningEffort"];
+  /** 这一轮最多写多少 token(模型 API 才用;那家模板没声明上限参数时不发)。写到头会报「回答被截断」,要留足余量 */
+  maxTokens?: number;
+  /**
+   * 只在走模型 API 时才用的缺省档位和输出上限:调用方自己写了 thinkingEnabled / reasoningEffort / maxTokens 的以调用方为准。
+   * 本机 CLI 不受影响(它们按各自订阅计费,档位由使用者在 CLI 里定)。
+   */
+  apiDefaults?: { thinkingEnabled?: boolean; reasoningEffort?: RunLocalAgentOptions["reasoningEffort"]; maxTokens?: number };
+  /**
+   * 调用方自己保管的此前对话(不持久的会话用),排在本轮问题之前:模型 API 当成真正的对话消息,本机 CLI 拼进用户层。
+   * 放在本轮问题之前而不是塞进本轮问题里,前面不变的部分每轮都一样,能命中模型那边的缓存。
+   */
+  history?: readonly { role: "user" | "assistant"; text: string }[];
   repoRoot: string;
   dataRoot?: string;
   /** 调用方顺带传的解释器路径;对话本身用不到 */
@@ -115,15 +127,15 @@ const HISTORY_TURNS = 24;
 const HISTORY_CHARS = 32_000;
 const MAX_SESSIONS = 64;
 /** 模型 API 的工具循环:每轮最多几次往返;到顶后禁用工具要最终回答 */
-const MAX_API_TOOL_ROUNDS = 24;
+const MAX_API_TOOL_ROUNDS = 16;
 /**
  * 模型返回 `finish_reason: "length"` = 输出到上限被截断了。
  * 🔴 以前照常当成功回答显示、还记进对话历史当正式发言(Codex 审计第三轮 A5)。普通问答和直连一次性问答共用这句。
  */
 export const REPLY_TRUNCATED = "模型的回答超出了它这次的输出长度上限、被截断了，这一轮不算完成。请把问题拆小一点再问，或到「接入 AI」换一个输出上限更大的模型。";
 /** 模型 API 没有上下文压缩:单条工具结果与一轮累计结果都要收紧,超了让模型缩小范围 */
-const API_TOOL_RESULT_CHARS = 48_000;
-const API_TOOL_CONTEXT_CHARS = 200_000;
+const API_TOOL_RESULT_CHARS = 12_000;
+const API_TOOL_CONTEXT_CHARS = 60_000;
 
 function rememberTurn(s: Session, role: "user" | "assistant", text: string): void {
   // 历史只用于下一轮上下文，不是报告归档。单条也先截断，避免一个 4 MB CLI 输出
@@ -308,6 +320,26 @@ async function apiToolResult(executor: ToolExecutor, call: ChatToolCall, budgetL
 }
 
 /**
+ * 调用方说的「不要思考 / 少想」换成模型 API 的档位。两个都没说 = 不发,按那家的默认。
+ * 🔴 原来这两个设置只传给本机 CLI,模型 API 这条路整个丢了:声明了「不要思考」的调用照样按最深的档位想,
+ *    思考过程比成品长好几倍,全按输出价计费。
+ */
+export function apiEffort(opts: Pick<ChatSendOptions, "thinkingEnabled" | "reasoningEffort">): RequestEffort | undefined {
+  if (opts.thinkingEnabled === false) return "none";
+  if (opts.reasoningEffort === "low") return "low";
+  if (opts.reasoningEffort) return "high";
+  return opts.thinkingEnabled === true ? "high" : undefined;
+}
+
+/** 模型 API 这一轮的档位和上限:调用方明说的优先,没说才用 apiDefaults(只给模型 API 的缺省) */
+export function apiRequestControls(opts: Pick<ChatSendOptions, "thinkingEnabled" | "reasoningEffort" | "maxTokens" | "apiDefaults">): { effort?: RequestEffort; maxTokens?: number } {
+  const said = opts.thinkingEnabled !== undefined || Boolean(opts.reasoningEffort);
+  const effort = apiEffort(said ? opts : opts.apiDefaults ?? {});
+  const maxTokens = opts.maxTokens ?? opts.apiDefaults?.maxTokens;
+  return { ...(effort ? { effort } : {}), ...(maxTokens ? { maxTokens } : {}) };
+}
+
+/**
  * 模型 API 的一轮。没有工具 = 单次请求;有工具 = function calling 循环,工具在本进程里执行。
  *
  * ⚠️ **工具循环期间绝不带 response_format**(与阶段执行器同一条实测结论):两者同时给,
@@ -332,8 +364,10 @@ async function apiTurn(
     ...history.map((t) => ({ role: t.role, content: t.text })),
     { role: "user", content: shaped.prompt },
   ];
+  const controls = apiRequestControls(opts);
   const request = (extra: Pick<ChatRequest, "tools" | "responseFormat">) => complete({
     baseURL: api.baseURL, apiKey: api.apiKey, model: api.model, messages,
+    ...(api.controls ? { controls: api.controls } : {}), ...controls,
     timeoutMs: Math.max(1, deadline - Date.now()), signal: controller.signal, ...extra,
   }).then((reply) => {
     if (reply.finishReason === "length") throw new ChatError("reply_truncated", REPLY_TRUNCATED);
@@ -449,7 +483,7 @@ export async function chatSend(
     const opening = opts.preambleText ?? preamble();
     const systemPrompt = [opening, opts.developerInstructions ?? ""].filter(Boolean).join("\n\n---\n\n");
     const turnBody = context ? `${context}\n\n---\n\n【用户本轮问题】\n${message}` : message;
-    const history = recentTurns(s);
+    const history = [...(opts.history ?? []), ...recentTurns(s)];
     const t0 = Date.now();
     let turn: TurnRaw;
     if (rt.runtime === "local-agent") {
