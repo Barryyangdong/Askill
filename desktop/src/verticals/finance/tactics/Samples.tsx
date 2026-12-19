@@ -6,6 +6,7 @@
  * 键盘：焦点落在表里时 J / K（或 ↓ / ↑）换行，Home / End 到头尾，Enter 打开这只股票的抽屉。
  * 样本不登记给 AI（这个目录不引用页面上下文登记）。
  */
+import { LeaderBadge } from "./ModeContrast";
 import { useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
 import { Download } from "lucide-react";
 import { isImeComposing } from "../../../core/lib/hotkeys";
@@ -246,7 +247,7 @@ export function TacticSamples({ record, first, drill }: { drill?: SampleDrill; r
         return <>
           <td className="whitespace-nowrap py-1.5 pl-3 pr-2 text-2">
             {record.owner && record.report?.audit ? <button className="ts-link" onClick={e=>{e.stopPropagation();show();}}
-              onKeyDown={e=>e.stopPropagation()}>{s.event_date} · 复核</button> : s.event_date}</td>
+              onKeyDown={e=>e.stopPropagation()}>{s.event_date} · 复核</button> : s.event_date}<LeaderBadge info={s.leader_history}/></td>
           <td className="px-2 py-1.5"><StockLink code={s.code} name={s.name} showCode meta={{ date: s.event_date }} /></td>
           <ThemeCell text={s.theme_text ?? s.theme ?? null} />
           <td className={cn("whitespace-nowrap px-2 py-1.5", s.status === "counted" ? "text-2" : "text-1")}>{s.status_label}</td>

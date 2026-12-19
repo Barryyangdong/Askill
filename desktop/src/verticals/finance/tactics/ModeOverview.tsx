@@ -2,6 +2,7 @@
  * 我的模式的几块：模式切换条、模式头（名字、记账开关、编辑、删除）、回测概览（九格、资金曲线、已启用战法、历史回测）。纯展示，取数和动作在 ModesTab。
  * 统计只来自最近一次回测；没回测过、在跑、没跑成各写各的，不写成 0。
  */
+import { ContrastPicker, ContrastResult } from "./ModeContrast";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { BookOpen, Copy, Pencil, Play, Plus, Settings2, Trash2, X } from "lucide-react";
@@ -42,7 +43,7 @@ function Pop({ button, label, width = "24rem", align, children }: { button: (p: 
 
 // ------------------------------------------------------------------ 切换条
 
-export function ModeSwitcher({ modes, selected, onSelect, onNew, max }: { modes: readonly ModeView[]; selected: string | null; onSelect: (id: string) => void; onNew: () => void; max?: number }) {
+export function ModeSwitcher({ modes, selected, onSelect, onNew, max }: { modes: readonly ModeView[]; selected: string | null; onSelect: (id: string) => void; onNew?: () => void; max?: number }) {
   const full = max !== undefined && modes.filter(m => !m.example).length >= max;
   const current = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -86,7 +87,7 @@ export function ModeSwitcher({ modes, selected, onSelect, onNew, max }: { modes:
         );
       })}
       </div>
-      <Button variant="secondary" icon={<Plus />} disabled={full} title={full ? `最多 ${max} 个个人模式` : undefined} onClick={onNew}>新建模式</Button>
+      {onNew && <Button variant="secondary" icon={<Plus />} disabled={full} title={full ? `最多 ${max} 个个人模式` : undefined} onClick={onNew}>新建模式</Button>}
     </div>
   );
 }
@@ -243,10 +244,6 @@ export function ModeOverview(p: ModeOverviewProps) {
             {!mode.example && <><Pop label="回测设置" button={({ open, toggle }) => <Button size="sm" variant="ghost" icon={<Settings2 />} aria-haspopup="dialog" aria-expanded={open} onClick={toggle}>回测设置</Button>} align="right">
               {() => <>
                 <RunSettingsForm settings={settings} panel={p.panel} onChange={(s) => p.onSettings({ ...settings, ...s, capital: settings.capital })} />
-                <label className="block px-3 pb-3 text-caption text-2">同数据对照 · 只放开一项
-                  <select className="block w-full rounded border border-line bg-layer p-2" value={settings.contrast ?? "none"} onChange={(e) => p.onSettings({ ...settings, contrast: e.target.value })}>
-                    <option value="none">仅跑原组合</option><option value="slots">持股名额 · 保留原单笔预算</option><option value="theme">同题材上限</option><option value="liquidity">前日成交额限制</option><option value="picks">模式候选上限</option>
-                  </select></label>
                 <label className="block px-3 pb-3 text-caption text-2">初始资金（元）
                   <Input size="sm" block className="num mt-1" type={p.hide ? "password":"text"} inputMode="numeric" defaultValue={String(settings.capital)} key={settings.capital}
                     onBlur={(e) => { const v = Number(e.target.value); p.onSettings({ ...settings, capital: e.target.value.trim() !== "" && Number.isFinite(v) ? v : settings.capital }); }} />
@@ -258,6 +255,8 @@ export function ModeOverview(p: ModeOverviewProps) {
           </div>
         </div>
 
+        {!mode.example && <ContrastPicker value={settings.contrast} change={contrast=>p.onSettings({...settings,contrast})}/>}
+        {!p.hide && !running && p.record?.run_id===last?.run_id && p.record?.report?.contrast && <ContrastResult report={p.record.report} compact/>}
         {(cells.length > 0 || saved) && <ModePerformance mode={mode} cells={cells} record={p.record} error={p.recordError} hide={p.hide}/>}
         <div className="mt-2 space-y-1 text-caption text-3" role="status">
           {!running && last?.status === "done" && !cells.length && <Notice>回测已完成，统计缺失。</Notice>}

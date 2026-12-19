@@ -1,0 +1,106 @@
+/* 战法抽屉随实际列宽排布。完整设置沿用宽抽屉。 */
+.tc-tactic-editor[data-compact="true"] { width:min(36rem,100vw); }
+.tc-tactic-editor .tc-guide { container:rule-edit / inline-size; }
+.tc-tactic-editor .tc-steps > button { min-width:0; padding:.48rem .6rem; gap:.1rem .4rem; }
+.tc-tactic-editor .tc-guide > section { gap:.85rem; }
+.tc-tactic-editor .tc-filter { gap:.35rem; }
+.tc-tactic-editor .tc-control-row,
+.tc-tactic-editor .tc-pills,
+.tc-tactic-editor .tc-custom-day { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem .6rem; min-width:0; }
+.tc-tactic-editor .tc-control-row > h4 { flex:none; margin-right:auto; }
+.tc-tactic-editor .tc-rename { color:hsl(var(--text-2)); font-size:var(--fs-caption); }
+.tc-tactic-editor .tc-rename input { flex:1 1 10rem; }
+.tc-tactic-editor .tc-pills { gap:.35rem; }
+.tc-tactic-editor .tc-pills button {
+  display:inline-flex; gap:.15rem; align-items:center; justify-content:center;
+  min-height:2rem; border:1px solid hsl(var(--line-strong)); padding:.2rem .6rem;
+  border-radius:var(--radius-control); color:hsl(var(--text-2)); font-size:var(--fs-caption);
+}
+.tc-tactic-editor .tc-pills button:disabled { opacity:.5; }
+.tc-tactic-editor .tc-pills button:is(:hover:enabled,[aria-expanded=true],[aria-pressed=true]),
+.tc-tactic-editor .tc-checkpoint button:hover {
+  color:hsl(var(--accent)); border-color:hsl(var(--accent)/.55); background:hsl(var(--accent)/.065);
+}
+.tc-tactic-editor .tc-pills svg { width:.9rem; height:.9rem; }
+.tc-tactic-editor .tc-custom-day { margin-top:.45rem; }
+.tc-tactic-editor .tc-custom-day input { flex:1 1 6rem; }
+.tc-tactic-editor .tc-custom-day b { min-width:2.5rem; font-size:var(--fs-caption); }
+.tc-tactic-editor .tc-guide .tc-sort { border-top:1px solid hsl(var(--line)); padding-top:.75rem; }
+.tc-tactic-editor .tc-rank-indicator { flex:1 0 100%; justify-content:space-between; }
+.tc-tactic-editor .tc-rank-tiers {
+  flex:1 0 100%; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.5rem;
+  padding:.45rem .2rem; border-radius:var(--radius-control); background:hsl(var(--bg-2));
+  text-align:center; font-size:var(--fs-caption); color:hsl(var(--text-2));
+}
+.tc-tactic-editor .tc-rank-tiers li { position:relative; }
+.tc-tactic-editor .tc-rank-tiers b { display:block; color:hsl(var(--text-1)); }
+.tc-tactic-editor .tc-rank-tiers li + li::before {
+  content:"›"; position:absolute; inset:50% auto auto -.42rem; transform:translateY(-50%); color:hsl(var(--text-3));
+}
+.tc-tactic-editor .tc-guide .tc-sort select { flex:0 1 12rem; }
+.tc-tactic-editor .tc-guide .tc-sort label { flex:1 0 100%; font-size:var(--fs-caption); }
+.tc-tactic-editor .tc-guide .tc-sort label input { width:5rem; margin-left:.5rem; }
+.tc-tactic-editor .tc-guide .tc-control-row :is(input,select) {
+  min-height:2rem; font-size:var(--fs-caption); padding-inline:.5rem;
+}
+.tc-tactic-editor .tc-guide input[type="range"] {
+  min-width:0; min-height:1.9rem; padding:0; accent-color:hsl(var(--accent)); cursor:pointer;
+}
+.tc-tactic-editor .tc-guide input[type=range]:focus-visible { outline:2px solid hsl(var(--accent)); outline-offset:2px; }
+.tc-tactic-editor .tc-threshold,
+.tc-tactic-editor .tc-adjust {
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:.6rem;
+  font-size:var(--fs-caption); align-items:center; color:hsl(var(--text-2));
+}
+.tc-tactic-editor .tc-adjust label { display:flex; align-items:center; gap:.25rem; }
+.tc-tactic-editor .tc-adjust label input { width:4.25rem; padding-inline:.45rem; text-align:center; min-height:2rem; }
+.tc-tactic-editor .tc-condition-open .seg { max-width:100%; flex-wrap:wrap; height:auto; }
+.tc-tactic-editor .tc-condition-open .seg-item { min-height:1.5rem; }
+.tc-tactic-editor .tc-condition-open .ts-link { display:block; margin:.15rem 0 .2rem auto; }
+.tc-tactic-editor .tc-checkpoint {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.4rem; padding:.3rem;
+  background:hsl(var(--bg-2)); border-radius:var(--radius-panel);
+}
+.tc-tactic-editor .tc-checkpoint button {
+  position:relative; color:hsl(var(--text-2)); border-radius:var(--radius-control);
+  font-size:var(--fs-caption); padding:.5rem .25rem;
+}
+.tc-tactic-editor .tc-checkpoint button + button::before {
+  content:"›"; color:hsl(var(--text-3)); position:absolute; left:-.45rem; top:50%;
+  transform:translateY(-50%); font-size:1.2rem;
+}
+.tc-tactic-editor .tc-checkpoint b { display:block; font-weight:600; color:hsl(var(--text-1)); }
+.tc-tactic-editor .tc-checkpoint button:hover b { color:inherit; }
+.tc-tactic-editor .tc-cap dl { margin-top:.5rem; }
+.tc-tactic-editor .tc-edit-index {
+  display:grid; grid-template-columns:repeat(6, minmax(0,1fr)); position:sticky; top:0; z-index:1;
+  background:hsl(var(--bg-1)); padding:.4rem 0; border-bottom:1px solid hsl(var(--line));
+}
+.tc-tactic-editor .tc-edit-index button {
+  font-size:var(--fs-caption); min-height:1.85rem; border-radius:var(--radius-control); color:hsl(var(--text-2));
+}
+.tc-tactic-editor .tc-edit-index button:is(:hover,:focus-visible) {
+  color:hsl(var(--accent)); background:hsl(var(--accent)/.08);
+}
+.tc-tactic-editor .tc-section { scroll-margin-block-start:2.7rem; }
+.tc-tactic-editor .tc-section:focus { outline:none; }
+.tc-tactic-editor .tc-section:focus > .tc-section-head h4 { color:hsl(var(--accent)); }
+
+@container rule-edit (max-width:35rem) {
+  .tc-tactic-editor .tc-steps { gap:.375rem; }
+  .tc-tactic-editor .tc-steps > button { display:flex; align-items:center; text-align:center; flex-direction:column; padding:.45rem .1rem; font-size:var(--fs-caption); }
+  .tc-tactic-editor .tc-steps > button + button::before { display:none; }
+  .tc-tactic-editor .tc-steps small { max-width:100%; font-size:var(--fs-micro); }
+  .tc-tactic-editor .tc-seeds > button { padding:.5rem; font-size:var(--fs-caption); }
+}
+@container rule-edit (max-width:25rem) {
+  .tc-tactic-editor .tc-steps small { display:none; }
+  .tc-tactic-editor .tc-guide .tc-sort select { flex:1 1 9rem; }
+  .tc-tactic-editor .tc-condition-open .seg-item { padding-inline:.45rem; }
+  .tc-tactic-editor .tc-sort .seg { margin-left:auto; }
+  .tc-tactic-editor .tc-guide .tc-filter-head { gap:.25rem; }
+  .tc-tactic-editor .tc-pills { gap:.25rem; }
+  .tc-tactic-editor .tc-pills button { padding-inline:.45rem; }
+  .tc-tactic-editor .tc-adjust { gap:.35rem; }
+  .tc-tactic-editor .tc-checkpoint button { padding-inline:.1rem; font-size:var(--fs-micro); }
+}

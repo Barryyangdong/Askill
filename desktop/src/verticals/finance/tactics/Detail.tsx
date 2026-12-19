@@ -4,7 +4,7 @@
  * 规则文字直接用 Python 渲染好的；统计只来自最近一次回测，没回测过、没跑成、样本不足各写各的，不写成 0。
  */
 import { lazy, Suspense, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { Copy, History, Pencil, Play, RefreshCw, Settings2, X } from "lucide-react";
+import { ChevronDown, Copy, History, Pencil, Play, RefreshCw, Settings2, X } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { cn } from "@/lib/utils";
@@ -30,6 +30,7 @@ import type { TodayResult, TacticAst } from "@/lib/tactics";
 import { TodayPicks } from "./TodayPicks";
 import { monthsNote, rangeNote, settingsBrief, settingsProblem } from "./settingsModel";
 import "./tactics.css";
+import "./runControls.css";
 
 export { TACTIC_FOOTNOTE };
 
@@ -180,17 +181,38 @@ export function PanelCoverage({ panel, errors, onUpdate, busy, refused, side, si
 
 const pctIn = (v: number) => String(Math.round(v * 1000) / 1000);
 
+function RunScale({ label, value, max, step, onChange }: {
+  label: string; value: number; max: number; step: number; onChange: (n: number) => void;
+}) {
+  const shown = pctIn(value);
+  return <div className="tc-run-scale">
+    <span>{label}</span>
+    <input type="range" aria-label={"滑动调整" + label} min={0} max={max} step={step}
+      aria-valuetext={label.includes("万分之") ? "万分之" + shown : shown + "%"}
+      value={value} onChange={e => onChange(e.target.valueAsNumber)} />
+    <Input aria-label={label} size="sm" block className="num text-right" inputMode="decimal"
+      key={value} defaultValue={shown} onBlur={e => {
+        const input = e.currentTarget;
+        const text = input.value.trim();
+        if (!text || !Number.isFinite(Number(text)) || text === shown) input.value = shown;
+        else onChange(Number(text));
+      }} />
+  </div>;
+}
+
 /** 回测设置的表单本体（小弹层里的内容） */
-export function RunSettingsForm({ settings, panel, onChange }: { settings: RunSettings; panel: PanelStatus | null; onChange: (s: RunSettings) => void }) {
+export function RunSettingsForm({ settings, panel, onChange, problem: blocked }: {
+  settings: RunSettings; panel: PanelStatus | null; onChange: (s: RunSettings) => void; problem?: string | null;
+}) {
   const cov = { first: panel?.first ?? null, last: panel?.last ?? null };
   const r = settings.range;
   const custom = !("months" in r);
   const key = custom ? "custom" : String(r.months);
   const note = rangeNote(r, cov);
-  const problem = settingsProblem(settings, cov);
-  const num = (v: string, d: number) => (v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : d);
+  const problem = blocked ?? settingsProblem(settings, cov);
+  const tactic = !("capital" in settings);
   return (
-    <div className="space-y-2.5 p-3">
+    <div className="tc-run-form space-y-2.5 p-3">
       <div>
         <p className="mb-1 text-caption text-2">区间</p>
         <SegmentedToggle label="回测区间" value={key}
@@ -207,22 +229,23 @@ export function RunSettingsForm({ settings, panel, onChange }: { settings: RunSe
         {!custom && RANGE_MONTHS.some((m) => monthsNote(cov, m)) && !note && <p className="mt-1 text-micro text-3">更长的档本机数据不够，选了会从数据起点算。</p>}
         {note && <p className="mt-1 text-micro text-warn">{note}</p>}
       </div>
-      <div className="grid grid-cols-3 gap-2">
-        <label className="text-caption text-2">佣金（万分之）
-          <Input size="sm" block className="num mt-1" inputMode="decimal" defaultValue={pctIn(settings.commission_bps)} key={`c${settings.commission_bps}`} onBlur={(e) => onChange({ ...settings, commission_bps: num(e.target.value, settings.commission_bps) })} />
-        </label>
-        <label className="text-caption text-2">滑点（%）
-          <Input size="sm" block className="num mt-1" inputMode="decimal" defaultValue={pctIn(settings.slippage_pct)} key={`s${settings.slippage_pct}`} onBlur={(e) => onChange({ ...settings, slippage_pct: num(e.target.value, settings.slippage_pct) })} />
-        </label>
-        <label className="text-caption text-2">样本外（%）
-          <Input size="sm" block className="num mt-1" inputMode="decimal" defaultValue={pctIn(settings.oos_ratio * 100)} key={`o${settings.oos_ratio}`} onBlur={(e) => onChange({ ...settings, oos_ratio: num(e.target.value, settings.oos_ratio * 100) / 100 })} />
-        </label>
-      </div>
-      {!("capital" in settings) && <div className="ts-row text-caption text-2">
-        除权处理 <SegmentedToggle label="除权处理" value={settings.ex_right ?? "adjust"} options={[{key:"adjust",label:"复权"},{key:"drop",label:"剔除"}]}
-          onChange={v=>onChange({...settings,ex_right:v as "adjust"|"drop"})}/>
-      </div>}
-      <p className="text-micro leading-5 text-3">佣金单边计，印花税和过户费按成交日另算。滑点买入加价、卖出减价。样本外按事件日留出末段，0 表示不切分。</p>
+      <details className="tc-run-costs text-caption text-2">
+        <summary>
+          <ChevronDown size={14} aria-hidden />成本与验证
+          <span className="num text-3">佣金万 {pctIn(settings.commission_bps)} · 滑点 {pctIn(settings.slippage_pct)}% · 留出 {pctIn(settings.oos_ratio * 100)}%{tactic && settings.ex_right === "drop" && " · 跨除权剔除"}</span>
+        </summary>
+        <RunScale label="佣金（万分之）" value={settings.commission_bps} max={30} step={0.1}
+          onChange={commission_bps => onChange({ ...settings, commission_bps })} />
+        <RunScale label="滑点（%）" value={settings.slippage_pct} max={2} step={0.01}
+          onChange={slippage_pct => onChange({ ...settings, slippage_pct })} />
+        <RunScale label="样本外（%）" value={settings.oos_ratio * 100} max={50} step={1}
+          onChange={pct => onChange({ ...settings, oos_ratio: pct / 100 })} />
+        {tactic && <div className="mt-2 flex flex-wrap items-center gap-2">
+          除权处理 <SegmentedToggle label="除权处理" value={settings.ex_right ?? "adjust"} options={[{key:"adjust",label:"复权"},{key:"drop",label:"剔除"}]}
+            onChange={v=>onChange({...settings,ex_right:v as "adjust"|"drop"})}/>
+        </div>}
+        <p className="mt-2 text-micro leading-5 text-3">佣金按单边计，税费另算。滑点让买价提高、卖价降低。样本外留出最后一段单独验证，0% 表示不分段。</p>
+      </details>
       {problem && <Notice tone="error" role="alert" className="text-caption text-2">{problem}</Notice>}
     </div>
   );

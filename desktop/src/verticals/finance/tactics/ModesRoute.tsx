@@ -15,7 +15,7 @@ export function ModesRoute() {
   if (moved) return <Navigate replace state={state} to={moved} />;
   return (
     <div>
-      <PageHeader title="交易模式" description="模式 = 战法 + 资金分配 + 模拟账户" actions={<Link className="text-caption text-2 hover:underline" to="/modes/tactics">进阶 · 战法库 ↗</Link>} />
+      <PageHeader title="交易模式" actions={<Link className="text-caption text-2 hover:underline" to="/modes/tactics">完整战法库 ↗</Link>} />
       <ModesTab />
     </div>
   );

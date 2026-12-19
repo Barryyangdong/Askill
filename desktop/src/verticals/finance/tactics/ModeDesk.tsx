@@ -1,3 +1,4 @@
+import { LeaderBadge } from "./ModeContrast";
 import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowUpRight, ChevronRight, Copy, Plus, X } from "lucide-react";
@@ -142,7 +143,7 @@ export function ModeDaily({ sim, historical, mode, hide }: { sim: ModeSim; histo
       <div className="md-plan-summary"><strong>{p.candidates.length} 只候选</strong><span>空余 {p.free_slots} / {p.max_holdings} 个名额</span><span>{p.open ? p.open_reason : "不开新仓 · "+p.open_reason}</span></div>
       {p.open && p.candidates.length > p.free_slots && <p>{p.free_slots ? "候选多于空位，按顺序尝试。" : "持股名额已满，需先有持仓卖出。"}{p.slots_freed_if_planned_sells_fill > 0 && `计划卖出若成交，可再腾出 ${p.slots_freed_if_planned_sells_fill} 个名额。`}</p>}
       {p.candidates.map(c => <div className="md-ledger-line" key={c.code}><b>{c.order}. {c.name}　{c.code}</b><span>{sourceText(c)} · {c.buy_at} · {money(c.planned_amount)} 元</span>
-        <small className="w-full text-3">{c.rank_text}{c.note && " · "+c.note}</small></div>)}
+        <small className="w-full text-3">{c.rank_text}{c.note && " · "+c.note}</small><LeaderBadge info={c.leader_history}/></div>)}
       {p.screening?.map(r => <div className="md-ledger-line" key={r.index}><b>{r.name}</b><span>{r.reason || "初筛 "+r.shortlist+" 只，进入计划 "+r.taken+" 只"}{r.missing > 0 && " · "+r.missing+" 只缺数据"}</span></div>)}
       {!p.candidates.length && !p.screening?.length && <p>该日没有候选，旧账本未留存各条战法的筛选过程。</p>}
       {!hide && p.holdings.length > 0 && <details className="md-exits">

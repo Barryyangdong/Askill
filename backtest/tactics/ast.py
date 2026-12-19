@@ -280,7 +280,7 @@ def _check_rank(rank: Any, err) -> None:
         err("rank", "「每天取前几只」必须是 {by, dir, top} 对象")
         return
     for key in rank:
-        if key not in ("by", "param", "dir", "top", "skip_prev_selected", "dedupe"):
+        if key not in ("by", "param", "dir", "top", "skip_prev_selected", "dedupe", "limit_tiers"):
             err(f"rank.{key}", f"不认识的字段「{key}」")
     spec = catalog().get(str(rank.get("by", DEFAULTS["rank"]["by"])))
     if spec is None or not spec.get("rankable"):
@@ -289,6 +289,10 @@ def _check_rank(rank: Any, err) -> None:
         _check_param(spec, rank.get("param"), rank.get("param") is not None, "rank.param", err)
     if rank.get("dir", "desc") not in ("desc", "asc"):
         err("rank.dir", "排序方向只能是 desc（从大到小）或 asc（从小到大）")
+    if not isinstance(rank.get("limit_tiers", False), bool):
+        err("rank.limit_tiers", "是否按涨停分档必须是 true 或 false")
+    elif rank.get("limit_tiers") and (rank.get("by", "amount") != "amount" or rank.get("dir", "desc") != "desc"):
+        err("rank.limit_tiers", "涨停分档固定按成交额从大到小排序，其他股票按涨幅从大到小排序")
     top = rank.get("top", DEFAULTS["rank"]["top"])
     if not _is_int(top) or not 1 <= top <= MAX_TOP:
         err("rank.top", f"每天取前几只必须是 1 到 {MAX_TOP} 的整数")
@@ -296,6 +300,15 @@ def _check_rank(rank: Any, err) -> None:
         err("rank.skip_prev_selected", "是否去掉前一日曾达标的必须是 true 或 false")
     if rank.get("dedupe", "passed") not in ("none", "passed", "ranked"):
         err("rank.dedupe", "去重范围只能是 none、passed 或 ranked")
+
+
+def rank_label(rank: dict) -> str:
+    """战法规则、按日筛选和模拟计划共用的排序说明。"""
+    if rank.get("limit_tiers"):
+        return "按涨停分档（先 20% 涨停，再 10% 涨停，档内按成交额降序，其他按涨幅降序）"
+    spec = catalog()[rank["by"]]
+    label = spec["label"].replace("N", str(rank.get("param")), 1) if spec.get("param") and rank.get("param") else spec["label"]
+    return f"按「{label}」{'从大到小' if rank['dir'] == 'desc' else '从小到大'}"
 
 
 def _check_fill(fill: Any, err, intraday: bool = False) -> None:
@@ -452,6 +465,8 @@ def render(tactic: dict, *, strict: bool = False) -> list[dict]:
         lines.append({"section": section, "text": text})
 
     scope = "看题材（题材 = 板块成分快照里的概念和行业；没有快照的日子退回涨停原因里的题材词）" if t["scope"] == "theme" else "独立个股"
+    if t["scope"] == "theme" and any(c["ind"] == "theme_recent_leader" for c in t["theme"]["items"]):
+        scope = "看题材（近期龙一只认当时已有的成分快照，缺快照或窗口不全按缺数据处理）"
     add("选股范围", scope)
     if t["pool_exclude"]:
         add("股票池", "满足任一条即剔除：" + "；".join(condition_text(c) for c in t["pool_exclude"]))
@@ -462,11 +477,9 @@ def render(tactic: dict, *, strict: bool = False) -> list[dict]:
         add("择题材", _block_text(t["theme"]) if t["theme"]["items"] else "不限")
     add("择股", _block_text(t["stock"]) if t["stock"]["items"] else "不限")
     rank = t["rank"]
-    spec = catalog()[rank["by"]]
-    by = spec["label"].replace("N", str(rank.get("param")), 1) if spec.get("param") and rank.get("param") else spec["label"]
     head = ("先去掉前一交易日达标榜前 K 名（去重前），再" if rank.get("dedupe") == "ranked" else
             "先去掉前一交易日曾达标的，再" if rank["skip_prev_selected"] else "")
-    add("每天取前几只", f"{head}按「{by}」{'从大到小' if rank['dir'] == 'desc' else '从小到大'}取前 {rank['top']} 只（同值按代码顺序）")
+    add("每天取前几只", f"{head}{rank_label(rank)}取前 {rank['top']} 只（同值按代码顺序）")
     fill = t["fill"]
     for i, group in enumerate(t["buy_groups"]):
         name = f"「{group['name']}」" if group.get("name") else ""

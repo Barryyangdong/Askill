@@ -87,7 +87,7 @@ export interface TacticForm {
   timing: GroupForm;
   theme: GroupForm;
   stock: GroupForm;
-  rank: { by: string; param: string; dir: "desc" | "asc"; top: string; dedupe?: "passed" | "ranked" | "none"; skip_prev_selected: boolean };
+  rank: { by: string; param: string; dir: "desc" | "asc"; top: string; dedupe?: "passed" | "ranked" | "none"; skip_prev_selected: boolean; limit_tiers?: boolean };
   buy_groups: BuyGroupForm[];
   fill: { at: "open" | "close" | "intraday"; skip_limit_open: boolean; defer_days: string };
   exits: ExitForm[];
@@ -269,7 +269,9 @@ export function astToForm(t: TacticAst): TacticForm {
     name: t.name ?? "", scope: t.scope === "theme" ? "theme" : "stock",
     pool_exclude: (t.pool_exclude ?? []).map(conditionToForm),
     timing: groupToForm(t.timing), theme: groupToForm(t.theme), stock: groupToForm(t.stock),
-    rank: { by: t.rank?.by ?? "amount", param: t.rank?.param === undefined ? "" : String(t.rank.param), dir: t.rank?.dir === "asc" ? "asc" : "desc", top: String(t.rank?.top ?? 5), ...(t.rank?.dedupe ? { dedupe: t.rank.dedupe } : {}), skip_prev_selected: t.rank?.skip_prev_selected !== false },
+    rank: { by: t.rank?.by ?? "amount", param: t.rank?.param === undefined ? "" : String(t.rank.param), dir: t.rank?.dir === "asc" ? "asc" : "desc",
+      top: String(t.rank?.top ?? 5), ...(t.rank?.dedupe ? { dedupe: t.rank.dedupe } : {}), skip_prev_selected: t.rank?.skip_prev_selected !== false,
+      ...(t.rank?.limit_tiers ? { limit_tiers: true } : {}) },
     buy_groups: groups,
     fill: { at: groups.length || t.fill?.at === "intraday" ? "intraday" : t.fill?.at === "close" ? "close" : "open", skip_limit_open: t.fill?.skip_limit_open !== false, defer_days: String(t.fill?.defer_days ?? 0) },
     exits: (t.exits ?? []).map(exitToForm),
@@ -289,7 +291,11 @@ export function formToAst(f: TacticForm, catalog: Catalog): TacticAst {
     name: f.name.trim(), scope: f.scope,
     pool_exclude: f.pool_exclude.map((c) => formToCondition(c, catalog)),
     timing: group(f.timing), theme: group(f.theme), stock: group(f.stock),
-    rank: { by: f.rank.by, ...(hasParam(rankInd, f.rank.param) ? { param: numOr(f.rank.param) as number } : {}), dir: f.rank.dir, top: numOr(f.rank.top) as number, ...(f.rank.dedupe ? { dedupe: f.rank.dedupe } : {}), skip_prev_selected: f.rank.skip_prev_selected },
+    rank: {
+      ...(f.rank.limit_tiers ? { by: "amount", dir: "desc" as const, limit_tiers: true }
+        : { by: f.rank.by, ...(hasParam(rankInd, f.rank.param) ? { param: numOr(f.rank.param) as number } : {}), dir: f.rank.dir }),
+      top: numOr(f.rank.top) as number, ...(f.rank.dedupe ? { dedupe: f.rank.dedupe } : {}), skip_prev_selected: f.rank.skip_prev_selected,
+    },
     buy_groups: buyGroups,
     // 有买点组就是盘中成交（Python 的 normalize 也这么归）；选了盘中而一组都没填，照样交上去让校验写明
     fill: { at: buyGroups.length ? "intraday" : f.fill.at, skip_limit_open: f.fill.skip_limit_open, defer_days: numOr(f.fill.defer_days) as number },
@@ -341,7 +347,9 @@ export function draftSummary(form: TacticForm, catalog: Catalog, strict: boolean
   const rank = form.rank;
   const skip = rank.dedupe === "ranked" ? "先排除上一交易日原始前 " + rank.top + " 名，" :
     rank.skip_prev_selected ? "先排除上一交易日达标的股票，" : "";
-  lines.push(["如何排序", `${skip}按${shortLabel(catalog, rank.by, rank.param)}${rank.dir === "desc" ? "从大到小" : "从小到大"}取前 ${rank.top || "待填"} 只，同值按代码顺序。`]);
+  const order = rank.limit_tiers ? "按涨停分档（先 20% 涨停，再 10% 涨停，档内按成交额降序，其他按涨幅降序）"
+    : `按${shortLabel(catalog, rank.by, rank.param)}${rank.dir === "desc" ? "从大到小" : "从小到大"}`;
+  lines.push(["如何排序", `${skip}${order}取前 ${rank.top || "待填"} 只，同值按代码顺序。`]);
   const { fill } = form;
   const buy = form.buy_groups.length ? "盘中任一买点组触发后，按下一分钟开盘价模拟买入"
     : fill.at === "intraday" ? "盘中买点组待填" : (fill.at === "open" ? "开盘" : "收盘") + "模拟买入";

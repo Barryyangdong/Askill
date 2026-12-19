@@ -491,7 +491,7 @@ export function checkModeSettings(raw: unknown): ModeRunSettings {
   if (base.execution === "explore") fail("组合与模拟账本只支持严格成交");
   if (base.ex_right !== undefined) fail("模式回测固定按复权处理，没有除权选项");
   const contrast=(raw as Json).contrast;
-  if(contrast!==undefined && (typeof contrast!=="string"||!["none","slots","liquidity","theme","picks"].includes(contrast)))fail("组合对照项无效");
+  if(contrast!==undefined && (typeof contrast!=="string"||!["none","slots","liquidity","theme","picks","buy_clock","sell_clock","expiry_clock"].includes(contrast)))fail("组合对照项无效");
   return { ...base, ...(typeof contrast==="string"?{contrast}:{}), capital: bounded((raw as Json).capital, 10_000, 1_000_000_000, "初始资金（元）", DEFAULT_CAPITAL) };
 }
 
@@ -664,7 +664,7 @@ async function runGet(ctx: ServiceContext, body: Json): Promise<ModeRunRecord> {
   const run = found;
   const total = Array.isArray(run.report?.samples) ? run.report.samples.length : 0;
   const omit = body.samples === false && !!run.report;
-  const report = omit ? { ...run.report, samples: [] } : run.report;
+  const report = omit ? { ...run.report, samples: [], rank_cut_rows: undefined } : run.report;
   return { ...run, report, previous, previous_report: previousReport, links: await strategyLinks(ctx, run), samples_omitted: omit, samples_total: total };
 }
 
@@ -678,7 +678,11 @@ async function doneReport(ctx: ServiceContext, body: Json): Promise<{ run: Store
 export function modeTracePage(report:Json,body:Json){
   const q=parseSampleQuery(body,modeSampleSpec);
   const term=String(body.term??"").trim().slice(0,48).toLowerCase();
-  const rows=((report.samples??[]) as Json[]).filter(s=>
+  const samples = (report.samples ?? []) as Json[];
+  // 仅路径查询明确要求时附带临界落选股，不改回测样本数或导出结果。
+  const pool = body.include_cuts === true && Array.isArray(report.rank_cut_rows)
+    ? samples.concat(report.rank_cut_rows as Json[]) : samples;
+  const rows=pool.filter(s=>
     (!term||[s.name,s.code,s.strategy_name].some(v=>String(v??"").toLowerCase().includes(term)))&&
     (!body.start||String(s.event_date)>=String(body.start))&&(!body.end||String(s.event_date)<=String(body.end))&&
     (!body.changes||s.alternate)&&(!body.limited||s.capacity_limited));

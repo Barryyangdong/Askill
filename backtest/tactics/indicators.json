@@ -1700,6 +1700,31 @@
    "rankable": false
   },
   {
+   "id": "theme_recent_leader",
+   "label": "近 N 个交易日当过该题材龙一",
+   "layer": "theme",
+   "type": "bool",
+   "unit": "",
+   "ops": [
+    "is"
+   ],
+   "offsets": false,
+   "param": {
+    "name": "N",
+    "label": "回看天数（含选股日）",
+    "min": 1,
+    "max": 20,
+    "default": 5
+   },
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": true,
+   "source": "腾讯题材成分快照 × 当日盘后行情生成的历史题材表",
+   "note": "选股日仍在该题材，近 N 个交易日内（含选股日）至少一次当过龙一。今天可以没涨停。每天按当时已有的成分，在非 ST 涨停股中依次看连板数多、首封早、成交额大、代码小。首封未知排后。成分可能滞后，窗口内缺快照、缺交易日或龙一无法确定时记缺数据。",
+   "rankable": false
+  },
+  {
    "id": "theme_rank",
    "label": "题材内连板数排名",
    "layer": "theme",

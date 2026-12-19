@@ -1,0 +1,36 @@
+/* 战法卡片侧栏只在打开时占用视口，窄屏切为全宽。 */
+.deck-sheet {
+  position:fixed; inset:0 0 0 auto; margin:0; padding:0; max-width:none; max-height:none;
+  width:min(37rem,100vw); height:100dvh; border:0; border-left:1px solid hsl(var(--line));
+  color:hsl(var(--text-2)); background:hsl(var(--bg-1)); font-size:var(--fs-caption);
+}
+.deck-sheet::backdrop { background:rgb(0 0 0 / .3); }
+.deck-sheet > div { height:100%; display:flex; flex-direction:column; }
+.deck-sheet > div > header, .deck-sheet footer, .deck-result header, .deck-confirm { display:flex; align-items:center; gap:.5rem; }
+.deck-sheet > div > header { padding:.9rem 1rem .65rem; }
+.deck-sheet h2 { font-size:var(--fs-title); color:hsl(var(--text-1)); font-weight:600; overflow-wrap:anywhere; min-width:0; }
+.deck-sheet > div > header span { flex:none; color:hsl(var(--text-3)); }
+.deck-sheet > div > header button, .deck-result header a { margin-left:auto; }
+.deck-tabs { padding:0 1rem .75rem; border-bottom:1px solid hsl(var(--line)); }
+.deck-sheet .seg[data-size] { max-width:100%; flex-wrap:wrap; height:auto; }
+.deck-sheet .seg-item { height:auto; min-height:1.5rem; }
+.deck-body {
+  display:grid; align-content:start; gap:.9rem; min-height:0; flex:1;
+  grid-template-columns:minmax(0,1fr); container-type:inline-size;
+  overflow:auto; overflow-wrap:anywhere; overscroll-behavior:contain; padding:1rem;
+}
+.deck-sheet .ts-pre { border-top:1px solid hsl(var(--line)); padding:.75rem; }
+.deck-sheet .tch-history { margin:0; }
+.deck-result { background:hsl(var(--bg-2)/.65); padding:.8rem; border-radius:var(--radius-panel); }
+.deck-result header, .deck-confirm { flex-wrap:wrap; }
+.deck-result header a { display:inline-flex; align-items:center; gap:.25rem; }
+.deck-result p { margin-top:.25rem; }
+.deck-result dl { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.65rem; margin-top:.7rem; }
+.deck-result dd { font-size:var(--fs-body); font-weight:600; }
+.deck-confirm { color:hsl(var(--text-1)); }
+.deck-confirm p { flex-basis:100%; }
+.deck-sheet footer { padding:.85rem 1rem max(.85rem,env(safe-area-inset-bottom)); justify-content:flex-end; border-top:1px solid hsl(var(--line)); }
+@media (max-width:420px) {
+  .deck-body { padding:.75rem; }
+  .deck-result dl { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}

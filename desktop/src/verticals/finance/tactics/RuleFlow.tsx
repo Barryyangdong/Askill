@@ -53,13 +53,20 @@ function shapeLabel(a: TacticAst) {
   if (before?.op === ">=" && before.value === 2 && flag("zt", false, -1) && flag("zt")) return label("断板后涨停", 3);
   if (open?.op === ">=" && pct?.op === ">=" && Number(open.value) > 0 && Number(pct.value) > 0) return label(`高开≥${open.value}% · 涨≥${pct.value}%`, 2);
   if (ret?.op === "<=" && ret.param && Number(ret.value) < 0) return label(`${ret.param} 日跌≥${Math.abs(Number(ret.value))}%`, 1);
+  if (flag("zt") && flag("zt", false, -1)) return label(flag("yz", false) ? "首板 · 非一字" : "首板", 2 + Number(flag("yz", false)));
   if (flag("zt")) return label("收盘涨停", 1);
+  const ratio = find("vol_ratio"), ma = find("ma_dist_n");
+  if (ratio?.op === "<" && ratio.value === 1 && ma?.op === ">" && ma.value === 0 && ma.param) {
+    return label(`缩量 · 高于${ma.param}日线`, 2);
+  }
+  if (pct?.op === "<" && pct.value === 0 && flag("dt", false)) return label("收跌 · 未跌停", 2);
   return `${count} 条条件`;
 }
 
 function rankLabel(a: TacticAst, rules: RuleLine[]) {
   const r = a.rank;
   if (!r?.top) return null;
+  if (r.limit_tiers) return `涨停分档 · 前 ${r.top} 只`;
   const name = rules.find(line => line.section === "每天取前几只")?.text.match(/按「([^」]+)」/)?.[1]
     ?? ({ amount: "成交额", lb: "连板数" } as Record<string, string>)[r.by];
   if (!name || name.length > 8) return `${r.dir === "asc" ? "升序" : "降序"} · 前 ${r.top} 只`;
@@ -118,9 +125,11 @@ export function RuleCompare({ current, options }: { current: RuleSet; options: R
   </>;
 }
 
-function Lines({ rules }: { rules: RuleLine[] }) {
+function Lines({ rules, concise }: { rules: RuleLine[]; concise?: boolean }) {
   return <dl className="tc-rule-lines">{rules.map((r, i) =>
-    <div key={i}><dt>{r.section || "规则"}</dt><dd>{r.text}</dd></div>)}</dl>;
+    <div key={i}><dt>{r.section || "规则"}</dt><dd>{concise
+      ? r.text.replace(/(上上?个交易日)（T[−-][12]）/g, "$1的").replace(/下个交易日（T\+1）/g, "下个交易日")
+      : r.text}</dd></div>)}</dl>;
 }
 
 export function RuleFlow({ current, executionRules, ast, view, meta, screen, history, onStudy, reportId }: { onStudy?: (path?:string,code?:string)=>void; reportId?:string|null; screen?: TodayResult; history?: TacticStats | null; current: RuleSet; executionRules?: RuleLine[]; ast: TacticAst; view: TacticsView; meta: ReactNode }) {
@@ -162,7 +171,7 @@ export function RuleFlow({ current, executionRules, ast, view, meta, screen, his
             <strong>{s.name}</strong><small className="num">{labels[i] ?? "查看规则"}</small>{data[i] && <small className="num ts-count">{data[i]}</small>}
           </button>)}
         </div>
-        <div aria-live="polite">{selected.length ? <Lines rules={selected}/> : <p className="text-caption text-3">本版未提供这一环节的文字，请查看完整规则。</p>}</div>
+        <div aria-live="polite">{selected.length ? <Lines rules={selected} concise/> : <p className="text-caption text-3">本版未提供这一环节的文字，请查看完整规则。</p>}</div>
         {onStudy && step<3 && <div className="ts-rule-study">
           {!!stages?.length && <div className="ts-row num">{stages.map(s=><span key={s.label}>{s.label} {s.input} → {s.passed} · 缺数 {s.missing}</span>)}</div>}
           {step===2 && screen && <div className="ts-row">
@@ -181,6 +190,9 @@ export function RuleFlow({ current, executionRules, ast, view, meta, screen, his
       </>}
       {mode === "完整规则" && <Lines rules={rules}/>}
     </>}
-    <p className="mt-2 text-caption leading-5 text-3">选股当天记为 T。收盘后选股，下一个交易日（T+1）才模拟成交，买入当天不能卖。累计收益包含未平仓盈亏，单笔均值只算已平仓交易。</p>
+    <p className="mt-2 text-caption leading-5 text-3">{mode === "规则流程"
+      ? "收盘选股 → 下个交易日试买 → 买入次日起可卖"
+      : "T 为选股当天，T−1、T−2 分别是上个、上上个交易日，T+1 是下个交易日。"}</p>
+    {history && <p className="text-caption leading-5 text-3">累计收益含未平仓盈亏，单笔均值只算平仓交易。</p>}
   </Panel>;
 }

@@ -20,7 +20,7 @@ import { SCHEDULE_TZ, pool } from "../schedule.ts";
 import { tradeWindow, validDate } from "./history.ts";
 import {
   agentOf, aiName, ensureCapacity, fetchSource, launchRun, renderDossier, runsOf, safeNote, savedOf, cancelRun, summaryInputs, sectionFrame, summaryFrame,
-  type AgentInput, type Capacity, type Dossier, type Evidence, type Fetched, type ReviewRun, type RunSpec, type SavedReview, type Session, type SourceDef, type StageState, type TurnFn,
+  type AgentInput, type Capacity, type Dossier, type Evidence, type Fetched, type ReviewRun, type RunSpec, type SavedReview, type Session, type SourceDef, type StageState,
 } from "./review.ts";
 import { WEEKLY_SECTIONS, type WeeklySectionId } from "./review_defs.ts";
 import { dataChanges, type ChangeMemo } from "./review_fingerprint.ts";

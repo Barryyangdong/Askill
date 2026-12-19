@@ -2,6 +2,7 @@
  * 模式的当日账本和次日计划。账本是程序按规则逐日记的虚拟账户（常驻「模拟盘」标记），和真实成交、持仓分开：
  * 不进台账，不登记给 AI。次日计划是「按规则明天会怎么做」的清单，不是买卖建议；推算出来的日期带「约」，价位带「估」。
  */
+import { LeaderBadge } from "./ModeContrast";
 import { RefreshCw } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -277,7 +278,7 @@ export function ModePlan({ sim, latest = true, source = "", gateEnforce = null, 
                 <td className="px-3 py-1.5 text-left text-3">{c.order}</td>
                 <td className="px-2 py-1.5 text-left"><StockLink code={c.code} name={c.name} showCode meta={{ date: c.event_date }} />{c.deferred && <span className="ml-1.5 text-micro text-warn">顺延</span>}{c.note && <span className="block text-micro text-3">{c.note}</span>}</td>
                 <td className="whitespace-nowrap px-2 py-1.5 text-left text-2">{sourceText(c)}</td>
-                <td className="px-2 py-1.5 text-left text-2">{c.rank_text}{c.rank_value !== null && <span className="num ml-1 text-3">（{indValueText(c.rank_value, indicators.find((i) => i.id === c.rank_by))}）</span>}</td>
+                <td className="px-2 py-1.5 text-left text-2"><LeaderBadge info={c.leader_history}/>{c.rank_text}{c.rank_value !== null && <span className="num ml-1 text-3">（{indValueText(c.rank_value, indicators.find((i) => i.id === c.rank_by))}）</span>}</td>
                 <td className={cn(TD, "whitespace-nowrap text-2")}>{c.buy_at}</td>
                 <td className={cn(TD, "whitespace-nowrap pr-3 text-1")}><span className="mr-1 text-micro text-3">估</span>{fmtMoney(c.planned_amount)}
                   {c.capacity != null && <span className="block text-micro text-3">{c.capacity > 0 ? `容量上限 ${fmtMoney(c.capacity)}` : "成交额不足或缺失"}</span>}

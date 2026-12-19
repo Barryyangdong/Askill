@@ -85,7 +85,7 @@ export interface TacticAst {
   timing: ConditionGroup;
   theme: ConditionGroup;
   stock: ConditionGroup;
-  rank: { by: string; param?: number; dir: "desc" | "asc"; top: number; dedupe?: "passed" | "ranked" | "none"; skip_prev_selected: boolean };
+  rank: { by: string; limit_tiers?: boolean; param?: number; dir: "desc" | "asc"; top: number; dedupe?: "passed" | "ranked" | "none"; skip_prev_selected: boolean };
   /** 盘中买点组，最多 5 组，任一组满足即买。老版本的战法里没有这个字段 */
   buy_groups?: BuyGroup[];
   /** intraday = T+1 盘中按买点组买（触发后下一分钟的开盘价）；填了买点组时一律是它 */
@@ -149,7 +149,9 @@ export interface TacticSampleTier {
   float_return_pct: number | null;
 }
 
+export interface LeaderHistory { theme: string; date: string; days_ago: number; snapshot: string }
 export interface TacticSample {
+  leader_history?: LeaderHistory | null;
   rank?: number | null;
   signal_time?: number | null;
   sell_time?: number | null;
@@ -380,8 +382,11 @@ export interface ModeStrategyRow {
   timing_blocked_days: number; rejected_conditions: TacticReport["rejected_conditions"];
 }
 export interface ModeSample {
+  rank_tier?:string; rank_by?:string; rank_top?:number; leader_history?:LeaderHistory | null;
+  buy_at?:string; sell_at?:string; available_budget?:number; minimum_cost?:number; constraint?:string; reserved_other?:number;
+  occupied?:{name:string;code:string;strategy:number;buy_date:string|null}[];
   budget?:number; capacity_limited?:boolean; slots_before?:number; cash_before?:number; decision_day?:string;
-  difference_day?:string; alternate?:{status_label:string;buy_date:string|null;shares:number|null;amount:number|null;sell_date:string|null;pnl:number|null};
+  difference_day?:string; alternate?:{buy_at?:string;sell_at?:string;buy_price?:number|null;sell_price?:number|null;status_label:string;buy_date:string|null;shares:number|null;amount:number|null;sell_date:string|null;pnl:number|null};
   event_date: string; code: string; name: string;
   /** 模式里第几条战法（从 0 数） */
   strategy: number; strategy_name: string; strategy_id: string | null; strategy_version: number | null;
@@ -414,7 +419,9 @@ export interface ModeStress {
 }
 
 export interface ModeReport {
-  contrast?:{axis:string;label:string;changed:number;total:number;final:number;first:ModeSample|null;through:string};
+  attribution?: {closed_wins:number; gross_profit:number; top_wins:{code:string;name:string;sell_date:string;pnl:number;strategy?:number;strategy_name?:string}[]};
+  rank_cut_summary?: {total:number;shown:number;limit:number};
+  contrast?:{drawdown?:number;path?:number[];base_buys?:number;buys?:number;axis:string;label:string;changed:number;total:number;final:number;first:ModeSample|null;through:string};
   execution_stress?: ModeStress;
   header: TacticReport["header"];
   mode: ResolvedMode;
@@ -529,6 +536,7 @@ export interface SimSkip { code: string; name: string; strategy: number; strateg
 export interface PlanCandidate {
   capacity?: number | null;
   order: number; code: string; name: string; strategy: number; strategy_name: string; strategy_id: string | null; strategy_version: number | null;
+  leader_history?:LeaderHistory | null;
   event_date: string; rank_in_strategy: number | null; rank_by: string; rank_by_label: string; rank_dir: "desc" | "asc"; rank_value: number | null; rank_text: string;
   buy_at: string; planned_amount: number; themes: string[] | null; deferred: boolean; note: string | null;
 }
@@ -878,7 +886,7 @@ export const tacticsApi = {
   modeRestore: (id: string) => post<{ ok: true; view: TacticsView }>({ action: "mode_restore", id }),
   modePurge: (id: string) => post<{ ok: true; view: TacticsView }>({ action: "mode_purge", id }),
   modeRunCancel: (runId: string) => post<CancelResult>({ action: "mode_run_cancel", run_id: runId }),
-  modeRunSamples: (runId: string, q: SampleQuery & {trace?:boolean;term?:string;start?:string;end?:string;changes?:boolean;limited?:boolean} = {}, signal?: AbortSignal) => post<SamplePage<ModeSample>>({ action: "mode_run_samples", run_id: runId, ...q }, signal),
+  modeRunSamples: (runId: string, q: SampleQuery & {trace?:boolean;include_cuts?:boolean;term?:string;start?:string;end?:string;changes?:boolean;limited?:boolean} = {}, signal?: AbortSignal) => post<SamplePage<ModeSample>>({ action: "mode_run_samples", run_id: runId, ...q }, signal),
   modeRunCsv: (runId: string, q: Pick<SampleQuery, "filter" | "sort"> = {}) => post<CsvFile>({ action: "mode_run_csv", run_id: runId, ...q }),
   /** 启用记账要给开始记账日和初始资金；停用只传 enabled: false */
   modeToggle: (id: string, req: { enabled: false } | { enabled: true; start: string; capital: number; commission_bps?: number; slippage_pct?: number }) =>

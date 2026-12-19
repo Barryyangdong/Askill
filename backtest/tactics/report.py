@@ -502,6 +502,8 @@ def build(engine: Engine, t: dict, oos_ratio: float, *, consume: bool = False) -
                                 "buy_price": _r(s.buy_px, 3), "buy_time": s.buy_time, "buy_group": s.buy_group,
                                 "theme": s.theme, "signal_time": s.signal_time, "rank": s.rank,
                                 "buy_day_amount": s.buy_amount, "open_auction_amount": _r(s.open_amount)}
+        if s.leader_history:
+            view["leader_history"] = s.leader_history
         if isinstance(engine, _ResearchEngine):
             probes = engine.controls[(s.event_date, s.code)]
             view["controls"] = {k: {"code": p.code, "status": p.status, "return_pct": _r(p.ret)}

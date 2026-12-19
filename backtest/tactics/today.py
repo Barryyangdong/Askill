@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from backtest.tactics import extras, report
-from backtest.tactics.ast import catalog, normalize, render_text, validate
+from backtest.tactics.ast import normalize, rank_label, render_text, validate
 from backtest.tactics.engine import NEVER, WARMUP_DAYS, Compiled, Config, DayCtx, Engine, compare
 from backtest.tactics.report import Refused
 
@@ -71,6 +71,8 @@ def why_missing(engine: Engine, c: Compiled, ctx: DayCtx, code: str) -> str:
         return "预热的交易日不够，取不到 T−1 / T−2 日"
     if target.date < c.valid_from:
         return "本机面板里没有这个读数的数据" if c.valid_from == NEVER else f"本机从 {c.valid_from} 起才有这个读数"
+    if c.ind == "theme_recent_leader":
+        return f"近 {c.param} 个交易日的题材成分或龙一记录不全，不能用今天的名单补算"
     special = extras.active().missing_reason(c.ind, code, target.date, c.value)
     if special:
         return special
@@ -92,7 +94,13 @@ def basis(engine: Engine, ctx: DayCtx, code: str) -> list[dict]:
         tag = engine.signal_theme(ctx, code)
         for c in engine.theme:
             v = engine.value(c, code, tag)
-            lines.append(_line(f"择题材（{tag}）" if tag else "择题材", "require", c, v, compare(v, c.op, c.value)))
+            line = _line(f"择题材（{tag}）" if tag else "择题材", "require", c, v, compare(v, c.op, c.value))
+            if c.ind == "theme_recent_leader" and v and c.value:
+                evidence = engine.leader_evidence(ctx, code)
+                if evidence:
+                    age = f"距选股日 {evidence['days_ago']} 个交易日" if evidence["days_ago"] else "选股日"
+                    line["value"] = f"是 · {evidence['date']} 龙一（{age}） · 成分快照 {evidence['snapshot']}"
+            lines.append(line)
     for c in engine.stock:
         v = engine.value(c, code)
         lines.append(_line("择股", "require", c, v, compare(v, c.op, c.value)))
@@ -108,19 +116,14 @@ def missing_conditions(engine: Engine, ctx: DayCtx, code: str) -> list[dict]:
                 out.append({"section": section, "condition": c.text, "reason": why_missing(engine, c, ctx, code)})
     if engine.theme:
         if not tags:
-            out.append({"section": "择题材", "condition": "所属题材", "reason": "这一天没有这只股票的题材数据（没有成分快照，或它涨停了但不在涨停池快照里）"})
+            reason = ("没有可用的当日成分或题材记录，无法追踪历史龙一" if engine.leader_rules
+                      else "这一天没有这只股票的题材数据（没有成分快照，或它涨停了但不在涨停池快照里）")
+            out.append({"section": "择题材", "condition": "所属题材", "reason": reason})
         else:
             for c in engine.theme:
                 if any(engine.value(c, code, t) is None for t in tags):
                     out.append({"section": "择题材", "condition": c.text, "reason": why_missing(engine, c, ctx, code)})
     return out
-
-
-def _rank_label(t: dict) -> str:
-    rank = t["rank"]
-    spec = catalog()[rank["by"]]
-    label = spec["label"].replace("N", str(rank.get("param")), 1) if spec.get("param") and rank.get("param") else spec["label"]
-    return f"按「{label}」{'从大到小' if rank['dir'] == 'desc' else '从小到大'}"
 
 
 def today_picks(req: dict, *, root: Optional[Path] = None, today: Optional[date] = None) -> dict:
@@ -186,7 +189,7 @@ def picks_from_context(req: dict, status: dict, days: list[str], target: str, en
     unknown_rank = set(rank_missing)
     missing.extend(rank_missing)
     picks, cut = order[:rank["top"]], order[rank["top"]:]
-    rank_label = _rank_label(t)
+    ranking = rank_label(rank)
     name_of = lambda code: ctx.rows[code]["name"]  # noqa: E731
 
     timing_lines: list[dict] = []
@@ -194,19 +197,23 @@ def picks_from_context(req: dict, status: dict, days: list[str], target: str, en
         v = engine.value(c, None)
         timing_lines.append({"condition": c.text, "value": show(c, v), "ok": compare(v, c.op, c.value),
                              "reason": why_missing(engine, c, ctx, "") if v is None else None})
-    rank_spec = engine.rank
+    def rank_details(code: str) -> tuple[Compiled, str]:
+        ind, value, tier = engine.rank_reading(code)
+        spec = engine.rank_pct if engine.rank_pct and ind == "pct" else engine.rank
+        return spec, (tier + " · " if tier else "") + show(spec, value)
+
     out_picks = []
     for n, (code, v) in enumerate(picks):
         out_picks.append({
             "order": n + 1, "code": code, "name": name_of(code), "theme": engine.signal_theme(ctx, code),
-            "rank_value": None if v is None else round(float(v), 4), "rank_shown": show(rank_spec, v),
-            "rank_text": f"{rank_label}排在第 {n + 1} 名",
+            "rank_value": None if v is None else round(float(v), 4), "rank_shown": rank_details(code)[1],
+            "rank_text": f"分档第 {n + 1} 名" if rank.get("limit_tiers") else f"{ranking}排在第 {n + 1} 名",
             "basis": basis(engine, ctx, code),
         })
     by_condition: dict[str, int] = {}
     missing_rows: list[dict] = []
     for code in sorted(missing):
-        conds = ([{"section": "排序", "condition": rank_label, "reason": why_missing(engine, rank_spec, ctx, code)}]
+        conds = ([{"section": "排序", "condition": ranking, "reason": why_missing(engine, rank_details(code)[0], ctx, code)}]
                  if code in unknown_rank else missing_conditions(engine, ctx, code))
         if timing is None:
             conds.extend({"section": "择时", "condition": x["condition"], "reason": x["reason"]}
@@ -253,7 +260,7 @@ def picks_from_context(req: dict, status: dict, days: list[str], target: str, en
         row = ctx.rows.get(code)
         place = next((i + 1 for i, pair in enumerate(order) if pair[0] == code), None)
         details = basis(engine, ctx, code) if row and not row["halt"] else []
-        shown = show(rank_spec, engine.value(rank_spec, code)) if row and not row["halt"] else "缺数据"
+        shown = rank_details(code)[1] if row and not row["halt"] else "缺数据"
         if not row:
             state, reason = "无行情", "当日面板中没有这只股票"
         elif row["halt"]:
@@ -261,14 +268,14 @@ def picks_from_context(req: dict, status: dict, days: list[str], target: str, en
         elif timing is False:
             state, reason = "择时未通过", "当日市场条件未满足"
         elif code in unknown_rank:
-            state, reason = "排序缺数据", why_missing(engine, rank_spec, ctx, code)
+            state, reason = "排序缺数据", why_missing(engine, rank_details(code)[0], ctx, code)
         elif code in missing:
             gaps = missing_conditions(engine, ctx, code)
             state = "条件缺数据"
             reason = "择时条件缺数据" if timing is None else "、".join(x["condition"] for x in gaps) or "条件无法判断"
         elif place is not None:
             state = "入选" if place <= rank["top"] else "排名落选"
-            reason = f"{rank_label}第 {place} 名，取前 {rank['top']} 只"
+            reason = f"{ranking}第 {place} 名，取前 {rank['top']} 只"
         elif code in passed:
             state, reason = "去重", dedupe_label
         else:
@@ -283,7 +290,7 @@ def picks_from_context(req: dict, status: dict, days: list[str], target: str, en
         "date": target, "panel": {"first": days[0], "last": days[-1]},
         "tactic_name": t["name"], "rules_text": render_text(t, strict=req.get("execution", "strict") == "strict"),
         "timing": {"result": timing, "mode": t["timing"]["mode"], "items": timing_lines},
-        "rank": {"text": f"{'先去掉' + dedupe_label + '的，再' if rank['skip_prev_selected'] else ''}{rank_label}取前 {rank['top']} 只",
+        "rank": {"text": f"{'先去掉' + dedupe_label + '的，再' if rank['skip_prev_selected'] else ''}{ranking}取前 {rank['top']} 只",
                  "top": rank["top"], "skip_prev_selected": rank["skip_prev_selected"],
                  "dedupe": rank.get("dedupe") or ("passed" if rank["skip_prev_selected"] else "none")},
         "buy_at": FILL_TEXT.get(t["fill"]["at"], "下一个交易日"),
@@ -291,7 +298,7 @@ def picks_from_context(req: dict, status: dict, days: list[str], target: str, en
         "counts": {"stocks": live, "passed": len(passed), "missing": len(missing), "consecutive": len(passed) - len(fresh),
                    "rank_cut": len(cut), "picked": len(out_picks)},
         "consecutive": [{"code": c, "name": name_of(c)} for c in sorted(set(passed) - set(fresh))][:MAX_LISTED],
-        "rank_cut": [{"code": c, "name": name_of(c), "rank_shown": show(rank_spec, v)} for c, v in cut[:MAX_LISTED]],
+        "rank_cut": [{"code": c, "name": name_of(c), "rank_shown": rank_details(c)[1]} for c, _ in cut[:MAX_LISTED]],
         "missing": missing_rows,
         "missing_by_condition": [{"condition": k, "count": v} for k, v in sorted(by_condition.items(), key=lambda kv: (-kv[1], kv[0]))],
         "notes": notes,

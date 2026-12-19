@@ -1,9 +1,12 @@
+import { ContrastPicker } from "./ModeContrast";
+import type { StrategyRef, TacticsView } from "@/lib/tactics";
+import { ModeComposer, toggleCard } from "./ModeComposer";
 /**
  * 模式编辑器：右侧抽屉。战法分配、仓位档位、名额、候选、风控规则；保存即生成新版本。
  * 填得对不对由服务端（Python 的 mode_validate）判，错误逐条显示在对应位置。条件行和战法编辑器用同一个组件。
  */
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Plus, Trash2, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Layers3, Plus, Trash2, X } from "lucide-react";
 
 import { isImeComposing } from "../../../core/lib/hotkeys";
 import { DEFAULT_MODE_RUN_SETTINGS, type ModeRunSettings, type PanelStatus } from "@/lib/tactics";
@@ -497,6 +500,11 @@ export function ModeEditorForm({ form, indicators, tactics, presets, errors, onF
 }
 
 export interface ModeEditorProps {
+  desk?: {
+    view:TacticsView; firstToggle?:StrategyRef; overlay:boolean;
+    inspect:(ref:StrategyRef)=>void;
+    render:(panel:ReactNode,refs:StrategyRef[],toggle:(ref:StrategyRef)=>void,busy:boolean)=>ReactNode;
+  };
   title: string;
   /** 新建时是 0 */
   version: number;
@@ -521,7 +529,7 @@ export interface ModeEditorProps {
   onClose: () => void;
 }
 
-export function ModeEditor({ title, version, initial, indicators, tactics, presets: allPresets, booking, fromTactic, addedTactic, onRunOnly, gateDefault, settings = DEFAULT_MODE_RUN_SETTINGS, panel, hide, onSave, onClose }: ModeEditorProps) {
+export function ModeEditor({ desk, title, version, initial, indicators, tactics, presets: allPresets, booking, fromTactic, addedTactic, onRunOnly, gateDefault, settings = DEFAULT_MODE_RUN_SETTINGS, panel, hide, onSave, onClose }: ModeEditorProps) {
   const presets = useMemo(() => comparisonRows(allPresets).map(row => row.preset), [allPresets]);
   const privacy = usePrivacyMode().on;
   const [run, setRun] = useState(settings);
@@ -532,11 +540,11 @@ export function ModeEditor({ title, version, initial, indicators, tactics, prese
   const catalog = useMemo(() => catalogOf(indicators), [indicators]);
   const [start] = useState(() => {
     const draft = specToForm(initial, gateDefault);
-    if (version || draft.strategies.length) return draft;
+    if (desk || version || draft.strategies.length) return draft;
     const ref = firstModeRef(tactics, presets);
     return ref ? { ...draft, name: draft.name || modeSource(ref, tactics, presets)!.name, strategies: [newStrategy(ref)] } : draft;
   });
-  const [form, setForm] = useState<ModeForm>(start);
+  const [form, setForm] = useState<ModeForm>(()=>desk?.firstToggle ? toggleCard(start,desk.firstToggle) : start);
   const [tab, setTab] = useState<"quick" | "full">("quick");
   const body = useRef<HTMLDivElement>(null);
   const [errors, setErrors] = useState<TacticError[]>([]);
@@ -560,7 +568,7 @@ export function ModeEditor({ title, version, initial, indicators, tactics, prese
   };
   const tryClose = () => { if (unsaved && !busy) setAsking(true); else if (!busy) onClose(); };
   const closeRef = useRef(tryClose);
-  closeRef.current = tryClose;
+  closeRef.current = desk?.overlay ? () => {} : tryClose;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !isImeComposing(e)) closeRef.current(); };
     window.addEventListener("keydown", onKey);
@@ -586,6 +594,42 @@ export function ModeEditor({ title, version, initial, indicators, tactics, prese
     catch (e) { setFailed(e instanceof Error ? e.message : "没存上"); }
     finally { setBusy(false); }
   };
+  if (desk) {
+    const enabled = form.strategies.filter(s => s.enabled);
+    const unavailable = enabled.some(s=>!modeSource(s.ref,tactics,presets));
+    const invalid = !canStart || !form.name.trim() || invalidAmount || unavailable ||
+      !Number.isInteger(Number(form.max_holdings)) || Number(form.max_holdings)<1 || Number(form.max_holdings)>50 ||
+      enabled.reduce((n,s)=>n+Number(s.reserve),0)>10.000000001;
+    const panelNode = <section className="td-draft" aria-label="模式草稿">
+      <header className="td-title"><Layers3 size={18}/><h2>{title}</h2>
+        <span>{version ? dirty ? "保存为 v"+(version+1) : "v"+version : "草稿"}</span>
+        <button type="button" aria-label="关闭模式草稿" onClick={tryClose}><X size={18}/></button></header>
+      <div ref={body} inert={busy || asking}>
+        <div className="td-edit-head"><Tabs<"quick"|"full"> variant="segment" size="sm" value={tab} label="模式设置"
+          options={[{key:"quick",label:"组合分配"},{key:"full",label:"高级规则"}]} onChange={setTab}/>
+          <small>{form.tiers.length} 档择时 · {form.risk.length} 条风控</small>
+        </div>
+        {addedRef && form.strategies.some(s=>refKey(s.ref)===refKey(addedRef)) && <p role="status">已加入「{addedTactic}」，保存后生效。</p>}
+        {tab==="quick" ? <ModeComposer form={form} view={desk.view} onForm={onForm} {...moneyProps} inspect={desk.inspect}/> :
+          <div className="td-advanced"><ModeEditorForm form={form} indicators={indicators} tactics={tactics} presets={presets} errors={errors} onForm={onForm}/></div>}
+        <ContrastPicker value={run.contrast} change={contrast=>setRun({...run,contrast})}/>
+        <CreationRun settings={run} panel={panel} onChange={value=>setRun({...run,...value})}/>
+      </div>
+      <div className="td-confirm">
+        {asking ? <><span role="alert">放弃未保存的改动？</span>
+          <Button variant="danger" size="sm" onClick={onClose}>放弃改动</Button><Button size="sm" onClick={()=>setAsking(false)}>接着改</Button></> : <>
+          {failed && <Notice role="alert" tone="error">{failed}</Notice>}
+          {errors.length>0 && <Errors items={[...new Set(errors.map(e=>e.message))]}/>}
+          {(invalidAmount || unavailable || blocked || booking) && <p role="status">{invalidAmount?"本金范围为 1 万至 10 亿元":unavailable?"请移除或停用不可用的战法":blocked ?? "保存新版本将从起始日重算模拟账本"}</p>}
+          <Button size="sm" variant="ghost" disabled={busy} onClick={tryClose}>取消</Button>
+          <Button size="sm" variant={blocked?"primary":"secondary"} disabled={busy || invalid || (!!version && !dirty)} onClick={()=>void save(false)}>{version?"保存为新版本":"保存模式"}</Button>
+          {!blocked && <Button size="sm" variant="primary" loading={busy} disabled={busy || invalid || (!!version && !dirty && !runOnly)} onClick={()=>void save(true)}>{runOnly?"按当前设置回测":"保存并回测模式"}</Button>}
+        </>}
+      </div>
+      <small>{MODE_FOOTNOTE}</small>
+    </section>;
+    return desk.render(panelNode,form.strategies.flatMap(s=>s.ref?[s.ref]:[]),ref=>onForm(toggleCard(form,ref)),busy || asking);
+  }
   return (
     <>
       <div className="tc-scrim" onClick={tryClose} />

@@ -6,9 +6,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 
-import { storageGet, storageSet } from "@/lib/storage";
-import { labApi } from "@/lib/tacticLab";
-import { DEFAULT_RUN_SETTINGS, tacticsApi, type PanelUpdating, type RunOwner, type RunSettings, type RunSummary, type TacticAst, type TacticError, type TacticsView } from "@/lib/tactics";
+import { readTacticSettings, rememberTacticSettings, saveTacticDraft } from "./tacticSubmission";
+import { tacticsApi, type PanelUpdating, type RunOwner, type RunSettings, type RunSummary, type TacticAst, type TacticError, type TacticsView } from "@/lib/tactics";
 import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import { TacticDetail, type DetailTarget } from "./Detail";
@@ -18,10 +17,7 @@ import { ModeReturn, SourceMode, modeHome } from "./ModeReturn";
 import { reportTarget } from "./studio";
 import { firstPreset, TacticLibrary, type LibraryTab, type Selection } from "./Library";
 import { emptyTactic } from "./editorModel";
-import { parseSettings } from "./settingsModel";
 import { fetchTacticsView, useSharedTacticsView } from "./tacticsViewQuery";
-
-const SETTINGS_KEY = "tactics-run-settings";
 
 /** 面板在补时多久看一次：补到最近交易日 4 秒一次；回补历史、推断出来的 20 秒一次 */
 export function panelPollMs(up: PanelUpdating): number {
@@ -63,7 +59,7 @@ export function TacticsTab() {
   const { key: routeKey } = useLocation();
   const currentRoute = useRef(routeKey);
   useEffect(() => { currentRoute.current = routeKey; }, [routeKey]);
-  const [settings, setSettingsState] = useState<RunSettings>(() => parseSettings(storageGet(SETTINGS_KEY), { ...DEFAULT_RUN_SETTINGS, range: { months:12 } }));
+  const [settings, setSettingsState] = useState<RunSettings>(readTacticSettings);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [notice, setNotice] = useState<{ id: string; node: ReactNode } | null>(null);
   const [history, setHistory] = useState<{ key: string; runs: RunSummary[]; error?: string } | null>(null);
@@ -95,7 +91,7 @@ export function TacticsTab() {
     return () => clearTimeout(timer);
   }, [view, load]);
 
-  const setSettings = (s: RunSettings) => { setSettingsState(s); storageSet(SETTINGS_KEY, JSON.stringify(s)); };
+  const setSettings = (s: RunSettings) => { setSettingsState(s); rememberTacticSettings(s); };
   const patch = (set: Record<string, string | null>) => setParams((previous) => {
     const next = new URLSearchParams(previous);
     if ("tactic" in set || "preset" in set) next.delete("version");
@@ -196,20 +192,9 @@ export function TacticsTab() {
   };
   const save = async (tactic: TacticAst, draft: RunSettings, runNow: boolean): Promise<TacticError[]> => {
     if (!editing) return [];
-    const r = await tacticsApi.save({ ...(editing.id ? { id: editing.id } : {}), base_version: editing.version, tactic });
+    const r = await saveTacticDraft(editing.id, editing.version, tactic, draft, runNow);
     if (!r.ok) return r.errors;
-    // 保存和申请回测是两步。第二步失败也要切到刚存好的版本，避免重复保存或误跑原战法。
-    const source = { kind: "tactic" as const, id: r.id, version: r.version };
-    const target = { tactic_id: r.id, version: r.version };
-    let job: Awaited<ReturnType<typeof tacticsApi.run>> | undefined;
-    let reason = "";
-    if (runNow) {
-      try {
-        const check = await labApi.preflight(target, draft);
-        if (check.ready) job = await tacticsApi.run(target, draft);
-        else reason = check.blockers.join("。") || "回测数据暂不可用。";
-      } catch (e) { reason = e instanceof Error ? e.message : "请刷新并核对回测状态。"; }
-    }
+    const { source, job, reason } = r;
     if (!alive.current) return [];
     setEditing(null);
     if (job?.status === "running") track(job.run_id, source);

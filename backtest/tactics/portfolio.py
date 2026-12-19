@@ -463,6 +463,8 @@ class Simulator:
                  capital: float = DEFAULT_CAPITAL):
         """mode 必须已经 normalize_mode 过。"""
         self.mode = mode
+        self.keep_rank_cut = False
+        self.rank_cut: list[dict] = []
         self.relax_slots = False  # 对照只跳过名额检查，等分金额仍按原定持股数
         base = config or Config()
         self.cfg = Config(commission=base.commission, slippage=base.slippage, ex_right="adjust", strict=base.strict)
@@ -776,6 +778,7 @@ class Simulator:
         excess = None if leg.bench is None or ret is None else ret - leg.bench
         rec = self.samples[pos.rec]
         rec.update({"status": "counted", "status_label": FUNNEL_LABEL["counted"], "sell_date": today,
+                    "sell_at": "开盘" if leg.sell_at == "open" else "盘中或收盘",
                     "sell_price": _r(leg.sell_px, 3), "exit_reason": reason, "return_pct": _r(ret),
                     "excess_pct": _r(excess), "pnl": _r(pnl), "holding": False, "hold_days": pos.age,
                     "shares_sold": pos.shares, "dividends": _r(pos.dividends), "sell_commission": _r(fee),
@@ -854,22 +857,32 @@ class Simulator:
                 engine._fills.pop((s.code, ctx.idx), None)
                 self._drop(c, "no_open")
                 continue
+            def blocked_by(positions: list[Position]) -> None:
+                # 只读当时仍占名额的头寸，交易日结束前的成交不回填。
+                self.samples[c.rec]["occupied"] = [
+                    {"name": p.sample.name, "code": p.sample.code, "strategy": p.si,
+                     "buy_date": p.sample.buy_date} for p in positions[:3]]
             if any(p.sample.code == s.code for p in held):
+                blocked_by([p for p in held if p.sample.code == s.code])
                 self._drop(c, "already_held")
                 continue
             if not self.relax_slots and free_at_start <= 0:
+                blocked_by(held)
                 self._drop(c, "slot_full")
                 continue
             if not self.relax_slots and mode["max_holdings"] - len(held) <= 0:
+                blocked_by(held)
                 self._drop(c, "crowded")
                 continue
             limit = mode["max_per_theme"]
             if limit is not None and c.themes:
                 tags = set(c.themes)
                 if sum(1 for p in held if tags & set(p.themes)) >= limit:
+                    blocked_by([p for p in held if tags.intersection(p.themes)])
                     self._drop(c, "theme_full")
                     continue
-            room = day_cap / 10 * ref - sum(p.basis for p in held) - self._reserved_for_others(c.si, held, ref)
+            reserved = self._reserved_for_others(c.si, held, ref)
+            room = day_cap / 10 * ref - sum(p.basis for p in held) - reserved
             amount = min(self.lot_amount(c.si, day_cap, ref), room, self.cash)
             prior = engine._ctx(1)
             prior_value = (prior.rows.get(s.code) or {}).get("amt") if prior is not None else None
@@ -890,7 +903,18 @@ class Simulator:
             shares = int(math.floor(amount / unit_cost / lot + 1e-9)) * lot if amount > 0 and unit_cost > 0 else 0
             while shares >= least and px * shares * other + self._commission(px * shares) > amount + 1e-6:
                 shares -= lot                                  # 佣金不到 5 元按 5 元收，可能要少买一手
+            rec["available_budget"] = _r(max(amount, 0.0))
             if shares < least:
+                minimum = px * least * other + self._commission(px * least)
+                rec.update({"minimum_cost": _r(minimum), "reserved_other": _r(reserved)})
+                if rec["capacity_limited"]:
+                    rec["constraint"] = "成交额上限"
+                elif self.cash <= room and self.cash <= self.lot_amount(c.si, day_cap, ref):
+                    rec["constraint"] = "可用现金"
+                elif room < self.lot_amount(c.si, day_cap, ref):
+                    rec["constraint"] = "为其他战法预留" if reserved and room + reserved >= minimum else "剩余仓位"
+                else:
+                    rec["constraint"] = "单只预算"
                 engine._fills.pop((s.code, ctx.idx), None)
                 self._drop(c, "no_quota")
                 continue
@@ -906,7 +930,7 @@ class Simulator:
             rec = self.samples[c.rec]
             rec.update({"status": "holding", "status_label": FUNNEL_LABEL["holding"], "buy_date": ctx.date,
                         "buy_price": _r(px, 3), "shares": shares, "amount": _r(cost), "buy_commission": _r(fee),
-                        "buy_time": s.buy_time, "buy_group": s.buy_group,
+                        "buy_at": at, "buy_time": s.buy_time, "buy_group": s.buy_group,
                         "position_pct": _r(cost / ref * 100) if ref > 0 else None, "holding": True})
             self.buys_today.append({"code": s.code, "name": s.name, "strategy": c.si, "strategy_name": rec["strategy_name"],
                                     "event_date": s.event_date, "price": _r(px, 3), "shares": shares, "amount": _r(cost),
@@ -934,6 +958,18 @@ class Simulator:
         if self._unknown_market and self.as_of is not None:
             self._note_missing(what, self.as_of)
         return hit
+
+    def _ranking(self, i: int, ctx: DayCtx, code: str) -> dict:
+        engine = self.engines[i]
+        metric, value, tier = engine.rank_reading(code)
+        basis: dict[str, Any] = {"rank_by": metric, "rank_value": _r(value, 4) if isinstance(value, (int, float)) else None}
+        if tier:
+            basis["rank_tier"] = tier
+        if engine.theme or engine.stock:
+            evidence = engine.leader_evidence(ctx, code)
+            if evidence:
+                basis["leader_history"] = evidence
+        return basis
 
     def _select(self, ctxs: dict[int, DayCtx], ctx: DayCtx) -> None:
         mode = self.mode
@@ -971,6 +1007,19 @@ class Simulator:
             self.screening.append({"index": i, "name": _strategy_label(spec), "shortlist": len(fresh),
                                    "missing": engine.funnel["missing"] - missing, "reason": reason})
             cap = len(fresh) if spec["pick_cap"] == "auto" else int(spec["pick_cap"])
+            # 不把未入围的票送入撮合、样本分母或次日计划。只保存紧邻门槛的备选。
+            if self.keep_rank_cut and len(self.rank_cut) < MAX_CUT_ROWS:
+                top = engine.t["rank"]["top"]
+                for code, (rank, _) in engine.rank_by_code.items():
+                    if rank <= top:
+                        continue
+                    if rank > top + 3 or len(self.rank_cut) >= MAX_CUT_ROWS:
+                        break
+                    self.rank_cut.append({
+                        "event_date": ctx.date, "code": code, "name": ctxs[i].rows[code]["name"], "strategy": i,
+                        "strategy_name": _strategy_label(spec), "strategy_id": spec["id"], "strategy_version": spec["version"],
+                        "status": "rank_cut", "status_label": "排名未入围", "rank_in_strategy": rank,
+                        "rank_top": top, **self._ranking(i, ctxs[i], code)})
             mine: list[Candidate] = []
             for n, s in enumerate(fresh):
                 row = ctxs[i].rows[s.code]
@@ -978,12 +1027,13 @@ class Simulator:
                     themes: Optional[list[str]] = [s.theme] if s.theme else []
                 else:
                     themes = list(row["tags"]) if ctx.pool_available and row["tags"] else None
-                rank_value = engine.value(engine.rank, s.code)
+                ranking = self._ranking(i, ctxs[i], s.code)
+                rank_value = ranking["rank_value"]
                 self.samples.append({
                     "event_date": s.event_date, "code": s.code, "name": s.name, "strategy": i,
                     "strategy_name": _strategy_label(spec), "strategy_id": spec["id"], "strategy_version": spec["version"],
                     "status": "pending", "status_label": "等待买入", "rank_in_strategy": n + 1,
-                    "rank_value": _r(rank_value, 4) if isinstance(rank_value, (int, float)) else None,
+                    **ranking,
                     "themes": themes, "buy_date": None, "buy_price": None, "shares": None, "amount": None,
                     "position_pct": None, "sell_date": None, "sell_price": None, "exit_reason": None,
                     "return_pct": None, "excess_pct": None, "pnl": None, "holding": False,
@@ -1148,9 +1198,9 @@ class Simulator:
         for n, c in enumerate(self.pending):
             spec, engine = mode["strategies"][c.si], self.engines[c.si]
             rank = engine.t["rank"]
-            rank_spec = catalog()[rank["by"]]
-            label = rank_spec["label"].replace("N", str(rank.get("param")), 1) if rank.get("param") else rank_spec["label"]
             rec = self.samples[c.rec]
+            rank_spec = catalog()[rec.get("rank_by", rank["by"])]
+            label = rank_spec["label"].replace("N", str(rank.get("param")), 1) if rank.get("param") else rank_spec["label"]
             current = engine._ctx(0)
             turnover = (current.rows.get(c.sample.code) or {}).get("amt") if current is not None else None
             planned = self.lot_amount(c.si, cap, self.equity) if can_open else 0.0
@@ -1162,8 +1212,10 @@ class Simulator:
                 "order": n + 1, "code": c.sample.code, "name": c.sample.name, "strategy": c.si,
                 "strategy_name": _strategy_label(spec), "strategy_id": spec["id"], "strategy_version": spec["version"],
                 "event_date": c.sample.event_date, "rank_in_strategy": rec["rank_in_strategy"],
-                "rank_by": rank["by"], "rank_by_label": label, "rank_dir": rank["dir"], "rank_value": rec["rank_value"],
-                "rank_text": f"按「{label}」{'从大到小' if rank['dir'] == 'desc' else '从小到大'}排在该战法当天第 {rec['rank_in_strategy']} 名",
+                "rank_by": rec.get("rank_by", rank["by"]), "rank_by_label": label, "rank_dir": rank["dir"], "rank_value": rec["rank_value"],
+                "rank_text": (f"{rec['rank_tier']} · {label}降序 · 第 {rec['rank_in_strategy']} 名"
+                              if rec.get("rank_tier") else f"{ast.rank_label(rank)}排在该战法当天第 {rec['rank_in_strategy']} 名"),
+                **({"leader_history": rec["leader_history"]} if rec.get("leader_history") else {}),
                 "buy_at": {"open": "开盘", "close": "收盘"}.get(engine.t["fill"]["at"], "盘中买点"),
                 "planned_amount": _r(planned), "capacity": _r(capacity),
                 "themes": c.themes, "deferred": c.sample.event_date != self.as_of,
@@ -1365,6 +1417,17 @@ def _trade(rec: dict, order: int) -> dict:
     return {"ret": rec["_ret"], "excess": rec["_excess"], "event_date": rec["event_date"], "sell_date": rec["sell_date"], "order": (rec["buy_date"], order)}
 
 
+MAX_CUT_ROWS = 3000
+
+
+def _attribution(samples: list[dict]) -> dict:
+    wins = [r for r in samples if r["status"] == "counted" and (r.get("pnl") or 0) > 0]
+    wins.sort(key=lambda r: -r["pnl"])
+    return {"closed_wins": len(wins), "gross_profit": _r(sum(r["pnl"] for r in wins)),
+            "top_wins": [{k: r[k] for k in ("code", "name", "sell_date", "pnl", "strategy", "strategy_name")}
+                         for r in wins[:5]]}
+
+
 def build_report(sim: Simulator, oos_ratio: float, event_days: list[str]) -> dict:
     mode = sim.mode
     total_days = len(event_days)
@@ -1534,6 +1597,9 @@ def build_report(sim: Simulator, oos_ratio: float, event_days: list[str]) -> dic
                      "win_rate": _r(sum(1 for x in v if x > 0) / len(v) * 100),
                      "low_sample": len(v) < report.MIN_MONTH_SAMPLES} for m, v in sorted(monthly.items())],
         "strategies": strategies,
+        "attribution": _attribution(samples),
+        "rank_cut_rows": sim.rank_cut,
+        "rank_cut_summary": {"total": funnel["rank_cut"], "shown": len(sim.rank_cut), "limit": MAX_CUT_ROWS},
         "distribution": report.distribution(x["ret"] for x in trades),
         "split": split,
         "funnel": {
@@ -1589,6 +1655,7 @@ def run_mode_days(mode: dict, days: Iterable[dict], start: str, end: str, *, con
     """在给定的面板日序列上跑一次模式回测（days 按日期升序，可含 start 之前的预热日；end 之后的日子只用来跟踪没了结的持仓）。"""
     m = checked_mode(mode)
     sim = Simulator(m, config, starts, capital)
+    sim.keep_rank_cut = True
     ordered = list(columnar.as_light(days))
     before = [d["date"] for d in ordered if d["date"] < start]
     seed_day = before[-1] if before else None
@@ -1617,13 +1684,15 @@ def run_mode(req: dict, *, root: Optional[Path] = None, today: Optional[date] = 
     cfg = Config(commission=commission_bps / 10000, slippage=slippage_pct / 100)
 
     axis = req.get("contrast", "none")
-    labels = {"slots": "持股名额", "liquidity": "前日成交额限制", "theme": "同题材上限", "picks": "模式候选上限"}
+    labels = {"buy_clock": "买入日开盘与收盘互换", "sell_clock": "信号日收盘卖出", "expiry_clock": "到期开盘与收盘互换",
+              "slots": "持股名额", "liquidity": "前日成交额限制", "theme": "同题材上限", "picks": "模式候选上限"}
     if axis != "none" and (not isinstance(axis, str) or axis not in labels):
-        raise Refused("组合对照项无效", "每次只能放开一种约束")
+        raise Refused("组合对照项无效", "每次只能改变一项")
 
     def once() -> tuple[report.Prepared, Simulator, Optional[Simulator]]:
         prep = report.prepare(req.get("range"), root, today)
         sim = Simulator(m, cfg, prep.starts, capital)
+        sim.keep_rank_cut = True
         other = None
         if axis != "none":
             variant = copy.deepcopy(m)
@@ -1633,7 +1702,19 @@ def run_mode(req: dict, *, root: Optional[Path] = None, today: Optional[date] = 
                 variant["max_per_theme"] = None
             if axis == "picks":
                 variant["pick_cap"] = 10**9
+            for spec in variant["strategies"]:
+                if not spec["enabled"]:
+                    continue
+                tactic = spec["tactic"]
+                fill = tactic["fill"]
+                if axis == "buy_clock" and fill["at"] in ("open", "close") and not tactic.get("buy_groups"):
+                    fill["at"] = "close" if fill["at"] == "open" else "open"
+                if axis == "expiry_clock":
+                    tactic["expire_at"] = "close" if tactic["expire_at"] == "open" else "open"
             other = Simulator(variant, cfg, prep.starts, capital)
+            if axis == "sell_clock":
+                for engine in other.engines.values():
+                    engine.research_close_exits = True
             other.relax_slots = axis == "slots"
         for day in report.stream_days(prep.load_from, prep.days[-1], prep.days, root, minute=sim.needs_minute,
                                       minute_from=prep.start):
@@ -1663,9 +1744,15 @@ def run_mode(req: dict, *, root: Optional[Path] = None, today: Optional[date] = 
         changes = []
         for rec in main["samples"]:
             alt_row = variants[record_id(rec)]
-            if any(rec.get(k) != alt_row.get(k) for k in ("status", "buy_date", "shares", "sell_date", "pnl")):
-                rec["alternate"] = {k: alt_row.get(k) for k in ("status_label", "buy_date", "shares", "amount", "sell_date", "pnl")}
+            entry_diff = any(rec.get(k) != alt_row.get(k) for k in
+                             ("buy_date", "buy_at", "buy_price", "shares", "amount"))
+            if entry_diff or any(rec.get(k) != alt_row.get(k) for k in
+                                 ("status", "sell_date", "sell_at", "sell_price", "pnl")):
+                rec["alternate"] = {k: alt_row.get(k) for k in ("status_label", "buy_date", "buy_at", "buy_price", "shares", "amount", "sell_date", "sell_at", "sell_price", "pnl")}
                 dates = [r.get("decision_day") or r["event_date"] for r in (rec, alt_row)]
+                if not entry_diff and rec.get("buy_date"):
+                    sold = [r["sell_date"] for r in (rec, alt_row) if r.get("sell_date")]
+                    dates = sold or dates
                 if axis == "picks" and "mode_cap" in (rec["status"], alt_row["status"]):
                     dates.append(rec["event_date"])
                 rec["difference_day"] = min(dates)
@@ -1673,7 +1760,11 @@ def run_mode(req: dict, *, root: Optional[Path] = None, today: Optional[date] = 
         first = min(changes, key=lambda r: r["difference_day"], default=None)
         main["contrast"] = {"axis": axis, "label": labels[axis], "changed": len(changes),
                             "total": alt["capital"]["total_return_pct"], "final": alt["capital"]["final"],
-                            "first": first, "through": prep.in_range[-1]}
+                            "first": first, "through": prep.in_range[-1],
+                            "drawdown": alt["capital"]["max_drawdown"]["pct"],
+                            "buys": sum(bool(r["buy_date"] and r["buy_date"] <= prep.in_range[-1]) for r in alt["samples"]),
+                            "base_buys": sum(bool(r["buy_date"] and r["buy_date"] <= prep.in_range[-1]) for r in main["samples"]),
+                            "path": [p["equity"] for p in alt["curve"]]}
     header = report.header_of(prep, _costs(commission_bps, slippage_pct, capital))
     header["audit"] = report.audit_metadata(m, prep, cfg)
     return {

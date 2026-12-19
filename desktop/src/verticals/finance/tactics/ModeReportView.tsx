@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { fmtMoney, fmtPct, toneOf, type ModePreviousReport, type ModeReport, type ModeRunRecord, type ModeSample, type SamplePage } from "@/lib/tactics";
 import { Notice } from "@/components/ui/Notice";
 import { ModeTrace } from "./ModeTrace";
+import { ModeAttribution } from "./ModeAttribution";
 import { ModeStressView } from "./ModeStress";
 import { Panel } from "@/components/ui/Panel";
 import { Switch } from "@/components/ui/Switch";
@@ -28,11 +29,13 @@ import { rangeClamped } from "./reportModel";
 const ACTION: Record<string, string> = { unverified: "未验证 · 暂停新仓", no_new: "不开新仓", clear_all: "清仓", reduce_to: "减仓", sell_matched: "卖出满足条件的持仓" };
 
 /** `samplesFirst`：已经拿到的样本明细第一页（测试直接给；页面上不给，明细自己向服务端一页一页要） */
-export function ModeReportView({ record, defaultCompare = false, samplesFirst }: { record: ModeRunRecord; defaultCompare?: boolean; samplesFirst?: SamplePage<ModeSample> | null }) {
+export function ModeReportView({ record, defaultCompare = false, samplesFirst, hide }: { record: ModeRunRecord; defaultCompare?: boolean; samplesFirst?: SamplePage<ModeSample> | null; hide?: boolean }) {
   const report = record.report;
   const drill = useSampleDrill(record.run_id, samplesFirst);
   const cmp = modeCompareNote(record);
   const [compare, setCompare] = useState(defaultCompare);
+  const [drillTo, requestDrill] = useState<{ runId: string; status: string; seq: number }>();
+  if (hide) return <Panel title="模式报告"><p>隐私模式已隐藏报告。</p></Panel>;
   if (!report) return <Panel title="模式报告"><p className="text-body text-2">这次回测没有生成报告。</p></Panel>;
   const on = compare && cmp.available;
   const prev = on ? record.previous : null;
@@ -44,9 +47,14 @@ export function ModeReportView({ record, defaultCompare = false, samplesFirst }:
       <Head record={record} report={report} compare={on} onCompare={setCompare} cmp={cmp} tablesMissing={on && !pr} />
       <Config record={record} report={report} />
       <Capital report={report} prev={prev?.capital ?? null} prevFull={pr?.capital ?? null} />
+      <ModeAttribution key={record.run_id} report={report}
+        onDrill={status => requestDrill(last => ({ runId: record.run_id, status, seq: (last?.seq ?? 0) + 1 }))} />
       <StatsGrid stats={report.stats} deltas={deltas} title="单笔统计" meta="每笔买卖的净收益，已扣费用和滑点；资金收益看上面一排" />
-      <Impact report={report} prev={pr ? pr.position_impact : undefined} />
-      <ModeTrace key={record.run_id} id={record.run_id} report={report} />
+      {report.attribution && !on ? <details className="panel text-caption">
+        <summary className="cursor-pointer p-3 text-2">仓位影响与风控统计</summary>
+        <Impact report={report} />
+      </details> : <Impact report={report} prev={pr ? pr.position_impact : undefined} />}
+      <ModeTrace key={record.run_id} id={record.run_id} report={report} drillTo={drillTo?.runId === record.run_id ? drillTo : undefined} />
       <Curve report={report} />
       {report.execution_stress && <ModeStressView stress={report.execution_stress} />}
       <div className="grid min-w-0 gap-2 lg:grid-cols-2">

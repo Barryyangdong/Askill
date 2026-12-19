@@ -108,6 +108,19 @@ class Sample:
     buy_time: Optional[int] = None   # 盘中买入的时刻（HHMM）
     buy_group: Optional[int] = None  # 触发的是第几个买点组（从 0 数）
     legs: dict[int, Leg] = field(default_factory=dict)
+    leader_history: Optional[dict] = None  # 选股日冻结，后续换龙或换成分不重算
+
+
+@dataclass(slots=True)
+class ThemeDay:
+    idx: int
+    cum: float
+    in_pool: bool
+    date: str
+    kind: str
+    leader: Optional[str]
+    snapshot: Optional[str]     # None = 缺可靠记录。快照有效且 leader 为空才是当天确实无龙一。
+    gap_before: bool
 
 
 @dataclass
@@ -200,10 +213,13 @@ class Engine(Vector):
         """tactic 必须已校验并 normalize 过。starts：指标分组 → 本机实际起始日（None = 完全没有）。"""
         self.t = tactic
         self.cfg = config or Config()
+        # 仅供模式回测里的对照账户开启。不可在战法、账本或次日计划中配置。
+        self.research_close_exits = False
         self.starts = starts or {}
         self.pool_exclude = [self._compile(c) for c in tactic["pool_exclude"]]
         self.timing = [self._compile(c) for c in tactic["timing"]["items"]]
         self.theme = [self._compile(c) for c in tactic["theme"]["items"]] if tactic["scope"] == "theme" else []
+        self.leader_rules = [c for c in self.theme if c.ind == "theme_recent_leader"]
         self.stock = [self._compile(c) for c in tactic["stock"]["items"]]
         self.groups = [[self._compile(c) for c in g["items"]] for g in tactic.get("buy_groups") or []]
         rank = tactic["rank"]
@@ -211,6 +227,7 @@ class Engine(Vector):
         if rank.get("param") is not None:
             rank_cond["param"] = rank["param"]
         self.rank = self._compile(rank_cond)
+        self.rank_pct = self._compile({"ind": "pct", "op": ">=", "value": 0, "offset": 0}) if rank.get("limit_tiers") else None
         self.holds = sorted(tactic["hold_days"])
         self.exits = {e["type"]: e for e in tactic["exits"]}
         self.custom = [self._compile(c) for c in (self.exits.get("custom") or {}).get("items", [])]
@@ -224,7 +241,7 @@ class Engine(Vector):
         self._vec_day = -2
         self._pool_mask: Optional[np.ndarray] = None       # 最近一次筛选时没被股票池条件排除的股票（对照组的母体）
         self.stats = {"days": 0, "candidates": 0, "slow_days": 0, "direct_days": 0}
-        self.theme_hist: dict[str, deque] = {}
+        self.theme_hist: dict[str, deque[ThemeDay]] = {}
         self.idx = -1
         self.pending: list[Sample] = []
         self.open: list[Sample] = []
@@ -257,7 +274,10 @@ class Engine(Vector):
         out += [("择题材", c) for c in self.theme] + [("择股", c) for c in self.stock]
         out += [(f"盘中买点组 {i + 1}", c) for i, g in enumerate(self.groups) for c in g]
         out += [("自定义卖出条件", c) for c in self.custom if c.spec["layer"] != "holding"]
-        return out + [("排序依据", self.rank)]
+        out.append(("排序依据", self.rank))
+        if self.rank_pct:
+            out.append(("排序依据", self.rank_pct))
+        return out
 
     # ── 逐日 ──
 
@@ -306,11 +326,23 @@ class Engine(Vector):
             table = {r[0]: dict(zip(tcols, r)) for r in store.themes_rows(d) or []}
             by_code = member["by_code"]
             members = {name: member["themes"][name]["members"] for name in table if name in member["themes"]}
+            # 一组战法共用这份逐日历史。每个交易日用当时的成分与题材表，不能用今天的名单回推。
+            ref = table_raw.get("ref")
+            snapshot = ref if ref and ref == member.get("ref") else None
             for name, info in table.items():
                 th = self.theme_hist.get(name)
                 if th is None:
                     th = self.theme_hist[name] = deque(maxlen=HISTORY)
-                th.append((self.idx, info["cum"], bool(info["in_pool"])))
+                leader = info.get("leader")
+                if leader is None:
+                    known = "leader" in info and info.get("zt") == 0 and bool(members.get(name))
+                else:
+                    row = rows.get(leader)
+                    known = (row is not None and row["zt"] and not row["st"] and not row["halt"]
+                             and row["lb"] is not None and row["lb"] == info.get("leader_lb")
+                             and (info.get("zt") or 0) > 0 and leader in members.get(name, ()))
+                th.append(ThemeDay(self.idx, info["cum"], bool(info["in_pool"]), day["date"], info.get("kind", ""),
+                                   leader, snapshot if known else None, bool(day.get("gap_before"))))
         else:
             for tag, ms in themes.items():
                 known = all(m["lb"] is not None for m in ms)
@@ -358,6 +390,41 @@ class Engine(Vector):
         """归因、分时比较和退潮退出沿用满足筛选条件的最强题材。"""
         return ctx.cache.get(("signal_theme", code)) or self.primary(ctx, code)
 
+    def _recent_leaders(self, c: Compiled, ctx: DayCtx, tag: str, code: Optional[str]) -> Optional[dict[str, ThemeDay]]:
+        """同一题材近 N 日每只龙一最近一次的证据。窗口不完整时不能判否，也不拿残缺窗口判是。"""
+        if not ctx.modern or not code or tag not in ctx.by_code.get(code, ()) or code not in ctx.members.get(tag, ()):
+            return None
+        n = int(c.param or 0)
+        key = ("recent_leaders", tag, n, c.valid_from)
+        if key in ctx.cache:
+            return ctx.cache[key]
+        ctx.cache[key] = None
+        hist = self.theme_hist.get(tag)
+        if not hist or len(hist) < n or n <= 0:
+            return None
+        hits: dict[str, ThemeDay] = {}
+        for ago in range(n):
+            point = hist[-1 - ago]
+            if (point.idx != ctx.idx - ago or point.date < c.valid_from or not point.snapshot
+                    or point.kind != hist[-1].kind or (point.gap_before and ago < n - 1)):
+                return None
+            if point.leader:
+                hits.setdefault(point.leader, point)
+        ctx.cache[key] = hits
+        return hits
+
+    def leader_evidence(self, ctx: DayCtx, code: str) -> Optional[dict]:
+        """只解释该股票真正命中的题材和正向龙一条件，不借其他题材或更晚的记录。"""
+        for c in self.leader_rules:
+            if not c.value:
+                continue
+            tag = self.signal_theme(ctx, code)
+            leaders = self._recent_leaders(c, ctx, tag, code) if tag else None
+            if leaders and code in leaders:
+                point = leaders[code]
+                return {"theme": tag, "date": point.date, "days_ago": ctx.idx - point.idx, "snapshot": point.snapshot}
+        return None
+
     def _members(self, ctx: DayCtx, name: str) -> list[Mapping[str, Any]]:
         key = ("members", name)
         if key not in ctx.cache:
@@ -390,6 +457,9 @@ class Engine(Vector):
             return order.get(code or "") if order else None
         if info is None:
             return 0 if ind in ZERO_WHEN_ABSENT else None
+        if ind == "theme_recent_leader":
+            leaders = self._recent_leaders(c, ctx, tag, code)
+            return None if leaders is None else code in leaders
         if ind in THEME_COL:
             return info.get(THEME_COL[ind])
         if ind == "theme_pool_new":
@@ -408,16 +478,16 @@ class Engine(Vector):
             if not th or n <= 0:
                 return None
             pos = len(th) - 1 - back
-            if pos < 0 or th[pos][0] != ctx.idx:
+            if pos < 0 or th[pos].idx != ctx.idx:
                 return None
             if ind == "theme_ret_n":
-                if pos < n or th[pos - n][0] != ctx.idx - n or not th[pos - n][1]:
+                if pos < n or th[pos - n].idx != ctx.idx - n or not th[pos - n].cum:
                     return None
-                return (th[pos][1] / th[pos - n][1] - 1) * 100
+                return (th[pos].cum / th[pos - n].cum - 1) * 100
             first = pos - n + 1
-            if first < 0 or th[first][0] != ctx.idx - n + 1:
+            if first < 0 or th[first].idx != ctx.idx - n + 1:
                 return None
-            return sum(1 for i in range(first, pos + 1) if th[i][2])
+            return sum(1 for i in range(first, pos + 1) if th[i].in_pool)
         return None
 
     # ── 指标 ──
@@ -637,6 +707,8 @@ class Engine(Vector):
             return True
         tags = self.themes_of(ctx, code)
         if not tags:
+            if self.leader_rules and (not ctx.modern or ctx.by_code.get(code)):
+                return None  # 涨停原因词无法覆盖当天未涨停的历史龙一
             if ctx.modern:
                 return False
             # 当天有涨停池而这只票没涨停：它不属于任何题材；其余情况（没有快照、涨停了但池里没有它）是缺数据
@@ -714,6 +786,26 @@ class Engine(Vector):
             self._pool_mask = pool
         return timing, passed, missing
 
+    @staticmethod
+    def _limit_tier(ctx: DayCtx, code: str) -> int:
+        """只认面板上已收盘涨停的股票。用当日涨停价反查档位，允许交易所取整到分的误差。"""
+        row = ctx.rows[code]
+        if row["zt"] and row.get("up") is not None and row["pc"] > 0:
+            if abs(row["up"] - row["pc"] * 1.2) <= 0.005 + EPS:
+                return 0
+            if abs(row["up"] - row["pc"] * 1.1) <= 0.005 + EPS:
+                return 1
+        return 2
+
+    def rank_reading(self, code: str) -> tuple[str, Any, str]:
+        """选股日的排序指标、原始读数、档位。没有分档时保留原指标和单位。"""
+        ctx = self._ctx(0)
+        if self.rank_pct and ctx:
+            tier = self._limit_tier(ctx, code)
+            indicator = self.rank_pct if tier == 2 else self.rank
+            return indicator.ind, self.value(indicator, code), ("20%涨停", "10%涨停", "其他")[tier]
+        return self.rank.ind, self.value(self.rank, code), ""
+
     def ranked(self, codes: Iterable[str]) -> list[tuple[str, Any]]:
         """按排序依据排好：[(代码, 排序读数)]。读数缺的排在最后，同值按代码。
         候选多、读数能在数组上取准时在数组上排（读数和逐只取的逐位相同）。"""
@@ -721,19 +813,35 @@ class Engine(Vector):
         sign = -1 if self.t["rank"]["dir"] == "desc" else 1
         ctx = self._ctx(0)
         got = None
+        pct = None
         if len(codes) > 8 and ctx is not None and ctx.idx == self.idx and self.rank.back == 0:
             got = self._value_arr(self.rank)
+            if self.rank_pct:
+                pct = self._value_arr(self.rank_pct)
+                if pct is None:
+                    got = None
         if got is None or isinstance(got[0], str) or got[2]:
             keyed = []
             for code in codes:
-                v = self.value(self.rank, code)
-                keyed.append((v is None, sign * v if v is not None else 0, code, v))
-            keyed.sort(key=lambda k: k[:3])
-            return [(k[2], k[3]) for k in keyed]
+                tier = self._limit_tier(ctx, code) if self.rank_pct and ctx else 0
+                v = self.value(self.rank_pct if self.rank_pct and tier == 2 else self.rank, code)
+                keyed.append((v is None, tier, sign * v if v is not None else 0, code, v))
+            keyed.sort(key=lambda k: k[:4])
+            return [(k[3], k[4]) for k in keyed]
         value, null, _loose = got
         s = self.hist.s
         at = np.fromiter((s.code_at[code] for code in codes), dtype=np.int64, count=len(codes))
         v, lost = value[at], null[at]
+        if pct is not None and ctx is not None:
+            # 只对涨停者读取档位，其他数千只股票沿用向量化的涨幅口径。
+            tiers = np.full(len(at), 2, dtype=np.int8)
+            for i in np.flatnonzero(s.a["zt"][self.hist.d0 + self.idx, at]):
+                tiers[i] = self._limit_tier(ctx, codes[i])
+            v = np.where(tiers == 2, pct[0][at], v)
+            lost = np.where(tiers == 2, pct[1][at], lost) | ~np.isfinite(v)
+            order = np.lexsort((at, np.where(lost, 0, -v), tiers, lost))
+            return [(s.codes[j], None if gone else val)
+                    for j, val, gone in zip(at[order].tolist(), v[order].tolist(), lost[order].tolist())]
         score = np.where(lost, 0, sign * v.astype(np.float64) if v.dtype.kind != "f" else sign * v)
         order = np.lexsort((at, score, lost))
         return [(s.codes[j], None if gone else val)
@@ -777,6 +885,7 @@ class Engine(Vector):
         self.funnel["rank_cut"] += max(0, len(keyed) - rank["top"])
         for code, _v in keyed[:rank["top"]]:
             sample = Sample(ctx.date, code, ctx.rows[code]["name"], "pending", attempts_left=self.t["fill"]["defer_days"],
+                            leader_history=self.leader_evidence(ctx, code),
                             theme=self.signal_theme(ctx, code), rank=self.rank_by_code[code][0])
             self.samples.append(sample)
             self.pending.append(sample)
@@ -788,10 +897,10 @@ class Engine(Vector):
                 [code for code, score in pairs if score is None])
 
     def _note_missing(self, ctx: DayCtx, code: str, *, rank_missing: bool = False) -> None:
-        blamed: list[str] = ["排序依据 · " + self.rank.spec["label"]] if rank_missing else []
+        blamed: list[str] = ["排序依据 · " + catalog()[self.rank_reading(code)[0]]["label"]] if rank_missing else []
         tags = self.themes_of(ctx, code)
-        for where, c in self.conditions()[:-1]:
-            if where.startswith(("盘中买点", "自定义")):
+        for where, c in self.conditions():
+            if where.startswith(("盘中买点", "自定义", "排序依据")):
                 continue
             if c.spec["layer"] == "theme":
                 if not tags or any(self.value(c, code, tag) is None for tag in tags):
@@ -1182,7 +1291,10 @@ class Engine(Vector):
                         leg.pending = "custom"
                     else:
                         reason = "custom"
-                if self.cfg.strict and reason:
+                if self.research_close_exits:
+                    # 假设收盘信号能按该收盘价卖出，仅作敏感度实验。买入日、跌停和到期约束仍适用。
+                    reason, leg.pending = reason or leg.pending or "", None
+                elif self.cfg.strict and reason:
                     # 收盘后确认的信号不得回填收盘价。到期卖出预先可知，仍可按约定交易。
                     leg.pending, reason = reason, ""
                 if k >= leg.hold and not expire_open and (self.cfg.strict or (not reason and not leg.pending)):
