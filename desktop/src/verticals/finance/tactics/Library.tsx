@@ -1,5 +1,5 @@
-/** 战法库（左栏）：预设和我的两段；每行是名称加最近一次回测的摘要（新版回测是累计收益与平仓胜率）。可按名称、规则搜索和按状态筛选。 */
-import { useEffect, useRef, useState } from "react";
+/** 战法库：预设使用同一历史区间对比，个人战法看自己的回测。 */
+import { useEffect, useMemo, useRef, useState } from "react";
 import { GripVertical, Plus, Trash2 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -9,11 +9,16 @@ import { MoveButtons } from "@/components/ui/SortTh";
 import { Switch } from "@/components/ui/Switch";
 import { Tabs } from "@/components/ui/Tabs";
 import { TrashList } from "./Trash";
+import { comparisonPeriod, comparisonRows, HistorySpark } from "./TacticHistory";
 import "./tactics.css";
 
 export type LibraryTab = "preset" | "mine";
 export const PRESET_EXPLORE_TAG = "样本极少，仅探索";
 export type Selection = { kind: "preset"; id: string } | { kind: "mine"; id: string } | null;
+
+export function firstPreset(presets: readonly PresetTactic[]) {
+  return comparisonRows(presets)[0]?.preset;
+}
 
 function Brief({ run }: { run: RunSummary | null }) {
   const s = run?.stats;
@@ -73,11 +78,16 @@ export function TacticLibrary({ view, tab, selected, withDetail, busy, onTab, on
   };
   const [query, setQuery] = useState("");
   const [choice, setFilter] = useState("全部");
+  const rows = useMemo(() => comparisonRows(view.presets), [view.presets]);
+  const positives = rows.filter(r => r.positive);
+  const compared = rows.filter(r => r.result).length;
+  const [onlyPositive, setOnlyPositive] = useState(false);
+  const positiveFilter = tab === "preset" && positives.length > 0 && onlyPositive;
   const hasExperiments = tab === "preset" && view.presets.some(p => p.experimental);
   // 另存为我的战法也能切换栏目，不能把预设专用筛选带过去。
   const filter = choice === "实验模板" && !hasExperiments ? "全部" : choice;
   const word = query.trim().toLowerCase();
-  const filtered = !!word || filter !== "全部";
+  const filtered = !!word || filter !== "全部" || positiveFilter;
   const match = (a: TacticAst | undefined, rules: string[], run: RunSummary | null, experimental = false) =>
     !!a && (!word || [a.name, ...rules].join(" ").toLowerCase().includes(word)) &&
     (filter === "全部" || (filter === "实验模板" ? experimental
@@ -91,7 +101,8 @@ export function TacticLibrary({ view, tab, selected, withDetail, busy, onTab, on
     return match(current?.tactic,current?.rules_text ?? [],t.last_run?.owner.version===t.version ? t.last_run : null);
   }) : view.tactics;
   const live = (id:string,kind:"tactic"|"preset") => view.running.find(j=>j.owner.kind===kind && j.owner.id===id);
-  const presets = filtered ? view.presets.filter(p=>match(p.tactic,p.rules_text,p.last_run,p.experimental)) : view.presets;
+  const presets = filtered ? rows.filter(({preset:p, positive}) => (!positiveFilter || positive) && match(p.tactic,p.rules_text,p.last_run,p.experimental)) : rows;
+  const reset = () => { setQuery(""); setFilter("全部"); setOnlyPositive(false); };
   const count = tab==="mine"?view.tactics.length:view.presets.length;
   const list = useRef<HTMLUListElement>(null);
   useEffect(() => {
@@ -104,13 +115,13 @@ export function TacticLibrary({ view, tab, selected, withDetail, busy, onTab, on
     if (item.offsetTop < box.scrollTop || item.offsetTop + item.offsetHeight > box.scrollTop + box.clientHeight) {
       box.scrollTop = item.offsetTop - (box.clientHeight - item.offsetHeight) / 2;
     }
-  }, [tab, selected?.id]);
+  }, [tab, selected?.id, filtered]);
   const row = (active: boolean) => ({ className: "tc-row", "data-active": active ? "true" : undefined });
   const pick = "min-w-0 flex-1 text-left";
   return (
     <section className="panel min-w-0" aria-label="战法库">
-      <header className="flex items-center gap-2 border-b border-line px-3 py-2">
-        <Tabs variant="segment" size="sm" label="战法库" value={tab} onChange={v=>{setQuery(""); setFilter("全部"); onTab(v);}}
+      <header className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
+        <Tabs variant="segment" size="sm" label="战法库" value={tab} onChange={v=>{reset(); onTab(v);}}
           options={[{ key: "mine", label: "我的", badge: view.tactics.length }, { key: "preset", label: "预设", badge: view.presets.length }]} />
         <Button size="sm" variant="secondary" icon={<Plus />} className="ml-auto" onClick={onNew}>新增战法</Button>
       </header>
@@ -120,30 +131,53 @@ export function TacticLibrary({ view, tab, selected, withDetail, busy, onTab, on
           {["全部", ...(hasExperiments ? ["实验模板"] : []), "未回测","已完成","未完成","盘中买点","题材筛选"].map(label=><option key={label}>{label}</option>)}
         </select>
       </div>}
+      {tab === "preset" && compared > 0 && <div className="tch-compare">
+        <span className="num">{comparisonPeriod}</span>
+        <div>
+          <span>{compared} 条同期回测 · {positives.length} 条为正</span>
+          {positives.length > 0 && <button type="button" aria-pressed={positiveFilter}
+            onClick={() => {
+              if (!positiveFilter) {
+                setQuery(""); setFilter("全部");
+                if (!positives.some(r => selected?.kind === "preset" && r.preset.id === selected.id))
+                  onSelect({ kind: "preset", id: positives[0]!.preset.id });
+              }
+              setOnlyPositive(!positiveFilter);
+            }}>{positiveFilter ? "显示全部" : "只看正收益"}</button>}
+        </div>
+      </div>}
       {filtered && count>0 && !(tab==="mine" ? mine : presets).length ?
-        <p className="ts-tip px-3 py-6">没有符合条件的战法。<button className="ts-link" onClick={()=>{setQuery(""); setFilter("全部");}}>清除筛选</button></p>
+        <p className="ts-tip px-3 py-6">没有符合条件的战法。<button className="ts-link" onClick={reset}>清除筛选</button></p>
       : tab === "preset" ? (
         presets.length ? <>
-          <ul ref={list}>
-            {presets.map((p: PresetTactic, index) => (
+          <ul ref={list} className="tch-list">
+            {presets.map(({preset:p, result}, index) => (
               <li key={p.id} {...row(selected?.kind === "preset" && selected.id === p.id)}>
                 <button type="button" className={pick} aria-current={selected?.kind === "preset" && selected.id === p.id ? "true" : undefined} onClick={() => onSelect({ kind: "preset", id: p.id })}>
+                  {result ? <span className="tch-row">
+                    <span>
+                      <b className="text-body font-medium">{p.tactic.name}</b>
+                      <small>{presetKind(p)}{p.explore ? " · " + PRESET_EXPLORE_TAG : result.partial ? " · 部分缺数" : ""}</small>
+                    </span>
+                    <HistorySpark result={result}/>
+                  </span> : <>
                   <span className="flex min-w-0 items-baseline gap-1.5">
-                    <span aria-hidden className="num mr-2 text-caption text-3">{String((filtered ? view.presets.indexOf(p) : index) + 1).padStart(2, "0")}</span>
+                    <span aria-hidden className="num mr-2 text-caption text-3">{String((filtered ? rows.findIndex(r => r.preset === p) : index) + 1).padStart(2, "0")}</span>
                     <span className="truncate text-body font-medium text-1">{p.tactic.name}</span>
                     {!p.last_run && !p.explore && p.tactic.rank?.top && <span className="num ml-auto shrink-0 text-caption text-3">前 {p.tactic.rank.top} 只</span>}
                     {p.explore && <span className="shrink-0 rounded-sm border border-warn/50 px-1 text-micro text-warn" title="这类形态在历史上出现得很少，回测样本极少，统计只能当探索看">{PRESET_EXPLORE_TAG}</span>}
                   </span>
                   <span className={cn("block text-micro", p.experimental ? "font-medium text-accent" : "text-3")}>{presetKind(p)}，非推荐</span>
-                  {live(p.id,"preset") ? <span className="text-caption text-accent">回测中</span> : p.last_run && <Brief run={p.last_run} />}
+                  </>}
+                  {live(p.id,"preset") ? <span className="text-caption text-accent">回测中</span> : p.last_run && <>{result && <span className="text-caption text-3">我的回测 · </span>}<Brief run={p.last_run} /></>}
                 </button>
               </li>
             ))}
           </ul>
-          {view.presets_note && <p className="border-t border-line px-3 py-2 text-micro leading-5 text-3">{view.presets_note}</p>}
+          {!withDetail && view.presets_note && <p className="border-t border-line px-3 py-2 text-micro leading-5 text-3">{view.presets_note}</p>}
         </> : <p className="px-3 py-6 text-caption text-3">预设没读到。{view.errors[0] ?? ""}</p>
       ) : mine.length ? (
-        <ul ref={list}>
+        <ul ref={list} className="tch-mine">
           {mine.map((t: MyTactic, i) => {
             const active = selected?.kind === "mine" && selected.id === t.id;
             return (

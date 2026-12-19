@@ -314,18 +314,18 @@ test("新增战法的起点能通过自己的表单往返，择股留空等用�
   assert.deepEqual(formToAst(astToForm(t), CATALOG), t);
 });
 
-test("新建可快速套入整条战法，也能自行设置。已有版本直接完整编辑", async () => {
+test("新建可快速套入整条战法，也能自行设置。已有版本可快捷调整或切换完整设置", async () => {
   await withRenderer(async r => {
     const { TacticEditor, ConditionRow } = await r.load("/src/verticals/finance/tactics/Editor.tsx");
     const shared = { title: "新增战法", indicators: INDICATORS, onClose() {}, onSave: async () => [] };
     const preset = { id: "second", tactic: TACTIC, valid: true, experimental: true };
     const quick = textOf(r.html(TacticEditor, { ...shared, initial: emptyTactic(), version: 0, presets: [preset, { ...preset, id: "no", valid: false, tactic: { ...TACTIC, name: "无效模板" } }] }));
-    assert.match(quick, /快速创建 完整设置.*自己填写条件.*二板确认 · 实验模板.*战法名称.*每天最多选几只.*最长持有多久.*保存战法.*尚未保存/);
+    assert.match(quick, /快速创建 完整设置.*二板确认 · 实验模板.*战法名称.*自己填写条件.*每天最多选几只.*最长持有多久.*保存战法.*请选模板/);
     assert.doesNotMatch(quick, /无效模板|盘中买点组/);
     const draft = textOf(r.html(TacticEditor, { ...shared, initial: TACTIC, version: 0, presets: [preset] }));
     assert.match(draft, /核对模拟规则.*上个交易日的涨停家数至少30家.*近 10 日涨幅.*成交额从大到小取前 5 只.*模拟买入.*下一个交易日开盘.*下一交易日开盘尝试卖出.*止损 7%.*买入后的第 5 个交易日收盘到期/);
     const existing = textOf(r.html(TacticEditor, { ...shared, initial: TACTIC, version: 1 }));
-    assert.match(existing, /基本信息.*盘中买点组.*卖点.*最长持有.*保存为新版本/);
+    assert.match(existing, /快捷调整 完整设置.*战法名称.*最长持有.*保存为新版本/);
     assert.doesNotMatch(existing, /快速创建/);
     const other = textOf(r.html(ConditionRow, { c: conditionToForm(TACTIC.timing.items[0]!), catalog: CATALOG, indicators: INDICATORS, layer: "market", errors: [], onChange() {}, onRemove() {} }));
     assert.match(other, /判断当天 上个交易日 上上个交易日/);

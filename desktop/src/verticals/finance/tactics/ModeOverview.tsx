@@ -76,16 +76,17 @@ export function ModeSwitcher({ modes, selected, onSelect, onNew, max }: { modes:
               <span className={cn("truncate text-body font-medium", on ? "text-1" : "text-2")}>{m.name}</span>
               {m.example ? <span className="md-label">系统示例</span> : booking && <span className="shrink-0 rounded-sm border border-line-strong px-1 text-micro text-2" title="程序每天收盘后按规则记一笔模拟账">记账中</span>}
             </span>
-            <span className="num mt-0.5 text-micro text-3">
+            <span className="text-caption text-2">{m.refs.filter(r=>r.enabled).length} 条战法 · 最多持有 {m.versions.at(-1)?.spec.max_holdings} 只</span>
+            <span className="num mt-0.5 text-caption text-2">
               {m.last_run && m.last_run.mode_version !== m.version && <span className="mr-1 text-warn">v{m.last_run.mode_version}</span>}
-              {m.example && cap ? <>回测 <b className={toneOf(cap.total_return_pct)}>{fmtPct(cap.total_return_pct,2,true)}</b>　回撤 {fmtPct(cap.max_drawdown_pct)}{archived && " · 存档"}</> : b.text || <>胜率 <span className="text-2">{b.winRate ?? "—"}</span> · 盈亏比 <span className="text-2">{b.ratio ?? "—"}</span></>}
+              {cap ? <>回测 <b className={toneOf(cap.total_return_pct)}>{fmtPct(cap.total_return_pct,2,true)}</b>　回撤 {cap.max_drawdown_pct == null ? "—" : fmtPct(-Math.abs(cap.max_drawdown_pct))}{archived && " · 存档"}</> : b.text || <>胜率 <span className="text-2">{b.winRate ?? "—"}</span> · 盈亏比 <span className="text-2">{b.ratio ?? "—"}</span></>}
               {!booking && !m.example && <span className="ml-1.5">未记账</span>}
             </span>
           </button>
         );
       })}
       </div>
-      <Button variant="primary" icon={<Plus />} disabled={full} title={full ? `最多 ${max} 个个人模式` : undefined} onClick={onNew}>新建模式</Button>
+      <Button variant="secondary" icon={<Plus />} disabled={full} title={full ? `最多 ${max} 个个人模式` : undefined} onClick={onNew}>新建模式</Button>
     </div>
   );
 }
@@ -106,7 +107,7 @@ function BookEnable({ panel, busy, settings, previous, onEnable, close, hide }: 
       : !slippage.trim() || !(Number(slippage) >= 0 && Number(slippage) <= 2) ? "滑点需在 0% 至 2% 之间" : null);
   return (
     <div className="space-y-2.5 p-3">
-      <p className="text-caption leading-5 text-2">启用后，程序从开始记账日起按这套规则逐日记一本模拟账，之后每天收盘后接着记。这是虚拟账户，不是你的真实持仓。</p>
+      <p className="text-caption leading-5 text-2">从所选日期和本金独立记账，每天收盘更新持仓和计划。不会真实下单。</p>
       <div className="grid grid-cols-2 gap-2">
         <label className="text-caption text-2">开始记账日
           <Input size="sm" block type="date" className="num mt-1" min={panel?.first ?? undefined} max={panel?.last ?? undefined} value={start} onChange={(e) => setStart(e.target.value)} />
@@ -177,20 +178,22 @@ export function ModeHead(p: ModeHeadProps) {
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h2 className="min-w-0 truncate text-title font-semibold text-1">{mode.name}</h2>
         <span className="num text-caption text-3">v{mode.version}</span>
-        {mode.example ? <span className="text-caption text-2">{mode.example.description}</span> : book?.enabled
+        {mode.example ? <span className="text-caption text-2">复制后可调整</span> : book?.enabled
           ? <Switch on disabled={p.busy} title="停用后不再往下记，已经记的账本留着" onChange={() => p.onBook({ enabled: false })}><span className="text-caption text-2">记账中</span></Switch>
-          : <Pop label="启用记账" width="22rem" button={({ open, toggle }) => <Button size="sm" variant="secondary" icon={<BookOpen />} aria-haspopup="dialog" aria-expanded={open} disabled={p.busy || broken} title={broken ? "模式里有战法已经删了，先改好" : undefined} onClick={toggle}>启用记账</Button>}>
+          : <Pop label="开始每日模拟" width="22rem" button={({ open, toggle }) => <Button size="sm" variant="primary" icon={<BookOpen />} aria-haspopup="dialog" aria-expanded={open} disabled={p.busy || broken} title={broken ? "模式里有战法已经删了，先改好" : undefined} onClick={toggle}>{book ? "恢复每日模拟" : "开始每日模拟"}</Button>}>
               {(close) => <BookEnable hide={p.hide} panel={p.panel} settings={p.settings} previous={book} busy={p.busy} close={close} onEnable={(start, capital, commission_bps, slippage_pct) => p.onBook({ enabled: true, start, capital, commission_bps, slippage_pct })} />}
             </Pop>}
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
-          {p.onCopy && <Button size="sm" icon={<Copy/>} onClick={p.onCopy} disabled={p.busy || p.full} title={p.full ? "个人模式名额已满" : undefined}>{mode.example ? "复制到我的模式" : "复制"}</Button>}
-          {!mode.example && <><Button size="sm" icon={<Pencil />} disabled={p.busy} onClick={p.onEdit}>编辑</Button>
+          {p.onCopy && <Button size="sm" variant={mode.example ? "primary":"secondary"} icon={<Copy/>} onClick={p.onCopy} disabled={p.busy || p.full} title={p.full ? "个人模式名额已满" : undefined}>{mode.example ? "复制到我的模式" : "复制"}</Button>}
+          {!mode.example && <><Button size="sm" icon={<Pencil />} disabled={p.busy} onClick={p.onEdit}>编辑模式</Button>
           {asking ? <span className="inline-flex flex-wrap items-center gap-1.5 text-caption text-1" role="alert">把这个模式移进回收区？{p.trashDays ?? 30} 天内可恢复，回测记录和账本跟着走，到期一起清理{book?.enabled ? "；记账先停，恢复后接着记" : ""}。
             <Button size="sm" variant="danger" icon={<Trash2 />} disabled={p.busy} onClick={() => { setAsking(false); p.onDelete(); }}>删除</Button>
             <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>不删</Button></span>
             : <Button size="sm" variant="ghost" disabled={p.busy} onClick={() => setAsking(true)}>删除模式</Button>}</>}
         </div>
       </div>
+      {!mode.example && !book && mode.last_run?.status==="done" && mode.last_run.mode_version===mode.version &&
+        <p role="status" className="mt-1 text-caption text-2">回测已完成 · 尚未启用记账。开始每日模拟后，可跟踪持仓和次日计划。</p>}
       {p.notice && <div className="mt-2 text-caption text-2">{p.notice}</div>}
       {mode.problems.length > 0 && <div className="mt-2 space-y-1 text-caption text-2">{mode.problems.map((x) => <Notice key={x}>{x}</Notice>)}</div>}
     </section>

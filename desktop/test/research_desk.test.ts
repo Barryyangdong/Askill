@@ -51,14 +51,14 @@ test("产业信号独立页撤掉：旧地址跳到 AI 算力板块；产业链�
 test("模式一级：我的模式和战法库是两页，页头一句话说明；没有三段切换，也没有观察、经典战法和条件筛选", async () => {
   await withRenderer(async (r) => {
     const mine = await page(r, "/modes", "/src/verticals/finance/tactics/ModesRoute.tsx", "ModesRoute");
-    assert.match(mine, /我的模式/);
-    assert.match(mine, /模式是按战法分配资金、模拟交易的账户。复制示例即可开始/);
+    assert.match(mine, /交易模式/);
+    assert.match(mine, /模式 = 战法 \+ 资金分配 \+ 模拟账户/);
     assert.match(mine, /正在读取模式…/);
     assert.doesNotMatch(mine, /战法 模式 观察|我的规则|观察快照|经典战法|盘中自动留存/);
 
     const lib = await page(r, "/modes/tactics", "/src/verticals/finance/tactics/ModesRoute.tsx", "TacticsRoute");
     assert.match(lib, /战法库/);
-    assert.match(lib, /战法规定选哪些股票、何时买卖。可从预设开始回测/);
+    assert.match(lib, /进阶 · 验证选股与买卖规则/);
     assert.match(lib, /正在读取战法…/);
     assert.match(lib, /规则写不出来？ ?去 AI 回测问/);
     assert.doesNotMatch(lib, /战法 模式 观察|经典战法|条件筛选/);

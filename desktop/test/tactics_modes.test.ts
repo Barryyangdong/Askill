@@ -139,13 +139,13 @@ async function router(r: any, el: any) {
   return r.html(() => createElement(MemoryRouter, { initialEntries: ["/modes"] }, el), {});
 }
 
-test("模式切换条：名称、最近一次回测的胜率和盈亏比、是否在记账、新建模式；没回测过写「未回测」", async () => {
+test("模式切换条：名称、战法和名额、最近一次回测的收益和回撤、是否在记账、新建模式；没回测过写「未回测」", async () => {
   await withRenderer(async (r) => {
     const { ModeSwitcher } = await r.load("/src/verticals/finance/tactics/ModeOverview.tsx");
     const modes = [mode(), mode({ id: "m2", name: "只做龙头", last_run: null, run_count: 0, book: null, problems: [] })];
     const t = textOf(await router(r, createElement(ModeSwitcher, { modes, selected: "m1", onSelect: noop, onNew: noop })));
-    assert.match(t, /首板 \+ 二板 记账中 胜率 43\.7% · 盈亏比 0\.85/);
-    assert.match(t, /只做龙头 未回测 未记账/);
+    assert.match(t, /首板 \+ 二板 记账中 .*条战法 · 最多持有 .*只 .*回测 -42\.40% 回撤 -49\.37%/);
+    assert.match(t, /只做龙头 .*条战法 · 最多持有 .*只 未回测 未记账/);
     assert.match(t, /新建模式/);
     assert.doesNotMatch(t, /胜率 0|盈亏比 0\.00/, "没回测过不写成 0");
   });
@@ -160,7 +160,7 @@ test("模式头：名字、版本、记账开关、编辑、删除；战法有�
     assert.match(t, /「我的首板」已经有 v3，这个模式还用 v2/);
     assert.doesNotMatch(t, /回测设置|九格|胜率/, "回测的东西在下面的「回测」块");
     const fresh = textOf(await router(r, createElement(ModeHead, { ...props, mode: mode({ book: null, problems: [] }) })));
-    assert.match(fresh, /启用记账/);
+    assert.match(fresh, /开始每日模拟/);
   });
 });
 
@@ -323,7 +323,7 @@ test("仓位与候选：只读列出档位、名额、候选、战法分配、�
   });
 });
 
-test("新建模式从可用战法快速创建，保留带入的版本，编辑已有模式仍展示完整设置", async () => {
+test("新建模式从可用战法快速创建，保留带入的版本，编辑已有模式可在快捷调整与完整设置之间切换", async () => {
   await withRenderer(async r => {
     const { ModeEditor, QuickModeForm } = await r.load("/src/verticals/finance/tactics/ModeEditor.tsx");
     const m = await r.load("/src/verticals/finance/tactics/modeModel.ts");
@@ -348,11 +348,11 @@ test("新建模式从可用战法快速创建，保留带入的版本，编辑�
     assert.match(textOf(none), /暂无可用战法/);
     assert.match(none, /<button[^>]*disabled[^>]*>[^<]*保存模式/);
     const existing = textOf(show({ version: 1, initial: SPEC }));
-    assert.match(existing, /战法分配.*仓位档位.*风控规则.*保存为新版本/);
+    assert.match(existing, /快捷调整 完整设置.*组合战法.*设置模拟仓位.*保存为新版本/);
     assert.doesNotMatch(existing, /快速创建/);
     const form = m.specToForm(SPEC);
     const custom = textOf(r.html(QuickModeForm, { ...props, form, onForm: noop, errors: [{ path: "risk", message: "请核对风控条件" }] }));
-    assert.match(custom, /请核对风控条件.*已保留 2 条战法.*其他规则会一起保存/);
+    assert.match(custom, /请核对风控条件.*已选 2 条战法.*已保留「完整设置」中的其他规则/);
     assert.doesNotMatch(custom, /未另设账户风控|按 5 只等分/);
     assert.deepEqual(m.formToSpec(form, new Map(INDICATORS.map(i => [i.id, i]))), SPEC);
   });

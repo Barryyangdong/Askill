@@ -21,11 +21,12 @@ import { PanelCoverage } from "./Detail";
 import { BookTimeline, ModeBook, ModePlan, ModePlanReview, SimTag } from "./ModeBook";
 import { ModeDaily, ModeTactics, NewModeChooser } from "./ModeDesk";
 import { ModeEditor } from "./ModeEditor";
+import { ModeMap } from "./ModeMap";
 import { ModeGatePanel } from "./ModeGate";
 import { ModeHead, ModeOverview, ModeSwitcher } from "./ModeOverview";
 import { ModeRules } from "./ModeRules";
 import { TrashList } from "./Trash";
-import { MODE_FOOTNOTE, bookGateEnforce, emptyMode, singleModeDraft } from "./modeModel";
+import { MODE_FOOTNOTE, appendStrategy, modeSource, bookGateEnforce, emptyMode, singleModeDraft } from "./modeModel";
 import { parseSettings } from "./settingsModel";
 import { fetchTacticsView, useSharedTacticsView } from "./tacticsViewQuery";
 
@@ -47,7 +48,7 @@ export function selectedMode(modes: readonly ModeView[], asked: string | null): 
   return modes.find((m) => m.id === asked) ?? modes[0] ?? null;
 }
 
-type Editing = { id: string | null; version: number; initial: ModeSpec; title: string; booking: boolean; importedSettings?: ModeRunSettings };
+type Editing = { id: string | null; version: number; initial: ModeSpec; title: string; booking: boolean; fromTactic?: boolean; addedTactic?: string; importedSettings?: ModeRunSettings };
 
 export function ModesTab() {
   const [view, setView, client] = useSharedTacticsView();
@@ -79,6 +80,8 @@ export function ModesTab() {
   const personal = view?.modes ?? [];
   const modes = [...view?.examples ?? [], ...personal];
   const mode = selectedMode(modes, params.get("m"));
+  const pane = params.get("pane");
+  const page = pane === "daily" || pane === "rules" ? pane : "history";
   const working = view?.examples_updating || modes.some((m) => m.running || m.last_run?.status === "running" || m.book?.updating);
 
   // 浏览战法库或悬停预取都不会触发计算。进模式页后按本机最新快照校验，复用已完成的回测。
@@ -171,11 +174,21 @@ export function ModesTab() {
     if (!view || editing || importing.current === params.toString()) return;
     importing.current = params.toString();
     const draft = singleModeDraft(params, view.tactics, view.presets, settings);
-    setDraftError(full ? `最多 ${MAX_MODES} 个模式，请先整理已有模式。` : draft.error ?? "");
-    if (!full && draft.initial) setEditing({ id: null, version: 0, initial: draft.initial, title: draft.title,
-      importedSettings: draft.settings, booking: false });
+    if (params.has("addTo") && draft.initial) {
+      const source = view.modes?.find(m=>m.id===params.get("addTo"));
+      const item = draft.initial.strategies[0]!;
+      const merged = appendStrategy(source, item);
+      setDraftError(merged.error ?? "");
+      if (source && merged.initial) setEditing({id:source.id,version:source.version,initial:merged.initial,
+        title:"添加战法 · "+source.name, addedTactic:modeSource(item.ref,view.tactics,view.presets)?.tactic.name,
+        booking:!!source.book?.enabled,importedSettings:settingsFor(source)});
+    } else {
+      setDraftError(full ? `最多 ${MAX_MODES} 个模式，请先整理已有模式。` : draft.error ?? "");
+      if (!full && draft.initial) setEditing({ id: null, version: 0, initial: draft.initial, title: "用战法新建模式",
+        importedSettings: draft.settings, fromTactic: true, booking: false });
+    }
     const next = new URLSearchParams(params);
-    for (const key of ["simulate", "version", "months", "start", "end", "commission_bps", "slippage_pct", "oos_ratio", "execution", "ex_right"]) next.delete(key);
+    for (const key of ["addTo", "simulate", "version", "months", "start", "end", "commission_bps", "slippage_pct", "oos_ratio", "execution", "ex_right"]) next.delete(key);
     setParams(next, { replace: true });
   }, [params, view, editing, full, settings, setParams]);
 
@@ -185,7 +198,7 @@ export function ModesTab() {
       : <div className="panel space-y-2 p-4"><p role="status" className="text-caption text-3">正在读取模式…</p><div className="skeleton h-4 w-2/3" /><div className="skeleton h-4 w-1/2" /></div>;
   }
 
-  const startNew = () => setChoosing(true);
+  const startNew = () => {setDraftError(""); setChoosing(true);};
   const draftFrom = (source?: ModeView) => {
     setChoosing(false);
     if (full) return;
@@ -194,11 +207,13 @@ export function ModesTab() {
     setEditing({ id: null, version: 0, initial, title: source ? "复制到我的模式" : "新建模式", booking: false,
       importedSettings: settingsFor(source) });
   };
-  const startRun = async () => {
+  const startRun = async (next = settings) => {
     if (!mode) return;
     setError("");
-    try { await tacticsApi.modeRun(mode.id, settings, mode.version); setNotice(null); setHistory(null); await load(); }
+    setBusy(true);
+    try { await tacticsApi.modeRun(mode.id, next, mode.version); setNotice(null); setHistory(null); await load(); }
     catch (e) { setError(e instanceof Error ? e.message : "回测没开始"); }
+    finally { setBusy(false); }
   };
   // 取消正在跑的这次：服务端停掉进程、把记录写成「已取消」，不留半截统计
   const cancelRun = async () => {
@@ -221,8 +236,8 @@ export function ModesTab() {
     if (!r.ok) return r.errors;
     setSettings(next, r.id);
     setView(r.view); setEditing(null); setHistory(null);
-    setNotice({ id: r.id, node: <p role="status">已保存为 v{r.version}。{editing.booking ? "账本按新规则从开始记账日重算。" : ""}{!runNow && "点击「回测」查看模拟结果。"}</p> });
-    patch({ m: r.id });
+    setNotice(runNow && !editing.booking ? null : { id: r.id, node: <p role="status">已保存为 v{r.version}。{editing.booking ? "账本按新规则从开始记账日重算。" : ""}{!runNow && "点击「回测」查看模拟结果。"}</p> });
+    setDate(null); patch({ m: r.id, pane: null });
     if (runNow) {
       setBusy(true);
       try {
@@ -264,15 +279,20 @@ export function ModesTab() {
       {view.examples_error && <Notice tone="error">示例更新未完成 · {view.examples_error} <button type="button" className="underline" disabled={working} onClick={() => void sync()}>重试</button></Notice>}
       {mode ? <>
         <ModeSwitcher modes={modes} selected={mode.id} max={MAX_MODES} onNew={startNew} onSelect={(id) => {
-          setHistory(null); setDate(null);
-          patch({ m: id });
+          setHistory(null); setDate(null); setDraftError("");
+          patch({ m: id, pane: null });
         }} />
         <ModeHead key={mode.id} mode={mode} hide={hide} full={full} onCopy={() => draftFrom(mode)} panel={view.panel} settings={activeSettings} busy={busy} notice={notice?.id === mode.id ? notice.node : undefined} trashDays={view.trash?.days}
           onEdit={editMode}
           onDelete={() => void act(() => tacticsApi.modeRemove(mode.id)).then((r) => { if (r) patch({ m: null }); })}
-          onBook={(req) => void act(() => tacticsApi.modeToggle(mode.id, req))} />
+          onBook={(req) => void act(() => tacticsApi.modeToggle(mode.id, req)).then(r => {
+            if (r && req.enabled) { setDate(null); patch({m:mode.id, pane:"daily"}); }
+          })} />
+        <ModeMap key={mode.id+"@"+mode.version} mode={mode} page={page} settings={activeSettings} view={view} hide={hide}
+          change={to=>patch({m:mode.id, pane:to==="history" ? null : to})}
+          adjust={mode.example ? ()=>draftFrom(mode) : editMode} />
 
-        {backtest}
+        {page==="history" && backtest}
         {mode.example && view.panel?.example_history_problem && <Notice>
           {view.panel.example_history_problem} 补齐后自动更新两套示例的回测、模拟账本和每日计划。
           {view.panel.updating || view.side?.running ? <p role="status">正在准备行情和股本，请保持本机服务运行。</p> : <p>
@@ -281,6 +301,8 @@ export function ModesTab() {
             联网下载近 16 个月日线和股本，含计算指标所需的前置数据。可离开页面，保持本机服务运行即可。
           </p>}
         </Notice>}
+        {page==="daily" && <>
+        {book && <p className="text-caption text-2">模拟账本从 {book.start} 独立起算，回测期末资金不会转入。</p>}
         {book ? <div ref={timeline} className="tc-plan-anchor space-y-2" tabIndex={-1}>
           <BookTimeline day={latestShown?.day} selected={wantDate} onDate={chooseDay} />
           {book.as_of && view.panel?.last && book.as_of < view.panel.last && <Notice>账本只到 {book.as_of}，行情已到 {view.panel.last}，计划等待更新。</Notice>}
@@ -299,15 +321,19 @@ export function ModesTab() {
               onRefresh={(full) => mode.example ? void sync() : void act(() => tacticsApi.modeBookRefresh(mode.id, full))} />
           </details>}
         </div> : <Panel title={<span className="inline-flex items-center gap-2">模拟账本与次日计划<SimTag /></span>}>
-          <p className="text-caption text-2">{mode.example ? view.examples_updating ? "正在生成示例账本，完成后自动更新。" : "本机行情就绪后，示例从最近 20 个交易日开始回放，随后按日更新。" : "点模式名称旁的「启用记账」，确认开始日期和本金。每天收盘后可查看模拟持仓、成交与次日计划。"}</p>
+          <p className="text-caption text-2">{mode.example ? view.examples_updating ? "正在生成示例账本，完成后自动更新。" : "本机行情就绪后，示例从最近 20 个交易日开始回放，随后按日更新。" : "点模式名称旁的「开始每日模拟」，确认开始日期和本金。每天收盘后可查看模拟持仓、成交与次日计划。"}</p>
         </Panel>}
+        <p className="text-micro text-3">{MODE_FOOTNOTE}。</p>
+        </>}
+        {page==="rules" && <>
         <ModeTactics key={"rules-" + mode.id} view={view} mode={mode} />
         <details className="md-fold"><summary>仓位分配、候选顺序与风险控制</summary>
           <ModeRules mode={mode} busy={busy} onEdit={mode.example ? undefined : editMode} />
           {!wantDate && <ModeGatePanel mode={mode} refreshKey={view.panel?.last ?? ""} indicators={view.indicators} />}
         </details>
-        <div className="panel min-w-0 p-3"><PanelCoverage panel={view.panel} errors={view.errors} busy={busy} refused={panelRefused} side={view.indicators_side} sideRuns={view.side}
-          onUpdate={() => void act(() => tacticsApi.panelUpdate()).then((r) => setPanelRefused(r?.refused ?? null))} /></div>
+        </>}
+        <details className="md-fold"><summary>行情数据与更新</summary><PanelCoverage panel={view.panel} errors={view.errors} busy={busy} refused={panelRefused} side={view.indicators_side} sideRuns={view.side}
+          onUpdate={() => void act(() => tacticsApi.panelUpdate()).then((r) => setPanelRefused(r?.refused ?? null))} /></details>
       </> : <ModesStart onNew={startNew} />}
       {view.trash && view.trash.modes.length > 0 && (
         <section className="panel min-w-0" aria-label="模式回收区">
@@ -317,7 +343,11 @@ export function ModesTab() {
         </section>
       )}
       {choosing && <NewModeChooser modes={modes} selected={mode} onChoose={draftFrom} onClose={() => setChoosing(false)} />}
-      {editing && <ModeEditor settings={editing.importedSettings ?? settings} panel={view.panel} hide={hide} key={`${editing.id}@${editing.version}`} title={editing.title} version={editing.version} initial={editing.initial} booking={editing.booking}
+      {editing && <ModeEditor fromTactic={editing.fromTactic} addedTactic={editing.addedTactic}
+        onRunOnly={editing.id && editing.id===mode?.id ? async next=>{
+          setSettings(next); setEditing(null); patch({pane:null}); await startRun(next);
+        } : undefined}
+        settings={editing.importedSettings ?? settings} panel={view.panel} hide={hide} key={`${editing.id}@${editing.version}`} title={editing.title} version={editing.version} initial={editing.initial} booking={editing.booking}
         indicators={view.indicators} tactics={view.tactics} presets={view.presets} gateDefault={view.open_gate_default ?? null} onSave={save} onClose={() => setEditing(null)} />}
     </div>
   );

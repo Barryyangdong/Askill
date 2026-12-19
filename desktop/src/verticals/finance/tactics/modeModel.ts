@@ -490,3 +490,16 @@ export function singleModeDraft(params: URLSearchParams, tactics: readonly MyTac
   ] };
   return { initial, settings, title: "新建模式 · 严格撮合 · 复权" } as const;
 }
+
+/** 加回来源模式只会打开草稿。引用明确的战法版本，并保留原模式资金、优先顺序和风控。 */
+export function appendStrategy(mode: ModeView | undefined, incoming: ModeStrategy) {
+  const spec = mode?.versions.at(-1)?.spec;
+  if (!mode || mode.example || !spec) return { error: "找不到可编辑的来源模式，请重新选择。" };
+  const ref = incoming.ref;
+  if (spec.strategies.some(({ref: old})=> old.kind === ref.kind && old.id === ref.id &&
+    (ref.kind === "preset" || (old.kind === "tactic" && ref.version === old.version)))) {
+    return { error: "这个版本的战法已在模式中，可在交易规则里查看或调整。" };
+  }
+  if (spec.strategies.length >= MODE_MAX_STRATEGIES) return {error: "模式已满，最多可用 " + MODE_MAX_STRATEGIES + " 条战法。"};
+  return { initial: { ...spec, strategies: [...spec.strategies, incoming] } };
+}

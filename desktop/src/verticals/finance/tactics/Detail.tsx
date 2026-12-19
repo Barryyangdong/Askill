@@ -5,6 +5,7 @@
  */
 import { lazy, Suspense, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Copy, History, Pencil, Play, RefreshCw, Settings2, X } from "lucide-react";
+import { Link } from "react-router-dom";
 
 import { cn } from "@/lib/utils";
 import { Floating } from "./Floating";
@@ -20,6 +21,8 @@ import { Panel } from "@/components/ui/Panel";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 import { Switch } from "@/components/ui/Switch";
 import { PRESET_EXPLORE_TAG } from "./Library";
+import { presetResult, TacticHistory } from "./TacticHistory";
+import { simulationHref } from "./studio";
 import { RuleFlow, splitRuleText, versionRules } from "./RuleFlow";
 import { Preflight, usePreflight } from "./Preflight";
 import { Progress, ReportLink, RunDesk } from "./runDesk";
@@ -268,6 +271,8 @@ export interface TacticDetailProps {
   target: DetailTarget;
   view: TacticsView;
   settings: RunSettings;
+  /** 从已有模式进入时由父页面提供返回动作。 */
+  modeAction?: ReactNode;
   /** 这条战法正在回测 */
   running?: boolean;
   busy?: boolean;
@@ -332,6 +337,7 @@ export function TacticDetail(p: TacticDetailProps) {
   const cov = { first: view.panel?.first ?? null, last: view.panel?.last ?? null };
   const problem = settingsProblem(settings, cov);
   const ast = shown?.tactic ?? preset!.tactic;
+  const fixed = preset && presetResult(preset);
   const owner = mine ? { tactic_id: mine.id, version: shown!.version } : { preset: preset!.id };
   const ready = !view.panel?.empty && !!cov.first && !!cov.last && view.panel?.ready !== false;
   const publish = JSON.stringify([cov.first, cov.last, view.panel?.built_at]);
@@ -381,11 +387,19 @@ export function TacticDetail(p: TacticDetailProps) {
             {old ? <Button size="sm" icon={<Copy />} disabled={p.busy} onClick={p.onEdit}>另存此版</Button>
               : mine ? <Button size="sm" icon={<Pencil />} disabled={p.busy} onClick={p.onEdit}>编辑</Button>
               : <Button size="sm" icon={<Copy />} disabled={p.busy} onClick={p.onClone}>另存为我的战法</Button>}
-            <Button size="sm" variant="primary" icon={<Play />} loading={running} disabled={running || !!otherRun || !!problem || p.busy || !preflight.data?.ready} title={problem ?? undefined} onClick={p.onRun}>{running ? "回测中" : "回测"}</Button>
+            <Button size="sm" variant="primary" icon={<Play />} loading={running} disabled={running || !!otherRun || !!problem || p.busy || !preflight.data?.ready} title={problem ?? undefined} onClick={p.onRun}>{running ? "回测中" : "验证战法"}</Button>
             {running && p.onCancel && <Button size="sm" variant="ghost" icon={<X />} loading={p.cancelling} disabled={p.cancelling} title="停掉这次回测；不留半截的统计" onClick={p.onCancel}>取消</Button>}
           </div>
         </div>
-        {!showReport && preset && <p className="mt-1.5 text-caption text-2">{preset.description} <span className="text-3">{preset.note}</span></p>}
+        {!showReport && !history && preset && <p className="tch-description">{preset.description} {!fixed && <span className="text-3">{preset.note}</span>}</p>}
+        {!showReport && !history && preset && fixed && <TacticHistory result={fixed} experimental={preset.experimental} note={preset.note}
+          first={cov.first} end={cov.last} settings={settings} onSettings={p.onSettings}/>}
+        {!showReport && !history && <div className="tch-action">
+          {mine && !mine.enabled ? <span>这条战法已停用，启用后才能用于模式。</span> : <>
+            <span>战法决定选股和买卖。想按自己的仓位回测？</span>
+            {p.modeAction ?? <Link to={simulationHref(owner, settings)}>用这条战法建模式 →</Link>}
+          </>}
+        </div>}
         {p.notice && <div className="mt-2 text-caption text-2">{p.notice}</div>}
 
         <div className="td-tabs" role="group" aria-label="战法工作区">
@@ -405,6 +419,7 @@ export function TacticDetail(p: TacticDetailProps) {
             <ReportLink id={last.run_id} className="td-latest">收益曲线与逐笔交易 →</ReportLink>}
         </div>
         {!showReport && <>
+        {fixed && cells.length > 0 && <h4 className="mt-3 text-body font-medium text-1">我的最近一次回测</h4>}
         {cells.length > 0 && <dl className="metric-strip mt-3 grid-cols-2 rounded bg-layer sm:grid-cols-3 xl:grid-cols-6" aria-label="最近一次回测">
           {cells.map((c) => (
             <div key={c.label} className="metric-strip-cell">
@@ -429,7 +444,7 @@ export function TacticDetail(p: TacticDetailProps) {
           {last?.status === "refused" && last.refused && <Notice>上次没跑成：{last.refused.reason}{last.refused.remedy && <span className="text-3">（{last.refused.remedy}）</span>}</Notice>}
           {last?.status === "failed" && <Notice tone="error">上次回测出错：{last.error ?? "原因不明"}</Notice>}
           {last?.status === "cancelled" && !running && <p>上次回测已取消，没有统计。</p>}
-          {!last && !running && <p>{mine ? versionRun.status : "未回测"}</p>}
+          {!last && !running && !fixed && <p>{mine ? versionRun.status : "未回测"}</p>}
         </div>
         </>}
         <div className="td-settings mt-3 border-t border-line" hidden={showReport}>
@@ -438,7 +453,7 @@ export function TacticDetail(p: TacticDetailProps) {
           {problem ? (cov.first && cov.last && <Notice tone="error" as="span" className="text-caption text-2">{problem}</Notice>) : rangeNote(settings.range, cov) && <span className="text-caption text-warn">{rangeNote(settings.range, cov)}</span>}
         </div>
         {showReport && problem && <Notice tone="error">{problem}</Notice>}
-        <div hidden={showReport && !!preflight.data?.ready && !problem}><Preflight published={view.panel?.last} state={preflight} ast={ast} target={owner} settings={settings} onSettings={p.onSettings} /></div>
+        <div hidden={showReport && !!preflight.data?.ready && !problem}><Preflight published={view.panel?.last} state={preflight} ast={ast} settings={settings} onSettings={p.onSettings} /></div>
         {!showReport && <div className="mt-2"><PanelCoverage panel={view.panel} errors={view.errors} onUpdate={p.onPanelUpdate} busy={p.busy} refused={p.panelRefused} side={view.indicators_side} sideRuns={view.side} /></div>}
       </section>
 

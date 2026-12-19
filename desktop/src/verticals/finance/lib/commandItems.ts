@@ -13,7 +13,7 @@ const PINYIN: Record<string, string> = {
   盯盘: "dp dingpan", 市场资讯: "sczx zixun kx kuaixun 快讯 xxt 消息台 dianbao 电报", 今日速览: "jrsl sulan ssbk 随身看板 shouji 手机", 今日: "jr jinri", 盯盘回看: "dphk jjypz jingjia 竞价与盘中",
   盘面: "pm panmian", 题材: "tc ticai", "AI 解读": "aijd jiedu rb zb 日报 周报", 历史与统计: "lsytj tj tongji",
   个股: "gg gegu hq gghq 行情", 产业链: "cyl chanye tcycy",
-  我的模式: "wdms ms msyj moshi 模式研究 账本 记账 模拟盘", 战法库: "zfk zhanfa zf tjsx tiaojian 条件筛选 xuangu 选股 jdzf 经典战法 战法回测 预设战法 规则回测", "AI 回测": "aihc huice hc lsyz lssy 历史验证",
+  交易模式: "我的模式 jyms wdms ms msyj moshi 模式研究 账本 记账 模拟盘", "战法库 · 进阶": "战法库 zfk zhanfa zf tjsx tiaojian 条件筛选 xuangu 选股 jdzf 经典战法 战法回测 预设战法 规则回测", "AI 回测": "aihc huice hc lsyz lssy 历史验证",
   资料库: "zlk ziliao ybzl 研报", 游资: "yz youzi 游资人物 游资案例 人物档案 盲练 打法 历史案例", 选手: "xs xuanshou",
   我的股票: "wdgp zxycc zixuan chicang 自选 持仓", 交易日志: "jyrz", 观察条件: "gcjh", 事件日历: "sjrl",
   设置: "sz shezhi jrai 接入AI",

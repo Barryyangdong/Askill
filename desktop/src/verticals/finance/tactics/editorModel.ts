@@ -304,30 +304,34 @@ export function isDirty(initial: TacticForm, current: TacticForm, catalog: Catal
   return JSON.stringify(formToAst(initial, catalog)) !== JSON.stringify(formToAst(current, catalog));
 }
 
+const shortLabel = (catalog: Catalog, id: string, param: string) => (catalog.get(id)?.label ?? id).replace("N", param || "待填");
+
+/** 选股条件块与整套规则摘要共用同一份读法。 */
+export function conditionWords(c: CondForm, catalog: Catalog) {
+  const words = { ...OP_LABEL, ">=": "至少", "<=": "不超过", "<": "低于", ">": "高于" };
+  const ind = catalog.get(c.ind);
+  const day = c.offset === -1 ? "上个交易日的" : c.offset === -2 ? "上上个交易日的" : "";
+  const title = day + shortLabel(catalog, c.ind, c.param).replace(/^是否\s*/, "");
+  if (isFlag(ind, c)) {
+    if (c.flag) return title;
+    if (c.ind === "zt") return day + "收盘未涨停";
+    if (c.ind === "dt") return day + "收盘未跌停";
+    if (c.ind === "yz") return day + "非一字涨停";
+    return `「${title}」为否`;
+  }
+  if (ind?.type === "enum" || ind?.type === "text") {
+    const options = ind.type === "enum" ? c.picks.map(v => indValueText(v, ind)).join("、") : c.a;
+    return title + OP_LABEL[c.op] + (options || "待填");
+  }
+  const show = (n: string) => !n.trim() ? "待填" : isTimeIndicator(ind) ? timeFieldValue(n) : n + (ind?.unit ?? "");
+  if (c.ind === "list_days" && c.op === "<") return day + "上市不足 " + c.a + " 个交易日";
+  if (c.op === "between") return title + (c.a === c.b ? "为" + show(c.a) : `在 ${show(c.a)} 到 ${show(c.b)} 之间`);
+  return title + words[c.op] + show(c.a);
+}
+
 /** 快速创建只读同一份草稿。完整设置改过条件后，不沿用原模板的描述。 */
 export function draftSummary(form: TacticForm, catalog: Catalog, strict: boolean): [string, string][] {
-  const label = (id: string, param: string) => (catalog.get(id)?.label ?? id).replace("N", param || "待填");
-  const words = { ...OP_LABEL, ">=": "至少", "<=": "不超过", "<": "低于", ">": "高于" };
-  const condition = (c: CondForm) => {
-    const ind = catalog.get(c.ind);
-    const day = c.offset === -1 ? "上个交易日的" : c.offset === -2 ? "上上个交易日的" : "";
-    const title = day + label(c.ind, c.param).replace(/^是否\s*/, "");
-    if (isFlag(ind, c)) {
-      if (c.flag) return title;
-      if (c.ind === "zt") return day + "收盘未涨停";
-      if (c.ind === "dt") return day + "收盘未跌停";
-      if (c.ind === "yz") return day + "非一字涨停";
-      return `「${title}」为否`;
-    }
-    if (ind?.type === "enum" || ind?.type === "text") {
-      const options = ind.type === "enum" ? c.picks.map(v => indValueText(v, ind)).join("、") : c.a;
-      return title + OP_LABEL[c.op] + (options || "待填");
-    }
-    const show = (n: string) => !n.trim() ? "待填" : isTimeIndicator(ind) ? timeFieldValue(n) : n + (ind?.unit ?? "");
-    if (c.ind === "list_days" && c.op === "<") return day + "上市不足 " + c.a + " 个交易日";
-    if (c.op === "between") return title + (c.a === c.b ? "为" + show(c.a) : `在 ${show(c.a)} 到 ${show(c.b)} 之间`);
-    return title + words[c.op] + show(c.a);
-  };
+  const condition = (c: CondForm) => conditionWords(c, catalog);
   const group = (g: GroupForm) => g.items.map(condition).join(g.mode === "all" ? "，且" : "，或");
   const lines: [string, string][] = [];
   if (form.pool_exclude.length) lines.push(["先排除", form.pool_exclude.map(condition).join("、")]);
@@ -337,7 +341,7 @@ export function draftSummary(form: TacticForm, catalog: Catalog, strict: boolean
   const rank = form.rank;
   const skip = rank.dedupe === "ranked" ? "先排除上一交易日原始前 " + rank.top + " 名，" :
     rank.skip_prev_selected ? "先排除上一交易日达标的股票，" : "";
-  lines.push(["如何排序", `${skip}按${label(rank.by, rank.param)}${rank.dir === "desc" ? "从大到小" : "从小到大"}取前 ${rank.top || "待填"} 只，同值按代码顺序。`]);
+  lines.push(["如何排序", `${skip}按${shortLabel(catalog, rank.by, rank.param)}${rank.dir === "desc" ? "从大到小" : "从小到大"}取前 ${rank.top || "待填"} 只，同值按代码顺序。`]);
   const { fill } = form;
   const buy = form.buy_groups.length ? "盘中任一买点组触发后，按下一分钟开盘价模拟买入"
     : fill.at === "intraday" ? "盘中买点组待填" : (fill.at === "open" ? "开盘" : "收盘") + "模拟买入";

@@ -51,8 +51,8 @@ export const NAV_SECTIONS: NavSection[] = [
     { ...page('/shortline/history','历史与统计','History'), activePaths: ['/shortline/weekly', '/shortline/samples', '/shortline/structure'] },
   ] },
   { label: '模式', icon: 'Swords', pages: [
-    { ...page('/modes','我的模式','Swords'), activePaths: ['/modes/mode-report'] },
-    { ...page('/modes/tactics','战法库','Library'), activePaths: ['/modes/report', '/candidates'] },
+    { ...page('/modes','交易模式','Swords'), activePaths: ['/modes/mode-report'] },
+    { ...page('/modes/tactics','战法库 · 进阶','Library'), activePaths: ['/modes/report', '/candidates'] },
     page('/backtest','AI 回测','FlaskConical'),
   ] },
   { label: '个股', icon: 'CandlestickChart', pages: [

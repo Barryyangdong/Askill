@@ -16,7 +16,6 @@ import { useLiveQuotes } from "@/hooks/useLiveQuotes";
 import { useRecents } from "@/lib/recents";
 import { openStock } from "@/lib/stockDrawer";
 import { loadWatch } from "@/lib/watchlist";
-import { fmtPct } from "@/lib/tactics";
 import { groupOf } from "@/lib/calendar";
 import { glanceStage, GLANCE_STAGE_TEXT, nextWeekday } from "@/lib/glance";
 import { useShell } from "@/lib/shell";
@@ -183,7 +182,7 @@ function ModeDock({ onPick }: { onPick: () => void }) {
   const modes = q.data?.modes ?? [];
   const examples = q.data?.examples ?? [];
   const location = useLocation();
-  const requested = new URLSearchParams(location.search).get("m");
+  const requested = new URLSearchParams(location.search).get(location.pathname === "/modes/tactics" ? "fromMode" : "m");
   const all = [...examples, ...modes];
   const active = all.find(m => m.id === requested) ?? all[0];
   const booked = location.pathname === "/modes" && active?.book?.enabled ? active : null;
@@ -206,20 +205,15 @@ function ModeDock({ onPick }: { onPick: () => void }) {
             </Link>)
           : <Empty>{examples.length ? "可从系统示例复制" : "还没有创建模式"}</Empty>}
     </Block>
-    <Block title="战法库" more={<Link to="/modes/tactics" onClick={onPick}>{q.data ? `全部 ${q.data.tactics.length + q.data.presets.length}` : "全部"}</Link>}>
-      {q.data && (() => {
-        const rows = [
-          ...q.data.tactics.filter(t => t.enabled).map(t => ({ id: t.id, name: t.name, kind: "tactic", tag: `v${t.version}`, run: t.last_run?.owner.kind === "tactic" && t.last_run.owner.version === t.version ? t.last_run : null })),
-          ...q.data.presets.map(p => ({ id: p.id, name: (p.tactic as { name?: string }).name ?? p.note, kind: "preset", tag: "预设", run: p.last_run })),
-        ].slice(0, 5);
-        return rows.length ? <>
-          {rows.map(r => <Link key={r.kind + r.id} to={`/modes/tactics?${r.kind}=${encodeURIComponent(r.id)}`} onClick={onPick} className="sbd-row sbd-two">
-            <span className="flex items-center gap-1.5"><span className="n">{r.name}</span><span className="sbd-chip">{r.tag}</span></span>
-            {r.run && <small className="num">{r.run.stats?.win_rate != null ? `历史胜率 ${fmtPct(r.run.stats.win_rate, 0)} · 样本 ${r.run.stats.n}` : r.run.status === "running" ? "回测中" : (r.run.refused?.reason ?? r.run.error ?? "回测没出统计")}</small>}
-          </Link>)}
-          {rows.some(r => r.run) && <p className="sbd-note" style={{ padding: "0 8px" }}>历史统计不代表未来收益，不构成投资建议</p>}
-        </> : <Empty>战法库是空的</Empty>;
-      })()}
+    <Block title="模式内战法" more={<Link to="/modes/tactics" onClick={onPick}>战法库</Link>}>
+      {active?.refs?.filter(r=>r.enabled).map(r=>{
+        const q = new URLSearchParams({fromMode:active.id,[r.kind]:r.id});
+        if (r.kind==="tactic" && r.version!=null) q.set("version",String(r.version));
+        return <Link key={r.index} to={"/modes/tactics?"+q} onClick={onPick} className="sbd-row">
+          <span className="n">{r.name}</span><span className="sbd-chip">{r.kind==="preset" ? "预设" : "v"+r.version}</span>
+        </Link>;
+      })}
+      {!active?.refs?.some(r=>r.enabled) && <Empty>可直接从预设开始</Empty>}
     </Block>
     {booked && <Block title="次日候选">
       <div className="sbd-card">
