@@ -3,7 +3,7 @@
  * 「成」= 总资产的十分之一。数字全部来自程序按规则算的回测和模拟账本，这里只排版，不改写。
  */
 import {
-  LOW_SAMPLE_N, fmtMoney, fmtNum, fmtPct, presetKind, toneOf,
+  LOW_SAMPLE_N, fmtMoney, fmtNum, fmtPct, listedPresets, toneOf,
   type CatalogLayer, type Condition, type GateCriterion, type GateItem, type Indicator, type ModeBookSummary, type ModeRefInfo, type ModeRisk, type ModeRunSettings, type ModeRunSummary, type ModeSpec, type ModeStrategy, type ModeView,
   type MyTactic, type OpenGateConfig, type OpenGateReading, type PlanHolding, type PresetTactic, type RiskAction, type StrategyRef, type TacticError, type TacticOp,
 } from "../lib/tactics";
@@ -208,7 +208,7 @@ export function emptyMode(): ModeSpec {
 export function firstModeRef(tactics: readonly MyTactic[], presets: readonly PresetTactic[]): StrategyRef | null {
   const mine = tactics.find(t => t.enabled && t.versions.some(v => v.version === t.version));
   if (mine) return { kind: "tactic", id: mine.id, version: mine.version };
-  const preset = presets.find(p => p.valid);
+  const preset = listedPresets(presets).find(p => p.valid);
   return preset ? { kind: "preset", id: preset.id } : null;
 }
 
@@ -334,7 +334,7 @@ export const refKey = (ref: StrategyRef | null): string => (!ref ? "" : ref.kind
 export function refChoices(tactics: readonly MyTactic[], presets: readonly PresetTactic[], current: StrategyRef | null): { mine: RefChoice[]; presets: RefChoice[] } {
   const mine: RefChoice[] = [];
   for (const t of tactics) {
-    mine.push({ key: `tactic:${t.id}@${t.version}`, ref: { kind: "tactic", id: t.id, version: t.version }, label: `${t.name} v${t.version}${t.enabled ? "" : "（战法库里已停用）"}`, disabled: false, note: "" });
+    mine.push({ key: `tactic:${t.id}@${t.version}`, ref: { kind: "tactic", id: t.id, version: t.version }, label: `${t.name} v${t.version}${t.enabled ? "" : "（已停用）"}`, disabled: false, note: "" });
     if (current?.kind === "tactic" && current.id === t.id && current.version !== t.version) {
       const old = t.versions.find((v) => v.version === current.version);
       mine.push({ key: refKey(current), ref: current, label: `${old?.name ?? t.name} v${current.version}（旧版本）`, disabled: false, note: "" });
@@ -343,17 +343,17 @@ export function refChoices(tactics: readonly MyTactic[], presets: readonly Prese
   if (current?.kind === "tactic" && !tactics.some((t) => t.id === current.id)) mine.push({ key: refKey(current), ref: current, label: "已删除的战法", disabled: true, note: "" });
   return {
     mine,
-    presets: presets.map((p) => ({ key: `preset:${p.id}`, ref: { kind: "preset" as const, id: p.id }, label: `${p.tactic.name}（${p.experimental ? "实验模板" : "预设"}）`, disabled: !p.valid, note: p.valid ? "" : "这条预设没通过校验" })),
+    presets: listedPresets(presets, current ? [current] : []).map((p) => ({ key: `preset:${p.id}`, ref: { kind: "preset" as const, id: p.id }, label: `${p.tactic.name}（${p.archived ? "旧版预设" : "预设"}）`, disabled: !p.valid, note: p.valid ? "" : "这条预设没通过校验" })),
   };
 }
 
 export function refStateText(r: ModeRefInfo): { text: string; warn: boolean } {
   if (r.state === "deleted") return { text: r.in_trash ? "战法在回收区，恢复它才能跑" : "战法已删除，模式跑不了", warn: true };
   if (r.state === "missing_version") return { text: `没有 v${r.version} 这个版本`, warn: true };
-  if (r.state === "disabled") return { text: "战法库里停用了，不参与", warn: true };
+  if (r.state === "disabled") return { text: "战法已停用，不参与", warn: true };
   if (r.state === "stale") return { text: `战法已有 v${r.latest_version}，模式还用 v${r.version}`, warn: true };
   if (!r.enabled) return { text: "模式里没启用", warn: false };
-  return { text: r.kind === "preset" ? presetKind(r) : "", warn: false };
+  return { text: "", warn: false };
 }
 export const refVersionText = (r: Pick<ModeRefInfo, "kind" | "version">): string => (r.kind === "preset" ? "预设" : r.version === null ? "—" : `v${r.version}`);
 
@@ -472,7 +472,7 @@ export function singleModeDraft(params: URLSearchParams, tactics: readonly MyTac
     : { kind: "tactic", id, version: Number(version) };
   const selected = modeSource(ref, tactics, presets);
   if (!selected || (ref.kind === "tactic" && String(ref.version) !== version)) {
-    return { error: ref.kind === "preset" ? "预设不存在或尚未通过校验，请回战法库检查。" : "该版本不存在或战法已停用，请回战法库检查。" } as const;
+    return { error: ref.kind === "preset" ? "预设不存在或尚未通过校验，请重新选择战法。" : "该版本不存在或战法已停用，请重新选择战法。" } as const;
   }
   const months = Number(params.get("months"));
   const start = params.get("start"), end = params.get("end");

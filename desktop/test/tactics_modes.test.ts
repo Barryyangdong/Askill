@@ -205,7 +205,7 @@ test("已启用战法表：战法、笔数、胜率、盈亏比、版本；数�
     const t = textOf(await router(r, createElement(StrategyTable, { mode: mode(), record })));
     assert.match(t, /战法 笔数 胜率 盈亏比 版本/);
     assert.match(t, /我的首板 战法已有 v3，模式还用 v2 206 44\.7% 0\.89 v2/);
-    assert.match(t, /二板确认 示例参数 7 42\.9% 样本不足 预设/);
+    assert.match(t, /二板确认 7 42\.9% 样本不足 预设/);
     const changed = textOf(await router(r, createElement(StrategyTable, { mode: mode({ version: 2 }), record })));
     assert.match(changed, /模式改过，要重新回测/);
     assert.doesNotMatch(changed, /206/);
@@ -296,7 +296,7 @@ test("仓位与候选：只读列出档位、名额、候选、战法分配、�
     assert.match(t, /涨停家数 ≥ 60 家 → 8 成；否则 涨停家数 < 30 家 → 3 成；都不满足 → 6 成/);
     assert.match(t, /顺序 战法 每天最多候选 每只 启用条件 预留/);
     assert.match(t, /1 我的首板 v2 战法已有 v3，模式还用 v2 按战法自己的「每天取前几只」 2 成 一直启用 不预留/);
-    assert.match(t, /2 二板确认 预设 示例参数 3 只 按最多持有只数等分 全部满足才启用：涨停家数 ≥ 30 家 2 成/);
+    assert.match(t, /2 二板确认 预设 3 只 按最多持有只数等分 全部满足才启用：涨停家数 ≥ 30 家 2 成/);
     assert.match(t, /风控 1 每天收盘后判，全部满足时：账户自峰值回撤 ≥ 10% → 接下来 2 个交易日不开新仓/);
     assert.match(t, /开仓判定 .* 没有配。账本和次日计划里的开仓读数按默认公式算，只列出来，不影响开仓/);
     // 盘中风控、按持仓条件卖、开仓判定：用 Python 渲染好的文字
@@ -342,7 +342,7 @@ test("新建模式从可用战法快速创建，保留带入的版本，编辑�
     const disabled = MINE.map(t => ({ ...t, enabled: false }));
     const presetOnly = show({ tactics: disabled, presets: [{ ...PRESETS[0], experimental: true, note: "历史筛选，仍需验证。" }] });
     assert.match(presetOnly, /value="二板确认 · 预设 模拟"/);
-    assert.match(textOf(presetOnly), /二板确认（实验模板）.*历史筛选，仍需验证/);
+    assert.match(textOf(presetOnly), /二板确认（预设）.*历史筛选，仍需验证/);
     assert.doesNotMatch(textOf(presetOnly), /我的首板/);
     const none = show({ tactics: disabled, presets: [{ ...PRESETS[0], valid: false }] });
     assert.match(textOf(none), /暂无可用战法/);
@@ -586,6 +586,8 @@ test("模式页的纯函数：表单和规则互转不走样；错误归位；�
 
     const tab = await r.load("/src/verticals/finance/tactics/ModesTab.tsx");
     assert.equal(tab.parseModeSettings(null).capital, 200000);
+    assert.deepEqual(tab.parseModeSettings(null).range, { months: 12 });
+    assert.deepEqual(tab.parseModeSettings('{"range":{"months":6}}').range, { months: 6 });
     assert.equal(tab.parseModeSettings(JSON.stringify({ range: { months: 12 }, commission_bps: 3, slippage_pct: 0.2, oos_ratio: 0, capital: 500000 })).capital, 500000);
     assert.equal(tab.selectedMode([mode(), mode({ id: "m2" })], "m2").id, "m2");
     assert.equal(tab.selectedMode([mode()], "gone").id, "m1");
@@ -613,7 +615,7 @@ test("我的模式：无模式时三步起步；账本与计划跟随所选日�
     const html = await router(r, createElement(ModesStart, { onNew: noop }));
     const t = textOf(html);
     assert.match(t, /创建第一个模拟账户.*01 选一条战法 .* 02 回测历史表现 .* 03 按需启用记账/);
-    assert.match(html, /href="\/modes\/tactics"[^>]*>去战法库/);
+    assert.doesNotMatch(html, /去战法库|完整战法库/);
     assert.match(t, /新建模式/);
 
     const { ModeBook } = await r.load("/src/verticals/finance/tactics/ModeBook.tsx");

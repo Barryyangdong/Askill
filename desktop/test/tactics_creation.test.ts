@@ -21,11 +21,38 @@ const indicators = [
 const presets = ["first_board","second_board"].map((id,i) => ({ id, valid: true, tactic: { ...tactic, name: i ? "二板确认" : "首板" } }));
 const props = { version: 0, panel, settings, indicators, presets, onSave: async () => [], onClose() {} };
 
+test("新建战法只用一组卡片，默认三张，展开含亏损模板，收起保留已选项", async () => {
+  await withRenderer(async r => {
+    const { StarterCards } = await r.load(path + "Editor.tsx");
+    const choices = ["换手首板", "换手二板", "低位首板", "首板", "二板确认"].map((name, index) => ({
+      preset: { id: String(index), tactic: { ...tactic, name } }, positive: index < 3, reviewed: index < 3,
+    }));
+    const show = (expanded: boolean, selectedId?: string) => r.html(StarterCards, { choices, expanded, selectedId });
+    const compact = show(false);
+    assert.match(textOf(compact), /从模板开始 5 条 展开全部.*换手首板.*换手二板.*低位首板/);
+    assert.equal(compact.match(/aria-pressed=/g)?.length, 3);
+    assert.match(compact, /aria-expanded="false"/);
+    assert.doesNotMatch(compact, /二板确认/);
+    const full = show(true);
+    assert.match(textOf(full), /收起.*换手首板.*换手二板.*低位首板.*首板.*二板确认/);
+    assert.match(full, /aria-expanded="true"/);
+    assert.doesNotMatch(full, /实验|示例/);
+    const picked = show(false, "4");
+    assert.match(picked, /aria-pressed="true"><b>二板确认<\/b>/);
+    assert.equal(picked.match(/aria-pressed=/g)?.length, 3);
+    const fallback = r.html(StarterCards, { choices: choices.slice(-1), expanded: false });
+    assert.match(textOf(fallback), /从模板开始 1 条.*二板确认/);
+    assert.doesNotMatch(fallback, /展开全部/);
+  });
+});
+
 test("快速建战法能直接试选一天，解释具体卖出条件，保存与回测可一次完成", async () => {
   await withRenderer(async r => {
     const { TacticEditor } = await r.load(path + "Editor.tsx");
     const html = r.html(TacticEditor, { ...props, title: "新建战法", initial: tactic });
     const text = textOf(html);
+    assert.match(text, /从模板开始 2 条.*首板.*二板确认/);
+    assert.doesNotMatch(text, /全部战法模板|实验模板|规则示例/);
     assert.match(text, /什么行情才选.*选哪些股票.*优先选谁.*何时模拟买卖/);
     assert.match(text, /上个交易日的收盘未涨停/);
     assert.match(text, /持有天数至少1日，且收盘未涨停.*下一交易日开盘/);

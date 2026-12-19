@@ -14,21 +14,30 @@ test("预设库用同一时段比较，正收益靠前，亏损曲线仍可见",
   await withRenderer(async r => {
     const { TacticLibrary, firstPreset } = await r.load("/src/verticals/finance/tactics/Library.tsx");
     const first = firstPreset(presets);
-    const results = Object.values(history.presets);
+    const listed = presets.filter(p => !p.archived);
+    const results = listed.map(p => history.presets[p.id as keyof typeof history.presets]);
+    assert.equal(results.length, 13);
+    assert.deepEqual(listed.filter(p => !p.experimental).map(p => p.id), ["first_board", "second_board"]);
     const firstResult = results.find(p => p.name === first.tactic.name);
     assert.ok(firstResult && firstResult.return_pct > 0 && !firstResult.partial);
     const html = r.html(TacticLibrary, { tab: "preset", view, selected: { kind: "preset", id: first.id } });
     const text = textOf(html);
     assert.ok(text.includes(history.start + " 至 " + history.end));
     assert.ok(text.includes(`${results.length} 条同期回测 · ${results.filter(r => r.return_pct > 0).length} 条为正`));
-    assert.match(text, /只看正收益/);
-    assert.equal(html.match(/<svg viewBox="0 0 1000 100"/g)?.length, results.length);
-    assert.ok(results.some(row => row.return_pct < 0));
-    for (const row of results) {
-      assert.ok(text.includes(row.name));
-      assert.ok(text.includes(pct(row.return_pct)));
-      if (row.return_pct < 0) assert.ok(text.indexOf(first.tactic.name) < text.indexOf(pct(row.return_pct)));
+    assert.doesNotMatch(text, /实验战法|规则示例|实验模板|只看正收益|空间龙头/);
+    for (const selected of [first.id, "first_board"]) {
+      const catalog = r.html(TacticLibrary, { tab: "preset", view, selected: {kind:"preset",id:selected} });
+      assert.equal(catalog.match(/<svg viewBox="0 0 1000 100"/g)?.length, results.length);
+      for (const row of results) {
+        assert.ok(textOf(catalog).includes(row.name) && textOf(catalog).includes(pct(row.return_pct)));
+      }
     }
+    // 历史回测的盈亏不决定上下架，旧链接仍能查到完整原版。
+    const { comparisonRows, presetResult } = await r.load("/src/verticals/finance/tactics/TacticHistory.tsx");
+    const old = presets.find(p => p.id === "space_leader")!;
+    assert.equal(presetResult(old).return_pct, history.presets.space_leader.return_pct);
+    assert.equal(comparisonRows([{ ...old, archived: false }]).length, 1);
+    assert.equal(comparisonRows([{ ...first, archived: true }]).length, 0);
   });
 });
 
@@ -72,5 +81,22 @@ test("系统曲线不被个人回测覆盖，从已有模式进入提供原路�
     const fromMode = textOf(render("加到刚才的模式"));
     assert.match(fromMode, /加到刚才的模式/);
     assert.doesNotMatch(fromMode, /用这条战法建模式/);
+  });
+});
+
+test("跨期实验用同一纵轴对照原版，展示近期亏损、两次年度回测与双倍滑点", async () => {
+  await withRenderer(async r=>{
+    const {TacticHistory,comparisonRows}=await r.load("/src/verticals/finance/tactics/TacticHistory.tsx");
+    const rows=comparisonRows(presets);
+    const tuned=rows.find((p: {preset:{id:string}})=>p.preset.id==="breadth_narrow_low_first");
+    const {result}=tuned;
+    const h=r.html(TacticHistory,{result,experimental:true});
+    assert.match(h,/tch-reference/);
+    const t=textOf(h);
+    assert.ok(t.includes("原版 · 低位首板") && t.includes(pct(history.presets.low_first_board.return_pct)));
+    assert.ok(t.includes("近 3 个月") && t.includes("滑点 0.2%"));
+    for(const key of ["previous","current","recent","stress"]) assert.ok(t.includes(pct(result.checks[key].return_pct)));
+    assert.equal(tuned.reviewed,[result,result.checks.previous,result.checks.current,result.checks.stress].every(v=>v.return_pct>0 && v.closed>0));
+    assert.doesNotMatch(r.html(TacticHistory,{result:history.presets.first_board}),/tch-reference/);
   });
 });

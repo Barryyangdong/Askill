@@ -842,7 +842,8 @@ test("真 Python 冒烟：首板预设能校验、能另存为我的战法", { s
   assert.equal(preset.valid, true);
   assert.ok(preset.strict_rules_text?.some(line => line.includes("断板") && line.includes("次日开盘")));
   const experiments = view.presets.filter(p => p.experimental);
-  assert.deepEqual(experiments.map(p => p.id), ["breadth_decline_narrow", "breadth_divergence_narrow", "ice_turnover_first"]);
+  const manifest = JSON.parse(fs.readFileSync(path.join(REPO, "backtest/tactics/presets.json"), "utf-8"));
+  assert.deepEqual(experiments.map(p => p.id), manifest.presets.filter((p: {experimental?: boolean}) => p.experimental).map((p: {id:string}) => p.id));
   assert.ok(experiments.every(p => p.valid && p.strict_rules_text?.length));
   assert.equal(view.panel!.empty, true, "临时数据根下面板是空的：Python 读的是交过去的数据根，不是仓库的 .local");
   const cloned = (await act(ctx, { action: "clone_preset", preset: "first_board" })) as { id: string; version: number; view: TacticsView };

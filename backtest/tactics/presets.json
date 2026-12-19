@@ -1,10 +1,10 @@
 {
  "schema": 2,
- "note": "示例参数用于演示规则。实验模板经过历史筛选，可能只适合某段行情。历史统计不代表未来收益，不构成投资建议。",
+ "note": "部分预设经过历史筛选。历史统计不代表未来收益，不构成投资建议。",
  "presets": [
   {
    "id": "first_board",
-   "note": "示例参数，非推荐。仅用于演示规则写法。",
+   "note": "原始规则，非推荐。可与增加筛选条件后的曲线对照。",
    "description": "收盘后筛选非一字首板，按成交额从大到小取前 5 只，下一交易日开盘尝试成交。首板当天的涨幅不计入收益。",
    "tactic": {
     "name": "首板",
@@ -89,7 +89,7 @@
   },
   {
    "id": "second_board",
-   "note": "示例参数，非推荐。仅用于演示规则写法。",
+   "note": "原始规则，非推荐。可与增加筛选条件后的曲线对照。",
    "description": "当日是第二个连板、不是一字板。",
    "tactic": {
     "name": "二板确认",
@@ -169,6 +169,7 @@
   },
   {
    "id": "third_board_plus",
+   "archived": true,
    "note": "示例参数，非推荐。仅用于演示规则写法。",
    "description": "当日连板数不少于 3、不是一字板。",
    "tactic": {
@@ -246,6 +247,7 @@
   },
   {
    "id": "space_leader",
+   "archived": true,
    "note": "示例参数，非推荐。仅用于演示规则写法。",
    "description": "当日全市场连板数最高、且不少于 2 板的涨停股（同高的都选），排除 ST。",
    "tactic": {
@@ -306,6 +308,7 @@
   },
   {
    "id": "streak_first_down",
+   "archived": true,
    "note": "示例参数，非推荐。仅用于演示规则写法。",
    "description": "前一日还在连板（不少于 2 板），当日没涨停且收跌。",
    "tactic": {
@@ -389,6 +392,7 @@
   },
   {
    "id": "break_then_rebound",
+   "archived": true,
    "note": "示例参数，非推荐。仅用于演示规则写法。",
    "description": "两天前在连板（不少于 2 板），前一日断板，当日重新涨停。",
    "tactic": {
@@ -478,6 +482,7 @@
   },
   {
    "id": "broken_board_next_day",
+   "archived": true,
    "note": "示例参数，非推荐。仅用于演示规则写法。",
    "description": "当日触及涨停没封住（炸板），次日开盘买入。",
    "tactic": {
@@ -555,6 +560,7 @@
   },
   {
    "id": "weak_to_strong",
+   "archived": true,
    "note": "示例参数，非推荐。仅用于演示规则写法。这是日线上的近似写法；要按集合竞价判，可以在它上面加盘中买点组（买点组模板里有「竞价弱转强」），买入日要有分钟数据。",
    "description": "两天前涨停，前一日没封住或收跌，当日高开并收涨不少于 5%。",
    "tactic": {
@@ -644,6 +650,7 @@
   },
   {
    "id": "low_first_board",
+   "archived": true,
    "note": "示例参数，非推荐。仅用于演示规则写法。",
    "description": "首板，且近 20 日只涨停过这一次、近 20 日涨幅不超过 20%。",
    "tactic": {
@@ -741,6 +748,7 @@
   },
   {
    "id": "ice_point_first_board",
+   "archived": true,
    "note": "示例参数，非推荐。仅用于演示规则写法。",
    "description": "市场涨停家数很少或跌停家数很多的日子里的首板。",
    "tactic": {
@@ -837,6 +845,7 @@
   },
   {
    "id": "first_board_pullback",
+   "archived": true,
    "note": "示例参数，非推荐。仅用于演示规则写法。",
    "description": "两天前首板涨停，之后两天没有再涨停、累计回落不少于 3%，但收盘还在 10 日均线上方。",
    "tactic": {
@@ -942,6 +951,7 @@
   },
   {
    "id": "zt_pullback_low_buy",
+   "archived": true,
    "note": "示例参数，非推荐。仅用于演示规则写法。",
    "description": "近 10 日涨停过，当日没涨停，近 3 日累计回落不少于 8%，收盘仍在 20 日均线上方；按近 3 日跌幅从大到小取。",
    "tactic": {
@@ -1038,6 +1048,7 @@
   },
   {
    "id": "floor_to_ceiling",
+   "archived": true,
    "explore": true,
    "note": "示例参数，非推荐。仅用于演示规则写法。这一条只用来探索：同一天从跌停拉到涨停的情况极少，样本通常只有个位数到几十笔，统计读数基本没有参考意义。",
    "description": "当日触及跌停，收盘封住涨停（地天板）。样本极少，仅供探索。",
@@ -1117,7 +1128,7 @@
   {
    "id": "breadth_decline_narrow",
    "experimental": true,
-   "note": "实验模板，非推荐。信号集中在少数交易日，平均仓位可能很低。先看成交笔数和回撤，再换一段时间复测。",
+   "note": "历史筛选，非推荐。信号集中在少数交易日，平均仓位可能很低。先看成交笔数和回撤，再换一段时间复测。",
    "description": "上涨股票不足两成时，从当日收跌、未跌停且成交额至少 3 亿元的股票里，按振幅从小到大取前 5 只。下一交易日开盘尝试成交，默认持有 10 个交易日，不设提前卖点。",
    "tactic": {
     "name": "普跌日小振幅",
@@ -1202,7 +1213,7 @@
   {
    "id": "breadth_divergence_narrow",
    "experimental": true,
-   "note": "实验模板，非推荐。信号集中在少数交易日，平均仓位可能很低。先看成交笔数和回撤，再换一段时间复测。",
+   "note": "历史筛选，非推荐。信号集中在少数交易日，平均仓位可能很低。先看成交笔数和回撤，再换一段时间复测。",
    "description": "至少一半股票上涨，但昨日涨停股今天涨跌幅的中位数为负。筛选成交额至少 3 亿元、成交量低于前 5 日均量、收盘高于 20 日均线且未涨跌停的股票，按振幅从小到大取前 5 只。下一交易日开盘尝试成交，默认持有 10 个交易日，不设提前卖点。",
    "tactic": {
     "name": "分歧日缩量窄幅",
@@ -1298,7 +1309,7 @@
   {
    "id": "ice_turnover_first",
    "experimental": true,
-   "note": "实验模板，非推荐。历史筛选的信号日少，收益容易集中在少数交易日。",
+   "note": "历史筛选，非推荐。历史筛选的信号日少，收益容易集中在少数交易日。",
    "description": "市场涨停不超过 35 家时，选上个交易日未涨停、当天收盘涨停、非一字且换手率至少 5% 的股票，按成交额取前 3 只。下一交易日开盘尝试买入，从买入后的下一个交易日起，如收盘未涨停，再下一交易日开盘尝试卖出。默认持有上限 10 个交易日。",
    "tactic": {
     "name": "冰点换手首板",
@@ -1388,6 +1399,740 @@
       ]
      }
     ],
+    "hold_days": [
+     1,
+     3,
+     5,
+     10
+    ],
+    "default_hold": 10,
+    "expire_at": "close",
+    "defer_on_limit_down": true
+   }
+  },
+  {
+   "id": "breadth_strong_close_broken",
+   "experimental": true,
+   "baseline_id": "broken_board_next_day",
+   "note": "历史筛选，非推荐。普涨日才选，按收盘位置排序。市场宽度变化会影响表现。",
+   "description": "上涨家数占比至少 70% 时，选盘中触及涨停但收盘未封住、全天涨幅至少 3% 的股票。按收盘价在当日高低价区间的位置从高到低取前 5 只，次日开盘尝试买入，止损 7%、止盈 15%，默认持有上限 5 个交易日。",
+   "tactic": {
+    "name": "普涨炸板收强",
+    "scope": "stock",
+    "pool_exclude": [
+     {
+      "ind": "st",
+      "op": "is",
+      "value": true
+     },
+     {
+      "ind": "list_days",
+      "op": "<",
+      "value": 60
+     },
+     {
+      "ind": "board",
+      "op": "in",
+      "value": [
+       "bse"
+      ]
+     }
+    ],
+    "timing": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "up_ratio",
+       "op": ">=",
+       "value": 70
+      }
+     ]
+    },
+    "stock": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "zb",
+       "op": "is",
+       "value": true
+      },
+      {
+       "ind": "pct",
+       "op": ">=",
+       "value": 3
+      }
+     ]
+    },
+    "rank": {
+     "by": "close_pos",
+     "dir": "desc",
+     "top": 5,
+     "skip_prev_selected": true
+    },
+    "fill": {
+     "at": "open",
+     "skip_limit_open": true,
+     "defer_days": 0
+    },
+    "exits": [
+     {
+      "type": "stop_loss",
+      "pct": 7
+     },
+     {
+      "type": "take_profit",
+      "pct": 15
+     }
+    ],
+    "hold_days": [
+     1,
+     3,
+     5,
+     10
+    ],
+    "default_hold": 5,
+    "expire_at": "close",
+    "defer_on_limit_down": true
+   }
+  },
+  {
+   "id": "split_high_open_broken",
+   "experimental": true,
+   "baseline_id": "broken_board_next_day",
+   "note": "历史筛选，非推荐。两段行情中触发天数都少，收益可能集中在少数几天。",
+   "description": "上涨家数占比至少 50% 且昨日涨停溢价为负时，选开盘涨幅至少 5%、盘中触及涨停但收盘未封住、全天涨幅至少 3% 的股票。按成交额取前 5 只，次日开盘尝试买入，止损 7%、止盈 15%，默认持有上限 5 个交易日。",
+   "tactic": {
+    "name": "分歧日高开炸板",
+    "scope": "stock",
+    "pool_exclude": [
+     {
+      "ind": "st",
+      "op": "is",
+      "value": true
+     },
+     {
+      "ind": "list_days",
+      "op": "<",
+      "value": 60
+     },
+     {
+      "ind": "board",
+      "op": "in",
+      "value": [
+       "bse"
+      ]
+     }
+    ],
+    "timing": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "up_ratio",
+       "op": ">=",
+       "value": 50
+      },
+      {
+       "ind": "zt_premium",
+       "op": "<",
+       "value": 0
+      }
+     ]
+    },
+    "stock": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "zb",
+       "op": "is",
+       "value": true
+      },
+      {
+       "ind": "pct",
+       "op": ">=",
+       "value": 3
+      },
+      {
+       "ind": "open_pct",
+       "op": ">=",
+       "value": 5
+      }
+     ]
+    },
+    "rank": {
+     "by": "amount",
+     "dir": "desc",
+     "top": 5,
+     "skip_prev_selected": true
+    },
+    "fill": {
+     "at": "open",
+     "skip_limit_open": true,
+     "defer_days": 0
+    },
+    "exits": [
+     {
+      "type": "stop_loss",
+      "pct": 7
+     },
+     {
+      "type": "take_profit",
+      "pct": 15
+     }
+    ],
+    "hold_days": [
+     1,
+     3,
+     5,
+     10
+    ],
+    "default_hold": 5,
+    "expire_at": "close",
+    "defer_on_limit_down": true
+   }
+  },
+  {
+   "id": "breadth_turnover_second",
+   "experimental": true,
+   "baseline_id": "second_board",
+   "note": "历史筛选，非推荐。个别交易贡献较大。上涨占比门槛从 70% 放宽到 65% 后，2025 年回测转亏。",
+   "description": "上涨家数占比至少 70% 时，选非一字二连板且换手率至少 20% 的股票。按成交额取前 5 只，次日开盘尝试买入，止损 7%，收盘断板后下一交易日开盘尝试卖出，默认持有上限 5 个交易日。",
+   "tactic": {
+    "name": "普涨换手二板",
+    "scope": "stock",
+    "pool_exclude": [
+     {
+      "ind": "st",
+      "op": "is",
+      "value": true
+     },
+     {
+      "ind": "list_days",
+      "op": "<",
+      "value": 60
+     },
+     {
+      "ind": "board",
+      "op": "in",
+      "value": [
+       "bse"
+      ]
+     }
+    ],
+    "timing": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "up_ratio",
+       "op": ">=",
+       "value": 70
+      }
+     ]
+    },
+    "stock": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "lb",
+       "op": "between",
+       "value": [
+        2,
+        2
+       ]
+      },
+      {
+       "ind": "yz",
+       "op": "is",
+       "value": false
+      },
+      {
+       "ind": "turnover",
+       "op": ">=",
+       "value": 20
+      }
+     ]
+    },
+    "rank": {
+     "by": "amount",
+     "dir": "desc",
+     "top": 5,
+     "skip_prev_selected": true
+    },
+    "fill": {
+     "at": "open",
+     "skip_limit_open": true,
+     "defer_days": 0
+    },
+    "exits": [
+     {
+      "type": "board_break",
+      "when": "same_day"
+     },
+     {
+      "type": "stop_loss",
+      "pct": 7
+     }
+    ],
+    "hold_days": [
+     1,
+     3,
+     5,
+     10
+    ],
+    "default_hold": 5,
+    "expire_at": "close",
+    "defer_on_limit_down": true
+   }
+  },
+  {
+   "id": "ice_overnight_first",
+   "experimental": true,
+   "baseline_id": "first_board",
+   "note": "历史筛选，非推荐。选股日少。1 日档每批最多投入全部净值，仓位和风险也随之改变。",
+   "description": "市场涨停不超过 35 家时，选非一字首板，按成交额取前 5 只。下个交易日开盘尝试买入，再下个交易日收盘尝试卖出。单战法按 1 日档分配整批预算，可能接近满仓。",
+   "tactic": {
+    "name": "冰点隔日首板",
+    "scope": "stock",
+    "pool_exclude": [
+     {
+      "ind": "st",
+      "op": "is",
+      "value": true
+     },
+     {
+      "ind": "list_days",
+      "op": "<",
+      "value": 60
+     },
+     {
+      "ind": "board",
+      "op": "in",
+      "value": [
+       "bse"
+      ]
+     }
+    ],
+    "timing": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "zt_count",
+       "op": "<=",
+       "value": 35
+      }
+     ]
+    },
+    "stock": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "zt",
+       "op": "is",
+       "value": true
+      },
+      {
+       "ind": "lb",
+       "op": "between",
+       "value": [
+        1,
+        1
+       ]
+      },
+      {
+       "ind": "yz",
+       "op": "is",
+       "value": false
+      }
+     ]
+    },
+    "rank": {
+     "by": "amount",
+     "dir": "desc",
+     "top": 5,
+     "skip_prev_selected": true
+    },
+    "fill": {
+     "at": "open",
+     "skip_limit_open": true,
+     "defer_days": 0
+    },
+    "exits": [],
+    "hold_days": [
+     1,
+     3,
+     5,
+     10
+    ],
+    "default_hold": 1,
+    "expire_at": "close",
+    "defer_on_limit_down": true
+   }
+  },
+  {
+   "id": "ice_wide_first",
+   "experimental": true,
+   "baseline_id": "first_board",
+   "note": "历史筛选，非推荐。选股日少，按高振幅排序可能放大波动。",
+   "description": "市场涨停不超过 35 家时，选非一字首板，按振幅由高到低取前 5 只。次日开盘尝试买入，止损 7%，收盘断板后下一交易日开盘尝试卖出，默认持有上限 5 个交易日。",
+   "tactic": {
+    "name": "冰点高振幅首板",
+    "scope": "stock",
+    "pool_exclude": [
+     {
+      "ind": "st",
+      "op": "is",
+      "value": true
+     },
+     {
+      "ind": "list_days",
+      "op": "<",
+      "value": 60
+     },
+     {
+      "ind": "board",
+      "op": "in",
+      "value": [
+       "bse"
+      ]
+     }
+    ],
+    "timing": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "zt_count",
+       "op": "<=",
+       "value": 35
+      }
+     ]
+    },
+    "stock": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "zt",
+       "op": "is",
+       "value": true
+      },
+      {
+       "ind": "lb",
+       "op": "between",
+       "value": [
+        1,
+        1
+       ]
+      },
+      {
+       "ind": "yz",
+       "op": "is",
+       "value": false
+      }
+     ]
+    },
+    "rank": {
+     "by": "amp",
+     "dir": "desc",
+     "top": 5,
+     "skip_prev_selected": true
+    },
+    "fill": {
+     "at": "open",
+     "skip_limit_open": true,
+     "defer_days": 0
+    },
+    "exits": [
+     {
+      "type": "board_break",
+      "when": "same_day"
+     },
+     {
+      "type": "stop_loss",
+      "pct": 7
+     }
+    ],
+    "hold_days": [
+     1,
+     3,
+     5,
+     10
+    ],
+    "default_hold": 5,
+    "expire_at": "close",
+    "defer_on_limit_down": true
+   }
+  },
+  {
+   "id": "breadth_narrow_low_first",
+   "experimental": true,
+   "baseline_id": "low_first_board",
+   "note": "历史筛选，非推荐。保留低位条件，取消原来的提前退出。注意持有期中的回撤和近期表现。",
+   "description": "上涨占比至少 70% 时，从低位首板中选成交额至少 3 亿元、振幅最小的 5 只。次日开盘尝试买入，持有 5 个交易日到期收盘尝试卖出。",
+   "tactic": {
+    "name": "普涨低位首板",
+    "scope": "stock",
+    "pool_exclude": [
+     {
+      "ind": "st",
+      "op": "is",
+      "value": true
+     },
+     {
+      "ind": "list_days",
+      "op": "<",
+      "value": 60
+     },
+     {
+      "ind": "board",
+      "op": "in",
+      "value": [
+       "bse"
+      ]
+     }
+    ],
+    "timing": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "up_ratio",
+       "op": ">=",
+       "value": 70
+      }
+     ]
+    },
+    "stock": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "zt",
+       "op": "is",
+       "value": true
+      },
+      {
+       "ind": "lb",
+       "op": "between",
+       "value": [
+        1,
+        1
+       ]
+      },
+      {
+       "ind": "yz",
+       "op": "is",
+       "value": false
+      },
+      {
+       "ind": "zt_count_n",
+       "op": "<=",
+       "value": 1,
+       "param": 20
+      },
+      {
+       "ind": "ret_n",
+       "op": "<=",
+       "value": 20,
+       "param": 20
+      },
+      {
+       "ind": "amount",
+       "op": ">=",
+       "value": 3
+      }
+     ]
+    },
+    "rank": {
+     "by": "amp",
+     "dir": "asc",
+     "skip_prev_selected": true,
+     "top": 5
+    },
+    "fill": {
+     "at": "open",
+     "skip_limit_open": true,
+     "defer_days": 0
+    },
+    "exits": [],
+    "hold_days": [
+     1,
+     3,
+     5,
+     10
+    ],
+    "default_hold": 5,
+    "expire_at": "close",
+    "defer_on_limit_down": true
+   }
+  },
+  {
+   "id": "decline_narrow_resilient",
+   "experimental": true,
+   "baseline_id": "breadth_decline_narrow",
+   "note": "历史筛选，非推荐。与普跌日小振幅相比，改选未收跌的股票，放宽成交额限制。",
+   "description": "上涨占比不足 20% 时，选成交额至少 1 亿元、涨幅 0% 到 3% 的非涨跌停股票，按振幅从小到大取前 5 只。次日开盘尝试买入，持有 10 个交易日到期收盘尝试卖出。",
+   "tactic": {
+    "name": "普跌日窄幅抗跌",
+    "scope": "stock",
+    "pool_exclude": [
+     {
+      "ind": "st",
+      "op": "is",
+      "value": true
+     },
+     {
+      "ind": "list_days",
+      "op": "<",
+      "value": 60
+     },
+     {
+      "ind": "board",
+      "op": "in",
+      "value": [
+       "bse"
+      ]
+     }
+    ],
+    "timing": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "up_ratio",
+       "op": "<",
+       "value": 20
+      }
+     ]
+    },
+    "stock": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "amount",
+       "op": ">=",
+       "value": 1
+      },
+      {
+       "ind": "zt",
+       "op": "is",
+       "value": false
+      },
+      {
+       "ind": "dt",
+       "op": "is",
+       "value": false
+      },
+      {
+       "ind": "pct",
+       "op": "between",
+       "value": [
+        0,
+        3
+       ]
+      }
+     ]
+    },
+    "rank": {
+     "by": "amp",
+     "dir": "asc",
+     "top": 5,
+     "skip_prev_selected": true
+    },
+    "fill": {
+     "at": "open",
+     "skip_limit_open": true,
+     "defer_days": 0
+    },
+    "exits": [],
+    "hold_days": [
+     1,
+     3,
+     5,
+     10
+    ],
+    "default_hold": 10,
+    "expire_at": "close",
+    "defer_on_limit_down": true
+   }
+  },
+  {
+   "id": "split_low_turnover",
+   "experimental": true,
+   "baseline_id": "breadth_divergence_narrow",
+   "note": "历史筛选，非推荐。与分歧日缩量窄幅相比，保留市场条件，改按低换手筛选。信号日较少。",
+   "description": "至少一半股票上涨且昨日涨停溢价为负时，选成交额至少 1 亿元、涨幅 0% 到 3% 的非涨跌停股票，按换手率从低到高取前 5 只。次日开盘尝试买入，持有 10 个交易日到期收盘尝试卖出。",
+   "tactic": {
+    "name": "分歧日低换手",
+    "scope": "stock",
+    "pool_exclude": [
+     {
+      "ind": "st",
+      "op": "is",
+      "value": true
+     },
+     {
+      "ind": "list_days",
+      "op": "<",
+      "value": 60
+     },
+     {
+      "ind": "board",
+      "op": "in",
+      "value": [
+       "bse"
+      ]
+     }
+    ],
+    "timing": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "up_ratio",
+       "op": ">=",
+       "value": 50
+      },
+      {
+       "ind": "zt_premium",
+       "op": "<",
+       "value": 0
+      }
+     ]
+    },
+    "stock": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "amount",
+       "op": ">=",
+       "value": 1
+      },
+      {
+       "ind": "zt",
+       "op": "is",
+       "value": false
+      },
+      {
+       "ind": "dt",
+       "op": "is",
+       "value": false
+      },
+      {
+       "ind": "pct",
+       "op": "between",
+       "value": [
+        0,
+        3
+       ]
+      }
+     ]
+    },
+    "rank": {
+     "by": "turnover",
+     "dir": "asc",
+     "top": 5,
+     "skip_prev_selected": true
+    },
+    "fill": {
+     "at": "open",
+     "skip_limit_open": true,
+     "defer_days": 0
+    },
+    "exits": [],
     "hold_days": [
      1,
      3,

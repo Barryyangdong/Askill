@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { Floating } from "./Floating";
 import { When } from "./When";
 import {
-  LOW_SAMPLE_N, RANGE_MONTHS, TACTIC_FOOTNOTE, fmtNum, fmtPct, localZone, presetKind, rangeLabel, toneOf,
+  LOW_SAMPLE_N, RANGE_MONTHS, TACTIC_FOOTNOTE, fmtNum, fmtPct, localZone, rangeLabel, toneOf,
   type IndicatorSide, type MyTactic, type PanelStatus, type PresetTactic, tacticsApi, type RunSettings, type RunSummary, type SideRun, type SideView, type TacticsView,
 } from "@/lib/tactics";
 import { Button } from "@/components/ui/Button";
@@ -401,7 +401,7 @@ export function TacticDetail(p: TacticDetailProps) {
               </select>
             ) : <span className="num text-caption text-3">v{mine.version}</span>
           ) : <>
-            <span className={cn("text-caption", preset!.experimental ? "text-accent" : "text-3")}>预设 · {presetKind(preset!)}，非推荐</span>
+            <span className="text-caption text-3">{preset!.archived ? "旧版预设" : "预设"}</span>
             {preset!.explore && <span className="rounded-sm border border-warn/50 px-1 text-micro text-warn">{PRESET_EXPLORE_TAG}</span>}
           </>}
           {mine && !old && <Switch on={mine.enabled} disabled={p.busy} onChange={p.onToggle}><span className="text-caption text-2">{mine.enabled ? "启用" : "停用"}</span></Switch>}
@@ -420,7 +420,7 @@ export function TacticDetail(p: TacticDetailProps) {
         {!showReport && !history && <div className="tch-action">
           {mine && !mine.enabled ? <span>这条战法已停用，启用后才能用于模式。</span> : <>
             <span>战法决定选股和买卖。想按自己的仓位回测？</span>
-            {p.modeAction ?? <Link to={simulationHref(owner, settings)}>用这条战法建模式 →</Link>}
+            {p.modeAction ?? <Link to={simulationHref(owner, settings)}>用这条战法建模式</Link>}
           </>}
         </div>}
         {p.notice && <div className="mt-2 text-caption text-2">{p.notice}</div>}

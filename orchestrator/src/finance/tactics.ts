@@ -87,7 +87,7 @@ export interface Store { schema: 1; freezes?: Frozen[]; attempts?: Record<string
 export interface TrashItem { id: string; name: string; version: number; deleted_at: string; purge_at: string; run_count: number; booking?: boolean }
 export interface Preset {
   id: string; note: string; description: string; tactic: Ast; valid: boolean;
-  rules_text: string[]; strict_rules_text?: string[]; explore?: boolean; experimental?: boolean;
+  rules_text: string[]; strict_rules_text?: string[]; explore?: boolean; experimental?: boolean; archived?: boolean;
 }
 /** 盘中买点组的模板：一键带进编辑器的一组条件 */
 export interface BuyGroupTemplate { id: string; name: string; note: string; description: string; group: Record<string, unknown>; valid: boolean; text: string }

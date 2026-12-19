@@ -134,9 +134,24 @@ export function ownerLabel(record: Pick<RunRecord, "owner">): string {
   return record.owner.kind === "tactic" ? `v${record.owner.version}` : "预设";
 }
 
-export function backHref(record: Pick<RunRecord, "owner">): string {
-  const id = encodeURIComponent(record.owner.id);
-  return record.owner.kind === "tactic" ? `/modes/tactics?tactic=${id}&version=${record.owner.version}` : `/modes/tactics?preset=${id}`;
+/** 报告只带回工作区支持的字段。选中的战法与版本始终取自这份回测。 */
+export function reportOrigin(search: string, modeId?: string) {
+  const query = new URLSearchParams(search);
+  const origin = new URLSearchParams();
+  const id = modeId ?? query.get("m");
+  const pane = query.get("pane");
+  const date = query.get("date");
+  if (id && /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,199}$/.test(id)) origin.set("m", id);
+  if (pane === "daily" || pane === "rules") origin.set("pane", pane);
+  if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) origin.set("date", date);
+  return origin;
+}
+
+export function tacticDetailHref(owner: { kind: "tactic" | "preset"; id: string; version?: number | null }, origin: URLSearchParams) {
+  const query = new URLSearchParams(origin);
+  query.set(owner.kind, owner.id);
+  if (owner.kind === "tactic" && owner.version) query.set("version", String(owner.version));
+  return "/modes?" + query;
 }
 
 /** 请求的区间被面板覆盖范围夹过 */

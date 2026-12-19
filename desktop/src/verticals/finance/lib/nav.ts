@@ -33,9 +33,8 @@ const page=(to:string,label:string,icon:NavIcon):NavPage=>({to,label,icon});
  *   手机底部「今日」进它，桌面侧栏不列（盯盘已经是那一屏的完整版），⌘K 能搜到。
  * - 复盘：市场解读删掉、次日验证并进日报，都高亮「AI 解读」；近 5 天 / 情绪历史 / 涨停样本 / 结构变化合成「历史与统计」一页。
  * - 个股：行情、深度研究、多空辩论是同一个个股页的栏目，侧栏只列一项。
- * - 模式（2026-12-04 升为一级，放在复盘后面：盘后复盘完接着看模式明天怎么做）：我的模式、战法库、AI 回测（原「历史验证」）。
- *   旧的条件筛选 /candidates 由路由跳战法库新建，这里仍高亮战法库。
- * - 研究：只剩「让 AI 读材料」的两项——产业链（产业信号并进来）、资料库（研报资料和研究记录合成一页）。
+ * - 模式：在交易模式中查看战法、创建组合和核对报告。
+ * - 研究：产业链、用对话验证想法的 AI 回测、资料库。
  * - activePaths：不在侧栏单列、但打开时高亮这一项的地址（旧地址、同页的另一个入口）。
  * - related：不在侧栏列出、但属于这个栏目的页面（侧栏照样高亮所属栏目；⌘K 里能搜到）。
  */
@@ -51,15 +50,14 @@ export const NAV_SECTIONS: NavSection[] = [
     { ...page('/shortline/history','历史与统计','History'), activePaths: ['/shortline/weekly', '/shortline/samples', '/shortline/structure'] },
   ] },
   { label: '模式', icon: 'Swords', pages: [
-    { ...page('/modes','交易模式','Swords'), activePaths: ['/modes/mode-report'] },
-    { ...page('/modes/tactics','战法库 · 进阶','Library'), activePaths: ['/modes/report', '/candidates'] },
-    page('/backtest','AI 回测','FlaskConical'),
+    { ...page('/modes','交易模式','Swords'), activePaths: ['/candidates'] },
   ] },
   { label: '个股', icon: 'CandlestickChart', pages: [
     { ...page('/workbench','个股','CandlestickChart'), activePaths: ['/s', '/research', '/debate'] },
   ] },
   { label: '研究', icon: 'Network', pages: [
     { ...page('/sectors','产业链','Network'), activePaths: ['/signals'] },
+    page('/backtest','AI 回测','FlaskConical'),
     { ...page('/my-reports','资料库','Database'), activePaths: ['/notes'] },
   ] },
   { label: '人物', icon: 'UsersRound', pages: [
@@ -71,6 +69,18 @@ export const NAV_SECTIONS: NavSection[] = [
   ] },
   { label: '设置', icon: 'Settings', pages: [page('/settings','设置','Settings')], pinned: true },
 ];
+
+/** 在当前交易模式打开战法，只沿用工作区位置，避免重复触发先前的编辑和模拟操作。 */
+export function modeDeckHref(location: { pathname: string; search: string }, target: string): string {
+  if (location.pathname !== "/modes" || !target.startsWith("/modes?")) return target;
+  const current = new URLSearchParams(location.search);
+  const next = new URLSearchParams(target.slice("/modes?".length));
+  for (const key of ["m", "pane", "date"]) {
+    const value = current.get(key);
+    if (value && !next.has(key)) next.set(key, value);
+  }
+  return "/modes?" + next;
+}
 
 /** 手机底部 5 个 Tab：其余页面（研究、人物）从侧栏抽屉（二级导航）或搜索进 */
 export const MOBILE_TABS: { label: string; to: string; icon: NavIcon; section: string }[] = [

@@ -1,6 +1,6 @@
 import { ContrastPicker } from "./ModeContrast";
 import type { StrategyRef, TacticsView } from "@/lib/tactics";
-import { ModeComposer, toggleCard } from "./ModeComposer";
+import { Composition, ModeComposer, toggleCard } from "./ModeComposer";
 /**
  * 模式编辑器：右侧抽屉。战法分配、仓位档位、名额、候选、风控规则；保存即生成新版本。
  * 填得对不对由服务端（Python 的 mode_validate）判，错误逐条显示在对应位置。条件行和战法编辑器用同一个组件。
@@ -241,7 +241,7 @@ export function QuickModeForm({ form, tactics, presets, indicators, errors, onFo
           {additional.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
         </Select>
       </div>}
-      {!strategies.length && !additional.length && <Notice>暂无可用战法。请先在战法库启用一条战法，或检查预设是否加载成功。</Notice>}
+      {!strategies.length && !additional.length && <Notice>暂无可用战法。请在「我的」中启用战法，或检查预设是否加载成功。</Notice>}
     </section>
     <section>
       <h3>设置模拟仓位 <small>资金和名额由模式分配</small></h3>
@@ -503,7 +503,7 @@ export interface ModeEditorProps {
   desk?: {
     view:TacticsView; firstToggle?:StrategyRef; overlay:boolean;
     inspect:(ref:StrategyRef)=>void;
-    render:(panel:ReactNode,refs:StrategyRef[],toggle:(ref:StrategyRef)=>void,busy:boolean)=>ReactNode;
+    render:(panel:ReactNode,refs:StrategyRef[],toggle:(ref:StrategyRef)=>void,busy:boolean,composition:ReactNode)=>ReactNode;
   };
   title: string;
   /** 新建时是 0 */
@@ -530,7 +530,8 @@ export interface ModeEditorProps {
 }
 
 export function ModeEditor({ desk, title, version, initial, indicators, tactics, presets: allPresets, booking, fromTactic, addedTactic, onRunOnly, gateDefault, settings = DEFAULT_MODE_RUN_SETTINGS, panel, hide, onSave, onClose }: ModeEditorProps) {
-  const presets = useMemo(() => comparisonRows(allPresets).map(row => row.preset), [allPresets]);
+  const presets = useMemo(() => comparisonRows(allPresets, initial.strategies.map(s => s.ref))
+    .map(row => row.preset), [allPresets, initial.strategies]);
   const privacy = usePrivacyMode().on;
   const [run, setRun] = useState(settings);
   const [capital, setCapital] = useState(String(settings.capital));
@@ -544,7 +545,14 @@ export function ModeEditor({ desk, title, version, initial, indicators, tactics,
     const ref = firstModeRef(tactics, presets);
     return ref ? { ...draft, name: draft.name || modeSource(ref, tactics, presets)!.name, strategies: [newStrategy(ref)] } : draft;
   });
-  const [form, setForm] = useState<ModeForm>(()=>desk?.firstToggle ? toggleCard(start,desk.firstToggle) : start);
+  const named = (previous:ModeForm,next:ModeForm) => {
+    const before = previous.strategies[0]?.ref ?? null, after = next.strategies[0]?.ref ?? null;
+    if (!version && before !== after && next.name === (modeSource(before,tactics,presets)?.name ?? "")) {
+      return { ...next, name:modeSource(after,tactics,presets)?.name ?? "" };
+    }
+    return next;
+  };
+  const [form, setForm] = useState<ModeForm>(()=>desk?.firstToggle ? named(start,toggleCard(start,desk.firstToggle)) : start);
   const [tab, setTab] = useState<"quick" | "full">("quick");
   const body = useRef<HTMLDivElement>(null);
   const [errors, setErrors] = useState<TacticError[]>([]);
@@ -559,11 +567,7 @@ export function ModeEditor({ desk, title, version, initial, indicators, tactics,
   const runOnly = !!version && !dirty && !!onRunOnly;
   const canStart = form.strategies.some(s => s.enabled && modeSource(s.ref, tactics, presets));
   const onForm = (next: ModeForm) => {
-    const before = form.strategies[0]?.ref ?? null, after = next.strategies[0]?.ref ?? null;
-    if (!version && before !== after && next.name === (modeSource(before, tactics, presets)?.name ?? "")) {
-      next = { ...next, name: modeSource(after, tactics, presets)?.name ?? "" };
-    }
-    setForm(next);
+    setForm(named(form,next));
     setFailed("");
   };
   const tryClose = () => { if (unsaved && !busy) setAsking(true); else if (!busy) onClose(); };
@@ -628,7 +632,8 @@ export function ModeEditor({ desk, title, version, initial, indicators, tactics,
       </div>
       <small>{MODE_FOOTNOTE}</small>
     </section>;
-    return desk.render(panelNode,form.strategies.flatMap(s=>s.ref?[s.ref]:[]),ref=>onForm(toggleCard(form,ref)),busy || asking);
+    return desk.render(panelNode,form.strategies.flatMap(s=>s.ref?[s.ref]:[]),ref=>onForm(toggleCard(form,ref)),busy || asking,
+      <Composition form={form} view={desk.view} inspect={desk.inspect}/>);
   }
   return (
     <>

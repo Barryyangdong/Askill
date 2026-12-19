@@ -16,11 +16,13 @@ const fields: Record<string,Record<string,Validator>> = {
  '/observations':{id:identity,thesis:identity,run:identity,pattern:identity,mode:identity,version:positive},
  // 我的模式：m 是选中的模式。从回测报告点进个股页再「返回」，要回到原来选中的那个。
  // view / run / mode / version / pattern / tactic / preset / lib 是 2026-12-04 以前「模式研究」一页三段时的参数：旧记录里的来源链接照样认，
- // 打开后由路由落到我的模式或战法库（lib/modeRoutes.ts）
- '/modes':{m:identity,pane:choice('daily','rules'),run:identity,mode:identity,version:positive,pattern:identity,view:choice('tactics','modes','watch','patterns','rules'),tactic:identity,preset:identity,lib:choice('mine','preset')},
- // 战法库：tactic / preset / lib 是选中的那条；new=1 打开新建编辑器
- '/modes/tactics':{fromMode:identity,version:positive,tactic:identity,preset:identity,lib:choice('mine','preset'),new:choice('1')},
- // 旧「条件筛选」：地址保留，路由跳战法库新建
+ // 打开后由路由落到交易模式内相应位置（lib/modeRoutes.ts）
+ '/modes/report/:runId':{m:identity,pane:choice('daily','rules'),sourceRun:value=>/^\d{8}-\d{6}-[a-f0-9]{6}$/.test(value)},
+ '/modes/mode-report/:runId':{m:identity,pane:choice('daily','rules')},
+ '/modes':{m:identity,fromMode:identity,new:choice('1'),rule:identity,pane:choice('daily','rules'),run:identity,mode:identity,version:positive,pattern:identity,view:choice('tactics','modes','watch','patterns','rules'),tactic:identity,preset:identity,lib:choice('mine','preset')},
+ // 旧地址：tactic / preset / lib 是选中的那条；new=1 打开新建编辑器
+ '/modes/tactics':{fromMode:identity,rule:identity,version:positive,tactic:identity,preset:identity,lib:choice('mine','preset'),new:choice('1')},
+ // 旧「条件筛选」：地址保留，路由打开新建战法
  '/candidates':{pattern:identity,mode:identity,version:positive,rule:identity},
  '/backtest':{job:identity,mode:identity,version:positive,pattern:identity},
  '/tasks':{job:identity}, '/debate':{job:identity},
@@ -72,7 +74,9 @@ export function workspaceReturn(raw: string | null): string | null {
     const themeFields = url.pathname === '/shortline/themes' ? {
       theme:text,themeId:text,sampleDate:day,themeView:choice('manage','review'),themeWindow:choice('10'),
     } : {};
-    const allowed={symbol,date:day,...(fields[url.pathname]??fields[route]),...themeFields};
+    const report = url.pathname.match(/^\/modes\/(report|mode-report)\/[^/]+$/);
+    const page = report ? "/modes/" + report[1] + "/:runId" : url.pathname;
+    const allowed={symbol,date:day,...(fields[page]??fields[route]),...themeFields};
     for (const [key,valid] of Object.entries(allowed)) {
       const value=url.searchParams.get(key);
       if(value!==null&&valid?.(value))query.set(key,value);

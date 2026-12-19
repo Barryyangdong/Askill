@@ -399,7 +399,7 @@ export function ModePlanReview({ day, onDate, indicators }: {
   </span> : "仅保留流水"}>
     <div className="flex flex-wrap items-center gap-x-5 gap-y-1 px-3 py-2 text-caption">
       {prior ? <button type="button" className="num text-accent hover:underline" onClick={() => onDate(prior.plan.based_on)}>
-        ← {prior.plan.based_on} 计划 · v{prior.version}
+        {prior.plan.based_on} 计划 · v{prior.version}
       </button> : <span className="text-3">未留存上一交易日计划</span>}
       {prior && (comparable ? <span className="num text-2">{prior.source === "replay" ? "回放核对" : "流水核对"} · {rows.length} 只候选 → {rows.filter((r) => r.filled).length} 笔模拟成交</span>
         : <span className="text-warn">规则、原计划或流水不匹配，无法核对。</span>)}

@@ -2,6 +2,7 @@ import { isImeComposing } from "../../../core/lib/hotkeys";
 import { ReportLink } from "./runDesk";
 import { outlineConditions } from "./studio";
 import { useState, type ReactNode } from "react";
+import { listedPresets } from "@/lib/tactics";
 import type { TodayResult, TacticStats, Condition, RuleLine, TacticAst, TacticsView, TacticVersion } from "@/lib/tactics";
 import { Panel } from "@/components/ui/Panel";
 
@@ -90,7 +91,7 @@ function choices(view: TacticsView, current: string): RuleSet[] {
     ...view.tactics.flatMap(t => [...t.versions].reverse().map(v => ({
       key: `mine:${t.id}:${v.version}`, title: `${v.name} v${v.version}`, rules: versionRules(v),
     }))),
-    ...view.presets.map(p => ({ key: `preset:${p.id}`, title: `${p.tactic.name} · 预设`, rules: p.rules_text.map(splitRuleText) })),
+    ...listedPresets(view.presets).map(p => ({ key: `preset:${p.id}`, title: `${p.tactic.name} · 预设`, rules: p.rules_text.map(splitRuleText) })),
   ].filter(x => x.key !== current && x.rules.length);
 }
 
@@ -179,14 +180,14 @@ export function RuleFlow({ current, executionRules, ast, view, meta, screen, his
               {i===0?"末位入选":"首位落选"} · {p.name}　{p.rank_shown}
             </button>)}
           </div>}
-          <div className="ts-row"><button className="ts-link" onClick={()=>onStudy()}>按日反查 ↘</button>
+          <div className="ts-row"><button className="ts-link" onClick={()=>onStudy()}>按日反查</button>
             {items.length>0 && <span className="ts-tip">对照移除</span>}
             {items.map(p=><button key={p.path} className="ts-rule-link" onClick={()=>onStudy(p.path)}>
               {p.label}　{view.indicators?.find(i=>i.id===p.id)?.label ?? p.id}
             </button>)}
           </div>
         </div>}
-        {step>=3 && reportId && <ReportLink className="ts-link" id={reportId} samples>逐笔复核成交与退出 →</ReportLink>}
+        {step>=3 && reportId && <ReportLink className="ts-link" id={reportId} samples>逐笔复核成交与退出</ReportLink>}
       </>}
       {mode === "完整规则" && <Lines rules={rules}/>}
     </>}

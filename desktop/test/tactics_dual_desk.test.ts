@@ -72,3 +72,44 @@ test("战法收益和本版本组合贡献分开展示，隐私模式和其他�
     assert.doesNotMatch(textOf(r.html(TacticDeck,{...props,contributions:[{...row,version:3}]})),/组合内/);
   });
 });
+
+test("预设卡片统一展示，旧模式仍可查看和移除已归档的战法",async()=>{
+  await withRenderer(async r=>{
+    const {TacticDeck}=await r.load(root+"TacticDeck.tsx");
+    const old={kind:"preset",id:"space_leader"};
+    const show=(filter:string,refs=[ref])=>r.html(TacticDeck,{view,refs,search:{filter,text:""},hide:false});
+    const library=show("preset");
+    assert.equal(library.match(/role="checkbox"/g)?.length,13);
+    assert.match(textOf(library),/普涨换手二板.*二板确认/);
+    assert.doesNotMatch(textOf(library),/实验|示例|空间龙头/);
+    assert.doesNotMatch(textOf(show("all")),/空间龙头/);
+    const selected=show("selected",[ref,old]);
+    assert.match(textOf(selected),/冰点换手首板.*空间龙头 旧版预设/);
+    assert.match(selected,/移出模式 · 空间龙头/);
+    const {refChoices, firstModeRef, modeSource}=await r.load(root+"modeModel.ts");
+    assert.equal(firstModeRef([],presets.filter(p=>p.archived)),null);
+    assert.equal(refChoices([],presets,null).presets.length,13);
+    assert.equal(refChoices([],presets,old).presets.length,14);
+    assert.equal(modeSource(old,[],presets).tactic.name,"空间龙头");
+  });
+});
+
+
+test("组合框显示当前模式与每只仓位，草稿按实际顺序显示停用状态和新上限",async()=>{
+  await withRenderer(async r=>{
+    const {Composition,toggleCard}=await r.load(root+"ModeComposer.tsx");
+    const {specToForm,emptyMode}=await r.load(root+"modeModel.ts");
+    const spec=examples.presets[0]!.spec;
+    const mode={name:"首板模拟",versions:[{spec}],refs:[{index:0,state:"ok",name:"冰点换手首板"}]};
+    assert.match(textOf(r.html(Composition,{mode})),/首板模拟.*1 条战法.*总仓位 100%.*1.*冰点换手首板.*每只 30%/);
+    const form=toggleCard(specToForm(spec),other);
+    form.name="我的二号组合";
+    form.max_per_stock="1.3";
+    form.strategies.reverse();
+    form.strategies[0].enabled=false;
+    const draft=textOf(r.html(Composition,{form,view}));
+    assert.match(draft,/我的二号组合.*草稿.*2 条战法.*1.*普跌日小振幅.*已停用.*2.*冰点换手首板.*每只 13%/);
+    assert.doesNotMatch(draft,/首板模拟|30%/);
+    assert.match(textOf(r.html(Composition,{form:specToForm(emptyMode()),view})),/新建模式.*0 条战法.*勾选下方卡片/);
+  });
+});

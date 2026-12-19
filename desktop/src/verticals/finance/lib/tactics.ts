@@ -342,7 +342,7 @@ export interface ModeRefInfo {
 }
 
 export interface ModeRunSettings extends RunSettings { capital: number; contrast?:string }
-export const DEFAULT_MODE_RUN_SETTINGS: ModeRunSettings = { range: { months: 6 }, commission_bps: 2.5, slippage_pct: 0.1, oos_ratio: 0.3, capital: 200000 };
+export const DEFAULT_MODE_RUN_SETTINGS: ModeRunSettings = { range: { months: 12 }, commission_bps: 2.5, slippage_pct: 0.1, oos_ratio: 0.3, capital: 200000 };
 
 export interface ModeStats extends TacticStats { holding?: number; holding_float_pnl?: number | null; holding_float_pct?: number | null }
 
@@ -698,6 +698,8 @@ export interface MyTactic {
 
 export interface PresetTactic {
   id: string;
+  /** 停止新增展示，旧模式、历史报告和原版对照仍可按 ID 解析。 */
+  archived?: boolean;
   /** 经历史数据筛选的实验模板，和样本极少的标记相互独立。 */
   experimental?: boolean;
   /** 样本极少，仅探索 */
@@ -712,7 +714,10 @@ export interface PresetTactic {
   run_count: number;
 }
 
-export const presetKind = (p: Pick<PresetTactic, "experimental">) => p.experimental ? "实验模板" : "示例参数";
+/** 展示目录由预设清单决定，更新回测后不会因盈亏自动上下架。 */
+export function listedPresets(presets: readonly PresetTactic[], refs: readonly StrategyRef[] = []) {
+  return presets.filter(p => !p.archived || refs.some(r => r.kind === "preset" && r.id === p.id));
+}
 
 export interface PanelSpan { first: string | null; last: string | null; days: number }
 /** 已下载、还没算好派生数据的日子 */

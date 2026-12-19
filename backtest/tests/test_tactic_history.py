@@ -61,3 +61,33 @@ def test_generation_rejects_different_snapshots_or_missing_sessions(monkeypatch)
         history.measure(item, dates, "b")
     with pytest.raises(ValueError, match="日期"):
         history.measure(item, dates, "a")
+
+
+def test_review_uses_independent_windows_and_same_cost_base():
+    data = json.loads(history.OUT.read_text(encoding="utf-8"))
+    periods = data["periods"]
+    assert periods["previous"]["end"] < periods["current"]["start"]
+    assert periods["recent"]["start"] > data["start"]
+    assert periods["recent"]["end"] == periods["current"]["end"] == periods["stress"]["end"] == data["end"]
+    assert periods["stress"]["start"] == data["start"]
+    assert periods["stress"]["slippage_pct"] == 2 * data["slippage_pct"]
+    for item in cli.presets()["presets"]:
+        row = data["presets"][item["id"]]
+        assert row["baseline_id"] == item.get("baseline_id")
+        if row["baseline_id"]:
+            assert row["rules_hash"] != data["presets"][row["baseline_id"]]["rules_hash"]
+        assert row["checks"].keys() == periods.keys()
+        for test in row["checks"].values():
+            assert test["signal_days"] > 0 and math.isfinite(test["return_pct"])
+            assert math.isfinite(test["top_trade_pp"]) and isinstance(test["partial"], bool)
+
+
+def test_review_rejects_mixed_sources_and_rule_versions():
+    data = {"snapshot_id": "s", "dates": [1, 2], "presets": {"x": {"rules_hash": "v1"}},
+            "start": 1, "end": 2, "slippage_pct": 0.1}
+    with pytest.raises(ValueError, match="快照"):
+        history.add_check(data, "previous", {**data, "snapshot_id": "other"})
+    with pytest.raises(ValueError, match="交易日"):
+        history.add_check(data, "stress", {**data, "dates": [1, 3]})
+    with pytest.raises(ValueError, match="规则"):
+        history.add_check(data, "current", {**data, "presets": {"x": {"rules_hash": "v2"}}})

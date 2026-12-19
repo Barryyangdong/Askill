@@ -75,16 +75,16 @@ test("战法库：我的 N / 预设 N；每行名称加胜率与盈亏比；未�
     assert.match(html, /role="switch"[^>]*aria-checked="false"|aria-checked="false"[^>]*role="switch"/);
 
     const presets = textOf(r.html(TacticLibrary, { ...props, tab: "preset", selected: { kind: "preset", id: "first_board" } }));
-    assert.match(presets, /01 首板 前 5 只 示例参数，非推荐/, "没回测过的预设写每天取前几只，不写「未回测」");
+    assert.match(presets, /01 首板 前 5 只/, "没回测过的预设写每天取前几只，不写「未回测」");
     assert.doesNotMatch(presets, /未回测/);
-    assert.match(presets, /02 二板确认 示例参数，非推荐 胜率 48\.3% · 盈亏比 1\.31/);
+    assert.match(presets, /02 二板确认 胜率 48\.3% · 盈亏比 1\.31/);
     assert.doesNotMatch(presets, /样本极少/, "不是探索类的预设不标");
     // 探索类预设（样本极少）另标「样本极少，仅探索」；12 条预设全部列出
     const twelve = Array.from({ length: 12 }, (_, i) => preset({ id: `p${i}`, tactic: { ...AST, name: i === 11 ? "地天板" : `预设 ${i + 1}` }, explore: i === 11 }));
     const all = textOf(r.html(TacticLibrary, { ...props, view: view({ presets: twelve }), tab: "preset", selected: null }));
     assert.match(all, /预设 12/);
-    assert.equal(all.match(/示例参数，非推荐/g)?.length, 12 + 1, "每条都标示例参数（另有底部一句说明）");
-    assert.match(all, /地天板 样本极少，仅探索 示例参数，非推荐/);
+    assert.equal(all.match(/示例参数，非推荐/g)?.length, 1, "预设说明只显示一次");
+    assert.match(all, /地天板 样本极少，仅探索/);
 
     const empty = textOf(r.html(TacticLibrary, { ...props, view: view({ tactics: [] }), tab: "mine", selected: null }));
     assert.match(empty, /还没有自己的战法/);
@@ -92,7 +92,7 @@ test("战法库：我的 N / 预设 N；每行名称加胜率与盈亏比；未�
   });
 });
 
-test("实验模板和原示例分开标记，预设可筛选，详情按执行口径展示服务端规则", async () => {
+test("预设不按用途分组，详情按执行口径展示服务端规则", async () => {
   await withRenderer(async r => {
     const { TacticLibrary } = await r.load("/src/verticals/finance/tactics/Library.tsx");
     const { TacticDetail } = await r.load("/src/verticals/finance/tactics/Detail.tsx");
@@ -105,8 +105,8 @@ test("实验模板和原示例分开标记，预设可筛选，详情按执行�
     const library = view({ presets: [preset(), experiment] });
     const props = { view: library, selected: null, onTab: noop, onSelect: noop, onNew: noop, onMove: noop, onToggle: noop, onDelete: noop };
     const html = r.html(TacticLibrary, { ...props, tab: "preset" });
-    assert.match(html, /<option[^>]*>实验模板<\/option>/);
-    assert.match(textOf(html), /01 首板 前 5 只 示例参数，非推荐 02 首板对照 前 5 只 实验模板，非推荐/);
+    assert.doesNotMatch(html, /<option[^>]*>实验模板<\/option>/);
+    assert.match(textOf(html), /01 首板 前 5 只 02 首板对照 前 5 只/);
     assert.doesNotMatch(textOf(r.html(TacticLibrary, { ...props, tab: "mine" })), /实验模板/);
 
     const detail = async (execution?: "strict" | "explore") => textOf(await router(r, createElement(TacticDetail, {
@@ -114,7 +114,7 @@ test("实验模板和原示例分开标记，预设可筛选，详情按执行�
       onSettings: noop, onRun: noop, onEdit: noop, onClone: noop, onToggle: noop, onHistory: noop, onPanelUpdate: noop,
     })));
     const initial = await detail();
-    assert.match(initial, /首板对照 预设 · 实验模板，非推荐.*另存为我的战法.*非一字首板按成交额排序。 已参考历史样本，仍需前向验证。/);
+    assert.match(initial, /首板对照 预设.*另存为我的战法.*非一字首板按成交额排序。 已参考历史样本，仍需前向验证。/);
     assert.match(initial, /收盘确认的退出延至下一可交易时点.*择股 收盘涨停（严格口径）/);
     assert.doesNotMatch(initial, /示例参数|样本极少/);
     assert.match(await detail("strict"), /择股 收盘涨停（严格口径）/);
@@ -178,7 +178,7 @@ test("战法详情：头部操作、六格统计、规则文字版、回测设�
     // 预设：只读，给「另存为我的战法」，没有编辑和启停
     const presetHtml = await router(r, createElement(TacticDetail, { ...base, target: { kind: "preset", preset: preset() } }));
     const presetText = textOf(presetHtml);
-    assert.match(presetText, /首板 预设 · 示例参数.*另存为我的战法/);
+    assert.match(presetText, /首板 预设.*另存为我的战法/);
     assert.match(presetText, /当日第一次涨停、不是一字板。 示例参数，非推荐。/);
     assert.doesNotMatch(presetText, /编辑/);
     assert.doesNotMatch(presetHtml, /role="switch"/);
@@ -219,20 +219,18 @@ test("回测设置表单：四档区间加自定义；自定义区间早于数�
   });
 });
 
-test("选中哪条：地址里指名的优先；没指名时先我的、没有我的看预设", async () => {
-  await withRenderer(async (r) => {
-    const { resolveSelection, targetOf } = await r.load("/src/verticals/finance/tactics/TacticsTab.tsx");
-    const v = view();
-    assert.deepEqual(resolveSelection(v, new URLSearchParams("")), { tab: "mine", selected: { kind: "mine", id: "t1" } });
-    assert.deepEqual(resolveSelection(v, new URLSearchParams("preset=second_board")), { tab: "preset", selected: { kind: "preset", id: "second_board" } });
-    assert.deepEqual(resolveSelection(v, new URLSearchParams("tactic=t3&preset=second_board")), { tab: "mine", selected: { kind: "mine", id: "t3" } });
-    assert.deepEqual(resolveSelection(v, new URLSearchParams("tactic=deleted")), { tab: "mine", selected: { kind: "mine", id: "t1" } }, "指名的那条删了：回到第一条");
-    assert.deepEqual(resolveSelection({ ...v, migrated_rules: { r9: "t3" } }, new URLSearchParams("rule=r9")), { tab: "mine", selected: { kind: "mine", id: "t3" } }, "旧条件筛选「修订规则」：落到迁过来的战法");
-    assert.deepEqual(resolveSelection(v, new URLSearchParams("rule=r9")), { tab: "mine", selected: { kind: "mine", id: "t1" } }, "没迁过的规则：回到第一条");
-    assert.deepEqual(resolveSelection(view({ tactics: [] }), new URLSearchParams("")), { tab: "preset", selected: { kind: "preset", id: "first_board" } });
-    assert.deepEqual(resolveSelection(view({ tactics: [] }), new URLSearchParams("lib=mine")), { tab: "mine", selected: null });
-    assert.equal(targetOf(v, { kind: "mine", id: "t2" }).tactic.name, "冰点试错");
-    assert.equal(targetOf(v, { kind: "preset", id: "nope" }), null);
+test("从旧链接定位战法，只打开所指战法而不悄悄切到第一条", async () => {
+  await withRenderer(async r => {
+    const { requestedCard } = await r.load("/src/verticals/finance/tactics/TacticsTab.tsx");
+    const card = (query:string) => requestedCard(view({ migrated_rules:{r9:"t1"} }), new URLSearchParams(query));
+    assert.equal(card(""), null);
+    assert.equal(card("lib=preset"), null);
+    assert.deepEqual(card("preset=second_board"), {kind:"preset", id:"second_board"});
+    assert.deepEqual(card("tactic=t1&version=1&preset=second_board"), {kind:"tactic", id:"t1", version:1});
+    assert.deepEqual(card("rule=r9"), {kind:"tactic", id:"t1", version:2});
+    assert.equal(card("tactic=deleted").id, "deleted");
+    assert.equal(card("rule=unknown").id, "");
+    assert.equal(card("tactic=t1&version=invalid").version, 0);
   });
 });
 
@@ -320,7 +318,7 @@ test("战法库拖动排序：往下拖落在目标后面，往上拖落在目�
   });
 });
 
-test("模式一级的两页：/modes 是我的模式，/modes/tactics 是战法库；/modes 带旧参数时先跳到新地址（不渲染旧页面）", async () => {
+test("模式与战法合并：/modes/tactics 仅兼容旧入口；/modes 带旧参数时先跳到新地址（不渲染旧页面）", async () => {
   await withRenderer(async (r) => {
     const { MemoryRouter } = await r.load("react-router-dom");
     const { ModesRoute, TacticsRoute } = await r.load("/src/verticals/finance/tactics/ModesRoute.tsx");
@@ -335,9 +333,7 @@ test("模式一级的两页：/modes 是我的模式，/modes/tactics 是战法�
       assert.equal(page(old, ModesRoute), "", `${old}：先跳走，不渲染`);
     }
     const lib = page("/modes/tactics?tactic=t1", TacticsRoute);
-    assert.match(lib, /战法库/);
-    assert.match(lib, /正在读取战法/);
-    assert.doesNotMatch(lib, /正在读取模式…/);
+    assert.equal(lib, "", "不挂载旧页面");
   });
 });
 
@@ -351,18 +347,18 @@ test("战法目录不向 AI 登记页面上下文，也不碰台账", () => {
   }
 });
 
-test("战法库：共用缓存里已有战法视图（侧栏或上次进来取过）就直接画，不再出「正在读取」；没有时才出", async () => {
+test("交易模式：共用缓存里已有战法视图（侧栏或上次进来取过）就直接画，不再出「正在读取」；没有时才出", async () => {
   await withRenderer(async (r) => {
     const { MemoryRouter } = await r.load("react-router-dom");
-    const { TacticsTab } = await r.load("/src/verticals/finance/tactics/TacticsTab.tsx");
+    const { ModesTab } = await r.load("/src/verticals/finance/tactics/ModesTab.tsx");
     const { TACTICS_VIEW_KEY } = await r.load("/src/verticals/finance/tactics/tacticsViewQuery.ts");
-    const page = (client: any) => textOf(r.html(() => createElement(MemoryRouter, { initialEntries: ["/modes/tactics"] }, createElement(TacticsTab)), {}, { client }));
+    const page = (client: any) => textOf(r.html(() => createElement(MemoryRouter, { initialEntries: ["/modes"] }, createElement(ModesTab)), {}, { client }));
     const cold = page(r.queryClient());
-    assert.match(cold, /正在读取战法/);
+    assert.match(cold, /正在读取模式/);
     const warm = r.queryClient();
     warm.setQueryData(TACTICS_VIEW_KEY, view({ modes: [], trash: { days: 30, tactics: [], modes: [] } }));
     const shown = page(warm);
-    assert.doesNotMatch(shown, /正在读取战法/);
+    assert.doesNotMatch(shown, /正在读取模式/);
     assert.match(shown, /我的首板/);
   });
 });
@@ -380,24 +376,25 @@ test("战法对比按段名对齐，保留多组买点、缺项和未变化的�
 });
 
 
-test("战法库按报告带回的版本打开，缺失的版本不能自动显示其他战法或最新版", async () => {
+test("战法抽屉按报告带回的版本打开，缺失的版本不能自动显示其他战法或最新版", async () => {
   await withRenderer(async r => {
     const { MemoryRouter } = await r.load("react-router-dom");
-    const { TacticsTab } = await r.load("/src/verticals/finance/tactics/TacticsTab.tsx");
+    const { ModesTab } = await r.load("/src/verticals/finance/tactics/ModesTab.tsx");
     const { TACTICS_VIEW_KEY } = await r.load("/src/verticals/finance/tactics/tacticsViewQuery.ts");
     const client = r.queryClient();
     const ast: TacticAst = { ...AST, stock: { mode: "all", items: [
       ...AST.stock.items, { ind: "lb", op: "between", value: [1, 1] }, { ind: "yz", op: "is", value: false },
     ] } };
     client.setQueryData(TACTICS_VIEW_KEY, view({ presets: [preset({ tactic: ast })] }));
-    const page = (p: string) => textOf(r.html(() => createElement(MemoryRouter, { initialEntries: ["/modes/tactics?" + p] }, createElement(TacticsTab)), {}, { client }));
-    assert.match(page("preset=first_board"), /形态条件 首板 · 非一字.*排序保留 成交额前 5/);
-    assert.match(page("tactic=t1&version=1"), /另存此版.*旧版本，只读/);
-    assert.match(page("tactic=t1&version=2"), /规则与筛选 回测结果.*收益曲线与逐笔交易 →.*笔数 289/);
-    for (const p of ["tactic=t1&version=88", "tactic=missing&version=1"]) {
+    const page = (p: string) => textOf(r.html(() => createElement(MemoryRouter, { initialEntries: ["/modes?" + p] }, createElement(ModesTab)), {}, { client }));
+    const detail = (p:string) => page(p).split("规则详情").at(-1)!;
+    assert.match(detail("preset=first_board"), /形态条件 首板 · 非一字.*排序保留 成交额前 5/);
+    assert.match(page("tactic=t1&version=1"), /v2（最新） v1.*规则详情.*复制并编辑/);
+    assert.match(detail("tactic=t1&version=2"), /复制并编辑.*我的最近回测.*完整报告/);
+    for (const p of ["tactic=t1&version=88", "tactic=missing&version=1", "preset=missing", "rule=missing"]) {
       const missing = page(p);
-      assert.match(missing, /找不到这个版本/);
-      assert.doesNotMatch(missing, /查看完整报告|规则流程|今日入选/);
+      assert.match(missing, /找不到对应的战法或版本/);
+      assert.doesNotMatch(missing, /完整报告|按日筛选与条件分析|规则详情/);
     }
   });
 });

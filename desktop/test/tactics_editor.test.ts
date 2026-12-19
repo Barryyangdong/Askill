@@ -320,7 +320,7 @@ test("新建可快速套入整条战法，也能自行设置。已有版本可�
     const shared = { title: "新增战法", indicators: INDICATORS, onClose() {}, onSave: async () => [] };
     const preset = { id: "second", tactic: TACTIC, valid: true, experimental: true };
     const quick = textOf(r.html(TacticEditor, { ...shared, initial: emptyTactic(), version: 0, presets: [preset, { ...preset, id: "no", valid: false, tactic: { ...TACTIC, name: "无效模板" } }] }));
-    assert.match(quick, /快速创建 完整设置.*二板确认 · 实验模板.*战法名称.*自己填写条件.*每天最多选几只.*最长持有多久.*保存战法.*请选模板/);
+    assert.match(quick, /快速创建 完整设置.*从模板开始 1 条.*二板确认.*战法名称.*自己填写条件.*每天最多选几只.*最长持有多久.*保存战法.*请选模板/);
     assert.doesNotMatch(quick, /无效模板|盘中买点组/);
     const draft = textOf(r.html(TacticEditor, { ...shared, initial: TACTIC, version: 0, presets: [preset] }));
     assert.match(draft, /核对模拟规则.*上个交易日的涨停家数至少30家.*近 10 日涨幅.*成交额从大到小取前 5 只.*模拟买入.*下一个交易日开盘.*下一交易日开盘尝试卖出.*止损 7%.*买入后的第 5 个交易日收盘到期/);

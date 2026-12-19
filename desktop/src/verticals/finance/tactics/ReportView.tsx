@@ -31,6 +31,7 @@ const pctText = (v: number | null | undefined, signed = true) => (v === null || 
 
 export interface ReportViewProps {
   record: RunRecord;
+  hide?: boolean;
   /** 进门就打开「对比上一次」（测试和从历史回测列表跳来时用） */
   defaultCompare?: boolean;
   /** 已经拿到的样本明细第一页（测试直接给；页面上不给，明细自己向服务端一页一页要） */
@@ -39,7 +40,7 @@ export interface ReportViewProps {
 
 export { Fact, TH as REPORT_TH, TD as REPORT_TD };
 
-export function ReportView({ record, defaultCompare = false, samplesFirst }: ReportViewProps) {
+export function ReportView({ record, defaultCompare = false, samplesFirst, hide }: ReportViewProps) {
   const report = record.report;
   const drill = useSampleDrill(record.run_id, samplesFirst);
   const cmp = compareNote(record);
@@ -56,11 +57,11 @@ export function ReportView({ record, defaultCompare = false, samplesFirst }: Rep
   return (
     <div className="tro-report mx-auto flex min-w-0 flex-col gap-2">
       <Head record={record} report={report} compare={comparing} onCompare={setCompare} cmp={cmp} tablesMissing={on && !pr} />
-      <ReturnOverview key={record.run_id} record={record} />
+      <ReturnOverview key={record.run_id} record={record} hide={hide} />
       <div className="tro-study" id="return-study">
         <h3>样本研究</h3>
         <span>每笔样本等权统计，不受每日仓位限制，可跟踪至区间结束后。</span>
-        {report.nav?.available && <button type="button" onClick={() => document.getElementById("return-top")?.scrollIntoView()}>返回收益曲线 ↑</button>}
+        {!hide && report.nav?.available && <button type="button" onClick={() => document.getElementById("return-top")?.scrollIntoView()}>查看收益曲线</button>}
       </div>
       {comparing && report.audit && <SampleCompare state={check}/>}
       <StudyReport key={"study:" + record.run_id} report={report} record={record}/>

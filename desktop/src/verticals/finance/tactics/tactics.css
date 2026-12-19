@@ -62,7 +62,7 @@
 .tc-row:hover { background: hsl(var(--bg-2)); }
 .tc-row[data-active="true"] { background: hsl(var(--bg-3)); border-left-color: hsl(var(--accent)); }
 /* 规则面板（RuleFlow）、当日筛选面板的头部在窄宽度下换行 */
-.tc-rules > header, .tc-screen-panel > header { flex-wrap:wrap; }
+.tc-rules > header, .tc-screen-panel > header { flex-wrap:wrap; height:auto; min-height:2rem; row-gap:.25rem; padding-block:.25rem; }
 .tc-rules dl { padding:0 .35rem; }
 .tc-row[data-drag-over="true"] { box-shadow: inset 0 2px 0 hsl(var(--accent)); }
 .tc-grip { display: inline-flex; flex: none; margin-left: -.375rem; padding: .125rem; color: hsl(var(--text-4)); cursor: grab; }

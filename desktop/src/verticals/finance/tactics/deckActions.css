@@ -34,3 +34,8 @@
   .deck-body { padding:.75rem; }
   .deck-result dl { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
+
+.deck-origin { color:hsl(var(--text-3)); font-size:var(--fs-micro); text-overflow:ellipsis; overflow:hidden; white-space:nowrap; }
+.deck-sheet > div > header select { flex:none; max-width:9rem; width:auto; }
+.deck-study > summary { cursor:pointer; font-weight:500; color:hsl(var(--text-1)); padding:.7rem 0; border-top:1px solid hsl(var(--line)); }
+.deck-sheet footer { flex-wrap:wrap; }

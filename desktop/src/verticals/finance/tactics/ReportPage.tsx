@@ -3,21 +3,22 @@
  * 被拒绝（面板是空的、区间在未来……）原样写出原因和怎么办；出错写原因。不把样本登记给 AI。
  */
 import { useEffect, useState } from "react";
-import { Link, useParams, useLocation } from "react-router-dom";
-import { ArrowLeft, X } from "lucide-react";
+import { useParams, useLocation } from "react-router-dom";
+import { X } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import { Panel } from "@/components/ui/Panel";
+import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { When } from "./When";
+import { ReportTrail } from "./ModeReturn";
 import { rangeLabel, tacticsApi, type RunRecord } from "@/lib/tactics";
 import { ReportView, TACTIC_DISCLAIMER } from "./ReportView";
-import { backHref, ownerLabel } from "./reportModel";
+import { ownerLabel } from "./reportModel";
 
 import type { ResultTarget } from "./runDesk";
 
 const POLL_MS = 2000;
-const backClass = "inline-flex items-center gap-1 text-caption text-2 underline-offset-2 hover:text-1 hover:underline";
 
 export type ReportLoad =
   | { state: "loading" }
@@ -27,7 +28,7 @@ export type ReportLoad =
 export interface ReportCancel { onCancel: () => void; busy: boolean; error: string }
 
 /** 取到之后的样子（不含取数）：测试直接传状态渲染。`cancel`：回测中时给「取消」用 */
-export function TacticReportBody({ load, onRetry, cancel, embedded }: { embedded?: boolean; load: ReportLoad; onRetry?: () => void; cancel?: ReportCancel }) {
+export function TacticReportBody({ load, onRetry, cancel, embedded, hide }: { embedded?: boolean; hide?: boolean; load: ReportLoad; onRetry?: () => void; cancel?: ReportCancel }) {
   if (load.state === "loading") {
     return <Panel title="回测报告"><p role="status" className="text-caption text-3">正在读取…</p><div className="skeleton mt-2 h-4 w-1/2" /><div className="skeleton mt-2 h-4 w-2/3" /></Panel>;
   }
@@ -36,20 +37,20 @@ export function TacticReportBody({ load, onRetry, cancel, embedded }: { embedded
       <Panel title="回测报告">
         <p className="text-body text-2">这份回测没找到：{load.why}</p>
         <p className="mt-1 text-caption text-3">每条战法只留最近 20 次回测，更早的会被清掉；战法删了会先进回收区，30 天内恢复它，回测也跟着回来。</p>
-        <p className="mt-3 flex flex-wrap items-center gap-3">
-          <Link className={backClass} to="/modes/tactics"><ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />回战法库</Link>
-          {onRetry && <button type="button" className={backClass} onClick={onRetry}>再读一次</button>}
-        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          {!embedded && <ReportTrail kind="tactic" />}
+          {onRetry && <Button size="sm" onClick={onRetry}>再读一次</Button>}
+        </div>
       </Panel>
     );
   }
   const r = load.record;
   const title = <>{r.name} <span className="num font-normal text-3">{ownerLabel(r)}</span></>;
-  const back = <Link className={backClass} to={backHref(r)}><ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />回战法库</Link>;
+  const trail = !embedded && <ReportTrail kind="tactic" owner={r.owner} />;
   if (r.status === "running") {
     return (
       <div className="mx-auto max-w-screen-xl">
-        {!embedded && <p className="mb-2">{back}</p>}
+        {trail && <div className="mb-2">{trail}</div>}
         <Panel title={title}>
           <p role="status" className="flex flex-wrap items-center gap-2 text-body text-1"><span className="h-1.5 w-1.5 rounded-full bg-warn" aria-hidden="true" />回测中
             {cancel && <Button size="sm" variant="ghost" icon={<X />} loading={cancel.busy} disabled={cancel.busy} title="停掉这次回测；不留半截的统计" onClick={cancel.onCancel}>取消</Button>}
@@ -63,7 +64,7 @@ export function TacticReportBody({ load, onRetry, cancel, embedded }: { embedded
   if (r.status === "cancelled") {
     return (
       <div className="mx-auto max-w-screen-xl">
-        {!embedded && <p className="mb-2">{back}</p>}
+        {trail && <div className="mb-2">{trail}</div>}
         <Panel title={title} meta={<span className="num"><When iso={r.started_at} zone /> · {rangeLabel(r.settings.range)}</span>}>
           <p className="text-body font-medium text-1">这次回测已取消，没有生成统计。</p>
           <p className="mt-1 text-caption text-2">{r.finished_at ? <><When iso={r.finished_at} zone className="num" /> 停下的。</> : null}取消的回测不留半截结果。</p>
@@ -75,7 +76,7 @@ export function TacticReportBody({ load, onRetry, cancel, embedded }: { embedded
   if (r.status === "refused" || r.status === "failed" || !r.report) {
     return (
       <div className="mx-auto max-w-screen-xl">
-        {!embedded && <p className="mb-2">{back}</p>}
+        {trail && <div className="mb-2">{trail}</div>}
         <Panel title={title} meta={<span className="num"><When iso={r.started_at} zone /> · {rangeLabel(r.settings.range)}</span>}>
           {r.status === "refused" && r.refused ? (
             <>
@@ -96,14 +97,15 @@ export function TacticReportBody({ load, onRetry, cancel, embedded }: { embedded
   }
   return (
     <div>
-      <p className="tro-report mx-auto mb-2 flex flex-wrap items-center justify-between gap-2">{back}<span className="text-caption text-3">{TACTIC_DISCLAIMER}</span></p>
-      <ReportView record={r} />
+      <div className="tro-report mx-auto mb-2 flex flex-wrap items-center justify-between gap-2">{trail}<span className="text-caption text-3">{TACTIC_DISCLAIMER}</span></div>
+      <ReportView record={r} hide={hide} />
     </div>
   );
 }
 
 export function TacticReportPage() {
   const { runId = "" } = useParams();
+  const { on: hide } = usePrivacyMode();
   const [load, setLoad] = useState<ReportLoad>({ state: "loading" });
   const {hash} = useLocation();
   useEffect(()=>{
@@ -139,11 +141,12 @@ export function TacticReportPage() {
     try { await tacticsApi.runCancel(runId); setCancel({ busy: false, error: "" }); setTick((n) => n + 1); }
     catch (e) { setCancel({ busy: false, error: e instanceof Error ? e.message : "原因不明" }); }
   };
-  return <TacticReportBody load={load} onRetry={() => setTick((n) => n + 1)} cancel={{ onCancel: () => void onCancel(), ...cancel }} />;
+  return <TacticReportBody load={load} hide={hide} onRetry={() => setTick((n) => n + 1)} cancel={{ onCancel: () => void onCancel(), ...cancel }} />;
 }
 
-/** 结果只在对应战法、版本内显示。进行中的任务由战法库观察，结束后才读取报告。 */
+/** 结果只在对应战法、版本内显示。进行中的任务由工作区观察，结束后才读取报告。 */
 export function InlineReport({target}:{target: ResultTarget}) {
+  const { on: hide } = usePrivacyMode();
   const [load, setLoad] = useState<ReportLoad>({state:"loading"});
   const [revision,retry] = useState(0);
   const {id,owner,samples} = target;
@@ -181,7 +184,7 @@ export function InlineReport({target}:{target: ResultTarget}) {
     {load.why} <Button size="sm" onClick={()=>retry(n=>n+1)}>重新读取</Button>
   </div>;
   if (load.state==="ready" && load.record.status==="done" && load.record.report) {
-    return <ReportView record={load.record}/>;
+    return <ReportView record={load.record} hide={hide}/>;
   }
-  return <TacticReportBody load={load} embedded/>;
+  return <TacticReportBody load={load} embedded hide={hide}/>;
 }

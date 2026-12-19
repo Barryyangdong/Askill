@@ -9,6 +9,7 @@ import "./returnRanking.css";
 
 type View = "trades" | "stock" | "theme";
 type Props = {
+  hide?: boolean;
   trades: ReturnTrade[];
   asOf: string;
   onDate: (date: string, stockCode: string) => void;
@@ -84,7 +85,7 @@ function NetPoints({ points, scale }: { points: number; scale: number }) {
   </td>;
 }
 
-function TradeDate({ trade, side, asOf, onDate }: Pick<Props, "asOf" | "onDate"> & {
+function TradeDate({ trade, side, asOf, onDate, hide }: Pick<Props, "asOf" | "onDate" | "hide"> & {
   trade: ReturnTrade; side: "buy" | "sell";
 }) {
   const entry = side === "buy";
@@ -93,7 +94,7 @@ function TradeDate({ trade, side, asOf, onDate }: Pick<Props, "asOf" | "onDate">
   const price = entry ? trade.buy_price : trade.sell_price;
   const held = !entry && !trade.sell_date;
   const label = entry ? "买入" : held ? "期末" : "卖出";
-  const title = `定位曲线至 ${trade.name} ${label}日 ${date}`;
+  const title = `${hide ? "查看当日明细" : "定位曲线至"} ${trade.name} ${label}日 ${date}`;
   return <td className="trr-date" data-label={label}>
     <button type="button" title={title} aria-label={title} onClick={() => onDate(date, trade.code)}>
       {date}{time && <span> {time}</span>}
@@ -120,14 +121,14 @@ export function ReturnRanking(props: Props) {
     <div className="trr-heading">
       <Tabs<View> size="sm" label="交易与贡献" value={active} onChange={tab => show(tab)}
         options={[{ key: "trades", label: "逐笔交易" }, { key: "stock", label: "个股贡献" }, { key: "theme", label: "题材贡献" }]} />
-      <span>{active === "trades" ? "点日期定位曲线，点股票或题材筛选" : "点名称查看逐笔交易"}</span>
+      <span>{active === "trades" ? (props.hide ? "点日期查看当日明细，点股票或题材筛选" : "点日期定位曲线，点股票或题材筛选") : "点名称查看逐笔交易"}</span>
     </div>
     <ReturnRows key={JSON.stringify([active, topic, props.filterCode])} {...props} view={active} topic={topic}
       onTheme={t => show("trades", t)} onCode={code => show("trades", null, code)} />
   </section>;
 }
 
-export function ReturnRows({ trades, asOf, onDate, view, filterCode, topic, onCode, onTheme }: Props & {
+export function ReturnRows({ trades, asOf, onDate, view, filterCode, topic, onCode, onTheme, hide }: Props & {
   view: View; topic: string | null; onTheme: (theme: string) => void;
 }) {
   const detail = view === "trades";
@@ -228,8 +229,8 @@ export function ReturnRows({ trades, asOf, onDate, view, filterCode, topic, onCo
                 {themeOf(row)}
               </button>
             </td>
-            <TradeDate trade={row} side="buy" asOf={asOf} onDate={onDate} />
-            <TradeDate trade={row} side="sell" asOf={asOf} onDate={onDate} />
+            <TradeDate trade={row} side="buy" asOf={asOf} onDate={onDate} hide={hide} />
+            <TradeDate trade={row} side="sell" asOf={asOf} onDate={onDate} hide={hide} />
             <td data-label="开仓占比">{fmtPct(row.weight_pct)}</td>
             <td data-label={row.sell_date ? "单笔收益" : "浮动收益"}>
               <b className={toneOf(row.return_pct)}>{fmtPct(row.return_pct, 2, true)}</b>

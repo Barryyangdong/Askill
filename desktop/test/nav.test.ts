@@ -11,8 +11,8 @@ test('seven task areas; utilities stay outside main navigation',()=>{
 test('old routes retain task ownership and specific child titles',()=>{
  for(const path of ['/','/watch','/watch/intraday','/intel/news','/companion'])assert.equal(navPageOf(path)?.section.label,'今日');
  for(const path of ['/workbench','/s/600519','/research','/debate'])assert.equal(navPageOf(path)?.section.label,'个股');
- for(const path of ['/modes','/modes/tactics','/modes/report/r1','/modes/mode-report/r1','/backtest','/candidates'])assert.equal(navPageOf(path)?.section.label,'模式',path);
- for(const path of ['/sectors','/signals','/my-reports','/notes'])assert.equal(navPageOf(path)?.section.label,'研究',path);
+ for(const path of ['/modes','/modes/tactics','/modes/report/r1','/modes/mode-report/r1','/candidates'])assert.equal(navPageOf(path)?.section.label,'模式',path);
+ for(const path of ['/sectors','/signals','/backtest','/my-reports','/notes'])assert.equal(navPageOf(path)?.section.label,'研究',path);
  assert.equal(navPageOf('/observations')?.section.label,'我的');
  assert.equal(navPageOf('/distillation')?.section.label,'人物');
  assert.equal(navPageOf('/player-analysis')?.section.label,'人物');
@@ -20,9 +20,9 @@ test('old routes retain task ownership and specific child titles',()=>{
  for(const path of ['/s/600519','/research','/debate','/workbench'])assert.equal(navPageOf(path)?.page.to,'/workbench','个股页的栏目都高亮同一项');
  assert.equal(navTitle('/s/600519'),'个股');
  assert.equal(navPageOf('/signals')?.page.to,'/sectors','产业信号并进产业链');
- assert.equal(navPageOf('/candidates')?.page.to,'/modes/tactics','条件筛选删了，旧地址跳战法库新建');
- assert.equal(navPageOf('/modes/tactics')?.page.to,'/modes/tactics','战法库不算我的模式');
- assert.equal(navPageOf('/modes/report/r1')?.page.to,'/modes/tactics','战法报告高亮战法库');
+ assert.equal(navPageOf('/candidates')?.page.to,'/modes','旧条件筛选在交易模式内新建战法');
+ assert.equal(navPageOf('/modes/tactics')?.page.to,'/modes','旧战法地址归入交易模式');
+ assert.equal(navPageOf('/modes/report/r1')?.page.to,'/modes','战法报告高亮交易模式');
  assert.equal(navPageOf('/modes/mode-report/r1')?.page.to,'/modes','模式报告高亮我的模式');
  assert.equal(navTitle('/backtest'),'AI 回测');
  assert.equal(navPageOf('/notes')?.page.to,'/my-reports','研究记录在资料库里');
@@ -54,8 +54,9 @@ test('2026-12 目标导航：各栏目二级入口', () => {
  assert.deepEqual(pages('今日'), ['盯盘 /watch','市场资讯 /intel']);
  assert.deepEqual(pages('个股'), ['个股 /workbench']);
  assert.equal(isGroup(NAV_SECTIONS.find(s => s.label === '个股')!), false, '只有一项：侧栏直接是一级链接');
- assert.deepEqual(pages('模式'), ['交易模式 /modes','战法库 · 进阶 /modes/tactics','AI 回测 /backtest']);
- assert.deepEqual(pages('研究'), ['产业链 /sectors','资料库 /my-reports']);
+ assert.deepEqual(pages('模式'), ['交易模式 /modes']);
+ assert.equal(isGroup(NAV_SECTIONS.find(s => s.label === '模式')!), false);
+ assert.deepEqual(pages('研究'), ['产业链 /sectors','AI 回测 /backtest','资料库 /my-reports']);
  assert.equal(NAV_SECTIONS.find(s => s.label === '研究')!.related, undefined, '产业信号、条件筛选不再挂 related');
  assert.deepEqual(pages('人物'), ['游资 /distillation','选手 /player-analysis']);
  assert.deepEqual(pages('我的'), ['我的股票 /my-stocks','交易日志 /journal','观察条件 /observations','事件日历 /calendar']);
@@ -66,20 +67,25 @@ import {rememberWorkspace} from '../src/verticals/finance/lib/workspaceContext.t
 test('returning to market does not forget the selected stock',()=>{assert.equal(rememberWorkspace({symbol:'600825'},'/watch','').symbol,'600825');});
 
 import {legacyModesUrl,PATTERN_PRESETS} from '../src/verticals/finance/lib/modeRoutes.ts';
-test('「模式研究」一页三段时的旧地址落到我的模式或战法库，参数保留',()=>{
+test('「模式研究」一页三段时的旧地址统一落到交易模式，参数保留',()=>{
  assert.equal(legacyModesUrl(''),null,'新地址不跳');
  assert.equal(legacyModesUrl('?m=m1'),null,'选中的模式照用');
  assert.equal(legacyModesUrl('?simulate=t1&version=2&months=3'),null,'从回测报告创建模式时保留战法版本');
  assert.equal(legacyModesUrl('?view=modes&simulate=t1&version=2'),'/modes?simulate=t1&version=2');
  for(const q of ['?view=watch','?view=rules','?view=patterns','?run=abc','?mode=c1&version=2','?view=modes'])assert.equal(legacyModesUrl(q),'/modes',q);
  assert.equal(legacyModesUrl('?view=modes&m=m1'),'/modes?m=m1');
- assert.equal(legacyModesUrl('?view=tactics'),'/modes/tactics');
- assert.equal(legacyModesUrl('?view=tactics&tactic=t1&lib=mine'),'/modes/tactics?tactic=t1&lib=mine');
- assert.equal(legacyModesUrl('?preset=first_board&date=2026-11-20','#x'),'/modes/tactics?preset=first_board&date=2026-11-20#x');
- assert.equal(legacyModesUrl('?lib=preset'),'/modes/tactics?lib=preset');
- assert.equal(legacyModesUrl('?pattern=leader'),'/modes/tactics?preset=space_leader&lib=preset','空间龙头 → 新加的预设');
- assert.equal(legacyModesUrl('?pattern=first_board'),'/modes/tactics?preset=first_board&lib=preset');
- assert.equal(legacyModesUrl('?pattern=weak_to_strong'),'/modes/tactics?preset=weak_to_strong&lib=preset');
+ assert.equal(legacyModesUrl('?view=tactics'),'/modes?lib=preset');
+ assert.equal(legacyModesUrl('?view=tactics&tactic=t1&lib=mine'),'/modes?tactic=t1&lib=mine');
+ assert.equal(legacyModesUrl('?preset=first_board&date=2026-11-20','#x'),null);
+ assert.equal(legacyModesUrl('?lib=preset'),null);
+ assert.equal(legacyModesUrl('?m=m1&pane=rules&tactic=t1&version=3'),null);
+ assert.equal(legacyModesUrl('?fromMode=m1&tactic=t1&version=3','#x',true),'/modes?tactic=t1&version=3&m=m1#x');
+ assert.equal(legacyModesUrl('?fromMode=m1&pane=daily&preset=first_board','',true),'/modes?pane=daily&preset=first_board&m=m1');
+ assert.equal(legacyModesUrl('?new=1','',true),'/modes?new=1');
+ assert.equal(legacyModesUrl('','',true),'/modes?lib=preset');
+ assert.equal(legacyModesUrl('?pattern=leader'),'/modes?preset=space_leader');
+ assert.equal(legacyModesUrl('?pattern=first_board'),'/modes?preset=first_board');
+ assert.equal(legacyModesUrl('?pattern=weak_to_strong'),'/modes?preset=weak_to_strong');
  assert.equal(legacyModesUrl('?pattern=unknown'),'/modes','不认识的经典战法回我的模式');
  assert.deepEqual(Object.keys(PATTERN_PRESETS),['leader','first_board','weak_to_strong']);
 });

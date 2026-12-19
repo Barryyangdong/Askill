@@ -2,7 +2,7 @@
  * 战法编辑器：右侧抽屉。买入规则分层填，卖出规则列卖点和持有档；保存即生成新版本。
  * 填得对不对由服务端（Python 的 validate）判，错误逐条显示在对应的条件旁边。
  */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Floating } from "./Floating";
 import { ArrowLeftRight, Check as Tick, ClipboardCheck, LayoutGrid, ListFilter, ChevronDown, Plus, Trash2, X } from "lucide-react";
 
@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { isImeComposing } from "../../../core/lib/hotkeys";
 import { DraftImpact } from "./ConditionStudy";
 import { CreationRun, runBlocker } from "./CreationRun";
-import { DEFAULT_RUN_SETTINGS, presetKind, type Condition, type PanelStatus, type PresetTactic, type RunSettings, type BuyGroupTemplate, type Indicator, type TacticAst, type TacticError, type TacticOp } from "@/lib/tactics";
+import { DEFAULT_RUN_SETTINGS, type Condition, type PanelStatus, type PresetTactic, type RunSettings, type BuyGroupTemplate, type Indicator, type TacticAst, type TacticError, type TacticOp } from "@/lib/tactics";
 import { Button } from "@/components/ui/Button";
 import { Input, Select } from "@/components/ui/Field";
 import { Notice } from "@/components/ui/Notice";
@@ -23,7 +23,7 @@ import {
   type BuyGroupForm, type Catalog, type CondForm, type ExitForm, type LayerKey, type PickLayers, type TacticForm,
 } from "./editorModel";
 import { dailyAllowance } from "./allocation";
-import { alignedSettings, canCompare, comparisonSettings, comparisonRows, comparisonPeriod, HistorySpark } from "./TacticHistory";
+import { alignedSettings, canCompare, comparisonSettings, comparisonRows, comparisonPeriod, historyCaution, HistorySpark } from "./TacticHistory";
 import "./tactics.css";
 import "./tacticControls.css";
 
@@ -723,13 +723,48 @@ const steps = [
   { title: "核对", icon: ClipboardCheck },
 ];
 
+const PREVIEW_SIZE = 3;
+
+export function StarterCards({ choices, selectedId, expanded, onToggle, onChoose }: {
+  choices: ReturnType<typeof comparisonRows>; selectedId?: string; expanded: boolean;
+  onToggle: () => void; onChoose: (preset: PresetTactic) => void;
+}) {
+  const groupId = useId();
+  if (!choices.length) return <p className="tc-compact text-3">暂无可用模板，可以自己填写选股条件。</p>;
+  const title = "从模板开始";
+  const visible = expanded ? choices : choices.slice(0, PREVIEW_SIZE);
+  // 收起后仍能直接看到已选模板及其历史曲线。
+  const selected = choices.find(c => c.preset.id === selectedId);
+  if (selected && !visible.includes(selected)) visible[PREVIEW_SIZE - 1] = selected;
+  return <>
+    <div className="tc-seed-head">
+      <h3>{title} <small>{choices.length} 条</small></h3>
+      {choices.length > PREVIEW_SIZE && <button type="button" className="ts-link"
+        aria-expanded={expanded} aria-controls={groupId} onClick={onToggle}>
+        {expanded ? "收起" : "展开全部"}<ChevronDown size={14} aria-hidden="true"/>
+      </button>}
+    </div>
+    <div id={groupId} className="tc-seeds" role="group" aria-label={title}>
+      {visible.map(({ preset, result }) => {
+        const caution = result ? historyCaution(result) : preset.explore ? "样本少" : "";
+        return <button type="button" key={preset.id}
+          aria-pressed={selectedId === preset.id} onClick={() => onChoose(preset)}>
+          <b>{preset.tactic.name}</b>
+          {result && <HistorySpark result={result} />}
+          <small>前 {preset.tactic.rank.top} 只 · 最长 {preset.tactic.default_hold} 日</small>
+          {caution && <small>{caution}</small>}
+        </button>;
+      })}
+    </div>
+  </>;
+}
+
 function QuickCreate({ form, onForm, presets, source, catalog, settings, onSettings, panel, indicators, initial, onSource, onFull, step, onStep, errors }: {
   form: TacticForm; onForm: (f: TacticForm) => void; presets: readonly PresetTactic[];
   source: PresetTactic | null; catalog: Catalog; settings: RunSettings; panel?: PanelStatus | null; indicators: readonly Indicator[]; initial: TacticAst; onSource: (preset: PresetTactic) => void; onFull: (section: Section) => void;
   step: number; onStep: (i: number) => void; onSettings: (s: RunSettings) => void; errors: readonly TacticError[];
 }) {
   const choices = useMemo(() => comparisonRows(presets.filter(p => p.valid)), [presets]);
-  const usable = choices.map(x => x.preset);
   const strict = settings.execution !== "explore";
   const rules = draftSummary(form, catalog, strict);
   const leader = catalog.get("theme_recent_leader");
@@ -738,13 +773,12 @@ function QuickCreate({ form, onForm, presets, source, catalog, settings, onSetti
   const setWindow = (days:number) => onForm({...form, scope:days ? "theme":"stock",
     theme:{...form.theme,items:days ? [recent ? {...recent,param:String(days)} :
       conditionToForm({ind:"theme_recent_leader",op:"is",value:true,param:days})] : []}});
-  const starters = choices.filter(c => c.positive).slice(0, 3);
+  const [expanded, setExpanded] = useState(false);
   const rankable = indicators.filter(i => i.layer === "stock" && i.rankable && (i.available || i.id === form.rank.by));
   const rank = catalog.get(form.rank.by);
-  const choose = (id: string) => {
-    const next = usable.find(p => p.id === id);
-    if (!next || next.id === source?.id) return;
-    onSource(next);
+  const choose = (preset: PresetTactic) => {
+    if (preset.id === source?.id) onStep(1);
+    else onSource(preset);
   };
   const intraday = form.buy_groups.length > 0 || form.fill.at === "intraday";
   const hasShape = hasSelection(form);
@@ -765,38 +799,23 @@ function QuickCreate({ form, onForm, presets, source, catalog, settings, onSetti
     </nav>
     <section hidden={step !== 0}>
       {presets.length > 0 && <>
-        <h3>从一个模板开始 <small>保留原模板</small></h3>
-        {starters.length > 0 && <>
-          <div className="tc-seeds" role="group" aria-label="常用战法示例">
-            {starters.map(({ preset, result }) => <button type="button" key={preset.id}
-              aria-pressed={source?.id === preset.id} onClick={() => choose(preset.id)}>
-              <b>{preset.tactic.name}</b>
-              {result && <HistorySpark result={result} />}
-              <small>前 {preset.tactic.rank.top} 只 · 最长 {preset.tactic.default_hold} 日</small>
-              {result?.partial && <small>有数据缺口</small>}
-            </button>)}
-          </div>
+        <StarterCards choices={choices} selectedId={source?.id} expanded={expanded}
+          onToggle={() => setExpanded(v => !v)} onChoose={choose}/>
+        {choices.some(c => c.result) && <>
           <div className="tc-benchmark">
-            <span>{comparisonPeriod} · 优先展示历史正收益</span>
+            <span>{comparisonPeriod} · 严格回测</span>
             {canCompare(panel?.first, panel?.last) && <button type="button" className="ts-link" disabled={alignedSettings(settings)}
               onClick={() => onSettings(comparisonSettings)}>{alignedSettings(settings) ? "已沿用系统设置" : "沿用系统回测设置"}</button>}
           </div>
-          <p className="tc-compact text-3">历史统计不代表未来收益，不构成投资建议。</p>
+          <p className="tc-compact text-3">模板经过历史筛选。历史统计不代表未来收益，不构成投资建议。</p>
         </>}
       </>}
       <div className="tc-quick-fields">
-        {presets.length > 0 && <label className="tc-wide-mobile">全部战法模板
-          <Select block value={source?.id ?? ""} onChange={e => choose(e.target.value)} disabled={!usable.length}>
-            <option value="" disabled>{usable.length ? "选择模板（可选）" : "暂无可用模板"}</option>
-            {usable.map(p => <option key={p.id} value={p.id}>{p.tactic.name} · {presetKind(p)}{p.explore ? "（样本少）" : ""}</option>)}
-          </Select>
-        </label>}
-        <label className="tc-wide-mobile">战法名称
+        <label className="col-span-full">战法名称
           <Input block maxLength={40} placeholder="可修改，最多 40 字" value={form.name} onChange={e => onForm({ ...form, name: e.target.value })} />
         </label>
       </div>
       <Errors items={fieldErrors(errors, "name")} />
-      {source && (source.experimental || source.explore) && <p className="tc-compact text-warn">{source.experimental && "实验模板经过历史筛选，换一段行情可能表现不同。"}{source.explore && "样本通常很少，仅供探索。"}</p>}
       {source && !isDirty(astToForm(source.tactic), form, catalog) && <details className="tc-cap"><summary>查看模板规则</summary><p>{source.description}</p></details>}
       {!source && presets.length > 0 && !hasShape && <button type="button" className="ts-link justify-self-start" onClick={() => onStep(1)}>自己填写条件 →</button>}
     </section>

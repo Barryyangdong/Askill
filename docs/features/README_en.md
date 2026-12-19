@@ -21,7 +21,7 @@ The product UI is in Chinese.
 - **Traders**: the repository ships profiles of 23 traders: how they talk, the order in which they check a stock, their setups, and public cases. The lobby shows each one's stance today and where they disagree on the same stock; inside a trader's room you can have them read the market, look at a stock, or chat. The stock page and drawer can ask them about that stock too. Everything is AI simulation, not the trader's own words. [Methods and public sources](../mentor-method-sources.md)
 - **Player Analysis**: compare competition standings and disclosed holdings by trading day, see what the leading and trailing groups hold, and who added or exited.
 - **Company research**: six-stage research for A-shares, Hong Kong, and US stocks (profile → financials → expectations → valuation → risk → report), with sourced raw data and derived figures that keep their formulas; plus bull/bear debate, event studies, and backtests described in plain language.
-- **Trading modes**: under Modes → Tactic library, write buy and sell rules as tactics, picking layered conditions from 144 indicators, with optional intraday buy groups; the program backtests win rate, profit/loss ratio, where each sample went, and every trade, and can list the stocks that fit the tactic on the latest trading day (today's picks). Combine tactics with position sizing, slot limits, risk controls, and an opening gate into a mode, backtest its equity curve, and once booking is on, get a simulated book after each close and the next day's list of what the rules would do (Modes → My modes). Questions the rule editor can't express (moving averages, indicators, a single stock) go to Modes → AI backtest. The rules are yours; numbers are computed by the program, never by a model, and nothing is a stock pick. [Trading modes](research_en.md#trading-modes)
+- **Trading modes**. Click Modes to see a trading mode and its tactics side by side. A tactic defines which stocks qualify and when the rules buy or sell. A mode allocates capital across those tactics. Compare 13 preset histories, copy an example to try a backtest, or build your own with 144 indicators. Turn on daily simulation to follow the virtual account and its next-day plan. To test an idea in a conversation, open Research → AI backtest. [Trading modes](research_en.md#trading-modes)
 - **Trade journal**: each trade is matched to the sentiment tier and board position on its entry day; win rates by setup and by whether you followed the plan; rule checks. Local only.
 - **Scheduled reminders**: pre-market brief, closing summary, watchlist changes, and due criteria, pushed to system notifications or Feishu, WeCom, or DingTalk groups.
 - **Data layer**: 204 data endpoints in 35 layers, 15 of them for short-term work. Runs on Windows, macOS, and Linux, or on a cloud computer opened through a link with an access token.
@@ -34,9 +34,9 @@ The sidebar has **7 primary sections**; settings, tasks and reminders are global
 <tr><th nowrap>Section</th><th nowrap>Related features</th></tr>
 <tr><td nowrap>Today</td><td>Watch, market news; related: watch replay, today at a glance</td></tr>
 <tr><td nowrap>Review</td><td>Market overview, themes, AI interpretation (with next-day checks), history and statistics</td></tr>
-<tr><td nowrap>Modes</td><td>My modes (simulated book, next-day plan, entry check), tactic library (rule editor, backtest reports, today's picks), AI backtest</td></tr>
+<tr><td nowrap>Modes</td><td>Trading modes (simulated accounts, tactics, reports, daily plans)</td></tr>
 <tr><td nowrap>Stocks</td><td>Stock page (quotes, research, bull/bear debate)</td></tr>
-<tr><td nowrap>Research</td><td>Industry chains (with industry signals), library (reports and research notes)</td></tr>
+<tr><td nowrap>Research</td><td>Industry chains (with industry signals), AI backtest, library (reports and research notes)</td></tr>
 <tr><td nowrap>People</td><td>Hot-money traders, competition players</td></tr>
 <tr><td nowrap>My</td><td>My stocks, trade journal, observation conditions, calendar</td></tr>
 </table>

@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Check, ChevronRight, Layers3, Plus, Wallet, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, Layers3, Plus, Wallet, X } from "lucide-react";
 import { fmtMoney, type StrategyRef, type ModeView, type TacticsView } from "@/lib/tactics";
 import { Input } from "@/components/ui/Field";
 import { validCapital } from "./ModeAllocation";
@@ -97,18 +97,36 @@ export function ModeComposer({form,view,onForm,capital,hide,onCapital,inspect}:{
   </>;
 }
 
-export function Composition({ mode, inspect, adjust }: { mode:ModeView; inspect:(r:StrategyRef)=>void; adjust?:()=>void }) {
-  const spec=mode.versions.at(-1)?.spec;
-  if (!spec) return null;
-  return <section className="td-composition panel" aria-label="当前模式的战法">
-    <header><Layers3 size={16}/><b>战法组合</b><span>最多 {spec.max_holdings} 只 · {spec.tiers.length?"默认":"总仓位"} {percentage(spec.default_tier)}</span>
-      {adjust && <button type="button" onClick={adjust}>调仓位<ChevronRight size={14}/></button>}</header>
-    <div>{spec.strategies.map((s,i)=>{
-      const r=mode.refs.find(v=>v.index===i);
-      const weight=Math.min(s.lot==="equal"?spec.default_tier/spec.max_holdings:s.lot,spec.max_per_stock,spec.default_tier);
-      return <button type="button" key={i} disabled={!r || r.state==="deleted"} onClick={()=>inspect(s.ref)}>
-        <Check size={13}/>{r?.name ?? "战法不可用"}{r?.kind==="tactic"?" v"+r.version:""}<span>{s.enabled?"每只 "+percentage(weight):"停用"}</span>
+/** 组合框与卡片共用取票顺序。草稿只展示当前输入，不套用上一个版本的仓位。 */
+type CompositionProps = {
+  inspect:(r:StrategyRef)=>void;
+} & ({ mode:ModeView; adjust?:()=>void } | { form:ModeForm; view:Pick<TacticsView,"tactics"|"presets"> });
+
+export function Composition(props: CompositionProps) {
+  const saved = "mode" in props;
+  const spec = saved ? props.mode.versions.at(-1)?.spec : null;
+  const name = saved ? props.mode.name : props.form.name.trim() || "新建模式";
+  const items = saved ? (spec?.strategies ?? []).map((s,i) => {
+    const r = props.mode.refs.find(v=>v.index===i);
+    const unavailable = !r || r.state==="deleted" || r.state==="missing_version";
+    const pct = spec ? Math.min(s.lot==="equal" ? spec.default_tier/spec.max_holdings : s.lot,spec.max_per_stock,spec.default_tier) : null;
+    return { ref:s.ref, name:r?.name, unavailable, enabled:s.enabled && r?.state!=="disabled", pct };
+  }) : props.form.strategies.map(s => {
+    const src = modeSource(s.ref,props.view.tactics,props.view.presets);
+    return { ref:s.ref, name:src?.tactic.name, unavailable:!src, enabled:s.enabled, pct:allocation(props.form,[s])?.each };
+  });
+  return <section className="td-composition" aria-label={name+"的战法组合"}>
+    <header><Layers3 size={15}/><b title={name}>{name}</b>
+      <span>{saved ? "" : "草稿 · "}{items.length} 条战法{spec && <>{spec.tiers.length?" · 默认仓位 ":" · 总仓位 "}{percentage(spec.default_tier)}</>}</span>
+      {saved && props.adjust && <button type="button" onClick={props.adjust}>调仓位<ChevronRight size={14}/></button>}
+    </header>
+    <div>{items.map(({ref,name,unavailable,enabled,pct},i)=>{
+      const active = enabled && !unavailable;
+      return <button type="button" key={refKey(ref) || i} disabled={unavailable} data-active={active}
+        onClick={()=>ref && props.inspect(ref)}>
+        <i className="td-index">{i+1}</i>{name ?? "战法"}{ref?.kind==="tactic"?" v"+ref.version:""}
+        <span>{unavailable?"不可用":!enabled?"已停用":pct==null?"待分配":"每只 "+percentage(pct)}</span>
       </button>;
-    })}</div>
+    })}{!items.length && <span className="td-add-hint"><Plus size={14}/>勾选下方卡片加入模式</span>}</div>
   </section>;
 }

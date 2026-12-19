@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { modeDeckHref } from "@/lib/nav";
 import { Activity, BookOpen, ChartNoAxesCombined, ChevronRight, Files, FileSearch, History, MessageCircle, Scale, SlidersHorizontal, Sparkles, X, type LucideIcon } from "lucide-react";
 import { formatCombo, isImeComposing } from "../../../core/lib/hotkeys";
 import { useAiDockState } from "../../../core/ai/dockState";
@@ -129,7 +130,7 @@ export default function Toolbox({task, source, close: unmount}: {task?: StockTas
       <section aria-label="历史回测">
         <h3>历史回测</h3>
         <div className="tb-grid">
-          <Choice icon={SlidersHorizontal} name="战法回测" badge="程序计算" description="首板、连板等预设规则，修改参数重跑" choose={() => go("tactics", "/modes/tactics?lib=preset")} />
+          <Choice icon={SlidersHorizontal} name="战法回测" badge="程序计算" description="首板、连板等预设规则，修改参数重跑" choose={() => go("tactics", modeDeckHref(location, "/modes?lib=preset"))} />
           <Choice icon={ChartNoAxesCombined} name="AI 回测" badge={access.hint("chat")} description={cn ? "带入 " + cn + "，编辑问题后发送" : "用一句话验证个股、均线或自定区间"} choose={() => go("backtest", "/backtest" + (cn ? "?symbol=" + cn : ""), "AI 回测")} />
         </div>
       </section>

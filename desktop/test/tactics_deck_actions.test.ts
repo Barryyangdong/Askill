@@ -21,8 +21,13 @@ test("战法卡片打开详情可复制、看规则和回测，报告另开，�
     const html = r.html(DeckActions, props);
     const text = textOf(html);
     assert.match(text, /规则详情.*战法回测.*历史回测.*复制并编辑.*涨停不超过 35 家/);
-    assert.match(text, /系统回测.*累计收益曲线.*完整报告.*-5\.21%.*返回组合.*回测战法/);
-    assert.doesNotMatch(text, /停用|删除/);
+    assert.match(text, /系统回测.*累计收益曲线.*完整报告.*-5\.21%.*回测战法/);
+    assert.doesNotMatch(text, /停用|删除|返回组合|战法库|←/);
+    assert.match(html, /aria-label="关闭战法操作"/);
+    const linked = r.html(DeckActions, { ...props, context:"我的组合", origin:"m=m1&pane=rules",
+      selected:[], addLabel:"加入草稿", onAdd:()=>{} });
+    assert.match(textOf(linked), /我的组合.*按日筛选与条件分析.*加入草稿/);
+    assert.match(linked, /sample\?m=m1&amp;pane=rules/);
     assert.match(html, /<a [^>]*target="_blank"[^>]*href="\/modes\/report\/sample"/);
     assert.doesNotMatch(textOf(r.html(DeckActions, { ...props, hide: true })), /累计收益曲线/);
   });

@@ -4,6 +4,7 @@ import test from "node:test";
 import { flattenGroups, rankCommands, scoreItem, type CommandItem } from "../src/core/lib/commandSearch.ts";
 import { COMMANDS, GROUPS, GROUP_ORDER, pageItems } from "../src/verticals/finance/lib/commandItems.ts";
 import { visibleStock, stockTaskHref } from "../src/verticals/finance/lib/researchTools.ts";
+import { modeDeckHref } from "../src/verticals/finance/lib/nav.ts";
 import { addRecent } from "../src/verticals/finance/lib/recents.ts";
 
 const NOW = Date.parse("2026-11-30T10:00:00+08:00");
@@ -88,18 +89,28 @@ test("合页以后的直达项：个股栏目、交易日志栏目、记一笔�
   for (const gone of ["个股行情", "个股研究", "多空观点", "竞价与盘中", "自选与持仓", "题材与产业", "研报资料", "候选筛选"]) assert.ok(!labels.includes(gone), gone);
 });
 
-test("模式升为一级：我的模式、战法库、AI 回测能搜到；旧名的拼音跟到接替它的页面", () => {
+test("在交易模式里搜索战法保留当前模式、分页和日期，不重复执行旧操作", () => {
+  const loc = { pathname: "/modes", search: "?m=old&pane=daily&date=2026-12-18&tactic=t1&version=3&simulate=t1&new=1" };
+  assert.equal(modeDeckHref(loc, "/modes?preset=first_board"), "/modes?preset=first_board&m=old&pane=daily&date=2026-12-18");
+  assert.equal(modeDeckHref(loc, "/modes?m=m2&tactic=t2&version=2"), "/modes?m=m2&tactic=t2&version=2&pane=daily&date=2026-12-18");
+  assert.equal(modeDeckHref(loc, "/modes?new=1"), "/modes?new=1&m=old&pane=daily&date=2026-12-18");
+  assert.equal(modeDeckHref(loc, "/backtest"), "/backtest");
+  assert.equal(modeDeckHref({ ...loc, pathname: "/watch" }, "/modes?lib=preset"), "/modes?lib=preset");
+});
+
+test("交易模式、预设战法、AI 回测都能搜到，旧关键词直达战法卡片", () => {
   const pages = pageItems();
   const top = (q: string) => rankCommands(pages, q, GROUP_ORDER, 6, NOW)[0]!.items[0]! as (typeof pages)[number];
   assert.equal(top("wdms").to, "/modes");
   assert.equal(top("msyj").to, "/modes", "模式研究 → 我的模式");
-  assert.equal(top("zfk").to, "/modes/tactics");
-  assert.equal(top("tjsx").to, "/modes/tactics", "条件筛选 → 战法库");
+  assert.equal(top("zfk").to, "/modes?lib=preset");
+  assert.equal(top("tjsx").to, "/modes?lib=preset", "条件筛选直达预设战法");
   assert.equal(top("aihc").to, "/backtest");
+  assert.equal(top("aihc").sub, "研究");
   for (const q of ["lssy", "lsyz", "huice"]) assert.equal(top(q).to, "/backtest", `${q}：历史验证 → AI 回测`);
-  assert.equal(top("xjzf").to, "/modes/tactics?new=1", "新建战法直接打开编辑器");
+  assert.equal(top("xjzf").to, "/modes?new=1", "新建战法直接打开编辑器");
   const labels = pages.map((p) => p.label);
-  for (const gone of ["模式研究", "条件筛选", "历史验证"]) assert.ok(!labels.includes(gone), gone);
+  for (const gone of ["模式研究", "条件筛选", "历史验证", "战法库 · 进阶"]) assert.ok(!labels.includes(gone), gone);
   assert.ok(!pages.some((p) => p.to.startsWith("/candidates")), "条件筛选页删了，不再列");
 });
 
@@ -124,8 +135,8 @@ test("研究工具按任务可搜，只有当前明确的标的才能直达", ()
   const top = (q: string) => rankCommands([...pageItems(), ...COMMANDS], q, GROUP_ORDER)[0]?.items[0]?.id;
   assert.equal(top("AI能做什么"), "cmd:ai-tools");
   assert.equal(top("研究工具"), "cmd:ai-tools");
-  assert.equal(top("战法回测"), "/modes/tactics");
-  assert.equal(top("首板回测"), "/modes/tactics?preset=first_board");
+  assert.equal(top("战法回测"), "/modes?lib=preset");
+  assert.equal(top("首板回测"), "/modes?preset=first_board");
   assert.equal(top("游资案例"), "/distillation");
 
   const loc = { pathname: "/shortline", search: "?symbol=600001&date=2026-12-16", hash: "" };

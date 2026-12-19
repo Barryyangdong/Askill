@@ -4,26 +4,24 @@
  */
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, X } from "lucide-react";
+import { X } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import { Panel } from "@/components/ui/Panel";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { When } from "./When";
+import { ReportTrail } from "./ModeReturn";
 import { rangeLabel, tacticsApi, type ModeRunRecord } from "@/lib/tactics";
 import { ModeReportView } from "./ModeReportView";
 import { MODE_FOOTNOTE } from "./modeModel";
 
 const POLL_MS = 1500;
-const backClass = "inline-flex items-center gap-1 text-caption text-2 underline-offset-2 hover:text-1 hover:underline";
 
 export type ModeReportLoad =
   | { state: "loading" }
   | { state: "missing"; why: string }
   | { state: "ready"; record: ModeRunRecord };
-
-const backTo = (id?: string) => `/modes${id ? `?m=${encodeURIComponent(id)}` : ""}`;
 
 export interface ReportCancel { onCancel: () => void; busy: boolean; error: string }
 
@@ -32,7 +30,7 @@ export function ModeReportBody({ load, onRetry, cancel, hide }: { load: ModeRepo
   if (hide) return (
     <Panel title="模式报告">
       <p role="status" className="text-body text-2">隐私模式已隐藏完整报告。关闭隐私模式后即可查看模拟资金、曲线和逐笔交易。</p>
-      <Link className={`${backClass} mt-3`} to={backTo()}><ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />回交易模式</Link>
+      <Link className="mt-3 inline-flex min-h-8 items-center text-caption text-2 hover:text-accent" to="/modes">交易模式</Link>
     </Panel>
   );
   if (load.state === "loading") {
@@ -43,20 +41,20 @@ export function ModeReportBody({ load, onRetry, cancel, hide }: { load: ModeRepo
       <Panel title="模式报告">
         <p className="text-body text-2">这份模式回测没找到：{load.why}</p>
         <p className="mt-1 text-caption text-3">每个模式只留最近 20 次回测，更早的会被清掉；模式删了会先进回收区，30 天内恢复它，回测也跟着回来。</p>
-        <p className="mt-3 flex flex-wrap items-center gap-3">
-          <Link className={backClass} to={backTo()}><ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />回交易模式</Link>
-          {onRetry && <button type="button" className={backClass} onClick={onRetry}>再读一次</button>}
-        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <ReportTrail kind="mode" />
+          {onRetry && <Button size="sm" onClick={onRetry}>再读一次</Button>}
+        </div>
       </Panel>
     );
   }
   const r = load.record;
   const title = <>{r.name} <span className="num font-normal text-3">v{r.mode_version}</span></>;
-  const back = <Link className={backClass} to={backTo(r.mode_id)}><ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />回交易模式</Link>;
+  const trail = <ReportTrail kind="mode" modeId={r.mode_id} />;
   if (r.status === "running") {
     return (
       <div className="mx-auto max-w-screen-xl">
-        <p className="mb-2">{back}</p>
+        <div className="mb-2">{trail}</div>
         <Panel title={title}>
           <p role="status" className="flex flex-wrap items-center gap-2 text-body text-1"><span className="h-1.5 w-1.5 rounded-full bg-warn" aria-hidden="true" />回测中
             {cancel && <Button size="sm" variant="ghost" icon={<X />} loading={cancel.busy} disabled={cancel.busy} title="停掉这次回测；不留半截的统计" onClick={cancel.onCancel}>取消</Button>}
@@ -70,7 +68,7 @@ export function ModeReportBody({ load, onRetry, cancel, hide }: { load: ModeRepo
   if (r.status === "cancelled") {
     return (
       <div className="mx-auto max-w-screen-xl">
-        <p className="mb-2">{back}</p>
+        <div className="mb-2">{trail}</div>
         <Panel title={title} meta={<span className="num"><When iso={r.started_at} zone /> · {rangeLabel(r.settings.range)}</span>}>
           <p className="text-body font-medium text-1">这次回测已取消，没有生成统计。</p>
           <p className="mt-1 text-caption text-2">{r.finished_at ? <><When iso={r.finished_at} zone className="num" /> 停下的。</> : null}取消的回测不留半截结果；要看统计，回去重新回测一次。</p>
@@ -82,7 +80,7 @@ export function ModeReportBody({ load, onRetry, cancel, hide }: { load: ModeRepo
   if (r.status === "refused" || r.status === "failed" || !r.report) {
     return (
       <div className="mx-auto max-w-screen-xl">
-        <p className="mb-2">{back}</p>
+        <div className="mb-2">{trail}</div>
         <Panel title={title} meta={<span className="num"><When iso={r.started_at} zone /> · {rangeLabel(r.settings.range)}</span>}>
           {r.status === "refused" && r.refused ? (
             <>
@@ -103,7 +101,7 @@ export function ModeReportBody({ load, onRetry, cancel, hide }: { load: ModeRepo
   }
   return (
     <div>
-      <p className="mx-auto mb-2 max-w-screen-xl">{back}</p>
+      <div className="mx-auto mb-2 max-w-screen-xl">{trail}</div>
       <ModeReportView record={r} />
     </div>
   );

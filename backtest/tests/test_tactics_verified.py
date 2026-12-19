@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from backtest.tactics.columnar import as_light
-from backtest.tactics import ast, extras, gate, intraday, report
+from backtest.tactics import ast, cli, extras, gate, intraday, report
 from backtest.tactics.engine import Engine
 from backtest.tactics.sources import themes, valuation
 from backtest.tactics.today import today_picks
@@ -202,7 +202,7 @@ def test_offline_probe_shares_daily_load_and_redacts_details(tmp_path, monkeypat
     monkeypatch.setattr(report, "stream_days", capture)
     result = probe.probe(tmp_path)
     assert seen == D[:8] and result["loaded_days"] == len(seen)
-    assert len(result["presets"]) == result["ordered_matches"] == 16
+    assert len(result["presets"]) == result["ordered_matches"] == len(cli.presets()["presets"])
     text = json.dumps(result, ensure_ascii=False)
     assert "股票001" not in text and str(tmp_path) not in text
     monkeypatch.setattr(probe, "_rss", lambda: 340.0)

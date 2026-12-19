@@ -12,7 +12,7 @@ test('stock actions preserve the selected stock; mode pages have no sub-navigati
   const stock=render('/intel/filings?symbol=600825');
   assert.match(textOf(stock),/行情/);assert.match(stock,/\/debate\?symbol=600825/);
   // 模式那排子导航（模式研究 / 条件筛选 / 历史验证 / 观察条件）2026-12-04 删了：侧栏「模式」一级已经列全
-  for(const route of ['/modes','/modes/tactics','/backtest?mode=example&version=2','/observations?symbol=600825'])assert.equal(textOf(render(route)),'',route);
+  for(const route of ['/modes','/modes?m=m1&pane=daily&preset=first_board','/modes?new=1','/modes/tactics','/backtest?mode=example&version=2','/observations?symbol=600825'])assert.equal(textOf(render(route)),'',route);
  });
 });
 
@@ -38,4 +38,29 @@ test('普通入口不再重复侧栏；个股入口携带股票直达公告', as
   assert.equal(textOf(render('/research?symbol=600825')), '');
   assert.match(render('/intel/filings?symbol=600825'), /href="\/workbench\?symbol=600825/);
  });
+});
+
+test("侧栏直接打开模式中的指定战法版本，保留所在分页，不重复旧操作", async () => {
+  await withRenderer(async r => {
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const { PanelDock } = await r.load("/src/verticals/finance/components/layout/SidebarDock.tsx");
+    const { tacticsViewQuery } = await r.load("/src/verticals/finance/lib/query/shared.ts");
+    const client = r.queryClient();
+    client.setQueryData(tacticsViewQuery().queryKey, {
+      examples: [{ id: "e1", name: "示例", version: 1 }], modes: [{
+        id: "m2", name: "测试模式", version: 2, refs: [
+          { index: 0, kind: "preset", id: "first_board", name: "首板", enabled: true },
+          { index: 1, kind: "tactic", id: "t1", name: "我的战法", version: 3, enabled: true },
+        ],
+      }],
+    });
+    const initialEntries = ["/modes?m=m2&pane=rules&tactic=old&simulate=old&new=1&version=2"];
+    const html = r.html(() => createElement(MemoryRouter, { initialEntries },
+      createElement(PanelDock, { section: "模式", onPick: () => {} })), {}, { client });
+    assert.match(textOf(html), /模式内战法 首板 预设 我的战法 v3/);
+    assert.ok(html.includes('href="/modes?m=m2&amp;preset=first_board&amp;pane=rules"'));
+    assert.ok(html.includes('href="/modes?m=m2&amp;tactic=t1&amp;version=3&amp;pane=rules"'));
+    assert.doesNotMatch(html, /战法库|modes\/tactics|simulate=|new=1|tactic=old/);
+    client.clear();
+  });
 });

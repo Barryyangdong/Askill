@@ -79,8 +79,11 @@
   color:hsl(var(--accent)); border-color:hsl(var(--accent) / .6); background:hsl(var(--accent) / .06);
 }
 .tc-walk { display:flex; gap:.6rem; justify-content:flex-end; }
+.tc-seed-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.25rem .5rem; }
+.tc-seed-head button { display:inline-flex; align-items:center; gap:.25rem; min-height:2rem; }
+.tc-seed-head button[aria-expanded=true] svg { transform:rotate(180deg); }
 .tc-seeds { grid-template-columns:repeat(3,minmax(0,1fr)); }
-.tc-seeds > button { min-width:0; grid-template-columns:minmax(0,1fr); }
+.tc-seeds > button { min-width:0; grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere; }
 .tc-seeds > button > small { color:hsl(var(--text-3)); font-size:var(--fs-micro); }
 .tc-seeds .tch-spark { display:flex; justify-content:space-between; }
 .tc-seeds .tch-spark svg { min-width:0; flex:auto; }

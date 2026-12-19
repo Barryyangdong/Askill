@@ -341,6 +341,19 @@ test("报告页的几种状态：回测中（能取消）、已取消、被拒�
     const html = (load: Obj) => r.html(() => createElement(MemoryRouter, {}, createElement(page.TacticReportBody, { load })), {});
     const view = (load: Obj) => squash(textOf(html(load)));
     const runningRec = record({ status: "running", finished_at: null, stats: null }, null);
+    const trail = (query: string, embedded = false) => r.html(() => createElement(MemoryRouter,
+      { initialEntries: ["/modes/report/record?" + query] }, createElement(page.TacticReportBody, {
+        load: { state: "ready", record: runningRec }, embedded,
+      })), {});
+    const fromMode = trail("m=m1&pane=rules&sourceRun=20261203-213323-a1b2c3&tactic=other&version=5&simulate=another");
+    assert.match(fromMode, /aria-label="报告位置"/);
+    assert.match(textOf(fromMode), /交易模式.*模式报告.*战法详情.*战法报告/);
+    assert.match(fromMode, /href="\/modes\?m=m1&amp;pane=rules"/);
+    assert.match(fromMode, /href="\/modes\/mode-report\/20261203-213323-a1b2c3"/);
+    assert.match(fromMode, /href="\/modes\?m=m1&amp;pane=rules&amp;tactic=t1&amp;version=3"/);
+    assert.doesNotMatch(fromMode, /战法库|←|tactic=other|simulate=/);
+    assert.doesNotMatch(trail("m=m1&sourceRun=..%2F..%2Fsettings&returnTo=%2Fsettings"), /mode-report|settings/);
+    assert.doesNotMatch(trail("m=m1", true), /报告位置/);
     assert.match(view({ state: "ready", record: runningRec }), /二板确认v3回测中/);
     // 回测中旁边有「取消」；正在取消时按钮不能再点；没取消成写原因
     const withCancel = (cancel: Obj) => r.html(() => createElement(MemoryRouter, {}, createElement(page.TacticReportBody, { load: { state: "ready", record: runningRec }, cancel })), {});
@@ -357,13 +370,86 @@ test("报告页的几种状态：回测中（能取消）、已取消、被拒�
     assert.doesNotMatch(cancelled, /胜率|回测出错/);
     const refused = html({ state: "ready", record: record({ status: "refused", stats: null, refused: { reason: "面板 2026-08-07 还没有算派生列", remedy: "先把面板补完再回测" } }, null) });
     assert.match(squash(textOf(refused)), /这次没跑成，没有生成统计。面板2026-08-07还没有算派生列怎么办：先把面板补完再回测/);
-    assert.match(refused, /href="\/modes\/tactics\?tactic=t1&amp;version=3"/);
+    assert.match(refused, /href="\/modes\?tactic=t1&amp;version=3"/);
     assert.match(view({ state: "ready", record: record({ status: "failed", stats: null, error: "战法回测内部执行失败（KeyError）" }, null) }), /回测出错，没有生成统计。战法回测内部执行失败（KeyError）/);
     const missing = html({ state: "missing", why: "没有这次回测" });
-    assert.match(squash(textOf(missing)), /这份回测没找到：没有这次回测.*回战法库/);
-    assert.match(missing, /href="\/modes\/tactics"/);
+    assert.match(squash(textOf(missing)), /这份回测没找到：没有这次回测.*交易模式/);
+    assert.match(missing, /href="\/modes"/);
     const preset = html({ state: "ready", record: record({ owner: { kind: "preset", id: "first_board", version: null } }) });
-    assert.match(preset, /href="\/modes\/tactics\?preset=first_board"/);
+    assert.match(preset, /href="\/modes\?preset=first_board"/);
+  });
+});
+
+test("独立战法报告按地址匹配个人模式和战法版本，找不到时不借用其他模式", async () => {
+  await withRenderer(async r => {
+    const { TacticReportBody } = await r.load("/src/verticals/finance/tactics/ReportPage.tsx");
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const { tacticsViewQuery } = await r.load("/src/verticals/finance/tactics/tacticsViewQuery.ts");
+    const client = r.queryClient();
+    const own = { id:"m2", name:"我的组合", refs:[{kind:"tactic",id:"t1",version:3}] };
+    client.setQueryData(tacticsViewQuery.queryKey, {
+      modes:[{id:"m1", name:"其他组合", refs:[]}, own], examples:[{id:"system", example:{}, name:"系统组合", refs:[]}],
+    });
+    const draw = (id: string, version = 3) => r.html(() => createElement(MemoryRouter,
+      { initialEntries: ["/modes/report/record?m=" + id + "&pane=rules"] },
+      createElement(TacticReportBody, { load:{state:"ready",record:record({owner:{kind:"tactic",id:"t1",version}})} })), {}, {client});
+    const current = draw("m2");
+    assert.match(textOf(current), /查看「我的组合」.*另建模式/);
+    assert.match(current, /href="\/modes\?m=m2&amp;pane=rules"/);
+    assert.doesNotMatch(current, /addTo=|其他组合/);
+    const other = draw("m2", 2);
+    assert.match(textOf(other), /加入「我的组合」/);
+    assert.match(other, /simulate=t1&amp;version=2.*&amp;m=m2&amp;pane=rules&amp;addTo=m2/);
+    for (const id of ["removed", "system", "..%2Fsettings"]) {
+      const html = draw(id);
+      assert.match(textOf(html), /用这条战法新建模式/);
+      assert.doesNotMatch(html, /addTo=|其他组合|我的组合|settings/);
+    }
+    client.clear();
+  });
+});
+
+test("隐私模式下战法报告保留逐日明细和样本，不画净值曲线或提供曲线定位", async () => {
+  await withRenderer(async r => {
+    const { TacticReportBody } = await r.load("/src/verticals/finance/tactics/ReportPage.tsx");
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const nav = {
+      available:true, hold_days:5, trades:[], skipped:0, closed:0, return_pct:0, max_drawdown_pct:0,
+      win_rate:null, avg_return_pct:null, points:["2026-09-01","2026-09-02"].map(date => ({
+        date, nav:1, return_pct:0, day_pct:0, drawdown_pct:0, cash_pct:100, buys:0, sells:0, holdings:0,
+      })),
+    };
+    const load = {state:"ready", record:record({}, report({nav}))};
+    const draw = (hide: boolean) => r.html(() => createElement(MemoryRouter, {},
+      createElement(TacticReportBody, {load, hide})), {});
+    const shown = draw(false);
+    assert.match(shown, /aria-label="收益曲线"/);
+    assert.match(textOf(shown), /净值 1\.00 → 1\.0000.*查看收益曲线/);
+    const hidden = draw(true);
+    assert.match(textOf(hidden), /隐私模式已隐藏净值曲线.*当日明细.*点日期查看当日明细.*样本研究/);
+    assert.doesNotMatch(hidden, /aria-label="收益曲线"|查看收益曲线|定位曲线|1\.0000|aria-valuetext="2026-09-02，累计收益/);
+  });
+});
+
+test("组合战法贡献隐藏时，正负金额显示为相同的中性色", async () => {
+  await withRenderer(async r => {
+    const { ModePerformance } = await r.load("/src/verticals/finance/tactics/ModeDesk.tsx");
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const mode = {id:"m1", version:1, last_run:{run_id:"run",status:"done"},
+      refs:[{index:0, kind:"tactic",id:"t1",version:3,name:"我的战法",enabled:true}]};
+    const draw = (pnl: number, hide: boolean) => r.html(() => createElement(MemoryRouter, {},
+      createElement(ModePerformance, { mode, hide, cells:[], record:{
+        run_id:"run", mode_version:1, report:{
+          capital:{initial:200000,flat_days_pct:0,max_drawdown:{pct:0}},
+          strategies:[{index:0,id:"t1",version:3,n:10,win_rate:40,pnl}],
+        },
+      } })), {});
+    assert.match(draw(8123, false), /text-up">\+8,123/);
+    assert.match(draw(-8123, false), /text-down">-8,123/);
+    const hidden = draw(-8123, true);
+    assert.match(textOf(hidden), /我的战法.*••••/);
+    assert.doesNotMatch(hidden, /8,123|text-up|text-down/);
+    assert.equal(hidden, draw(8123, true));
   });
 });
 
@@ -450,7 +536,7 @@ test("样本明细：翻页状态、筛选计数、读取中和读不到；收�
 
     assert.deepEqual(ui.shownReturn(SAMPLES[0]), { value: -2.98, floating: false });
     assert.deepEqual(ui.shownReturn(SAMPLES[2]), { value: 3.21, floating: true });
-    assert.equal(m.backHref(record()), "/modes/tactics?tactic=t1&version=3");
+    assert.equal(m.tacticDetailHref(record().owner, m.reportOrigin("")), "/modes?tactic=t1&version=3");
     // 筛选、排序、分页和 CSV 不在页面上再算一遍
     for (const gone of ["selectSamples", "samplesCsv", "pageOf", "csvField", "statusCounts"]) assert.equal(m[gone], undefined, `${gone} 应该只在服务端`);
   });

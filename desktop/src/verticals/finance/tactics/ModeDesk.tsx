@@ -1,10 +1,10 @@
 import { LeaderBadge } from "./ModeContrast";
 import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowUpRight, ChevronRight, Copy, Plus, X } from "lucide-react";
+import { ChevronRight, Copy, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { isImeComposing } from "../../../core/lib/hotkeys";
-import { fmtMoney, fmtNum, fmtPct, toneOf, type ModeRunRecord, type ModeSim, type ModeView, type TacticsView } from "@/lib/tactics";
+import { fmtMoney, fmtNum, fmtPct, toneOf, type ModeRunRecord, type ModeSim, type ModeView, type TacticsView, type StrategyRef } from "@/lib/tactics";
 import { type ModeCell, holdDayText, latestSellText, refVersionText, sellConditionText, sourceText } from "./modeModel";
 import { ruleUrl } from "./ModeMap";
 import archive from "./exampleHistory.json";
@@ -79,8 +79,8 @@ export function ModePerformance({ mode, cells, record, error, hide }: {
       {mode.refs.filter(r => r.enabled).map(r => {
         const row = matching ? report.strategies.find(x => x.index === r.index && x.version === r.version && x.id === (r.kind === "preset" ? "preset:"+r.id : r.id)) : null;
         return <div className="md-part" key={r.index}>
-          <Link to={ruleUrl(mode,r)}>{r.name} <ArrowUpRight size={13}/></Link>
-          <span className="num">{row ? <>{row.n} 笔 · {fmtPct(row.win_rate,1)}　<b className={toneOf(row.pnl)}>{hide ? "••••" : row.pnl == null ? "—" : fmtMoney(row.pnl,0,true)}</b></> : refVersionText(r)}</span>
+          <Link to={ruleUrl(mode,r)} state={{deck:"inspect"}} preventScrollReset>{r.name}</Link>
+          <span className="num">{row ? <>{row.n} 笔 · {fmtPct(row.win_rate,1)}　<b className={hide ? undefined : toneOf(row.pnl)}>{hide ? "••••" : row.pnl == null ? "—" : fmtMoney(row.pnl,0,true)}</b></> : refVersionText(r)}</span>
         </div>;
       })}
       {report && <p>空仓 {fmtPct(report.capital.flat_days_pct,1)} · {report.capital.max_drawdown.recovered_date ? report.capital.max_drawdown.recovered_date+" 收复回撤" : report.capital.max_drawdown.pct ? "最大回撤尚未修复" : "区间无回撤"}</p>}
@@ -115,7 +115,7 @@ export function NewModeChooser({ modes, selected, onChoose, onClose }: {
         <small>{m.refs.filter(r=>r.enabled).map(r=>r.name).join("、")}</small><small>{m.refs.filter(r=>r.enabled).length} 条战法 · 最多持有 {m.versions.at(-1)?.spec.max_holdings} 只</small></span><ChevronRight size={16}/>
       </button>)}
       <button type="button" className="md-start-choice" onClick={()=>onChoose()}><Plus size={18}/><span><strong>自己选战法</strong><small>从空白开始，选一条就能运行</small></span><ChevronRight size={16}/></button>
-      <Link className="md-start-choice" to="/modes/tactics?new=1"><Plus size={18}/><span><strong>自己写选股条件</strong><small>先验证战法，再用它建模式</small></span><ChevronRight size={16}/></Link>
+      <Link className="md-start-choice" to="/modes?new=1"><Plus size={18}/><span><strong>自己写选股条件</strong><small>先验证战法，再用它建模式</small></span><ChevronRight size={16}/></Link>
       <p>只复制规则和回测设置。新账户独立记账，保存前可以随时取消。</p>
     </div>
   </dialog>;
@@ -159,22 +159,23 @@ export function ModeDaily({ sim, historical, mode, hide }: { sim: ModeSim; histo
   </div>;
 }
 
-export function ModeTactics({ mode, view }: { mode: ModeView; view: TacticsView }) {
-  const [library, setLibrary] = useState(false);
-  const rows = library ? view.presets.map(p=>({ key:p.id, name:p.tactic.name, lines:p.strict_rules_text ?? p.rules_text, target:"preset="+p.id }))
-    : mode.refs.map(r=>{
-      const p = r.kind === "preset" ? view.presets.find(x=>x.id===r.id) : view.tactics.find(x=>x.id===r.id)?.versions.find(x=>x.version===r.version);
-      return { key:String(r.index), name:r.name+" · "+refVersionText(r), lines:p?.strict_rules_text ?? p?.rules_text ?? [], target:r.kind === "preset" ? "preset="+r.id : "tactic="+r.id+"&version="+r.version };
-    });
+/** 这里只解释当前组合。选卡、增删与新建始终由右边的战法区负责。 */
+export function ModeTactics({ mode, view, inspect }: {
+  mode: ModeView; view: TacticsView; inspect: (ref: StrategyRef) => void;
+}) {
   return <section className="panel md-tactics">
-    <header><button type="button" aria-pressed={!library} onClick={()=>setLibrary(false)}>模式内战法 {mode.refs.length}</button>
-      <button type="button" aria-pressed={library} onClick={()=>setLibrary(true)}>预设战法 {view.presets.length}</button>
-      <Link className="ml-auto" to={ruleUrl(mode)}>{mode.example ? "战法库" : "从战法库添加"}</Link>
-      <Link to={ruleUrl(mode,undefined,true)}>＋ 新建战法</Link>
-    </header>
-    {rows.map(r=><details key={r.key}><summary>{r.name}</summary>
-      {r.lines.map((l,i)=><p key={i}>{l}</p>)}
-      <Link to={ruleUrl(mode)+"&"+r.target}>查看战法与回测 ↗</Link>
-    </details>)}
+    <header>模式内战法 {mode.refs.length}</header>
+    {mode.refs.map(r => {
+      const p = r.kind === "preset" ? view.presets.find(x => x.id === r.id)
+        : view.tactics.find(x => x.id === r.id)?.versions.find(x => x.version === r.version);
+      const ref: StrategyRef | null = r.kind === "preset" ? {kind:"preset", id:r.id}
+        : r.version == null ? null : {kind:"tactic", id:r.id, version:r.version};
+      return <details key={r.index}>
+        <summary>{r.name} · {refVersionText(r)}</summary>
+        {(p?.strict_rules_text ?? p?.rules_text ?? []).map((line,i) => <p key={i}>{line}</p>)}
+        {p && ref ? <button type="button" className="ts-link" onClick={() => inspect(ref)}>查看战法详情</button>
+          : <p>找不到该版本的规则。</p>}
+      </details>;
+    })}
   </section>;
 }

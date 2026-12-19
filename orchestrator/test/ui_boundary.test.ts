@@ -4,7 +4,8 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { NAV_SECTIONS, sectionPages } from "../../desktop/src/verticals/finance/lib/nav.ts";
+import { legacyModesUrl } from "../../desktop/src/verticals/finance/lib/modeRoutes.ts";
+import { NAV_SECTIONS, navPageOf, sectionPages } from "../../desktop/src/verticals/finance/lib/nav.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SRC = path.join(REPO, "desktop", "src");
@@ -88,6 +89,15 @@ test("导航与路由双向对得上 —— 有导航没路由=点了白屏,有�
 
   // 反向:每条静态路由要么在导航里,要么是明示的旧地址兼容跳转。
   const redirects = [...routerSrc.matchAll(/\{\s*path:\s*workspaceRoute\("([^"]+)"\)\s*,\s*element:\s*<(?:Navigate|Moved)\b/g)].map((m) => m[1]!);
+  // 旧战法库由懒加载的 TacticsRoute 迁移，目标随查询参数变化，不属于上面的静态跳转。
+  const oldTactics = "/modes/tactics";
+  assert.ok(staticRoutes.includes(oldTactics), "已收藏的战法库地址仍须可打开");
+  assert.ok(!navTos.includes(oldTactics), "战法已并入交易模式，不再提供独立导航");
+  const tacticsTarget = legacyModesUrl("", "", true);
+  assert.equal(tacticsTarget, "/modes?lib=preset", "旧入口默认定位到交易模式内的预设战法");
+  const tacticsPath = tacticsTarget.split("?")[0]!;
+  assert.equal(navPageOf(oldTactics)?.page.to, tacticsPath, "旧链接与新页面高亮同一导航");
+  redirects.push(oldTactics);
   // 全屏看板不进侧栏，从盘面页 / 题材页 / 历史与统计 / 盯盘里的「沉浸式」入口进；入口真的挂在页面上才算点得到
   const boards = ["/shortline/immersive", "/shortline/themes/immersive", "/shortline/stats/immersive", "/watch/immersive"];
   const shortlineSrc = fs.readFileSync(path.join(FINANCE, "pages", "Shortline.tsx"), "utf8");
@@ -102,6 +112,7 @@ test("导航与路由双向对得上 —— 有导航没路由=点了白屏,有�
   assert.deepEqual(orphan, [], "有路由不在导航里(永远点不到)");
   // 旧地址要跳到导航里还在的页面,不能跳到另一个旧地址或白屏
   const targets = [...routerSrc.matchAll(/element:\s*<(?:Navigate replace|Moved) to="([^"]+)"/g)].map((m) => m[1]!);
+  targets.push(tacticsPath);
   assert.ok(targets.length >= redirects.length, `旧地址跳转只解析出 ${targets.length} 个目标`);
   assert.deepEqual(targets.filter((t) => !navTos.includes(t)), [], "旧地址跳到了导航里没有的页面");
 

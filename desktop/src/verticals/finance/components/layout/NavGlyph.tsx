@@ -41,7 +41,7 @@ export const SECTION_GLYPH: Record<string, GlyphName> = {
 export const PAGE_GLYPH: Record<string, GlyphName> = {
   "/watch": "pulse", "/intel": "news",
   "/shortline": "board", "/shortline/themes": "theme", "/shortline/review": "doc", "/shortline/history": "chart",
-  "/modes": "mode", "/modes/tactics": "book", "/backtest": "flask",
+  "/modes": "mode", "/backtest": "flask",
   "/workbench": "stock",
   "/sectors": "research", "/my-reports": "doc",
   "/distillation": "people", "/player-analysis": "journal",

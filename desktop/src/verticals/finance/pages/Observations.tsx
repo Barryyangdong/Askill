@@ -381,7 +381,7 @@ function PlanCard({ r, today, hide, check, disabled, onSaved, onConflict, onStop
       <Link className={LINK} to={`/debate?symbol=${encodeURIComponent(String(r.symbol))}`}>返回复辩 →</Link>
     </div>}
     <ObservationTrail record={r} check={check} hide={hide} today={today} />
-    {!!pattern && <p className="my-2 text-muted-foreground">来源：{String(pattern.name)} · v{String(pattern.version)} · 样本日 {String(pattern.sample_date)} {PATTERN_PRESETS[String(pattern.pattern)] && <Link className={LINK} to={`/modes/tactics?preset=${encodeURIComponent(PATTERN_PRESETS[String(pattern.pattern)]!)}`}>在战法库看这条</Link>}</p>}
+    {!!pattern && <p className="my-2 text-muted-foreground">来源：{String(pattern.name)} · v{String(pattern.version)} · 样本日 {String(pattern.sample_date)} {PATTERN_PRESETS[String(pattern.pattern)] && <Link className={LINK} to={`/modes?preset=${encodeURIComponent(PATTERN_PRESETS[String(pattern.pattern)]!)}`}>查看战法详情</Link>}</p>}
     {!!r.verdict_note && <details className="mt-2"><summary>判定依据</summary><p className="mt-2 break-words">{hide ? maskPrivateText(String(r.verdict_note)) : String(r.verdict_note)}</p></details>}
     {!hide && <StatementEditor record={r} disabled={disabled} onSaved={onSaved} onConflict={onConflict} />}
     {pending && <Button variant="ghost" size="sm" className="-ml-2 mt-1" disabled={disabled} onClick={() => void onStop()}>停止观察</Button>}

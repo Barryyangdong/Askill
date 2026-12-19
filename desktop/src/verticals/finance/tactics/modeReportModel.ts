@@ -4,6 +4,7 @@
  */
 import { fmtMoney, fmtPct, rangeLabel, toneOf, type DividendEntry, type ModePreviousReport, type ModeReport, type ModeRunRecord, type ModeRunSummary } from "../lib/tactics";
 import { deltaOf, type Delta } from "./compare";
+import { reportOrigin, tacticDetailHref } from "./reportModel";
 
 export interface ReportCell {
   key: string; label: string; text: string; tone?: string; sub?: string; hint?: string;
@@ -110,12 +111,14 @@ export function modeCompareNote(record: Pick<ModeRunRecord, "previous" | "range"
   return { available: true, reason: "", version: `v${prev.mode_version}`, range: r2 ? `${r2.start} 至 ${r2.end}` : rangeLabel(prev.settings.range), caveats };
 }
 
-/** 各战法拆分那一行跳到哪份战法报告；那条战法没单独回测过就跳到战法库里的它 */
-export function strategyHref(link: { kind: "tactic" | "preset"; id: string; run_id: string | null } | undefined, version?: number | null): { to: string; report: boolean } | null {
+/** 有同口径的单战法报告时带入来源报告，否则在当前模式直接打开对应版本的详情。 */
+export function strategyHref(link: { kind: "tactic" | "preset"; id: string; run_id: string | null } | undefined,
+  version?: number | null, source?: Pick<ModeRunRecord, "mode_id" | "run_id">): { to: string; report: boolean } | null {
   if (!link) return null;
-  if (link.run_id) return { to: `/modes/report/${encodeURIComponent(link.run_id)}`, report: true };
-  const id = encodeURIComponent(link.id);
-  return { to: link.kind === "tactic" ? `/modes/tactics?tactic=${id}${version ? `&version=${version}` : ""}` : `/modes/tactics?preset=${id}`, report: false };
+  const origin = reportOrigin("", source?.mode_id);
+  if (!link.run_id) return { to: tacticDetailHref({ ...link, version }, origin), report: false };
+  if (source) origin.set("sourceRun", source.run_id);
+  return { to: "/modes/report/" + encodeURIComponent(link.run_id) + (origin.size ? "?" + origin : ""), report: true };
 }
 
 /** 一笔分红送转写成一句：「每 10 股派 3 元，记进现金 1,200 元；送转 400 股」 */

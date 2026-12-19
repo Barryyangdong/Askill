@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { tacticsApi, type RunOwner, type RunSummary, type TacticsView } from "@/lib/tactics";
 import { When } from "./When";
+import { reportOrigin } from "./reportModel";
 import "./runDesk.css";
 
 export type Running = TacticsView["running"][number];
@@ -16,19 +17,35 @@ export const RunDesk = createContext<{
   retrying: boolean;
 } | null>(null);
 
+/** 工作区可能有未保存的模式。完整报告另开标签，只带当前模式与位置。 */
+function useReportTarget() {
+  const { pathname, search } = useLocation();
+  const newTab = pathname === "/modes" || pathname === "/modes/";
+  const origin = newTab ? reportOrigin(search).toString() : "";
+  const href = (id: string, samples?: boolean) => "/modes/report/" + encodeURIComponent(id)
+    + (origin ? "?" + origin : "") + (samples ? "#tactic-samples" : "");
+  return { newTab, href };
+}
+
 export function useOpenReport(): Open {
   const desk = useContext(RunDesk);
   const navigate = useNavigate();
-  return desk?.open ?? ((id, options) => navigate("/modes/report/" + encodeURIComponent(id) + (options?.samples ? "#tactic-samples" : "")));
+  const { newTab, href } = useReportTarget();
+  return desk?.open ?? ((id, options) => {
+    const to = href(id, options?.samples);
+    if (newTab) window.open(to, "_blank", "noopener,noreferrer");
+    else navigate(to);
+  });
 }
 
 export function ReportLink({ id, version, samples, children, className }: {
   id: string; version?: number | null; samples?: boolean; children: ReactNode; className?: string;
 }) {
   const desk = useContext(RunDesk);
-  return desk
-    ? <button type="button" className={className} onClick={() => desk.open(id, { version, samples })}>{children}</button>
-    : <Link className={className} to={"/modes/report/" + encodeURIComponent(id) + (samples ? "#tactic-samples" : "")}>{children}</Link>;
+  const { newTab, href } = useReportTarget();
+  if (desk) return <button type="button" className={className} onClick={() => desk.open(id, { version, samples })}>{children}</button>;
+  return <Link className={className} to={href(id, samples)} target={newTab ? "_blank" : undefined}
+    rel={newTab ? "noopener noreferrer" : undefined}>{children}</Link>;
 }
 
 /** 每个已提交的编号只有一个观察者。切换战法保留观察，不请求样本、历史明细，也不自动重提。 */

@@ -277,7 +277,7 @@ function Strategies({ record, report, prev }: { record: ModeRunRecord; report: M
           </tr></thead>
           <tbody>
             {report.strategies.map((s) => {
-              const href = strategyHref(record.links.find((l) => l.index === s.index), s.version);
+              const href = strategyHref(record.links.find((l) => l.index === s.index), s.version, record);
               const was = cmp ? prevRow(prev, (x) => x.index === s.index && x.id === s.id) : null;
               return (
                 <tr key={s.index} className="border-b border-line last:border-0">

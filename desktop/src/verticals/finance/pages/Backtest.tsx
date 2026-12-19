@@ -165,7 +165,7 @@ function BacktestWorkspace() {
     <div className="space-y-5">
       <PageHeader title="AI 回测" actionsLabel="AI 回测工具"
         info={<InfoButton label="AI 回测说明">
-          <p>战法库的规则编辑器写不出来的问题，比如均线、指标、单只股票、自定义区间，用对话让 AI 调回测工具：它先补问缺的条件，再调用正式回测工具，报告写明问题、假设、逻辑和结果，自动存进研究记录。</p>
+          <p>战法编辑器写不出来的问题，比如均线、指标、单只股票、自定义区间，用对话让 AI 调回测工具：它先补问缺的条件，再调用正式回测工具，报告写明问题、假设、逻辑和结果，自动存进研究记录。</p>
           <p>可以离开或刷新页面，任务在后台继续；完整结果保留在任务中心，报告由服务端归档。</p>
         </InfoButton>}
         actions={messages.length > 0 && <ToolbarGroup><IconButton primary label="新建会话" icon={<Plus />} noTooltip disabled={running} onClick={reset}>新建会话</IconButton></ToolbarGroup>} />
@@ -184,7 +184,7 @@ function BacktestWorkspace() {
           {messages.length === 0 && !running && <div className="mx-auto flex max-w-xl flex-col items-center py-5 text-center">
             <p className="text-title font-medium text-1">想验证什么，直接说。</p>
             <p className="mt-2 text-body leading-6 text-2">AI 会先确认标的、区间和规则，再调用回测工具。</p>
-            <Link className="mt-2 text-sm text-accent" to="/modes/tactics?lib=preset">验证首板、连板等规则？去战法回测 →</Link>
+            <Link className="mt-2 text-sm text-accent" to="/modes?lib=preset">在交易模式中验证预设战法</Link>
           </div>}
           {hide && (messages.length>0 || !!draft) && <p role="status" className="text-caption text-3">隐私模式已隐藏对话、草稿与报告正文。退出后可继续编辑。</p>}
           {!hide && messages.map((m) => <div key={m.id} className={`flex gap-3 ${m.role === "user" ? "justify-end" : "justify-start"}`}>

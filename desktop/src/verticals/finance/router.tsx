@@ -34,12 +34,12 @@ export const router = createBrowserRouter([
       { path: workspaceRoute("/companion"), lazy: async () => ({ Component: (await import("@/pages/Companion")).Companion }) },
       { path: workspaceRoute("/distillation"), lazy: async () => ({ Component: (await import("@/pages/Distillation")).Distillation }) },
       { path: workspaceRoute("/player-analysis"), lazy: async () => ({ Component: (await import("@/pages/PlayerAnalysis")).PlayerAnalysis }) },
-      // 模式（一级）：我的模式 /modes、战法库 /modes/tactics。/modes 带旧参数（view= / pattern= / run= …）时由页面落到新地址（lib/modeRoutes.ts）
+      // 交易模式工作区，旧战法地址转到对应卡片。
       { path: workspaceRoute("/modes"), lazy: async () => ({ Component: (await import("@/tactics/ModesRoute")).ModesRoute }) },
       { path: workspaceRoute("/modes/tactics"), lazy: async () => ({ Component: (await import("@/tactics/ModesRoute")).TacticsRoute }) },
       // 回测报告：一次回测一页，runId 是服务端给的。登记成工作台地址，从报告点进个股页再「返回」才回得到报告
-      // 报告地址去掉 runId 没有页面可看：战法报告回战法库，模式报告回我的模式
-      { path: workspaceRoute("/modes/report"), element: <Moved to="/modes/tactics" /> },
+      // 缺少报告编号时直接打开交易模式
+      { path: workspaceRoute("/modes/report"), element: <Moved to="/modes" /> },
       { path: workspaceRoute("/modes/report/:runId"), lazy: async () => ({ Component: (await import("@/tactics/ReportPage")).TacticReportPage }) },
       { path: workspaceRoute("/modes/mode-report"), element: <Moved to="/modes" /> },
       { path: workspaceRoute("/modes/mode-report/:runId"), lazy: async () => ({ Component: (await import("@/tactics/ModeReportPage")).ModeReportPage }) },
@@ -71,7 +71,7 @@ export const router = createBrowserRouter([
       { path: workspaceRoute("/signals/:tab"), lazy: async () => ({ Component: (await import("@/pages/Signals")).Signals }) },
       { path: workspaceRoute("/sectors"), lazy: async () => ({ Component: (await import("@/pages/Sectors")).Sectors }) },
       { path: workspaceRoute("/sectors/:key"), lazy: async () => ({ Component: (await import("@/pages/SectorDetail")).SectorDetail }) },
-      // 条件筛选已删（战法的选股层都能做）：旧地址（含 ?rule=）去战法库新建一条战法
+      // 条件筛选已删（战法的选股层都能做）：旧地址（含 ?rule=）打开战法编辑器
       { path: workspaceRoute("/candidates"), element: <CandidatesMoved /> },
       { path: workspaceRoute("/my-stocks"), lazy: async () => ({ Component: (await import("@/pages/MyStocks")).MyStocks }) },
       { path: workspaceRoute("/calendar"), lazy: async () => ({ Component: (await import("@/pages/Calendar")).Calendar }) },

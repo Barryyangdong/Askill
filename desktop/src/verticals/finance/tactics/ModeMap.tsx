@@ -8,14 +8,15 @@ import { ruleSummaries, splitRuleText } from "./RuleFlow";
 import "./modeMap.css";
 
 export function ruleUrl(mode: ModeView, ref?: ModeRefInfo, create = false) {
-  const q = new URLSearchParams({ fromMode: mode.id });
+  const q = new URLSearchParams({ m: mode.id });
   if (create) q.set("new", "1");
   if (ref?.kind === "preset") q.set("preset", ref.id);
   if (ref?.kind === "tactic") {
     q.set("tactic", ref.id);
     if (ref.version != null) q.set("version", String(ref.version));
   }
-  return "/modes/tactics?" + q.toString();
+  if (!ref && !create) q.set("lib", "preset");
+  return "/modes?" + q.toString();
 }
 
 function ticketBudget(spec: ModeSpec, index: number, ast: TacticAst) {

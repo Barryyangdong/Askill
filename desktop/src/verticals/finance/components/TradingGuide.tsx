@@ -3,8 +3,8 @@ import "./tradingGuide.css";
 
 const paths = {
   modes: [
-    ["rules", "选择战法", "设定取票顺序"],
-    ["limits", "分配仓位", "名额与风控"],
+    ["rules", "选择战法", "勾选卡片加入模式"],
+    ["limits", "分配仓位", "设置每只投入比例"],
     ["simulate", "运行模式", "回测或模拟记账"],
   ],
   journal: [

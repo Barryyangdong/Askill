@@ -1,10 +1,12 @@
+import { ruleUrl } from "./ModeMap";
 /**
  * 我的模式的几块：模式切换条、模式头（名字、记账开关、编辑、删除）、回测概览（九格、资金曲线、已启用战法、历史回测）。纯展示，取数和动作在 ModesTab。
  * 统计只来自最近一次回测；没回测过、在跑、没跑成各写各的，不写成 0。
  */
 import { ContrastPicker, ContrastResult } from "./ModeContrast";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
+import { reportOrigin } from "./reportModel";
 import { BookOpen, Copy, Pencil, Play, Plus, Settings2, Trash2, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -54,11 +56,27 @@ export function ModeSwitcher({ modes, selected, onSelect, onNew, max }: { modes:
       if (item.left < frame.left) strip.scrollLeft += item.left - frame.left;
       else if (item.right > frame.right) strip.scrollLeft += item.right - frame.right;
     };
-    reveal();
-    const observer = new ResizeObserver(reveal);
+    // 连线起点相对横向滚动区计算。手动滑走当前卡时收起，避免指向别的模式。
+    const connect = () => {
+      const item = button.getBoundingClientRect(), frame = strip.getBoundingClientRect();
+      const x = item.left + item.width / 2 - frame.left;
+      const group = strip.parentElement;
+      if (group) {
+        group.style.setProperty("--joint-x", x+"px");
+        group.toggleAttribute("data-linked", x>=0 && x<=frame.width);
+      }
+    };
+    const update = () => { reveal(); connect(); };
+    update();
+    strip.addEventListener("scroll",connect);
+    const observer = new ResizeObserver(update);
     observer.observe(strip);
     observer.observe(button);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      strip.removeEventListener("scroll",connect);
+      strip.parentElement?.removeAttribute("data-linked");
+    };
   }, [selected, modes.length]);
   return (
     <div className="md-switch">
@@ -133,7 +151,7 @@ function BookEnable({ panel, busy, settings, previous, onEnable, close, hide }: 
   );
 }
 
-function RunLine({ run, current }: { run: ModeRunSummary; current: number }) {
+function RunLine({ run, current, to }: { run: ModeRunSummary; current: number; to: string }) {
   const s = run.stats, c = run.capital;
   return (
     <tr className="border-t border-line">
@@ -146,7 +164,7 @@ function RunLine({ run, current }: { run: ModeRunSummary; current: number }) {
         <td className={cn("num py-1.5 pr-3 text-right", toneOf(c?.total_return_pct))}>{fmtPct(c?.total_return_pct, 2, true)}</td>
         <td className="num py-1.5 pr-3 text-right text-2">{c?.max_drawdown_pct === null || c?.max_drawdown_pct === undefined ? "—" : fmtPct(c.max_drawdown_pct)}</td>
       </> : <td colSpan={4} className="py-1.5 pr-3 text-3">{run.status === "running" ? "回测中" : run.status === "cancelled" ? "已取消，没有统计" : run.status === "refused" ? `没跑成：${run.refused?.reason ?? ""}` : `出错：${run.error ?? ""}`}</td>}
-      <td className="py-1.5 text-right"><Link className="text-caption text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={`/modes/mode-report/${encodeURIComponent(run.run_id)}`}>报告</Link></td>
+      <td className="py-1.5 text-right"><Link className="text-caption text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={to}>报告</Link></td>
     </tr>
   );
 }
@@ -229,7 +247,10 @@ export function ModeOverview(p: ModeOverviewProps) {
   const problem = modeSettingsProblem(settings, cov);
   const broken = mode.refs.some((r) => r.state === "deleted" || r.state === "missing_version");
   const cells = !running && last?.status === "done" && last.stats ? modeCells(last, false) : [];
-  const reportTo = last && last.status !== "running" ? `/modes/mode-report/${encodeURIComponent(last.run_id)}` : null;
+  const { search } = useLocation();
+  const origin = reportOrigin(search, mode.id);
+  const reportHref = (id: string) => "/modes/mode-report/" + encodeURIComponent(id) + "?" + origin;
+  const reportTo = last && last.status !== "running" ? reportHref(last.run_id) : null;
   const saved = exampleArchive(mode);
   const stale = last?.status === "done" && last.mode_version !== mode.version;
 
@@ -287,7 +308,7 @@ export function ModeOverview(p: ModeOverviewProps) {
           {p.historyError ? <Notice tone="error">{p.historyError}</Notice> : p.history.length ? (
             <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-left text-caption">
               <thead><tr className="text-micro text-3"><th className="py-1 pr-3 font-normal" title="回测是几点跑的，按这台电脑的时区">时间（<span className="num">{localZone()}</span>）</th><th className="py-1 pr-3 font-normal">版本</th><th className="py-1 pr-3 font-normal" title="交易日，北京时间">区间（交易日）</th><th className="py-1 pr-3 text-right font-normal">笔数</th><th className="py-1 pr-3 text-right font-normal">胜率</th><th className="py-1 pr-3 text-right font-normal">累计收益</th><th className="py-1 pr-3 text-right font-normal">最大回撤</th><th /></tr></thead>
-              <tbody>{p.history.map((r) => <RunLine key={r.run_id} run={r} current={mode.version} />)}</tbody>
+              <tbody>{p.history.map((r) => <RunLine key={r.run_id} run={r} current={mode.version} to={reportHref(r.run_id)} />)}</tbody>
             </table></div>
           ) : <p className="text-caption text-3">还没有回测记录。</p>}
         </Panel>
@@ -316,11 +337,11 @@ export function StrategyTable({ mode, record }: { mode: ModeView; record: ModeRu
               const st = refStateText(r);
               const expectedId = r.kind === "preset" ? `preset:${r.id}` : r.id;
               const row = sameVersion ? rows?.find((x) => x.index === r.index && x.id === expectedId && x.version === r.version) : undefined;
-              const to = r.kind === "preset" ? `/modes/tactics?preset=${encodeURIComponent(r.id)}` : `/modes/tactics?tactic=${encodeURIComponent(r.id)}${r.version ? `&version=${r.version}` : ""}`;
+              const to = ruleUrl(mode, r);
               return (
                 <tr key={r.index} className={cn("border-b border-line last:border-0", !r.enabled && "text-3")}>
                   <td className="px-3 py-1.5">
-                    {r.state === "deleted" ? <span className="text-2">{r.name}</span> : <Link className={cn("underline decoration-line-strong underline-offset-2 hover:decoration-current", r.enabled ? "text-1" : "text-3")} to={to}>{r.name}</Link>}
+                    {r.state === "deleted" ? <span className="text-2">{r.name}</span> : <Link className={cn("underline decoration-line-strong underline-offset-2 hover:decoration-current", r.enabled ? "text-1" : "text-3")} to={to} state={{deck:"inspect"}} preventScrollReset>{r.name}</Link>}
                     {st.text && <span className={cn("ml-1.5 text-micro", st.warn ? "text-warn" : "text-3")}>{st.text}</span>}
                   </td>
                   {rows && (row ? <>

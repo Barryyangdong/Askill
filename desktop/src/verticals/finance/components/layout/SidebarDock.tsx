@@ -5,6 +5,7 @@
  */
 import { useMemo, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
+import { modeDeckHref } from "@/lib/nav";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
 import { ATTITUDE_WORD } from "@/lib/mentorHall";
@@ -182,7 +183,7 @@ function ModeDock({ onPick }: { onPick: () => void }) {
   const modes = q.data?.modes ?? [];
   const examples = q.data?.examples ?? [];
   const location = useLocation();
-  const requested = new URLSearchParams(location.search).get(location.pathname === "/modes/tactics" ? "fromMode" : "m");
+  const requested = new URLSearchParams(location.search).get("m");
   const all = [...examples, ...modes];
   const active = all.find(m => m.id === requested) ?? all[0];
   const booked = location.pathname === "/modes" && active?.book?.enabled ? active : null;
@@ -205,11 +206,11 @@ function ModeDock({ onPick }: { onPick: () => void }) {
             </Link>)
           : <Empty>{examples.length ? "可从系统示例复制" : "还没有创建模式"}</Empty>}
     </Block>
-    <Block title="模式内战法" more={<Link to="/modes/tactics" onClick={onPick}>战法库</Link>}>
+    <Block title="模式内战法">
       {active?.refs?.filter(r=>r.enabled).map(r=>{
-        const q = new URLSearchParams({fromMode:active.id,[r.kind]:r.id});
+        const q = new URLSearchParams({m:active.id,[r.kind]:r.id});
         if (r.kind==="tactic" && r.version!=null) q.set("version",String(r.version));
-        return <Link key={r.index} to={"/modes/tactics?"+q} onClick={onPick} className="sbd-row">
+        return <Link key={r.index} to={modeDeckHref(location, "/modes?" + q)} state={location.pathname === "/modes" ? {deck:"inspect"} : undefined} preventScrollReset onClick={onPick} className="sbd-row">
           <span className="n">{r.name}</span><span className="sbd-chip">{r.kind==="preset" ? "预设" : "v"+r.version}</span>
         </Link>;
       })}

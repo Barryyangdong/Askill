@@ -3,7 +3,7 @@
     .venv/bin/python scripts/build_tactic_history.py --as-of 2026-12-18
 
 指定最近一次完整收盘的交易日。需已回补日历及行情，脚本不会更新行情。
---annual 可另外核对上一自然年、当年截至该日的独立回测，只打印核对值。
+同时生成年度、近三个月和双倍滑点对照。--annual 额外打印各区间明细。
 """
 from __future__ import annotations
 
@@ -23,9 +23,10 @@ OUT = ROOT / "desktop/src/verticals/finance/tactics/tacticHistory.json"
 SETTINGS = {"execution": "strict", "ex_right": "adjust", "commission_bps": 2.5, "slippage_pct": 0.1, "oos_ratio": 0.3}
 
 
-def measure(item: dict, dates: list[str], snapshot: str) -> tuple[str, dict]:
+def measure(item: dict, dates: list[str], snapshot: str, *, stress: bool = False) -> tuple[str, dict]:
     tactic = item["tactic"]
     result = report.run_backtest({**SETTINGS, "tactic": tactic, "as_of": dates[-1],
+                                  "slippage_pct": SETTINGS["slippage_pct"] * (2 if stress else 1),
                                   "range": {"start": dates[0], "end": dates[-1]}})
     audit, nav = result["audit"], result["nav"]
     if audit["snapshot_id"] != snapshot:
@@ -42,8 +43,14 @@ def measure(item: dict, dates: list[str], snapshot: str) -> tuple[str, dict]:
     cut = dates.index(split)
     base = points[cut - 1]["nav"]
     missing = next(v["count"] for v in result["funnel"]["items"] if v["id"] == "missing")
+    trades = nav["trades"]
+    if abs(sum(t["contribution_pp"] for t in trades) - nav["return_pct"]) > 1e-4:
+        raise ValueError(f"{item['id']} 的成交贡献与净值不一致")
     return split, {
         "name": tactic["name"], "tactic": tactic, "rules_hash": audit["rules_hash"],
+        "baseline_id": item.get("baseline_id"),
+        "signal_days": len({t["event_date"] for t in trades}),
+        "top_trade_pp": round(max((t["contribution_pp"] for t in trades), default=0.0), 6),
         "default_hold": result["default_hold"], "covered_days": result["stats"]["covered_days"],
         "closed": nav["closed"], "partial": nav["partial"], "missing": missing,
         "win_rate": None if nav["win_rate"] is None else round(nav["win_rate"], 6),
@@ -55,7 +62,7 @@ def measure(item: dict, dates: list[str], snapshot: str) -> tuple[str, dict]:
     }
 
 
-def build(window: dict, end: str) -> dict:
+def build(window: dict, end: str, *, stress: bool = False, verbose: bool = True) -> dict:
     prep = report.prepare(window, None, date.today(), as_of=end)
     snapshot = prep.status["snapshot"]
     calendar = (store.read_json(store.side_dir() / "calendar.json") or {}).get("days", {})
@@ -68,18 +75,36 @@ def build(window: dict, end: str) -> dict:
         raise ValueError("请使用已完成行情回补的交易日")
     presets = {}
     split_dates = set()
-    print(f"{dates[0]} 至 {dates[-1]}，共 {len(dates)} 个交易日")
+    if verbose:
+        print(f"{dates[0]} 至 {dates[-1]}，共 {len(dates)} 个交易日" + ("，双倍滑点" if stress else ""))
     for item in cli.presets()["presets"]:
         if item["id"] in presets or not item["valid"]:
             raise ValueError(f"预设重复或无效 {item['id']}")
-        split, row = measure(item, dates, snapshot)
+        split, row = measure(item, dates, snapshot, stress=stress)
         split_dates.add(split)
         presets[item["id"]] = row
-        print(f"{row['name']}  累计 {row['return_pct']:+.2f}%  回撤 {row['max_drawdown_pct']:.2f}%  平仓 {row['closed']} 笔")
+        if verbose:
+            print(f"{row['name']}  累计 {row['return_pct']:+.2f}%  回撤 {row['max_drawdown_pct']:.2f}%  平仓 {row['closed']} 笔")
     if len(split_dates) != 1:
         raise ValueError("战法预设为空或各预设的分段日期不一致")
-    return {**SETTINGS, "start": dates[0], "end": dates[-1], "dates": dates,
+    return {**SETTINGS, "slippage_pct": SETTINGS["slippage_pct"] * (2 if stress else 1),
+            "start": dates[0], "end": dates[-1], "dates": dates,
             "split_date": split_dates.pop(), "snapshot_id": snapshot, "presets": presets}
+
+
+def add_check(data: dict, key: str, other: dict) -> None:
+    if other["snapshot_id"] != data["snapshot_id"] or data["presets"].keys() != other["presets"].keys():
+        raise ValueError("各区间行情快照或模板不一致")
+    if key == "stress" and data["dates"] != other["dates"]:
+        raise ValueError("双倍滑点必须沿用相同的交易日")
+    data.setdefault("periods", {})[key] = {k: other[k] for k in ("start", "end", "slippage_pct")}
+    for pid, row in data["presets"].items():
+        check = other["presets"][pid]
+        if row["rules_hash"] != check["rules_hash"]:
+            raise ValueError(f"{pid} 的规则在复测中变化")
+        row.setdefault("checks", {})[key] = {
+            k: check[k] for k in ("return_pct", "closed", "signal_days", "partial", "top_trade_pp")
+        }
 
 
 def main() -> None:
@@ -90,12 +115,15 @@ def main() -> None:
     args = parser.parse_args()
     end = args.as_of.isoformat()
     data = build({"months": 12}, end)
-    if args.annual:
-        year = args.as_of.year
-        for start, stop in ((f"{year - 1}-01-01", f"{year - 1}-12-31"), (f"{year}-01-01", end)):
-            comparison = build({"start": start, "end": stop}, stop)
-            if comparison["snapshot_id"] != data["snapshot_id"]:
-                raise ValueError("各区间行情快照不一致，请重新生成")
+    year = args.as_of.year
+    # 每段重新从空仓开始，避免把长区间截断后当作独立复测。
+    for key, window, stop in (
+        ("previous", {"start": f"{year - 1}-01-01", "end": f"{year - 1}-12-31"}, f"{year - 1}-12-31"),
+        ("current", {"start": f"{year}-01-01", "end": end}, end),
+        ("recent", {"months": 3}, end),
+        ("stress", {"months": 12}, end),
+    ):
+        add_check(data, key, build(window, stop, stress=key == "stress", verbose=args.annual))
     args.out.write_text(json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n", encoding="utf-8")
 
 

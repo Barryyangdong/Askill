@@ -55,14 +55,14 @@ function drawdownDates(points: ReturnPoint[]) {
   return end.drawdown_pct < 0 ? date(start.date) + " → " + date(end.date) : "区间内无回撤";
 }
 
-function Performance({ path }: { path: ReturnPath }) {
+function Performance({ path, hide }: { path: ReturnPath; hide?: boolean }) {
   const end = path.points[path.points.length - 1]!;
   const dd = path.max_drawdown_pct == null ? null : -path.max_drawdown_pct;
   const limit = 100 / path.hold_days;
   return <section className="panel tro-performance" aria-label="区间收益">
     <dl className="tro-metrics num">
       <div><dt>累计收益率</dt><dd className={toneOf(path.return_pct)}>{pct(path.return_pct)}</dd>
-        <dd>净值 1.00 → {end.nav.toFixed(4)}</dd></div>
+        <dd>{hide ? "净值 ••••" : <>净值 1.00 → {end.nav.toFixed(4)}</>}</dd></div>
       <div><dt>最大回撤</dt><dd className={toneOf(dd)}>{fmtPct(dd)}</dd><dd>{drawdownDates(path.points)}</dd></div>
       <div><dt>买入笔数</dt><dd>{path.trades.length}</dd><dd>已平仓 {path.closed} · 持有 {end.holdings}</dd></div>
       <div><dt>平仓胜率</dt><dd>{fmtPct(path.win_rate, 1)}</dd>
@@ -91,7 +91,7 @@ function Performance({ path }: { path: ReturnPath }) {
 const filters = ["全部", "买入", "卖出", "收盘持仓"] as const;
 type Filter = typeof filters[number];
 
-function Timeline({ path }: { path: ReturnPath }) {
+function Timeline({ path, hide }: { path: ReturnPath; hide?: boolean }) {
   const points = path.points, last = points.length - 1;
   const [pin, setPin] = useState(last);
   const [preview, setPreview] = useState<number | null>(null);
@@ -100,7 +100,7 @@ function Timeline({ path }: { path: ReturnPath }) {
   const [filter, setFilter] = useState<Filter>("全部");
   const indices = useMemo(() => new Map(points.map((p, i) => [p.date, i])), [points]);
   const options = useMemo(() => points.map((p, i) => <option key={p.date} value={i}>{p.date}</option>), [points]);
-  const selected = preview ?? pin;
+  const selected = hide ? pin : preview ?? pin;
   const day = points[selected]!;
   const lots = useMemo(() => dayLots(path, indices, selected), [path, indices, selected]);
   const matches = useMemo(() => code ? path.trades.filter(t => t.code === code) : [], [code, path]);
@@ -119,7 +119,8 @@ function Timeline({ path }: { path: ReturnPath }) {
     jump("return-day");
   }, [indices, pick]);
   return <>
-    <div id="return-day" className="tro-timeline">
+    <div id="return-day" className={hide ? "grid gap-2" : "tro-timeline"}>
+      {hide ? <p role="status" className="text-caption text-3">隐私模式已隐藏净值曲线</p> :
       <section className="panel tro-plot" aria-label="收益曲线">
         <div className="tro-head num">
           <h3>收益曲线 <span>{day.date}</span></h3>
@@ -130,7 +131,7 @@ function Timeline({ path }: { path: ReturnPath }) {
           {matches.length > 0 && <button type="button" onClick={() => setCode(null)}>{matches[0]!.name} ×</button>}
         </div>
         <ReturnChart points={points} index={selected} onPreview={setPreview} onPick={pick} focusCodeDates={dates} />
-      </section>
+      </section>}
       <section className="panel tro-day" aria-label="当日交易和持仓">
         <div className="tro-head num">
           <h3>当日明细</h3>
@@ -161,19 +162,19 @@ function Timeline({ path }: { path: ReturnPath }) {
       </section>
     </div>
     <div id="return-trades">
-      <Ranking trades={path.trades} asOf={points[last]!.date} onDate={locate} filterCode={code} onCode={setCode} />
+      <Ranking trades={path.trades} asOf={points[last]!.date} onDate={locate} filterCode={code} onCode={setCode} hide={hide} />
     </div>
   </>;
 }
 
-export function ReturnOverview({ record }: { record: RunRecord }) {
+export function ReturnOverview({ record, hide }: { record: RunRecord; hide?: boolean }) {
   const path = record.report?.nav;
   if (!path) return <LegacyRun record={record} />;
   if (!path.available || !path.points.length) return <section className="panel p-3 text-body text-2">
     <b className="text-1">累计收益率 —</b>　{path.reason || "缺少连续净值数据"}。可在下方查看样本去向。
   </section>;
   return <>
-    <Performance path={path} />
-    <Timeline path={path} />
+    <Performance path={path} hide={hide} />
+    <Timeline path={path} hide={hide} />
   </>;
 }

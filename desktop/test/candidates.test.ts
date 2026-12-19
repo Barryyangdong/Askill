@@ -7,11 +7,11 @@ import { NAV_SECTIONS, navPageOf } from "../src/verticals/finance/lib/nav.ts";
 const read = (p: string) => readFileSync(new URL(`../src/verticals/finance/${p}`, import.meta.url), "utf8");
 
 // 条件筛选页 2026-12-04 删了：它能做的（自选 / 指数成分里按读数筛今天）战法的选股层都能做。后端候选池视图留给 AI / MCP。
-test("条件筛选的旧地址（含 ?rule=）去战法库新建一条战法；侧栏高亮战法库", () => {
-  assert.equal(candidatesUrl(""), "/modes/tactics?new=1");
-  assert.equal(candidatesUrl("?rule=r1&universe=hs300&pb_max=1"), "/modes/tactics?rule=r1", "修订旧规则落到迁过来的战法；条件筛选自己的参数不带");
-  assert.equal(candidatesUrl("?date=2026-11-20", "#x"), "/modes/tactics?date=2026-11-20&new=1#x", "全站日期照带");
-  assert.equal(navPageOf("/candidates")?.page.to, "/modes/tactics");
+test("条件筛选的旧地址（含 ?rule=）在交易模式中新建战法，侧栏高亮交易模式", () => {
+  assert.equal(candidatesUrl(""), "/modes?new=1");
+  assert.equal(candidatesUrl("?rule=r1&universe=hs300&pb_max=1"), "/modes?rule=r1", "修订旧规则落到迁过来的战法；条件筛选自己的参数不带");
+  assert.equal(candidatesUrl("?date=2026-11-20", "#x"), "/modes?date=2026-11-20&new=1#x", "全站日期照带");
+  assert.equal(navPageOf("/candidates")?.page.to, "/modes");
   assert.ok(!NAV_SECTIONS.flatMap((s) => s.pages).some((p) => p.to === "/candidates"), "侧栏不再列条件筛选");
   const router = read("router.tsx");
   assert.doesNotMatch(router, /pages\/Candidates/, "页面删了");

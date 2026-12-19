@@ -8,6 +8,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useNavigate } from "react-router-dom";
+import { modeDeckHref } from "@/lib/nav";
 import { CornerDownLeft, Search } from "lucide-react";
 
 import { useQuery } from "@tanstack/react-query";
@@ -105,7 +106,8 @@ function PaletteDialog({ initial, onClose, onHelp, navigate }: { initial: string
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(typeof document === "undefined" ? null : document.activeElement as HTMLElement | null);
-  const recents = useRecents();
+  const stored = useRecents();
+  const recents = useMemo(() => stored.filter(r => r.kind !== "page" || !r.id.startsWith("/modes/tactics")), [stored]);
   const stocks = useStockSearch(query, true);
   const { themes } = useThemeCatalog();
   const mentors = useQuery({ ...mentorHallQuery, retry: false }).data?.mentors ?? [];
@@ -206,7 +208,7 @@ function PaletteDialog({ initial, onClose, onHelp, navigate }: { initial: string
           }
           return;
         }
-        navigate(item.to, item.state ? { state: item.state } : undefined);
+        navigate(modeDeckHref(window.location, item.to), item.state ? { state: item.state } : undefined);
         return;
       }
       case "day": close(); tradingDayActions.setDate(item.day); return;

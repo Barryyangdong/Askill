@@ -7,7 +7,7 @@ import { Notice } from "@/components/ui/Notice";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 import {
   TACTIC_FOOTNOTE, rangeLabel, tacticsApi,
-  type RunOwner, type RunSummary, type StrategyRef, type TacticAst, type TacticsView,
+  type RunOwner, type RunSummary, type StrategyRef, type TacticAst, type TacticsView, type TodayResult,
 } from "@/lib/tactics";
 import { runBlocker } from "./CreationRun";
 import { RunSettingsForm, detailCells } from "./Detail";
@@ -20,6 +20,8 @@ import { reportTarget, useResearch, why } from "./studio";
 import { presetResult, TacticHistory } from "./TacticHistory";
 import { readTacticSettings, rememberTacticSettings, saveTacticDraft } from "./tacticSubmission";
 import { When } from "./When";
+import { refKey } from "./modeModel";
+import { TodayPicks } from "./TodayPicks";
 import "./deckActions.css";
 
 export type DeckAction = { kind: "new" } | { kind: "inspect" | "run" | "edit"; ref: StrategyRef };
@@ -30,6 +32,11 @@ type Props = {
   onView: (view: TacticsView) => void;
   onSaved: (ref: StrategyRef) => void;
   onClose: () => void;
+  origin?: string;
+  context?: string;
+  selected?: string[];
+  addLabel?: string;
+  onAdd?: (ref: StrategyRef) => void;
 };
 
 type Draft = { initial: TacticAst; id: string | null; version: number; title: string; blank?: boolean };
@@ -44,7 +51,7 @@ function lookup(view: TacticsView, ref: StrategyRef | null) {
   const owner: RunOwner = ref.kind === "tactic" ? ref : { ...ref, version: null };
   const latest = (mine ?? preset)?.last_run;
   const current = mine && version && mine.version === version.version;
-  const label = version ? "v" + version.version : "预设";
+  const label = version ? "v" + version.version : preset?.archived ? "旧版预设" : "预设";
   const copy: Draft = {
     id: null, version: 0, initial: { ...ast, name: ast.name.slice(0, 32) + " · 副本" }, title: "另存为我的战法",
   };
@@ -53,14 +60,14 @@ function lookup(view: TacticsView, ref: StrategyRef | null) {
     last: latest && sameVersion(latest.owner, owner) ? latest : null };
 }
 
-function Result({ run, latest }: { run: RunSummary; latest?: boolean }) {
+function Result({ run, latest, origin }: { run: RunSummary; latest?: boolean; origin?: string }) {
   const scope = run.forward ? "前向验证" : run.provenance?.execution ?? run.settings.execution;
   const method = scope === "explore" ? "历史探索" : scope === "strict" ? "严格执行" : scope ?? "旧版口径";
   return <section className="deck-result" aria-label="战法回测结果">
     <header><strong>{latest ? "我的最近回测" : run.name}</strong><span>{run.owner.kind === "tactic" ? "v" + run.owner.version : "预设"} · {method}</span>
       <When iso={run.started_at} zone />
       {run.status === "done" && <a target="_blank" rel="noopener noreferrer" className="ts-link"
-        href={"/modes/report/" + encodeURIComponent(run.run_id)}>完整报告 <ArrowUpRight size={14} /></a>}</header>
+        href={"/modes/report/" + encodeURIComponent(run.run_id) + (origin ? "?" + origin : "")}>完整报告 <ArrowUpRight size={14} /></a>}</header>
     <p>{run.range ? run.range.start + " 至 " + run.range.end : rangeLabel(run.settings.range)}</p>
     {run.status === "done" && run.stats ? <>
       <dl className="num">{detailCells(run).map(c =>
@@ -95,7 +102,7 @@ export function DeckActions(props: Props) {
   return <DeckSession key={JSON.stringify(props.action)} {...props} />;
 }
 
-function DeckSession({ action, view, onView, onSaved, onClose, hide }: Props) {
+function DeckSession({ action, view, onView, onSaved, onClose, hide, origin, context, selected, addLabel, onAdd }: Props) {
   const [ref, select] = useState<StrategyRef | null>(action.kind === "new" ? null : action.ref);
   const source = lookup(view, ref);
   const [draft, edit] = useState<Draft | null>(() => action.kind === "new"
@@ -104,6 +111,10 @@ function DeckSession({ action, view, onView, onSaved, onClose, hide }: Props) {
   const [settings, configure] = useState(readTacticSettings);
   const [page, setPage] = useState<Page>(action.kind === "run" ? "run" : "inspect");
   const [busy, setBusy] = useState(false);
+  const [study, setStudy] = useState(false);
+  const [screen, setScreen] = useState<TodayResult>();
+  const launch = useRef<((path?: string, code?: string) => void) | null>(null);
+  const studyBox = useRef<HTMLDetailsElement>(null);
   const [asking, confirmDelete] = useState(false);
   const [retrying, retry] = useState(false);
   const [error, setError] = useState("");
@@ -124,7 +135,7 @@ function DeckSession({ action, view, onView, onSaved, onClose, hide }: Props) {
   const blocked = source?.preset?.valid === false ? "预设当前无法使用。" : runBlocker(settings, view.panel);
   const target = source ? reportTarget(source) : null;
   const checked = usePreflight(target ?? { preset: "" }, settings, JSON.stringify([view.panel?.built_at, view.panel?.last]),
-    !!draft || !target || !!blocked || page !== "run" || !!job);
+    !!draft || !target || !!blocked || (page !== "run" && !(page === "inspect" && study)) || !!job);
   // 模式可以固定在旧版本。战法列表只带整条战法的最近一次结果，其他版本从历史中匹配。
   const checkVersion = !!source?.mine?.run_count && !source.last && !job;
   const historyTarget = source?.mine ? { tactic_id: source.mine.id } : source?.preset ? { preset: source.preset.id } : null;
@@ -132,11 +143,12 @@ function DeckSession({ action, view, onView, onSaved, onClose, hide }: Props) {
     ? JSON.stringify([target, job?.run_id, source?.mine?.run_count, (source?.mine ?? source?.preset)?.last_run?.run_id]) : null,
     signal => tacticsApi.runs(historyTarget!, signal));
   const latest = source && (source.last ?? history.data?.runs.find(r => sameVersion(r.owner, source.owner)));
-  const recent = latest ? <Result run={latest} latest /> : checkVersion && (
+  const recent = latest ? <Result run={latest} origin={origin} latest /> : checkVersion && (
     history.error ? <Notice tone="error">{history.error} <button onClick={history.retry}>重试</button></Notice>
     : <p role="status" className="text-3">{history.loading ? "正在核对当前版本的回测…" : "最近 20 次回测中暂无这个版本的记录。"}</p>
   );
-  const change = (next: Page) => { confirmDelete(false); setPage(next); };
+  const resetStudy = () => { setStudy(false); setScreen(undefined); };
+  const change = (next: Page) => { confirmDelete(false); resetStudy(); setPage(next); };
   const update = async () => {
     try {
       const loaded = await tacticsApi.view();
@@ -186,6 +198,8 @@ function DeckSession({ action, view, onView, onSaved, onClose, hide }: Props) {
   const close = () => { if (!busy) { if (asking) confirmDelete(false); else onClose(); } };
   const fixed = source?.preset && presetResult(source.preset);
   const { mine, version, preset } = source ?? {};
+  const included = !!ref && selected?.includes(refKey(ref));
+  const usable = ref && source && (mine ? mine.enabled : preset?.valid);
   const affected = mine && view.modes?.filter(m => m.refs.some(t => t.kind === "tactic" && t.id === mine.id));
   const run = () => submit(async () => {
     if (!source || !target || job || blocked || !checked.data?.ready) return;
@@ -198,7 +212,16 @@ function DeckSession({ action, view, onView, onSaved, onClose, hide }: Props) {
     onCancel={e => { e.preventDefault(); close(); }} onClick={e => { if (e.target === e.currentTarget) close(); }}>
     <div>
       <header>
-        <h2>{source?.ast.name ?? "战法不可用"}</h2><span>{source?.label}</span>
+        <div className="min-w-0">
+          {context && <p className="deck-origin">{hide ? "交易模式" : context}</p>}
+          <h2>{version?.name || source?.ast.name || "战法不可用"}</h2>
+        </div>
+        {mine && version && mine.versions.length > 1
+          ? <select className="ts-control" aria-label="战法版本" disabled={busy || asking} value={version.version}
+              onChange={e => { change("inspect"); setSaved(""); setError(""); select({kind:"tactic",id:mine.id,version:Number(e.target.value)}); }}>
+              {[...mine.versions].reverse().map(v => <option key={v.version} value={v.version}>v{v.version}{v.version === mine.version ? "（最新）" : ""}</option>)}
+            </select>
+          : <span>{source?.label}</span>}
         <Button size="sm" variant="ghost" aria-label="关闭战法操作" disabled={busy} onClick={close} icon={<X />} />
       </header>
       {source && <div className="deck-tabs" inert={busy || asking}>
@@ -233,7 +256,12 @@ function DeckSession({ action, view, onView, onSaved, onClose, hide }: Props) {
           </div>}
           <div className="grid min-w-0 gap-3" inert={asking}>
             {preset?.explore && <Notice>样本极少，仅供探索。</Notice>}
-            <RuleFlow ast={source.ast} current={{
+            {preset?.description && <p className="text-2">{preset.description}</p>}
+            <RuleFlow ast={source.ast} screen={screen}
+              onStudy={study ? (path, code) => {
+                if (studyBox.current) studyBox.current.open = true;
+                launch.current?.(path, code);
+              } : undefined} current={{
               key: version ? `mine:${mine!.id}:${version.version}` : "preset:" + preset!.id,
               title: source.ast.name + " · " + source.label,
               rules: version ? versionRules(version) : preset!.rules_text.map(splitRuleText),
@@ -243,6 +271,13 @@ function DeckSession({ action, view, onView, onSaved, onClose, hide }: Props) {
               first={view.panel?.first} end={view.panel?.last} settings={settings}
               onSettings={next => { configure(next); change("run"); }} />}
             {recent}
+            {target && ref && <details ref={studyBox} className="deck-study" key={refKey(ref)}
+              onToggle={e => { if (e.currentTarget.open) setStudy(true); }}>
+              <summary>按日筛选与条件分析</summary>
+              {study && <TodayPicks target={target} launchRef={launch} ast={source.ast} panel={view.panel}
+                indicators={view.indicators} settings={settings} allowHistory={!!checked.data?.ready}
+                onResult={setScreen} onVariant={initial => edit({id:null, version:0, initial, title:"规则变体 · 另存为新战法"})}/>}
+            </details>}
           </div>
         </>}
         {source && page === "run" && <>
@@ -259,13 +294,14 @@ function DeckSession({ action, view, onView, onSaved, onClose, hide }: Props) {
         {page === "history" && <>
           {history.loading && <p role="status">读取历史回测…</p>}
           {history.error && <Notice tone="error">{history.error} <button onClick={history.retry}>重试</button></Notice>}
-          {history.data && (history.data.runs.length ? history.data.runs.map(r => <Result key={r.run_id} run={r} />)
+          {history.data && (history.data.runs.length ? history.data.runs.map(r => <Result key={r.run_id} run={r} origin={origin} />)
             : <p>暂无历史回测。</p>)}
         </>}
         <small className="text-micro text-3">{TACTIC_FOOTNOTE}</small>
       </div>
       {source && !asking && <footer>
-        <Button onClick={onClose} disabled={busy}>返回组合</Button>
+        {included ? <span className="mr-auto text-caption text-3">已在组合中</span>
+          : usable && ref && onAdd && addLabel && <Button onClick={() => onAdd(ref)} disabled={busy}>{addLabel}</Button>}
         {page !== "run" ? <Button variant="primary" icon={<Play />} disabled={busy} onClick={() => change("run")}>回测战法</Button>
           : active ? <Button loading={busy} onClick={() => void submit(async () => {
             const result = await tacticsApi.runCancel(active.run_id);

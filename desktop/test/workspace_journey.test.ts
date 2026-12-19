@@ -39,11 +39,11 @@ test('core choices and safe source return render without backend',async()=>{
   }
  });
 });
-test('模式的返回：去掉 runId 的报告地址回战法库或我的模式；选中的战法 / 模式经「返回」不丢；旧参数照认',()=>{
- // 去掉 runId：战法报告回战法库，模式报告回我的模式（和 router.tsx 的跳转同值）
- assert.equal(workspaceReturn('/modes/report'),'/modes/tactics');
+test('模式的返回：去掉 runId 的报告地址回交易模式；选中的战法 / 模式经「返回」不丢；旧参数照认',()=>{
+ // 去掉 runId：报告统一回交易模式（和 router.tsx 的跳转同值）
+ assert.equal(workspaceReturn('/modes/report'),'/modes');
  assert.equal(workspaceReturn('/modes/mode-report'),'/modes');
- assert.equal(workspaceReturn('/modes/report/'),'/modes/tactics');
+ assert.equal(workspaceReturn('/modes/report/'),'/modes');
  // 带 runId 的报告地址原样留着
  assert.equal(workspaceReturn('/modes/report/20261203-190211-a1b2c3'),'/modes/report/20261203-190211-a1b2c3');
  // 战法库选中的战法 / 预设、我的模式选中的模式都留得住；不认识的值和夹带的参数去掉
@@ -64,4 +64,12 @@ test('模式的返回：去掉 runId 的报告地址回战法库或我的模式�
  assert.equal(fromTab.searchParams.get('returnTo'),`/modes?m=${tactic}`);
  const fromLib=new URL(journeyHref('/workbench?symbol=600000','/modes/tactics',`?preset=first_board&lib=preset`),'https://test.invalid');
  assert.equal(fromLib.searchParams.get('returnTo'),'/modes/tactics?preset=first_board&lib=preset');
+});
+
+test('交易模式保留详情和来源报告，过滤无关跳转地址',()=>{
+ const report='/modes/report/20261203-190211-a1b2c3';
+ const context='?m=m1&pane=rules&sourceRun=20261203-190210-a1b2c3';
+ assert.equal(workspaceReturn(report+context+'&returnTo=https://example.org'),report+context);
+ assert.equal(workspaceReturn(report+'?sourceRun=invalid&tactic=t1'),report);
+ assert.equal(workspaceReturn('/modes?m=m1&pane=daily&version=2&tactic=t1'),'/modes?m=m1&pane=daily&version=2&tactic=t1');
 });

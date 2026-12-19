@@ -48,7 +48,7 @@ test("产业信号独立页撤掉：旧地址跳到 AI 算力板块；产业链�
   });
 });
 
-test("模式一级：我的模式和战法库是两页，页头一句话说明；没有三段切换，也没有观察、经典战法和条件筛选", async () => {
+test("模式一级：交易模式与战法共用一页，页头一句话说明；没有三段切换，也没有观察、经典战法和条件筛选", async () => {
   await withRenderer(async (r) => {
     const mine = await page(r, "/modes", "/src/verticals/finance/tactics/ModesRoute.tsx", "ModesRoute");
     assert.match(mine, /交易模式/);
@@ -57,16 +57,8 @@ test("模式一级：我的模式和战法库是两页，页头一句话说明�
     assert.doesNotMatch(mine, /战法 模式 观察|我的规则|观察快照|经典战法|盘中自动留存/);
 
     const lib = await page(r, "/modes/tactics", "/src/verticals/finance/tactics/ModesRoute.tsx", "TacticsRoute");
-    assert.match(lib, /战法库/);
-    assert.match(lib, /进阶 · 验证选股与买卖规则/);
-    assert.match(lib, /正在读取战法…/);
-    assert.match(lib, /规则写不出来？ ?去 AI 回测问/);
-    assert.doesNotMatch(lib, /战法 模式 观察|经典战法|条件筛选/);
-
-    const { MemoryRouter } = await r.load("react-router-dom");
-    const { TacticsRoute } = await r.load("/src/verticals/finance/tactics/ModesRoute.tsx");
-    const html = r.html(() => createElement(MemoryRouter, { initialEntries: ["/modes/tactics"] }, createElement(TacticsRoute)), {});
-    assert.match(html, /href="\/backtest"/, "页脚链到 AI 回测");
+    assert.equal(lib, "", "旧地址仅重定向，不再渲染独立的战法库");
+    assert.doesNotMatch(mine, /完整战法库|回战法库|战法库 · 进阶/);
   });
 });
 

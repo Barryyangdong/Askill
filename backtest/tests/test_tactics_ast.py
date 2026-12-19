@@ -142,19 +142,31 @@ def test_catalog_shape_and_required_indicators():
     assert cat["list_days"]["approx"] and cat["st"]["approx"] and cat["first_seal"]["group"] == "seal"
 
 
-def test_presets_are_valid_and_marked_as_examples():
+def test_presets_are_valid_and_keep_archived_rules_for_existing_modes():
     out = cli.handle({"action": "presets"})
     assert out["ok"]
     presets = out["result"]["presets"]
-    assert [p["id"] for p in presets] == ["first_board", "second_board", "third_board_plus", "space_leader", "streak_first_down",
+    assert [p["id"] for p in presets[:16]] == ["first_board", "second_board", "third_board_plus", "space_leader", "streak_first_down",
                                           "break_then_rebound", "broken_board_next_day", "weak_to_strong",
                                           "low_first_board", "ice_point_first_board", "first_board_pullback",
                                           "zt_pullback_low_buy", "floor_to_ceiling",
                                           "breadth_decline_narrow", "breadth_divergence_narrow", "ice_turnover_first"]
     for p in presets:
         assert p["valid"] and p["rules_text"] and p["strict_rules_text"] == render_text(p["tactic"], strict=True)
-        assert ("实验模板，非推荐" if p.get("experimental") else "示例参数，非推荐") in p["note"]
-    assert [p["id"] for p in presets if p.get("experimental")] == ["breadth_decline_narrow", "breadth_divergence_narrow", "ice_turnover_first"]
+        assert "非推荐" in p["note"]
+    listed = [p for p in presets if not p.get("archived")]
+    assert len(listed) == 13
+    assert [p["id"] for p in listed if not p.get("experimental")] == ["first_board", "second_board"]
+    assert all(not p.get("archived") for p in presets if p.get("experimental"))
+    assert [p["id"] for p in presets if p.get("experimental")] == [
+        "breadth_decline_narrow", "breadth_divergence_narrow", "ice_turnover_first",
+        "breadth_strong_close_broken", "split_high_open_broken", "breadth_turnover_second",
+        "ice_overnight_first", "ice_wide_first", "breadth_narrow_low_first",
+        "decline_narrow_resilient", "split_low_turnover",
+    ]
+    originals = {p["id"] for p in presets[:16]}
+    assert all(p["baseline_id"] in originals and p.get("experimental") for p in presets[16:])
+    assert len({p["id"] for p in presets}) == len(presets)
     assert [p["id"] for p in presets if p.get("explore") and "样本" in p["note"]] == ["floor_to_ceiling"]
     assert "次日开盘卖" in "".join(presets[0]["strict_rules_text"])
     templates = out["result"]["buy_group_templates"]

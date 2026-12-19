@@ -10,10 +10,10 @@ export function isWorkspacePath(path: string): boolean {
   return parts.length===expected.length&&expected.every((part,i)=>part.startsWith(':')? /^[A-Za-z0-9_-]+$/.test(parts[i]!):part===parts[i]);
  });
 }
-/** `set`：别名落地时一并带上的参数。和 router.tsx 里的 Moved 同值：去掉 runId 的战法报告地址回战法库，模式报告回我的模式 */
+/** `set`：别名落地时一并带上的参数。和 router.tsx 里的 Moved 同值：缺少编号的报告地址都回交易模式 */
 export const WORKSPACE_ALIASES: Record<string,{path:string;tab?:string;set?:Record<string,string>}> = {
  '/':{path:'/watch'}, '/daily-review':{path:'/shortline'}, '/stock-data':{path:'/workbench'},
  '/watchlist':{path:'/my-stocks',tab:'watch'}, '/portfolio':{path:'/my-stocks',tab:'hold'},
  '/watch/market':{path:'/shortline'}, '/s':{path:'/workbench'},
- '/modes/report':{path:'/modes/tactics'}, '/modes/mode-report':{path:'/modes'},
+ '/modes/report':{path:'/modes'}, '/modes/mode-report':{path:'/modes'},
 };
