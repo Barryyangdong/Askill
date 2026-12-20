@@ -1,4 +1,4 @@
-/** 交易模式中的战法定位。旧链接也只打开一张卡，不切换工作台。 */
+/** 交易模式与战法库共用详情定位，保留来源页签和战法版本。 */
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import type { PanelUpdating, StrategyRef, TacticsView } from "@/lib/tactics";
@@ -43,12 +43,12 @@ export function useDeckNavigation(view: TacticsView | null, modeId: string | und
     if (!available || (!create && !filter) || params.has("simulate")) return;
     const next = new URLSearchParams(params);
     next.delete("new"); next.delete("lib");
+    if (create || filter === "mine" || filter === "preset") next.set("workspace", "tactics");
     if (create) {
       for (const key of ["preset","tactic","version","rule"]) next.delete(key);
       setEditor({kind:"new"});
     } else if (filter === "mine" || filter === "preset") {
       setSearch({filter, text:""});
-      if (!next.has("preset") && !next.has("tactic") && !next.has("rule")) document.getElementById("trading-deck")?.scrollIntoView({block:"start"});
     }
     setParams(next, {replace:true, preventScrollReset:true});
   }, [available, create, filter, params, setParams, setSearch]);

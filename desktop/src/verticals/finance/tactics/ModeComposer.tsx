@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ChevronRight, Layers3, Plus, Wallet, X } from "lucide-react";
 import { fmtMoney, type StrategyRef, type ModeView, type TacticsView } from "@/lib/tactics";
 import { Input } from "@/components/ui/Field";
@@ -18,9 +18,10 @@ function Slider({label,value,change,min=0}: {label:string;value:number;change:(v
     onChange={e=>change(String(e.currentTarget.valueAsNumber/10))}/>;
 }
 
-export function ModeComposer({form,view,onForm,capital,hide,onCapital,inspect}:{
+export function ModeComposer({form,view,onForm,capital,hide,onCapital,inspect,picker}:{
   form:ModeForm; view:Pick<TacticsView,"tactics"|"presets">; onForm:(f:ModeForm)=>void;
   capital:string; onCapital?:(s:string)=>void; hide:boolean; inspect:(ref:StrategyRef)=>void;
+  picker?:ReactNode;
 }) {
   const {strategies}=form;
   const active=strategies.filter(s=>s.enabled && modeSource(s.ref,view.tactics,view.presets));
@@ -32,6 +33,7 @@ export function ModeComposer({form,view,onForm,capital,hide,onCapital,inspect}:{
   return <>
     <section className="td-setup panel">
       <label className="td-name">模式名称<Input block maxLength={40} value={form.name} placeholder="选一张卡片自动命名" onChange={e=>update({name:e.target.value})}/></label>
+      {picker}
       <div className="td-money">
         <label>模拟本金（元）<Input block className="num" type={hide?"password":"text"} inputMode="decimal" autoComplete="off"
           value={capital} disabled={!onCapital} onChange={e=>onCapital?.(e.target.value)}/></label>
@@ -58,7 +60,7 @@ export function ModeComposer({form,view,onForm,capital,hide,onCapital,inspect}:{
       <header><Layers3 size={17}/><b>已选战法</b><span className="num">{strategies.length} / {MODE_MAX_STRATEGIES}</span>
         {strategies.length>1 && <div className="td-tabs">{(["by_order","round_robin"] as const).map(v=><button key={v} type="button"
           aria-pressed={form.take_order===v} onClick={()=>update({take_order:v})}>{v==="by_order"?"按顺序":"轮流选"}</button>)}</div>}</header>
-      {!strategies.length && <button type="button" className="td-slot" onClick={()=>{
+      {!picker && !strategies.length && <button type="button" className="td-slot" onClick={()=>{
         const deck=document.getElementById("trading-deck");
         deck?.scrollIntoView({block:"nearest"});
         deck?.querySelector<HTMLElement>(".td-pick:not(:disabled)")?.focus({preventScroll:true});

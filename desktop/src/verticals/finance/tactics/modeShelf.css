@@ -1,0 +1,87 @@
+/* 模式来源筛选和纵向卡片。长列表保留直接定位的下拉框。 */
+.mw-ms-list {
+  --ms-edge:color-mix(in srgb,var(--mw-brand) 75%,var(--mw-surface));
+  --ms-panel:calc(var(--mw-radius) - 2px);
+  container:modecards / inline-size;
+  min-width:0;
+  color:var(--mw-ink);
+  font-size:var(--fs-caption);
+}
+.mw-ms-list button:disabled:not([aria-pressed=true], [data-creating=true]) { opacity:.5 }
+.mw-ms-filter {
+  position:sticky; top:0; z-index:1;
+  display:flex; padding:3px; gap:2px; border-radius:9px;
+  background:color-mix(in srgb,var(--mw-line) 74%,var(--mw-bg));
+}
+.mw-ms-filter button {
+  display:flex; gap:4px; align-items:center; justify-content:center; flex:1;
+  min-height:30px; padding:4px 1px; font-weight:500; color:var(--mw-secondary); border-radius:6px;
+}
+.mw-ms-filter button:hover:enabled {color:var(--mw-brand)}
+.mw-ms-filter button[aria-pressed=true] { background:var(--mw-surface); color:var(--mw-brand); box-shadow:0 1px 4px #26335618; font-weight:600 }
+.mw-ms-filter small { font-size:var(--fs-micro); font-weight:500 }
+.mw-ms-jump { display:block; width:100%; margin-top:9px; padding:6px 8px; border:1px solid var(--mw-line); border-radius:8px; background:var(--mw-surface) }
+.mw-ms-body section {display:grid; grid-template-columns:minmax(0,1fr); gap:9px; margin-top:16px}
+.mw-ms-body h3 { display:flex; gap:6px; align-items:center; padding-inline:3px; font-weight:600; font-size:var(--fs-caption) }
+.mw-ms-body h3 small { margin-left:auto; font-weight:400; color:var(--mw-muted); font-size:var(--fs-micro) }
+.mw-ms-add,.mw-ms-trigger {
+  display:flex; align-items:center; justify-content:center; gap:8px; min-height:56px;
+  border:1px dashed var(--ms-edge); border-radius:var(--ms-panel);
+  color:var(--mw-brand); background:color-mix(in srgb,var(--mw-soft) 28%,var(--mw-surface)); font-weight:500;
+}
+.mw-ms-add svg { padding:4px; width:26px; height:26px; background:var(--mw-soft); border-radius:7px }
+.mw-ms-add:hover:enabled,.mw-ms-add[data-creating=true] { background:var(--mw-soft); border-color:var(--mw-brand) }
+.mw-ms-add[data-creating=true] { border-style:solid }
+.mw-ms-trigger { display:none }
+.mw-ms-choice {
+  position:relative; display:grid; align-content:start; gap:5px; padding:12px 13px;
+  scroll-margin-top:48px;
+  border-radius:var(--ms-panel); background:var(--mw-surface); border:1px solid var(--mw-line);
+  box-shadow:0 1px 3px #12275a08; text-align:left; line-height:1.45; color:var(--mw-secondary);
+}
+.mw-ms-choice:hover:enabled { border-color:var(--ms-edge); box-shadow:0 3px 10px #25345d0c }
+.mw-ms-choice[aria-pressed=true] { border-color:var(--ms-edge); background:var(--mw-soft); box-shadow:inset 0 0 0 .5px var(--ms-edge) }
+.mw-ms-name { display:flex; align-items:center; gap:5px; flex-wrap:wrap; min-width:0; color:var(--mw-ink) }
+.mw-ms-name strong { font-size:var(--fs-body); overflow-wrap:anywhere; font-weight:600 }
+.mw-ms-choice[aria-pressed=true] .mw-ms-name { color:var(--mw-brand); padding-right:18px }
+.mw-ms-tag {
+  white-space:nowrap; color:var(--mw-secondary); background:var(--mw-bg);
+  font-size:var(--fs-micro); font-weight:500; padding:1px 5px; border-radius:5px;
+}
+.mw-ms-check { position:absolute; right:11px; top:13px; fill:var(--mw-brand); stroke:var(--mw-surface) }
+.mw-ms-result { display:flex; align-items:center; justify-content:space-between; gap:4px; min-height:25px; color:var(--mw-muted); font-size:var(--fs-micro) }
+.mw-ms-result>span { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 6px }
+.mw-ms-result b {font-size:var(--fs-body); font-weight:600}
+.mw-ms-curve { width:35%; min-width:38px; max-width:100px; height:28px; flex:none; color:color-mix(in srgb,var(--mw-brand) 24%,var(--mw-muted)) }
+.mw-ms-choice[aria-pressed=true] .mw-ms-curve {color:var(--mw-brand)}
+@container modecards (max-width:225px) {
+  .mw-ms-choice {padding:10px; gap:4px}
+  .mw-ms-name strong {font-size:var(--fs-caption)}
+  .mw-ms-check {top:11px; right:9px}
+  .mw-ms-result {gap:2px}
+}
+@container modeworkspace (max-width:660px) {
+  .mw-ms-trigger {display:flex; width:100%; min-height:36px; padding:6px 12px; border:1px solid var(--mw-line); background:var(--mw-surface)}
+  .mw-ms-trigger svg:last-child {margin-left:auto}
+  .mw-ms-trigger[aria-expanded=true] svg:last-child {transform:rotate(180deg)}
+  .mw-ms-body {margin-top:9px}
+  .mw-ms-body[data-expanded=false] {display:none}
+  .mw-ms-choice {padding:10px 12px; gap:4px}
+}
+
+.mw-ms-head {color:var(--mw-ink)}
+.mw-ms-headline,.mw-ms-heading,.mw-ms-actions {display:flex; flex-wrap:wrap; align-items:center; min-width:0; gap:8px}
+.mw-ms-headline { justify-content:space-between; gap:10px }
+.mw-ms-heading h2 { font-size:1.3125rem; overflow-wrap:anywhere; font-weight:600; line-height:1.4 }
+.mw-ms-actions { gap:6px }
+.mw-ms-actions>button:not([role=switch]),.mw-ms-actions>.tc-pop-anchor>button {
+  border-radius:8px; padding:6px 10px; min-height:33px; height:auto;
+}
+.mw-ms-description { margin-top:8px; color:var(--mw-secondary); font-size:var(--fs-caption); line-height:1.65; overflow-wrap:anywhere }
+@container modeworkspace (max-width:850px) {
+  .mw-ms-heading h2 {font-size:1.125rem}
+  .mw-ms-actions>button:not([role=switch]),.mw-ms-actions>.tc-pop-anchor>button {padding:5px 8px}
+}
+@media (pointer:coarse) {
+  .mw-ms-trigger,.mw-ms-filter button,.mw-ms-actions>button:not([role=switch]),.mw-ms-actions>.tc-pop-anchor>button {min-height:44px}
+}

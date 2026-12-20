@@ -1,6 +1,8 @@
 import { ContrastPicker } from "./ModeContrast";
 import type { StrategyRef, TacticsView } from "@/lib/tactics";
-import { Composition, ModeComposer, toggleCard } from "./ModeComposer";
+import type { DeckAction } from "./DeckActions";
+import { StrategyPicker } from "./ModeCombination";
+import { ModeComposer, toggleCard } from "./ModeComposer";
 /**
  * 模式编辑器：右侧抽屉。战法分配、仓位档位、名额、候选、风控规则；保存即生成新版本。
  * 填得对不对由服务端（Python 的 mode_validate）判，错误逐条显示在对应位置。条件行和战法编辑器用同一个组件。
@@ -502,8 +504,8 @@ export function ModeEditorForm({ form, indicators, tactics, presets, errors, onF
 export interface ModeEditorProps {
   desk?: {
     view:TacticsView; firstToggle?:StrategyRef; overlay:boolean;
-    inspect:(ref:StrategyRef)=>void;
-    render:(panel:ReactNode,refs:StrategyRef[],toggle:(ref:StrategyRef)=>void,busy:boolean,composition:ReactNode)=>ReactNode;
+    inspect:(ref:StrategyRef)=>void; open:(action:DeckAction)=>void; expanded?:boolean;
+    render:(panel:ReactNode,refs:StrategyRef[],toggle:(ref:StrategyRef)=>void,busy:boolean,draftName:string)=>ReactNode;
   };
   title: string;
   /** 新建时是 0 */
@@ -553,6 +555,8 @@ export function ModeEditor({ desk, title, version, initial, indicators, tactics,
     return next;
   };
   const [form, setForm] = useState<ModeForm>(()=>desk?.firstToggle ? named(start,toggleCard(start,desk.firstToggle)) : start);
+  const [expanded, setExpanded] = useState(desk?.expanded ?? !start.strategies.length);
+  const removed = useRef(new Map<string, { strategy: StrategyForm; index: number }>());
   const [tab, setTab] = useState<"quick" | "full">("quick");
   const body = useRef<HTMLDivElement>(null);
   const [errors, setErrors] = useState<TacticError[]>([]);
@@ -567,6 +571,12 @@ export function ModeEditor({ desk, title, version, initial, indicators, tactics,
   const runOnly = !!version && !dirty && !!onRunOnly;
   const canStart = form.strategies.some(s => s.enabled && modeSource(s.ref, tactics, presets));
   const onForm = (next: ModeForm) => {
+    // 临时取消后勾回同一版本，保留已调好的优先级、预算、预留和启动条件。
+    for (const [index, strategy] of form.strategies.entries()) {
+      if (strategy.ref && !next.strategies.some(s => s.key === strategy.key)) {
+        removed.current.set(refKey(strategy.ref), { strategy, index });
+      }
+    }
     setForm(named(form,next));
     setFailed("");
   };
@@ -604,6 +614,19 @@ export function ModeEditor({ desk, title, version, initial, indicators, tactics,
     const invalid = !canStart || !form.name.trim() || invalidAmount || unavailable ||
       !Number.isInteger(Number(form.max_holdings)) || Number(form.max_holdings)<1 || Number(form.max_holdings)>50 ||
       enabled.reduce((n,s)=>n+Number(s.reserve),0)>10.000000001;
+    const refs = form.strategies.flatMap(s => s.ref ? [s.ref] : []);
+    const toggle = (ref: StrategyRef) => {
+      const cached = removed.current.get(refKey(ref));
+      if (cached && !refs.some(r => refKey(r) === refKey(ref)) && form.strategies.length < MODE_MAX_STRATEGIES) {
+        const strategies = [...form.strategies];
+        strategies.splice(cached.index, 0, cached.strategy);
+        removed.current.delete(refKey(ref));
+        onForm({ ...form, strategies });
+      } else onForm(toggleCard(form, ref));
+    };
+    const picker = <StrategyPicker view={desk.view} refs={refs} onToggle={toggle} open={desk.open}
+      previousRefs={[...removed.current.values()].flatMap(({ strategy }) => strategy.ref ? [strategy.ref] : [])}
+      expanded={expanded} onExpand={setExpanded} busy={busy || asking}/>;
     const panelNode = <section className="td-draft" aria-label="模式草稿">
       <header className="td-title"><Layers3 size={18}/><h2>{title}</h2>
         <span>{version ? dirty ? "保存为 v"+(version+1) : "v"+version : "草稿"}</span>
@@ -614,7 +637,7 @@ export function ModeEditor({ desk, title, version, initial, indicators, tactics,
           <small>{form.tiers.length} 档择时 · {form.risk.length} 条风控</small>
         </div>
         {addedRef && form.strategies.some(s=>refKey(s.ref)===refKey(addedRef)) && <p role="status">已加入「{addedTactic}」，保存后生效。</p>}
-        {tab==="quick" ? <ModeComposer form={form} view={desk.view} onForm={onForm} {...moneyProps} inspect={desk.inspect}/> :
+        {tab==="quick" ? <ModeComposer form={form} picker={picker} view={desk.view} onForm={onForm} {...moneyProps} inspect={desk.inspect}/> :
           <div className="td-advanced"><ModeEditorForm form={form} indicators={indicators} tactics={tactics} presets={presets} errors={errors} onForm={onForm}/></div>}
         <ContrastPicker value={run.contrast} change={contrast=>setRun({...run,contrast})}/>
         <CreationRun settings={run} panel={panel} onChange={value=>setRun({...run,...value})}/>
@@ -632,8 +655,7 @@ export function ModeEditor({ desk, title, version, initial, indicators, tactics,
       </div>
       <small>{MODE_FOOTNOTE}</small>
     </section>;
-    return desk.render(panelNode,form.strategies.flatMap(s=>s.ref?[s.ref]:[]),ref=>onForm(toggleCard(form,ref)),busy || asking,
-      <Composition form={form} view={desk.view} inspect={desk.inspect}/>);
+    return desk.render(panelNode, refs, toggle, busy || asking, form.name);
   }
   return (
     <>

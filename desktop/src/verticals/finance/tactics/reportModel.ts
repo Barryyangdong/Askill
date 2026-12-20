@@ -142,7 +142,8 @@ export function reportOrigin(search: string, modeId?: string) {
   const pane = query.get("pane");
   const date = query.get("date");
   if (id && /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,199}$/.test(id)) origin.set("m", id);
-  if (pane === "daily" || pane === "rules") origin.set("pane", pane);
+  if (query.get("workspace") === "tactics") origin.set("workspace", "tactics");
+  if (pane === "daily" || pane === "rules" || pane === "history" || pane === "solo" || pane === "live") origin.set("pane", pane);
   if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) origin.set("date", date);
   return origin;
 }

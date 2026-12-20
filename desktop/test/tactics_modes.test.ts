@@ -139,7 +139,7 @@ async function router(r: any, el: any) {
   return r.html(() => createElement(MemoryRouter, { initialEntries: ["/modes"] }, el), {});
 }
 
-test("模式切换条：名称、战法和名额、最近一次回测的收益和回撤、是否在记账、新建模式；没回测过写「未回测」", async () => {
+test("模式卡片展示战法和名额、回测收益和回撤、记账状态，个人区提供新建入口", async () => {
   await withRenderer(async (r) => {
     const { ModeSwitcher } = await r.load("/src/verticals/finance/tactics/ModeOverview.tsx");
     const modes = [mode(), mode({ id: "m2", name: "只做龙头", last_run: null, run_count: 0, book: null, problems: [] })];
@@ -151,30 +151,28 @@ test("模式切换条：名称、战法和名额、最近一次回测的收益�
   });
 });
 
-test("三张示例卡和全部模式菜单同步选中，风格实验标明来源，个人副本不沿用示例说明", async () => {
+test("来源筛选与模式卡片同步选中，风格实验标明来源，个人副本不沿用示例说明", async () => {
   await withRenderer(async (r) => {
     const { ModeSwitcher, ModeHead } = await r.load("/src/verticals/finance/tactics/ModeOverview.tsx");
     const demo = (key: string, name: string) => mode({
-      id: key, name, example: { key, description: "观察新高 → 盘中确认", settings: run().settings },
+      id: key, name, example: { key, description: key === "wujiang_halfway" ? "观察新高 → 盘中确认" : "按成交额排序", settings: run().settings },
     });
     const rotated = demo("wujiang_halfway", "乌江望月 · 多战法轮动");
     rotated.version = 2;
     rotated.refs = [{ ...rotated.refs[1]!, id: "wujiang_roll", name: "核心滚动" }];
     const demos = [demo("ice_relay", "冰点首板模式"), demo("rotation", "轮动模式"), rotated];
-    const render = (modes: ModeView[], selected: string) => router(r, createElement(ModeSwitcher, { modes, selected, onSelect: noop }));
+    const render = (modes: ModeView[], selected: string) => router(r, createElement(ModeSwitcher, { modes, selected, onSelect: noop, onFilter: noop }));
     const html = await render(demos, "wujiang_halfway");
-    assert.match(textOf(html), /全部 3/);
-    assert.match(html, /<select[^>]*aria-label="全部模式"/);
-    assert.match(html, /<option[^>]*selected=""[^>]*>风格实验 · 乌江望月 · 多战法轮动/);
-    assert.equal(html.match(/aria-pressed="false"/g)?.length, 2);
-    assert.equal(html.match(/aria-pressed="true"/g)?.length, 1);
+    assert.match(textOf(html), /全部 3 系统 3 我的 0/);
+    assert.equal(html.match(/aria-pressed="false"[^>]*title=/g)?.length, 2);
+    assert.equal(html.match(/aria-pressed="true"[^>]*title=/g)?.length, 1);
     assert.match(html, /<button[^>]*aria-pressed="true"[^>]*title="乌江望月 · 多战法轮动"/);
-    assert.match(textOf(html), /冰点首板模式 系统示例 .*轮动模式 系统示例 .*乌江望月 · 多战法轮动 风格实验/);
+    assert.match(textOf(html), /系统模式 示例只读 .*冰点首板模式 .*轮动模式 .*乌江望月 · 多战法轮动 风格实验/);
     const mine = mode({ name: "我的副本" });
     const extended = await render([...demos, mine], mine.id);
-    assert.match(textOf(extended), /全部 4/);
-    assert.match(extended, /<option[^>]*selected=""[^>]*>我的 · 我的副本/);
-    assert.doesNotMatch(await render([mine], mine.id), /全部模式/);
+    assert.match(textOf(extended), /全部 4 系统 3 我的 1 .*我的模式 可编辑 我的副本/);
+    assert.match(extended, /<button[^>]*aria-pressed="true"[^>]*title="我的副本"/);
+    assert.doesNotMatch(await render([mine], mine.id), /快速切换模式/);
     const header = async (mode: ModeView) => textOf(await router(r, createElement(ModeHead, { mode, panel: PANEL, onEdit: noop, onDelete: noop, onBook: noop })));
     const style = await header(demos[2]!);
     assert.match(style, /风格模拟，非本人实盘.*观察新高 → 盘中确认/);
@@ -182,7 +180,7 @@ test("三张示例卡和全部模式菜单同步选中，风格实验标明来�
     assert.doesNotMatch(await header(demo("wujiang_halfway", "新高半路")), /核心滚动/);
     assert.doesNotMatch(style, /复制后可调整/);
     const original = await header(demos[0]!);
-    assert.match(original, /复制后可调整/);
+    assert.match(original, /复制后可调整。按成交额排序/);
     assert.doesNotMatch(original, /非本人实盘|观察新高/);
     assert.doesNotMatch(await header(mine), /非本人实盘|观察新高|复制后可调整/);
   });

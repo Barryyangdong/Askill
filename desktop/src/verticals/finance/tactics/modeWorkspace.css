@@ -1,0 +1,83 @@
+.mw-workspace {
+  container:modeworkspace / inline-size;
+  --mw-brand:light-dark(#385ad9,#94adff);
+  --mw-soft:light-dark(#eef3ff,#262f4c);
+  --mw-line:light-dark(#e0e5ee,#353e4d);
+  --mw-surface:hsl(var(--bg-1));
+  --mw-bg:light-dark(#f6f8fb,#242932);
+  --mw-ink:light-dark(#172037,#f0f3fa);
+  --mw-secondary:light-dark(#49566e,#c8d0df);
+  --mw-muted:light-dark(#65718a,#a2aec2);
+  --mw-pad:20px;
+  --mw-radius:13px;
+  font-variant-numeric:tabular-nums;
+  color:var(--mw-ink);
+  overflow-anchor:none;
+}
+.mw-header,.mw-places,.mw-tools,.mw-header button.mw-create,.mw-places button,.mw-pages,.mw-pages button {
+  display:flex; align-items:center; gap:8px; min-width:0;
+}
+.mw-header {justify-content:space-between; flex-wrap:wrap; padding:2px 0 18px; row-gap:14px}
+.mw-tools {flex-wrap:wrap; margin-left:auto}
+.mw-places {gap:10px; padding-right:11px}
+.mw-places>span {width:1px; height:18px; background:color-mix(in srgb,var(--mw-line) 75%,var(--mw-muted))}
+.mw-places button,.mw-pages button {
+  position:relative; color:var(--mw-muted); font-weight:500; white-space:nowrap; line-height:1.5;
+}
+.mw-places button {padding:5px 3px; font-size:18px; border-radius:7px}
+.mw-places button[aria-pressed=true] {color:var(--mw-ink); font-weight:650}
+.mw-places button[aria-pressed=true] svg {color:var(--mw-brand); stroke-width:2.2}
+.mw-places button:hover,.mw-pages button:hover {color:var(--mw-brand)}
+.mw-places button[aria-pressed=true]::after,.mw-pages button[aria-pressed=true]::after {
+  position:absolute; content:""; height:3px; border-radius:4px; inset:auto 3px -2px; background:var(--mw-brand);
+}
+.mw-places button>span {position:relative}
+.mw-places i {
+  position:absolute; left:calc(100% - 5px); bottom:calc(100% - 5px); pointer-events:none;
+  padding:0 4px; border-radius:5px 5px 5px 1px; background:#f5264a; color:white;
+  font-size:10px; font-style:normal; font-weight:800; line-height:14px; letter-spacing:.02em;
+}
+.mw-places small,.mw-pages small {border-radius:6px; color:var(--mw-brand); background:var(--mw-soft); font-size:12px; padding:0 6px}
+.mw-create {padding:6px 12px; font-weight:500; font-size:14px; white-space:nowrap; border-radius:8px; border:1px solid var(--mw-line); background:var(--mw-surface)}
+.mw-create:hover:enabled {background:var(--mw-soft); color:var(--mw-brand); border-color:var(--mw-brand)}
+.mw-layout {display:grid; grid-template-columns:max(210px,25.4%) minmax(0,1fr); gap:17px; align-items:start}
+.mw-layout[hidden] {display:none}
+.mw-shelf,.mw-main {min-width:0}
+.mw-main {container:modepane / inline-size; border:1px solid var(--mw-line); border-radius:var(--mw-radius); background:var(--mw-surface); box-shadow:0 1px 3px #12275a08}
+.mw-body {padding:var(--mw-pad); font-size:var(--fs-caption)}
+.mw-pages {gap:clamp(16px,4cqw,34px); border-bottom:1px solid var(--mw-line); margin:0 calc(-1 * var(--mw-pad)) .3rem; padding:0 var(--mw-pad)}
+.mw-pages button {gap:6px; font-size:14px; padding:10px 0 13px}
+.mw-pages button[aria-pressed=true] {color:var(--mw-brand); font-weight:600}
+.mw-pages button[aria-pressed=true]::after {inset:auto 0 -1px}
+.mw-body .im-bank {position:static}
+.mw-body .im-bank .td-grid {max-height:none}
+.mw-workspace .mw-draft {--td-accent:var(--mw-brand); --td-tint:var(--mw-soft)}
+@container modeworkspace (max-width:850px) {
+  .mw-layout {gap:12px; --mw-pad:14px}
+  .mw-places {gap:6px}
+  .mw-places button {font-size:16px}
+}
+@container modeworkspace (max-width:660px) {
+  .mw-layout {grid-template-columns:minmax(0,1fr)}
+  .mw-header {padding-bottom:14px}
+  .mw-places {gap:4px}
+  .mw-places button {gap:5px; font-size:15px}
+  .mw-places button svg {width:16px; height:16px}
+  .mw-header button.mw-create {font-size:12px; gap:4px; padding:5px 6px}
+}
+@container modepane (max-width:555px) {
+  .mw-pages {justify-content:space-between; gap:3px}
+  .mw-pages button {font-size:13px}
+}
+@container modepane (max-width:448px) {
+  .mw-pages button svg {display:none}
+  .mw-pages button {font-size:12px; gap:3px}
+}
+@container modepane (max-width:310px) {
+  .mw-body {--mw-pad:9px}
+  .mw-pages small {display:none}
+  .mw-pages button {white-space:normal}
+}
+@container modeworkspace (width > 660px) {
+  .mw-mode-list {position:sticky; top:4.75rem; max-height:max(29rem,calc(100dvh - 6rem)); overflow-y:auto; scrollbar-width:thin; padding-right:2px}
+}

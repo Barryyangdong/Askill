@@ -1,13 +1,13 @@
 import { ruleUrl } from "./ModeMap";
 /**
- * 我的模式的几块：模式切换条、模式头（名字、记账开关、编辑、删除）、回测概览（九格、资金曲线、已启用战法、历史回测）。纯展示，取数和动作在 ModesTab。
- * 统计只来自最近一次回测；没回测过、在跑、没跑成各写各的，不写成 0。
+ * 模式列表、模式头（名字、记账开关、编辑、删除）、回测概览。取数和动作在 ModesTab。
+ * 示例如需使用随包存档会单独标注，不用其他账户或版本的曲线。
  */
 import { ContrastPicker, ContrastResult } from "./ModeContrast";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { reportOrigin } from "./reportModel";
-import { BookOpen, ChevronDown, Copy, Layers3, Pencil, Play, Plus, Settings2, Trash2, X } from "lucide-react";
+import { BookOpen, ChevronDown, CircleCheck, Copy, Layers3, LockKeyhole, Pencil, Play, Plus, Settings2, Trash2, User, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { INTRADAY_ID, INTRADAY_NAME, type IntradayState } from "@/lib/intradayMode";
@@ -24,9 +24,11 @@ import { Panel } from "@/components/ui/Panel";
 import { Switch } from "@/components/ui/Switch";
 import { RunSettingsForm } from "./Detail";
 import { ModePerformance, exampleArchive } from "./ModeDesk";
+import { percentage } from "./allocation";
 import { MODE_FOOTNOTE, bookStartProblem, defaultBookStart, modeBrief, modeCells, refStateText, refVersionText } from "./modeModel";
 import { rangeNote, settingsBrief, settingsProblem } from "./settingsModel";
 import "./tactics.css";
+import "./modeShelf.css";
 
 /** 模式回测设置不能跑的原因（区间、费率和战法回测同一套，另加初始资金） */
 export function modeSettingsProblem(s: ModeRunSettings, cov: { first: string | null; last: string | null }): string | null {
@@ -44,106 +46,178 @@ function Pop({ button, label, width = "24rem", align, children }: { button: (p: 
   );
 }
 
-// ------------------------------------------------------------------ 切换条
+// ------------------------------------------------------------------ 模式列表
 
 const isStyleExample = (mode: ModeView) => mode.example?.key === "wujiang_halfway";
+export type ModeFilter = "all" | "system" | "mine";
 
-export function ModeSwitcher({ children, modes, selected, onSelect, onNew, max, intraday }: { children?: ReactNode; modes: readonly ModeView[]; selected: string | null; onSelect: (id: string) => void; onNew?: () => void; max?: number; intraday?: IntradayState | null }) {
-  // 分时账户由独立引擎管理，不占个人模式名额。首屏紧邻默认模式，保留原示例。
-  const cards: (ModeView | "minute")[] = [...modes];
-  if (intraday !== undefined) cards.splice(1, 0, "minute");
-  const full = max !== undefined && modes.filter(m => !m.example).length >= max;
-  const current = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    const button = current.current, strip = button?.parentElement;
-    if (!button || !strip) return;
-    const reveal = () => {
-      const item = button.getBoundingClientRect(), frame = strip.getBoundingClientRect();
-      if (item.left < frame.left) strip.scrollLeft += item.left - frame.left;
-      else if (item.right > frame.right) strip.scrollLeft += item.right - frame.right;
-    };
-    // 连线起点相对横向滚动区计算。手动滑走当前卡时收起，避免指向别的模式。
-    const connect = () => {
-      const item = button.getBoundingClientRect(), frame = strip.getBoundingClientRect();
-      const x = item.left + item.width / 2 - frame.left;
-      const group = strip.parentElement;
-      if (group) {
-        group.style.setProperty("--joint-x", x+"px");
-        group.toggleAttribute("data-linked", x>=0 && x<=frame.width);
-      }
-    };
-    const update = () => { reveal(); connect(); };
-    update();
-    strip.addEventListener("scroll",connect);
-    const observer = new ResizeObserver(update);
-    observer.observe(strip);
-    observer.observe(button);
-    return () => {
-      observer.disconnect();
-      strip.removeEventListener("scroll",connect);
-      strip.parentElement?.removeAttribute("data-linked");
-    };
-  }, [selected, cards.length]);
+interface ModeSwitcherProps {
+  modes: readonly ModeView[];
+  selected: string | null;
+  filter?: ModeFilter;
+  onFilter?: (filter: ModeFilter) => void;
+  onSelect: (id: string) => void;
+  onNew?: () => void;
+  draft?: "new" | "edit";
+  max?: number;
+  busy?: boolean;
+  hide?: boolean;
+  intraday?: IntradayState | null;
+  record?: ModeRunRecord | null;
+}
+
+/** 只画已在本页的数据，切换列表不逐个请求完整报告。 */
+function ShelfCurve({ points }: { points: readonly { equity: number }[] }) {
+  const id = useId();
+  if (points.length < 2 || points.some(p => !Number.isFinite(p.equity))) return null;
+  const values = points.map(p => p.equity);
+  const lo = Math.min(...values), hi = Math.max(...values);
+  const path = values.map((v, i) => {
+    const x = 1 + 98 * i / (values.length - 1);
+    const y = hi === lo ? 16 : 29 - (v - lo) * 26 / (hi - lo);
+    return (i ? "L" : "M") + x.toFixed(2) + "," + y.toFixed(2);
+  }).join("");
+  return <svg viewBox="0 0 100 32" preserveAspectRatio="none" className="mw-ms-curve" aria-label="回测资金曲线" role="img">
+    <defs><linearGradient id={id} x2="0" y2="1"><stop stopColor="currentColor" stopOpacity=".2"/><stop offset="1" stopColor="currentColor" stopOpacity="0"/></linearGradient></defs>
+    <path d={path + "L99,32H1Z"} fill={"url(#" + id + ")"}/>
+    <path d={path} fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" vectorEffect="non-scaling-stroke"/>
+  </svg>;
+}
+
+function ModeCardSummary({ mode, record, hide }: Pick<ModeSwitcherProps, "record" | "hide"> & { mode: ModeView }) {
+  const run = mode.last_run;
+  const brief = modeBrief(mode);
+  const archive = exampleArchive(mode);
+  const done = run?.status === "done" ? run.capital : null;
+  const cap = done ?? archive;
+  const current = run && run.mode_version === mode.version;
+  const curve = done && current && record && record.mode_id === mode.id &&
+    record.run_id === run.run_id && record.mode_version === mode.version ? record.report?.curve : archive?.curve;
+  const active = mode.refs.filter(r => r.enabled && r.state !== "disabled" && r.state !== "deleted" && r.state !== "missing_version").length;
+  const slots = mode.versions.at(-1)?.spec.max_holdings;
+  const label = isStyleExample(mode) ? "风格实验" : !mode.example && mode.book?.enabled ? "记账中" : null;
   return <>
-    <header className="td-title md-switch-head">
-      <Layers3 size={18}/><h2>模式</h2><span>组合与资金</span>
-      {cards.length > 1 && <label className="md-all">
-        <span aria-hidden="true">全部 {cards.length}</span><ChevronDown size={14} aria-hidden="true"/>
-        <select aria-label="全部模式" value={selected ?? ""} onChange={e => onSelect(e.currentTarget.value)}>
-          {selected === null && <option value="" disabled>选择模式</option>}
-          {cards.map(m => m === "minute"
-            ? <option key={INTRADAY_ID} value={INTRADAY_ID}>分时模拟 · 乌江望月</option>
-            : <option key={m.id} value={m.id}>{isStyleExample(m) ? "风格实验" : m.example ? "示例" : "我的"} · {m.name}</option>)}
-        </select>
-      </label>}
-      {children ?? (onNew && <Button variant="secondary" icon={<Plus />} disabled={full} title={full ? `最多 ${max} 个个人模式` : undefined} onClick={onNew}>新建模式</Button>)}
-    </header>
-    {cards.length > 0 && <div className="md-switch" data-many={cards.length >= 3}>
-      <div role="group" aria-label="切换模式">
-      {cards.map((m) => {
-        if (m === "minute") {
-          const on = selected === INTRADAY_ID;
-          const config = intraday?.settings, last = intraday?.last_run;
-          const summary = last && last.version === intraday?.version ? last.result.summary : null;
-          return <button key={INTRADAY_ID} type="button" ref={on ? current : undefined} aria-pressed={on}
-            className="md-mode" title="乌江望月 · 分时模拟" onClick={() => onSelect(INTRADAY_ID)}>
-            <span className="flex w-full min-w-0 items-center gap-1">
-              <span className={cn("text-body font-medium", on ? "text-1" : "text-2")}>{INTRADAY_NAME}</span>
-              <span className="md-label">盘中</span>
-            </span>
-            <span className="text-caption text-2">{config ? config.scales.filter(Boolean).length + " 组战法 · 最多持有 " + config.slots + " 只" : "默认三只 · 动态竞争"}</span>
-            <span className="md-mode-stats num mt-0.5 text-caption text-2">
-              {intraday?.running ? "模拟中" : summary && last
-                ? <><span>{last.result.curve.length}日回测 <b className={toneOf(summary.ret)}>{fmtPct(summary.ret,2,true)}</b></span><span>回撤 {fmtPct(-Math.abs(summary.dd))}{summary.missing > 0 && " · 有缺口"}</span></>
-                : "试仓晋级 · 加减仓"}
-            </span>
-          </button>;
-        }
-        const b = modeBrief(m);
-        const on = m.id === selected;
-        const booking = !!m.book?.enabled;
-        const archived = exampleArchive(m);
-        const done = m.last_run?.status === "done" ? m.last_run.capital : null;
-        const cap = done ?? archived;
-        return (
-          <button key={m.id} type="button" ref={on ? current : undefined} aria-pressed={on} onClick={() => onSelect(m.id)}
-            className="md-mode" title={m.name}>
-            <span className="flex w-full min-w-0 items-center gap-1.5">
-              <span className={cn("truncate text-body font-medium", on ? "text-1" : "text-2")}>{m.name}</span>
-              {m.example ? <span className="md-label">{isStyleExample(m) ? "风格实验" : "系统示例"}</span> : booking && <span className="shrink-0 rounded-sm border border-line-strong px-1 text-micro text-2" title="程序每天收盘后按规则记一笔模拟账">记账中</span>}
-            </span>
-            <span className="text-caption text-2">{m.refs.filter(r=>r.enabled).length} 条战法 · 最多持有 {m.versions.at(-1)?.spec.max_holdings} 只</span>
-            <span className="md-mode-stats num mt-0.5 text-caption text-2">
-              {m.last_run && m.last_run.mode_version !== m.version && <span className="mr-1 text-warn">v{m.last_run.mode_version}</span>}
-              {cap ? <><span>回测 <b className={toneOf(cap.total_return_pct)}>{fmtPct(cap.total_return_pct,2,true)}</b></span><span>回撤 {cap.max_drawdown_pct == null ? "—" : fmtPct(-Math.abs(cap.max_drawdown_pct))}{archived && " · 存档"}</span></> : b.text || <>胜率 <span className="text-2">{b.winRate ?? "—"}</span> · 盈亏比 <span className="text-2">{b.ratio ?? "—"}</span></>}
-              {!booking && !m.example && <span className="ml-1.5">未记账</span>}
-            </span>
-          </button>
-        );
-      })}
-      </div>
-    </div>}
+    <span className="mw-ms-name"><strong>{mode.name}</strong>{label && <span className="mw-ms-tag"
+      title={mode.book?.enabled ? "程序每天收盘后按规则记一笔模拟账" : undefined}>{label}</span>}</span>
+    <span>{mode.refs.length} 条战法{active !== mode.refs.length && " · 可用 " + active}{slots != null && " · 最多持有 " + slots + " 只"}</span>
+    <span className="mw-ms-result num">
+      <span>
+        {run && !current && !archive && <span className="text-warn">旧版 v{run.mode_version} </span>}
+        {cap ? <>
+          <span>回测 <b className={toneOf(cap.total_return_pct)}>{fmtPct(cap.total_return_pct, 2, true)}</b></span>
+          <span>回撤 {cap.max_drawdown_pct == null ? "—" : fmtPct(-Math.abs(cap.max_drawdown_pct))}</span>
+          {archive && <span>存档</span>}
+        </> : brief.text || <>胜率 {brief.winRate ?? "—"} · 盈亏比 {brief.ratio ?? "—"}</>}
+        {cap && (mode.running || run?.status === "running") && <span>回测中</span>}
+        {!mode.example && !mode.book?.enabled && <span>{mode.book ? "已暂停记账" : "未记账"}</span>}
+      </span>
+      {!hide && curve && <ShelfCurve points={curve}/>}
+    </span>
   </>;
+}
+
+function IntradaySummary({ intraday, hide }: Pick<ModeSwitcherProps, "intraday" | "hide">) {
+  const config = intraday?.settings;
+  const last = intraday?.last_run;
+  const report = last && last.version === intraday?.version ? last.result : null;
+  return <>
+    <span className="mw-ms-name"><strong>{INTRADAY_NAME}</strong><span className="mw-ms-tag">盘中</span></span>
+    <span>{config ? config.scales.filter(Boolean).length + " 组战法 · 最多持有 " + config.slots + " 只" : "默认三只 · 动态竞争"}</span>
+    <span className="mw-ms-result num">
+      {intraday?.running ? "模拟中" : report ? <>
+        <span>
+          <span>{report.curve.length}日回测 <b className={toneOf(report.summary.ret)}>{fmtPct(report.summary.ret,2,true)}</b></span>
+          <span>回撤 {fmtPct(-Math.abs(report.summary.dd))}{report.summary.missing > 0 && " · 有缺口"}</span>
+        </span>
+        {!hide && <ShelfCurve points={report.curve}/>}
+      </> : "试仓晋级 · 加减仓"}
+    </span>
+  </>;
+}
+
+export function ModeSwitcher({ modes, selected, onSelect, onNew, onFilter, filter = "all", max, intraday, hide, record, draft, busy }: ModeSwitcherProps) {
+  const [expanded, setExpanded] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const activeCard = useRef<HTMLButtonElement>(null);
+  const filterBar = useRef<HTMLDivElement>(null);
+  const listId = useId();
+  const personal = modes.filter(m => !m.example);
+  // 分时账户单独管理配置和模拟，不占用个人模式名额。
+  const system: (ModeView | "minute")[] = modes.filter(m => m.example);
+  if (intraday !== undefined) system.splice(1, 0, "minute");
+  const full = max !== undefined && personal.length >= max;
+  const filters = [
+    ["all", "全部", system.length + personal.length], ["system", "系统", system.length], ["mine", "我的", personal.length],
+  ] as const;
+  const visible = filter === "mine" ? personal : filter === "system" ? system : [...system, ...personal];
+  // 仅滚动左栏，避免快速定位、恢复选中项或新建时把右侧工作区滚出视野。
+  useLayoutEffect(() => {
+    const card = activeCard.current;
+    const shelf = card?.closest<HTMLElement>(".mw-mode-list");
+    if (!card || !shelf) return;
+    const reveal = () => {
+      if (shelf.scrollHeight <= shelf.clientHeight) return;
+      const item = card.getBoundingClientRect(), frame = shelf.getBoundingClientRect();
+      const top = frame.top + (filterBar.current?.offsetHeight ?? 0) + 4;
+      if (item.top < top) shelf.scrollTop += item.top - top;
+      else if (item.bottom > frame.bottom) shelf.scrollTop += item.bottom - frame.bottom + 4;
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(shelf);
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, [selected, filter, draft, visible.length, expanded]);
+  const choose = (id: string) => {
+    if (expanded) trigger.current?.focus();
+    setExpanded(false);
+    onSelect(id);
+  };
+  const card = (m: ModeView | "minute") => {
+    const id = m === "minute" ? INTRADAY_ID : m.id;
+    const on = selected === id && draft !== "new";
+    return <button key={id} ref={on ? activeCard : undefined} type="button" aria-pressed={on} title={m === "minute" ? "乌江望月 · 分时模拟" : m.name}
+      className="mw-ms-choice" disabled={!!draft} onClick={() => choose(id)}>
+      {m === "minute" ? <IntradaySummary intraday={intraday} hide={hide}/> : <ModeCardSummary mode={m} record={record} hide={hide}/>}
+      {on && <CircleCheck className="mw-ms-check" aria-hidden size={16}/>}
+    </button>;
+  };
+  return <div className="mw-ms-list" onKeyDown={e => {
+    if (e.key === "Escape" && expanded) { setExpanded(false); trigger.current?.focus(); }
+  }}>
+    <button className="mw-ms-trigger" ref={trigger} type="button" aria-expanded={expanded && !draft} aria-controls={listId}
+      onClick={() => setExpanded(!expanded)} disabled={!!draft}>
+      <Layers3 size={16} aria-hidden/>{draft ? "正在编辑模式" : expanded ? "收起模式列表" : "切换模式"} · {visible.length}
+      <ChevronDown size={16} aria-hidden/>
+    </button>
+    <div id={listId} className="mw-ms-body" role="group" aria-label="切换模式" data-expanded={expanded && !draft}>
+      {onFilter && <div className="mw-ms-filter" ref={filterBar} role="group" aria-label="按模式来源筛选">
+        {filters.map(([value, label, count]) => <button key={value} type="button" aria-pressed={value === filter}
+          onClick={() => onFilter(value)} disabled={!!draft}>{label}<small>{count}</small></button>)}
+      </div>}
+      {visible.length > 6 && <select className="mw-ms-jump" aria-label="快速切换模式" disabled={!!draft}
+        value={draft === "new" ? "" : selected ?? ""} onChange={e => choose(e.currentTarget.value)}>
+        <option disabled value="">选择模式</option>
+        {visible.map(m => m === "minute"
+          ? <option key={INTRADAY_ID} value={INTRADAY_ID}>分时模拟 · 乌江望月</option>
+          : <option key={m.id} value={m.id}>{isStyleExample(m) ? "风格实验" : m.example ? "示例" : "我的"} · {m.name}</option>)}
+      </select>}
+      {filter !== "mine" && system.length > 0 && <section aria-label="系统模式">
+        <h3><LockKeyhole size={15} aria-hidden/>系统模式<small>示例只读</small></h3>
+        {system.map(card)}
+      </section>}
+      {filter === "system" && system.length === 0 && <p className="mt-3 text-caption text-2">暂无系统模式</p>}
+      {filter !== "system" && <section aria-label="我的模式">
+        <h3><User size={15} aria-hidden/>我的模式<small>可编辑</small></h3>
+        {onNew && <button type="button" className="mw-ms-add" ref={draft === "new" ? activeCard : undefined} onClick={() => { setExpanded(false); onNew(); }}
+          data-creating={draft === "new"} disabled={!!draft || busy || full} title={full ? `最多 ${max} 个个人模式` : undefined}>
+          {draft === "new" ? <Pencil size={18} aria-hidden/> : <Plus size={18} aria-hidden/>}
+          {draft === "new" ? "正在新建模式" : full ? "个人模式已满" : "新建模式"}
+        </button>}
+        {personal.map(card)}
+      </section>}
+    </div>
+  </div>;
 }
 
 // ------------------------------------------------------------------ 概览
@@ -222,35 +296,41 @@ export interface ModeHeadProps {
   onBook: (req: { enabled: false } | { enabled: true; start: string; capital: number; commission_bps: number; slippage_pct: number }) => void;
 }
 
-/** 模式头：名字和版本、记账开关（没启用时「启用记账」）、编辑、删除。放在切换条下面，下面几块都是这个模式的 */
+/** 模式各个页签共用同一个标题和账户操作区。 */
 export function ModeHead(p: ModeHeadProps) {
   const { mode } = p;
   const broken = mode.refs.some((r) => r.state === "deleted" || r.state === "missing_version");
   const book: ModeBookSummary | null = mode.book;
+  const spec = mode.versions.at(-1)?.spec;
   const [asking, setAsking] = useState(false);
   return (
-    <section className="md-heading" aria-label="模式">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h2 className="min-w-0 truncate text-title font-semibold text-1">{mode.name}</h2>
-        <span className="num text-caption text-3">v{mode.version}</span>
-        {mode.example ? <span className="text-caption text-2">{isStyleExample(mode) ? "风格模拟，非本人实盘" : "复制后可调整"}</span> : book?.enabled
-          ? <Switch on disabled={p.busy} title="停用后不再往下记，已经记的账本留着" onChange={() => p.onBook({ enabled: false })}><span className="text-caption text-2">记账中</span></Switch>
-          : <Pop label="开始每日模拟" width="22rem" button={({ open, toggle }) => <Button size="sm" variant="primary" icon={<BookOpen />} aria-haspopup="dialog" aria-expanded={open} disabled={p.busy || broken} title={broken ? "模式里有战法已经删了，先改好" : undefined} onClick={toggle}>{book ? "恢复每日模拟" : "开始每日模拟"}</Button>}>
-              {(close) => <BookEnable hide={p.hide} panel={p.panel} settings={p.settings} previous={book} busy={p.busy} close={close} onEnable={(start, capital, commission_bps, slippage_pct) => p.onBook({ enabled: true, start, capital, commission_bps, slippage_pct })} />}
-            </Pop>}
-        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+    <section className="mw-ms-head" aria-label="模式">
+      <div className="mw-ms-headline">
+        <div className="mw-ms-heading"><h2>{mode.name}</h2><span className="mw-ms-tag num">v{mode.version}</span></div>
+        <div className="mw-ms-actions">
+          {!mode.example && (book?.enabled
+            ? <Switch on disabled={p.busy} title="停用后不再往下记，已经记的账本留着" onChange={() => p.onBook({ enabled: false })}><span className="text-caption text-2">记账中</span></Switch>
+            : <Pop label="开始每日模拟" width="22rem" button={({ open, toggle }) => <Button size="sm" icon={<BookOpen />} aria-haspopup="dialog" aria-expanded={open} disabled={p.busy || broken} title={broken ? "模式里有战法已经删了，先改好" : undefined} onClick={toggle}>{book ? "恢复每日模拟" : "开始每日模拟"}</Button>}>
+                {(close) => <BookEnable hide={p.hide} panel={p.panel} settings={p.settings} previous={book} busy={p.busy} close={close} onEnable={(start, capital, commission_bps, slippage_pct) => p.onBook({ enabled: true, start, capital, commission_bps, slippage_pct })} />}
+              </Pop>)}
           {p.onCopy && <Button size="sm" variant={mode.example ? "primary":"secondary"} icon={<Copy/>} onClick={p.onCopy} disabled={p.busy || p.full} title={p.full ? "个人模式名额已满" : undefined}>{mode.example ? "复制到我的模式" : "复制"}</Button>}
-          {!mode.example && <><Button size="sm" icon={<Pencil />} disabled={p.busy} onClick={p.onEdit}>编辑模式</Button>
-          {asking ? <span className="inline-flex flex-wrap items-center gap-1.5 text-caption text-1" role="alert">把这个模式移进回收区？{p.trashDays ?? 30} 天内可恢复，回测记录和账本跟着走，到期一起清理{book?.enabled ? "；记账先停，恢复后接着记" : ""}。
-            <Button size="sm" variant="danger" icon={<Trash2 />} disabled={p.busy} onClick={() => { setAsking(false); p.onDelete(); }}>删除</Button>
-            <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>不删</Button></span>
-            : <Button size="sm" variant="ghost" disabled={p.busy} onClick={() => setAsking(true)}>删除模式</Button>}</>}
+          {!mode.example && <>
+            <Button size="sm" variant="primary" icon={<Pencil />} disabled={p.busy} onClick={p.onEdit}>编辑模式</Button>
+            {!asking && <Button size="sm" variant="ghost" disabled={p.busy} onClick={() => setAsking(true)}>删除模式</Button>}
+          </>}
         </div>
       </div>
-      {isStyleExample(mode) && <p className="mt-1 flex flex-wrap gap-x-2 text-caption text-2">
-        <span>{mode.example?.description}</span>
-        {mode.refs.some(r => r.kind === "preset" && r.id === "wujiang_roll") &&
-          <span>核心滚动按隔日交易模拟，不含日内做 T。</span>}
+      {asking && <p className="mt-2 flex flex-wrap items-center gap-1.5 text-caption text-1" role="alert">把这个模式移进回收区？{p.trashDays ?? 30} 天内可恢复，回测记录和账本跟着走，到期一起清理{book?.enabled ? "；记账先停，恢复后接着记" : ""}。
+        <Button size="sm" variant="danger" icon={<Trash2 />} disabled={p.busy} onClick={() => { setAsking(false); p.onDelete(); }}>删除</Button>
+        <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>不删</Button></p>}
+      {mode.example ? <p className="mw-ms-description">
+        {isStyleExample(mode) ? "风格模拟，非本人实盘。" : "系统示例，复制后可调整。"}
+        {mode.example.description}
+        {isStyleExample(mode) && mode.refs.some(r => r.kind === "preset" && r.id === "wujiang_roll") &&
+          "核心滚动按隔日交易模拟，不含日内做 T。"}
+      </p> : spec && <p className="mw-ms-description">
+        {spec.tiers.length ? "按条件切换总仓位，默认上限" : "总仓上限"} {percentage(spec.default_tier)}，
+        最多持有 {spec.max_holdings} 只，{spec.take_order === "round_robin" ? "各战法轮流分配名额" : "按战法顺序分配名额"}。
       </p>}
       {!mode.example && !book && mode.last_run?.status==="done" && mode.last_run.mode_version===mode.version &&
         <p role="status" className="mt-1 text-caption text-2">回测已完成 · 尚未启用记账。开始每日模拟后，可跟踪持仓和次日计划。</p>}

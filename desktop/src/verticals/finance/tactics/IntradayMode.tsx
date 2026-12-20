@@ -8,7 +8,6 @@ import { Switch } from "@/components/ui/Switch";
 import { ADD_TYPES, GROUPS, intradayApi, type IntradaySettings, type IntradayState, type IntradayKind } from "@/lib/intradayMode";
 import { queryKeys } from "@/lib/query/keys";
 import { fmtPct, toneOf, TACTIC_FOOTNOTE, type PanelStatus } from "@/lib/tactics";
-import { TradingDesk } from "./TacticDeck";
 import { IntradayReview, minuteLabel, operation } from "./IntradayReview";
 import "./intradayMode.css";
 
@@ -144,7 +143,7 @@ export function IntradayCards({ settings: s, update, state, disabled, canTest, s
   };
   const current = state.last_run && equalSettings(s, state.last_run.settings) ? state.last_run.result : null;
   const single = state.last_solo;
-  return <section className="td-bank im-bank" id="trading-deck" aria-label="分时战法">
+  return <section className="td-bank im-bank" aria-label="分时战法">
     <header className="td-title"><WalletCards size={18}/><h2>战法</h2><span>分时选股{version && " · " + version}</span>
       <Button size="sm" variant="ghost" onClick={reset} disabled={disabled}>恢复四组</Button>
     </header>
@@ -191,12 +190,12 @@ export function IntradayCards({ settings: s, update, state, disabled, canTest, s
 
 interface ModeProps {
   state: ReturnType<typeof useIntradayState>; panel: PanelStatus | null;
-  switcher: ReactNode; hide: boolean; coverage: ReactNode;
+  active: boolean; hide: boolean; coverage: ReactNode;
   page: Page; select: (p: Page) => void;
   prepareHistory: () => void; preparing: boolean;
 }
 
-export function IntradayMode({ state, panel, switcher, hide, coverage, page, select, prepareHistory, preparing }: ModeProps) {
+export function IntradayMode({ state, panel, active, hide, coverage, page, select, prepareHistory, preparing }: ModeProps) {
   const client = useQueryClient();
   const status = useQuery({
     queryKey: queryKeys.own.any("intraday-days", panel?.last, panel?.built_at),
@@ -242,13 +241,13 @@ export function IntradayMode({ state, panel, switcher, hide, coverage, page, sel
   };
   // 只在当前页、勾选自动更新后运行。上一轮结束再计时，不排队，不用旧配置重试。
   useEffect(() => {
-    if (!live || !auto || blocked || problem || dirty) return;
+    if (!active || !live || !auto || blocked || problem || dirty) return;
     if (data?.error) { setAuto(false); return; }
     const timer = setInterval(() => {
       if (!document.hidden && sessionOpen(new Date())) mutate({ action: "live" });
     }, 60000);
     return () => clearInterval(timer);
-  }, [auto, live, blocked, problem, dirty, data?.error, mutate]);
+  }, [active, auto, live, blocked, problem, dirty, data?.error, mutate]);
   const failure = error ?? state.error ?? status.error;
   const currentError = data?.error && (!data.errorKind || (data.errorKind === "prepare" ? "run" : data.errorKind) === page)
     ? data.error : null;
@@ -266,9 +265,7 @@ export function IntradayMode({ state, panel, switcher, hide, coverage, page, sel
   const bank = data ? <IntradayCards settings={settings} update={update} state={data} disabled={blocked}
     canTest={!validRange(days, settings)} submit={i=>submit("solo", i)}
     reset={()=>update({scales:[1,1,1,1]})} version={status.data?.version}/> : null;
-  return <TradingDesk count={settings.scales.filter(Boolean).length} bank={bank}>
-    <div className="td-view">
-      {switcher}
+  return <div className="td-view">
       <div className="im-heading">
         <strong>乌江望月 · 分时模拟</strong><span>{version ? "配置 v"+version : "默认参数"}{dirty && " · 未保存"}</span>
       </div>
@@ -276,6 +273,7 @@ export function IntradayMode({ state, panel, switcher, hide, coverage, page, sel
         {(["run","live","solo"] as const).map(p => <button key={p} type="button" aria-pressed={page===p}
           onClick={()=>{setAuto(false); select(p);}}>{p==="live" ? "盘中选股" : tasks[p]}</button>)}
       </nav>
+      {bank}
       {failure && <Notice tone="error" role="alert">{failure.message} <button className="underline" type="button" onClick={retry}>重新加载配置</button></Notice>}
       {currentError && <Notice tone="error" role="alert">{currentError}{last && " 下方保留上次成功结果。"}</Notice>}
       {status.data?.warnings?.map((v, i)=><Notice key={i}>{v}</Notice>)}
@@ -329,6 +327,5 @@ export function IntradayMode({ state, panel, switcher, hide, coverage, page, sel
       {last && <IntradayReview key={last.run_id} hide={hide} run={last} stale={!equalSettings(last.settings, compare)}/>}
       <p className="text-micro text-3">按规则模拟，非本人实盘，不会真实下单。{TACTIC_FOOTNOTE}。</p>
       {coverage}
-    </div>
-  </TradingDesk>;
+    </div>;
 }

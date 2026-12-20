@@ -79,6 +79,7 @@ export function modeDeckHref(location: { pathname: string; search: string }, tar
     const value = current.get(key);
     if (value && !next.has(key)) next.set(key, value);
   }
+  if (current.get("workspace") === "tactics") next.set("workspace", "tactics");
   return "/modes?" + next;
 }
 

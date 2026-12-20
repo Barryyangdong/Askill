@@ -193,29 +193,6 @@
 .td-breadth button i { position:absolute; bottom:0; left:0; height:3px; background:currentColor; opacity:.36; }
 .td-breadth button:is(:hover,[aria-pressed=true]) { color:var(--td-accent); border-color:var(--td-accent); }
 .td-breadth button[aria-pressed=true] i { opacity:1; }
-.td-root .md-switch[data-linked] { position:relative; --wire:hsl(var(--accent)/.74); }
-.td-root .md-switch[data-linked]::before,
-.td-root .md-switch[data-linked]::after { content:""; position:absolute; pointer-events:none; border:solid var(--wire); border-width:0; }
-@container trading (width > 860px) {
- .td-root .md-switch { padding-bottom:.9rem; }
- .td-root .md-switch[data-linked]::after {
-   bottom:0; left:var(--joint-x); right:calc(-.625rem - 1px); height:calc(.9rem + 3px);
-   border-width:0 1.5px 1.5px; border-radius:0 0 .5rem .5rem;
- }
- .td-root .md-switch[data-linked]::before {
-   right:-1.25rem; bottom:calc(.9rem + 2px); top:2.62rem; width:.625rem;
-   border-width:1.5px 0 0 1.5px; border-top-left-radius:.5rem;
- }
- .td-owner { position:relative; }
- .td-owner::before { content:""; position:absolute; top:2.25rem; left:-3px; width:7px; height:7px; background:var(--td-accent); border-radius:50%; }
- .td-root:has(.td-owner) .td-grid { max-height:max(22rem,calc(100dvh - 20rem)); }
- .td-root .td-draft .td-edit-head { position:relative; border-radius:var(--radius-panel); border:1px solid hsl(var(--accent)/.5); padding:.6rem .75rem; background:var(--td-tint); min-height:5.05rem; }
- .td-draft .td-edit-head::after { content:""; position:absolute; top:2.62rem; left:100%; width:calc(1.25rem + 1px); border-top:1.5px solid hsl(var(--accent)/.72); }
-}
 @container trading (width <= 860px) {
- .td-compact-group { display:block; }
- .td-owner[data-draft=false] { display:none; }
- .td-root .md-switch[data-linked]::after { width:1px; height:calc(.7rem + 3px); top:calc(100% - 2px); left:var(--joint-x); border-left-width:1.5px; }
- .td-root .md-switch[data-linked]::before { left:calc(var(--joint-x) - 3px); bottom:calc(-.7rem - 3px); width:7px; height:7px; background:var(--td-accent); border-radius:50%; }
  .td-composition header b { max-width:100%; }
 }

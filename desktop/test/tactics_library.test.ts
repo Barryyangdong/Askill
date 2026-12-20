@@ -352,14 +352,16 @@ test("交易模式：共用缓存里已有战法视图（侧栏或上次进来�
     const { MemoryRouter } = await r.load("react-router-dom");
     const { ModesTab } = await r.load("/src/verticals/finance/tactics/ModesTab.tsx");
     const { TACTICS_VIEW_KEY } = await r.load("/src/verticals/finance/tactics/tacticsViewQuery.ts");
-    const page = (client: any) => textOf(r.html(() => createElement(MemoryRouter, { initialEntries: ["/modes"] }, createElement(ModesTab)), {}, { client }));
+    const page = (client: any, path = "/modes") => textOf(r.html(() => createElement(MemoryRouter, { initialEntries: [path] }, createElement(ModesTab)), {}, { client }));
     const cold = page(r.queryClient());
     assert.match(cold, /正在读取模式/);
     const warm = r.queryClient();
     warm.setQueryData(TACTICS_VIEW_KEY, view({ modes: [], trash: { days: 30, tactics: [], modes: [] } }));
     const shown = page(warm);
     assert.doesNotMatch(shown, /正在读取模式/);
-    assert.match(shown, /我的首板/);
+    assert.match(shown, /交易模式.*战法库.*新建模式/);
+    assert.doesNotMatch(shown, /我的首板/);
+    assert.match(page(warm, "/modes?workspace=tactics"), /战法库.*新建战法.*我的首板/);
   });
 });
 

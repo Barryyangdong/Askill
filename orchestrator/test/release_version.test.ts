@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const VERSION = '2.20.1';
+const VERSION = '2.21.0';
 
 test('source version is consistent across packages, locks, README badges and CHANGELOG', () => {
   for (const dir of ['desktop', 'orchestrator']) {
