@@ -11,7 +11,7 @@ import { addPanel, defaultItems, panelCounts, templateNameIssue, TEMPLATE_ITEMS_
 
 const starter: Record<string, [string, number, number][]> = {
   一键精简: [["band", 24, 3], ["breadth", 12, 11], ["alerts", 12, 11], ["liveLadder", 14, 15], ["watchStocks", 10, 15], ["themes", 24, 11]],
-  盘前竞价: [["yesterday", 12, 6], ["plan", 12, 6], ["auction", 14, 13], ["auctionTop", 10, 13], ["auctionRank", 12, 13], ["ladderNames", 12, 13]],
+  盘前竞价: [["yesterday", 12, 6], ["plan", 12, 6], ["boardFeedback", 12, 13], ["auctionTop", 12, 13], ["auction", 14, 13], ["auctionRank", 10, 13], ["ladderNames", 24, 10]],
   题材跟踪: [["themes", 24, 12], ["allThemes", 8, 18], ["members", 8, 18], ["minute", 8, 9], ["kline", 8, 9], ["flow", 14, 13], ["themeLadder", 10, 13]],
 };
 

@@ -3,6 +3,7 @@ import { publicPart } from "../shortline/watchPublic.ts";
 import { nowReading } from "../shortline/todayReadings.ts";
 import { minuteOf } from "../shortline/watch/replay.ts";
 import { TODAY_PANELS } from "../shortline/todayBoard.ts";
+import { FEEDBACK_LABELS, liveFeedback } from "../shortline/liveFeedback.ts";
 import {
   arrange,
   type Lens,
@@ -19,6 +20,9 @@ import {
 } from "./model.ts";
 
 /** Only market feeds. No pool, positions, plans, personal events or raw messages. */
+/** 不进总览的盯盘面板（只是设置，没有盘面读数） */
+export const ATLAS_SKIP: ReadonlySet<string> = new Set(["voice"]);
+
 export function watchMarket(d: WatchData): Market {
   const { frame, replay, r } = d;
   const raw = d.poll.data ? publicPart(d.poll.data) : null;
@@ -286,6 +290,14 @@ export function watchMarket(d: WatchData): Market {
     })
     .filter((t) => t.members.length > 0);
   const stage = v?.phase === "closed" ? "收盘" : v?.phase === "weekend" ? "休市" : v?.clock;
+  // 分板位反馈：每个板位一行，写涨停（竞价是竞价涨停、收盘是晋级）、跌停和最后一列
+  const fb = v ? liveFeedback(v) : null;
+  const fbLabels = fb && fb.stage !== "pre" ? FEEDBACK_LABELS[fb.stage] : null;
+  const feedbackRows: Row[] = fb && fbLabels ? fb.tiers.map((t) => {
+    const c = fb.matrix[t]!;
+    return { label: t, value: fbLabels.cols.晋级涨停 + " " + c.晋级涨停 + " · 跌停 " + c.跌停 + " / " + c.合计, note: fbLabels.rate + " " + ratio(c.晋级率),
+      members: fb.details.filter((x) => x.prev_tier === t).map(stock) };
+  }) : [];
   const listings: Record<string, Lens> = {
     vaneMarket: market!,
     ladderNames: previous!,
@@ -310,6 +322,7 @@ export function watchMarket(d: WatchData): Market {
       r?.auction_reason || reason,
     ),
     auctionTop: table("竞价强股 · 现涨幅", ranked.slice(0, 10)),
+    boardFeedback: table("昨日涨停 · 分板位反馈", feedbackRows, fb?.stage === "pre" ? "09:15 竞价开始后出数" : reason),
     liveLadder: {
       ...table(
         "实时连板天梯",
@@ -400,15 +413,16 @@ export function watchMarket(d: WatchData): Market {
     watchStocks: personal("自选股", "点开查看自选"),
     watchThemes: personal("自选题材", "点开查看自选题材"),
     themeOverview: personal("题材全览", "按自选题材对照"),
-    voice: personal("语音盯盘", "播报设置与记录"),
   };
   m.panels = arrange(
-    TODAY_PANELS,
+    // 总览是一张 6 × 6 的盘面地图：语音开关只是播报设置（盯盘工具栏里就有），不占格子
+    TODAY_PANELS.filter((p) => !ATLAS_SKIP.has(p.id)),
     [
       "vaneMarket",
       "breadth",
       "path",
       "liveLadder",
+      "boardFeedback",
       "alerts",
       "flow",
       "allThemes",
@@ -440,7 +454,6 @@ export function watchMarket(d: WatchData): Market {
       "watchThemes",
       "themeOverview",
       "positions",
-      "voice",
     ],
     listings,
     ["speed", "amount"],

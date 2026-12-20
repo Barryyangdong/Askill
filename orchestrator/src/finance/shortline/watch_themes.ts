@@ -1037,7 +1037,7 @@ export function buildFrame(c: Calc, st: State, hist: Hist, bv: WatchBoardView, i
       code: s.code, name: s.name, boards: s.boards, label: s.label, first_seal: s.first_seal, broken_times: s.broken_times ?? null, tags: s.tags, ...live(s.code) })) })) } : null,
     cohort: extras.prevLadder && extras.prevLadder.date < c.day ? { sample_date: extras.prevLadder.date, rows: extras.prevLadder.levels.flatMap((lv) => lv.stocks.map((s) => {
       const q = live(s.code);
-      return { code: s.code, name: s.name, boards: s.boards, label: s.label, sector: s.tags[0] ?? "", price: q.price, pct: q.pct, at_limit: q.price === null ? null : q.limit === "up" };
+      return { code: s.code, name: s.name, boards: s.boards, label: s.label, sector: s.tags[0] ?? "", price: q.price, pct: q.pct, at_limit: q.price === null ? null : q.limit === "up", limit: q.price === null ? null : q.limit };
     })) } : null,
     pool: extras.pool ? { personal: true, watch: extras.pool.watch.map((x) => ({ code: x.code, name: x.name, ...live(x.code) })), holdings: extras.pool.holdings.map((x) => ({ code: x.code, name: x.name, ...live(x.code) })) } : null,
     gate_read: gate,

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { withRenderer, textOf } from "./helpers/render.ts";
 import { focusContext, linkTopics, topicRows } from "../src/verticals/finance/atlas/model.ts";
-import { watchMarket } from "../src/verticals/finance/atlas/watch.ts";
+import { ATLAS_SKIP, watchMarket } from "../src/verticals/finance/atlas/watch.ts";
 import { TODAY_PANELS } from "../src/verticals/finance/shortline/todayBoard.ts";
 import { cyclePoints } from "../src/verticals/finance/atlas/review.ts";
 import type { WatchData } from "../src/verticals/finance/shortline/watch/WatchData.tsx";
@@ -44,7 +44,7 @@ test("全屏保留每个盯盘面板，持仓、自选触发的异动及私有�
   };
   const data = { poll: { data: quote }, board: { view: null }, themes: { view: null } } as unknown as WatchData;
   const m = watchMarket(data);
-  for (const p of TODAY_PANELS.filter((p) => p.id !== "band"))
+  for (const p of TODAY_PANELS.filter((p) => p.id !== "band" && !ATLAS_SKIP.has(p.id)))
     assert.equal(m.panels.filter((t) => t.id === p.id).length, 1, p.id);
   const personal = m.panels.findIndex((p) => p.id === "positions");
   m.panels[personal]!.rows.push({ label: "私有数据", value: "不外传" });
@@ -101,10 +101,11 @@ test("全部盯盘格在场，聚焦时原位保留其他标题，只有选中�
           ),
         {},
       );
-      assert.equal((html.match(/aria-expanded="(?:true|false)"/g) ?? []).length, 36);
+      assert.equal((html.match(/aria-expanded="(?:true|false)"/g) ?? []).length, 36, "6 × 6 正好一屏");
       assert.match(textOf(html), /主要指数/);
       assert.match(textOf(html), /持仓管理/);
-      assert.match(textOf(html), /语音盯盘/);
+      assert.match(textOf(html), /昨日涨停 · 分板位反馈/);
+      assert.doesNotMatch(textOf(html), /语音盯盘/);
       assert.deepEqual(opened, focus == null ? [] : [market.panels[focus]!.id]);
       assert.equal(textOf(html).includes("恢复全局"), focus != null);
     }

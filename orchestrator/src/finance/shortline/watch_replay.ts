@@ -35,7 +35,8 @@ export interface ReplayThemeRow { code: string; name: string; level: 1 | 2; pct:
 export interface ReplayStockRow { code: string; name: string; pct: number | null; note?: string }
 export interface ReplayPoolRow { code: string; name: string; price: number | null; pct: number | null; limit: "up" | "down" | null }
 export interface ReplayLadderStock { code: string; name: string; boards: number; label: string; first_seal: string | null; broken_times: number | null; tags: string[]; price: number | null; pct: number | null; limit: "up" | "down" | null }
-export interface ReplayCohortRow { code: string; name: string; boards: number; label: string; sector: string; price: number | null; pct: number | null; at_limit: boolean | null }
+/** limit：这一分钟在涨停价 / 跌停价上（不分时段，竞价里碰到也算）；2026-12-21 之前存的帧没有这一项 */
+export interface ReplayCohortRow { code: string; name: string; boards: number; label: string; sector: string; price: number | null; pct: number | null; at_limit: boolean | null; limit?: "up" | "down" | null }
 /** 今日风向标 / 大盘风向标、龙头模式的完整读数：形状同 shortline_watch_themes 的 vane.data / dragon.data（这里不重复声明，避免两个文件互相引用） */
 export type ReplayBlock = Record<string, unknown>;
 export interface ReplayFrame {

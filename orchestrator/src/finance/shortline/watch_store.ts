@@ -257,7 +257,7 @@ export interface LayoutOneView { layout: Layout; is_default: boolean }
 
 /** 内置默认排法：和页面自带的默认版面是同一份（面板名、24 列网格里的 x / y / w / h）；link 0 = 不联动 */
 export const BUILTIN_PLACES: [string, number, number, number, number][] = [
-  ["band", 0, 0, 24, 3], ["liveLadder", 0, 3, 14, 21], ["breadth", 14, 3, 10, 13], ["path", 14, 16, 10, 8], ["themes", 0, 24, 24, 12],
+  ["band", 0, 0, 24, 3], ["liveLadder", 0, 3, 14, 21], ["breadth", 14, 3, 10, 13], ["path", 14, 16, 10, 8], ["boardFeedback", 0, 24, 10, 12], ["themes", 10, 24, 14, 12],
   ["allThemes", 0, 36, 8, 16], ["members", 8, 36, 8, 16], ["minute", 16, 36, 8, 8], ["kline", 16, 44, 8, 8], ["flow", 0, 52, 14, 13], ["themeLadder", 14, 52, 10, 13],
   ["dragon", 0, 65, 14, 14], ["vaneToday", 14, 65, 10, 14], ["pool", 0, 79, 12, 14], ["ranks", 12, 79, 12, 14], ["vane", 0, 93, 13, 13], ["alerts", 13, 93, 11, 13],
   ["gate", 0, 106, 10, 20], ["positions", 10, 106, 14, 10], ["vaneMarket", 10, 116, 7, 10], ["watchStocks", 17, 116, 7, 10], ["themeOverview", 0, 126, 18, 12], ["watchThemes", 18, 126, 6, 12],

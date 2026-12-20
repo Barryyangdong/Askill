@@ -1,8 +1,8 @@
 /**
  * 今日速览（/companion，原「随身看板」，2026-12 重做）：手机上看一眼，按北京时间的交易时段换内容。
  *   盘前：盘前提醒、今天要验证的条件、到期待办和今天的公司事件、我的票隔夜的快讯和公告
- *   竞价：昨日涨停股竞价强弱、我的票竞价、今天要验证的条件
- *   盘中：一句话 + 核心读数、和我的票有关、验证条件此刻的读数（暂）
+ *   竞价：昨日涨停股竞价强弱（09:25 前按此刻竞价报价现算）、昨日涨停分板位反馈、我的票竞价、今天要验证的条件
+ *   盘中：一句话 + 核心读数、昨日涨停分板位反馈、和我的票有关、验证条件此刻的读数（暂）
  *   收盘后：收盘摘要、今天的条件对了几条、收盘消息复盘、下一个交易日
  *   休市：上一个交易日的定稿读数、这一周、下一个交易日、没看的提醒
  * 读数全是盯盘、复盘、提醒、消息台已经算好的那几份，这里只挑出来排；不经过模型，不荐股。
@@ -37,6 +37,8 @@ import { useIntraday } from "@/shortline/IntradayTab";
 import { useWatchPoll } from "@/shortline/useWatchPoll";
 import { shortlineViewQuery, useShortlineView } from "@/shortline/useView";
 import { useWatchThemes } from "@/shortline/watch/themesData";
+import { LIVE_FEEDBACK_TITLE, LiveFeedbackBody } from "@/shortline/LiveFeedbackPanel";
+import { liveFeedback } from "@/shortline/liveFeedback";
 import type { CheckItem, IntradayResult, WatchView } from "@/shortline/watchTypes";
 import type { VerifyResult, WeeklyResult } from "@/shortline/viewTypes";
 
@@ -50,7 +52,7 @@ function Card({ title, meta, to, toLabel, children }: { title: string; meta?: Re
   return (
     <section aria-label={title} className="panel mb-3">
       <header className="flex min-h-9 items-center gap-2 border-b border-line px-3 py-1.5">
-        <h2 className="text-caption font-medium text-1">{title}</h2>
+        <h2 className="shrink-0 whitespace-nowrap text-caption font-medium text-1">{title}</h2>
         {meta && <span className="min-w-0 truncate text-micro text-3">{meta}</span>}
         {to && <Link to={to} className="ml-auto inline-flex shrink-0 items-center text-caption text-2 hover:text-1">{toLabel ?? "全部"}<ChevronRight className="h-3.5 w-3.5" strokeWidth={1.75} /></Link>}
       </header>
@@ -154,6 +156,19 @@ export function MineCard({ rows, loading, empty, sinceNote, hide = false }: { ro
           </li>
         ))}</ul>
       )}
+    </Card>
+  );
+}
+
+/** 昨日涨停股按板位此刻落在哪一档（竞价时按竞价价位）：只有格子，个股明细去盯盘看 */
+export function FeedbackCard({ v }: { v: WatchView }) {
+  const f = useMemo(() => liveFeedback(v), [v]);
+  return (
+    <Card title={LIVE_FEEDBACK_TITLE} meta={f ? `${f.sample_date.slice(5)} 涨停 ${f.total} 只` : undefined} to="/watch" toLabel="盯盘">
+      {!v.ladder ? <Quiet>昨日梯队这次没取到。</Quiet>
+        : !f ? <Quiet>梯队和行情不是同一个交易日的，暂不显示。</Quiet>
+        : !f.total ? <Quiet>上一交易日没有涨停股。</Quiet>
+        : <LiveFeedbackBody f={f} clock={v.clock} compact />}
     </Card>
   );
 }
@@ -265,8 +280,8 @@ export function GlanceView(p: GlanceProps) {
   const checks = <ChecksCard key="checks" r={p.r} stage={p.stage} />;
   const cards: ReactNode[] =
     p.stage === "pre" ? [...reminders, checks, agenda, mine]
-    : p.stage === "auction" ? [<MoversCard key="movers" v={p.v} title="自选竞价" />, checks, mine]
-    : p.stage === "live" ? [mine, checks, <MoversCard key="movers" v={p.v} title="自选此刻" />, agenda]
+    : p.stage === "auction" ? [<FeedbackCard key="feedback" v={p.v} />, <MoversCard key="movers" v={p.v} title="自选竞价" />, checks, mine]
+    : p.stage === "live" ? [<FeedbackCard key="feedback" v={p.v} />, mine, checks, <MoversCard key="movers" v={p.v} title="自选此刻" />, agenda]
     : p.stage === "closed" ? [...reminders, <VerifyCard key="verify" verify={p.verify} day={p.v.date} />, <NewsPairCard key="news" review={p.newsReview} />, mine, next]
     : [<WeekCard key="week" weekly={p.weekly} />, next, ...reminders, mine];
   return (

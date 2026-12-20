@@ -170,6 +170,17 @@ export function inSessionQuote(q: WQuote, day: string, phase: Phase): boolean {
   return q.quote_time.slice(8, 12) >= (phase === "afternoon" ? "1300" : "0930");
 }
 
+/**
+ * 这笔报价在不在涨停价 / 跌停价上(行情源给的当天涨跌停价,不分时段:集合竞价里的价位碰到也算,由页面按时段写成「竞价涨停」)。
+ * 报价不是 ymd 那天的、或没有涨跌停价时 null —— 不拿上一场的报价冒充。
+ */
+export function priceAtLimit(q: WQuote | undefined, ymd: string): "up" | "down" | null {
+  if (!q || q.price === null || !(q.price > 0) || !ymd || !q.quote_time.startsWith(ymd)) return null;
+  if (q.limit_up !== null && q.limit_up > 0 && q.price >= q.limit_up - 1e-6) return "up";
+  if (q.limit_down !== null && q.limit_down > 0 && q.price <= q.limit_down + 1e-6) return "down";
+  return null;
+}
+
 // ---------------------------------------------------------------- 名单
 
 const A_SHARE = /^\d{6}$/;
@@ -351,7 +362,7 @@ export interface WatchView {
   quote_day: string | null;
   /** 持仓只给现价、涨跌和浮动盈亏 %,不给股数和成本 */
   holdings: (WatchRow & { pnl_pct: number | null })[]; watchlist: WatchRow[];
-  ladder: { sample_date: string; quote_date: string; highest: number; rows: (WatchRow & { boards: number; label: string; sector: string; at_limit: boolean | null })[] } | null;
+  ladder: { sample_date: string; quote_date: string; highest: number; rows: (WatchRow & { boards: number; label: string; sector: string; at_limit: boolean | null; limit: "up" | "down" | null })[] } | null;
   turnover: { date: string; rows: (WatchRow & { rank: number })[] } | null;
   bigcap: { total: number; date: string; refreshed_at: string | null; top: WatchRow[]; bottom: WatchRow[] } | null;
   /**
@@ -567,13 +578,14 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
   };
   // 封没封只在连续竞价和收盘后、行情时间是今天时说;竞价 / 午休里的价位碰到涨停价不算
   const limitKnown = (phase === "morning" || phase === "afternoon" || phase === "closed") && tradingDay !== false;
+  const ladderYmd = (lists.ladder?.quote_date ?? "").replaceAll("-", "");
   const ladder = lists.ladder ? {
     sample_date: lists.ladder.sample_date, quote_date: lists.ladder.quote_date, highest: lists.ladder.highest,
     rows: [...lists.ladder.stocks].sort((a, b) => b.boards - a.boards).map((s) => {
       const r = row(s.code, s.name);
       const q = st.quotes.get(s.code);
       const at = limitKnown && r.today && q?.price != null && q.limit_up != null && q.limit_up > 0 ? q.price >= q.limit_up - 1e-6 : null;
-      return { ...r, boards: s.boards, label: s.label, sector: s.sector, at_limit: at };
+      return { ...r, boards: s.boards, label: s.label, sector: s.sector, at_limit: at, limit: priceAtLimit(q, ladderYmd) };
     }),
   } : null;
   const bigRows = (lists.bigcaps?.stocks ?? []).map((s) => row(s.code, s.name)).filter((r) => r.pct !== null);

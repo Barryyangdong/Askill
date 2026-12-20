@@ -489,9 +489,9 @@ test("回放帧的昨日梯队：有上一交易日的天梯时记下每只此�
     await settled(ctx, deps({ prevLadder: PREV_LADDER }));
     const fr = framesOf(ctx.dataRoot, DAY).at(-1)!;
     assert.deepEqual(fr.cohort, { sample_date: PREV, rows: [
-      { code: "000001", name: "名01", boards: 2, label: "2连板", sector: "热题材", price: 11, pct: 10, at_limit: true },
-      { code: "000002", name: "名02", boards: 1, label: "首板", sector: "热题材", price: 11, pct: 10, at_limit: true },
-      { code: "300999", name: "名99", boards: 1, label: "首板", sector: "", price: null, pct: null, at_limit: null },
+      { code: "000001", name: "名01", boards: 2, label: "2连板", sector: "热题材", price: 11, pct: 10, at_limit: true, limit: "up" },
+      { code: "000002", name: "名02", boards: 1, label: "首板", sector: "热题材", price: 11, pct: 10, at_limit: true, limit: "up" },
+      { code: "300999", name: "名99", boards: 1, label: "首板", sector: "", price: null, pct: null, at_limit: null, limit: null },
     ] }, "没有报价的票价格、涨幅、封没封都是 null，不写成 0 或 false");
     const got = await watchReplay(ctx, { date: DAY, time: fr.t }) as { frame: ReplayFrame };
     assert.deepEqual(got.frame.cohort, fr.cohort);

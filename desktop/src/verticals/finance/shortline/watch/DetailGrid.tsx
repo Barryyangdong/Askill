@@ -7,7 +7,7 @@ import "./detailGrid.css";
 /** 内置看板的阅读顺序。每行宽度按比例布局，回放缺失的模块单独列出，不改动用户模板。 */
 type Row = [string, ...string[]];
 const groups: { title: string; rows: Row[] }[] = [
-  { title: "盘中结构", rows: [["liveLadder", "breadth"], ["path", "vaneMarket", "alerts"]] },
+  { title: "盘中结构", rows: [["liveLadder", "boardFeedback", "breadth"], ["path", "vaneMarket", "alerts"]] },
   { title: "题材跟踪", rows: [["themes"], ["allThemes", "members", "minute", "kline"], ["flow", "themeLadder"]] },
   { title: "强弱对照", rows: [["dragon", "vaneToday", "vane"], ["pool", "ranks"]] },
   { title: "自选监测", rows: [["watchStocks", "themeOverview", "watchThemes"], ["gate", "positions"]] },

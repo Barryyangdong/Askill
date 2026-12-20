@@ -99,14 +99,14 @@ const props=(stage:string,extra:any={})=>({stage,v:V,r:R,hide:false,hero:G.glanc
  nextAgenda:{title:'下一个交易日',day:'2026-10-13',company:[],tasks:[],loading:false},verify:null,weekly:{days:[{date:'2026-10-09',limit_up:61,highest_board:9,broken_rate:0.2}]},
  newsReview:{themes:[{name:'出版',news:[{}]}],matched:1,notes:[]},...extra});
 
-test('今日速览按时段排卡片：盘前先看提醒，竞价看自选竞价，盘中先看我的票，收盘后看结果，休市看这一周',async()=>{
+test('今日速览按时段排卡片：盘前先看提醒，竞价、盘中先看昨日涨停分板位反馈，收盘后看结果，休市看这一周',async()=>{
  await withRenderer(async r=>{
   const {GlanceView}=await r.load('/src/verticals/finance/pages/Companion.tsx');
   const {MemoryRouter}=await r.load('react-router-dom');
   const titles=(stage:string,extra?:any)=>{const html=r.html(()=>createElement(MemoryRouter,null,createElement(GlanceView,props(stage,extra))),{});return [...html.matchAll(/<section aria-label="([^"]+)"/g)].map(m=>m[1]);};
   assert.deepEqual(titles('pre'),['此刻','盘前提醒','今天要验证','今天','和我的票有关']);
-  assert.deepEqual(titles('auction'),['此刻','自选竞价','今天要验证','和我的票有关']);
-  assert.deepEqual(titles('live'),['此刻','和我的票有关','今天要验证','自选此刻','今天']);
+  assert.deepEqual(titles('auction'),['此刻','昨日涨停 · 分板位反馈','自选竞价','今天要验证','和我的票有关']);
+  assert.deepEqual(titles('live'),['此刻','昨日涨停 · 分板位反馈','和我的票有关','今天要验证','自选此刻','今天']);
   assert.deepEqual(titles('closed'),['此刻','盘前提醒','今天的条件','收盘消息复盘','和我的票有关','下一个交易日']);
   assert.deepEqual(titles('rest'),['此刻','这一周','下一个交易日','盘前提醒','和我的票有关']);
   const live=textOf(r.html(()=>createElement(MemoryRouter,null,createElement(GlanceView,props('live'))),{}));
