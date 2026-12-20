@@ -1,3 +1,4 @@
+import { isImeComposing } from "../../../core/lib/hotkeys";
 import { ruleUrl } from "./ModeMap";
 /**
  * 模式列表、模式头（名字、记账开关、编辑、删除）、回测概览。取数和动作在 ModesTab。
@@ -183,7 +184,7 @@ export function ModeSwitcher({ modes, selected, onSelect, onNew, onFilter, filte
     </button>;
   };
   return <div className="mw-ms-list" onKeyDown={e => {
-    if (e.key === "Escape" && expanded) { setExpanded(false); trigger.current?.focus(); }
+    if (expanded && e.key === "Escape" && !isImeComposing(e)) { setExpanded(false); trigger.current?.focus(); }
   }}>
     <button className="mw-ms-trigger" ref={trigger} type="button" aria-expanded={expanded && !draft} aria-controls={listId}
       onClick={() => setExpanded(!expanded)} disabled={!!draft}>
