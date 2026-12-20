@@ -155,14 +155,15 @@ def test_presets_are_valid_and_keep_archived_rules_for_existing_modes():
         assert p["valid"] and p["rules_text"] and p["strict_rules_text"] == render_text(p["tactic"], strict=True)
         assert "非推荐" in p["note"]
     listed = [p for p in presets if not p.get("archived")]
-    assert len(listed) == 13
+    assert len(listed) == 20
     assert [p["id"] for p in listed if not p.get("experimental")] == ["first_board", "second_board"]
     assert all(not p.get("archived") for p in presets if p.get("experimental"))
     assert [p["id"] for p in presets if p.get("experimental")] == [
         "breadth_decline_narrow", "breadth_divergence_narrow", "ice_turnover_first",
         "breadth_strong_close_broken", "split_high_open_broken", "breadth_turnover_second",
         "ice_overnight_first", "ice_wide_first", "breadth_narrow_low_first",
-        "decline_narrow_resilient", "split_low_turnover",
+        "decline_narrow_resilient", "split_low_turnover", "wujiang_breakout",
+        "wujiang_ipo", "wujiang_halfway_v2", "wujiang_reversal", "wujiang_dip", "wujiang_leader", "wujiang_roll",
     ]
     originals = {p["id"] for p in presets[:16]}
     assert all(p["baseline_id"] in originals and p.get("experimental") for p in presets[16:])

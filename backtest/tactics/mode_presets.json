@@ -105,6 +105,167 @@
         "risk": [],
         "open_gate": null
       }
+    },
+    {
+      "id": "wujiang_halfway",
+      "version": 2,
+      "description": "看收盘上涨家数占比，决定下一交易日可用战法和开仓额度。个股仍须满足战法条件。",
+      "spec": {
+        "name": "乌江望月 · 多战法轮动",
+        "strategies": [
+          {
+            "ref": {
+              "kind": "preset",
+              "id": "wujiang_ipo"
+            },
+            "enabled": true,
+            "pick_cap": "auto",
+            "lot": 1.5,
+            "gate": {
+              "mode": "all",
+              "items": [
+                {
+                  "ind": "up_ratio",
+                  "op": ">=",
+                  "value": 35
+                }
+              ]
+            },
+            "reserve": 0
+          },
+          {
+            "ref": {
+              "kind": "preset",
+              "id": "wujiang_halfway_v2"
+            },
+            "enabled": true,
+            "pick_cap": "auto",
+            "lot": 2.5,
+            "gate": {
+              "mode": "all",
+              "items": [
+                {
+                  "ind": "up_ratio",
+                  "op": ">=",
+                  "value": 35
+                }
+              ]
+            },
+            "reserve": 0
+          },
+          {
+            "ref": {
+              "kind": "preset",
+              "id": "wujiang_reversal"
+            },
+            "enabled": true,
+            "pick_cap": "auto",
+            "lot": 1.5,
+            "gate": {
+              "mode": "all",
+              "items": [
+                {
+                  "ind": "up_ratio",
+                  "op": "<",
+                  "value": 60
+                }
+              ]
+            },
+            "reserve": 0
+          },
+          {
+            "ref": {
+              "kind": "preset",
+              "id": "wujiang_dip"
+            },
+            "enabled": true,
+            "pick_cap": "auto",
+            "lot": 2,
+            "gate": {
+              "mode": "all",
+              "items": [
+                {
+                  "ind": "up_ratio",
+                  "op": "<",
+                  "value": 35
+                }
+              ]
+            },
+            "reserve": 0
+          },
+          {
+            "ref": {
+              "kind": "preset",
+              "id": "wujiang_leader"
+            },
+            "enabled": true,
+            "pick_cap": "auto",
+            "lot": 2,
+            "gate": {
+              "mode": "all",
+              "items": [
+                {
+                  "ind": "up_ratio",
+                  "op": ">=",
+                  "value": 60
+                }
+              ]
+            },
+            "reserve": 0
+          },
+          {
+            "ref": {
+              "kind": "preset",
+              "id": "wujiang_roll"
+            },
+            "enabled": true,
+            "pick_cap": "auto",
+            "lot": 1.5,
+            "gate": {
+              "mode": "all",
+              "items": [
+                {
+                  "ind": "up_ratio",
+                  "op": ">=",
+                  "value": 35
+                }
+              ]
+            },
+            "reserve": 0
+          }
+        ],
+        "tiers": [
+          {
+            "weight": 9,
+            "conditions": [
+              {
+                "ind": "up_ratio",
+                "op": ">=",
+                "value": 60
+              }
+            ]
+          },
+          {
+            "weight": 7,
+            "conditions": [
+              {
+                "ind": "up_ratio",
+                "op": ">=",
+                "value": 35
+              }
+            ]
+          }
+        ],
+        "default_tier": 4.5,
+        "max_holdings": 4,
+        "max_per_stock": 2.5,
+        "max_per_theme": null,
+        "max_turnover_pct": null,
+        "pick_cap": 7,
+        "take_order": "round_robin",
+        "risk": [],
+        "open_gate": null
+      }
     }
   ]
 }

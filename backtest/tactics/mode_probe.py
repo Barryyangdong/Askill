@@ -1,4 +1,4 @@
-"""手动复核两个系统模式。python -m backtest.tactics.mode_probe [--through YYYY-MM-DD] [--write-history]
+"""手动复核系统模式。python -m backtest.tactics.mode_probe [--through YYYY-MM-DD] [--write-history]
 
 仅在本机已经发布的连续行情上回测，不读个人模式、持仓或账本，不联网。
 --write-history 只更新随前端分发的区间汇总和权益曲线，默认只打印复核结果。
@@ -46,6 +46,8 @@ def history(result: dict, version: int) -> dict:
     if (header["trading_days"] < 220 or header["missing_dates"]
             or header["panel"]["first"] > header["range"]["requested_start"]):
         raise report.Refused("历史数据不足一年或有缺口，保留原示例")
+    if any(item["id"] == "no_minute" and item["count"] for item in result["funnel"]["items"]):
+        raise report.Refused("盘中买点缺少分钟行情，保留原示例")
     split = result["split"]
     return {**summary(result, version), "covered_days": result["stats"]["covered_days"],
             "split": {"ratio": split["ratio"], "split_date": split["split_date"],
@@ -84,6 +86,12 @@ def probe(through: Optional[str] = None, *, write_history: bool = False) -> list
                 cap_days = set((prep.status.get("coverage") or {}).get("cap", []))
                 if not set(prep.in_range).issubset(cap_days):
                     raise report.Refused("区间内部分交易日缺少股本，保留原示例")
+                # 只检查用到分钟线的示例。缺分时卖点也会改变持仓，不能发布为完整曲线。
+                if any(s["tactic"].get("buy_groups") or any(x["type"] == "below_vwap" for x in s["tactic"]["exits"])
+                       for s in res["mode"]["strategies"] if s["enabled"]):
+                    minute_days = set((prep.status.get("coverage") or {}).get("minute", []))
+                    if not set(prep.in_range).issubset(minute_days):
+                        raise report.Refused("区间内部分交易日缺少分钟行情，保留原示例")
                 preview[item["id"]] = history(res, item["version"])
             split = res["split"]
             output.append({"id": item["id"], "period": label, **params, **summary(res, item["version"]),

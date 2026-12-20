@@ -1,0 +1,81 @@
+/* 复用交易工作台的模式选择条、连线、战法卡与交易颜色。 */
+.im-heading,.im-pair,.im-actions,.im-date,.im-range,.im-holdings,.im-holdings>span {
+  display:flex; align-items:center; justify-content:space-between; gap:.42rem; flex-wrap:wrap;
+}
+.im-heading strong { font-size:var(--fs-body); }
+.im-heading span,.im-note,.im-pair,.im-details,.im-curve,.im-holdings small,.im-events p,.im-events small {
+  color:hsl(var(--text-2)); font-size:var(--fs-caption); line-height:1.6;
+}
+.im-box,.im-report,.im-controls { display:grid; grid-template-columns:minmax(0,1fr); gap:.65rem; min-width:0 }
+.im-box,.im-report { padding:.85rem 1rem; }
+.im-box :is(input:not([type=range]),select),.im-date select,.im-date button {
+  background:var(--td-surface); color:hsl(var(--text-1)); border-radius:.42rem; border:1px solid var(--td-line);
+  min-width:0; max-width:100%; min-height:2rem; padding:.2rem .5rem; font-variant-numeric:tabular-nums;
+}
+.im-controls input:not([type=range]) { width:10rem; text-align:right; }
+.im-pair strong,.im-slider strong,.im-metrics b,.im-events strong,.im-heading strong { font-weight:600; color:hsl(var(--text-1)); }
+.im-range { display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); text-align:center; }
+.im-range>span { color:hsl(var(--text-2)); }
+.im-date select { flex:1 1 8rem }
+.im-date button:is(:hover,:focus-visible),.im-date button:last-child { color:var(--td-accent); }
+.im-details { padding-top:.55rem; border-top:1px solid var(--td-line) }
+.im-details summary { cursor:pointer; }
+.im-details summary>svg { display:inline; vertical-align:middle; margin:0 .15rem; }
+.im-details:not([open]) summary:hover { color:var(--td-accent); }
+.im-details[open] summary { margin-bottom:.7rem; color:hsl(var(--text-1)); font-weight:500 }
+.im-details .im-grid { margin:.5rem auto .72rem; }
+.im-details .im-add-types { display:flex; flex-wrap:wrap; gap:.25rem; margin:.45rem 0; }
+.im-add-types button[aria-pressed=true] { color:var(--td-accent); background:var(--td-tint); }
+.im-actions { justify-content:flex-end; }
+.im-actions>span { margin-right:auto; }
+.im-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.6rem .8rem; }
+.im-slider { display:grid; grid-template-columns:1fr auto; align-items:center; min-width:0; gap:.25rem; color:hsl(var(--text-2)); }
+.im-slider input { grid-column:1/-1; width:100%; min-width:0; height:1.25rem; accent-color:var(--td-accent); cursor:pointer; }
+.im-slider input:disabled { opacity:.5; cursor:not-allowed; }
+.im-flow { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.8rem; }
+.im-flow div { display:grid; position:relative; text-align:center; background:var(--td-tint); border-radius:.55rem; padding:.65rem .2rem; gap:.24rem; }
+.im-flow b { font-weight:600; color:var(--td-accent); }
+.im-flow span { color:hsl(var(--text-2)); font-size:var(--fs-micro); }
+.im-flow div + div::before { content:""; position:absolute; left:-.8rem; top:50%; width:.8rem; border-top:1px dashed var(--td-accent); }
+.im-bank>.im-note { margin:.7rem 0; }
+.im-bank .td-pick { flex:1; }
+.im-bank fieldset { margin:.1rem .9rem .5rem; min-width:0; }
+.im-bank .td-card .im-note { margin:0 .9rem .5rem; font-size:var(--fs-micro); }
+.im-bank .td-card footer { justify-content:flex-end; min-height:2.3rem; }
+.im-bank .td-card footer b { margin-right:auto; font-variant-numeric:tabular-nums; }
+.im-bank .td-card footer button { min-height:1.8rem; gap:.28rem; }
+.im-report { overflow-wrap:anywhere; }
+.im-report .im-asof { color:var(--td-accent); background:var(--td-tint); border-radius:.5rem; padding:.42rem .6rem; }
+.im-metrics { display:flex; flex-wrap:wrap; gap:.65rem; }
+.im-metrics span { display:grid; gap:.15rem; color:hsl(var(--text-2)); flex:1 1 auto; }
+.im-metrics b { font-size:clamp(1rem, 3.6cqi, 1.3rem); font-weight:600; }
+.im-metrics span:first-child b { color:inherit; }
+.im-metrics span:first-child b.text-up { color:hsl(var(--up)); }
+.im-metrics span:first-child b.text-down { color:hsl(var(--down)); }
+.im-curve>div:nth-child(2) { position:relative; height:9.5rem; margin:.32rem 0; }
+.im-curve svg,.im-curve input { color:var(--td-accent); width:100%; height:100%; position:absolute; inset:0; overflow:visible; }
+.im-curve input { opacity:0; cursor:crosshair; }
+.im-curve:focus-within { outline:2px solid var(--td-accent); outline-offset:3px; border-radius:.42rem; }
+.im-curve .im-pair { font-size:var(--fs-micro); }
+.im-holdings { justify-content:flex-start; }
+.im-holdings>span { padding:.3rem .52rem; background:var(--td-tint); border-radius:.42rem; font-weight:500; }
+.im-holdings small,.im-events small { font-size:var(--fs-micro); font-weight:400; }
+.im-events li { display:grid; align-items:baseline; grid-template-columns:auto minmax(3em,max-content) minmax(0,1fr); gap:.55rem; padding:.55rem 0; border-top:1px solid var(--td-line); }
+.im-events li time { color:hsl(var(--text-3)); min-width:3em; }
+.im-events li b { color:var(--td-accent); font-weight:500; }
+.im-events li:is([data-action=建仓],[data-action=加仓],[data-action=回补]) b { color:hsl(var(--up)); }
+.im-events li:is([data-action=清仓],[data-action=减仓]) b { color:hsl(var(--down)); }
+.im-events li small { margin-inline-start:.5rem; }
+@container mode-desk (max-width:400px) {
+  .im-box,.im-report { padding:.65rem; }
+  .im-controls .td-tabs { flex:1 1 auto; justify-content:space-between; }
+  .im-controls .td-tabs button { padding-inline:.33rem; }
+  .im-details .im-grid { grid-template-columns:minmax(0,1fr); }
+  .im-flow { font-size:var(--fs-micro); }
+  .im-box,.im-events p,.im-details,.im-pair,.im-date { font-size:var(--fs-micro); }
+  .im-range { gap:.2rem; }
+  .im-range select { padding-inline:.25rem; }
+}
+@container deck (max-width:465px) {
+  .im-bank .im-grid { grid-template-columns:minmax(0,1fr); }
+}

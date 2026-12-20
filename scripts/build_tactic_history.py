@@ -36,6 +36,8 @@ def measure(item: dict, dates: list[str], snapshot: str, *, stress: bool = False
     points = nav["points"]
     if [p["date"] for p in points] != dates:
         raise ValueError(f"{item['id']} 的净值日期与交易日历不一致")
+    if any(x["id"] == "no_minute" and x["count"] for x in result["funnel"]["items"]):
+        raise ValueError(f"{item['id']} 的盘中买点缺少分钟行情，保留原曲线")
     # 引擎的事件分段按平仓样本计算。展示的是逐日净值，分界两边延续同一笔持仓。
     split = result["split"]["split_date"]
     if split not in dates[1:]:
@@ -75,11 +77,16 @@ def build(window: dict, end: str, *, stress: bool = False, verbose: bool = True)
         raise ValueError("请使用已完成行情回补的交易日")
     presets = {}
     split_dates = set()
+    minute_days = set((prep.status.get("coverage") or {}).get("minute", []))
     if verbose:
         print(f"{dates[0]} 至 {dates[-1]}，共 {len(dates)} 个交易日" + ("，双倍滑点" if stress else ""))
     for item in cli.presets()["presets"]:
         if item["id"] in presets or not item["valid"]:
             raise ValueError(f"预设重复或无效 {item['id']}")
+        rule = item["tactic"]
+        if rule.get("buy_groups") or any(x["type"] == "below_vwap" for x in rule.get("exits", [])):
+            if not minute_days.issuperset(dates):
+                raise ValueError(f"{item['id']} 的交易日缺少分钟行情，保留原曲线")
         split, row = measure(item, dates, snapshot, stress=stress)
         split_dates.add(split)
         presets[item["id"]] = row

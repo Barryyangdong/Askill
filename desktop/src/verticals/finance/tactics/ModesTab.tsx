@@ -22,7 +22,7 @@ import { PanelCoverage } from "./Detail";
 import { BookTimeline, ModeBook, ModePlan, ModePlanReview, SimTag } from "./ModeBook";
 import { ModeDaily, ModeTactics } from "./ModeDesk";
 import { ModeEditor } from "./ModeEditor";
-import { Layers3, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { Composition } from "./ModeComposer";
 import { DeckActions } from "./DeckActions";
 import { useDeckNavigation, panelPollMs } from "./TacticsTab";
@@ -30,6 +30,8 @@ import { defaultSearch, TacticDeck, TradingDesk } from "./TacticDeck";
 import { ModeGatePanel } from "./ModeGate";
 import { ModeHead, ModeOverview, ModeSwitcher } from "./ModeOverview";
 import { ModeRules } from "./ModeRules";
+import { INTRADAY_ID } from "@/lib/intradayMode";
+import { IntradayMode, useIntradayState } from "./IntradayMode";
 import { TrashList } from "./Trash";
 import { MODE_MAX_STRATEGIES, refKey, MODE_FOOTNOTE, appendStrategy, modeSource, bookGateEnforce, emptyMode, singleModeDraft } from "./modeModel";
 import { parseSettings } from "./settingsModel";
@@ -49,9 +51,9 @@ export function parseModeSettings(raw: string | null): ModeRunSettings {
   return { ...strict, capital, ...(contrast?{contrast}:{}) };
 }
 
-/** 地址里指名的模式优先，其次第一个 */
+/** 地址里指名的模式优先，旧示例地址还可定位到该示例的现版。 */
 export function selectedMode(modes: readonly ModeView[], asked: string | null): ModeView | null {
-  return modes.find((m) => m.id === asked) ?? modes[0] ?? null;
+  return modes.find((m) => m.id === asked) ?? modes.find(m => asked && m.example?.prior_ids?.includes(asked)) ?? modes[0] ?? null;
 }
 
 type Editing = { firstToggle?:StrategyRef; id: string | null; version: number; initial: ModeSpec; title: string; booking: boolean; fromTactic?: boolean; addedTactic?: string; importedSettings?: ModeRunSettings };
@@ -86,7 +88,9 @@ export function ModesTab() {
 
   const personal = view?.modes ?? [];
   const modes = [...view?.examples ?? [], ...personal];
-  const mode = selectedMode(modes, params.get("m"));
+  const isMinute = params.get("m") === INTRADAY_ID;
+  const minute = useIntradayState(isMinute && !editing);
+  const mode = isMinute ? null : selectedMode(modes, params.get("m"));
   const { action, open, close, origin } = useDeckNavigation(view, mode?.id, setSearch);
   const pane = params.get("pane");
   const page = pane === "daily" || pane === "rules" ? pane : "history";
@@ -99,7 +103,7 @@ export function ModesTab() {
     catch (e) { if (alive.current) setError(e instanceof Error ? e.message : "系统示例未能更新"); }
   }, [load]);
   const stamp = view?.examples?.length && view.panel?.last && !view.panel.updating && !view.panel.example_history_problem && !view.side?.running
-    ? view.panel.last + "|" + (view.panel.built_at ?? "") : "";
+    ? [view.panel.last, view.panel.built_at, ...Object.keys(view.panel.example_history_problems ?? {})].join("|") : "";
   useEffect(() => {
     if (!stamp || synced.current === stamp) return;
     synced.current = stamp;
@@ -278,7 +282,7 @@ export function ModesTab() {
         onSettings={setSettings} onRun={() => void startRun()} onCancel={() => void cancelRun()} cancelling={cancelling} onHistory={() => void toggleHistory()} />
   );
   const inspect = (ref: StrategyRef) => open({kind:"inspect",ref});
-  const composition = mode && !editing ? <Composition mode={mode} inspect={inspect} adjust={mode.example ? full ? undefined : ()=>draftFrom(mode) : ()=>editMode()}/> : null;
+  const composition = mode && !editing ? <Composition key={mode.id + "/" + mode.version} mode={mode} inspect={inspect} adjust={mode.example ? full ? undefined : ()=>draftFrom(mode) : ()=>editMode()}/> : null;
   const board = (content: ReactNode, refs: StrategyRef[], toggle: (ref: StrategyRef) => void, disabled: boolean, draft?: ReactNode) => {
     const locked = !editing && (!mode || !!mode.example) && full;
     const copy = !editing && !!mode?.example;
@@ -299,16 +303,28 @@ export function ModesTab() {
         onSaved={()=>setSearch({filter:"mine",text:""})}/>}
     </>;
   };
+  const switcher = (
+      <ModeSwitcher modes={modes} selected={isMinute ? INTRADAY_ID : mode?.id ?? null} intraday={minute.data ?? null} max={MAX_MODES} onSelect={(id) => {
+        setHistory(null); setDate(null); setDraftError(""); setSearch(defaultSearch);
+        patch({ m: id, pane: null });
+      }}>
+        {(mode || isMinute) && <Button size="sm" variant="secondary" icon={<Plus/>} onClick={startNew} disabled={full || busy}
+          title={full ? "已达到个人模式数量上限" : undefined}>新建模式</Button>}
+      </ModeSwitcher>
+  );
+  const coverage = <details className="md-fold"><summary>行情数据与更新</summary><PanelCoverage panel={view.panel} errors={view.errors} busy={busy} refused={panelRefused} side={view.indicators_side} sideRuns={view.side}
+          onUpdate={() => void act(() => tacticsApi.panelUpdate()).then((r) => setPanelRefused(r?.refused ?? null))} /></details>;
+  if (isMinute && !editing && !action) return (
+    <IntradayMode state={minute} switcher={switcher} hide={hide} panel={view.panel}
+      coverage={<>{error && <Notice role="alert" tone="error">{error}</Notice>}{coverage}</>}
+      preparing={busy || !!view.panel?.updating || !!view.side?.running}
+      prepareHistory={() => void act(() => tacticsApi.prepareExamples()).then(r => setPanelRefused(r?.refused ?? null))}
+      page={pane === "live" || pane === "solo" ? pane : "run"}
+      select={p => patch({ m: INTRADAY_ID, pane: p === "run" ? null : p })} />
+  );
   const left = (
     <div className="td-view">
-      <header className="td-title"><Layers3 size={18}/><h2>模式</h2><span>组合与资金</span>
-        {mode && <Button size="sm" variant="secondary" icon={<Plus/>} onClick={startNew} disabled={full || busy}
-          title={full ? "已达到个人模式数量上限" : undefined}>新建模式</Button>}
-      </header>
-      {mode && <ModeSwitcher modes={modes} selected={mode.id} max={MAX_MODES} onSelect={(id) => {
-          setHistory(null); setDate(null); setDraftError(""); setSearch(defaultSearch);
-          patch({ m: id, pane: null });
-        }} />}
+      {switcher}
       {composition && <div className="td-compact-group">{composition}</div>}
       {error && <p role="alert" className="text-caption text-2"><Notice tone="error" as="span">{error}</Notice></p>}
       {draftError && <Notice tone="error">{draftError} <button type="button" className="underline" onClick={()=>setDraftError("")}>知道了</button></Notice>}
@@ -316,6 +332,8 @@ export function ModesTab() {
       {view.modes === undefined && <Notice className="text-caption text-2">本机服务还是旧版本，没有模式功能；重启一次服务再来。</Notice>}
       {view.examples_error && <Notice tone="error">示例更新未完成 · {view.examples_error} <button type="button" className="underline" disabled={working} onClick={() => void sync()}>重试</button></Notice>}
       {mode ? <>
+        {mode.example?.prior_ids?.includes(params.get("m") ?? "") &&
+          <Notice>该链接指向旧版示例，现展示 v{mode.version}。新版独立回测和记账，原有副本不变。</Notice>}
         <ModeHead key={mode.id} mode={mode} hide={hide} full={full} onCopy={() => draftFrom(mode)} panel={view.panel} settings={activeSettings} busy={busy} notice={notice?.id === mode.id ? notice.node : undefined} trashDays={view.trash?.days}
           onEdit={()=>editMode()}
           onDelete={() => void act(() => tacticsApi.modeRemove(mode.id)).then((r) => { if (r) patch({ m: null }); })}
@@ -327,8 +345,10 @@ export function ModesTab() {
             {{history:"模式回测",daily:"每日模拟",rules:"交易规则"}[to]}
           </button>)}</nav>
         {page==="history" && backtest}
+        {mode.example && !view.panel?.example_history_problem && view.panel?.example_history_problems?.[mode.example.key] &&
+          <Notice>{view.panel.example_history_problems[mode.example.key]}</Notice>}
         {mode.example && view.panel?.example_history_problem && <Notice>
-          {view.panel.example_history_problem} 补齐后自动更新两套示例的回测、模拟账本和每日计划。
+          {view.panel.example_history_problem} 补齐后自动更新系统示例的回测、模拟账本和每日计划。
           {view.panel.updating || view.side?.running ? <p role="status">正在准备行情和股本，请保持本机服务运行。</p> : <p>
             <button type="button" className="mr-2 font-medium underline" disabled={busy}
               onClick={() => void act(() => tacticsApi.prepareExamples()).then(r => setPanelRefused(r?.refused ?? null))}>补齐示例行情</button>
@@ -362,12 +382,11 @@ export function ModesTab() {
         {page==="rules" && <>
         <ModeTactics key={"rules-" + mode.id} view={view} mode={mode} inspect={inspect} />
         <details className="md-fold"><summary>仓位分配、候选顺序与风险控制</summary>
-          <ModeRules mode={mode} busy={busy} onEdit={mode.example ? undefined : ()=>editMode()} />
+          <ModeRules mode={mode} record={record?.runId === lastRunId ? record.record : null} busy={busy} onEdit={mode.example ? undefined : ()=>editMode()} />
           {!wantDate && <ModeGatePanel mode={mode} refreshKey={view.panel?.last ?? ""} indicators={view.indicators} />}
         </details>
         </>}
-        <details className="md-fold"><summary>行情数据与更新</summary><PanelCoverage panel={view.panel} errors={view.errors} busy={busy} refused={panelRefused} side={view.indicators_side} sideRuns={view.side}
-          onUpdate={() => void act(() => tacticsApi.panelUpdate()).then((r) => setPanelRefused(r?.refused ?? null))} /></details>
+        {coverage}
       </> : <ModesStart onNew={startNew} />}
       {view.trash && view.trash.modes.length > 0 && (
         <section className="panel min-w-0" aria-label="模式回收区">

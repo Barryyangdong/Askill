@@ -202,9 +202,32 @@ def test_offline_probe_shares_daily_load_and_redacts_details(tmp_path, monkeypat
     monkeypatch.setattr(report, "stream_days", capture)
     result = probe.probe(tmp_path)
     assert seen == D[:8] and result["loaded_days"] == len(seen)
-    assert len(result["presets"]) == result["ordered_matches"] == len(cli.presets()["presets"])
+    assert result["execution"] == "strict_daily" and result["minute_paths"] is False
+    minute = {"wujiang_breakout", "wujiang_halfway_v2"}
+    assert set(result["skipped"]) == minute
+    assert "分钟" in result["skipped"]["wujiang_breakout"]
+    daily = {p["id"] for p in cli.presets()["presets"]} - minute
+    assert set(result["presets"]) == daily
+    assert result["ordered_matches"] == len(daily)
     text = json.dumps(result, ensure_ascii=False)
     assert "股票001" not in text and str(tmp_path) not in text
     monkeypatch.setattr(probe, "_rss", lambda: 340.0)
     guarded = probe.probe(tmp_path)
     assert not guarded["ok"] and "内存" in guarded["reason"]
+
+
+def test_daily_probe_never_counts_a_minute_exit_as_verified(tmp_path, monkeypatch):
+    import json
+    from backtest.tactics import probe
+    monkeypatch.setattr(probe, "_rss", lambda: 90.0)
+    monkeypatch.setattr(probe, "__file__", str(tmp_path / "probe.py"))
+    on_disk(tmp_path, 8, {A: {5: "zt"}})
+    daily = {"id": "daily", "tactic": tactic()}
+    minute = {"id": "exit", "tactic": tactic(exits=[{"type": "below_vwap", "pct": 0, "after": 935}])}
+    for rules in ([daily, minute], [minute]):
+        (tmp_path / "presets.json").write_text(json.dumps({"presets": rules}), encoding="utf-8")
+        result = probe.probe(tmp_path)
+        assert result["ok"] is (daily in rules)
+        assert set(result["skipped"]) == {"exit"}
+        assert "exit" not in result["presets"]
+        assert result["ordered_matches"] == int(daily in rules)

@@ -608,7 +608,7 @@ export interface ModeBookDay {
 }
 
 export interface ModeView {
-  example?: { key: string; description: string; settings: ModeRunSettings };
+  example?: { key: string; description: string; settings: ModeRunSettings; prior_ids?: string[] };
   id: string;
   /** 最新版本号 */
   version: number;
@@ -732,6 +732,8 @@ export interface PanelUpdating {
 
 export interface PanelStatus {
   example_history_problem?: string | null;
+  /** 只影响特定示例的行情缺口。 */
+  example_history_problems?: Record<string, string>;
   /** 一个文件都没有才是 true */
   empty: boolean;
   /** first / last / days：已算好派生数据、回测能用的连续日期段 */

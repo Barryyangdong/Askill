@@ -2143,6 +2143,783 @@
     "expire_at": "close",
     "defer_on_limit_down": true
    }
+  },
+  {
+   "id": "wujiang_breakout",
+   "experimental": true,
+   "baseline_id": "broken_board_next_day",
+   "note": "乌江望月风格实验，非推荐。参数经过历史筛选，不能代表本人交易。",
+   "description": "前日触板后打开，收盘创 20 日新高。早盘涨 5%–9% 且靠近日内高点，下一分钟尝试买入。买入后的下一交易日，09:35 起跌破分时均价尝试卖出，最迟收盘退出，跌停顺延。",
+   "tactic": {
+    "name": "新高半路",
+    "scope": "stock",
+    "pool_exclude": [
+     {
+      "ind": "st",
+      "op": "is",
+      "value": true
+     },
+     {
+      "ind": "list_days",
+      "op": "<",
+      "value": 60
+     },
+     {
+      "ind": "board",
+      "op": "in",
+      "value": [
+       "bse"
+      ]
+     }
+    ],
+    "timing": {
+     "mode": "all",
+     "items": []
+    },
+    "stock": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "zb",
+       "op": "is",
+       "value": true
+      },
+      {
+       "ind": "new_high_n",
+       "op": "is",
+       "value": true,
+       "param": 20
+      },
+      {
+       "ind": "close_pos",
+       "op": ">=",
+       "value": 60
+      },
+      {
+       "ind": "amount",
+       "op": ">=",
+       "value": 50
+      }
+     ]
+    },
+    "rank": {
+     "by": "amount",
+     "dir": "desc",
+     "top": 3,
+     "skip_prev_selected": true
+    },
+    "fill": {
+     "at": "intraday",
+     "skip_limit_open": true,
+     "defer_days": 0
+    },
+    "exits": [
+     {
+      "type": "below_vwap",
+      "after": 935,
+      "pct": 0
+     }
+    ],
+    "hold_days": [
+     1,
+     3,
+     5,
+     10
+    ],
+    "default_hold": 1,
+    "expire_at": "close",
+    "defer_on_limit_down": true,
+    "buy_groups": [
+     {
+      "name": "早盘冲高未封板",
+      "items": [
+       {
+        "ind": "i_time",
+        "op": "between",
+        "value": [
+         931,
+         1000
+        ]
+       },
+       {
+        "ind": "rt_pct",
+        "op": "between",
+        "value": [
+         5,
+         9
+        ]
+       },
+       {
+        "ind": "vs_vwap",
+        "op": ">",
+        "value": 0
+       },
+       {
+        "ind": "off_high",
+        "op": "<=",
+        "value": 0.5
+       },
+       {
+        "ind": "i_zb",
+        "op": "is",
+        "value": false
+       },
+       {
+        "ind": "i_sealed",
+        "op": "is",
+        "value": false
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "wujiang_ipo",
+   "experimental": true,
+   "baseline_id": "first_board",
+   "note": "乌江望月风格实验，非推荐。规则由公开持仓推演，经过历史筛选，非本人实盘。",
+   "description": "上市第 1 至 20 个交易日，成交额不低于 20 亿元，收涨且收在日内区间上方 40%。成交额第一名次日开盘尝试买入，回落 8% 跟踪退出，最长 3 个交易日。不模拟申购或上市首日买入。",
+   "tactic": {
+    "name": "次新主升",
+    "scope": "stock",
+    "pool_exclude": [
+     {
+      "ind": "st",
+      "op": "is",
+      "value": true
+     },
+     {
+      "ind": "list_days",
+      "op": "<",
+      "value": 1
+     },
+     {
+      "ind": "board",
+      "op": "in",
+      "value": [
+       "bse"
+      ]
+     }
+    ],
+    "timing": {
+     "mode": "all",
+     "items": []
+    },
+    "stock": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "list_days",
+       "op": "<=",
+       "value": 20
+      },
+      {
+       "ind": "amount",
+       "op": ">=",
+       "value": 20
+      },
+      {
+       "ind": "close_pos",
+       "op": ">=",
+       "value": 60
+      },
+      {
+       "ind": "pct",
+       "op": ">",
+       "value": 0
+      }
+     ]
+    },
+    "rank": {
+     "by": "amount",
+     "dir": "desc",
+     "top": 1,
+     "skip_prev_selected": false
+    },
+    "fill": {
+     "at": "open",
+     "skip_limit_open": true,
+     "defer_days": 0
+    },
+    "exits": [
+     {
+      "type": "trailing",
+      "pct": 8
+     }
+    ],
+    "hold_days": [
+     1,
+     2,
+     3,
+     5
+    ],
+    "default_hold": 3,
+    "expire_at": "close",
+    "defer_on_limit_down": true
+   }
+  },
+  {
+   "id": "wujiang_halfway_v2",
+   "experimental": true,
+   "baseline_id": "broken_board_next_day",
+   "note": "乌江望月风格实验，非推荐。规则由公开持仓推演，经过历史筛选，非本人实盘。",
+   "description": "炸板后收出 20 日新高，成交额至少 5 亿元、换手至少 5%、收盘位置至少 60%。取成交额前三。次日竞价高开 5%–9%，或早盘涨幅在此区间且站上均价、贴近日高未触板，下一分钟尝试买入。隔日破均价或收盘退出。",
+   "tactic": {
+    "name": "强势半路",
+    "scope": "stock",
+    "pool_exclude": [
+     {
+      "ind": "st",
+      "op": "is",
+      "value": true
+     },
+     {
+      "ind": "list_days",
+      "op": "<",
+      "value": 21
+     },
+     {
+      "ind": "board",
+      "op": "in",
+      "value": [
+       "bse"
+      ]
+     }
+    ],
+    "timing": {
+     "mode": "all",
+     "items": []
+    },
+    "stock": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "zb",
+       "op": "is",
+       "value": true
+      },
+      {
+       "ind": "new_high_n",
+       "op": "is",
+       "value": true,
+       "param": 20
+      },
+      {
+       "ind": "close_pos",
+       "op": ">=",
+       "value": 60
+      },
+      {
+       "ind": "amount",
+       "op": ">=",
+       "value": 5
+      },
+      {
+       "ind": "turnover",
+       "op": ">=",
+       "value": 5
+      }
+     ]
+    },
+    "rank": {
+     "by": "amount",
+     "dir": "desc",
+     "top": 3,
+     "skip_prev_selected": true
+    },
+    "fill": {
+     "at": "intraday",
+     "skip_limit_open": true,
+     "defer_days": 0
+    },
+    "exits": [
+     {
+      "type": "below_vwap",
+      "after": 935,
+      "pct": 0
+     }
+    ],
+    "hold_days": [
+     1,
+     3,
+     5,
+     10
+    ],
+    "default_hold": 1,
+    "expire_at": "close",
+    "defer_on_limit_down": true,
+    "buy_groups": [
+     {
+      "name": "早盘冲高未封板",
+      "items": [
+       {
+        "ind": "i_time",
+        "op": "between",
+        "value": [
+         931,
+         1000
+        ]
+       },
+       {
+        "ind": "rt_pct",
+        "op": "between",
+        "value": [
+         5,
+         9
+        ]
+       },
+       {
+        "ind": "vs_vwap",
+        "op": ">",
+        "value": 0
+       },
+       {
+        "ind": "off_high",
+        "op": "<=",
+        "value": 0.5
+       },
+       {
+        "ind": "i_zb",
+        "op": "is",
+        "value": false
+       },
+       {
+        "ind": "i_sealed",
+        "op": "is",
+        "value": false
+       }
+      ]
+     },
+     {
+      "name": "竞价高开未封板",
+      "items": [
+       {
+        "ind": "auction_pct",
+        "op": "between",
+        "value": [
+         5,
+         9
+        ]
+       },
+       {
+        "ind": "i_time",
+        "op": "<=",
+        "value": 925
+       },
+       {
+        "ind": "i_sealed",
+        "op": "is",
+        "value": false
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "wujiang_reversal",
+   "experimental": true,
+   "baseline_id": "break_then_rebound",
+   "note": "乌江望月风格实验，非推荐。规则由公开持仓推演，经过历史筛选，非本人实盘。",
+   "description": "上涨占比不足 60% 且昨日涨停股溢价为负。近 10 日有涨停，今日跌至少 3% 却收在日内区间上方 40%，成交额至少 5 亿元。取成交额第一名，次日开盘尝试买入，隔日开盘退出。只模拟反包前的修复迹象。",
+   "tactic": {
+    "name": "分歧反包",
+    "scope": "stock",
+    "pool_exclude": [
+     {
+      "ind": "st",
+      "op": "is",
+      "value": true
+     },
+     {
+      "ind": "list_days",
+      "op": "<",
+      "value": 21
+     },
+     {
+      "ind": "board",
+      "op": "in",
+      "value": [
+       "bse"
+      ]
+     }
+    ],
+    "timing": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "up_ratio",
+       "op": "<",
+       "value": 60
+      },
+      {
+       "ind": "zt_premium",
+       "op": "<",
+       "value": 0
+      }
+     ]
+    },
+    "stock": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "zt",
+       "op": "is",
+       "value": false
+      },
+      {
+       "ind": "zt_count_n",
+       "op": ">=",
+       "value": 1,
+       "param": 10
+      },
+      {
+       "ind": "pct",
+       "op": "<=",
+       "value": -3
+      },
+      {
+       "ind": "close_pos",
+       "op": ">=",
+       "value": 60
+      },
+      {
+       "ind": "amount",
+       "op": ">=",
+       "value": 5
+      }
+     ]
+    },
+    "rank": {
+     "by": "amount",
+     "dir": "desc",
+     "top": 1,
+     "skip_prev_selected": true
+    },
+    "fill": {
+     "at": "open",
+     "skip_limit_open": true,
+     "defer_days": 0
+    },
+    "exits": [],
+    "hold_days": [
+     1,
+     2,
+     3,
+     5
+    ],
+    "default_hold": 1,
+    "expire_at": "open",
+    "defer_on_limit_down": true
+   }
+  },
+  {
+   "id": "wujiang_dip",
+   "experimental": true,
+   "baseline_id": "zt_pullback_low_buy",
+   "note": "乌江望月风格实验，非推荐。规则由公开持仓推演，经过历史筛选，非本人实盘。",
+   "description": "上涨占比不足 35% 且昨日涨停股溢价为负。筛选成交额至少 5 亿元的缩量下跌股，排除收盘跌停。取振幅最小两只，次日开盘尝试买入，隔日收盘退出。",
+   "tactic": {
+    "name": "恐慌低吸",
+    "scope": "stock",
+    "pool_exclude": [
+     {
+      "ind": "st",
+      "op": "is",
+      "value": true
+     },
+     {
+      "ind": "list_days",
+      "op": "<",
+      "value": 21
+     },
+     {
+      "ind": "board",
+      "op": "in",
+      "value": [
+       "bse"
+      ]
+     }
+    ],
+    "timing": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "up_ratio",
+       "op": "<",
+       "value": 35
+      },
+      {
+       "ind": "zt_premium",
+       "op": "<",
+       "value": 0
+      }
+     ]
+    },
+    "stock": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "amount",
+       "op": ">=",
+       "value": 5
+      },
+      {
+       "ind": "pct",
+       "op": "<",
+       "value": 0
+      },
+      {
+       "ind": "dt",
+       "op": "is",
+       "value": false
+      },
+      {
+       "ind": "vol_ratio",
+       "op": "<",
+       "value": 1
+      }
+     ]
+    },
+    "rank": {
+     "by": "amp",
+     "dir": "asc",
+     "top": 2,
+     "skip_prev_selected": true
+    },
+    "fill": {
+     "at": "open",
+     "skip_limit_open": true,
+     "defer_days": 0
+    },
+    "exits": [],
+    "hold_days": [
+     1,
+     2,
+     3,
+     5
+    ],
+    "default_hold": 1,
+    "expire_at": "close",
+    "defer_on_limit_down": true
+   }
+  },
+  {
+   "id": "wujiang_leader",
+   "experimental": true,
+   "baseline_id": "space_leader",
+   "note": "乌江望月风格实验，非推荐。规则由公开持仓推演，经过历史筛选，非本人实盘。",
+   "description": "上涨占比至少 60% 且昨日涨停股溢价为正。非一字、至少二连板，收出 20 日新高且成交额至少 5 亿元。取成交额第一名，次日开盘尝试买入。持有满 1 个交易日后若未封板，下一交易日开盘退出，最长持有 5 个交易日。",
+   "tactic": {
+    "name": "龙头锁仓",
+    "scope": "stock",
+    "pool_exclude": [
+     {
+      "ind": "st",
+      "op": "is",
+      "value": true
+     },
+     {
+      "ind": "list_days",
+      "op": "<",
+      "value": 21
+     },
+     {
+      "ind": "board",
+      "op": "in",
+      "value": [
+       "bse"
+      ]
+     }
+    ],
+    "timing": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "up_ratio",
+       "op": ">=",
+       "value": 60
+      },
+      {
+       "ind": "zt_premium",
+       "op": ">",
+       "value": 0
+      }
+     ]
+    },
+    "stock": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "new_high_n",
+       "op": "is",
+       "value": true,
+       "param": 20
+      },
+      {
+       "ind": "zt",
+       "op": "is",
+       "value": true
+      },
+      {
+       "ind": "yz",
+       "op": "is",
+       "value": false
+      },
+      {
+       "ind": "lb",
+       "op": ">=",
+       "value": 2
+      },
+      {
+       "ind": "amount",
+       "op": ">=",
+       "value": 5
+      }
+     ]
+    },
+    "rank": {
+     "by": "amount",
+     "dir": "desc",
+     "top": 1,
+     "skip_prev_selected": true
+    },
+    "fill": {
+     "at": "open",
+     "skip_limit_open": true,
+     "defer_days": 0
+    },
+    "exits": [
+     {
+      "type": "custom",
+      "mode": "all",
+      "when": "observe",
+      "items": [
+       {
+        "ind": "hold_days",
+        "op": ">=",
+        "value": 1
+       },
+       {
+        "ind": "zt",
+        "op": "is",
+        "value": false
+       }
+      ]
+     }
+    ],
+    "hold_days": [
+     1,
+     2,
+     3,
+     5
+    ],
+    "default_hold": 5,
+    "expire_at": "close",
+    "defer_on_limit_down": true
+   }
+  },
+  {
+   "id": "wujiang_roll",
+   "experimental": true,
+   "baseline_id": "first_board_pullback",
+   "note": "乌江望月风格实验，非推荐。规则由公开持仓推演，经过历史筛选，非本人实盘。",
+   "description": "上涨占比至少 35% 且昨日涨停股溢价为负。成交额至少 10 亿元，缩量收涨，站上 20 日线且距 5 日线不超过 3%。取振幅最小两只，次日开盘尝试买入，隔日开盘退出。允许连续入选，不模拟日内做 T。",
+   "tactic": {
+    "name": "核心滚动",
+    "scope": "stock",
+    "pool_exclude": [
+     {
+      "ind": "st",
+      "op": "is",
+      "value": true
+     },
+     {
+      "ind": "list_days",
+      "op": "<",
+      "value": 21
+     },
+     {
+      "ind": "board",
+      "op": "in",
+      "value": [
+       "bse"
+      ]
+     }
+    ],
+    "timing": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "up_ratio",
+       "op": ">=",
+       "value": 35
+      },
+      {
+       "ind": "zt_premium",
+       "op": "<",
+       "value": 0
+      }
+     ]
+    },
+    "stock": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "amount",
+       "op": ">=",
+       "value": 10
+      },
+      {
+       "ind": "vol_ratio",
+       "op": "<",
+       "value": 1
+      },
+      {
+       "ind": "ma_dist_n",
+       "op": "between",
+       "value": [
+        -3,
+        3
+       ],
+       "param": 5
+      },
+      {
+       "ind": "ma_dist_n",
+       "op": ">",
+       "value": 0,
+       "param": 20
+      },
+      {
+       "ind": "pct",
+       "op": ">",
+       "value": 0
+      }
+     ]
+    },
+    "rank": {
+     "by": "amp",
+     "dir": "asc",
+     "top": 2,
+     "skip_prev_selected": false
+    },
+    "fill": {
+     "at": "open",
+     "skip_limit_open": true,
+     "defer_days": 0
+    },
+    "exits": [],
+    "hold_days": [
+     1,
+     2,
+     3,
+     5
+    ],
+    "default_hold": 1,
+    "expire_at": "open",
+    "defer_on_limit_down": true
+   }
   }
  ],
  "buy_group_templates": [

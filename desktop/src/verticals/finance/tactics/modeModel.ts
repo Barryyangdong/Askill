@@ -13,6 +13,34 @@ export const MODE_MAX_STRATEGIES = 10;
 export const MODE_MAX_TIERS = 6;
 export const MODE_MAX_RISK = 6;
 export const MODE_MAX_CONDITIONS = 10;
+
+/** 只把能精确分成三段的上涨占比规则画成切换器。混合指标、跨日条件继续显示原规则。 */
+export function breadthBands(spec: ModeSpec) {
+  if (spec.tiers.length !== 2) return null;
+  const [hot, middle] = spec.tiers;
+  if (!hot || !middle) return null;
+  const threshold = (conditions: Condition[]) => {
+    const c = conditions[0];
+    return conditions.length === 1 && c?.ind === "up_ratio" && !c.offset && c.op === ">=" && typeof c.value === "number" ? c.value : null;
+  };
+  const high = threshold(hot.conditions), low = threshold(middle.conditions);
+  if (low === null || high === null || !(0 < low && low < high && high <= 100)) return null;
+  if (spec.strategies.some(({gate}) => gate && gate.mode !== "always" && (!gate.items.length ||
+    gate.items.some(c => c.ind !== "up_ratio" || c.offset || ![">=", "<"].includes(c.op) || (c.value !== low && c.value !== high))))) return null;
+  return [
+    { label: "普跌", range: "< " + low + "%", from: 0, cap: spec.default_tier },
+    { label: "分化", range: low + "% 至不足 " + high + "%", from: low, cap: middle.weight },
+    { label: "普涨", range: "≥ " + high + "%", from: high, cap: hot.weight },
+  ].map(band => ({
+    ...band,
+    active: spec.strategies.map(({gate}) => {
+      if (!gate || gate.mode === "always") return true;
+      // 已确认所有条件仅在这两个切点变化，整段都与其左端点相同。
+      const hit = (c: Condition) => c.op === ">=" ? band.from >= Number(c.value) : band.from < Number(c.value);
+      return gate.mode === "any" ? gate.items.some(hit) : gate.items.every(hit);
+    }),
+  }));
+}
 /** 开仓判定里情绪指数、开仓打分各自最多几个分项，多空日判据和绝对规则各自最多几条 */
 export const GATE_MAX_ITEMS = 12;
 /** 开仓读数下面那句固定的话（Python 返回里也带着同一句，页面原样显示它；这里是读不到时的同一句） */

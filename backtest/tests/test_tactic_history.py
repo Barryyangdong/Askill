@@ -61,6 +61,11 @@ def test_generation_rejects_different_snapshots_or_missing_sessions(monkeypatch)
         history.measure(item, dates, "b")
     with pytest.raises(ValueError, match="日期"):
         history.measure(item, dates, "a")
+    result["nav"]["points"] = [{"date": d} for d in dates]
+    result["funnel"] = {"items": [{"id": "no_minute", "count": 1}]}
+    intraday = next(p for p in cli.presets()["presets"] if p["id"] == "wujiang_breakout")
+    with pytest.raises(ValueError, match="分钟行情"):
+        history.measure(intraday, dates, "a")
 
 
 def test_review_uses_independent_windows_and_same_cost_base():

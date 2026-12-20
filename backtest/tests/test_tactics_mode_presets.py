@@ -4,6 +4,7 @@ import json
 import pytest
 
 from backtest.tactics import mode_probe, panel, portfolio, report
+from backtest.tests.test_tactics_phase3 import bars, build
 from backtest.tests.test_tactics_support import make_days
 
 
@@ -25,9 +26,9 @@ def sample_days():
 
 def test_system_examples_reconcile_selection_report_and_book():
     presets = definitions()["presets"]
-    assert [p["id"] for p in presets] == ["ice_relay", "rotation"]
+    assert [p["id"] for p in presets] == ["ice_relay", "rotation", "wujiang_halfway"]
     days = sample_days()
-    for item in presets:
+    for item in presets[:2]:
         mode = mode_probe.resolve(item["spec"])
         assert not portfolio.validate_mode(mode)
         expected = ["600005", "600004", "600003"]
@@ -49,6 +50,45 @@ def test_system_examples_reconcile_selection_report_and_book():
         days[1]["market"]["zt_count"] = 6
 
 
+def test_wujiang_uses_next_minute_and_exits_only_on_the_following_session():
+    # 即使系统示例已升级，旧副本仍按新高半路原始条件撮合。
+    mode = {"name": "新高半路 v1", "strategies": [{"preset": "wujiang_breakout", "lot": 4}],
+            "max_holdings": 2, "max_per_stock": 4, "default_tier": 8, "pick_cap": 3}
+    assert not portfolio.validate_mode(mode)
+    # 第 20 日盘中触板后收在日内区间的 80%，按成交额剔除不足 50 亿的两只。
+    stocks = {f"60000{i}": {20: (10., 11., 10., 10.8), 21: (10.8, 11.45, 10.8, 11.4),
+                            22: (11.4, 11.4, 11., 11.1)} for i in range(1, 6)}
+    amounts = {code: i * 2e9 for i, code in enumerate(stocks, 1)}
+    # 更大成交额也不能覆盖收盘未达标、未触板或没有收盘新高。
+    stocks.update({"600006": {20: "zb"}, "600007": {20: (10., 10.9, 10., 10.8)},
+                   "600008": {12: "zt", 13: (11., 11., 10., 10.), 20: (10., 11., 10., 10.8)}})
+    amounts.update({c: 15e9 for c in stocks if c not in amounts})
+    buy = bars([(930, 10.8), (931, 11.36), (932, 11.38), (933, 11.4)])
+    sell = bars([(931, 11.4), (934, 11.35), (935, 11.2), (936, 11.15)])
+    days = build(25, stocks, amounts=amounts, minute={21: dict.fromkeys(stocks, buy), 22: dict.fromkeys(stocks, sell)})
+    for day in days:
+        for row in day["rows"]:
+            row[day["cols"].index("ld")] = 100
+    start = days[0]["date"]
+    plan = portfolio.book_days(mode, days[:21], start)["sim"]["plan"]
+    assert [s["code"] for s in plan["candidates"]] == ["600005", "600004", "600003"]
+    run = portfolio.run_mode_days(mode, days, start, days[-1]["date"])
+    filled = [s for s in run["samples"] if s["buy_date"]]
+    assert [s["code"] for s in filled] == ["600005", "600004"]
+    for sample in filled:
+        assert (sample["buy_date"], sample["buy_time"]) == (days[21]["date"], 932)
+        assert sample["buy_price"] == pytest.approx(11.38 * 1.001, abs=.001)
+        assert (sample["sell_date"], sample["exit_reason"]) == (days[22]["date"], "跌破分时均价")
+        assert sample["sell_price"] == pytest.approx(11.15 * .999, abs=.001)
+    assert run["capital"]["final"] == portfolio.book_days(mode, days, start)["sim"]["equity"]
+    assert run["capital"]["pnl_matches"] and run["funnel"]["sum_matches"]
+    # 10:00 之后才出现的涨幅不能补成早盘成交，没有分钟线时也不能用日线代填。
+    days[21]["minute"] = {"600005": bars([(931, 10.8), (1001, 11.36), (1002, 11.38)])}
+    no_entry = portfolio.run_mode_days(mode, days, start, days[-1]["date"])
+    assert not any(s["buy_date"] for s in no_entry["samples"])
+    assert {s["status"] for s in no_entry["samples"]} == {"no_trigger", "no_minute"}
+
+
 def test_history_is_versioned_aggregate_data_only():
     data = definitions()
     previews = json.loads(mode_probe.HISTORY.read_text(encoding="utf-8"))
@@ -68,6 +108,10 @@ def test_history_is_versioned_aggregate_data_only():
         assert snap["total_return_pct"] == pytest.approx(100 * (snap["final"] / snap["initial"] - 1), abs=.0051)
     with pytest.raises(report.Refused):
         mode_probe.history({"header": {"trading_days": 60}}, 1)
+    with pytest.raises(report.Refused, match="分钟行情"):
+        mode_probe.history({"header": {"trading_days": 243, "missing_dates": [],
+                                       "panel": {"first": "2025-01-02"}, "range": {"requested_start": "2025-01-03"}},
+                            "funnel": {"items": [{"id": "no_minute", "count": 1}]}}, 1)
     with pytest.raises(ValueError):
         mode_probe.resolve({"strategies": [{"ref": {"kind": "tactic", "id": "custom"}}]})
 
@@ -88,3 +132,45 @@ def test_probe_cutoff_and_short_history_preserve_existing_snapshot(tmp_path, mon
     with pytest.raises(report.Refused):
         mode_probe.probe(cutoff, write_history=True)
     assert target.read_text(encoding="utf-8") == "{}"
+
+
+@pytest.mark.parametrize("breadth,cap,active", [
+    (34.99, 4.5, [2, 3]), (35, 7, [0, 1, 2, 5]), (59.99, 7, [0, 1, 2, 5]), (60, 9, [0, 1, 4, 5])
+])
+def test_wujiang_breadth_allocates_from_previous_close(breadth, cap, active):
+    item = definitions()["presets"][2]
+    assert item["id"] == "wujiang_halfway" and item["version"] == 2
+    mode = mode_probe.resolve(item["spec"])
+    assert not portfolio.validate_mode(mode)
+    assert [r["lot"] for r in mode["strategies"]] == [1.5, 2.5, 1.5, 2, 2, 1.5]
+    assert (mode["max_per_stock"], mode["max_holdings"]) == (2.5, 4)
+    days = sample_days()
+    days[-2]["market"]["up_ratio"] = breadth
+    days[-1]["market"]["up_ratio"] = 0 if breadth >= 35 else 100
+    start = days[0]["date"]
+    # 隔离战法自身的择时条件，检验模式层准入及仓位按昨天收盘切换。
+    for row in mode["strategies"]:
+        row.pop("preset")
+        row["tactic"] = {"name": "测试", "stock": {"mode": "all", "items": [
+            {"ind": "amount", "op": ">", "value": 0}]}}
+    plan = portfolio.book_days(mode, days[:-1], start)["sim"]["plan"]
+    assert plan["cap_tenths"] == cap
+    assert [r["index"] for r in plan["screening"] if "未满足模式" not in (r["reason"] or "")] == active
+    result = portfolio.run_mode_days(mode, days, start, days[-1]["date"])
+    assert result["curve"][-1]["cap"] == cap
+    assert result["capital"]["pnl_matches"] and result["funnel"]["sum_matches"]
+
+
+def test_wujiang_ipo_requires_a_prior_close_and_never_simulates_allocation():
+    mode = mode_probe.resolve(definitions()["presets"][2]["spec"])
+    days = build(6, {"600001": {1: (10., 11., 10., 10.8)}}, amounts={"600001": 3e9})
+    for i, day in enumerate(days):
+        day["market"]["up_ratio"] = 60
+        for row in day["rows"]:
+            row[day["cols"].index("ld")] = 1 if i == 1 else 100
+    result = portfolio.run_mode_days(mode, days, days[0]["date"], days[-1]["date"])
+    bought = [s for s in result["samples"] if s["buy_date"]]
+    assert [(s["strategy_name"], s["event_date"], s["buy_date"]) for s in bought] == [
+        ("次新主升", days[1]["date"], days[2]["date"])]
+    assert bought[0]["position_pct"] <= 15
+    assert portfolio.book_days(mode, days, days[0]["date"])["sim"]["equity"] == result["capital"]["final"]

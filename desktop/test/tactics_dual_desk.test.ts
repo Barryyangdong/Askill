@@ -79,7 +79,8 @@ test("预设卡片统一展示，旧模式仍可查看和移除已归档的战�
     const old={kind:"preset",id:"space_leader"};
     const show=(filter:string,refs=[ref])=>r.html(TacticDeck,{view,refs,search:{filter,text:""},hide:false});
     const library=show("preset");
-    assert.equal(library.match(/role="checkbox"/g)?.length,13);
+    const visible = presets.filter(p => !p.archived).length;
+    assert.equal(library.match(/role="checkbox"/g)?.length,visible);
     assert.match(textOf(library),/普涨换手二板.*二板确认/);
     assert.doesNotMatch(textOf(library),/实验|示例|空间龙头/);
     assert.doesNotMatch(textOf(show("all")),/空间龙头/);
@@ -88,8 +89,8 @@ test("预设卡片统一展示，旧模式仍可查看和移除已归档的战�
     assert.match(selected,/移出模式 · 空间龙头/);
     const {refChoices, firstModeRef, modeSource}=await r.load(root+"modeModel.ts");
     assert.equal(firstModeRef([],presets.filter(p=>p.archived)),null);
-    assert.equal(refChoices([],presets,null).presets.length,13);
-    assert.equal(refChoices([],presets,old).presets.length,14);
+    assert.equal(refChoices([],presets,null).presets.length,visible);
+    assert.equal(refChoices([],presets,old).presets.length,visible+1);
     assert.equal(modeSource(old,[],presets).tactic.name,"空间龙头");
   });
 });
@@ -111,5 +112,37 @@ test("组合框显示当前模式与每只仓位，草稿按实际顺序显示�
     assert.match(draft,/我的二号组合.*草稿.*2 条战法.*1.*普跌日小振幅.*已停用.*2.*冰点换手首板.*每只 13%/);
     assert.doesNotMatch(draft,/首板模拟|30%/);
     assert.match(textOf(r.html(Composition,{form:specToForm(emptyMode()),view})),/新建模式.*0 条战法.*勾选下方卡片/);
+  });
+});
+
+test("三档只预览可参与战法，按实际门槛切换，门槛和仓位复制后不变", async () => {
+  await withRenderer(async r => {
+    const { Composition } = await r.load(root+"ModeComposer.tsx");
+    const { breadthBands, specToForm, formToSpec } = await r.load(root+"modeModel.ts");
+    const { catalogOf } = await r.load(root+"editorModel.ts");
+    const spec = examples.presets.find(p => p.id === "wujiang_halfway")!.spec;
+    const refs = spec.strategies.map((s,index) => ({
+      ...s.ref, index, enabled: true, state: "ok", name: presets.find(p => p.id === s.ref.id)!.tactic.name,
+    }));
+    const mode = { name: spec.name, versions: [{ spec }], refs };
+    const text = textOf(r.html(Composition, {mode}));
+    assert.ok(text.includes("单只上限 " + spec.max_per_stock * 10 + "%"));
+    assert.match(text, /6 条战法.*收盘上涨占比.*次日总仓上限.*普跌 45%.*分化 70%.*普涨 90%.*允许 .*条参与/);
+    for (const row of refs) assert.ok(text.includes(row.name));
+    const bands = breadthBands(spec);
+    assert.deepEqual(bands.map((b: {from:number}) => b.from), [0, 35, 60]);
+    assert.deepEqual(bands.map((b: {cap:number}) => b.cap), [spec.default_tier, spec.tiers[1]!.weight, spec.tiers[0]!.weight]);
+    for (const [i,ratio] of [12, 35, 60].entries()) {
+      assert.deepEqual(bands[i].active, spec.strategies.map(({gate}) => gate.mode === "always" ||
+        gate.items.every(c => c.op === "<" ? ratio < Number(c.value) : ratio >= Number(c.value))));
+    }
+    assert.equal(text.match(/本档暂停/g)?.length ?? 0, bands[1].active.filter((x:boolean) => !x).length);
+    const edited = structuredClone(spec);
+    edited.tiers[0]!.conditions[0]!.ind = "zt_count";
+    assert.equal(breadthBands(edited), null, "组合混合其他指标后不再套用三档图");
+    const catalog = catalogOf([{id:"up_ratio", type:"number", layer:"market", ops:[">=", "<"], offsets:true}]);
+    const copy = formToSpec(specToForm(spec),catalog);
+    assert.deepEqual(breadthBands(copy), bands);
+    assert.deepEqual(copy.strategies.map((s:{lot:number}) => s.lot), spec.strategies.map(s=>s.lot));
   });
 });

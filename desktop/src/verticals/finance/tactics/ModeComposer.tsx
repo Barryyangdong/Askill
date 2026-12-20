@@ -1,9 +1,10 @@
+import { useState } from "react";
 import { ArrowDown, ArrowUp, ChevronRight, Layers3, Plus, Wallet, X } from "lucide-react";
 import { fmtMoney, type StrategyRef, type ModeView, type TacticsView } from "@/lib/tactics";
 import { Input } from "@/components/ui/Field";
 import { validCapital } from "./ModeAllocation";
 import { allocation, percentage } from "./allocation";
-import { MODE_MAX_STRATEGIES, modeSource, moved, newStrategy, refKey, type ModeForm, type StrategyForm } from "./modeModel";
+import { MODE_MAX_STRATEGIES, breadthBands, modeSource, moved, newStrategy, refKey, type ModeForm, type StrategyForm } from "./modeModel";
 
 export function toggleCard(form: ModeForm, ref: StrategyRef): ModeForm {
   const present = form.strategies.some(s => refKey(s.ref)===refKey(ref));
@@ -105,11 +106,15 @@ type CompositionProps = {
 export function Composition(props: CompositionProps) {
   const saved = "mode" in props;
   const spec = saved ? props.mode.versions.at(-1)?.spec : null;
+  const bands = spec && breadthBands(spec);
+  const [preview, setPreview] = useState(1);
+  const band = bands?.[preview];
   const name = saved ? props.mode.name : props.form.name.trim() || "新建模式";
   const items = saved ? (spec?.strategies ?? []).map((s,i) => {
     const r = props.mode.refs.find(v=>v.index===i);
     const unavailable = !r || r.state==="deleted" || r.state==="missing_version";
-    const pct = spec ? Math.min(s.lot==="equal" ? spec.default_tier/spec.max_holdings : s.lot,spec.max_per_stock,spec.default_tier) : null;
+    const cap = band?.cap ?? spec?.default_tier ?? 0;
+    const pct = spec ? Math.min(s.lot==="equal" ? cap/spec.max_holdings : s.lot,spec.max_per_stock,cap) : null;
     return { ref:s.ref, name:r?.name, unavailable, enabled:s.enabled && r?.state!=="disabled", pct };
   }) : props.form.strategies.map(s => {
     const src = modeSource(s.ref,props.view.tactics,props.view.presets);
@@ -117,15 +122,26 @@ export function Composition(props: CompositionProps) {
   });
   return <section className="td-composition" aria-label={name+"的战法组合"}>
     <header><Layers3 size={15}/><b title={name}>{name}</b>
-      <span>{saved ? "" : "草稿 · "}{items.length} 条战法{spec && <>{spec.tiers.length?" · 默认仓位 ":" · 总仓位 "}{percentage(spec.default_tier)}</>}</span>
+      <span>{saved ? "" : "草稿 · "}{items.length} 条战法{spec && (bands ? <> · 单只上限 {percentage(spec.max_per_stock)}</> : <>{spec.tiers.length?" · 默认仓位 ":" · 总仓位 "}{percentage(spec.default_tier)}</>)}</span>
       {saved && props.adjust && <button type="button" onClick={props.adjust}>调仓位<ChevronRight size={14}/></button>}
     </header>
-    <div>{items.map(({ref,name,unavailable,enabled,pct},i)=>{
-      const active = enabled && !unavailable;
+    {bands && band && <section className="td-breadth" aria-label="按收盘上涨占比预览次日仓位和战法">
+      <p>收盘上涨占比 · 点选预览 <span>次日总仓上限</span></p>
+      <div role="group" aria-label="预览行情">
+        {bands.map(({label,range,cap},i)=><button type="button" key={label} aria-pressed={preview===i} onClick={()=>setPreview(i)}>
+          <strong>{label}</strong><b className="num">{percentage(cap)}</b>
+          <span>{range}</span><i aria-hidden="true" style={{width:percentage(cap)}}/>
+        </button>)}
+      </div>
+      <p aria-live="polite">{band.label}时允许 {items.filter((s,i)=>s.enabled && !s.unavailable && band.active[i]).length} 条参与，仍需满足各自选股条件</p>
+    </section>}
+    <div aria-live={band ? "polite" : undefined}>{items.map(({ref,name,unavailable,enabled,pct},i)=>{
+      const paused = band && !band.active[i];
+      const active = enabled && !unavailable && !paused;
       return <button type="button" key={refKey(ref) || i} disabled={unavailable} data-active={active}
         onClick={()=>ref && props.inspect(ref)}>
         <i className="td-index">{i+1}</i>{name ?? "战法"}{ref?.kind==="tactic"?" v"+ref.version:""}
-        <span>{unavailable?"不可用":!enabled?"已停用":pct==null?"待分配":"每只 "+percentage(pct)}</span>
+        <span>{unavailable?"不可用":!enabled?"已停用":paused?"本档暂停":pct==null?"待分配":"每只 "+percentage(pct)}</span>
       </button>;
     })}{!items.length && <span className="td-add-hint"><Plus size={14}/>勾选下方卡片加入模式</span>}</div>
   </section>;

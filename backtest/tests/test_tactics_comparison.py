@@ -37,7 +37,12 @@ def test_clocks_replay_two_accounts_without_mutating_selection_or_execution(tmp_
     assert expiry["samples"][0]["alternate"]["sell_at"] == "开盘"
     with pytest.raises(Refused):
         trial("unsafe")
-    assert trial("none") == base
+    # 两次独立回放可能跨秒，生成时间不属于撮合结果。
+    replay = trial("none")
+    for result in (base, replay):
+        assert result["header"]["ran_at"]
+        del result["header"]["ran_at"]
+    assert replay == base
 
 
 def test_cutoff_rows_stay_outside_funnel_and_blockers_are_from_decision_time():

@@ -1,6 +1,7 @@
 """离线复核预设。仅手动调用 python -m backtest.tactics.probe，不登记 HTTP 动作或后台任务。
 
-使用当前已发布的连续日线段。逐日增量读取，所有预设共用价格历史，各自的订单、
+使用当前已发布的连续日线段。分钟预设单列在 skipped，既不计入日线验证也不以日线代撮合。
+逐日增量读取，日线预设共用价格历史，各自的订单、
 去重集合、对照和收益独立。只输出汇总和固定预设标识，禁止输出证券或用户信息。
 """
 from __future__ import annotations
@@ -110,18 +111,21 @@ def _probe(root: Optional[Path], now: date) -> dict:
     source = Engine(ast.normalize({"name": "行情缓存"}))
     states: dict[str, _PresetEngine] = {}
     rows: dict[str, Any] = {}
+    skipped: dict[str, str] = {}
     previous: dict[str, set[str]] = {}
     lookback = 7
     for item in data["presets"]:
         key, rule = item["id"], item["tactic"]
-        rows[key] = {}
         try:
             if ast.validate(rule):
                 rows[key] = {"ok": False, "reasons": ["预设规则未通过校验"]}
                 continue
             engine = _PresetEngine(ast.normalize(rule), prep, source)
-            if engine.needs_minute or any(c.spec["group"] in ("watch", "val", "index") for _, c in engine.conditions()):
-                rows[key] = {"ok": False, "reasons": ["预设需要额外的分钟、用户或外部数据"]}
+            if any(c.spec["group"] in ("watch", "val", "index") for _, c in engine.conditions()):
+                rows[key] = {"ok": False, "reasons": ["预设需要额外的用户或外部数据"]}
+                continue
+            if engine.needs_minute:
+                skipped[key] = "需要分钟行情，日线探针未验证"
                 continue
             for _, c in engine.conditions():
                 lookback = max(lookback, int(c.param or 0) + c.back + 2)
@@ -160,7 +164,7 @@ def _probe(root: Optional[Path], now: date) -> dict:
         raise report.PanelChanging()
     return {"ok": bool(rows) and all(x.get("ok") for x in rows.values()), "start": prep.start, "end": prep.end,
             "requested_start": prep.req_start, "days": len(prep.in_range), "loaded_days": loaded,
-            "execution": "strict_daily", "minute_paths": False, "presets": rows,
+            "execution": "strict_daily", "minute_paths": False, "presets": rows, "skipped": skipped,
             "ordered_matches": sum(x.get("ordered_match") is True for x in rows.values()),
             "nonempty_today": sum(bool(x.get("today_count")) for x in rows.values()),
             "timing_note": "总耗时含共享读盘、预热和计算，各条耗时仅含单独执行、筛选和事件报告。",

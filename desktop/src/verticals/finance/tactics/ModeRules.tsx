@@ -1,25 +1,28 @@
 /**
  * 模式的「仓位与候选」：只读地列出仓位档位、名额、候选、战法分配和风控规则，右上角「编辑」开抽屉。
- * 文字版是 Python 按模式规则渲染好的，这里不自己拼条件的句子。
+ * 优先使用 Python 生成的本版规则。示例在离线时没有报告，仍展示可精确读取的档位。
  */
 import { Pencil } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import type { ModeView } from "@/lib/tactics";
+import type { ModeRunRecord, ModeView } from "@/lib/tactics";
 import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import { Panel } from "@/components/ui/Panel";
 import { splitRuleText } from "./Detail";
-import { RISK_TRAP_NOTE, THEME_LIMIT_NOTE, hasDrawdownRule, refStateText, refVersionText } from "./modeModel";
+import { RISK_TRAP_NOTE, THEME_LIMIT_NOTE, breadthBands, hasDrawdownRule, refStateText, refVersionText } from "./modeModel";
+import { percentage } from "./allocation";
 
 const TH = "px-2 py-1.5 text-left font-normal";
 const TD = "px-2 py-1.5 text-left";
 
-export function ModeRules({ mode, onEdit, busy }: { mode: ModeView; onEdit?: () => void; busy?: boolean }) {
+export function ModeRules({ mode, record, onEdit, busy }: { mode: ModeView; record?: ModeRunRecord | null; onEdit?: () => void; busy?: boolean }) {
   const v = mode.versions.find((x) => x.version === mode.version) ?? mode.versions.at(-1);
   if (!v) return null;
   const spec = v.spec;
-  const rules = v.rules.length ? v.rules : v.rules_text.map(splitRuleText);
+  const bands = breadthBands(spec);
+  const run = record?.mode_id === mode.id && record.mode_version === v.version && record.status === "done" ? record : null;
+  const rules = v.rules.length ? v.rules : (v.rules_text.length ? v.rules_text : run?.rules_text ?? []).map(splitRuleText);
   const line = (section: string) => rules.find((r) => r.section === section)?.text;
   const strategyLine = (i: number) => line(`战法 ${i + 1}`);
   const riskLines = rules.filter((r) => r.section.startsWith("风控"));
@@ -46,7 +49,9 @@ export function ModeRules({ mode, onEdit, busy }: { mode: ModeView; onEdit?: () 
 
       <div className="border-t border-line">
         <p className="px-3 pt-2 text-caption text-2">仓位档位 <span className="text-3">每天收盘后从上往下判，先满足的一档生效</span></p>
-        <p className="px-3 pb-2 pt-1 text-body leading-6 text-1">{line("仓位档位")?.replace(/^每天收盘后从上往下判，先满足的一档生效[：:]\s*/, "") ?? `没有按条件的档位，每天都是 ${spec.default_tier} 成`}</p>
+        <p className="px-3 pb-2 pt-1 text-body leading-6 text-1">{line("仓位档位")?.replace(/^每天收盘后从上往下判，先满足的一档生效[：:]\s*/, "")
+          ?? (bands ? "上涨占比 · " + bands.map(b => b.label + " " + b.range + " → " + percentage(b.cap)).join(" · ")
+            : spec.tiers.length ? `共 ${spec.tiers.length} 档，默认 ${spec.default_tier} 成` : `没有按条件的档位，每天都是 ${spec.default_tier} 成`)}</p>
       </div>
 
       <div className="border-t border-line">
@@ -62,7 +67,10 @@ export function ModeRules({ mode, onEdit, busy }: { mode: ModeView; onEdit?: () 
                 const st = ref ? refStateText(ref) : null;
                 const on = s.enabled !== false;
                 // 「首板：每天最多 …；每只 …；全部满足才启用：…；预留 …」里的启用条件那一段
-                const gate = s.gate?.mode === "always" || !s.gate ? "一直启用" : (strategyLine(i)?.split("；").find((x) => /才启用/.test(x)) ?? (s.gate.mode === "all" ? "全部满足才启用" : "任一满足就启用"));
+                const gate = s.gate?.mode === "always" || !s.gate ? "一直启用" :
+                  (strategyLine(i)?.match(/(?:全部满足|任一满足)才启用：.+?(?=；(?:不预留|预留)|$)/)?.[0]
+                    ?? (bands ? bands.filter(b => b.active[i]).map(b => b.label).join(" / ") || "各档均暂停"
+                      : s.gate.mode === "all" ? "全部满足才启用" : "任一满足就启用"));
                 return (
                   <tr key={i} className={cn("border-b border-line align-top last:border-0", !on && "text-3")}>
                     <td className="num px-3 py-1.5 text-left text-3">{i + 1}</td>
@@ -86,7 +94,7 @@ export function ModeRules({ mode, onEdit, busy }: { mode: ModeView; onEdit?: () 
       <div className="border-t border-line px-3 py-2">
         <p className="text-caption text-2">风控规则 <span className="text-3">收盘后判的下一个交易日执行；盘中判的在那一刻按当时的价格估算账户读数，当场执行</span></p>
         {riskLines.length ? <ul className="mt-1 space-y-0.5 text-body leading-6 text-1">{riskLines.map((r) => <li key={r.section}><span className="mr-2 text-caption text-3">{r.section}</span>{r.text}</li>)}</ul>
-          : <p className="mt-1 text-caption text-3">没有风控规则。</p>}
+          : <p className="mt-1 text-caption text-3">{spec.risk.length ? `已配置 ${spec.risk.length} 条风控，回测后查看明细。` : "没有风控规则。"}</p>}
         {hasDrawdownRule(spec) && <Notice className="mt-2 text-caption text-2">{RISK_TRAP_NOTE}</Notice>}
       </div>
 

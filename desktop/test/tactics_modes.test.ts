@@ -151,6 +151,43 @@ test("模式切换条：名称、战法和名额、最近一次回测的收益�
   });
 });
 
+test("三张示例卡和全部模式菜单同步选中，风格实验标明来源，个人副本不沿用示例说明", async () => {
+  await withRenderer(async (r) => {
+    const { ModeSwitcher, ModeHead } = await r.load("/src/verticals/finance/tactics/ModeOverview.tsx");
+    const demo = (key: string, name: string) => mode({
+      id: key, name, example: { key, description: "观察新高 → 盘中确认", settings: run().settings },
+    });
+    const rotated = demo("wujiang_halfway", "乌江望月 · 多战法轮动");
+    rotated.version = 2;
+    rotated.refs = [{ ...rotated.refs[1]!, id: "wujiang_roll", name: "核心滚动" }];
+    const demos = [demo("ice_relay", "冰点首板模式"), demo("rotation", "轮动模式"), rotated];
+    const render = (modes: ModeView[], selected: string) => router(r, createElement(ModeSwitcher, { modes, selected, onSelect: noop }));
+    const html = await render(demos, "wujiang_halfway");
+    assert.match(textOf(html), /全部 3/);
+    assert.match(html, /<select[^>]*aria-label="全部模式"/);
+    assert.match(html, /<option[^>]*selected=""[^>]*>风格实验 · 乌江望月 · 多战法轮动/);
+    assert.equal(html.match(/aria-pressed="false"/g)?.length, 2);
+    assert.equal(html.match(/aria-pressed="true"/g)?.length, 1);
+    assert.match(html, /<button[^>]*aria-pressed="true"[^>]*title="乌江望月 · 多战法轮动"/);
+    assert.match(textOf(html), /冰点首板模式 系统示例 .*轮动模式 系统示例 .*乌江望月 · 多战法轮动 风格实验/);
+    const mine = mode({ name: "我的副本" });
+    const extended = await render([...demos, mine], mine.id);
+    assert.match(textOf(extended), /全部 4/);
+    assert.match(extended, /<option[^>]*selected=""[^>]*>我的 · 我的副本/);
+    assert.doesNotMatch(await render([mine], mine.id), /全部模式/);
+    const header = async (mode: ModeView) => textOf(await router(r, createElement(ModeHead, { mode, panel: PANEL, onEdit: noop, onDelete: noop, onBook: noop })));
+    const style = await header(demos[2]!);
+    assert.match(style, /风格模拟，非本人实盘.*观察新高 → 盘中确认/);
+    assert.match(style, /核心滚动按隔日交易模拟，不含日内做 T/);
+    assert.doesNotMatch(await header(demo("wujiang_halfway", "新高半路")), /核心滚动/);
+    assert.doesNotMatch(style, /复制后可调整/);
+    const original = await header(demos[0]!);
+    assert.match(original, /复制后可调整/);
+    assert.doesNotMatch(original, /非本人实盘|观察新高/);
+    assert.doesNotMatch(await header(mine), /非本人实盘|观察新高|复制后可调整/);
+  });
+});
+
 test("模式头：名字、版本、记账开关、编辑、删除；战法有新版本写明。没启用记账给「启用记账」", async () => {
   await withRenderer(async (r) => {
     const { ModeHead } = await r.load("/src/verticals/finance/tactics/ModeOverview.tsx");
@@ -297,6 +334,13 @@ test("仓位与候选：只读列出档位、名额、候选、战法分配、�
     assert.match(t, /顺序 战法 每天最多候选 每只 启用条件 预留/);
     assert.match(t, /1 我的首板 v2 战法已有 v3，模式还用 v2 按战法自己的「每天取前几只」 2 成 一直启用 不预留/);
     assert.match(t, /2 二板确认 预设 3 只 按最多持有只数等分 全部满足才启用：涨停家数 ≥ 30 家 2 成/);
+    const preview = mode();
+    preview.versions = [{...preview.versions[0]!, rules:[], rules_text:[]}];
+    const renderReport = (version:number) => router(r, createElement(ModeRules, {mode:preview,record:{
+      ...run({mode_version:version}), rules_text:["【战法 2】二板确认；全部满足才启用：上涨占比 ≥ 35%；上涨占比 < 60%；预留 2 成"],
+    }})).then(textOf);
+    assert.match(await renderReport(1), /上涨占比 ≥ 35%；上涨占比 < 60%/);
+    assert.doesNotMatch(await renderReport(2), /上涨占比|没有按条件的档位|没有风控规则/);
     assert.match(t, /风控 1 每天收盘后判，全部满足时：账户自峰值回撤 ≥ 10% → 接下来 2 个交易日不开新仓/);
     assert.match(t, /开仓判定 .* 没有配。账本和次日计划里的开仓读数按默认公式算，只列出来，不影响开仓/);
     // 盘中风控、按持仓条件卖、开仓判定：用 Python 渲染好的文字
@@ -590,6 +634,8 @@ test("模式页的纯函数：表单和规则互转不走样；错误归位；�
     assert.deepEqual(tab.parseModeSettings('{"range":{"months":6}}').range, { months: 6 });
     assert.equal(tab.parseModeSettings(JSON.stringify({ range: { months: 12 }, commission_bps: 3, slippage_pct: 0.2, oos_ratio: 0, capital: 500000 })).capital, 500000);
     assert.equal(tab.selectedMode([mode(), mode({ id: "m2" })], "m2").id, "m2");
+    const updated = mode({id:"new", example:{key:"wujiang_halfway", description:"", settings:run().settings, prior_ids:["old"]}});
+    assert.equal(tab.selectedMode([mode(), updated], "old").id, "new");
     assert.equal(tab.selectedMode([mode()], "gone").id, "m1");
     assert.equal(tab.selectedMode([], null), null);
     const ov = await r.load("/src/verticals/finance/tactics/ModeOverview.tsx");

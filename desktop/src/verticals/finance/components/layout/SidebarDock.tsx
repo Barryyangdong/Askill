@@ -6,6 +6,7 @@
 import { useMemo, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { modeDeckHref } from "@/lib/nav";
+import { INTRADAY_ID, INTRADAY_NAME, GROUPS } from "@/lib/intradayMode";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
 import { ATTITUDE_WORD } from "@/lib/mentorHall";
@@ -173,7 +174,7 @@ function ModeStatus() {
   const modes = q.data?.modes ?? [];
   if (q.isError) return <Status tone="off">没取到：{errText(q.error)}</Status>;
   if (!q.data) return <Status tone="off">正在取…</Status>;
-  if (q.data.examples?.length) return <Status tone="live">{q.data.examples.length} 个示例 · {modes.length} 个自建</Status>;
+  if (q.data.examples?.length) return <Status tone="live">{q.data.examples.length} 示例 · 1 分时 · {modes.length} 自建</Status>;
   const booked = modes.filter(m => m.book?.enabled).length;
   return <Status tone={booked ? "live" : "off"}>{modes.length} 个模式 · {booked} 个在模拟记账</Status>;
 }
@@ -185,11 +186,17 @@ function ModeDock({ onPick }: { onPick: () => void }) {
   const location = useLocation();
   const requested = new URLSearchParams(location.search).get("m");
   const all = [...examples, ...modes];
-  const active = all.find(m => m.id === requested) ?? all[0];
+  const minute = requested === INTRADAY_ID;
+  const active = minute ? undefined : all.find(m => m.id === requested) ?? all[0];
   const booked = location.pathname === "/modes" && active?.book?.enabled ? active : null;
   const plan = useQuery({ ...modeBookQuery(booked?.id ?? ""), enabled: !!booked });
   const p = plan.data?.sim?.plan ?? null;
   return <>
+    <Block title="分时模拟" more={<Link to={"/modes?m=" + INTRADAY_ID + "&pane=live"} onClick={onPick}>盘中选股</Link>}>
+      <Link to={"/modes?m=" + INTRADAY_ID} onClick={onPick} className="sbd-row" aria-current={minute ? "page" : undefined}>
+        <Dot tone={minute ? "accent" : "off"}/><span className="n">{INTRADAY_NAME}</span><span className="sbd-chip">回测</span>
+      </Link>
+    </Block>
     {examples.length > 0 && <Block title="系统示例">
       {examples.map(m => <Link key={m.id} to={`/modes?m=${encodeURIComponent(m.id)}`} onClick={onPick} className="sbd-row sbd-two">
         <span className="flex items-center gap-1.5"><Dot tone={m.book?.as_of ? "live" : "off"} /><span className="n">{m.name}</span><span className="sbd-chip num">v{m.version}</span></span>
@@ -206,7 +213,16 @@ function ModeDock({ onPick }: { onPick: () => void }) {
             </Link>)
           : <Empty>{examples.length ? "可从系统示例复制" : "还没有创建模式"}</Empty>}
     </Block>
-    <Block title="模式内战法">
+    {minute ? <Block title="分时战法">
+      {GROUPS.map((name, i) => <button key={name} type="button" className="sbd-row" onClick={() => {
+        onPick();
+        requestAnimationFrame(() => {
+          const item = document.getElementById("intraday-group-" + i);
+          item?.scrollIntoView({block:"center"});
+          item?.focus({preventScroll:true});
+        });
+      }}><span className="n">{name}</span><span className="sbd-chip">调预算</span></button>)}
+    </Block> : <Block title="模式内战法">
       {active?.refs?.filter(r=>r.enabled).map(r=>{
         const q = new URLSearchParams({m:active.id,[r.kind]:r.id});
         if (r.kind==="tactic" && r.version!=null) q.set("version",String(r.version));
@@ -215,7 +231,7 @@ function ModeDock({ onPick }: { onPick: () => void }) {
         </Link>;
       })}
       {!active?.refs?.some(r=>r.enabled) && <Empty>可直接从预设开始</Empty>}
-    </Block>
+    </Block>}
     {booked && <Block title="次日候选">
       <div className="sbd-card">
         {plan.isError ? <p className="sbd-k">没取到：{errText(plan.error)}</p>

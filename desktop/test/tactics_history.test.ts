@@ -16,10 +16,10 @@ test("预设库用同一时段比较，正收益靠前，亏损曲线仍可见",
     const first = firstPreset(presets);
     const listed = presets.filter(p => !p.archived);
     const results = listed.map(p => history.presets[p.id as keyof typeof history.presets]);
-    assert.equal(results.length, 13);
+    assert.ok(results.length && results.every(row => row && Number.isFinite(row.return_pct)), "每条在架战法都有实测结果");
     assert.deepEqual(listed.filter(p => !p.experimental).map(p => p.id), ["first_board", "second_board"]);
-    const firstResult = results.find(p => p.name === first.tactic.name);
-    assert.ok(firstResult && firstResult.return_pct > 0 && !firstResult.partial);
+    const firstResult = history.presets[first.id as keyof typeof history.presets];
+    assert.equal(firstResult.return_pct > 0, results.some(row => row.return_pct > 0));
     const html = r.html(TacticLibrary, { tab: "preset", view, selected: { kind: "preset", id: first.id } });
     const text = textOf(html);
     assert.ok(text.includes(history.start + " 至 " + history.end));

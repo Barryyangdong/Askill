@@ -17,6 +17,9 @@ import { coordination } from "../src/coordination.ts";
 import { coordFiles, useMemoryCoordination } from "./helpers/memory_coordination.ts";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
+const EXAMPLES = (JSON.parse(fs.readFileSync(path.join(REPO, "backtest/tactics/mode_presets.json"), "utf8")) as {
+  presets: { id: string; version: number; spec: { name: string } }[];
+}).presets;
 const signal = new AbortController().signal;
 const SETTINGS = { range: { months: 6 }, commission_bps: 2.5, slippage_pct: 0.1, oos_ratio: 0.3, capital: 200000 };
 const AST = { name: "首板试验", scope: "stock", stock: { mode: "all", items: [{ ind: "zt", op: "is", value: true }] } };
@@ -47,10 +50,11 @@ const tradingDay = (day: string): string => {
 /** Python 的替身。模式的校验照样补默认值；账本按「模式名 + 资金」当指纹，带来的 state 对不上就拒绝 */
 function fakePython(over: Record<string, Handler> = {}, panelLast = "2026-12-03"): Record<string, unknown>[] {
   const calls: Record<string, unknown>[] = [];
+  const sessions = weekdaysBetween(null, "2025-10-03", panelLast);
   const base: Record<string, Handler> = {
     indicators: () => ({ ok: true, result: { indicators: [{ id: "zt" }], not_in_phase1: [], note: "" } }),
     presets: () => ({ ok: true, result: { note: "示例", presets: [{ id: "second_board", note: "示例", description: "二板", tactic: { ...AST, name: "二板确认" }, valid: true, rules_text: ["【选股范围】独立个股"] }] } }),
-    panel_status: () => ({ ok: true, result: { empty: false, first: "2025-10-03", last: panelLast, days: 280, ready: true, updating: null, columns: { cap: { start: "2025-10-03" } } } }),
+    panel_status: () => ({ ok: true, result: { empty: false, first: "2025-10-03", last: panelLast, days: sessions.length, ready: true, updating: null, sessions, coverage: { cap: sessions, minute: sessions } } }),
     validate: (req) => ({ ok: true, result: { valid: true, errors: [], rules: [], rules_text: ["【选股范围】独立个股"], tactic: { ...(req.tactic as object), default_hold: 10 } } }),
     run: () => ({ ok: true, result: { header: {}, default_hold: 5, stats: { n: 1 }, rules_text: [] } }),
     mode_validate: (req) => {
@@ -903,7 +907,10 @@ test("示例独立记账，加载只读、锁定规则、重复进入复用结�
   const calls = fakePython();
   const before = await view(ctx);
   assert.equal(before.modes.length, 0);
-  assert.equal(before.examples?.length, 2);
+  assert.deepEqual(EXAMPLES.slice(0, 3).map(m => m.id), ["ice_relay", "rotation", "wujiang_halfway"]);
+  const examples = before.examples as (ModeView & { example: { key: string } })[];
+  assert.deepEqual(examples.map(m => [m.example.key, m.version, m.name]), EXAMPLES.map(m => [m.id, m.version, m.spec.name]));
+  assert.equal(new Set(examples.map(m => m.id)).size, EXAMPLES.length);
   const sample = before.examples![0] as ModeView;
   assert.equal(sample.last_run, null);
   assert.equal(sample.book, null);
@@ -927,7 +934,7 @@ test("示例独立记账，加载只读、锁定规则、重复进入复用结�
   }
   await act(ctx, { action: "mode_examples_sync" });
   await tacticModesIdle();
-  assert.equal(calls.filter(c => c.action === "mode_run").length, 2);
+  assert.equal(calls.filter(c => c.action === "mode_run").length, EXAMPLES.length);
   const copy = await act(ctx, {action:"mode_save", base_version:0, mode:sample.versions[0]!.spec}) as {view:View};
   assert.equal(copy.view.modes.length, 1);
   const own = copy.view.modes[0]!;
@@ -952,8 +959,8 @@ test("同日更正行情后示例账本重算，首次留存不变，回测已�
   publish("corrected");
   calls.length = 0;
   await sync();
-  assert.equal(calls.filter(c => c.action === "mode_run").length, 2);
-  assert.deepEqual(calls.filter(c => c.action === "mode_book").map(c => c.state), [null, null]);
+  assert.equal(calls.filter(c => c.action === "mode_run").length, EXAMPLES.length);
+  assert.deepEqual(calls.filter(c => c.action === "mode_book").map(c => c.state), EXAMPLES.map(() => null));
   const file = JSON.parse(fs.readFileSync(bookPath, "utf8"));
   assert.equal(file.snapshot, "corrected");
   assert.equal(file.originals["2026-12-03"].snapshot, "first");
@@ -968,6 +975,85 @@ test("同日更正行情后示例账本重算，首次留存不变，回测已�
   assert.equal(calls.filter(c => c.action === "mode_run").length, 0);
   assert.deepEqual(calls.filter(c => c.action === "mode_book").map(c => c.state), [null]);
   assert.equal(((await view(ctx)).examples![0] as ModeView).book?.snapshot, "corrected");
+}));
+
+test("乌江多战法示例独立记账，复制保留全部门槛，老副本仍按原战法运行", async () => withRoot(async ctx => {
+  const calls = fakePython();
+  const oldId = "d12feb96-26d9-8b16-aebe-758d6e1780b6";
+  const demos = (await view(ctx)).examples as (ModeView & { example: { key:string; prior_ids?:string[] } })[];
+  const demo = demos.find(m => m.example.key === "wujiang_halfway")!;
+  assert.equal(demo.version, 2);
+  assert.notEqual(demo.id, oldId);
+  assert.deepEqual(demo.example.prior_ids, [oldId]);
+  assert.deepEqual(demo.refs.map(s=>s.id), ["wujiang_ipo","wujiang_halfway_v2","wujiang_reversal","wujiang_dip","wujiang_leader","wujiang_roll"]);
+  const prior = await newMode(ctx, "", {
+    name: "新高半路副本", strategies: [{ref:{kind:"preset", id:"wujiang_breakout"}, lot:4}],
+  });
+  const draft = demo.versions[0]!.spec;
+  const copy = await newMode(ctx, "", draft);
+  const copied = copy.view.modes.find(m => m.id === copy.id)!;
+  assert.equal(copied.version, 1);
+  assert.equal(copied.last_run, null);
+  assert.equal(copied.book, null);
+  const saved = copied.versions[0]!.spec;
+  assert.deepEqual(saved.strategies, draft.strategies);
+  assert.deepEqual(saved.tiers, draft.tiers);
+  await act(ctx, {action:"mode_examples_sync"});
+  await tacticModesIdle();
+  assert.equal(((await view(ctx)).examples as ModeView[]).find(m=>m.id === demo.id)?.book?.mode_version,2);
+  const run = await runOnce(ctx, prior.id);
+  assert.equal(run.status,"done");
+  const legacy = calls.filter(c=>c.action === "mode_run").at(-1)!.mode as { strategies: {preset:string}[] };
+  assert.deepEqual(legacy.strategies.map(s=>s.preset), ["wujiang_breakout"]);
+  assert.equal(await bookOf(ctx,copy.id), null);
+}));
+
+test("分钟线中间缺日只暂停半路示例，补齐后恢复，例行记账不把缺行情写成零收益", async () => withRoot(async ctx => {
+  const first = "2025-10-03", last = "2026-12-03";
+  const sessions = weekdaysBetween(null, first, last);
+  let minute = sessions.filter(d => d !== "2026-10-15");
+  const calls = fakePython({ panel_status: () => ({ ok: true, result: {
+    first, last, ready: true, sessions, coverage: { cap: sessions, minute },
+  } }) });
+  const examples = (v: View) => v.examples as (ModeView & { example: { key: string } })[];
+  const halfway = (v: View) => examples(v).find(m => m.example.key === "wujiang_halfway")!;
+  const job = () => tacticModeBooksJob({ ctx, signal, day: last });
+  await act(ctx, { action: "mode_examples_sync" });
+  await tacticModesIdle();
+  const partial = await view(ctx);
+  assert.equal(partial.panel?.example_history_problem, null);
+  assert.match(partial.panel?.example_history_problems?.wujiang_halfway ?? "", /分钟/);
+  assert.equal(partial.examples_error, null);
+  assert.equal(halfway(partial).last_run, null);
+  assert.equal(halfway(partial).book, null);
+  assert.equal(calls.filter(c => c.action === "mode_run").length, EXAMPLES.length - 1);
+  for (const m of examples(partial).filter(m => m.example.key !== "wujiang_halfway")) assert.equal(m.book?.as_of, last);
+
+  minute = sessions;
+  await job();
+  const full = await view(ctx);
+  assert.deepEqual(full.panel?.example_history_problems, {});
+  assert.equal(halfway(full).last_run?.status, "done");
+  assert.equal(halfway(full).book?.as_of, last);
+  const id = halfway(full).id;
+  calls.length = 0;
+  minute = [];
+  await job();
+  const missing = await view(ctx);
+  assert.equal(halfway(missing).last_run, null);
+  assert.equal(halfway(missing).book, null);
+  const daily = examples(missing).find(m => m.example.key === "ice_relay")!;
+  const before = calls.length;
+  assert.ok((await act(ctx, { action: "mode_book_get", id: daily.id }) as { book: unknown }).book);
+  assert.equal(calls.slice(before).some(c => c.action === "panel_status"), false);
+  assert.equal((await act(ctx, { action: "mode_book_get", id }) as { book: unknown }).book, null);
+  assert.equal((await advanceBook(ctx, id)).status, "off");
+  assert.equal(calls.some(c => c.action === "mode_run" || c.action === "mode_book"), false);
+  minute = sessions;
+  await job();
+  const restored = halfway(await view(ctx));
+  assert.equal(restored.book?.pending, null);
+  assert.equal(restored.last_run?.run_id, halfway(full).last_run?.run_id);
 }));
 
 test("只启用系统示例时定时任务也标明等待原因，失败传给调度器，成功重试清除提示", async () => withRoot(async ctx => {

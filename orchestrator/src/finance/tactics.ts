@@ -8,7 +8,7 @@
  *   + 模式（`tactic_modes.ts` 接进来的那一段）。
  * - 动作：save / delete / restore / purge / reorder / toggle / clone_preset / run / run_cancel / run_get / run_samples / run_csv /
  *   runs / today（今日入选：按战法的盘后选股层在最近一个已收盘交易日选一次）/ panel_update / open_gate / side_status；
- *   `mode_*` 交给 `tactic_modes.ts`。
+ *   `mode_*` 交给 `tactic_modes.ts`，`intraday_*` 交给 `tactic_intraday.ts`。
  * - 规则里用到「在我的自选里」时，回测、今日入选、模式回测和账本把现在的自选名单（只含 A 股 6 位代码）随请求交给 Python
  *   （`tactic_watchlist.ts`），不落进回测记录。持仓不交（持仓不进任何规则）。
  * - 旧「模式研究 → 观察」里存的规则，第一次读战法时一次性转成「我的战法」（`tactic_migrate.ts`）。
@@ -125,6 +125,7 @@ export interface PanelUpdating {
   action: string | null; range: { start: string; end: string } | null; phase: string | null; current: string | null; text: string;
 }
 export type PanelView = Record<string, unknown> & {
+  example_history_problems?: Record<string, string>;
   updating: PanelUpdating | null;
   /** 上一次补面板真出错的原因 */
   update_error: string | null;
@@ -182,7 +183,7 @@ export type PyReply =
 
 export type PyCtx = Pick<ServiceContext, "repoRoot" | "dataRoot" | "python">;
 export interface PyOpts { timeoutMs: number; signal?: AbortSignal }
-type ModuleOpts = PyOpts & { singleTactic?: boolean };
+type ModuleOpts = PyOpts & { singleTactic?: boolean; onLine?: (line: string) => void };
 
 /** 回复的形状不对也算出错：不把一坨认不出的东西当成功 */
 function shapeReply(raw: unknown): PyReply | null {
@@ -249,7 +250,16 @@ function runModule(ctx: PyCtx, module: string, args: string[], stdin: string | n
     child.stdin.end(stdin ?? "");
     child.stdout.on("data", (chunk: Buffer) => { outLen += chunk.length; if (outLen > maxBytes) stop("overflow"); else out.push(chunk); });
     // 回补会往 stderr 写很多进度：只留最后一段，报错时带上
-    child.stderr.on("data", (chunk: Buffer) => { err.push(chunk); if (err.length > 32) err.shift(); });
+    let pending = "";
+    child.stderr.on("data", (chunk: Buffer) => {
+      err.push(chunk);
+      if (err.length > 32) err.shift();
+      if (opts.onLine) {
+        const lines = (pending + chunk.toString("utf8")).split("\n");
+        pending = lines.pop()!.slice(-1024);
+        for (const line of lines) opts.onLine(line);
+      }
+    });
     child.on("error", (e) => done({ ok: false, error: `Python 没起来：${redact(e.message, 200)}` }));
     child.on("close", (code, signal) => {
       if (stopped === "timeout") return done({ ok: false, error: `超过 ${Math.round(opts.timeoutMs / 1000)} 秒没跑完，已停止` });
@@ -289,7 +299,11 @@ const spawnBackfill = (ctx: PyCtx, args: string[], opts: PyOpts): Promise<PyRepl
 export const tacticsDeps: {
   python(ctx: PyCtx, request: Record<string, unknown>, opts: PyOpts): Promise<PyReply>;
   backfill(ctx: PyCtx, args: string[], opts: PyOpts): Promise<PyReply>;
-} = { python: spawnPython, backfill: spawnBackfill };
+  intraday(ctx: PyCtx, request: Record<string, unknown>, opts: ModuleOpts): Promise<PyReply>;
+} = {
+  python: spawnPython, backfill: spawnBackfill,
+  intraday: (ctx, request, opts) => spawnModule(ctx, "backtest.tactics.intraday_mode", [], JSON.stringify(request), opts),
+};
 
 /** 替身抛异常、回了认不出的东西，也收成 `{ok:false, error}` */
 export async function py(ctx: PyCtx, request: Record<string, unknown>, opts: PyOpts): Promise<PyReply> {
@@ -479,6 +493,8 @@ export function fail(message: string, code = "bad_request"): never { throw new S
 
 /** 战法库：`tactics/tactics.json`，编号固定为 tactics */
 declareDocKind("tactics", { dir: "tactics", maxBytes: 32 * 1024 * 1024 });
+/** 分时模式的个人配置与虚拟账户报告，各自按用户隔离 */
+declareDocKind("tactic-intraday", { dir: "tactics/intraday", sealed: true, maxBytes: 64 * 1024 * 1024 });
 /** 旧「观察」规则的迁移记录 `tactics/mode-studio-migration.json`（`tactic_migrate.ts` 写，这里读） */
 declareDocKind("tactics-migration", { dir: "tactics" });
 /** 旧「观察」的原文件 `mode-studio.json` 和改名留档的 `mode-studio.migrated-<日期>.json`，都在数据目录本身 */
@@ -658,15 +674,22 @@ export async function panelUpdating(ctx: ServiceContext, status: Record<string, 
   return { active: true, inferred: false, pid: null, since: null, action: "update", range: null, phase: null, current: null, text: "正在把面板补到最近交易日" };
 }
 
-/** 两条示例都用到换手率。只有日线或只有最近几天的涨停池时，不能算一年的示例收益。 */
-export function exampleHistoryProblem(status: Record<string, unknown>): string | null {
+function exampleYear(status: Record<string, unknown>) {
   const first = strOrNull(status.first), last = strOrNull(status.last);
-  if (!first || !last || !DAY_RE.test(last)) return "本机尚未准备好日线行情和股本。";
+  if (!first || !last || !DAY_RE.test(last)) return null;
   const year = Number(last.slice(0, 4)) - 1;
   const start = last.endsWith("-02-29") ? year + "-02-28" : year + last.slice(4);
   const inYear = (d: unknown): d is string => typeof d === "string" && d >= start && d <= last;
   const sessions = Array.isArray(status.sessions) ? status.sessions.filter(inYear) : null;
   const gaps = [status.gaps, status.missing_sessions].some(days => Array.isArray(days) && days.some(inYear));
+  return { first, start, sessions, gaps };
+}
+
+/** 示例中的换手率条件需要完整股本。只有日线或只有最近几天的涨停池时，不能算一年的示例收益。 */
+export function exampleHistoryProblem(status: Record<string, unknown>): string | null {
+  const year = exampleYear(status);
+  if (!year) return "本机尚未准备好日线行情和股本。";
+  const { first, start, sessions, gaps } = year;
   if (first > start || (sessions?.length ?? Number(status.days)) < 220 || gaps) return "本机日线不足一年或中间有缺日。";
   const cap = objOf(status.coverage).cap;
   const available = new Set(Array.isArray(cap) ? cap : []);
@@ -677,15 +700,27 @@ export function exampleHistoryProblem(status: Record<string, unknown>): string |
   return null;
 }
 
+export const MINUTE_EXAMPLE_KEY = "wujiang_halfway";
+
+/** 盘中买点和跌破分时均价都依赖分钟线。逐日核对，以免中间断档被视为未触发。 */
+export function exampleHistoryProblems(status: Record<string, unknown>): Record<string, string> {
+  const sessions = exampleYear(status)?.sessions;
+  const minute = objOf(status.coverage).minute;
+  const available = new Set(Array.isArray(minute) ? minute : []);
+  if (sessions && sessions.length >= 220 && sessions.every(day => available.has(day))) return {};
+  return { [MINUTE_EXAMPLE_KEY]: "近一年分钟行情不完整，暂用随包历史存档。" };
+}
+
 /** 视图里的面板状态：Python 的 panel_status 原样，加上本服务的更新状态 */
 export async function panelView(ctx: ServiceContext, status: Record<string, unknown>): Promise<PanelView> {
   const update = panelUpdateState(ctx);
-  return { ...status, example_history_problem: exampleHistoryProblem(status), updating: await panelUpdating(ctx, status), update_error: update.error, update_refused: update.refused, update_last_at: update.last_at };
+  return { ...status, example_history_problem: exampleHistoryProblem(status), example_history_problems: exampleHistoryProblems(status),
+    updating: await panelUpdating(ctx, status), update_error: update.error, update_refused: update.refused, update_last_at: update.last_at };
 }
 
 /** 模式那一段由 `tactic_modes.ts` 加载时接进来：视图多一个 modes，`mode_*` 动作交给它 */
 export const tacticsModeHooks: {
-  view: ((ctx: ServiceContext, store: Store, presets: Preset[]) => Promise<Pick<TacticsView, "modes" | "examples" | "examples_updating" | "examples_error">>) | null;
+  view: ((ctx: ServiceContext, store: Store, presets: Preset[], problems: Record<string, string>) => Promise<Pick<TacticsView, "modes" | "examples" | "examples_updating" | "examples_error">>) | null;
   act: ((ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>) | null;
   trash: ((ctx: ServiceContext) => Promise<TrashItem[]>) | null;
   sweep: ((ctx: ServiceContext) => Promise<void>) | null;
@@ -785,6 +820,7 @@ export async function tacticsView(ctx: ServiceContext, _query: Record<string, st
   if (!ind.ok) errors.push(`指标目录没读到：${why(ind)}`);
   if ("error" in pre) errors.push(`预设战法没读到：${pre.error}`);
   if (!status.ok) errors.push(`面板状态没读到：${why(status)}`);
+  const panel = status.ok ? await panelView(ctx, status.result) : null;
   const settledRuns = await settleRunLists(ctx, store.runs, runHold, readStore);
   const runsOf = (key: string) => settledRuns[key] ?? [];
   return {
@@ -802,10 +838,10 @@ export async function tacticsView(ctx: ServiceContext, _query: Record<string, st
       return { id: t.id, enabled: t.enabled, from_preset: t.from_preset, version: latest.version, name: latest.name, versions: t.versions, last_run: runs.at(-1) ?? null, run_count: runs.length };
     }),
     migrated_rules: await migratedRules(ctx),
-    panel: status.ok ? await panelView(ctx, status.result) : null,
+    panel,
     running: Object.values(settledRuns).flat().filter((r) => r.status === "running")
       .map((r) => ({ run_id: r.run_id, owner: r.owner, started_at: r.started_at })),
-    ...(tacticsModeHooks.view ? await tacticsModeHooks.view(ctx, store, "error" in pre ? [] : pre.presets) : { modes: [] }),
+    ...(tacticsModeHooks.view ? await tacticsModeHooks.view(ctx, store, "error" in pre ? [] : pre.presets, panel?.example_history_problems ?? exampleHistoryProblems({})) : { modes: [] }),
     trash: { days: TRASH_DAYS, tactics: tacticTrashItems(store), modes: tacticsModeHooks.trash ? await tacticsModeHooks.trash(ctx) : [] },
     errors,
   };
@@ -2055,6 +2091,9 @@ export async function tacticsAction(ctx: ServiceContext, body: Record<string, un
     case "panel_prepare_examples": return panelUpdateAction(ctx, signal, true);
     case "open_gate": return openGateAction(ctx, body, signal);
     case "side_status": return sideStatusAction(ctx, signal);
+    case "intraday_get": case "intraday_save": case "intraday_status": case "intraday_cancel":
+    case "intraday_live": case "intraday_run": case "intraday_solo": case "intraday_prepare":
+      return (await import("./tactic_intraday.ts")).intradayAction(ctx, body, signal);
     default:
       if (typeof body.action === "string" && body.action.startsWith("mode_") && tacticsModeHooks.act) return tacticsModeHooks.act(ctx, body, signal);
       return fail("不支持的战法操作");
