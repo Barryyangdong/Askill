@@ -71,6 +71,33 @@ test("详情说明所选战法在这个模式的预算、顺位与适用行情�
   });
 });
 
+test("同版战法占两个顺位时，逐条核对预算、贡献和上下条导航", async () => {
+  await withRenderer(async r => {
+    const { ModeCombination, UsageList } = await r.load(path + "ModeCombination.tsx");
+    const repeated = {
+      name:"双顺位模式", id:"same", version:1,
+      versions:[{spec:{...spec, default_tier:8, max_per_stock:3, tiers:[],
+        strategies:[1, 2].map(lot => ({...spec.strategies[0], ref:old, lot, gate:{mode:"always", items:[]}})),
+      }}],
+      refs:[0, 1].map(index => ({...old, index, enabled:true, state:"stale", latest_version:2})),
+    };
+    const contributions = [1, 0].map(index => ({index, id:old.id, version:1, bought:index + 3, pnl:index ? -89 : 123}));
+    const args = {...props, mode:repeated, contributions, detail:old};
+    const firstSlot = r.html(ModeCombination, {...args, detailIndex:0});
+    assert.match(textOf(firstSlot), /战法详情 1 \/ 2.*单只预算 10%.*第 1 位.*买入 3 笔 \+123 元/);
+    assert.match(firstSlot, /aria-label="上一条战法" disabled/);
+    const secondSlot = r.html(ModeCombination, {...args, detailIndex:1});
+    assert.match(textOf(secondSlot), /战法详情 2 \/ 2.*单只预算 20%.*第 2 位.*买入 4 笔 -89 元/);
+    assert.match(secondSlot, /aria-label="下一条战法" disabled/);
+    assert.doesNotMatch(secondSlot, /\+123 元|严格条件2/);
+    const hidden = textOf(r.html(ModeCombination, {...args, detailIndex:1, hide:true}));
+    assert.match(hidden, /买入 4 笔 ••••/);
+    assert.doesNotMatch(hidden, /-89 元|\+123 元/);
+    const uses = r.html(UsageList, {strategy:old, view:{...view, modes:[repeated]}});
+    assert.match(textOf(uses), /使用这条战法的模式 1 双顺位模式 我的 第 1、2 位/);
+  });
+});
+
 test("混合条件不显示行情预览，未启用及失效战法留在卡片上，单条战法展开规则", async () => {
   await withRenderer(async r => {
     const { ModeCombination } = await r.load(path + "ModeCombination.tsx");

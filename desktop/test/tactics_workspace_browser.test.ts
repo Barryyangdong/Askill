@@ -54,7 +54,12 @@ test("模式和战法库切换保留版本、行情预览和未保存草稿，�
     const spec = examples.presets.find(p => p.id === "wujiang_halfway")!.spec;
     const mode = { id:"rotation", problems:[], book:null, last_run:null, name:spec.name, version:2, versions:[{version:2, spec}], example:{key:"wujiang_halfway"},
       refs:spec.strategies.map((s,index) => ({...s.ref, index, name:presets.find(p => p.id === s.ref.id)!.tactic.name, enabled:true, state:"ok"})) };
-    const view = {presets, examples:[mode], modes:[], indicators:[], tactics:[], running:[], errors:[], panel:null};
+    const oldRef = {kind:"preset", id:"archived-test"};
+    const oldPreset = {...presets[0]!, ...oldRef, archived:true, tactic:{...presets[0]!.tactic, name:"旧版条件"}};
+    const oldMode = {...mode, id:"old", name:"旧版组合", example:{key:"old"},
+      refs:[{...oldRef, index:0, name:"旧版条件", enabled:true, state:"ok"}],
+      versions:[{version:2, spec:{...spec, strategies:[{...spec.strategies[0]!, ref:oldRef}]}}]};
+    const view = {presets:[...presets, oldPreset], examples:[mode, oldMode], modes:[], indicators:[], tactics:[], running:[], errors:[], panel:null};
     await page.route("**/api/**", route => {
       const req = route.request();
       if (req.method() === "POST") writes.push(req.postDataJSON()?.action);
@@ -63,7 +68,7 @@ test("模式和战法库切换保留版本、行情预览和未保存草稿，�
     await page.goto(server.resolvedUrls!.local[0]! + "modes-test");
     const byName = (name: string) => page.getByRole("button", {name, exact:true});
     const tiles = page.locator(".mc-tile");
-    await tiles.first().waitFor().catch(async err => { throw new Error(errors.join(" | ") + " " + (await page.locator("body").innerText()).slice(0, 200), {cause:err}); });
+    await tiles.first().waitFor();
     assert.equal(await tiles.count(), spec.strategies.length);
     const bands = page.locator(".mc-scene button");
     await bands.first().click();
@@ -93,14 +98,32 @@ test("模式和战法库切换保留版本、行情预览和未保存草稿，�
     assert.equal(await input.inputValue(), "草稿甲");
     assert.equal(await page.locator(".td-member").count(), 2);
     assert.equal(await slider.inputValue(), "13");
+    const choices = page.locator(".mc-pickgrid button");
+    await choices.nth(2).click();
+    const order = await page.locator(".td-member .td-link").allTextContents();
+    assert.equal(order.length, 3);
+    for (const n of [0, 1, 0, 1]) await choices.nth(n).click();
+    assert.deepEqual(await page.locator(".td-member .td-link").allTextContents(), order);
+    assert.equal(await slider.inputValue(), "13");
     await byName("关闭模式草稿").click();
     await byName("放弃改动").click();
     await page.setViewportSize({width:375,height:820});
     await page.locator(".mw-ms-trigger").click();
     await page.locator(".mw-ms-filter button").first().click();
     await page.locator(".mw-ms-choice").first().click();
-    await tiles.first().waitFor().catch(async err => { throw new Error(errors.join(" | ") + " " + (await page.locator("body").innerText()).slice(0, 200), {cause:err}); });
+    await tiles.first().waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.locator(".mw-ms-trigger").click();
+    await page.locator(".mw-ms-choice").filter({hasText:"旧版组合"}).click();
+    await tiles.filter({hasText:"旧版条件"}).click();
+    await byName("在战法库查看").click();
+    await page.locator(".mw-header .mw-create").click();
+    await byName("战法库").click();
+    await byName("加入当前草稿").click();
+    await byName("继续编辑").click();
+    await page.locator(".td-member").waitFor();
+    assert.match(await input.inputValue(), /旧版条件/);
+    assert.equal(await byName("保存模式").isEnabled(), true);
     assert.deepEqual(writes, []);
     assert.deepEqual(errors, []);
   } finally {

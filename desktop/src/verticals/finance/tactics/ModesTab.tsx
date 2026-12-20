@@ -68,7 +68,7 @@ export function ModesTab() {
   const [search, setSearch] = useState(defaultSearch);
   const [scope, setFilter] = useState<"all" | "system" | "mine">("all");
   const [selected, setSelected] = useState<StrategyRef | null>(null);
-  const [detail, setDetail] = useState<{ id: string; ref: StrategyRef } | null>(null);
+  const [detail, setDetail] = useState<{ id: string; ref: StrategyRef; index?: number } | null>(null);
   const library = params.get("workspace") === "tactics" && !params.has("simulate");
   const { on: hide } = usePrivacyMode();
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -406,7 +406,8 @@ export function ModesTab() {
           onLibrary={showLibrary} onUse={useInMode}
           onAdd={busy || (mode.example && full) ? undefined : () => adjust(true)}
           onAdjust={busy || (mode.example && full) ? undefined : () => adjust(false)}
-          detail={detail?.id === mode.id ? detail.ref : null} onDetail={ref => setDetail(ref ? { id: mode.id, ref } : null)}/>}
+          detail={detail?.id === mode.id ? detail.ref : null} detailIndex={detail?.index}
+          onDetail={(ref, index) => setDetail(ref ? { id: mode.id, ref, index } : null)}/>}
         {page==="history" && backtest}
         {mode.example && !view.panel?.example_history_problem && view.panel?.example_history_problems?.[mode.example.key] &&
           <Notice>{view.panel.example_history_problems[mode.example.key]}</Notice>}

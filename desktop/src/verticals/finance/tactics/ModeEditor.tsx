@@ -532,8 +532,10 @@ export interface ModeEditorProps {
 }
 
 export function ModeEditor({ desk, title, version, initial, indicators, tactics, presets: allPresets, booking, fromTactic, addedTactic, onRunOnly, gateDefault, settings = DEFAULT_MODE_RUN_SETTINGS, panel, hide, onSave, onClose }: ModeEditorProps) {
-  const presets = useMemo(() => comparisonRows(allPresets, initial.strategies.map(s => s.ref))
-    .map(row => row.preset), [allPresets, initial.strategies]);
+  // refChoices 和 firstModeRef 隐藏未引用的旧预设。仍保留原版定义，供战法库带入的引用校验。
+  const presets = useMemo(() => [
+    ...comparisonRows(allPresets).map(row => row.preset), ...allPresets.filter(p => p.archived),
+  ], [allPresets]);
   const privacy = usePrivacyMode().on;
   const [run, setRun] = useState(settings);
   const [capital, setCapital] = useState(String(settings.capital));
@@ -556,7 +558,7 @@ export function ModeEditor({ desk, title, version, initial, indicators, tactics,
   };
   const [form, setForm] = useState<ModeForm>(()=>desk?.firstToggle ? named(start,toggleCard(start,desk.firstToggle)) : start);
   const [expanded, setExpanded] = useState(desk?.expanded ?? !start.strategies.length);
-  const removed = useRef(new Map<string, { strategy: StrategyForm; index: number }>());
+  const [slots, setSlots] = useState(form.strategies);
   const [tab, setTab] = useState<"quick" | "full">("quick");
   const body = useRef<HTMLDivElement>(null);
   const [errors, setErrors] = useState<TacticError[]>([]);
@@ -571,11 +573,11 @@ export function ModeEditor({ desk, title, version, initial, indicators, tactics,
   const runOnly = !!version && !dirty && !!onRunOnly;
   const canStart = form.strategies.some(s => s.enabled && modeSource(s.ref, tactics, presets));
   const onForm = (next: ModeForm) => {
-    // 临时取消后勾回同一版本，保留已调好的优先级、预算、预留和启动条件。
-    for (const [index, strategy] of form.strategies.entries()) {
-      if (strategy.ref && !next.strategies.some(s => s.key === strategy.key)) {
-        removed.current.set(refKey(strategy.ref), { strategy, index });
-      }
+    // 暂时取消的条目仍占据原顺位。调序只改可见条目，新添加的排在最后。
+    if (desk && next.strategies !== form.strategies) {
+      const visible = new Set(next.strategies.map(s => s.key));
+      const rows = [...next.strategies];
+      setSlots([...slots.map(s => visible.has(s.key) ? rows.shift()! : s), ...rows]);
     }
     setForm(named(form,next));
     setFailed("");
@@ -616,16 +618,19 @@ export function ModeEditor({ desk, title, version, initial, indicators, tactics,
       enabled.reduce((n,s)=>n+Number(s.reserve),0)>10.000000001;
     const refs = form.strategies.flatMap(s => s.ref ? [s.ref] : []);
     const toggle = (ref: StrategyRef) => {
-      const cached = removed.current.get(refKey(ref));
-      if (cached && !refs.some(r => refKey(r) === refKey(ref)) && form.strategies.length < MODE_MAX_STRATEGIES) {
-        const strategies = [...form.strategies];
-        strategies.splice(cached.index, 0, cached.strategy);
-        removed.current.delete(refKey(ref));
-        onForm({ ...form, strategies });
-      } else onForm(toggleCard(form, ref));
+      const same = (s: StrategyForm) => refKey(s.ref) === refKey(ref);
+      if (form.strategies.some(same) || !slots.some(same)) {
+        onForm(toggleCard(form, ref));
+        return;
+      }
+      // 保留原版本、预留仓位与启动条件。同一版本占多个位置时按原顺序恢复。
+      const visible = new Set(form.strategies.map(s => s.key));
+      let remaining = MODE_MAX_STRATEGIES - visible.size;
+      const strategies = slots.filter(s => visible.has(s.key) || (same(s) && remaining-- > 0));
+      onForm({ ...form, strategies });
     };
     const picker = <StrategyPicker view={desk.view} refs={refs} onToggle={toggle} open={desk.open}
-      previousRefs={[...removed.current.values()].flatMap(({ strategy }) => strategy.ref ? [strategy.ref] : [])}
+      previousRefs={slots.flatMap(s => s.ref ? [s.ref] : [])}
       expanded={expanded} onExpand={setExpanded} busy={busy || asking}/>;
     const panelNode = <section className="td-draft" aria-label="模式草稿">
       <header className="td-title"><Layers3 size={18}/><h2>{title}</h2>

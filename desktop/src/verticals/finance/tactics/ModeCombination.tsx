@@ -65,15 +65,18 @@ export function UsageList({ strategy, view, except, onViewMode }: {
   const uses = [...(view.examples ?? []), ...(view.modes ?? [])].flatMap(mode => {
     const spec = mode.versions.at(-1)?.spec;
     if (!spec || mode.id === except) return [];
-    const index = spec.strategies.findIndex(s => refKey(s.ref) === refKey(strategy));
+    const positions = spec.strategies.flatMap((s,i) => refKey(s.ref) === refKey(strategy) ? [i] : []);
+    const index = positions[0];
+    if (index === undefined) return [];
     const s = spec.strategies[index];
     if (!s) return [];
     const {status, note} = refStatus(mode, s, index);
     const body = <>
       <span>{mode.name}<small>{mode.example ? "系统" : "我的"}</small></span>
-      <span>{status || (spec.tiers.length ? "默认档单只 " : "单只 ") + budget(spec, s)}
+      <span>{positions.length > 1 ? "第 " + positions.map(i => i + 1).join("、") + " 位" :
+        status || (spec.tiers.length ? "默认档单只 " : "单只 ") + budget(spec, s)}
         {onViewMode && <ChevronRight size={15} />}</span>
-      {note && <small>{note}</small>}
+      {positions.length === 1 && note && <small>{note}</small>}
     </>;
     return onViewMode
       ? <button key={mode.id} type="button" onClick={() => onViewMode(mode, s.ref)}>{body}</button>
@@ -96,7 +99,9 @@ interface CombinationProps {
   onAdjust?: () => void;
   onUse: (modeId: string, ref: StrategyRef) => void;
   detail: StrategyRef | null;
-  onDetail: (ref: StrategyRef | null) => void;
+  /** 战法库按版本跳转到首次引用。组合内同版可有多个顺位，需定位到具体一条。 */
+  detailIndex?: number;
+  onDetail: (ref: StrategyRef | null, index?: number) => void;
 }
 
 type Bands = NonNullable<ReturnType<typeof breadthBands>>;
@@ -194,10 +199,10 @@ function StrategyDetail({props, spec, bands, preview, items, item}: {
       <div className="mc-line">
         <strong>战法详情</strong>
         <button type="button" className="mc-icon" aria-label="上一条战法" disabled={!prev}
-          onClick={() => prev && onDetail(prev.ref)}><ChevronLeft size={16} /></button>
+          onClick={() => prev && onDetail(prev.ref, prev.index)}><ChevronLeft size={16} /></button>
         <span>{index + 1} / {items.length}</span>
         <button type="button" className="mc-icon" aria-label="下一条战法" disabled={!next}
-          onClick={() => next && onDetail(next.ref)}><ChevronRight size={16} /></button>
+          onClick={() => next && onDetail(next.ref, next.index)}><ChevronRight size={16} /></button>
       </div>
       <button className="mc-link" type="button" autoFocus onClick={() => onDetail(null)}><X size={15} />关闭详情</button>
     </div>
@@ -245,7 +250,8 @@ export function ModeCombination(props: CombinationProps) {
   if (!spec) return <p role="alert">找不到模式规则，无法显示战法组合。</p>;
   const bands = breadthBands(spec), band = bands?.[preview];
   const items = modeItems(spec, band, props);
-  const selected = detail && items.find(s => refKey(s.ref) === refKey(detail));
+  const selected = detail && items.find(s => (props.detailIndex === undefined || s.index === props.detailIndex) &&
+    refKey(s.ref) === refKey(detail));
   return <section className="mc-combo" aria-label={mode.name + "的战法组合"}>
     {selected ? <StrategyDetail props={props} spec={spec} bands={bands} preview={preview} items={items} item={selected} /> : <>
       <Scene spec={spec} bands={bands} preview={preview} onPreview={setPreview} />
@@ -261,8 +267,8 @@ export function ModeCombination(props: CombinationProps) {
           </div>}
       </div>
       <div className="mc-grid" data-few={items.length < 3}>
-        {items.map(({ref, name, card, row, note, flag, active, budget}) =>
-          <button key={refKey(ref)} type="button" className="mc-tile" data-active={active} onClick={() => onDetail(ref)}>
+        {items.map(({ref, index, name, card, row, note, flag, active, budget}) =>
+          <button key={index + ":" + refKey(ref)} type="button" className="mc-tile" data-active={active} onClick={() => onDetail(ref, index)}>
             <span className="mc-title"><TacticMark strategy={ref} />
               <span><strong>{name}{ref.kind === "tactic" && " v" + ref.version}</strong>
                 {card && <small>{subtitle(card)}</small>}</span>

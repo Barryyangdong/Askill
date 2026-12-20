@@ -18,7 +18,7 @@ export function ReportTrail(props: { kind: "mode"; modeId?: string } | { kind: "
   const mode = props.kind === "mode";
   const origin = reportOrigin(search, mode ? props.modeId : undefined);
   const sourceRun = new URLSearchParams(search).get("sourceRun");
-  const links = [{ label: "交易模式", to: "/modes" + (origin.size ? "?" + origin : "") }];
+  const links = [{ label: origin.get("workspace") === "tactics" ? "战法库" : "交易模式", to: "/modes" + (origin.size ? "?" + origin : "") }];
   if (!mode) {
     // 仅接受服务端生成的模式回测编号，永远不将来源参数当作跳转地址。
     if (origin.has("m") && sourceRun && /^\d{8}-\d{6}-[a-f0-9]{6}$/.test(sourceRun)) {
@@ -54,8 +54,11 @@ export function ModeReturn({ target, settings }: { target: TodayTarget; settings
     ? r.kind === "preset" && r.id === target.preset
     : r.kind === "tactic" && r.id === target.tactic_id && r.version === target.version);
   const id = encodeURIComponent(source.id);
+  // 报告路径保留来源工作区，直接查看引用模式时只带该模式及原页签、日期。
+  const modeOrigin = new URLSearchParams(origin);
+  modeOrigin.delete("workspace");
   return <>
-    {exists ? <Link className="ts-jump" to={"/modes?" + origin}>查看「{source.name}」</Link>
+    {exists ? <Link className="ts-jump" to={"/modes?" + modeOrigin}>查看「{source.name}」</Link>
       : <Link className="ts-jump" to={draft + "&addTo=" + id}>加入「{source.name}」</Link>}
     <Link className="text-2" to={draft}>另建模式</Link>
   </>;

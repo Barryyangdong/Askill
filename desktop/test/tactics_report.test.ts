@@ -390,13 +390,17 @@ test("独立战法报告按地址匹配个人模式和战法版本，找不到�
     client.setQueryData(tacticsViewQuery.queryKey, {
       modes:[{id:"m1", name:"其他组合", refs:[]}, own], examples:[{id:"system", example:{}, name:"系统组合", refs:[]}],
     });
-    const draw = (id: string, version = 3) => r.html(() => createElement(MemoryRouter,
-      { initialEntries: ["/modes/report/record?m=" + id + "&pane=rules"] },
+    const draw = (id: string, version = 3, extra = "") => r.html(() => createElement(MemoryRouter,
+      { initialEntries: ["/modes/report/record?m=" + id + "&pane=rules" + extra] },
       createElement(TacticReportBody, { load:{state:"ready",record:record({owner:{kind:"tactic",id:"t1",version}})} })), {}, {client});
     const current = draw("m2");
     assert.match(textOf(current), /查看「我的组合」.*另建模式/);
     assert.match(current, /href="\/modes\?m=m2&amp;pane=rules"/);
     assert.doesNotMatch(current, /addTo=|其他组合/);
+    const library = draw("m2", 3, "&workspace=tactics&date=2026-12-18");
+    assert.match(library, /href="\/modes\?m=m2&amp;workspace=tactics&amp;pane=rules&amp;date=2026-12-18"[^>]*>战法库<\/a>/);
+    assert.match(library, /href="\/modes\?m=m2&amp;pane=rules&amp;date=2026-12-18"[^>]*>查看「我的组合」<\/a>/);
+    assert.match(library, /href="\/modes\?m=m2&amp;workspace=tactics&amp;pane=rules&amp;date=2026-12-18&amp;tactic=t1&amp;version=3"[^>]*>战法详情<\/a>/);
     const other = draw("m2", 2);
     assert.match(textOf(other), /加入「我的组合」/);
     assert.match(other, /simulate=t1&amp;version=2.*&amp;m=m2&amp;pane=rules&amp;addTo=m2/);
