@@ -5,27 +5,36 @@ import { StockLink } from "@/components/StockLink";
 import { InfoTip } from "../review/blocks/InfoTip";
 import { hhmm, rate, signed, pctColor, safeArray, finite } from "./format";
 import type { FeedbackCell, FeedbackDetail, ThemeNode, ThemeTree } from "./types";
+// 分板位反馈的格子样式（rd-*）：复盘和盯盘都用 FeedbackGrid，样式跟着组件走
+import "./reviewDetails.css";
 
 const groups = ["晋级涨停", "收红", "小跌", "跌超5%", "跌停"] as const;
-type Cell = { tier: string; group: typeof groups[number] };
+type Group = typeof groups[number];
+type Cell = { tier: string; group: Group };
 
-/** Click a recorded cohort to see its actual members. Counts never depend on the detail subset. */
-export function FeedbackGrid({tiers, matrix, details}: {
+/**
+ * Click a recorded cohort to see its actual members. Counts never depend on the detail subset.
+ * labels / rateLabel：盯盘按时段换列名（竞价「高开 / 平低开」「高开率」、盘中「红盘」），格子和明细仍按五档的键对；
+ * totals：板位旁边写昨日涨停多少只（含还没行情的）；不给就写进了格子的只数。fill：明细撑满面板剩下的高度（盯盘看板）。
+ */
+export function FeedbackGrid({tiers, matrix, details, labels, rateLabel = "晋级率", totals, fill = false}: {
   tiers: string[]; matrix:Record<string, FeedbackCell>; details:FeedbackDetail[];
+  labels?: Record<Group, string>; rateLabel?: string; totals?: Record<string, number>; fill?: boolean;
 }) {
   const [cell, set] = useState<Cell | null>(null);
+  const name = (g: string) => labels?.[g as Group] ?? (g === "晋级涨停" ? "晋级" : g);
   const shown = cell ? details.filter(d => d.prev_tier === cell.tier && d.result === cell.group) : details;
-  return <div className="rd-feedback">
+  return <div className={fill ? "rd-feedback rd-feedback-fill" : "rd-feedback"}>
     <div className="rd-matrix" role="group" aria-label="昨日板位与今日结果">
-      <div><span>昨板</span>{groups.map(g=><span key={g}>{g === "晋级涨停" ? "晋级" : g}</span>)}<span>晋级率</span></div>
+      <div><span>昨板</span>{groups.map(g=><span key={g}>{name(g)}</span>)}<span>{rateLabel}</span></div>
       {tiers.map(tier => {
         const row = matrix[tier]!;
-        return <div key={tier}><b>{tier} <small>{row.合计}</small></b>
+        return <div key={tier}><b>{tier} <small>{totals?.[tier] ?? row.合计}</small></b>
           {groups.map((group,i) => {
             const n = row[group];
             const selected = cell?.group === group && cell.tier === tier;
-            return <button type="button" key={group} aria-label={tier+" · "+group+" "+(n ?? "—")+" 家"}
-              title={tier+" · "+group+" / "+row.合计} aria-pressed={selected} disabled={!n || !details.length}
+            return <button type="button" key={group} aria-label={tier+" · "+name(group)+" "+(n ?? "—")+" 家"}
+              title={tier+" · "+name(group)+" / "+row.合计} aria-pressed={selected} disabled={!n || !details.length}
               style={n && row.合计 ? {backgroundColor:"hsl(var("+(i<2?"--up":"--down")+") / "+(.11+.51*n/row.合计)+")"} : undefined}
               onClick={()=>set(selected ? null : {tier, group})}>{n ?? "—"}</button>;
           })}
@@ -34,10 +43,10 @@ export function FeedbackGrid({tiers, matrix, details}: {
       })}
     </div>
     {details.length > 0 && <div className="rd-individual">
-      <header>{cell ? <button type="button" onClick={()=>set(null)}>{cell.tier} · {cell.group} <X size={12}/></button> : "个股明细"}<span>{shown.length} 只 · 涨幅升序</span></header>
+      <header>{cell ? <button type="button" onClick={()=>set(null)}>{cell.tier} · {name(cell.group)} <X size={12}/></button> : "个股明细"}<span>{shown.length} 只 · 涨幅升序</span></header>
       <div tabIndex={0} aria-label="板位反馈明细">
-        {shown.map(d=><div className="rd-pair" key={d.code} title={[d.name,d.code,d.prev_tier,d.result,d.sector].join(" · ")}>
-          <StockLink code={d.code} name={d.name}/><span>{d.prev_tier}</span><b className={pctColor(d.ret)}>{signed(d.ret)}</b><span>{d.result}</span><span>{d.sector}</span>
+        {shown.map(d=><div className="rd-pair" key={d.code} title={[d.name,d.code,d.prev_tier,name(d.result),d.sector].join(" · ")}>
+          <StockLink code={d.code} name={d.name}/><span>{d.prev_tier}</span><b className={pctColor(d.ret)}>{signed(d.ret)}</b><span>{name(d.result)}</span><span>{d.sector}</span>
         </div>)}
         {!shown.length && <small>该分组暂无个股明细</small>}
       </div>

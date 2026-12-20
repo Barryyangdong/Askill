@@ -239,3 +239,6 @@ button.watch-theme-pick:hover { text-decoration: underline; text-underline-offse
 @container watch-shell (min-width:990px) {
   .watch-shell .today-band { grid-template-columns:repeat(7,minmax(0,1fr)) }
 }
+/* 分板位反馈：格子在上，个股明细撑满格子剩下的高度 */
+.watch-panel-body .panel-board:has(> .live-feedback-body), .imm-content .panel-board:has(> .live-feedback-body) { display: flex; flex-direction: column; height: 100%; }
+.watch-panel-body .panel-board > .live-feedback-body, .imm-content .panel-board > .live-feedback-body { flex: 1; min-height: 0; }

@@ -6,6 +6,8 @@
 .rd-matrix {display:grid;gap:2px;overflow:auto}
 .rd-matrix>div {display:grid;grid-template-columns:1.25fr repeat(5,1fr) 1.28fr;align-items:center;text-align:center;gap:2px;min-width:314px}
 .rd-matrix>div:first-child {font-size:.9em;color:hsl(var(--text-3))}
+.rd-matrix>div:first-child>span {white-space:nowrap}
+@container (max-width:360px) {.rd-matrix>div:first-child {font-size:.8em}}
 .rd-matrix b {color:hsl(var(--text-1));font-weight:550;text-align:left;white-space:nowrap}
 .rd-matrix small {font-weight:400;color:hsl(var(--text-3))}
 .rd-matrix button {min-height:23px;line-height:1.3;background:hsl(var(--bg-2));color:hsl(var(--text-1));border-radius:3px}
@@ -84,3 +86,7 @@
  .rd-first-scroll tr>*:first-child .text-micro {display:none}
  .rd-first-scroll table {min-width:690px}
 }
+/* 盯盘看板里的分板位反馈：格子在上，个股明细撑满面板剩下的高度 */
+.rd-feedback-fill {height:100%;grid-template-rows:auto minmax(0,1fr)}
+.rd-feedback-fill .rd-individual {display:flex;flex-direction:column;min-height:0}
+.rd-feedback-fill .rd-individual>div {flex:1;min-height:48px;max-height:none}

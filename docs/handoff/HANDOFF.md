@@ -122,6 +122,11 @@
 - 对话助手的「盘面速查」（`finance/assistant_market.ts`，经 `Plugin.assistantTools` 插槽接入）只回点名的题材、个股、读数那几行；`tool_present.ts` 取数默认给 `extra.text` 摘要，带 `detail: { match, limit }` 才给匹配的明细行；研究的 `read_run_file` 读取数文件给压缩后的文本（`compactEnvelopeText`），第一行是读取信息。
 - 题材树每个题材多一项 `broken_members`（「炸 N」是哪几只，和个数同一口径）；旧存档没有这一项。
 
+## 2026-12-21 盯盘、今日速览加「昨日涨停 · 分板位反馈」（分支 feat/live-board-feedback，搬自网站版 e7422d14）
+- 来自用户建议：竞价时就想看复盘那张「昨日强势股分板位反馈」。前端 `shortline/liveFeedback.ts`（纯计算）和 `LiveFeedbackPanel.tsx`：和复盘 `feedback_matrix` 同分档、同样本（不含昨日炸板），用盯盘轮询的逐只报价现算，列名按竞价 / 盘中 / 收盘换；后端梯队行多一项 `limit`（`watch.ts` 的 `priceAtLimit`，不分时段），回放帧同记，旧帧按幅度推算。
+- 默认看板「盘中结构」第一行，前后端默认版面同步；今日速览竞价、盘中把它放最前；竞价 09:25 快照存下之前，首屏一句话改用逐只竞价报价现算（`glance.ts` 的 `auctionNow`）。盯盘总览不再给语音开关占格（`atlas/watch.ts` 的 `ATLAS_SKIP`），保持 6 × 6。
+- 和网站版的差别：本地没有游客固定数据，`panelViews` 里游客那一段不搬；本地速览没有资讯卡，只把它插到竞价、盘中两段最前。2026-12-18 收盘读数与复盘定稿表逐格对过。
+
 ## 用户的偏好（项目主人是产品经理，用中文沟通）
 - 界面气质：扁平、极简、高级、有科技感、带一点炫酷，参考苹果和谷歌的克制；不要 AI 味（渐变铺色、光晕堆叠、emoji、胶囊按钮、仪表盘或粒子装饰、营销腔文案）。详见 `design-brief.md`。
 - 复盘要两种模式并存且都做深：非全屏是上下滚动的信息流；全屏“沉浸式”是大屏看板，不对面板做取舍，全部面板靠场景编排纳入。详见 `review-modes-spec.md`。

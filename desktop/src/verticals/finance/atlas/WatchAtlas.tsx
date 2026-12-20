@@ -4,7 +4,6 @@ import { useReplayStore } from "../shortline/watch/stores";
 import { minuteToPos } from "../shortline/watch/replay";
 import { useChartTarget } from "../shortline/watch/ChartPanels";
 import { useThemePicks, useWatchDetail } from "../shortline/watch/themesData";
-import { useVoiceStore } from "../shortline/useVoiceAlerts";
 import { cutSeries } from "../shortline/watch/frameViews";
 import { todayPanelMeta } from "../shortline/todayBoard";
 import { PANEL_ICONS, renderWatchPanel } from "../shortline/watch/panelViews";
@@ -19,7 +18,6 @@ function Linked({
   ...props
 }: AtlasControls & { data: WatchData; selection: Picked; onSelect: (p: Picked) => void }) {
   const market = useMemo(() => watchMarket(data), [data]);
-  const voice = useVoiceStore((s) => s.settings.on);
   const picks = useThemePicks((s) => s.themes);
   const hydrate = useThemePicks((s) => s.hydrate);
   useEffect(() => {
@@ -73,7 +71,6 @@ function Linked({
       const watch = data.poll.data.watchlist;
       return { ...p, empty: watch.length ? "自选 " + watch.length + " 只" : "暂无自选股" };
     }
-    if (p.id === "voice") return { ...p, empty: market.replay ? "回放不播报" : voice ? "已启用播报" : "播报已关闭" };
     if (p.id === "watchThemes" || p.id === "themeOverview")
       return { ...p, empty: picks.length ? "自选 " + picks.length + " 个题材" : "未选题材" };
     return p;

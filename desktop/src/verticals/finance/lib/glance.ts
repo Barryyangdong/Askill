@@ -8,6 +8,7 @@ import type { CalendarEvent } from "./calendar.ts";
 import type { DeskItem } from "../../../../../orchestrator/src/finance/contract/news.ts";
 import type { GateData, IntradayResult, WatchAlert, WatchView } from "../shortline/watchTypes.ts";
 import { nowReading } from "../shortline/todayReadings.ts";
+import { feedbackTotals, liveFeedback } from "../shortline/liveFeedback.ts";
 
 export type GlanceStage = "pre" | "auction" | "live" | "closed" | "rest";
 export const GLANCE_STAGE_TEXT: Record<GlanceStage, string> = { pre: "盘前", auction: "集合竞价", live: "盘中", closed: "收盘后", rest: "休市" };
@@ -52,6 +53,36 @@ export interface HeroInput {
   settled?: { date: string; limit_up: number | null; highest_board: number | null; broken_rate: number | null; settled?: boolean | null } | null;
 }
 
+const median = (xs: number[]): number | null => {
+  if (!xs.length) return null;
+  const s = [...xs].sort((x, y) => x - y), mid = s.length >> 1;
+  return Math.round((s.length % 2 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2) * 100) / 100;
+};
+
+/**
+ * 竞价时 09:25 那张快照还没存：用盯盘 3 秒一轮的逐只竞价报价现算（和「昨日涨停 · 分板位反馈」同一份），写明定格前会变。
+ * 一只竞价报价都没有时 null（照旧写「还没存到」）。
+ */
+export function auctionNow(v: WatchView | null): GlanceHero | null {
+  const f = liveFeedback(v);
+  if (!f || f.stage !== "auction" || !f.priced) return null;
+  const all = feedbackTotals(f);
+  const mid = median(f.details.map((d) => d.ret));
+  const topBoard = Math.max(...f.details.map((d) => Number(d.board) || 1));
+  const top = [...f.details].filter((d) => (Number(d.board) || 1) === topBoard).sort((x, y) => y.ret - x.ret)[0] ?? null;
+  const clock = v?.clock?.slice(0, 5) ?? "";
+  return {
+    sentence: `竞价 ${clock}：昨日涨停股中位 ${signed(mid)}，高开 ${pct(all.晋级率)}（取到 ${f.priced}/${f.total} 只，09:25 定格前会变）`.replace("竞价 ：", "竞价："),
+    dateNote: null,
+    cells: [
+      { label: "竞价中位", text: signed(mid), tone: tone(mid) },
+      { label: "高开占比", text: pct(all.晋级率) },
+      { label: "低开超 5%", text: `${all["跌超5%"] + all.跌停} 只` },
+      { label: top ? `最高标 ${top.name}` : "最高标", text: signed(top?.ret), tone: tone(top?.ret) },
+    ],
+  };
+}
+
 /** 首屏：一句话 + 三四个读数。都是盯盘那几份读数里取的，取不到写「—」并在句子里说清楚 */
 export function glanceHero({ stage, v, r, gate, gateDay, settled }: HeroInput): GlanceHero {
   const today = v?.date ?? null;
@@ -70,6 +101,10 @@ export function glanceHero({ stage, v, r, gate, gateDay, settled }: HeroInput): 
 
   if (stage === "auction") {
     const a = r?.auction?.cohort ?? null;
+    if (!(a && fin(a.median))) {
+      const now = auctionNow(v);
+      if (now) return now;
+    }
     const top = a?.top_boards?.[0] ?? null;
     return {
       sentence: a && fin(a.median)

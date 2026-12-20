@@ -57,8 +57,8 @@ test("涨幅按上一交易日分钟池的收盘价算，涨跌停价按板块�
 test("回填帧补上昨日梯队、题材涨停每栏的票（首封不晚于这一分钟）、昨日风向标；approx 写明来自分钟池", () => {
   const out = poolEnrich(frame("10:30"), DAY, today, prevPool, todayLadder, prevLadder, history);
   assert.deepEqual(out.cohort, { sample_date: PREV, rows: [
-    { code: "600001", name: "甲股份", boards: 2, label: "2板", sector: "机器人", price: 11, pct: 10, at_limit: true },
-    { code: "000002", name: "乙科技", boards: 1, label: "首板", sector: "机器人", price: 18, pct: -10, at_limit: false },
+    { code: "600001", name: "甲股份", boards: 2, label: "2板", sector: "机器人", price: 11, pct: 10, at_limit: true, limit: "up" },
+    { code: "000002", name: "乙科技", boards: 1, label: "首板", sector: "机器人", price: 18, pct: -10, at_limit: false, limit: "down" },
   ] });
   const cols = out.board!.themes!;
   assert.equal(cols.total_limit_up, 1, "14:00 才封的那只 10:30 还不在");

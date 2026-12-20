@@ -139,7 +139,7 @@ export function frameViews(fv: ReplayFrameView, liveThemes: WatchThemesView | nu
   const phase = minute < 9 * 60 + 30 ? "auction" as const : minute < 11 * 60 + 30 ? "morning" as const : minute < 13 * 60 ? "lunch" as const : minute < 15 * 60 ? "afternoon" as const : "closed" as const;
   const stamp = `${date.replaceAll("-", "")}${frame.t.replace(":", "")}00`;
   const poolRow = (r: { code: string; name: string; price: number | null; pct: number | null }): WatchRow => ({ code: r.code, name: r.name, price: r.price, pct: r.pct, amount_yuan: null, quote_time: r.price == null ? null : stamp, today: r.price != null });
-  const cohortRows: LadderWatchRow[] | null = frame.cohort ? frame.cohort.rows.map(r => ({ ...poolRow(r), boards: r.boards, label: r.label, sector: r.sector, at_limit: r.at_limit })) : null;
+  const cohortRows: LadderWatchRow[] | null = frame.cohort ? frame.cohort.rows.map(r => ({ ...poolRow(r), boards: r.boards, label: r.label, sector: r.sector, at_limit: r.at_limit, ...(r.limit !== undefined ? { limit: r.limit } : {}) })) : null;
   const poll: WatchView = {
     date, clock, phase, phase_label: "回放", trading_day: true, detecting: false, poll_ms: 60_000, quote_day: date,
     holdings: (frame.pool?.holdings ?? []).map(r => ({ ...poolRow(r), pnl_pct: null })),
@@ -187,7 +187,7 @@ export function frameViews(fv: ReplayFrameView, liveThemes: WatchThemesView | nu
 /** 回放时这个面板要的东西帧里有没有（只管盯盘轮询那一路的几个面板；其余面板的缺口写在各自那一块的 reason 里）。有 → null */
 export function panelFrameGap(panelId: string, frame: ReplayFrame): string | null {
   switch (panelId) {
-    case "liveLadder": case "ladderNames": case "auctionTop":
+    case "liveLadder": case "ladderNames": case "auctionTop": case "boardFeedback":
       return frame.cohort ? null : frameGap(frame, "昨日涨停股逐只的报价");
     case "pool": case "watchStocks":
       return frame.pool || frame.cohort ? null : frameGap(frame, "自选和行情池的报价");

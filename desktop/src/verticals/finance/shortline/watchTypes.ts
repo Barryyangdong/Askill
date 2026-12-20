@@ -7,7 +7,11 @@ export type Phase = "weekend" | "pre_open" | "auction" | "morning" | "lunch" | "
 export type AlertKind = "急拉" | "急跌" | "封板" | "开板";
 export interface WatchAlert { ts: string; code: string; name: string; kind: AlertKind; change_pct: number | null; price: number | null; pct: number | null; msg: string; sources: string[] }
 export interface WatchRow { code: string; name: string; price: number | null; pct: number | null; amount_yuan: number | null; quote_time: string | null; today: boolean }
-export interface LadderWatchRow extends WatchRow { boards: number; label: string; sector: string; at_limit: boolean | null }
+/**
+ * at_limit：封住没有（只在连续竞价和收盘后判，竞价、午休是 null）；
+ * limit：此刻在涨停价 / 跌停价上（行情源给的当天涨跌停价，不分时段，竞价里碰到也算；报价不是行情日的是 null）。旧数据没有 limit。
+ */
+export interface LadderWatchRow extends WatchRow { boards: number; label: string; sector: string; at_limit: boolean | null; limit?: "up" | "down" | null }
 export interface WatchView {
   personal_unavailable?: boolean;
   updating?: boolean;
@@ -426,7 +430,7 @@ export interface ReplayFrame {
   /** 实时连板天梯：今天的涨停梯队和每只此刻的价格、涨幅、在不在涨停价 */
   board_ladder?: { date: string; settled: boolean; total: number; levels: { boards: number; stocks: ReplayLadderStock[] }[] } | null;
   /** 昨日梯队（上一交易日的涨停股）此刻的报价：实时连板天梯、昨日梯队、竞价最强回放时用 */
-  cohort?: { sample_date: string; rows: { code: string; name: string; boards: number; label: string; sector: string; price: number | null; pct: number | null; at_limit: boolean | null }[] } | null;
+  cohort?: { sample_date: string; rows: { code: string; name: string; boards: number; label: string; sector: string; price: number | null; pct: number | null; at_limit: boolean | null; limit?: "up" | "down" | null }[] } | null;
   /** 行情池：自选和持有的票此刻的公开报价（不带股数、成本）。只在本机，不进 AI */
   pool?: { personal: true; watch: ReplayPoolRow[]; holdings: ReplayPoolRow[] } | null;
   /** 开仓读数全文（打分明细、绝对规则） */

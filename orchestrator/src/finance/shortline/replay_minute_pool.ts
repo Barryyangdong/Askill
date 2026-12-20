@@ -160,7 +160,7 @@ export function poolEnrich(frame: ReplayFrame, date: string, pool: MinutePool | 
   if (prev && !frame.cohort) {
     const rows: ReplayCohortRow[] = prev.levels.flatMap((lv) => lv.stocks.map((s) => {
       const q = quote(s.code, s.name);
-      return { code: s.code, name: s.name, boards: s.boards, label: s.label, sector: s.tags[0] ?? "", price: q.price, pct: q.pct, at_limit: q.price === null ? null : q.limit === "up" };
+      return { code: s.code, name: s.name, boards: s.boards, label: s.label, sector: s.tags[0] ?? "", price: q.price, pct: q.pct, at_limit: q.price === null ? null : q.limit === "up", limit: q.price === null ? null : q.limit };
     }));
     out.cohort = { sample_date: prev.date, rows };
   } else if (!prev) approx.push("上一交易日的连板天梯没取到，昨日梯队补不上");

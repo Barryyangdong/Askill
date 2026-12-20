@@ -14,6 +14,7 @@ import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { DataState } from "@/components/ui/DataState";
 import { BreadthPanel } from "../BreadthPanel";
 import { Auction, Checks, PathTable } from "../IntradayTab";
+import { LiveFeedbackPanel } from "../LiveFeedbackPanel";
 import { TodayStatusBar } from "../LiveTab";
 import { AuctionTop, ClosedProgress, LadderNames, LiveBand, PathChart, PlanList, YesterdaySummary } from "../TodayDesk";
 import { todayPanelMeta, type WatchPanelIcon } from "../todayBoard";
@@ -56,6 +57,7 @@ export const PANEL_VIEWS: Record<string, View> = {
   auction: d => (d.r ? <Auction snap={d.r.auction} reason={d.r.auction_reason} basisLabel={d.r.basis_labels.open} /> : waiting(d, "昨日涨停股 · 竞价强弱")),
   auctionTop: d => <AuctionTop v={d.poll.data} />,
   ladderNames: d => <LadderNames v={d.poll.data} sortByPct={d.stage === "auction"} />,
+  boardFeedback: d => <LiveFeedbackPanel v={d.poll.data} />,
   close: d => <ClosedProgress v={d.poll.data} r={d.r} />,
   band: d => (d.poll.data || d.r ? <LiveBand v={d.poll.data} r={d.r} /> : waiting(d, "盘中读数")),
   liveLadder: d => <LinkedLiveLadder v={d.poll.data} />,

@@ -8,7 +8,7 @@ import "../src/finance/register.ts";
 import "../src/finance/register_tasks.ts";
 import { ServiceError, ledgerSnapshot, ledgerUpsert, ledgerRemove, type ServiceContext } from "../src/service.ts";
 import {
-  COOLDOWN_MS, alertsFile, detect, pnlPct, inSessionQuote, loadAlerts, myStocks, newDetectState, phaseOf, pollMsOf, resetWatchState,
+  COOLDOWN_MS, alertsFile, detect, pnlPct, inSessionQuote, priceAtLimit, loadAlerts, myStocks, newDetectState, phaseOf, pollMsOf, resetWatchState,
   shortlineWatchAct, shortlineWatchAlerts, sourceLabels, sourcesOf, wquotesOf, type WQuote,
 } from "../src/finance/shortline/watch.ts";
 import { listViews } from "../src/views.ts";
@@ -162,6 +162,19 @@ test("行情读取:只认 6 位个股;成交额万元换成元;行情时间必�
   assert.equal(inSessionQuote(q("202610121000"), DAY, "morning"), false, "格式不对");
 });
 
+test("在不在涨跌停价(分板位反馈用):按行情源给的当天涨跌停价比,不分时段;报价不是行情日的、没有涨跌停价的不说", () => {
+  const q = (price: number | null, time = "20261012092230", up: number | null = 11, down: number | null = 9): WQuote =>
+    ({ name: "", price, pct: 0, amount_yuan: null, limit_up: up, limit_down: down, quote_time: time });
+  const ymd = DAY.replaceAll("-", "");
+  assert.equal(priceAtLimit(q(11), ymd), "up", "竞价里的价位碰到涨停价也算(页面写成竞价涨停)");
+  assert.equal(priceAtLimit(q(9), ymd), "down");
+  assert.equal(priceAtLimit(q(10.99), ymd), null, "差一分钱不算");
+  assert.equal(priceAtLimit(q(11, "20261009150003"), ymd), null, "上一场的报价不冒充");
+  assert.equal(priceAtLimit(q(11, undefined, null, null), ymd), null);
+  assert.equal(priceAtLimit(q(null), ymd), null);
+  assert.equal(priceAtLimit(undefined, ymd), null);
+});
+
 test("名单:持仓和自选只要 A 股(B 股、港美股不进);每只票带上为什么在名单里", async () => {
   const ctx = tmpCtx();
   try {
@@ -210,7 +223,7 @@ test("盘中轮询:持仓 / 梯队每次现取,大票 30 秒一次;3 分钟内�
     assert.deepEqual(v1.holdings.map((h) => [h.code, h.price, h.pct, h.pnl_pct]), [["000001", 10, 1, 100]]);
     assert.ok(!("shares" in v1.holdings[0]!) && !("cost" in v1.holdings[0]!), "持仓只列价格涨跌,不带股数成本");
     assert.deepEqual(v1.watchlist, [], "B 股不进");
-    assert.deepEqual(v1.ladder!.rows.map((r) => [r.code, r.label, r.at_limit]), [["600825", "4板", true], ["000001", "首板", false]]);
+    assert.deepEqual(v1.ladder!.rows.map((r) => [r.code, r.label, r.at_limit, r.limit]), [["600825", "4板", true, "up"], ["000001", "首板", false, null]]);
     assert.equal(v1.turnover!.date, PREV, "昨日成交额前十按梯队的样本日取");
     assert.deepEqual(v1.turnover!.rows.map((r) => r.code), ["300750"]);
     assert.equal(v1.bigcap!.total, 60);
@@ -293,6 +306,7 @@ test("竞价和午休的报价不进比较(VA 同口径):午休只清价格基�
     const lunch = await poll(ctx, w, c);
     assert.deepEqual([lunch.phase, lunch.detecting, lunch.poll_ms], ["lunch", false, 15000]);
     assert.equal(atLimit(lunch), null, "午休时不说封没封");
+    assert.equal(lunch.ladder!.rows.find((r) => r.code === "000001")!.limit, "up", "在不在涨停价不分时段(分板位反馈按时段换说法)");
     c.set("13:00:10");
     w.prices["000001"] = { price: 10.8, limit_up: 11, time: "20261012130008" };
     assert.deepEqual((await poll(ctx, w, c)).alerts.map((a) => a.kind), ["开板"], "上午封板、午后一开盘就炸:封板状态午休时保留,要报开板");
