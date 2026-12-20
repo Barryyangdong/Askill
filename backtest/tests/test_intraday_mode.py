@@ -6,6 +6,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from backtest.tests.test_tactics_support import make_days
+from backtest.tactics import columnar
 from backtest.tactics.intraday_mode import settings
 from backtest.tactics.intraday_strategy import MarketDay, trial_winners, initial
 from backtest.tactics.intraday_market import Market
@@ -49,6 +51,58 @@ def sample(n=70):
     for key, value in dict(name="行情样本", board="main", up=11, dn=9, xr=1).items():
         s.getters[key] = lambda i, j, v=value: v
     return s
+
+
+def lhb_store(first=True, missing=()):
+    days = make_days(70, {code: {} for code in CODES[:2]})
+    col = days[0]["cols"].index("lhb")
+    for i, day in enumerate(days):
+        # 第 68 日决策只可使用索引 63 至 67。当天及次日也上榜，检验无前视。
+        day["rows"][0][col] = first if i == 0 else i in (62, 63, 67, 68, 69)
+        day["rows"][1][col] = i == 66
+        if i in missing:
+            for row in day["rows"]:
+                row[col] = None
+    days[65]["rows"].pop()  # 缺一只证券，与在场证券的龙虎榜未归档区分。
+    return columnar.Store.from_days(days)
+
+
+@pytest.mark.parametrize(
+    "first, missing, counts, warning",
+    [
+        (False, (), [2, 1], False),  # 正常布尔列
+        (True, (62,), [2, 1], False),  # 字典中 True 编号为 0，缺失在窗口外
+        (False, (68, 69), [2, 1], False),  # 当日及以后未归档
+        (None, (63,), [1, 1], True),
+        (True, (67,), [1, 1], True),
+        (False, (66,), [2, 0], True),
+        (None, range(70), [0, 0], True),
+    ],
+)
+def test_lhb_columnar_history(tmp_path, monkeypatch, first, missing, counts, warning):
+    monkeypatch.setenv("VRA_DATA_ROOT", str(tmp_path))
+    store = lhb_store(first, missing)
+    assert store.kinds["lhb"] == ("j" if missing else "b")
+    market = Market(store)
+    expected = [-1 if i in missing else int(i in (63, 67)) for i in range(63, 68)]
+    assert market.a["lhb"][63:68, 0].tolist() == expected
+    features = MarketDay(market, market.days[68]).features
+    assert features["lhb"].tolist() == counts
+    assert any("龙虎榜" in text for text in market.warnings) is warning
+
+
+def test_attach_keeps_decoded_lhb_history(tmp_path, monkeypatch):
+    monkeypatch.setenv("VRA_DATA_ROOT", str(tmp_path))
+    store = lhb_store(missing=(64,))
+    day = store.days[68]
+    market = Market(store)
+    quotes = {k: dict(o=10, pc=10, st=False, halt=False) for k in store.codes}
+    market.attach(SimpleNamespace(day=day, quotes=quotes))
+    assert market.days == store.days[3:69]
+    assert market.a["lhb"][-6:-1, 0].tolist() == [1, -1, 0, 0, 1]
+    assert MarketDay(market, day, 925).features["lhb"].tolist() == [2, 1]
+    assert any("龙虎榜" in text for text in market.warnings)
+    assert "lhb" not in store.a and store.getters["lhb"](64, 0) is None
 
 
 @pytest.fixture

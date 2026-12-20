@@ -414,7 +414,10 @@ class MarketDay:
         zb = self.a["zb"][p] > 0
         lb = np.maximum(0, self.a["lb"][p])
         touch20 = (self.a["touch"][i - 20 : i] > 0).sum(axis=0)
-        lhb = (self.a["lhb"][i - 5 : i] > 0).sum(axis=0)
+        recent_lhb = self.a["lhb"][i - 5 : i]
+        if np.any((recent_lhb < 0) & self.market.present[i - 5 : i]):
+            self.market.warnings.append("部分交易日的前五日龙虎榜资料不全，上榜次数只计已确认的记录，相关排名和筛选可能受影响")
+        lhb = (recent_lhb > 0).sum(axis=0)
         # Attention proxies, frozen before the execution simulation. Cap size benefit above ~ 50 yi.
         score = (
             np.log1p(np.minimum(amt, 50))

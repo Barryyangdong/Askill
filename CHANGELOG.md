@@ -3,6 +3,10 @@
 格式遵循 Keep a Changelog，并采用语义化版本。v1.1.3 及更早的条目保留旧版原文。
 底座（Vibe Research）此前的变化见 [Vibe Research 的 CHANGELOG](https://github.com/simonlin1212/Vibe-Research/blob/main/CHANGELOG.md)。
 
+## [2.20.1] - 2026-12-21
+
+修复部分历史交易日缺少龙虎榜资料时，望月分时无法计算的问题。近五日只统计已确认的上榜记录，资料不全时会提示对筛选和排名的影响。历史回测和前台盘中刷新都兼容这类行情，无需清空缓存。
+
 ## [2.20.0] - 2026-12-21
 
 ### 交易模式新增「乌江望月 · 多战法轮动」

@@ -11,6 +11,20 @@ from .intraday_themes import classify
 from .intraday_prepare import _cached as saved
 
 
+def _market_arrays(s):
+    """缺龙虎榜的交易日会让整列改用字典编码。只解码这一列，不改共享面板。"""
+    if "lhb" in s.a:
+        return s.a
+    flags = np.full(s.present.shape, -1, dtype=np.int8)
+    if "lhb" in s.all:
+        # 字典下标 0 也可能代表 True。-1 保留为未知，不能当作未上榜。
+        for index, value in enumerate(s.values["lhb"]):
+            if type(value) is not bool:
+                raise ValueError("龙虎榜记录格式异常，请检查历史行情")
+            flags[s.all["lhb"] == index] = int(value)
+    return {**s.a, "lhb": flags}
+
+
 class Market:
     def __init__(self, s, prepare=False):
         self.store = s
@@ -19,7 +33,8 @@ class Market:
         self.codes = s.codes
         self.code_at = s.code_at
         self.present = s.present
-        self.a = s.a
+        self.history = _market_arrays(s)
+        self.a = self.history
         self.bse = s.value_at["board"].get('"bse"', -999)
         self.side = list(s.side)
         self.snapshots = store.list_days("intraday/industry")
@@ -42,7 +57,7 @@ class Market:
         self.live = live
         keys = ("c", "pc", "h", "l", "amt", "o", "zt", "zb", "touch", "lb", "lhb", "st", "halt", "board", "ld", "mfs")
         a = {
-            k: np.vstack((self.store.a[k][past], np.zeros((1, len(self.codes)), dtype=self.store.a[k].dtype)))
+            k: np.vstack((self.history[k][past], np.zeros((1, len(self.codes)), dtype=self.history[k].dtype)))
             for k in keys
         }
         p = np.vstack((self.store.present[past], np.zeros((1, len(self.codes)), dtype=bool)))
