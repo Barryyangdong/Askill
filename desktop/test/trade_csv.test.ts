@@ -113,7 +113,7 @@ test("导入走后端整批写入,带回新视图直接拼持仓数据(不再多
   try {
     const rows = [{ symbol: "600519", type: "buy", date: "2025-01-02", shares: 1, price: 1 }];
     const r = await api.importTrades(rows, "fifo");
-    assert.deepEqual(r.imported, { backup: "ledger/持仓导入备份-2026-10-09", imported: 2 });
+    assert.deepEqual(r.imported, { backup: "ledger/持仓导入备份-2026-10-09", imported: 2, ids: ["a", "b"] });
     assert.equal(r.data.method, "fifo");
     assert.deepEqual(calls, [["import", rows, "fifo"]]);
   } finally { Object.assign(backend, { holdingsImport: original.imp, holdings: original.holdings, fetch: original.fetch as (e: string) => Promise<FetchResult>, ledger: original.ledger }); }

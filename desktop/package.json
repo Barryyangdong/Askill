@@ -27,6 +27,7 @@
     "remark-gfm": "^4.0.0",
     "sonner": "^2.0.8",
     "tailwind-merge": "^2.6.1",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "zustand": "^5.0.0"
   },
   "devDependencies": {

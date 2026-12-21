@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { workspaceReturn } from "@/lib/workspaceJourney";
 import { BookOpenCheck, Layers, ListChecks, Plus, RefreshCw, SlidersHorizontal, TrendingDown, Upload } from "lucide-react";
+import { Button } from "@/components/ui/Button";
 import { IconButton } from "@/components/ui/IconButton";
 import { InfoButton } from "@/components/ui/InfoButton";
-import { OverflowMenu } from "@/components/ui/OverflowMenu";
 import { StatusChip } from "@/components/ui/StatusChip";
 import { ToolbarGroup } from "@/components/ui/Toolbar";
 import { DataState } from "@/components/ui/DataState";
@@ -12,12 +12,12 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Tabs } from "@/components/ui/Tabs";
 import type { LucideIcon } from "lucide-react";
 import { Disclaimer } from "@/components/ui/Disclaimer";
-import { TradeCsvImport } from "@/components/TradeCsvImport";
+import { TradeCsvImport, type TradeImportDone } from "@/components/TradeCsvImport";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { readCostMethod } from "@/lib/holdings";
 import { storageGet, storageSet } from "@/lib/storage";
 import { useTradingDay } from "@/lib/tradingDay";
-import type { AttributionView, EnvView, ExcursionView } from "@/lib/journal";
+import type { AttributionView, EnvView, ExcursionView, JournalRow } from "@/lib/journal";
 import { useJournal, useJournalExtra } from "@/journal/useJournal";
 import { Drawer, Panel } from "@/journal/bits";
 import { EquityBaseEditor, FeeSettings, RecordForm, RulesEditor } from "@/journal/forms";
@@ -39,6 +39,50 @@ const LAST_TAB = "journal.tab";
 type DrawerKind = "record" | "import" | "settings";
 const DRAWER_TITLE: Record<DrawerKind, string> = { record: "记一笔", import: "导入成交单", settings: "费率与账户" };
 
+type OpenJournalTab = (tab: "records" | "review") => void;
+
+/** 只核对这批流水，避免导入 ETF 或只有买入时，把以前的盈亏当成本次结果。 */
+export function ImportNextSteps({ rows, ids, onOpen }: { rows: JournalRow[]; ids: string[]; onOpen: OpenJournalTab }) {
+  const saved = new Set(ids);
+  const matched = rows.filter(r => r.episode?.trade_ids.some(id => saved.has(id)));
+  if (!matched.length) return (
+    <p>这批流水没有可统计的 A 股股票交易。可到<Link className="link" to="/my-stocks?tab=hold">「我的股票」的持仓页</Link>查看交易流水。</p>
+  );
+  const realized = matched.some(r => r.realized_pnl !== null);
+  return (
+    <>
+      <p>{realized ? `这批成交涉及 ${matched.length} 轮 A 股交易。盈亏分析按整本日志统计。` : "这批交易还没有已实现盈亏，可以先补充打法和备注。"}</p>
+      <div className="flex flex-wrap gap-2">
+        {realized && <Button variant="primary" onClick={() => onOpen("review")}>查看盈亏分析</Button>}
+        <Button variant={realized ? "secondary" : "primary"} onClick={() => onOpen("records")}>查看交易记录</Button>
+      </div>
+    </>
+  );
+}
+
+/** 结果跟随抽屉挂载，关掉后才返回的写入仍刷新日志，但不影响下一次导入。 */
+function JournalImport({ hide, journal, onOpen }: { hide: boolean; journal: ReturnType<typeof useJournal>; onOpen: OpenJournalTab }) {
+  const { st, revision, busy, staleWhy, reload } = journal;
+  const [saved, setSaved] = useState<(TradeImportDone & { revision: number }) | null>(null);
+  const receipt = useRef<HTMLElement>(null);
+  useEffect(() => { if (saved) receipt.current?.scrollIntoView({ block: "nearest" }); }, [saved]);
+  return (
+    <>
+      {saved && (
+        <section ref={receipt} role="status" className="space-y-2 rounded-lg border border-line bg-layer/40 p-3 text-caption text-2">
+          <p className="font-semibold text-1">导入了 {saved.imported} 笔，原来的流水备份在 {saved.backup}。</p>
+          {busy || st.state === "loading" || (st.state === "done" && !staleWhy && revision === saved.revision) ? <p>正在更新交易日志…</p>
+            : staleWhy || st.state === "failed" ? <p>交易日志还未更新，请勿重复导入。<Button variant="link" onClick={reload}>重新读取</Button></p>
+            : !st.data.available ? <p>请先检查交易日志的费率与账户设置。</p>
+            : <ImportNextSteps rows={st.data.rows} ids={saved.ids} onOpen={onOpen} />}
+        </section>
+      )}
+      <TradeCsvImport inline method={readCostMethod()} hide={hide} onInputChange={() => setSaved(null)}
+        onDone={(_data, result) => { setSaved({ ...result, revision }); reload(); }} />
+    </>
+  );
+}
+
 /**
  * 交易日志:自己的每笔交易对上入场那天的情绪和板位,时间久了能回答「我在情绪弱的日子是不是明显更差」。
  * 🔴 个人交易数据只给这一页看:不登记 AI 页面上下文(不调 useAiPage),不进任何 AI 提问,也不进 MCP。
@@ -52,7 +96,8 @@ export function Journal({ infoOpen = false }: { /** 一进来就展开页头的�
   const { search } = useLocation();
   const { on: hide } = usePrivacyMode();
   const td = useTradingDay();
-  const { st, staleWhy, busy, revision, reload, act } = useJournal();
+  const journal = useJournal();
+  const { st, staleWhy, busy, revision, reload, act } = journal;
   const ready = st.state === "done" && st.data.available;
   const emptyRecords = st.state === "done" && st.data.available && !st.data.rows.length && (tab === "records" || tab === "review");
   // 三个要取行情的视图只在用到它的栏目取;记了一笔、改了设置(revision 变了)跟着重取
@@ -61,7 +106,6 @@ export function Journal({ infoOpen = false }: { /** 一进来就展开页头的�
   const attribution = useJournalExtra<AttributionView>("journal_attribution", revision, ready && tab === "plans");
   const extraBusy = env.busy || (tab === "review" && excursion.busy) || (tab === "plans" && attribution.busy);
   const [drawer, setDrawer] = useState<DrawerKind | null>(null);
-  const [imported, setImported] = useState("");
   const close = useCallback(() => setDrawer(null), []);
   const openShares = useMemo(() => {
     const m = new Map<string, number>();
@@ -78,7 +122,7 @@ export function Journal({ infoOpen = false }: { /** 一进来就展开页头的�
     }
     navigate(url.pathname + url.search);
   };
-  const toImport = () => { setImported(""); setDrawer("import"); };
+  const toImport = () => setDrawer("import");
   const toRecord = () => setDrawer("record");
 
   return (
@@ -95,12 +139,14 @@ export function Journal({ infoOpen = false }: { /** 一进来就展开页头的�
           <>
             <ToolbarGroup>
               <IconButton label="刷新" hint="重新读一遍" icon={<RefreshCw />} busy={busy || extraBusy} disabled={busy} onClick={reload} />
-              <OverflowMenu items={[
-                ...(emptyRecords ? [] : [{ key: "import", label: "导入成交单", icon: <Upload />, onSelect: toImport }]),
-                ...(st.state === "done" ? [{ key: "settings", label: "费率与账户", icon: <SlidersHorizontal />, onSelect: () => setDrawer("settings") }] : []),
-              ]} />
+              {st.state === "done" && <IconButton label="费率与账户" icon={<SlidersHorizontal />} onClick={() => setDrawer("settings")} />}
             </ToolbarGroup>
-            {ready && !emptyRecords && <ToolbarGroup><IconButton primary label="记一笔" icon={<Plus />} onClick={toRecord}>记一笔</IconButton></ToolbarGroup>}
+            {ready && !emptyRecords && (
+              <ToolbarGroup>
+                <IconButton label="导入成交单" data-keep-label icon={<Upload />} onClick={toImport}>导入成交单</IconButton>
+                <IconButton primary label="记一笔" icon={<Plus />} onClick={toRecord}>记一笔</IconButton>
+              </ToolbarGroup>
+            )}
           </>
         )}
       />
@@ -127,12 +173,7 @@ export function Journal({ infoOpen = false }: { /** 一进来就展开页头的�
         {drawer === "record" && st.state === "done" && st.data.available && (
           <RecordForm today={st.data.today} playbooks={st.data.playbooks} hide={hide} act={act} openShares={openShares} />
         )}
-        {drawer === "import" && (
-          <>
-            <TradeCsvImport inline method={readCostMethod()} hide={hide} onDone={(_d, r) => { setImported(`导入了 ${r.imported} 笔，原来的流水备份在 ${r.backup}。`); reload(); }} />
-            {imported && <p role="status" className="text-caption text-2">{imported}</p>}
-          </>
-        )}
+        {drawer === "import" && <JournalImport hide={hide} journal={journal} onOpen={(next) => { close(); pick(next); }} />}
         {drawer === "settings" && st.state === "done" && (
           <>
             <FeeSettings settings={st.data.settings} act={act} />

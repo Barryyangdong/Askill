@@ -21,7 +21,9 @@ test("交易流水预览逐类计数，跳过的行不进持仓或日志，统�
     assert.match(text, /已选 5 笔.*持仓与日志 1 仅持仓 3 仅留流水 1/);
     assert.doesNotMatch(text, /123456|789\.01/);
     const draft = textOf(r.html(TradeCsvImport, { method: "average", hide: true, inline: true, onDone: () => {} }));
-    assert.match(draft, /不发给 AI.*选择表格.*核对勾选.*确认导入.*持仓与日志 A 股股票.*选择 CSV 文件/);
+    assert.match(draft, /不发给 AI.*选择表格.*核对勾选.*确认导入.*持仓与日志 A 股股票.*选择或拖入 Excel、CSV 成交单/);
+    assert.match(draft, /同花顺怎么导出成交单.*查询.*交割单.*历史成交.*选好自动检查/);
+    assert.match(draft, /可多选.*1000 行.*或粘贴表格.*检查粘贴内容/);
     assert.doesNotMatch(draft, /已选 0 笔/);
     const { PositionImport } = await r.load(base + "/components/PositionImport.tsx");
     const ai = textOf(r.html(PositionImport, { hide: true, onFill: () => {}, existingCodes: [] }));

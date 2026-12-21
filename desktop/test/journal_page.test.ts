@@ -391,9 +391,50 @@ test("哪里亏的:首屏按平均每笔 % 排出亏得最多的几组,样本不
 test("没有交易:只展示导入与记账操作并说明数据范围", async () => {
   const { text } = await render("RecordsTab.tsx", "RecordsTab", { v: { ...VIEW, rows: [] }, env: done(ENV), hide: false, act: noop });
   assert.match(text, /还没有交易记录/);
+  assert.match(text, /同花顺或券商导出的成交单.*Excel.*CSV.*粘贴表格/);
   assert.match(text, /自动匹配入场当天的情绪和板位.*成交只存在.*记一笔/);
   assert.doesNotMatch(text, /1 · 把成交记进来/);
   assert.match(text, /导入成交单/);
+});
+
+test("交易日志：空账本只在起步页导入，记过交易后页头直接显示导入按钮", async () => {
+  await withRenderer(async r => {
+    const { Journal } = await r.load("/src/verticals/finance/pages/Journal.tsx");
+    const { queryKeys } = await r.load("/src/verticals/finance/lib/query/keys.ts");
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const client = r.queryClient();
+    const page = (rows: JournalRow[]) => {
+      client.setQueryData(queryKeys.own.any("journal"), { ...VIEW, rows });
+      return r.html(() => createElement(MemoryRouter, null, createElement(Journal)), {}, { client });
+    };
+    const empty = page([]);
+    assert.equal(textOf(empty).match(/导入成交单/g)?.length, 1);
+    assert.doesNotMatch(textOf(empty.split("</header>")[0]!), /导入成交单/);
+    const existing = page(VIEW.rows);
+    assert.equal(textOf(existing).match(/导入成交单/g)?.length, 1);
+    assert.match(textOf(existing.split("</header>")[0]!), /导入成交单.*记一笔/);
+  });
+});
+
+test("导入后的去向只看这批流水，只有已实现盈亏才给分析入口", async () => {
+  await withRenderer(async r => {
+    const { ImportNextSteps } = await r.load("/src/verticals/finance/pages/Journal.tsx");
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const show = (ids: string[], rows = VIEW.rows) => r.html(() => createElement(MemoryRouter, null,
+      createElement(ImportNextSteps, { rows, ids, onOpen: noop })), {});
+    const sold = VIEW.rows.find(row => row.episode?.closed)!;
+    const soldId = sold.episode!.trade_ids.at(-1)!;
+    assert.match(textOf(show([soldId])), /查看盈亏分析.*查看交易记录/);
+    assert.match(textOf(show([soldId], [{ ...sold, realized_pnl: 0 }])), /查看盈亏分析/, "已实现盈亏为零也能统计");
+    const open = VIEW.rows.find(row => row.episode && row.realized_pnl === null)!;
+    const onlyBuy = textOf(show(open.episode!.trade_ids));
+    assert.match(onlyBuy, /还没有已实现盈亏.*查看交易记录/);
+    assert.doesNotMatch(onlyBuy, /查看盈亏分析/);
+    const other = show(["etf"]);
+    assert.doesNotMatch(textOf(other), /查看盈亏分析|查看交易记录/);
+    assert.match(textOf(other), /没有可统计的 A 股股票交易.*查看交易流水/);
+    assert.match(other, /href="\/my-stocks\?tab=hold"/);
+  });
 });
 
 test("逐笔表:隐私模式下金额列不给排序", async () => {
