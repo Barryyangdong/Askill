@@ -79,9 +79,10 @@ export function ModeWizard() {
   // 打法自己的天数和卖法：用 wizard_load 的，没读到才用打法目录
   const rules: ArchetypeRules = load.data ?? catalog.data;
 
-  const change = (next: WizardState) => { setState(next); setErrors([]); };
+  // 分段切换在 transition 里改状态，连点两下时第二下拿到的还是旧状态：一律在最新状态上套用，免得后一下盖掉前一下
+  const change: WizardUpdate = (update) => { setState((prev) => prev && update(prev)); setErrors([]); };
   const pick = (key: string) => {
-    change(toggleArchetype(state, key, catalog.data!, rules));
+    change((prev) => toggleArchetype(prev, key, catalog.data!, rules));
   };
   const save = async () => {
     const input = payloadOf(state);
@@ -100,6 +101,9 @@ export function ModeWizard() {
     saving={saving} errors={errors} onChange={change} onPick={pick} onStep={setStep} onSave={() => void save()} />;
 }
 
+/** 向导改状态：给一个「在最新状态上怎么改」的函数，不给改好的整份 */
+export type WizardUpdate = (update: (prev: WizardState) => WizardState) => void;
+
 /** 向导（展示；状态由外面给，测试直接渲染某一步） */
 export function WizardView({ catalog, rules = catalog, state, step, estimate, regimeRows = null, hide = false, more = false, estimateError, editing, saving, errors, onChange, onPick, onStep, onSave }: {
   catalog: ModeCatalog; state: WizardState; step: Step; estimate: Estimate | null; estimateError: string | null;
@@ -114,7 +118,7 @@ export function WizardView({ catalog, rules = catalog, state, step, estimate, re
   /** 改规矩时是第几版；新建是 null */
   editing: number | null;
   saving: boolean; errors: string[];
-  onChange: (s: WizardState) => void; onPick: (key: string) => void; onStep: (s: Step) => void; onSave: () => void;
+  onChange: WizardUpdate; onPick: (key: string) => void; onStep: (s: Step) => void; onSave: () => void;
 }) {
   const canNext = step !== 1 || state.archetypes.length > 0;
   const idle = state.regimes.every((r) => r === "off");
@@ -150,7 +154,7 @@ export function WizardView({ catalog, rules = catalog, state, step, estimate, re
 
 // ---------------------------------------------------------------- 第 1 步
 
-function StepKinds({ catalog, state, more, onPick, onChange }: { catalog: ModeCatalog; state: WizardState; more: boolean; onPick: (k: string) => void; onChange: (s: WizardState) => void }) {
+function StepKinds({ catalog, state, more, onPick, onChange }: { catalog: ModeCatalog; state: WizardState; more: boolean; onPick: (k: string) => void; onChange: WizardUpdate }) {
   const full = state.archetypes.length >= 3;
   const narrowed = Object.values(state.filters).some(Boolean);
   return <section aria-label="做哪种票">
@@ -171,7 +175,7 @@ function StepKinds({ catalog, state, more, onPick, onChange }: { catalog: ModeCa
         <span>{g.label}{g.note && <small className="text-3"> · {g.note}</small>}</span>
         <SegmentedToggle label={g.label} value={String(state.filters[g.key as keyof WizardState["filters"]] ?? 0)}
           options={g.options.map((o, i) => ({ key: String(i), label: o.label }))}
-          onChange={(v) => onChange({ ...state, filters: { ...state.filters, [g.key]: Number(v) } })} />
+          onChange={(v) => onChange((s) => ({ ...s, filters: { ...s.filters, [g.key]: Number(v) } }))} />
       </div>)}
       <p className="modes-note">选了某一组以后，缺这项读数的票不入选。从几十种组合里挑出好看的那个，本身就带挑选偏差，估算照实看。</p>
     </details>
@@ -180,14 +184,14 @@ function StepKinds({ catalog, state, more, onPick, onChange }: { catalog: ModeCa
 
 // ---------------------------------------------------------------- 第 2 步
 
-function StepRegimes({ catalog, state, rows, onChange }: { catalog: ModeCatalog; state: WizardState; rows: EstimateResult["by_regime"] | null; onChange: (s: WizardState) => void }) {
+function StepRegimes({ catalog, state, rows, onChange }: { catalog: ModeCatalog; state: WizardState; rows: EstimateResult["by_regime"] | null; onChange: WizardUpdate }) {
   const picked = state.archetypes.map((k) => catalog.archetypes.find((a) => a.key === k)).filter((a) => !!a);
   const narrowed = Object.values(state.filters).some(Boolean);
   // 逐笔数据还没到时先用打法目录的基线（没选筛选时两者一样）
   const table = rows ?? (narrowed ? null : REGIME_LABELS.map((_, i) => mergeRegimes(picked.map((a) => a!.baseline.by_regime[i]!).filter(Boolean))));
   const loses = !!table && picked.length > 0 && everyRegimeLoses(table);
   const years = yearsBetween(catalog.panel.first, catalog.panel.last);
-  const set = (i: number, c: RegimeChoice) => onChange({ ...state, regimesTouched: true, regimes: state.regimes.map((r, j) => j === i ? c : r) });
+  const set = (i: number, c: RegimeChoice) => onChange((s) => ({ ...s, regimesTouched: true, regimes: s.regimes.map((r, j) => j === i ? c : r) }));
   return <section aria-label="什么行情出手">
     <h1 className="modes-question">什么行情出手？</h1>
     {loses && <p className="modes-few">这个做法{narrowed ? "加上现在的筛选，" : ""}过去 {years} 年每一档行情平均每笔都是亏的。可以照样定下来看它以后的实跑，也可以回上一步加筛选。</p>}
@@ -220,30 +224,30 @@ function Choice<T extends string | number | null>({ label, value, options, text,
   </div>;
 }
 
-function StepSize({ catalog, rules, state, onChange }: { catalog: ModeCatalog; rules: ArchetypeRules; state: WizardState; onChange: (s: WizardState) => void }) {
+function StepSize({ catalog, rules, state, onChange }: { catalog: ModeCatalog; rules: ArchetypeRules; state: WizardState; onChange: WizardUpdate }) {
   const picked = state.archetypes.map((k) => catalog.archetypes.find((a) => a.key === k)).filter((a) => !!a);
   // 打法原来的卖法（去掉第 3 步自己加的止损和天数那两条）
   const own = sellLines({ stop_loss: null, max_hold: state.max_hold }, picked, rules).slice(0, -1);
   return <section aria-label="仓位和止损">
     <h1 className="modes-question">仓位和止损</h1>
     <p className="modes-sub">按模拟本金 20 万算，{costLine(catalog)}。</p>
-    <Choice label="最多同时拿几只" value={state.max_holdings} options={HOLDINGS} text={(v) => `${v} 只`} onChange={(v) => onChange({ ...state, max_holdings: v })} />
-    <Choice label="每只最多几成" value={state.per_stock} options={PER_STOCK} text={(v) => `${v} 成`} onChange={(v) => onChange({ ...state, per_stock: v })} />
-    <Choice label="亏多少卖" value={state.stop_loss} options={STOPS} text={(v) => v === null ? "不设" : `${v}%`} onChange={(v) => onChange({ ...state, stop_loss: v })} />
-    <Choice label="最多拿几天" value={state.max_hold} options={[...new Set([...HOLD_DAYS, state.max_hold])].sort((x, y) => x - y)} text={(v) => `${v} 天`} onChange={(v) => onChange({ ...state, max_hold: v, holdTouched: true })} />
+    <Choice label="最多同时拿几只" value={state.max_holdings} options={HOLDINGS} text={(v) => `${v} 只`} onChange={(v) => onChange((s) => ({ ...s, max_holdings: v }))} />
+    <Choice label="每只最多几成" value={state.per_stock} options={PER_STOCK} text={(v) => `${v} 成`} onChange={(v) => onChange((s) => ({ ...s, per_stock: v }))} />
+    <Choice label="亏多少卖" value={state.stop_loss} options={STOPS} text={(v) => v === null ? "不设" : `${v}%`} onChange={(v) => onChange((s) => ({ ...s, stop_loss: v }))} />
+    <Choice label="最多拿几天" value={state.max_hold} options={[...new Set([...HOLD_DAYS, state.max_hold])].sort((x, y) => x - y)} text={(v) => `${v} 天`} onChange={(v) => onChange((s) => ({ ...s, max_hold: v, holdTouched: true }))} />
     <p className="modes-note">{own.length && own[0] !== "按打法原来的卖法" ? `打法原来的卖法：${own.join("；")}。` : ""}「不设」= 只按打法原来的卖法；设了就再加一条：跌到这个幅度当天卖。拿满天数那天收盘卖。</p>
   </section>;
 }
 
 // ---------------------------------------------------------------- 确认
 
-function StepConfirm({ catalog, rules, state, onChange, editing }: { catalog: ModeCatalog; rules: ArchetypeRules; state: WizardState; onChange: (s: WizardState) => void; editing: number | null }) {
+function StepConfirm({ catalog, rules, state, onChange, editing }: { catalog: ModeCatalog; rules: ArchetypeRules; state: WizardState; onChange: WizardUpdate; editing: number | null }) {
   return <section aria-label="确认">
     <h1 className="modes-question">{editing ? `改成第 ${editing + 1} 版的规矩` : "这就是你的规矩"}</h1>
     <FourRules rules={fourRules(state, catalog, rules).map((r) => ({ ...r, detail: [] }))} />
     <label className="modes-field modes-name">
       <span>名字</span>
-      <input value={state.name} maxLength={NAME_MAX} onChange={(e) => onChange({ ...state, name: e.target.value, named: true })} aria-label="模式名字" />
+      <input value={state.name} maxLength={NAME_MAX} onChange={(e) => { const name = e.target.value; onChange((s) => ({ ...s, name, named: true })); }} aria-label="模式名字" />
     </label>
     <p className="modes-note">{editing ? "存成新的一版后，实跑记录从新版那天起另记，旧版的记录保留可看。" : "定下来就开始实跑记录：每个交易日收盘后记下下一个交易日的计划，记下后不改。"}{NO_AI}。{STATEMENT}。</p>
   </section>;

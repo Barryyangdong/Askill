@@ -47,7 +47,10 @@ export function IntradayToday() {
 }
 
 export function IntradayRecord() {
-  return <IntradayPane page="run" />;
+  return <div className="modes-record">
+    <IntradayPane page="run" />
+    <p className="modes-source">{sourceLine(NAME, 1)}</p>
+  </div>;
 }
 
 export function IntradayRules({ rules }: { rules: RulesView | null }) {

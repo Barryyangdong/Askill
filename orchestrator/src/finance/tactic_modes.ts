@@ -23,7 +23,7 @@ import type { Release } from "../coordination.ts";
 import { declareDocKind, userStore } from "../user_store.ts";
 import type { JobContext, JobResult } from "../notify.ts";
 import {
-  exampleHistoryProblem, exampleHistoryProblems, MINUTE_EXAMPLE_KEY,
+  exampleHistoryProblem, exampleHistoryProblems, MINUTE_EXAMPLE_KEY, minuteGap, minuteWaitNote,
   DAY_RE, holdRun, settleRunLists, QUICK_TIMEOUT_MS, SLOTS_FULL, TRASH_DAYS, acquireRunSlot, cachedPy, checkSettings, fail, findReportDir, inFlight, newRunId, numOrNull, panelRederives, panelUpdating, purgeAt, py,
   readReport, readReportCached, readRunState, readStore, runProvenance, type RunSummary, requestCancel, sideRunning, strOrNull, tacticsLimits, tacticsModeHooks, tacticsView, userCoord, watchCancel, why, writeReport,
   type Preset, type PyReply, type RuleLine, type RunSettings, type RunStatus, type Store, type TacticError, type TrashItem,
@@ -879,10 +879,12 @@ export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?
     const status = await cachedPy(ctx, "panel_status", { timeoutMs: QUICK_TIMEOUT_MS, signal: opts.signal });
     if (!status.ok) return await stop(`账本没记：面板状态没读到（${why(status)}）`);
     const last = strOrNull(status.result.last);
-    const pending = example && exampleHistoryProblems(status.result)[example.example.key];
-    if (pending) {
-      if (conf.pending !== pending) await patchBook(ctx, id, { pending });
-      return { status: "off", note: pending };
+    // 盘中买卖的例子：从开始记账日起每个交易日都要有分钟线，缺哪天就等那天补齐（一年回测要的整年分钟线这里不要求）
+    const gap = example?.example.key === MINUTE_EXAMPLE_KEY ? minuteGap(status.result, conf.start) : null;
+    if (gap) {
+      const wait = minuteWaitNote(gap);
+      if (conf.pending !== wait) await patchBook(ctx, id, { pending: wait });
+      return { status: "off", note: wait };
     }
     if (!last) return await stop("账本没记：本机还没有算好的面板数据");
     if (last < conf.start) {
@@ -1143,7 +1145,8 @@ async function bookGet(ctx: ServiceContext, body: Json) {
   let unavailable = false;
   if (example) {
     const status = await cachedPy(ctx, "panel_status", { timeoutMs: QUICK_TIMEOUT_MS });
-    unavailable = !!exampleHistoryProblems(status.ok ? status.result : {})[example.example.key];
+    // 账本只记到分钟线齐全的日子；从开始记账日到记到的那天之间缺了（比如分钟线被撤掉）就不拿出来
+    unavailable = !!minuteGap(status.ok ? status.result : {}, conf.start, conf.as_of ?? conf.start);
   }
   if (!conf || unavailable) return { book: null, dates: [] as string[], date: null, sim: null, steps: [] as Json[], step: null, calendar: [] as string[], full_dates: [] as string[] };
   const raw = await readBook(ctx, id);
@@ -1277,19 +1280,25 @@ async function syncExamples(ctx: ServiceContext, signal?: AbortSignal): Promise<
       const { id } = example;
       const version = example.versions[0]!;
       const store = await readModes(ctx);
-      const pending = problems[example.example.key];
-      if (pending) {
-        const book = store.books[id];
-        if (book?.enabled && book.pending !== pending) await patchBook(ctx, id, { pending });
-        notes.push("「" + version.name + "」" + pending);
-        continue;
+      // 一年回测要整年的分钟线，不齐就不跑（旧工作台退回随包存档）；实跑账本只要从开始记账日起每天都有分钟线，够就照常建账、记计划
+      let yearRun = true;
+      if (problems[example.example.key]) {
+        const gap = minuteGap(status.result, store.books[id]?.start ?? last);
+        if (gap) {
+          const wait = minuteWaitNote(gap);
+          const book = store.books[id];
+          if (book?.enabled && book.pending !== wait) await patchBook(ctx, id, { pending: wait });
+          notes.push("「" + version.name + "」" + wait);
+          continue;
+        }
+        yearRun = false;
       }
       const latest = (await settledAll(ctx, id, store.runs[id] ?? [])).at(-1);
       const source = await runProvenance(ctx, resolveMode(version.spec, tactics, true).mode, exampleSettings);
       const fresh = latest?.status === "done" && latest.provenance?.signature === source.signature
         && latest.provenance.rule === source.rule && latest.range?.end === last;
       try {
-        if (!fresh) {
+        if (yearRun && !fresh) {
           const run = await startRun(ctx, { id, settings: exampleSettings }, example);
           await inFlight.get(run.run_id);
           const done = (await readModes(ctx)).runs[id]?.at(-1);

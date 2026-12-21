@@ -329,7 +329,8 @@ export function IntradayMode({ state, panel, active, hide, coverage, page, selec
         <div><b>{minuteLabel(settings.review)} 复核</b><span>{settings.add ? "晋级或减仓" : "保留或减仓"}</span></div>
       </div>}
       {last && <IntradayReview key={last.run_id} hide={hide} run={last} stale={!equalSettings(last.settings, compare)}/>}
-      <p className="text-micro text-3">按规矩模拟，不会真实下单。{TACTIC_FOOTNOTE}。</p>
+      {/* 嵌进模式页时，页面底部的出处那一行已经写了「历史统计不代表未来收益……」，这里不再说一遍 */}
+      <p className="text-micro text-3">按规矩模拟，不会真实下单。{!embedded && `${TACTIC_FOOTNOTE}。`}</p>
       {coverage}
     </div>;
 }

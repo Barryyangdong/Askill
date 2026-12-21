@@ -1058,7 +1058,7 @@ test("乌江多战法示例独立记账，复制保留全部门槛，老副本�
   assert.equal(await bookOf(ctx,copy.id), null);
 }));
 
-test("分钟线中间缺日只暂停半路示例，补齐后恢复，例行记账不把缺行情写成零收益", async () => withRoot(async ctx => {
+test("分钟线中间缺日：半路示例不跑一年回测，但从开始记账日起分钟线齐就照常记实跑；从开始记账日起缺了就停，补齐后恢复，不把缺行情写成零收益", async () => withRoot(async ctx => {
   const first = "2025-10-03", last = "2026-12-03";
   const sessions = weekdaysBetween(null, first, last);
   let minute = sessions.filter(d => d !== "2026-10-15");
@@ -1076,8 +1076,15 @@ test("分钟线中间缺日只暂停半路示例，补齐后恢复，例行记�
   assert.equal(partial.examples_error, null);
   assert.equal(halfway(partial).last_run, null);
   assert.equal(halfway(partial).book, null);
-  assert.equal(calls.filter(c => c.action === "mode_run").length, EXAMPLES.length - 1);
+  assert.equal(calls.filter(c => c.action === "mode_run").length, EXAMPLES.length - 1, "半路示例不跑一年回测");
   for (const m of examples(partial).filter(m => m.example.key !== "wujiang_halfway")) assert.equal(m.book?.as_of, last);
+  // 缺的是 10-15，实跑账本从最近收盘日起记：那天有分钟线，照常建账、记到最近收盘日（旧工作台照旧退回随包存档）
+  const live = (await readModes(ctx)).books[halfway(partial).id];
+  assert.equal(live?.enabled, true);
+  assert.equal(live?.start, last);
+  assert.equal(live?.as_of, last);
+  assert.equal(live?.pending, null);
+  assert.ok((await act(ctx, { action: "mode_book_get", id: halfway(partial).id }) as { book: unknown }).book, "新页面读得到实跑账本");
 
   minute = sessions;
   await job();
@@ -1104,6 +1111,34 @@ test("分钟线中间缺日只暂停半路示例，补齐后恢复，例行记�
   const restored = halfway(await view(ctx));
   assert.equal(restored.book?.pending, null);
   assert.equal(restored.last_run?.run_id, halfway(full).last_run?.run_id);
+}));
+
+test("半路示例实跑账本记着记着缺了一天分钟线：停在前一天、写明等哪天，补齐后接着记到最新", async () => withRoot(async ctx => {
+  const first = "2025-10-03";
+  let last = "2026-12-03";
+  let sessions = weekdaysBetween(null, first, last);
+  let minute = sessions.filter(d => d !== "2026-10-15");
+  fakePython({ panel_status: () => ({ ok: true, result: { first, last, ready: true, sessions, coverage: { cap: sessions, minute } } }) });
+  await act(ctx, { action: "mode_examples_sync" });
+  await tacticModesIdle();
+  const id = EXAMPLE_MODES.find(m => m.example.key === "wujiang_halfway")!.id;
+  assert.equal((await readModes(ctx)).books[id]?.as_of, last);
+  // 下一个交易日面板到了，但那天的分钟线没取到
+  last = "2026-12-04";
+  sessions = weekdaysBetween(null, first, last);
+  const out = await advanceBook(ctx, id);
+  assert.equal(out.status, "off");
+  assert.equal(out.note, "2026-12-04 的分钟行情还没取到，实跑账本等补齐后接着记");
+  const waiting = (await readModes(ctx)).books[id]!;
+  assert.equal(waiting.as_of, "2026-12-03", "停在前一天，不把缺分钟线的那天记成没触发");
+  assert.equal(waiting.pending, out.note);
+  assert.ok((await act(ctx, { action: "mode_book_get", id }) as { book: unknown }).book, "已经记下的照样能看");
+  // 补齐了接着记
+  minute = [...minute, "2026-12-04"];
+  assert.equal((await advanceBook(ctx, id)).status, "ok");
+  const done = (await readModes(ctx)).books[id]!;
+  assert.equal(done.as_of, "2026-12-04");
+  assert.equal(done.pending, null);
 }));
 
 test("只启用系统示例时定时任务也标明等待原因，失败传给调度器，成功重试清除提示", async () => withRoot(async ctx => {

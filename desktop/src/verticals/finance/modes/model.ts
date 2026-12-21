@@ -224,6 +224,8 @@ export const everyRegimeLoses = (rows: readonly { avg_pct: number | null }[]): b
 export const CAPITAL = 200_000;
 export function estimateHeadline(e: { years: number; total_pct: number; benchmark_pct: number | null }, hide: boolean): string {
   const end = CAPITAL * (1 + e.total_pct / 100);
+  // 剩不到 0.1 万时写「0.0 万」像出了错，照实说几乎亏光（隐私模式照旧遮住，不透露剩多少）
+  if (!hide && end < 1_000) return `照这样做，过去 ${e.years} 年 20 万几乎亏光，剩不到 0.1 万`;
   const money = hide ? "••••" : `${(end / 10_000).toFixed(1)} 万`;
   return `照这样做，过去 ${e.years} 年 20 万会变成 ${money}` + (e.total_pct >= 0 && e.benchmark_pct !== null ? `，同期上证 ${pct(e.benchmark_pct)}` : "");
 }

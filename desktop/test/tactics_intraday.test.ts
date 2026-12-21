@@ -84,3 +84,21 @@ test("曲线联动当日入选、晋级、成交、未成交及行情缺口，�
     assert.equal(operation({ buy:false, remaining: 0 }), "清仓");
   });
 });
+
+test("嵌进模式页时一屏只说一遍「不构成投资建议」：盘中选股只写不会真实下单，免责交给页面底部的出处那一行", async () => {
+  await withRenderer(async r => {
+    const { IntradayMode } = await r.load(root+"IntradayMode.tsx");
+    const props = { state: { data: state, error: null, refetch: () => undefined }, panel: null, active: false, hide: false, coverage: null,
+      page: "run", select: () => undefined, prepareHistory: () => undefined, preparing: false };
+    assert.match(textOf(r.html(IntradayMode, props)), /按规矩模拟，不会真实下单。历史统计不代表未来收益，不构成投资建议。/);
+    const embedded = textOf(r.html(IntradayMode, { ...props, embedded: true }));
+    assert.match(embedded, /按规矩模拟，不会真实下单。/);
+    assert.doesNotMatch(embedded, /不构成投资建议/);
+    const { IntradayToday, IntradayRecord } = await r.load("/src/verticals/finance/modes/ModeIntraday.tsx");
+    for (const page of [IntradayToday, IntradayRecord]) {
+      const text = textOf(r.html(page, {}));
+      assert.equal(text.match(/不构成投资建议/g)?.length, 1, "一屏一遍");
+      assert.match(text, /出自「乌江望月 · 盘中版」第 1 版/);
+    }
+  });
+});

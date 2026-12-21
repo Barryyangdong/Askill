@@ -400,6 +400,10 @@ test("向导：选打法 → 估算跟着变 → 保存的内容就是选的那�
     assert.match(m.estimateHeadline({ years: 2, total_pct: -51, benchmark_pct: 8.82 }, false), /^照这样做，过去 2 年 20 万会变成 9.8 万$/);
     assert.equal(m.estimateHeadline({ years: 2, total_pct: 27.5, benchmark_pct: 8.82 }, false), "照这样做，过去 2 年 20 万会变成 25.5 万，同期上证 +8.82%");
     assert.doesNotMatch(m.estimateHeadline({ years: 2, total_pct: 27.5, benchmark_pct: 8.82 }, true), /25\.5/);
+    // 剩不到 0.1 万不写「0.0 万」；隐私模式照旧遮住
+    assert.equal(m.estimateHeadline({ years: 5, total_pct: -99.97, benchmark_pct: -0.43 }, false), "照这样做，过去 5 年 20 万几乎亏光，剩不到 0.1 万");
+    assert.equal(m.estimateHeadline({ years: 5, total_pct: -99.97, benchmark_pct: -0.43 }, true), "照这样做，过去 5 年 20 万会变成 ••••");
+    assert.equal(m.estimateHeadline({ years: 5, total_pct: -99.5, benchmark_pct: -0.43 }, false), "照这样做，过去 5 年 20 万会变成 0.1 万");
     // 保存后那一句用后端 first_plan 的原话（日子由后端定）；没开始记用 record_note
     assert.equal(m.savedLine({ record_note: null, first_plan: { state: "computing", based_on: "2026-12-18", preview: false, note: "正在按 2026-12-18 收盘算第一份计划，这就是第一条实跑记录" }, backtest: { status: "running", run_id: "r" } }),
       "定好了。正在按 2026-12-18 收盘算第一份计划，这就是第一条实跑记录；历史回测正在跑，跑完在「战绩」里看。");
@@ -433,7 +437,7 @@ test("向导：一屏一步，估算写成一句人话并标明是粗算；第 2
     assert.match(textOf(step1), /再挑一挑/);
     assert.doesNotMatch(step1, /<details class="modes-more" open/);
     assert.match(await inRouter(r, "/modes/new", WizardView, { ...base, step: 1, more: true }), /<details class="modes-more" open/, "从「加筛选再看」进来就展开");
-    assert.match(textOf(step1), new RegExp(`按现在的选择，过去 \\d+ 年 粗算，定下来后给正式回测 照这样做，过去 \\d+ 年 20 万会变成 [\\d.]+ 万 出手天数 ${estimate.days_traded} 天 成交笔数 ${estimate.trades} 笔`));
+    assert.match(textOf(step1), new RegExp(`按现在的选择，过去 \\d+ 年 粗算，定下来后给正式回测 照这样做，过去 \\d+ 年 20 万(?:会变成 [\\d.]+ 万|几乎亏光，剩不到 0\\.1 万) 出手天数 ${estimate.days_traded} 天 成交笔数 ${estimate.trades} 笔`));
     assert.match(textOf(step1), /同期上证/);
     const masked = textOf(await inRouter(r, "/modes/new", WizardView, { ...base, step: 1, hide: true }));
     assert.match(masked, /20 万会变成 ••••/);
@@ -471,6 +475,36 @@ test("向导：一屏一步，估算写成一句人话并标明是粗算；第 2
   });
 });
 
+
+test("向导：同一画面里连点几下（第二下落在重画之前）也都记上，不会后一下盖掉前一下", async () => {
+  await withRenderer(async r => {
+    const m = await r.load(dir + "model.ts");
+    const { WizardView } = await r.load(dir + "ModeWizard.tsx");
+    const picks = { first_board: picksOf("first_board") };
+    const state = m.newWizard(["first_board"], catalog);
+    const kids = (el: any): any[] => { const c = el?.props?.children; return c == null ? [] : [c].flat(Infinity); };
+    const all = (el: any, out: any[] = []): any[] => { if (el && typeof el === "object") { out.push(el); kids(el).forEach((k) => all(k, out)); } return out; };
+    // 分段切换在 transition 里改状态：连点时几下都出自同一次画面。WizardView 和各步不用钩子，直接调出那一步，按同一份 props 连点
+    const stepOf = (step: number, updates: Array<(s: any) => any>) => {
+      const view = WizardView({ catalog, state, step, estimate: m.estimateOf(state, catalog, picks), regimeRows: m.regimeTable(state, catalog, picks), estimateError: null,
+        editing: null, saving: false, errors: [], onChange: (u: (s: any) => any) => updates.push(u), onPick: noop, onStep: noop, onSave: noop });
+      const el = all(view).find((e) => typeof e.type === "function" && e.props?.state === state && typeof e.props?.onChange === "function");
+      return all(el.type(el.props));
+    };
+    const regimes: Array<(s: any) => any> = [];
+    const step2 = stepOf(2, regimes);
+    for (const label of ["冰点做不做", "低迷做不做", "中性做不做"]) step2.find((e) => e.props?.label === label).props.onChange("off");
+    const after2 = regimes.reduce((s, u) => u(s), state);
+    assert.deepEqual(after2.regimes, ["off", "off", "off", state.regimes[3], state.regimes[4]], "三下都记上");
+    assert.equal(after2.regimesTouched, true);
+    const size: Array<(s: any) => any> = [];
+    const step3 = stepOf(3, size);
+    step3.find((e) => e.props?.label === "最多同时拿几只").props.onChange(3);
+    step3.find((e) => e.props?.label === "亏多少卖").props.onChange(5);
+    const after3 = size.reduce((s, u) => u(s), state);
+    assert.deepEqual([after3.max_holdings, after3.stop_loss], [3, 5], "两下都记上");
+  });
+});
 test("估算面板：没选打法、算不出来都写明白", async () => {
   await withRenderer(async r => {
     const { EstimatePanel } = await r.load(dir + "ModeWizard.tsx");
