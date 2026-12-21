@@ -322,8 +322,15 @@ export function benchmarkPct(catalog: Pick<ModeCatalog, "benchmark">): number | 
 
 // ---------------------------------------------------------------- 四句规矩（确认屏）
 
+// 打法原来的止损那一句，和后端 sellPlain（orchestrator/src/finance/mode_plain.ts）的写法一样
+const OWN_STOP = /^跌 [\d.]+% 止损$/;
+
+/** 这几句卖法里有没有打法原来的止损（几个打法时句子前面带「打法名：」） */
+export const hasOwnStop = (lines: readonly string[]): boolean => lines.some((t) => OWN_STOP.test(t.replace(/^[^：]*：/, "")));
+
 /**
  * 「怎么卖」逐条：打法原来的卖法一条一行（几个打法时前面带打法名，同一句只写一次），再加第 3 步的止损和天数。
+ * 第 3 步设了「亏多少卖」就换掉打法原来的止损那一句：保存时（后端 tunedTactic）也是换掉，不是另加一条。
  * 打法的卖法没读到（wizard_load 和目录都没有）时退回一句「按打法原来的卖法」。
  */
 export function sellLines(s: Pick<WizardState, "stop_loss" | "max_hold">, picked: readonly Pick<CatalogArchetype, "key" | "label">[], rules?: ArchetypeRules | null): string[] {
@@ -331,14 +338,14 @@ export function sellLines(s: Pick<WizardState, "stop_loss" | "max_hold">, picked
   const known = own.length > 0 && own.every((o) => Array.isArray(o.sell));
   const lines: string[] = [];
   if (known) {
-    const all = own.flatMap((o) => o.sell!.map((t) => ({ label: o.label, t })));
+    const all = own.flatMap((o) => o.sell!.filter((t) => s.stop_loss === null || !OWN_STOP.test(t)).map((t) => ({ label: o.label, t })));
     const same = (t: string) => all.filter((x) => x.t === t).length === own.length;
     for (const { label, t } of all) {
       const line = own.length > 1 && !same(t) ? `${label}：${t}` : t;
       if (!lines.includes(line)) lines.push(line);
     }
   } else lines.push("按打法原来的卖法");
-  if (s.stop_loss !== null) lines.push(`跌 ${s.stop_loss}% 当天卖`);
+  if (s.stop_loss !== null) lines.push(`跌 ${s.stop_loss}% 止损`);
   lines.push(`最多拿 ${s.max_hold} 天，到期收盘卖`);
   return lines;
 }

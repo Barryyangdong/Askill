@@ -18,7 +18,7 @@ import { errText, saveErrText } from "./ModesHome";
 import {
   CHOICE_LABEL, FEW_DAYS, HOLD_DAYS, HOLDINGS, NAME_MAX, NO_AI, PER_STOCK, REGIME_LABELS, STATEMENT, STOPS,
   estimateHeadline, estimateOf, everyRegimeLoses, fourRules, fromLoad, mergeRegimes, newWizard, pct, regimeTable, savedLine, toggleArchetype, payloadOf, tone, yearsBetween,
-  costLine, sellLines, type ArchetypeRules, type Estimate, type WizardState,
+  costLine, hasOwnStop, sellLines, type ArchetypeRules, type Estimate, type WizardState,
 } from "./model";
 import type { EstimateResult } from "./estimate";
 import { FourRules } from "./FourRules";
@@ -228,6 +228,10 @@ function StepSize({ catalog, rules, state, onChange }: { catalog: ModeCatalog; r
   const picked = state.archetypes.map((k) => catalog.archetypes.find((a) => a.key === k)).filter((a) => !!a);
   // 打法原来的卖法（去掉第 3 步自己加的止损和天数那两条）
   const own = sellLines({ stop_loss: null, max_hold: state.max_hold }, picked, rules).slice(0, -1);
+  const listed = own.length > 0 && own[0] !== "按打法原来的卖法";
+  // 设了「亏多少卖」是换掉打法原来的止损（保存时也是换），打法原来没有止损的就是多一条
+  const stopNote = !listed ? "设了就按这个幅度止损，打法原来有止损的换成这一条"
+    : hasOwnStop(own) ? "设了就换掉打法原来的止损，改成跌到这个幅度就卖" : "设了就多一条：跌到这个幅度就卖";
   return <section aria-label="仓位和止损">
     <h1 className="modes-question">仓位和止损</h1>
     <p className="modes-sub">按模拟本金 20 万算，{costLine(catalog)}。</p>
@@ -235,7 +239,7 @@ function StepSize({ catalog, rules, state, onChange }: { catalog: ModeCatalog; r
     <Choice label="每只最多几成" value={state.per_stock} options={PER_STOCK} text={(v) => `${v} 成`} onChange={(v) => onChange((s) => ({ ...s, per_stock: v }))} />
     <Choice label="亏多少卖" value={state.stop_loss} options={STOPS} text={(v) => v === null ? "不设" : `${v}%`} onChange={(v) => onChange((s) => ({ ...s, stop_loss: v }))} />
     <Choice label="最多拿几天" value={state.max_hold} options={[...new Set([...HOLD_DAYS, state.max_hold])].sort((x, y) => x - y)} text={(v) => `${v} 天`} onChange={(v) => onChange((s) => ({ ...s, max_hold: v, holdTouched: true }))} />
-    <p className="modes-note">{own.length && own[0] !== "按打法原来的卖法" ? `打法原来的卖法：${own.join("；")}。` : ""}「不设」= 只按打法原来的卖法；设了就再加一条：跌到这个幅度当天卖。拿满天数那天收盘卖。</p>
+    <p className="modes-note">{listed ? `打法原来的卖法：${own.join("；")}。` : ""}「不设」= 只按打法原来的卖法；{stopNote}。拿满天数那天收盘卖。</p>
   </section>;
 }
 

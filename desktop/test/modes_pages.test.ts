@@ -390,8 +390,13 @@ test("向导：选打法 → 估算跟着变 → 保存的内容就是选的那�
     assert.equal(m.newWizard(["leader"], catalog).max_hold, 10, "没读到 wizard_load、目录也没有打法天数：退回 10 天");
     // 确认屏「怎么卖」：打法原来的卖法一条一行，再加止损和天数；两个打法卖法不同时前面带打法名
     const both = { ...m.newWizard(["first_board", "dip"], catalog, load), stop_loss: 5 };
-    assert.deepEqual(m.sellLines(both, [{ key: "first_board", label: "打首板" }, { key: "dip", label: "大跌日低吸" }], load),
-      ["打首板：断板卖", "大跌日低吸：跌 7% 止损", "大跌日低吸：涨 15% 止盈", "跌 5% 当天卖", "最多拿 5 天，到期收盘卖"]);
+    const pickedBoth = [{ key: "first_board", label: "打首板" }, { key: "dip", label: "大跌日低吸" }];
+    assert.deepEqual(m.sellLines(both, pickedBoth, load),
+      ["打首板：断板卖", "大跌日低吸：涨 15% 止盈", "跌 5% 止损", "最多拿 5 天，到期收盘卖"], "设了亏多少卖就换掉打法原来的止损，和保存的规矩一致");
+    assert.deepEqual(m.sellLines({ ...both, stop_loss: null }, pickedBoth, load),
+      ["打首板：断板卖", "大跌日低吸：跌 7% 止损", "大跌日低吸：涨 15% 止盈", "最多拿 5 天，到期收盘卖"], "不设就照打法原来的");
+    assert.equal(m.hasOwnStop(["打首板：断板卖", "大跌日低吸：跌 7% 止损"]), true);
+    assert.equal(m.hasOwnStop(["断板卖", "涨 15% 止盈"]), false);
     assert.doesNotMatch(m.fourRules(both, catalog, load).map((x: { text: string }) => x.text).join("｜"), /按打法原来的卖法/);
     // 第 2 步按现在的筛选现算：不选筛选时和打法目录的基线一样，选了以后跟着变
     const fbPicks = { first_board: picksOf("first_board") };
@@ -419,7 +424,7 @@ test("向导：选打法 → 估算跟着变 → 保存的内容就是选的那�
     assert.deepEqual(m.payloadOf(s), { name: "冰点低吸", archetypes: ["first_board", "dip"], regimes: ["normal", "light", "off", "off", "off"], max_holdings: 3, per_stock: 3, stop_loss: 7, max_hold: 5, filters: { cap: 1 } });
     assert.equal(m.toggleArchetype(m.toggleArchetype(s, "leader", catalog), "broken_board", catalog).archetypes.length, 3, "最多 3 个");
     const four = m.fourRules(s, catalog).map((x: { text: string }) => x.text).join("｜");
-    assert.match(four, /冰点正常出手，低迷轻仓（每只减半），其余休息｜.*；只挑.*｜按打法原来的卖法\n跌 7% 当天卖\n最多拿 5 天，到期收盘卖｜最多同时拿 3 只，每只最多 3 成/);
+    assert.match(four, /冰点正常出手，低迷轻仓（每只减半），其余休息｜.*；只挑.*｜按打法原来的卖法\n跌 7% 止损\n最多拿 5 天，到期收盘卖｜最多同时拿 3 只，每只最多 3 成/);
   });
 });
 
@@ -454,6 +459,15 @@ test("向导：一屏一步，估算写成一句人话并标明是粗算；第 2
     const step3 = await inRouter(r, "/modes/new", WizardView, { ...base, step: 3 });
     assert.match(textOf(step3), /最多同时拿几只 1 只 2 只 3 只 4 只 5 只 每只最多几成 .* 亏多少卖 不设 5% 7% 10% 最多拿几天 1 天 3 天 5 天 10 天/);
     assert.match(textOf(step3), /上一步 看规矩/);
+    assert.match(textOf(step3), /「不设」= 只按打法原来的卖法；设了就按这个幅度止损，打法原来有止损的换成这一条。/, "没读到打法卖法时也说清是换掉");
+    const own = { archetypes: [{ key: "first_board", hold_days: 5, sell: ["哪天收盘没涨停，下一个交易日开盘卖", "跌 7% 止损"] }] };
+    assert.match(textOf(await inRouter(r, "/modes/new", WizardView, { ...base, rules: own, step: 3 })),
+      /打法原来的卖法：哪天收盘没涨停，下一个交易日开盘卖；跌 7% 止损。「不设」= 只按打法原来的卖法；设了就换掉打法原来的止损，改成跌到这个幅度就卖。/);
+    const noStop = { archetypes: [{ key: "first_board", hold_days: 5, sell: ["哪天收盘没涨停，下一个交易日开盘卖"] }] };
+    assert.match(textOf(await inRouter(r, "/modes/new", WizardView, { ...base, rules: noStop, step: 3 })), /设了就多一条：跌到这个幅度就卖。/);
+    const stopped = textOf(await inRouter(r, "/modes/new", WizardView, { ...base, rules: own, state: { ...state, stop_loss: 5 }, step: 4 }));
+    assert.match(stopped, /怎么卖 哪天收盘没涨停，下一个交易日开盘卖 跌 5% 止损 最多拿/);
+    assert.doesNotMatch(stopped, /跌 7% 止损/, "确认屏不再同时写两条止损");
     // 成本从打法目录读：逐笔买入价已含买入滑点，估算再扣 cost_pct，合起来写往返成本
     assert.ok(textOf(step3).includes(`按模拟本金 20 万算，每笔已扣买卖成本（往返约 ${Math.round((catalog.cost_pct + 0.1) * 100) / 100}%）`));
     assert.doesNotMatch(textOf(step3) + textOf(step1), /扣 0\.2% 成本/);
