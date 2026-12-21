@@ -123,7 +123,7 @@ export function FeedBar<T extends string = FeedSectionId>({ chapters, conclusion
       <div className="feed-bar-summary" aria-hidden={!stuck} inert={!stuck}>
         <div className="feed-bar-conclusion">{conclusion}</div>
         <dl className="feed-bar-core">
-          {core.map(c => <div key={c.key}>
+          {core.map(c => <div key={c.key} className="feed-bar-cell">
             <dt>{c.label}</dt>
             <dd className={cn("num", c.tone === "up" ? "text-up" : c.tone === "down" ? "text-down" : "text-1")}>{c.text}</dd>
             {c.change?.significant && <ChangeTag change={c.change} bare />}

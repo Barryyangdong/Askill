@@ -32,7 +32,9 @@
 .theme-review-actions a, .theme-review-actions button { white-space: nowrap; }
 .theme-review-actions input { color-scheme: dark; }
 .light .theme-review-actions input, [data-theme="paper"] .theme-review-actions input { color-scheme: light; }
-.workspace-content > div:has(> .theme-review-workspace) > :last-child { margin-top: 6px; padding-block: 5px; }
+/* 工作区后面的最后一块（免责声明）。写成兄弟选择器，不写 `div:has(> 工作区) > :last-child`：
+   :has() 后面跟没有类名的元素时，页面上任何一处相关变化（点亮一只股票、开关抽屉）浏览器都要把整页样式重算一遍 */
+.workspace-content > div > .theme-review-workspace ~ :last-child { margin-top: 6px; padding-block: 5px; }
 
 .theme-review-desk {
   container: theme-desk / inline-size;

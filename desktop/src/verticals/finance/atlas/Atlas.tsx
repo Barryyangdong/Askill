@@ -196,6 +196,7 @@ function Panel({
                       key={r.eventId ?? [r.label, r.time, r.stock?.code, i].join("-")}
                       data-event-id={r.eventId}
                       className="am-entry"
+                      data-chips={(list && list.length > 0 && (big || lens.kind === "ladder")) || undefined}
                       data-hit={match(r) || undefined}
                     >
                       <button
