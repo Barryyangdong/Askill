@@ -17,7 +17,7 @@ export interface TagDict {
   themes: string[];
   /** 股票全称 → 六位代码 */
   names: Map<string, string>;
-  /** 六位代码 → 全称 */
+  /** 六位代码 → 显示用的名字(留着 ST:有没有风险警示本身就要紧) */
   codes: Map<string, string>;
 }
 
@@ -34,8 +34,10 @@ const SHORT_THEME_MIN = 2;
 const NAME_MIN = 3;
 
 export function normName(s: string): string {
-  return s.replace(/\s+/g, "").replace(/^(\*?ST|N|C|XD|XR|DR)(?=[一-龥])/, "");
+  return showName(s).replace(/^\*?ST(?=[一-龥])/, "");
 }
+/** 去掉空格和当天的临时标记(新股 N / C、除权除息 XD / XR / DR),ST 留着 */
+const showName = (s: string) => s.replace(/\s+/g, "").replace(/^(N|C|XD|XR|DR)(?=\*?(?:ST)?[一-龥])/, "");
 
 export function buildDict(input: { themes: Iterable<string>; stocks: Iterable<[code: string, name: string]> }): TagDict {
   const themes = [...new Set([...input.themes].map((t) => t.trim()).filter((t) => t.length >= SHORT_THEME_MIN && !THEME_STOP.has(t)))]
@@ -46,7 +48,7 @@ export function buildDict(input: { themes: Iterable<string>; stocks: Iterable<[c
     const code = String(raw).slice(-6);
     if (!/^\d{6}$/.test(code) || !nm) continue;
     const name = normName(nm);
-    codes.set(code, name);
+    codes.set(code, showName(nm));
     if (name.length >= NAME_MIN && !NAME_STOP.has(name) && !names.has(name)) names.set(name, code);
   }
   return { themes, names, codes };
@@ -114,7 +116,7 @@ export function tagItem(it: FlashItem, dict: TagDict): Tags {
   }
   for (const n of findTerms(text, d.byLen)) {
     const code = dict.names.get(n)!;
-    if (!stocks.some((s) => s.code === code)) stocks.push({ code, name: n, via: "正文" });
+    if (!stocks.some((s) => s.code === code)) stocks.push({ code, name: dict.codes.get(code) ?? n, via: "正文" });
   }
   const out: Tags = { themes: themes.slice(0, 6), stocks: stocks.slice(0, 8) };
   if (d.memo.size >= MEMO_MAX) d.memo.delete(d.memo.keys().next().value!);
