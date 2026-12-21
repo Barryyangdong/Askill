@@ -93,7 +93,8 @@
 .mx-sec-extra { margin-inline-start: auto; }
 
 /* 会诊 */
-.mx-consults { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 14px; }
+/* 最多三只：宽屏正好三列铺满，窄了再往下折 */
+.mx-consults { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(min(100%, 300px), calc((100% - 28px) / 3)), 1fr)); gap: 14px; }
 .mx-consult { display: grid; gap: 12px; align-content: start; padding: 18px; border-radius: 14px; background: hsl(var(--bg-1)); }
 .mx-consult > header { display: flex; align-items: baseline; gap: 8px; font-size: 17px; font-weight: 600; }
 .mx-consult > header > b { margin-inline-start: auto; font-size: 17px; }
