@@ -27,7 +27,7 @@ function failure(buffer: ArrayBuffer): string {
 }
 
 for (const ext of ["xls", "xlsx"] as const) {
-  test(`${ext} 交割单转文本与粘贴共用校验，保留前导零、时分秒、原始精度和带换行的备注`, () => {
+  test(`${ext} 交割单转文本与粘贴共用校验，保留前导零、时分秒、原始精度，换行备注只在本地读取`, () => {
     const text = asText(workbook([header, row], ext, []));
     const values = splitTable(text, "\t")[1]!.cells;
     assert.deepEqual(values, ["2025-01-02", "买入", "000001", "200", "10.12345", "09:35:18", row[6]]);
@@ -36,7 +36,8 @@ for (const ext of ["xls", "xlsx"] as const) {
     assert.equal(parsed.rows.length, 1);
     assert.equal(parsed.rows[0]!.record?.symbol, "000001");
     assert.equal(parsed.rows[0]!.record?.price, 10.12345);
-    assert.equal(parsed.rows[0]!.record?.note, row[6]);
+    assert.equal(parsed.rows[0]!.record?.note, undefined);
+    assert.match(String(parsed.warnings), /券商备注未导入/);
   });
 
   test(`${ext} 按工作簿日期系统读取，纯数字短代码不猜成 A 股`, () => {

@@ -43,11 +43,6 @@ export function parseTradeFiles(tables: string[]): TradeBatch {
     table.warnings?.forEach(w => warnings.add(w));
     table.unused.forEach(h => unused.add(h));
     for (const row of table.rows) {
-      // 券商备注有时含姓名、账号等自由文本。文件选中后立即预览，不把这类备注带到服务端。
-      if (table.source === "broker" && row.record?.note) {
-        delete row.record.note;
-        warnings.add("券商文件的备注未导入。若要保留备注，请先移除个人信息，再复制表格粘贴。");
-      }
       rows.push({ ...row, fileNumber: index });
     }
   }

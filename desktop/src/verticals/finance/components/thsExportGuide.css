@@ -1,0 +1,87 @@
+/* 交易日志抽屉与持仓页共用。图解按自身宽度收缩，图中控件只作示意。 */
+.ths-guide {
+  container-type: inline-size;
+  --ths-accent: hsl(var(--accent));
+  --ths-rule: 1px solid hsl(var(--line-strong));
+  color: hsl(var(--text-2)); font-size: var(--fs-caption);
+  border: 1px solid hsl(var(--accent) / .32); border-radius: 6px;
+}
+.ths-guide[data-dragging] { background: hsl(var(--accent) / .08); outline: 2px dashed var(--ths-accent); }
+.ths-guide summary {
+  list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px;
+  min-height: 42px; padding: 6px 12px; border-radius: 5px; background: hsl(var(--accent) / .06);
+}
+.ths-guide summary::-webkit-details-marker { display: none; }
+.ths-guide summary:hover { background: hsl(var(--accent) / .11); }
+.ths-guide summary svg { flex: none; color: var(--ths-accent); }
+.ths-guide[open] summary svg:last-child { transform: rotate(180deg); }
+.ths-guide summary strong { font-size: var(--fs-body); font-weight: 600; color: hsl(var(--text-1)); }
+.ths-guide summary span { margin-left: auto; white-space: nowrap; }
+.ths-guide-body { padding: 0 12px 10px; }
+.ths-guide ol { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid hsl(var(--line)); }
+.ths-guide ol button {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  width: 100%; min-height: 40px; border-bottom: 2px solid transparent;
+}
+.ths-guide ol button span {
+  display: grid; place-items: center; width: 17px; height: 17px; font-size: 11px;
+  background: hsl(var(--bg-2)); border-radius: 50%; font-variant-numeric: tabular-nums;
+}
+.ths-guide ol button:hover { background: hsl(var(--bg-2)); }
+.ths-guide ol button[aria-current] { border-color: var(--ths-accent); color: hsl(var(--text-1)); font-weight: 600; }
+.ths-guide ol button[aria-current] span, .ths-illustration strong { background: var(--ths-accent); color: hsl(var(--on-accent)); }
+.ths-tip { margin-block: 10px; font-size: var(--fs-body); line-height: 1.6; text-wrap: pretty; }
+.ths-tip b { color: hsl(var(--text-1)); font-weight: 600; }
+.ths-window { border: var(--ths-rule); border-radius: 6px; overflow: hidden; pointer-events: none; user-select: none; }
+.ths-titlebar { display: flex; align-items: center; gap: 6px; padding: 5px 10px; background: hsl(var(--bg-3)); color: hsl(var(--text-1)); }
+.ths-titlebar span { margin-left: auto; color: hsl(var(--text-2)); }
+.ths-illustration { position: relative; display: flex; min-height: 112px; background: hsl(var(--bg-1)); }
+.ths-illustration strong { position: relative; font-weight: 600; padding: 4px 12px; border-radius: 4px; }
+.ths-pointer {
+  position: absolute; z-index: 1; bottom: -13px; right: -5px;
+  color: hsl(var(--bg-1)); fill: hsl(var(--text-1)); filter: drop-shadow(0 1px 2px rgb(0 0 0 / .25));
+}
+.ths-nav { padding: 8px; background: hsl(var(--bg-2)); display: grid; align-content: center; gap: 5px; min-width: 26%; }
+.ths-nav span { display: flex; align-items: center; gap: 3px; }
+.ths-nav span:last-child, .ths-nav strong { padding: 4px 16px; }
+.ths-grid { flex: 1; display: flex; align-self: center; margin: 8px; border: 1px solid hsl(var(--line)); }
+.ths-grid > div { flex: 1; display: grid; justify-items: center; align-items: center; }
+.ths-grid > div + div { border-left: 1px solid hsl(var(--line)); }
+.ths-grid span { text-align: center; width: 100%; background: hsl(var(--bg-2)); padding: 4px 0; }
+.ths-grid i { width: 55%; height: 5px; margin: 5px 0; border-radius: 2px; background: hsl(var(--text-3) / .23); }
+.ths-grid i:nth-child(3) { width: 68%; }
+.ths-dates, .ths-dates span { display: flex; align-items: center; justify-content: center; gap: 6px; }
+.ths-dates { padding: 8px 0 0; }
+.ths-dates span { padding: 3px 8px; border: var(--ths-rule); border-radius: 4px; color: hsl(var(--text-1)); font-variant-numeric: tabular-nums; }
+.ths-menu { position: absolute; inset: 0; display: flex; justify-content: center; align-items: center; }
+.ths-menu > span { position: relative; margin: 0 15px 12px 0; background: hsl(var(--bg-1)); color: hsl(var(--text-1)); font-weight: 600; }
+.ths-menu div, .ths-menu strong { box-shadow: var(--shadow-float); border-radius: 4px; }
+.ths-menu div { padding: 3px; background: hsl(var(--bg-1)); border: var(--ths-rule); }
+.ths-menu div span { display: flex; gap: 5px; align-items: center; justify-content: space-between; padding: 4px 9px; color: hsl(var(--text-1)); }
+.ths-menu div span:last-child { background: hsl(var(--accent) / .15); }
+.ths-menu strong { margin-top: 24px; }
+.ths-drag { display: flex; align-items: center; justify-content: center; flex: 1; gap: 5%; }
+.ths-drag > div { position: relative; display: grid; justify-items: center; gap: 6px; }
+.ths-drag > div:last-child { padding: 12px; border: 1px dashed var(--ths-accent); border-radius: 6px; background: hsl(var(--accent) / .06); }
+.ths-drag-path { flex: 0 1 25%; color: var(--ths-accent); }
+.ths-drag-path i { position: absolute; left: 0; right: 0; top: 50%; border-top: 1.5px dashed currentColor; }
+.ths-drag-path i::after { content: ""; position: absolute; right: 0; top: -4px; width: 7px; height: 7px; border-width: 1.5px 1.5px 0 0; border-color: currentColor; transform: rotate(45deg); }
+.ths-drag-path svg:first-of-type { z-index: 1; background: hsl(var(--bg-1)); }
+.ths-drag-path .ths-pointer { right: calc(50% - 24px); }
+@container (max-width: 380px) {
+  .ths-guide summary { padding-inline: 8px; gap: 5px; }
+  .ths-guide-body { padding-inline: 8px; }
+  .ths-guide ol button { gap: 3px; min-height: 44px; }
+  .ths-guide .btn { min-height: 38px; }
+  .ths-nav span:last-child, .ths-nav strong { padding-inline: 9px; }
+  .ths-nav + .ths-grid > div:last-child { display: none; }
+  .ths-dates span { padding-inline: 4px; gap: 3px; }
+  .ths-menu div span, .ths-menu strong { padding-inline: 6px; }
+  .ths-drag > div:last-child { padding: 8px; }
+}
+@container (max-width: 285px) {
+  .ths-guide summary svg:first-child, .ths-guide ol button span, .ths-dates svg:not(.ths-pointer) { display: none; }
+  .ths-guide summary strong { font-size: 12px; }
+  .ths-menu > span { font-size: 0; margin-right: 27px; }
+  .ths-drag { gap: 3%; }
+}

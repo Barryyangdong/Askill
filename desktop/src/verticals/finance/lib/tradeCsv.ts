@@ -40,7 +40,16 @@ const TYPE_ALIASES: Record<TradeType, string[]> = {
 
 const norm = (s: string) => s.replace(/\s/g, "").toLowerCase();
 // 只移除支持的单位，不能把「数量(手)」当成股，或把「买入(已撤)」当成成交。
-const headerOf = (s: string) => norm(s).replace(/[(（](?:股|元|元\/股|人民币|人民币元|元人民币|rmb|cny)[)）]$/, "");
+function headerOf(raw: string): string {
+  const s = norm(raw);
+  const unit = /[(（](股|元|元\/股|人民币|人民币元|元人民币|rmb|cny)[)）]$/.exec(s);
+  if (!unit) return s;
+  const name = s.slice(0, unit.index);
+  const field = HEADER_OF.get(name);
+  if (unit[1] === "股") return field === "shares" ? name : s;
+  if (unit[1] === "元/股") return field === "price" ? name : s;
+  return field === "price" || field === "amount" || /费|税|佣|利息|金额|^fee$/.test(name) ? name : s;
+}
 const HEADER_OF = new Map<string, Field>();
 for (const [f, names] of Object.entries(HEADER_ALIASES) as [Field, string[]][]) for (const n of names) HEADER_OF.set(norm(n), f);
 const TYPE_OF = new Map<string, TradeType>();
@@ -134,8 +143,11 @@ export function parseTradeCsv(input: string): CsvParse {
   if (!head) return { ok: false, error: "没有内容:请粘贴表格,或选一个 CSV 文件" };
   const headers = head.cells.map(headerOf);
   const prefix = all.slice(0, start).map(r => r.cells);
+  // 同花顺教程的第二种交割单会额外列出「委托类别」，方向取业务名称。
+  // 只放行这个参考列；委托单标题、委托数量、委托状态等继续拒绝。
+  const settlement = ["发生日期", "证券代码", "业务名称", "成交价格", "成交数量", "成交金额"].every(h => headers.includes(h));
   if (prefix.some(cells => cells.some(c => /历史委托|当日委托|委托查询|委托明细|委托记录/.test(c)))
-    || headers.some(h => /^(?:委托|申报|撤单|未成)(?:数量|价格|股数|价|状态|方向|日期|类别|结果)|^未成交数量/.test(h))) {
+    || headers.some(h => !(settlement && h === "委托类别") && /^(?:委托|申报|撤单|未成)(?:数量|价格|股数|价|状态|方向|日期|类别|结果)|^未成交数量/.test(h))) {
     return { ok: false, error: ORDER_ERROR };
   }
 
@@ -165,6 +177,9 @@ export function parseTradeCsv(input: string): CsvParse {
     if (col.has(f)) return { ok: false, error: `有两列都是「${FIELD_NAMES[f]}」:第 ${col.get(f)! + 1} 列和第 ${i + 1} 列,请删掉一列` };
     col.set(f, i);
   }
+  if (timeAsDate && headers.includes("交收日期") && !col.has("date")) {
+    return { ok: false, error: "只有交收日期，无法确定成交日期。请导出带成交日期的历史成交明细。" };
+  }
   const missing = REQUIRED.filter(f => !col.has(f));
   if (missing.length) {
     return { ok: false, error: `请检查表头，至少要有${missing.map(f => `「${FIELD_NAMES[f]}」`).join("")}这几列(认得的写法:${missing.map(f => HEADER_ALIASES[f].join(" / ")).join(";")})。可以先点「填入格式示例」照着改` };
@@ -179,7 +194,9 @@ export function parseTradeCsv(input: string): CsvParse {
   const get = (cells: string[], f: Field) => (col.has(f) ? (cells[col.get(f)!] ?? "").trim() : "");
   // 明确的成交量、成交价列才允许转正卖出数量，避免普通手填表中的负数量被悄悄更正。
   const signedQuantity = /^(成交|发生)/.test(headers[col.get("shares")!] ?? "") && /^成交/.test(headers[col.get("price")!] ?? "");
-  const broker = signedQuantity || headers.some(h => /^(成交时间|成交编号|成交序号|成交号|成交流水号)$/.test(h));
+  const broker = signedQuantity || Boolean(accounts.accountHint)
+    || headers.some(h => /^(成交时间|成交编号|成交序号|成交号|成交流水号|成交金额|合同编号|资金[账帐](?:号|户号?)|股东(?:[账帐]号|代码)|买卖方向|业务名称)$/.test(h));
+  const turnoverCol = headers.indexOf("成交金额");
   const rows: CsvRow[] = table.map(({ line, cells }) => {
     const sides = sideIndices.map(i => (cells[i] ?? "").trim()).filter(Boolean);
     const c = { date: get(cells, "date"), type: sides[0] ?? "", symbol: get(cells, "symbol"), name: get(cells, "name") };
@@ -190,8 +207,25 @@ export function parseTradeCsv(input: string): CsvParse {
     if (sides.length > 1 && sides.some(v => !type || TYPE_OF.get(norm(v)) !== type)) {
       return row("买卖方向列不一致或含未知类型，请核对后只保留一列。");
     }
+    if (!type && broker && /^(其他|其它|撤单|废单|未成交|申购配号|融券回购|融券购回)$/.test(norm(c.type))) {
+      return row("非普通买卖或未明确业务类型，已跳过。");
+    }
     if (!type) return row(`类型「${c.type || "空"}」不认识(写 买入 / 卖出 / 现金分红 / 送转 / 期初持仓)`);
     const symbol = literal(c.symbol);
+    const note = get(cells, "note");
+    if (broker && (type === "buy" || type === "sell")) {
+      if (/未成交|已撤|废单|撤单|部撤|部分成交|未成$/.test(note)
+        || (type === "buy" ? /证券卖出|股票卖出/ : /证券买入|股票买入/).test(note)) {
+        return row("备注中的成交状态或买卖方向与记录不符，请核对原表。");
+      }
+      // 部分交割单把逆回购利率放在「成交均价」，把扣税、中签等也写作买卖。
+      if (/^(?:sh|sz)?(?:204\d{3}|1318\d{2})(?:\.(?:sh|sz))?$/i.test(symbol) || /逆回购|融券回购|融券购回/.test(note)) {
+        return row("回购利率不能当作股票成交价，已跳过。");
+      }
+      if (/配号|申购中签|中签资金扣款|股息红利|红利扣税|股息入账|红利入账/.test(note)) {
+        return row("配号、中签扣款或股息税款不作为买卖导入，请单独核对。");
+      }
+    }
     if (/^\d{1,5}$/.test(symbol)) {
       return row(`代码「${symbol}」只有 ${symbol.length} 位:表格软件常把开头的 0 去掉。A 股请写满 6 位(如 000001),港股写成 00700.HK 这样`);
     }
@@ -203,10 +237,24 @@ export function parseTradeCsv(input: string): CsvParse {
       shares = shares.slice(1);
       warnings.add("券商表中明确标为卖出的负数量已转为正数，请核对卖出股数。");
     }
+    const price = normalizeNumber(get(cells, "price"));
+    const omitNote = broker || /(?:资金|股东|证券|客户)[账帐](?:户|号)|股东代码|客户号|客户编号/.test(note);
+    if (omitNote && note) warnings.add("券商备注未导入，以免带入姓名或账号。");
+    const turnover = normalizeNumber(cells[turnoverCol]?.trim() ?? "");
+    if (broker && turnover && (type === "buy" || type === "sell")) {
+      const delta = Math.abs(Math.abs(Number(turnover)) - Number(shares) * Number(price));
+      if (!Number.isFinite(delta) || delta > 0.010001) {
+        // 均价末位舍入能解释的小额差异提示复核，差距更大则不能当作普通股票成交。
+        const digits = price.split(".")[1]?.length ?? 0;
+        const tolerance = Math.abs(Number(shares)) * 0.5 * 10 ** -Math.max(2, digits) + 0.01;
+        if (!Number.isFinite(delta) || delta > tolerance) return row("成交金额与数量乘价格不符，请核对数量单位和成交价。");
+        warnings.add("部分成交均价有舍入，按表中数量和价格记账，金额可能与交割单略有差异。");
+      }
+    }
     const form: TradeForm = {
       ...emptyTradeForm(type), symbol, name: c.name, date: normalizeDate(literal(c.date)),
-      shares, price: normalizeNumber(get(cells, "price")), fee: fee.fee,
-      amount: normalizeNumber(get(cells, "amount")), ratio: normalizeNumber(get(cells, "ratio")), note: get(cells, "note"),
+      shares, price, fee: fee.fee,
+      amount: normalizeNumber(get(cells, "amount")), ratio: normalizeNumber(get(cells, "ratio")), note: omitNote ? "" : note,
     };
     const r = tradeRecord(form);
     return "error" in r ? row(r.error) : { line, cells: c, record: r.record, error: null };

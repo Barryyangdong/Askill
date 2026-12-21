@@ -140,3 +140,44 @@ test("状态说明里的撤单不入账，个别股票缺少时间不影响其�
   assert.equal(p.rows[0]!.record, null);
   assert.deepEqual(p.rows.map(r => r.line), [2, 5, 4, 3]);
 });
+
+test("同花顺制表符交割单的 19 个字段和尾空列：含其他杂费，备注只在本地检查", () => {
+  // 依照公开的历史成交样本结构自行造数；保留「真实操作」数字字段以验证不把它当成方向。
+  const titles = "成交日期 成交时间 证券代码 证券名称 操作 成交数量 成交均价 成交金额 后证余额 合同编号 成交编号 手续费 印花税 其他杂费 发生金额 备注 交易市场 真实操作 结算费".split(" ");
+  const data = ["20250904", "14:30:05", "000001", "测试", "卖出", "100.000", "10.000", "1000.000", "0",
+    "例合同", "例编号", "5.000", "0.500", "0.021", "994.469", "证券卖出，股东账号：测试股东", "1", "-1", "0.01"];
+  const variant = (code: string, note: string) => data.map((v, i) => i === 2 ? code : i === 15 ? note : v);
+  const p = parse([titles, data, variant("204001", "融券购回"), variant("131810", ""), variant("000001", "股息红利扣税")]
+    .map(cells => [...cells, ""].join("\t")).join("\r\n"));
+  assert.deepEqual(p.rows[0]!.record, { type: "sell", symbol: "000001", name: "测试", date: "2025-09-04", price: 10, shares: 100, fee: 5.531 });
+  assert.doesNotMatch(JSON.stringify(p), /例合同|例编号|测试股东/);
+  assert.deepEqual(p.rows.slice(1).map(r => r.record), [null, null, null]);
+  assert.match(p.rows[1]!.error!, /回购/);
+  assert.match(p.rows[3]!.error!, /股息/);
+});
+
+test("交割单有委托类别参考列，以业务名称取方向；不拿交收日期代替成交日", () => {
+  const cols = "发生日期,证券代码,证券名称,业务名称,委托类别,成交价格,成交数量,成交金额";
+  const line = "20250903,000001,测试,买入,普通,11.234,100,1123.4";
+  const p = parse([cols, line, line.replace("1123.4", "1123.41"), line.replace("1123.4", "112340")].join("\n"));
+  assert.equal(p.rows[0]!.record?.type, "buy");
+  assert.equal(p.rows[1]!.record?.price, 11.234);
+  assert.match(p.rows[2]!.error!, /单位/);
+  reject([cols + ",委托数量", line + ",200"].join("\n"), /委托/);
+  reject(["委托查询", cols, line].join("\n"), /委托/);
+  reject([head.replace("成交日期", "交收日期"), buy].join("\n"), /交收日期/);
+  assert.equal(parse([head + ",交收日期", buy + ",20250904"].join("\n")).rows[0]!.record?.date, "2025-09-03");
+});
+
+test("核对券商备注内的账号、方向和状态，避免将未成交或不同账号混成一轮", () => {
+  const cols = "交易日期,证券代码,买卖方向,数量,价格,备注";
+  const line = "20250903,000001,买入,100,10,";
+  const p = parse([cols, line + "资金账户：TEST_A", line + "股东账号：TEST_B", line + "未成交", line + "证券卖出"].join("\n"));
+  assert.equal(p.accountHint, "TEST_A");
+  assert.doesNotMatch(JSON.stringify(p.rows), /TEST/);
+  assert.deepEqual(p.rows.map(r => Boolean(r.record)), [true, true, false, false]);
+  reject([cols, line + "资金账户：TEST_A", line + "资金账户：TEST_B"].join("\n"), /分开/);
+  for (const h of [head.replace("数量", "数量(元)"), head.replace("价格", "价格(股)")]) {
+    assert.equal(parse([h, buy].join("\n")).rows[0]!.record, null);
+  }
+});

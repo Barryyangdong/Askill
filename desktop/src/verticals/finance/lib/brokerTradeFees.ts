@@ -11,7 +11,7 @@ const feeNames = {
   levy: ["规费", "交易规费"],
   settlement: ["结算费", "清算费"],
   communication: ["通讯费", "通信费"],
-  other: ["其他费", "其它费", "其他费用", "其它费用", "杂费"],
+  other: ["其他费", "其它费", "其他费用", "其它费用", "其他杂费", "其它杂费", "杂费"],
 };
 type FeeKind = keyof typeof feeNames;
 const kinds = new Map<string, FeeKind>();

@@ -20,6 +20,8 @@ import { useTradingDay } from "@/lib/tradingDay";
 import type { AttributionView, EnvView, ExcursionView, JournalRow } from "@/lib/journal";
 import { useJournal, useJournalExtra } from "@/journal/useJournal";
 import { Drawer, Panel } from "@/journal/bits";
+import { ImportReview, type ReviewEditing } from "@/journal/ImportReview";
+import { importReview } from "@/journal/importReviewModel";
 import { EquityBaseEditor, FeeSettings, RecordForm, RulesEditor } from "@/journal/forms";
 import { RecordsTab } from "@/journal/RecordsTab";
 import { LossTab } from "@/journal/LossTab";
@@ -42,15 +44,18 @@ const DRAWER_TITLE: Record<DrawerKind, string> = { record: "记一笔", import: 
 type OpenJournalTab = (tab: "records" | "review") => void;
 
 /** 只核对这批流水，避免导入 ETF 或只有买入时，把以前的盈亏当成本次结果。 */
-export function ImportNextSteps({ rows, ids, onOpen }: { rows: JournalRow[]; ids: string[]; onOpen: OpenJournalTab }) {
-  const saved = new Set(ids);
-  const matched = rows.filter(r => r.episode?.trade_ids.some(id => saved.has(id)));
+export function ImportNextSteps({ rows, ids, onOpen, hide, editing }: {
+  rows: JournalRow[]; ids: string[]; onOpen: OpenJournalTab; hide: boolean; editing?: ReviewEditing;
+}) {
+  const review = useMemo(() => importReview(rows, ids), [rows, ids]);
+  const { matched } = review;
   if (!matched.length) return (
     <p>这批流水没有可统计的 A 股股票交易。可到<Link className="link" to="/my-stocks?tab=hold">「我的股票」的持仓页</Link>查看交易流水。</p>
   );
   const realized = matched.some(r => r.realized_pnl !== null);
   return (
     <>
+      <ImportReview review={review} hide={hide} editing={editing} />
       <p>{realized ? `这批成交涉及 ${matched.length} 轮 A 股交易。盈亏分析按整本日志统计。` : "这批交易还没有已实现盈亏，可以先补充打法和备注。"}</p>
       <div className="flex flex-wrap gap-2">
         {realized && <Button variant="primary" onClick={() => onOpen("review")}>查看盈亏分析</Button>}
@@ -69,12 +74,12 @@ function JournalImport({ hide, journal, onOpen }: { hide: boolean; journal: Retu
   return (
     <>
       {saved && (
-        <section ref={receipt} role="status" className="space-y-2 rounded-lg border border-line bg-layer/40 p-3 text-caption text-2">
-          <p className="font-semibold text-1">导入了 {saved.imported} 笔，原来的流水备份在 {saved.backup}。</p>
+        <section ref={receipt} className="min-w-0 space-y-2 rounded-lg border border-line bg-layer/40 p-3 text-caption text-2">
+          <p role="status" className="font-semibold text-1">导入了 {saved.imported} 笔，原来的流水备份在 {saved.backup}。</p>
           {busy || st.state === "loading" || (st.state === "done" && !staleWhy && revision === saved.revision) ? <p>正在更新交易日志…</p>
             : staleWhy || st.state === "failed" ? <p>交易日志还未更新，请勿重复导入。<Button variant="link" onClick={reload}>重新读取</Button></p>
             : !st.data.available ? <p>请先检查交易日志的费率与账户设置。</p>
-            : <ImportNextSteps rows={st.data.rows} ids={saved.ids} onOpen={onOpen} />}
+            : <ImportNextSteps rows={st.data.rows} ids={saved.ids} onOpen={onOpen} hide={hide} editing={{ act: journal.act, playbooks: st.data.playbooks }} />}
         </section>
       )}
       <TradeCsvImport inline method={readCostMethod()} hide={hide} onInputChange={() => setSaved(null)}

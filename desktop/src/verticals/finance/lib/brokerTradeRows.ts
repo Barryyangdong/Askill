@@ -18,15 +18,19 @@ export function checkAccounts(headers: string[], prefix: string[][], rows: strin
     const value = literal(raw);
     if (value && value !== "--") (title.startsWith("客户") ? clients : accounts).add(value);
   }
+  function readIdentifiers(cell: string) {
+    for (const match of cell.matchAll(/(资金[账帐](?:号|户号?)|客户号|客户编号)\s*[:：=]\s*([^\s，,;；]+)/g)) add(match[1]!, match[2]!);
+  }
   for (const cells of prefix) {
     for (const [i, cell] of cells.entries()) {
-      for (const match of cell.matchAll(/(资金[账帐](?:号|户号?)|客户号|客户编号)\s*[:：]\s*([^\s，,;；]+)/g)) add(match[1]!, match[2]!);
+      readIdentifiers(cell);
       const title = cell.trim().replace(/[:：]$/, "");
       if (ACCOUNT.test(title) && cells[i + 1]) add(title, cells[i + 1]!);
     }
   }
   for (const [i, title] of headers.entries()) {
     if (ACCOUNT.test(title)) for (const cells of rows) add(title, cells[i] ?? "");
+    if (title === "备注" || title === "note") for (const cells of rows) readIdentifiers(cells[i] ?? "");
   }
   if (accounts.size > 1 || clients.size > 1) return { error: SPLIT_ACCOUNTS };
   return { accountHint: accounts.values().next().value ?? clients.values().next().value };

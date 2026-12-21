@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { ChevronDown, ChevronUp, FileUp, Loader2, Table2 } from "lucide-react";
 
 import { ImportSteps } from "./ImportSteps";
+import { ThsExportGuide } from "./ThsExportGuide";
 import { Button } from "@/components/ui/Button";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { api, ApiError, SAVED_REFRESH_FAILED, type PortfolioData } from "@/lib/api";
@@ -250,14 +251,7 @@ export function TradeCsvImport({ method, hide, onDone, onInputChange, inline = f
       {(inline || open) && (
         <div className="mt-3 min-w-0 space-y-3 break-words">
           <ImportRoutes checked={checked} hasInput={Boolean(text.trim()) || !!parsed} />
-          <details className="text-caption leading-5 text-2">
-            <summary className="cursor-pointer font-medium text-1">同花顺怎么导出成交单？</summary>
-            <ol className="mt-2 list-decimal space-y-1 pl-5">
-              <li>在电脑端登录交易账户，打开「查询」里的「交割单」或「历史成交」。请选择实际成交明细，避开委托和汇总表。</li>
-              <li>选好日期后查询，右键选择「保存」或「输出到 Excel」。若查询跨度受限，按不重叠的日期分段导出。</li>
-              <li>把同一账户的文件一起拖到下方。没有导出入口时，也可以在开户券商的交易软件里找交割单。</li>
-            </ol>
-          </details>
+          {!hasFileCheck && <ThsExportGuide onFiles={pickFiles} />}
           <input ref={fileRef} type="file" multiple accept=".xlsx,.xls,.csv,.tsv,.txt" className="hidden" aria-label="选择成交单文件"
             onChange={e => { void pickFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
           {hasFileCheck ? (
@@ -304,7 +298,7 @@ export function TradeCsvImport({ method, hide, onDone, onInputChange, inline = f
           {parsed?.ok && (
             <>
               <p className="text-xs text-muted-foreground">
-                {parsed.source === "broker" && "已识别券商成交明细 · "}共 {allRows.length} 行{bad > 0 && ` · ${bad} 行异常`}{dupExisting > 0 && ` · ${dupExisting} 行与已记流水重复，默认不选`}。
+                {parsed.source === "broker" && "已识别券商成交明细 · "}共 {allRows.length} 行{bad > 0 && ` · ${bad} 行已跳过，请核对原因`}{dupExisting > 0 && ` · ${dupExisting} 行与已记流水重复，默认不选`}。
                 {parsed.unused.length > 0 && <>以下列不写入流水：{hide ? "••••" : parsed.unused.join("、")}。</>}
               </p>
               {parsed.warnings?.map(w => <p key={w} className="text-caption text-2">{w}</p>)}
