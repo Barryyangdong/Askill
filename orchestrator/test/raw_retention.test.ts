@@ -135,3 +135,97 @@ test("环形保留按取数器文件名里的时间戳排新旧(不逐个查修�
   assert.equal(r.removedBytes, 20);
   assert.deepEqual([a, b, c, odd].map((f) => fs.existsSync(f)), [false, true, true, false]);
 });
+
+test("环形保留按文件名认引用:只认本会话 raw 目录的引用,别的会话里同名文件被引用不算本会话的保护", async () => {
+  const { root, put } = setup();
+  const name = "tencent_q_20261216T093000000001_11_00aa.json";
+  const mine = put(name, 0);
+  put("tencent_q_20261216T100000000001_11_00bb.json", 0);
+  put("tencent_q_20261216T110000000001_11_00cc.json", 0);
+  const other = path.join(root, "mcp", "other", "raw");
+  fs.mkdirSync(other, { recursive: true });
+  const theirs = put(name, 0, 10, other);
+  // 快照引用的是 other 会话里的同名文件(以及一个解析到 raw 目录外的 raw/..)
+  fs.writeFileSync(path.join(root, "snapshots", "ep-o.json"), JSON.stringify({ schema: 1, payload: { out_dir: "mcp/other",
+    envelope: { evidence: [{ raw_ref: `raw/${name}` }, { raw_ref: "raw/.." }] } } }));
+  const r = await pruneRawRing(root, "default", 2);
+  assert.equal(r.protected, 0);
+  assert.equal(r.removed, 1);
+  assert.equal(fs.existsSync(mine), false, "本会话的同名文件没被引用,最旧就删");
+  assert.equal(fs.existsSync(theirs), true, "别的会话的文件不动");
+  // 改成引用本会话的那个:最旧也不删,也不占名额
+  fs.writeFileSync(mine, "x");
+  fs.writeFileSync(path.join(root, "snapshots", "ep-o.json"), JSON.stringify({ schema: 1, payload: { out_dir: "mcp/default",
+    envelope: { evidence: [{ raw_ref: `raw/${name}` }] } } }));
+  const r2 = await pruneRawRing(root, "default", 1);
+  assert.equal(r2.protected, 1);
+  assert.equal(r2.removed, 1);
+  assert.equal(fs.existsSync(mine), true, "被引用的永不删");
+  assert.equal(fs.existsSync(path.join(root, "mcp", "default", "raw", "tencent_q_20261216T110000000001_11_00cc.json")), true, "未引用里最新的留下");
+});
+
+test("环形保留删哪些文件和原来的写法逐个一致(随机目录、随机引用、两种文件名混排、修改时间相同的按名字定先后)", async () => {
+  // 原来的写法照搬一份当对照:每个条目拼完整路径,按完整路径比对引用,按时间戳 / 修改时间倒序、再按完整路径倒序
+  const STAMP = /_(\d{8}T\d{12})_\d+_[0-9a-f]{4}\.[A-Za-z0-9]+$/;
+  const REF = /raw\/[A-Za-z0-9_.+-]+/g;
+  const oldPlan = (root: string, keep: number): Set<string> => {
+    const dir = path.join(root, "mcp", "default", "raw");
+    const refs = new Set<string>();
+    const snapDir = path.join(root, "snapshots");
+    for (const n of fs.readdirSync(snapDir)) {
+      if (!n.endsWith(".json")) continue;
+      const text = fs.readFileSync(path.join(snapDir, n), "utf8");
+      const outDir = (JSON.parse(text) as { payload?: { out_dir?: string } }).payload?.out_dir;
+      if (typeof outDir !== "string" || !outDir) continue;
+      const base = path.resolve(root, outDir);
+      for (const ref of text.match(REF) ?? []) refs.add(path.resolve(base, ref));
+    }
+    const files: { file: string; order: string }[] = [];
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!e.isFile()) continue;
+      const file = path.join(dir, e.name);
+      const stamp = STAMP.exec(e.name)?.[1];
+      if (stamp) { files.push({ file, order: stamp }); continue; }
+      const d = new Date(fs.lstatSync(file).mtimeMs + 8 * 3600_000);
+      const p2 = (n: number, w = 2) => String(n).padStart(w, "0");
+      files.push({ file, order: `${d.getUTCFullYear()}${p2(d.getUTCMonth() + 1)}${p2(d.getUTCDate())}T${p2(d.getUTCHours())}${p2(d.getUTCMinutes())}${p2(d.getUTCSeconds())}${p2(d.getUTCMilliseconds(), 3)}000` });
+    }
+    if (files.length <= keep) return new Set();
+    const free = files.filter(f => !refs.has(f.file)).sort((a, b) => (a.order < b.order ? 1 : a.order > b.order ? -1 : a.file < b.file ? 1 : -1));
+    return new Set(free.slice(keep).map(f => f.file));
+  };
+  let seed = 20261221;
+  const rand = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  for (let round = 0; round < 12; round++) {
+    const { root, raw, put } = setup();
+    const other = path.join(root, "mcp", "other", "raw");
+    fs.mkdirSync(other, { recursive: true });
+    const names: string[] = [];
+    const count = 20 + rand(40);
+    for (let i = 0; i < count; i++) {
+      // 时间戳故意大量重复(同一秒、同一微秒),逼出按名字定先后的分支
+      const stamp = `202612${String(10 + rand(3))}T0930${String(rand(3)).padStart(2, "0")}00000${rand(3)}`;
+      const name = rand(4) === 0 ? `legacy_${i}.json` : `src+calc_ep_${stamp}_${rand(100)}_${rand(65536).toString(16).padStart(4, "0")}.json`;
+      if (names.includes(name)) continue;
+      names.push(name);
+      put(name, rand(3) / 10);   // 修改时间也只有三档,非取数器格式的同样会撞
+      if (rand(3) === 0) put(name, 0, 10, other);   // 别的会话放同名文件
+    }
+    fs.symlinkSync(path.join(raw, names[0]!), path.join(raw, "link.json"));   // 符号链接不跟随
+    fs.mkdirSync(path.join(raw, "sub"));
+    for (let s = 0; s < 3; s++) {
+      const refs = names.filter(() => rand(3) === 0).map(n => ({ raw_ref: `raw/${n}` }));
+      fs.writeFileSync(path.join(root, "snapshots", `ep-${s}.json`), JSON.stringify({ schema: 1, payload: { out_dir: s === 2 ? "mcp/other" : "mcp/default", envelope: { evidence: refs } } }));
+    }
+    const keep = 1 + rand(15);
+    const expected = oldPlan(root, keep);
+    const before = new Set(fs.readdirSync(raw).map(n => path.join(raw, n)));
+    const otherBefore = fs.readdirSync(other).sort();
+    const r = await pruneRawRing(root, "default", keep);
+    const gone = new Set([...before].filter(f => !fs.existsSync(f) && !(fs.lstatSync(f, { throwIfNoEntry: false })?.isSymbolicLink())));
+    assert.deepEqual([...gone].sort(), [...expected].sort(), `第 ${round} 轮删的文件和原来的写法不一致`);
+    assert.equal(r.removed, expected.size);
+    assert.deepEqual(fs.readdirSync(other).sort(), otherBefore, "别的会话不动");
+    assert.equal(fs.lstatSync(path.join(raw, "link.json")).isSymbolicLink(), true);
+  }
+});

@@ -77,12 +77,20 @@ const RAW_REF_RE = /raw\/[A-Za-z0-9_.+-]+/g;
 /**
  * 快照文件 → 它引用的原始文件。按文件修改时间缓存:环形清理几分钟跑一次,
  * 快照多数没变,不必每次把几十 MB 的快照全读一遍(修改时间、大小、inode 任一变了就重读)。
+ *
+ * 同一份引用存两种形状,都只在快照变了重读时算一次:
+ * - `refs`:绝对路径,给每天那一遍(pruneRawResponses)按完整路径比对;
+ * - `byDir`:按所在目录(绝对路径)分组的文件名,给环形清理只取本会话 raw 目录那一组、按文件名比对 ——
+ *   不必每次给目录里四万多个文件各拼一遍完整路径。按「目录 + 文件名」两级比对和按完整路径比对等价:
+ *   引用都是 path.resolve 出来的规范绝对路径,dirname / basename 拆开再拼回去就是它本身;
+ *   别的会话目录里的同名文件落在另一组,不会被算进来。
  */
-const refCache = new Map<string, { mtimeMs: number; size: number; ino: number; refs: string[] }>();
+interface SnapshotRefs { mtimeMs: number; size: number; ino: number; refs: string[]; byDir: Map<string, string[]> }
+const refCache = new Map<string, SnapshotRefs>();
 
-/** 所有快照引用到的原始文件(绝对路径) */
-async function referencedRawFiles(dataRoot: string): Promise<Set<string>> {
-  const out = new Set<string>();
+/** 刷新快照引用缓存,返回此刻每份快照的引用(只含能读、能解析的普通文件) */
+async function snapshotRefs(dataRoot: string): Promise<SnapshotRefs[]> {
+  const out: SnapshotRefs[] = [];
   const dir = path.join(dataRoot, "snapshots");
   let names: string[];
   try { names = await fs.promises.readdir(dir); } catch { return out; }
@@ -97,7 +105,7 @@ async function referencedRawFiles(dataRoot: string): Promise<Set<string>> {
       if (!st.isFile()) continue;
     } catch { continue; }
     const hit = refCache.get(file);
-    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size && hit.ino === st.ino) { for (const r of hit.refs) out.add(r); continue; }
+    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size && hit.ino === st.ino) { out.push(hit); continue; }
     let text: string;
     try { text = await fs.promises.readFile(file, "utf8"); } catch { continue; }
     let outDir: string | null = null;
@@ -106,14 +114,40 @@ async function referencedRawFiles(dataRoot: string): Promise<Set<string>> {
       if (typeof snap.payload?.out_dir === "string") outDir = snap.payload.out_dir;
     } catch { continue; }
     const refs: string[] = [];
+    const byDir = new Map<string, string[]>();
     if (outDir) {
       const base = path.resolve(dataRoot, outDir);
-      for (const ref of text.match(RAW_REF_RE) ?? []) refs.push(path.resolve(base, ref));
+      for (const ref of text.match(RAW_REF_RE) ?? []) {
+        const abs = path.resolve(base, ref);
+        refs.push(abs);
+        const d = path.dirname(abs);
+        const group = byDir.get(d);
+        if (group) group.push(path.basename(abs)); else byDir.set(d, [path.basename(abs)]);
+      }
     }
-    refCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, ino: st.ino, refs });
-    for (const r of refs) out.add(r);
+    const entry: SnapshotRefs = { mtimeMs: st.mtimeMs, size: st.size, ino: st.ino, refs, byDir };
+    refCache.set(file, entry);
+    out.push(entry);
   }
   for (const file of refCache.keys()) if (file.startsWith(dir + path.sep) && !seen.has(file)) refCache.delete(file);
+  return out;
+}
+
+/** 所有快照引用到的原始文件(绝对路径) */
+async function referencedRawFiles(dataRoot: string): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (const s of await snapshotRefs(dataRoot)) for (const r of s.refs) out.add(r);
+  return out;
+}
+
+/** 快照引用到的、就在 dir 这个目录里的原始文件名(dir 按绝对路径比,只认这一个目录,不含子目录和别的会话) */
+async function referencedRawNames(dataRoot: string, dir: string): Promise<Set<string>> {
+  const out = new Set<string>();
+  const abs = path.resolve(dir);
+  for (const s of await snapshotRefs(dataRoot)) {
+    const group = s.byDir.get(abs);
+    if (group) for (const n of group) out.add(n);
+  }
   return out;
 }
 
@@ -203,6 +237,11 @@ const RAW_STAMP_RE = /_(\d{8}T\d{12})_\d+_[0-9a-f]{4}\.[A-Za-z0-9]+$/;
  * 新旧按文件名里的时间戳排,不逐个查文件信息:这个目录常年四万多个文件(大多被快照钉住),
  * 原来每次都对每个文件查一遍,网站版盘中这一项占后台进程 CPU 的一成多。文件名不是取数器格式的才查修改时间。
  * keptBytes 不统计(要逐个查大小);removedBytes 只算删掉的那些。
+ *
+ * 调用方(service.ts 的 noteRawWritten)已按会话限成至少五分钟一遍,贵在单次:四万多个条目各拼一遍完整路径、
+ * 各建一个对象、各跑一遍时间戳正则,再拿完整路径去比四万多条引用。现在第一遍只用 Dirent 自带的文件名计数、
+ * 判断格式(不取出时间戳),被快照钉住的按文件名直接跳过,只给剩下没钉住的那一两千个取时间戳、排序,
+ * 真要删的那几个才拼完整路径。删哪些文件和原来逐个一致。
  */
 export async function pruneRawRing(dataRoot: string, session: string, keep: number): Promise<RawPruneReport> {
   const report: RawPruneReport = { scanned: 0, removed: 0, removedBytes: 0, keptBytes: 0, protected: 0, errors: 0 };
@@ -213,36 +252,47 @@ export async function pruneRawRing(dataRoot: string, session: string, keep: numb
     if (!(await fs.promises.lstat(dir)).isDirectory()) return report;
     entries = await fs.promises.readdir(dir, { withFileTypes: true });
   } catch { return report; }
-  const files: { file: string; order: string }[] = [];
+  // 第一遍:只认普通文件。取数器格式的只记名字(时间戳留到确定没被钉住再取);
+  // 不是取数器格式的当场查修改时间(和原来同一时刻查,查不到 / 已不是普通文件就不算进来)
+  const names: string[] = [];
+  const mtimeOrder = new Map<string, string>();
   for (const e of entries) {
     if (!e.isFile()) continue;   // 符号链接、子目录:Dirent 不是普通文件,不跟随
-    const file = path.join(dir, e.name);
-    const stamp = RAW_STAMP_RE.exec(e.name)?.[1];
-    if (stamp) { files.push({ file, order: stamp }); continue; }
+    if (RAW_STAMP_RE.test(e.name)) { names.push(e.name); continue; }
+    try {
+      const st = await fs.promises.lstat(path.join(dir, e.name));
+      if (!st.isFile()) continue;
+      mtimeOrder.set(e.name, orderOfMtime(st.mtimeMs));
+      names.push(e.name);
+    } catch { /* 并发删除 */ }
+  }
+  report.scanned = names.length;
+  if (names.length <= keep) return report;
+  const protectedNames = await referencedRawNames(dataRoot, dir);
+  const free: { name: string; order: string }[] = [];
+  for (const name of names) {
+    if (protectedNames.has(name)) { report.protected++; continue; }
+    free.push({ name, order: mtimeOrder.get(name) ?? RAW_STAMP_RE.exec(name)?.[1] ?? "" });
+  }
+  // 同一目录下按名字比和按完整路径比先后一样(前缀相同),名字又不重复
+  free.sort((a, b) => (a.order < b.order ? 1 : a.order > b.order ? -1 : a.name < b.name ? 1 : -1));
+  for (let i = keep; i < free.length; i++) {
+    const file = path.join(dir, free[i]!.name);
     try {
       const st = await fs.promises.lstat(file);
       if (!st.isFile()) continue;
-      const d = new Date(st.mtimeMs + 8 * 3600_000);   // 和文件名里的时间戳同为北京时间,两种排在一起
-      const p2 = (n: number, w = 2) => String(n).padStart(w, "0");
-      files.push({ file, order: `${d.getUTCFullYear()}${p2(d.getUTCMonth() + 1)}${p2(d.getUTCDate())}T${p2(d.getUTCHours())}${p2(d.getUTCMinutes())}${p2(d.getUTCSeconds())}${p2(d.getUTCMilliseconds(), 3)}000` });
-    } catch { /* 并发删除 */ }
-  }
-  report.scanned = files.length;
-  if (files.length <= keep) return report;
-  const protectedFiles = await referencedRawFiles(dataRoot);
-  const free = files.filter(f => {
-    if (!protectedFiles.has(f.file)) return true;
-    report.protected++; return false;
-  }).sort((a, b) => (a.order < b.order ? 1 : a.order > b.order ? -1 : a.file < b.file ? 1 : -1));
-  for (const f of free.slice(keep)) {
-    try {
-      const st = await fs.promises.lstat(f.file);
-      if (!st.isFile()) continue;
-      await fs.promises.unlink(f.file);
+      await fs.promises.unlink(file);
       report.removed++; report.removedBytes += st.size;
     } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") report.errors++; }
   }
   return report;
+}
+
+/** 修改时间 → 和文件名里的时间戳同一格式(北京时间 YYYYMMDDTHHMMSS + 6 位小数秒),两种文件排在一起 */
+function orderOfMtime(mtimeMs: number): string {
+  const d = new Date(mtimeMs + 8 * 3600_000);
+  const p2 = (n: number, w = 2) => String(n).padStart(w, "0");
+  return `${d.getUTCFullYear()}${p2(d.getUTCMonth() + 1)}${p2(d.getUTCDate())}T${p2(d.getUTCHours())}${p2(d.getUTCMinutes())}${p2(d.getUTCSeconds())}${p2(d.getUTCMilliseconds(), 3)}000`;
 }
 
 /**
