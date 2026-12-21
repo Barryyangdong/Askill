@@ -1,3 +1,4 @@
+import { PersonalStrip } from "@/shortline/personal/PersonalStrip";
 import { WatchSession } from "@/shortline/watch/WatchSession";
 import { MarketTrace } from "@/shortline/watch/MarketTrace";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -156,6 +157,7 @@ export function Watch({ date: dateProp, stage: stageProp }: WatchProps = {}) {
       {locked ? <LockScreen page="board" /> : (
         <WatchDataProvider value={data}>
           {replay && <><ReplayBar replay={replay} /><ReplaySnapshot replay={replay} frame={data.frame} /></>}
+          {!date&&!replay&&!editing&&!collapsed&&<PersonalStrip/>}
           <TemplateBar live={!date && !replay} />
           {!date && template.items.length > 0 && <WatchSession data={data} refresh={refresh} />}
           <div ref={captureRef} className="watch-capture" data-watch-capture>

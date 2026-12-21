@@ -32,7 +32,7 @@ The sidebar has **7 primary sections**; settings, tasks and reminders are global
 
 <table>
 <tr><th nowrap>Section</th><th nowrap>Related features</th></tr>
-<tr><td nowrap>Today</td><td>Watch, market news; related: watch replay, today at a glance</td></tr>
+<tr><td nowrap>Today</td><td>Watch, personal watch, market news; related: watch replay, today at a glance</td></tr>
 <tr><td nowrap>Review</td><td>Market overview, themes, AI interpretation (with next-day checks), history and statistics</td></tr>
 <tr><td nowrap>Modes</td><td>Trading modes (simulated accounts, tactics, reports, daily plans)</td></tr>
 <tr><td nowrap>Stocks</td><td>Stock page (quotes, research, bull/bear debate)</td></tr>

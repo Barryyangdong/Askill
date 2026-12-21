@@ -1,3 +1,4 @@
+import { PersonalStrip } from "@/shortline/personal/PersonalStrip";
 import { WorkspaceJourney } from "@/components/WorkspaceJourney";
 import { useEffect, useState } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
@@ -191,6 +192,7 @@ function ReviewWorkspace() {
       </>}
 
       {studio.dialog}
+      {day && !bad && !noDay && !live && (tab === "today" || tab === "review") && <PersonalStrip day={day}/>}
       {head?.contextError && !noDay && (
         <p className="mb-3 text-caption alert-error">
           没拿到交易日历：{head.contextError}。{date ? "按你选的日期去取。" : "在顶栏交易日条上选一个日期再看。"}

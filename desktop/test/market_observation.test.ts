@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createElement } from "react";
 import { withRenderer,textOf } from "./helpers/render.ts";
 import { traceDiff, type Trace } from "../src/verticals/finance/shortline/watch/traceDiff.ts";
 
@@ -41,7 +42,9 @@ const result = {
 };
 
 test("涨停次日跟踪允许直接核对历史题材与板位，名单缺失时可改选，定稿前不能保存", () => withRenderer(async r => {
-  const { CohortButton, ReviewGroups } = await r.load(file);
+  const { CohortButton, ReviewGroups: Groups } = await r.load(file);
+  const { MemoryRouter } = await r.load("react-router-dom");
+  const ReviewGroups = (props:object) => createElement(MemoryRouter,null,createElement(Groups,props));
   assert.match(textOf(r.html(CohortButton, { day })), /涨停次日跟踪/);
   const render = (data: object, initial?: string, custom?: object) => {
     const client = r.queryClient();
@@ -49,6 +52,7 @@ test("涨停次日跟踪允许直接核对历史题材与板位，名单缺失�
     return textOf(r.html(ReviewGroups, { day, initial, custom, prior() {} }, { client }));
   };
   const text = render(archive);
+  assert.match(text, /带到专属盯盘/);
   assert.match(text, /复盘日 2026-12-10.*题材或板位.*涨停 1 只.*无需先保存.*查看次日结果/);
   assert.match(text, /甲 000001 2 板.*观察理由.*锁定.*09:15 前.*09:15 起.*保存名单和理由/);
   assert.match(text, /题材新增涨停/);
@@ -67,7 +71,9 @@ test("涨停次日跟踪允许直接核对历史题材与板位，名单缺失�
 }));
 
 test("已保存的名单和理由不被后来的题材更新覆盖，等待次日定稿时保留核对入口", () => withRenderer(async r => {
-  const { ReviewGroups } = await r.load(file);
+  const { ReviewGroups: Groups } = await r.load(file);
+  const { MemoryRouter } = await r.load("react-router-dom");
+  const ReviewGroups = (props:object) => createElement(MemoryRouter,null,createElement(Groups,props));
   const client = r.queryClient();
   const saved = { ...group, criterion: "leader", reason: "核对最高板", written: "2026-12-10T13:15:00Z" };
   client.setQueryData(["shortline_cohorts", day], { ...archive, items: [saved],
@@ -76,6 +82,7 @@ test("已保存的名单和理由不被后来的题材更新覆盖，等待次�
   const key = ["shortline_cohorts", day, group.id, saved.written];
   client.setQueryData(key, { ...archive, result: null });
   const pending = textOf(r.html(ReviewGroups, props, { client }));
+  assert.match(pending, /带到专属盯盘/);
   assert.match(pending, /返回原复盘日.*已保存.*最高板晋级.*21:15.*核对最高板.*等待下一交易日.*重新核对.*甲/);
   assert.doesNotMatch(pending, /后来的样本|保存名单和理由/);
   client.setQueryData(key, { ...archive, result: { ...result, late: false } });

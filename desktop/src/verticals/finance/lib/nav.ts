@@ -41,6 +41,7 @@ const page=(to:string,label:string,icon:NavIcon):NavPage=>({to,label,icon});
 export const NAV_SECTIONS: NavSection[] = [
   { label: '今日', icon: 'Zap', pages: [
     { ...page('/watch','盯盘','Activity'), activePaths: ['/watch/intraday'] },
+    page('/watch/personal','专属盯盘','Radar'),
     page('/intel','市场资讯','Radar'),
   ], related: [page('/','今日','Activity'), page('/watch/intraday','盯盘回看','Gavel'), page('/companion','今日速览','LayoutGrid')] },
   { label: '复盘', icon: 'Flame', pages: [

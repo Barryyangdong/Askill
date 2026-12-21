@@ -1,3 +1,4 @@
+import { PersonalStrip } from "@/shortline/personal/PersonalStrip";
 /**
  * 今日速览（/companion，原「随身看板」，2026-12 重做）：手机上看一眼，按北京时间的交易时段换内容。
  *   盘前：盘前提醒、今天要验证的条件、到期待办和今天的公司事件、我的票隔夜的快讯和公告
@@ -391,6 +392,7 @@ export function Companion() {
   return (
     <div className="mx-auto max-w-3xl">
       <PageHeader title="今日速览" />
+      <PersonalStrip/>
       <GlanceView
         stage={stage} v={v} r={r} hide={hide}
         hero={glanceHero({ stage, v, r, gate, gateDay, settled: weekly?.days.at(-1) ?? null })}
