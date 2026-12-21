@@ -297,7 +297,7 @@ function ResearchDock({ onPick }: { onPick: () => void }) {
   </>;
 }
 
-// ---------------------------------------------------------------- 人物
+// ---------------------------------------------------------------- 游资
 
 function PeopleDock({ onPick }: { onPick: () => void }) {
   const hall = useQuery(mentorHallQuery);
@@ -385,12 +385,12 @@ const STATUS: Record<string, () => ReactNode> = {
   模式: ModeStatus,
   个股: () => <Status tone="off">点名称打开个股抽屉</Status>,
   研究: () => <Status tone="off">产业链 {sectorsData.sectors.length} 条 · 资料只在本机</Status>,
-  人物: () => <Status tone="off">请游资按各自的打法看盘、看票</Status>,
+  游资: () => <Status tone="off">请游资按各自的打法看盘、看票</Status>,
   我的: () => <Status tone="off">只存本机，不发给 AI</Status>,
   设置: () => <Status tone="off">接入、显示与数据</Status>,
 };
 const DOCK: Record<string, (p: { onPick: () => void }) => ReactNode> = {
-  今日: TodayDock, 复盘: ReviewDock, 模式: ModeDock, 个股: StockDock, 研究: ResearchDock, 人物: PeopleDock, 我的: MineDock, 设置: SettingsDock,
+  今日: TodayDock, 复盘: ReviewDock, 模式: ModeDock, 个股: StockDock, 研究: ResearchDock, 游资: PeopleDock, 我的: MineDock, 设置: SettingsDock,
 };
 
 export function PanelStatus({ section }: { section: string }) {

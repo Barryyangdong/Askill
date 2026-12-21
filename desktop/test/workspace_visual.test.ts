@@ -12,10 +12,10 @@ test("七项主导航与设置归属正确，保留真实 AI 入口", () => {
   // 10-09 Simon 重排：先看自己的股票（首页）→ 复盘 → 产业资讯 → 产业研究 → 研究工具（候选池放最后）
   // 10-10 Vibe AStock 偏短线：复盘一组，情绪复盘排第一；首页和复盘之间加盯盘一组
   // 10-10 复盘后面接交易日志（一个页面，页内分页），复完盘对照自己的单子
-  // 2026-11 体验重构：按交易日节奏 今日 → 复盘 → 个股 → 研究 → 人物 → 我的；选手分析与游资蒸馏并入「人物」
+  // 2026-11 体验重构：按交易日节奏 今日 → 复盘 → 个股 → 研究 → 游资 → 我的；选手分析与游资蒸馏并成一栏（2026-12-21 起叫「游资」，原名「人物」）
   // 2026-12-04「模式」升为一级，放在复盘后面：盘后复盘完接着看模式明天怎么做
-  assert.deepEqual(NAV_SECTIONS.map((s) => s.label), ["今日", "复盘", "模式", "个股", "研究", "人物", "我的", "设置"]);
-  assert.deepEqual(NAV_SECTIONS.find(s => s.label === "人物")!.pages.map(p => p.to), ["/distillation", "/player-analysis"]);
+  assert.deepEqual(NAV_SECTIONS.map((s) => s.label), ["今日", "复盘", "模式", "个股", "研究", "游资", "我的", "设置"]);
+  assert.deepEqual(NAV_SECTIONS.find(s => s.label === "游资")!.pages.map(p => p.to), ["/distillation", "/player-analysis"]);
   assert.deepEqual(NAV_SECTIONS.filter((s) => s.pinned).map((s) => s.label), ["设置"]);
   // 2026-12-05 侧栏改双栏：左边一列图标栏（一级栏目），右边是当前栏目的面板（二级页面 + 该栏目的速览）
   assert.match(layout, /<nav aria-label="工作台导航" className="sb-rail">[\s\S]*?\{MAIN_SECTIONS\.map\(railItem\)\}[\s\S]*?\{PINNED_SECTIONS\.map\(railItem\)\}[\s\S]*?data-ai-identity/, "设置和 AI 接入钉在图标栏底部");

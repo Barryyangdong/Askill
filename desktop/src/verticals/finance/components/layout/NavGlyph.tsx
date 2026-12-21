@@ -35,7 +35,7 @@ export type GlyphName = keyof typeof G;
 
 /** 一级栏目 → 图标 */
 export const SECTION_GLYPH: Record<string, GlyphName> = {
-  今日: "today", 复盘: "review", 模式: "mode", 个股: "stock", 研究: "research", 人物: "people", 我的: "mine", 设置: "settings",
+  今日: "today", 复盘: "review", 模式: "mode", 个股: "stock", 研究: "research", 游资: "people", 我的: "mine", 设置: "settings",
 };
 /** 二级页面 → 图标（按地址） */
 export const PAGE_GLYPH: Record<string, GlyphName> = {

@@ -33,7 +33,7 @@ test("后端搜出来的个股不再被前端过滤（拼音 gzmt 名字里没�
   assert.ok(scoreItem(stock, "gzmt", NOW) > 0);
 });
 
-test("分组顺序固定：最近 → 个股 → 题材 → 人物 → 页面 → 命令；同一项只留一次；每组有上限", () => {
+test("分组顺序固定：最近 → 个股 → 题材 → 游资 → 页面 → 命令；同一项只留一次；每组有上限", () => {
   const items: CommandItem[] = [
     { id: "cmd", group: GROUPS.command, label: "盘中 / 收盘 切换", keywords: ["pz"] },
     { id: "p1", group: GROUPS.page, label: "盘中", keywords: ["pz"] },

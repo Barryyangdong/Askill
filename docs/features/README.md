@@ -35,6 +35,6 @@
 <tr><td nowrap>模式</td><td>交易模式</td></tr>
 <tr><td nowrap>个股</td><td>个股</td></tr>
 <tr><td nowrap>研究</td><td>产业链、AI 回测、资料库</td></tr>
-<tr><td nowrap>人物</td><td>游资、选手</td></tr>
+<tr><td nowrap>游资</td><td>游资、选手</td></tr>
 <tr><td nowrap>我的</td><td>我的股票、交易日志、观察条件、事件日历</td></tr>
 </table>

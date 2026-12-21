@@ -27,7 +27,7 @@ export interface NavSection {
 
 const page=(to:string,label:string,icon:NavIcon):NavPage=>({to,label,icon});
 /**
- * 一级栏目按交易日节奏排（2026-11 体验重构）：今日 → 复盘 → 模式 → 个股 → 研究 → 人物 → 我的，设置固定在底部。
+ * 一级栏目按交易日节奏排（2026-11 体验重构）：今日 → 复盘 → 模式 → 个股 → 研究 → 游资 → 我的，设置固定在底部。
  * 2026-12 导航统一（各线合页之后）：
  * - 今日：竞价与盘中是盯盘的回看（同一个组件）；今日速览（原随身看板，/companion）是手机上看一眼的页面，
  *   手机底部「今日」进它，桌面侧栏不列（盯盘已经是那一屏的完整版），⌘K 能搜到。
@@ -60,7 +60,7 @@ export const NAV_SECTIONS: NavSection[] = [
     page('/backtest','AI 回测','FlaskConical'),
     { ...page('/my-reports','资料库','Database'), activePaths: ['/notes'] },
   ] },
-  { label: '人物', icon: 'UsersRound', pages: [
+  { label: '游资', icon: 'UsersRound', pages: [
     page('/distillation','游资','BookOpenCheck'), page('/player-analysis','选手','UsersRound'),
   ] },
   { label: '我的', icon: 'Star', pages: [
@@ -83,7 +83,7 @@ export function modeDeckHref(location: { pathname: string; search: string }, tar
   return "/modes?" + next;
 }
 
-/** 手机底部 5 个 Tab：其余页面（研究、人物）从侧栏抽屉（二级导航）或搜索进 */
+/** 手机底部 5 个 Tab：其余页面（研究、游资）从侧栏抽屉（二级导航）或搜索进 */
 export const MOBILE_TABS: { label: string; to: string; icon: NavIcon; section: string }[] = [
   { label: '今日', to: '/companion', icon: 'Zap', section: '今日' },
   { label: '复盘', to: '/shortline', icon: 'Flame', section: '复盘' },

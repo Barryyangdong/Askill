@@ -1,11 +1,11 @@
 /**
  * 命令面板的候选（纯数据，单测可跑）：页面、命令，以及「敲日期直接跳」。
- * 个股、题材、人物在组件里取（要请求后端 / 读题材库）。
+ * 个股、题材、游资在组件里取（要请求后端 / 读题材库）。
  */
 import type { CommandItem } from "../../../core/lib/commandSearch.ts";
 import { NAV_SECTIONS, sectionPages, type NavSection } from "./nav.ts";
 
-export const GROUPS = { recent: "最近", stock: "个股", theme: "题材", person: "人物", page: "页面", command: "命令" } as const;
+export const GROUPS = { recent: "最近", stock: "个股", theme: "题材", person: "游资", page: "页面", command: "命令" } as const;
 export const GROUP_ORDER: string[] = [GROUPS.recent, GROUPS.stock, GROUPS.theme, GROUPS.person, GROUPS.page, GROUPS.command];
 
 /** 页面名的拼音首字母（没有拼音库：手写一份，页面就这么多）。改了导航里的名字要跟着改，测试守着每页都有。 */
@@ -14,7 +14,7 @@ const PINYIN: Record<string, string> = {
   盘面: "pm panmian", 题材: "tc ticai", "AI 解读": "aijd jiedu rb zb 日报 周报", 历史与统计: "lsytj tj tongji",
   个股: "gg gegu hq gghq 行情", 产业链: "cyl chanye tcycy",
   交易模式: "我的模式 jyms wdms ms msyj moshi 模式研究 账本 记账 模拟盘", "AI 回测": "aihc huice hc lsyz lssy 历史验证",
-  资料库: "zlk ziliao ybzl 研报", 游资: "yz youzi 游资人物 游资案例 人物档案 盲练 打法 历史案例", 选手: "xs xuanshou",
+  资料库: "zlk ziliao ybzl 研报", 游资: "yz youzi rw 人物 游资人物 游资案例 人物档案 盲练 打法 历史案例", 选手: "xs xuanshou rw 人物",
   我的股票: "wdgp zxycc zixuan chicang 自选 持仓", 交易日志: "jyrz", 观察条件: "gcjh", 事件日历: "sjrl",
   设置: "sz shezhi jrai 接入AI",
 };
