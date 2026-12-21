@@ -30,7 +30,7 @@ test("来源筛选保留个人新建入口，只有个人模式占用名额；�
   await withRenderer(async r => {
     const { ModeSwitcher } = await r.load(path);
     const all = textOf(r.html(ModeSwitcher, props));
-    assert.match(all, /全部 2 系统 1 我的 1 系统模式 示例只读 情绪轮动 .*我的模式 可编辑 新建模式 我的轮动/);
+    assert.match(all, /全部 2 内置 1 我的 1 内置模式 只读 情绪轮动 .*我的模式 可编辑 新建模式 我的轮动/);
     assert.match(all, /2 条战法 · 可用 1 · 最多持有 3 只 未回测 未记账/);
     const system = textOf(r.html(ModeSwitcher, { ...props, filter: "system", selected: demo.id }));
     assert.match(system, /情绪轮动/);

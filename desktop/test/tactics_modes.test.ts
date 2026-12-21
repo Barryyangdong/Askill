@@ -164,14 +164,14 @@ test("来源筛选与模式卡片同步选中，风格实验标明来源，个�
     const demos = [demo("ice_relay", "冰点首板模式"), demo("rotation", "轮动模式"), rotated];
     const render = (modes: ModeView[], selected: string) => router(r, createElement(ModeSwitcher, { modes, selected, onSelect: noop, onFilter: noop }));
     const html = await render(demos, "wujiang_halfway");
-    assert.match(textOf(html), /全部 3 系统 3 我的 0/);
+    assert.match(textOf(html), /全部 3 内置 3 我的 0/);
     assert.equal(html.match(/aria-pressed="false"[^>]*title=/g)?.length, 2);
     assert.equal(html.match(/aria-pressed="true"[^>]*title=/g)?.length, 1);
     assert.match(html, /<button[^>]*aria-pressed="true"[^>]*title="乌江望月 · 多战法轮动"/);
-    assert.match(textOf(html), /系统模式 示例只读 .*冰点首板模式 .*轮动模式 .*乌江望月 · 多战法轮动 风格实验/);
+    assert.match(textOf(html), /内置模式 只读 .*冰点首板模式 .*轮动模式 .*乌江望月 · 多战法轮动 风格实验/);
     const mine = mode({ name: "我的副本" });
     const extended = await render([...demos, mine], mine.id);
-    assert.match(textOf(extended), /全部 4 系统 3 我的 1 .*我的模式 可编辑 我的副本/);
+    assert.match(textOf(extended), /全部 4 内置 3 我的 1 .*我的模式 可编辑 我的副本/);
     assert.match(extended, /<button[^>]*aria-pressed="true"[^>]*title="我的副本"/);
     assert.doesNotMatch(await render([mine], mine.id), /快速切换模式/);
     const header = async (mode: ModeView) => textOf(await router(r, createElement(ModeHead, { mode, panel: PANEL, onEdit: noop, onDelete: noop, onBook: noop })));
@@ -700,7 +700,7 @@ test("原计划复核按交易日、战法和原信号日核对，不用别的�
   });
 });
 
-test("系统模式展示独立历史存档、可复制，个人模式不借用示例收益，隐私模式隐藏金额和曲线", async () => {
+test("内置模式展示独立历史存档、可复制，个人模式不借用示例收益，隐私模式隐藏金额和曲线", async () => {
   await withRenderer(async r => {
     const { ModeOverview, ModeHead } = await r.load("/src/verticals/finance/tactics/ModeOverview.tsx");
     const { ModeDaily, NewModeChooser } = await r.load("/src/verticals/finance/tactics/ModeDesk.tsx");

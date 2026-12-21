@@ -334,7 +334,7 @@ export function exampleId(id: string, version: number): string {
   return `${h.slice(0,8)}-${h.slice(8,12)}-8${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`;
 }
 export const examples: ExampleMode[] = definitions.presets.map(({ id, version, description, spec }) => {
-  if (spec.strategies.some(s => s.ref.kind !== "preset")) throw new Error("系统示例只能引用预设战法");
+  if (spec.strategies.some(s => s.ref.kind !== "preset")) throw new Error("内置模式只能引用内置战法");
   // 旧地址只用于页面定位。读取报告和推进账本始终按原始 ID，不在版本间迁移资金或交易。
   const prior = version > 1 ? { prior_ids: Array.from({ length: version - 1 }, (_, i) => exampleId(id, i + 1)) } : {};
   return {
@@ -1206,7 +1206,7 @@ async function compareModeBooks(ctx: ServiceContext, body: Json) {
 
 async function bookRefresh(ctx: ServiceContext, body: Json): Promise<void> {
   const id = modeId(body.id);
-  if (examples.some(m => m.id === id)) fail("系统示例由程序统一更新");
+  if (examples.some(m => m.id === id)) fail("内置模式由程序统一更新");
   const conf = (await readModes(ctx)).books[id];
   if (!conf?.enabled) fail("这个模式没有启用记账");
   startBookAdvance(ctx, id, body.full === true);
@@ -1247,7 +1247,7 @@ export async function tacticModeBooksJob(j: Pick<JobContext, "ctx" | "signal"> &
   if (j.signal.aborted) throw new Error("已取消");
   if (exampleIds.length) {
     try { notes.push(...await syncExamples(j.ctx, j.signal)); }
-    catch (e) { errors.push(e instanceof Error ? e.message : "系统示例更新失败"); }
+    catch (e) { errors.push(e instanceof Error ? e.message : "内置模式更新失败"); }
   }
   if (errors.length) throw new Error(errors.join("；"));
   return { messages: [], note: notes.join("；") || "没有要记的账本" };
@@ -1259,7 +1259,7 @@ export async function tacticModeBooksJob(j: Pick<JobContext, "ctx" | "signal"> &
 async function syncExamples(ctx: ServiceContext, signal?: AbortSignal): Promise<string[]> {
   const release = await userCoord(ctx).tryHold(EXAMPLES_HOLD);
   if (!release) {
-    if (signal) throw new Error("系统示例正在更新，请稍后重试");
+    if (signal) throw new Error("内置模式正在更新，请稍后重试");
     return [];
   }
   const key = EXAMPLES_HOLD + "/" + ctx.dataRoot;
@@ -1343,7 +1343,7 @@ async function syncExamples(ctx: ServiceContext, signal?: AbortSignal): Promise<
     failure = errors.join("；") || null;
     if (((await readModes(ctx)).examples_error ?? null) !== failure) await mutateModes(ctx, s => { s.examples_error = failure; });
   })().catch(async (e: unknown) => {
-    failure = redact(e instanceof Error ? e.message : "系统示例更新失败", 200);
+    failure = redact(e instanceof Error ? e.message : "内置模式更新失败", 200);
     await mutateModes(ctx, s => { s.examples_error = failure; });
   }).finally(async () => {
     await release();

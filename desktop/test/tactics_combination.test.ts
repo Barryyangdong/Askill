@@ -36,7 +36,7 @@ test("组合按真实行情阈值显示参与资格，组合贡献按位置和�
     const html = r.html(ModeCombination, {...props, contributions});
     const text = textOf(html);
     assert.match(text, /行情预览 普跌 分化 普涨.*35% 至不足 60%.*70%.*最多持有 4 只/);
-    assert.match(text, /组合内战法 本档可参与 4 \/ 6 条 系统模式只读/);
+    assert.match(text, /组合内战法 本档可参与 4 \/ 6 条 内置模式只读/);
     assert.match(text, /次新主升.*本档参与 单只预算 15%.*组合内 · 买入 12 笔.*1,?234 元/);
     assert.match(text, /恐慌低吸.*本档暂停.*历史统计不代表未来收益/);
     assert.doesNotMatch(text, /32[12] 笔|添加战法|调仓位/);
@@ -108,7 +108,7 @@ test("混合条件不显示行情预览，未启用及失效战法留在卡片�
     const html = r.html(ModeCombination, {...props, mode:personal, onAdd:() => {}, onAdjust:() => {}});
     assert.match(textOf(html), /默认档总仓上限 45%.*启用 4 \/ 6 条.*调仓位 添加战法/);
     assert.match(textOf(html), /次新主升 不可用.*在回收区.*强势半路.*已停用/);
-    assert.doesNotMatch(textOf(html), /行情预览|系统模式只读/);
+    assert.doesNotMatch(textOf(html), /行情预览|内置模式只读/);
     const single = {...mode, versions:[{spec:{...spec, tiers:[], strategies:spec.strategies.slice(0, 1)}}]};
     assert.match(textOf(r.html(ModeCombination, {...props, mode:single})), /战法规则 择股 次新主升的选股条件/);
   });

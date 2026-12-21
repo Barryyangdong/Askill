@@ -1141,7 +1141,7 @@ test("半路示例实跑账本记着记着缺了一天分钟线：停在前一�
   assert.equal(done.pending, null);
 }));
 
-test("只启用系统示例时定时任务也标明等待原因，失败传给调度器，成功重试清除提示", async () => withRoot(async ctx => {
+test("只启用内置模式时定时任务也标明等待原因，失败传给调度器，成功重试清除提示", async () => withRoot(async ctx => {
   fakePython();
   await act(ctx, { action: "mode_examples_sync" });
   await tacticModesIdle();

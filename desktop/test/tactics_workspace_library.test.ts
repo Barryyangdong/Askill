@@ -41,7 +41,7 @@ test("战法库按来源查看，独立回测与使用这条战法的模式分�
     const { TacticWorkspace } = await r.load(root);
     const html = r.html(TacticWorkspace, props);
     const text = textOf(html);
-    assert.match(text, /切换战法.*全部.*系统.*我的.*已选 1.*新建战法.*系统战法.*我的战法/);
+    assert.match(text, /切换战法.*全部.*内置.*我的.*已选 1.*新建战法.*内置战法.*我的战法/);
     assert.match(text, new RegExp(`${firstName}.*加入模式.*完整详情.*复制并编辑.*战法规则`));
     assert.match(text, new RegExp(`使用这条战法的模式.*${example.spec.name}.*独立回测.*系统回测.*历史统计不代表未来收益`));
     assert.match(text, /独立回测 对比回测 回测战法/);
@@ -77,7 +77,7 @@ test("添加战法只针对当前草稿，按版本去重，不能混用其他�
   });
 });
 
-test("已有模式选择器排除系统示例，锁定重复和满额组合，仍能加入其他个人模式", async () => {
+test("已有模式选择器排除内置模式，锁定重复和满额组合，仍能加入其他个人模式", async () => {
   await withRenderer(async r => {
     const { TacticTargets } = await r.load(root);
     const mode = (name: string, refs: object[]) => ({
@@ -95,7 +95,7 @@ test("已有模式选择器排除系统示例，锁定重复和满额组合，�
   });
 });
 
-test("我的战法支持调整顺序和恢复回收区，筛选系统战法不出现管理项", async () => {
+test("我的战法支持调整顺序和恢复回收区，筛选内置战法不出现管理项", async () => {
   await withRenderer(async r => {
     const { TacticWorkspace } = await r.load(root);
     const custom = { ...view, tactics: [mine, { ...mine, id: "other", name: "另一条" }],

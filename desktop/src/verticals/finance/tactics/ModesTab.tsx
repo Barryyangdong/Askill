@@ -1,6 +1,6 @@
 /**
  * 「模式 → 高级」（/modes/advanced）：把几条战法配上仓位、名额和风控规则，程序按规则回测、逐日记模拟账本、列出下一个交易日按规则会怎么做。
- * 系统示例只读，复制时只带入规则和设置。回测与账本分别计时，账本和计划按同一天查看。
+ * 内置模式只读，复制时只带入规则和设置。回测与账本分别计时，账本和计划按同一天查看。
  * 这里只管取数和动作。账本、候选和持仓计划是模拟数据，不进台账，也不登记给 AI（这个目录不引用页面上下文登记）。
  */
 import { savedContrast } from "./ModeContrast";
@@ -109,7 +109,7 @@ export function ModesTab() {
   const synced = useRef("");
   const sync = useCallback(async () => {
     try { await tacticsApi.syncExamples(); if (alive.current) await load(); }
-    catch (e) { if (alive.current) setError(e instanceof Error ? e.message : "系统示例未能更新"); }
+    catch (e) { if (alive.current) setError(e instanceof Error ? e.message : "内置模式未能更新"); }
   }, [load]);
   const stamp = view?.examples?.length && view.panel?.last && !view.panel.updating && !view.panel.example_history_problem && !view.side?.running
     ? [view.panel.last, view.panel.built_at, ...Object.keys(view.panel.example_history_problems ?? {})].join("|") : "";
@@ -413,7 +413,7 @@ export function ModesTab() {
         {mode.example && !view.panel?.example_history_problem && view.panel?.example_history_problems?.[mode.example.key] &&
           <Notice>{view.panel.example_history_problems[mode.example.key]}</Notice>}
         {mode.example && view.panel?.example_history_problem && <Notice>
-          {view.panel.example_history_problem} 补齐后自动更新系统示例的回测、模拟账本和每日计划。
+          {view.panel.example_history_problem} 补齐后自动更新内置模式的回测、模拟账本和每日计划。
           {view.panel.updating || view.side?.running ? <p role="status">正在准备行情和股本，请保持本机服务运行。</p> : <p>
             <button type="button" className="mr-2 font-medium underline" disabled={busy}
               onClick={() => void act(() => tacticsApi.prepareExamples()).then(r => setPanelRefused(r?.refused ?? null))}>补齐示例行情</button>
