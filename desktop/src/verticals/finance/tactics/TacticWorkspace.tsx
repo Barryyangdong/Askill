@@ -20,6 +20,7 @@ import { ruleSummaries, splitRuleText } from "./RuleFlow";
 import { sameVersion } from "./runDesk";
 import { useResearch } from "./studio";
 import { cardsFor, defaultSearch, type DeckSearch } from "./TacticDeck";
+import { TacticComparison } from "./TacticComparison";
 import { TacticHistory } from "./TacticHistory";
 import { TrashList } from "./Trash";
 import "./tacticWorkspace.css";
@@ -212,6 +213,7 @@ function RecentRun({ run, hide, origin }: { run: RunSummary; hide: boolean; orig
 
 function IndependentRuns({ card, view, open, hide, origin, busy }: Pick<Props, "view" | "open" | "hide" | "origin" | "busy"> & { card: Card }) {
   const { ref, fixed } = card;
+  const [comparing, setComparing] = useState(false);
   const preset = ref.kind === "preset" && view.presets.find(p => p.id === ref.id);
   const mine = ref.kind === "tactic" ? view.tactics.find(t => t.id === ref.id) : undefined;
   const owner: RunOwner = ref.kind === "preset" ? { ...ref, version: null } : ref;
@@ -223,10 +225,12 @@ function IndependentRuns({ card, view, open, hide, origin, busy }: Pick<Props, "
   const latest = card.last ?? history.data?.runs.find(run => sameVersion(owner, run.owner));
   return <section className="tw-runs" aria-label="独立回测">
     <header><h3>独立回测</h3>
+      {!comparing && <button type="button" className="tw-link" onClick={() => setComparing(true)}>对比回测</button>}
       <button type="button" className="tw-button" disabled={!card.valid || busy} onClick={() => open({ kind: "run", ref })}>
         <Play size={14}/>{running ? "回测中" : "回测战法"}
       </button>
     </header>
+    {comparing && <TacticComparison view={view} onClose={() => setComparing(false)}/>}
     {fixed && preset && !hide && <TacticHistory result={fixed} experimental={preset.experimental} note={preset.note}/>}
     {latest ? <RecentRun run={latest} hide={hide} origin={origin}/> :
       running ? <p role="status">正在回测…</p> :

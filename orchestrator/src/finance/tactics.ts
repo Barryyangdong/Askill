@@ -6,7 +6,7 @@
  *
  * - 视图 `tactics`：读取 = 指标目录 + 预设 + 我的战法（含各版本、规则文字、最近一次回测摘要）+ 面板状态
  *   + 模式（`tactic_modes.ts` 接进来的那一段）。
- * - 动作：save / delete / restore / purge / reorder / toggle / clone_preset / run / run_cancel / run_get / run_samples / run_csv /
+ * - 动作：save / delete / restore / purge / reorder / toggle / clone_preset / run / run_cancel / run_get / run_samples / run_csv / compare_tactics /
  *   runs / today（今日入选：按战法的盘后选股层在最近一个已收盘交易日选一次）/ panel_update / open_gate / side_status；
  *   `mode_*` 交给 `tactic_modes.ts`，`intraday_*` 交给 `tactic_intraday.ts`。
  * - 规则里用到「在我的自选里」时，回测、今日入选、模式回测和账本把现在的自选名单（只含 A 股 6 位代码）随请求交给 Python
@@ -1336,6 +1336,34 @@ async function runCancel(ctx: ServiceContext, body: Record<string, unknown>, sig
   return { ok: true as const, cancelled: now.status === "cancelled", stopped, status: now.status, view: await tacticsView(ctx, {}, signal) };
 }
 
+/** 只取每条战法最近一次完成的汇总。跳过正在跑、被拒和失败的记录，不读报告明细、台账，也不重新发起回测。 */
+async function compareTactics(ctx: ServiceContext) {
+  const { runs } = await readStore(ctx);
+  const latest = Object.entries(runs).flatMap(([key, list]) => {
+    if (!OWNER_KEY_RE.test(key)) return [];
+    const last = list.filter(r => r.status === "done" && r.stats && ownerKey(r.owner) === key).at(-1);
+    return last ? [last] : [];
+  }).sort((a, b) => b.started_at.localeCompare(a.started_at));
+
+  // 复用「对比上一次」的快照、引擎、参数与实际区间检查。战法本身允许不同，默认持有期与前向验证口径必须一致。
+  const groups: RunSummary[][] = [];
+  const unmatched: { run: RunSummary; reason: string }[] = [];
+  for (const run of latest) {
+    const p = run.provenance;
+    if (!p?.snapshot || p.snapshot.startsWith("legacy-") || !p.signature || !p.engine || !run.range || run.default_hold == null) {
+      unmatched.push({ run, reason: "无法核对快照、版本或区间" });
+      continue;
+    }
+    const group = groups.find(([ref]) => ref && conflicts(ref, run).length === 0 &&
+      ref.default_hold === run.default_hold && Boolean(ref.forward) === Boolean(run.forward) &&
+      ref.trading_days === run.trading_days && ref.data_as_of === run.data_as_of);
+    if (group) group.push(run);
+    else groups.push([run]);
+  }
+  groups.sort((a, b) => b.length - a.length);
+  return { groups, unmatched };
+}
+
 async function runsOfTarget(ctx: ServiceContext, body: Record<string, unknown>): Promise<{ runs: RunSummary[] }> {
   const key = body.preset !== undefined ? `preset-${presetId(body.preset)}` : tacticId(body.tactic_id);
   return { runs: (await settledAll(ctx, key, (await readStore(ctx)).runs[key] ?? [])).reverse() };
@@ -2085,6 +2113,7 @@ export async function tacticsAction(ctx: ServiceContext, body: Record<string, un
     case "run_get": return runGet(ctx, body, signal);
     case "run_samples": return runSamples(ctx, body);
     case "run_csv": return runCsv(ctx, body);
+    case "compare_tactics": return compareTactics(ctx);
     case "runs": return runsOfTarget(ctx, body);
     case "today": return todayAction(ctx, body, signal);
     case "panel_update": return panelUpdateAction(ctx, signal);
