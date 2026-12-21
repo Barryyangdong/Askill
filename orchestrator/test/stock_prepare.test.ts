@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import "../src/finance/register_tasks.ts";
 import { calMaxAge, CAL_MAX_AGE_MS, eventCalendar, macroFromCache, type CalendarEvent } from "../src/finance/events.ts";
-import { followedCodes, prepareStocks, stockPrepareOnce, stockSet, targetDay, MAX_ATTEMPTS } from "../src/finance/stock_prepare.ts";
+import { failureReason, followedCodes, prepareInChild, prepareStocks, stockPrepareOnce, stockSet, targetDay, MAX_ATTEMPTS } from "../src/finance/stock_prepare.ts";
 import { inSession, lastSettle, settledMaxAge, freshEnough } from "../src/finance/shortline/settle_clock.ts";
 import { readPrepareState, readStockCache, resetStockCacheMemory, writePrepareState, writeStockCache } from "../src/finance/shortline/stock_cache.ts";
 import { dossierUsable, resetDossierCache, stockMinute, stockShortline, withOwnAlerts } from "../src/finance/shortline/stock_dossier.ts";
@@ -230,6 +230,112 @@ test("stockPrepareOnce:备过的不重备;一天最多试 3 次;盘中不备", a
     await stockPrepareOnce(r.shared, signal, { ...base, now: () => bj("2026-12-10T07:00:00") });
     assert.equal(runs.length, 3, "备好了就不再做(第二天开盘前也是备这一天)");
   } finally { r.done(); }
+});
+
+test("prepareStocks:进度文件记着做到哪一部分、堆用到多少;做完不留 step,带着上一次异常退出的记录", async () => {
+  const r = roots();
+  try {
+    resetStockCacheMemory();
+    const failure = { day: "2026-12-08", at: "2026-12-08T12:10:54.000Z", step: "kline", heap_mb: 251, limit_mb: 256, exit: "SIGABRT", reason: "堆满了(上限 256 MB)" };
+    writePrepareState(r.shared, { day: "2026-12-08", failure });
+    let heap = 40;
+    const seen: { step?: string; heap_mb?: number }[] = [];
+    const look = () => { resetStockCacheMemory(); const s = readPrepareState(r.shared); seen.push({ step: s.step, heap_mb: s.heap_mb }); };
+    const fetch = (async () => ({ envelope: { status: "ok", evidence: [] }, cached: false })) as never;
+    const ok = await prepareStocks(r.shared, "2026-12-09", signal, {
+      fetch, users: () => [], pauseMs: 0, open: () => true, now: () => bj("2026-12-09T18:10:00"), heap: () => heap, heapEveryMs: 5,
+      dragon: async () => ({ date: "2026-12-09", rows: [{ symbol: "688981" }, { symbol: "300308" }] as never, gaps: [] }),
+      minutes: async (_c, list) => { look(); return list.length; },
+      chart: (async () => {
+        heap += 60;  // 一部分中间堆涨了不少:不等换部分,隔几毫秒就记下
+        await new Promise((res) => setTimeout(res, 30));
+        look();
+        return { ok: true, cached: true, result: {} };
+      }) as never,
+      window: async () => ({ date: "2026-12-09", window: ["2026-12-09"], gaps: [] }),
+      dossier: (async () => { heap = 70; look(); return {} as never; }) as never,
+      macro: async () => ({ events: [] }),
+      tactics: async () => undefined,
+    });
+    assert.equal(ok, true);
+    assert.deepEqual(seen[0], { step: "minute", heap_mb: 40 });
+    assert.deepEqual(seen.slice(1, 3).map((x) => x.step), ["kline", "kline"]);
+    assert.deepEqual(seen.slice(1, 3).map((x) => x.heap_mb), [100, 160], "这一部分中间涨上去的也记下了");
+    assert.deepEqual(seen.slice(3).map((x) => x.step), ["dossier", "dossier"]);
+    assert.equal(seen[3]!.heap_mb, 160, "记的是最高值");
+    resetStockCacheMemory();
+    const state = readPrepareState(r.shared);
+    assert.ok(state.finished_at);
+    assert.equal(state.step, undefined, "做完了不留 step");
+    assert.equal(state.heap_mb, 160, "整轮的最高值");
+    assert.deepEqual(state.failure, failure, "上一次异常退出的记录照旧带着");
+  } finally { r.done(); }
+});
+
+test("子进程异常退出的原因:堆满了、超时、被系统杀掉、出错(报错里的代码和用户目录打码)", () => {
+  const exit = (o: Partial<{ code: number | null; signal: NodeJS.Signals | null; timedOut: boolean }>) => ({ code: null, signal: null, timedOut: false, ...o });
+  const fatal = "<--- Last few GCs --->\nFATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\n----- Native stack trace -----";
+  assert.equal(failureReason(exit({ signal: "SIGABRT" }), fatal, 256), "堆满了(上限 256 MB)");
+  assert.equal(failureReason(exit({ code: 2, timedOut: true }), "", 256), "超过 60 分钟还没做完,停掉了");
+  assert.match(failureReason(exit({ signal: "SIGKILL" }), "", 256), /SIGKILL.*内存不够/);
+  assert.equal(failureReason(exit({ signal: "SIGABRT" }), "", 256), "进程中止(SIGABRT)");
+  const said = failureReason(exit({ code: 1 }), "随便一行\n[stock-prepare] 读 /Users/someone/Askill/.local/ledger 出错:300308 不认识\n", 256);
+  assert.equal(said, "出错退出(退出码 1):读 ~/Askill/.local/ledger 出错:****** 不认识");
+  assert.equal(failureReason(exit({ code: 1 }), "[stock-prepare] 读 /home/someone/x 出错\n", 256), "出错退出(退出码 1):读 ~/x 出错");
+});
+
+test("prepareInChild:子进程堆满了 / 被杀 / 出错,把原因、停在哪一部分、堆多大记进进度文件;后台自己在停时不记", async () => {
+  const r = roots();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vra-stockprep-child-"));
+  const script = (name: string, body: string) => { const f = path.join(dir, name); fs.writeFileSync(f, body); return f; };
+  // 像真的撞了堆上限:V8 先往 stderr 写这一行再中止(这里用退出码代替真中止,免得测试机留转储)
+  const oom = script("oom.mjs", 'process.stderr.write("FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\\n"); process.exit(134);');
+  const killed = script("killed.mjs", 'process.kill(process.pid, "SIGKILL");');
+  const failed = script("failed.mjs", 'console.error("[stock-prepare] 出错了 300308"); process.exit(1);');
+  const slow = script("slow.mjs", 'process.on("SIGTERM", () => process.exit(2)); setInterval(() => {}, 1000);');
+  const done = script("done.mjs", "process.exit(0);");
+  const at = () => bj("2026-12-09T20:10:54");
+  try {
+    const quiet = process.stderr.write;
+    process.stderr.write = (() => true) as never;  // 子进程的报错照旧转到这里,测试里不打
+    try {
+      writePrepareState(r.shared, { day: "2026-12-09", started_at: "x", step: "kline", heap_mb: 250, attempts: { on: "2026-12-09", n: 1 } });
+      assert.equal(await prepareInChild(r.shared, "2026-12-09", signal, { script: oom, now: at }), false);
+      resetStockCacheMemory();
+      let s = readPrepareState(r.shared);
+      assert.deepEqual(s.failure, { day: "2026-12-09", at: at().toISOString(), step: "kline", heap_mb: 250, limit_mb: 256, exit: "134", reason: "堆满了(上限 256 MB)" });
+      assert.deepEqual(s.attempts, { on: "2026-12-09", n: 1 }, "进度文件别的字段不动");
+      assert.equal(s.step, "kline");
+
+      // 子进程还没写进度(换了一天)就被杀:不带上一天的步骤
+      assert.equal(await prepareInChild(r.shared, "2026-12-10", signal, { script: killed, heapMb: 128, now: at }), false);
+      resetStockCacheMemory();
+      s = readPrepareState(r.shared);
+      assert.equal(s.failure?.exit, "SIGKILL");
+      assert.equal(s.failure?.limit_mb, 128);
+      assert.equal(s.failure?.step, undefined);
+      assert.equal(s.failure?.heap_mb, undefined);
+
+      assert.equal(await prepareInChild(r.shared, "2026-12-10", signal, { script: failed, now: at }), false);
+      resetStockCacheMemory();
+      assert.equal(readPrepareState(r.shared).failure?.reason, "出错退出(退出码 1):出错了 ******");
+      assert.ok(!JSON.stringify(readPrepareState(r.shared)).includes("300308"), "进度文件里没有代码");
+
+      // 后台进程自己在停(关掉、重启):子进程被叫停,不算出了问题
+      writePrepareState(r.shared, { day: "2026-12-10" });
+      const stopping = new AbortController();
+      const going = prepareInChild(r.shared, "2026-12-10", stopping.signal, { script: slow, now: at });
+      await new Promise((res) => setTimeout(res, 300));
+      stopping.abort();
+      assert.equal(await going, false);
+      resetStockCacheMemory();
+      assert.equal(readPrepareState(r.shared).failure, undefined);
+
+      assert.equal(await prepareInChild(r.shared, "2026-12-10", signal, { script: done, now: at }), true);
+      resetStockCacheMemory();
+      assert.equal(readPrepareState(r.shared).failure, undefined, "正常做完不记");
+    } finally { process.stderr.write = quiet; }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); r.done(); }
 });
 
 test("重活排队:复盘补数和股票预算的子进程不同时跑,前一个出错也不卡后面", async () => {

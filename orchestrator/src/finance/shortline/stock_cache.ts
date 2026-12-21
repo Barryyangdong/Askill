@@ -88,6 +88,31 @@ export interface PrepareState {
   note?: string;
   /** 连着没做完的次数(按日子算,换日清零) */
   attempts?: { on: string; n: number };
+  /** 正在做哪一部分(names / minute / kline / dossier / events / macro / tactics / purge);做完了不写 */
+  step?: string;
+  /** 这一轮子进程的堆用到过多少(MB,隔几秒看一次的最高值);和堆上限比,看还有多少余地 */
+  heap_mb?: number;
+  /**
+   * 最近一次子进程异常退出(堆满了、被杀、出错):哪天、什么时候、停在哪一部分、当时堆多大、怎么退的。
+   * 子进程的报错只打在启动它的终端里,关了就没了,所以记在这里;下一轮开始时照旧带着,直到下一次异常退出才换掉。
+   * 只有步骤名、数字和退出原因,没有股票代码。
+   */
+  failure?: PrepareFailure;
+}
+
+export interface PrepareFailure {
+  /** 备的是哪个交易日 */
+  day: string;
+  /** 什么时候退出的(ISO) */
+  at: string;
+  step?: string;
+  heap_mb?: number;
+  /** 子进程的堆上限(MB) */
+  limit_mb: number;
+  /** 退出码或信号,如 `134`、`SIGABRT`、`SIGKILL` */
+  exit: string;
+  /** 给人看的原因 */
+  reason: string;
 }
 
 export function readPrepareState(ctx: Pick<ServiceContext, "dataRoot">): PrepareState {
