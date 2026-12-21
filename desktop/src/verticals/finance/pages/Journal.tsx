@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { workspaceReturn } from "@/lib/workspaceJourney";
-import { BookOpenCheck, Layers, ListChecks, Plus, RefreshCw, SlidersHorizontal, TrendingDown, Upload } from "lucide-react";
+import { BookOpenCheck, Layers, ListChecks, Plus, RefreshCw, ScanSearch, SlidersHorizontal, TrendingDown, Upload } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { IconButton } from "@/components/ui/IconButton";
 import { InfoButton } from "@/components/ui/InfoButton";
@@ -21,6 +21,8 @@ import type { AttributionView, EnvView, ExcursionView, JournalRow } from "@/lib/
 import { useJournal, useJournalExtra } from "@/journal/useJournal";
 import { Drawer, Panel } from "@/journal/bits";
 import { ImportReview, type ReviewEditing } from "@/journal/ImportReview";
+import { PersonalReport } from "@/journal/PersonalReport";
+import type { EntryView } from "@/journal/tradeProfile";
 import { importReview } from "@/journal/importReviewModel";
 import { EquityBaseEditor, FeeSettings, RecordForm, RulesEditor } from "@/journal/forms";
 import { RecordsTab } from "@/journal/RecordsTab";
@@ -32,6 +34,7 @@ import { Notice } from "@/components/ui/Notice";
 
 const TABS: { key: JournalTab; label: string; icon: LucideIcon }[] = [
   { key: "records", label: "交易记录", icon: BookOpenCheck },
+  { key: "profile", label: "个人报告", icon: ScanSearch },
   { key: "review", label: "盈亏分析", icon: TrendingDown },
   { key: "plans", label: "按计划了吗", icon: ListChecks },
   { key: "modes", label: "我的打法", icon: Layers },
@@ -41,7 +44,7 @@ const LAST_TAB = "journal.tab";
 type DrawerKind = "record" | "import" | "settings";
 const DRAWER_TITLE: Record<DrawerKind, string> = { record: "记一笔", import: "导入成交单", settings: "费率与账户" };
 
-type OpenJournalTab = (tab: "records" | "review") => void;
+type OpenJournalTab = (tab: "records" | "review" | "profile", ids?: string[]) => void;
 
 /** 只核对这批流水，避免导入 ETF 或只有买入时，把以前的盈亏当成本次结果。 */
 export function ImportNextSteps({ rows, ids, onOpen, hide, editing }: {
@@ -55,10 +58,14 @@ export function ImportNextSteps({ rows, ids, onOpen, hide, editing }: {
   const realized = matched.some(r => r.realized_pnl !== null);
   return (
     <>
+      {review.count > 0 && <div className="flex flex-wrap items-center gap-2">
+        <span>无须逐笔标注就能看个人报告。</span>
+        <Button variant="primary" icon={<ScanSearch />} onClick={() => onOpen("profile", ids)}>自动分析交易模式</Button>
+      </div>}
       <ImportReview review={review} hide={hide} editing={editing} />
       <p>{realized ? `这批成交涉及 ${matched.length} 轮 A 股交易。盈亏分析按整本日志统计。` : "这批交易还没有已实现盈亏，可以先补充打法和备注。"}</p>
       <div className="flex flex-wrap gap-2">
-        {realized && <Button variant="primary" onClick={() => onOpen("review")}>查看盈亏分析</Button>}
+        {realized && <Button variant={review.count ? "secondary" : "primary"} onClick={() => onOpen("review")}>查看盈亏分析</Button>}
         <Button variant={realized ? "secondary" : "primary"} onClick={() => onOpen("records")}>查看交易记录</Button>
       </div>
     </>
@@ -104,12 +111,14 @@ export function Journal({ infoOpen = false }: { /** 一进来就展开页头的�
   const journal = useJournal();
   const { st, staleWhy, busy, revision, reload, act } = journal;
   const ready = st.state === "done" && st.data.available;
-  const emptyRecords = st.state === "done" && st.data.available && !st.data.rows.length && (tab === "records" || tab === "review");
-  // 三个要取行情的视图只在用到它的栏目取;记了一笔、改了设置(revision 变了)跟着重取
+  const emptyRecords = st.state === "done" && st.data.available && !st.data.rows.length && (tab === "records" || tab === "review" || tab === "profile");
+  // 要取行情的视图只在用到它的栏目取;记了一笔、改了设置(revision 变了)跟着重取
   const env = useJournalExtra<EnvView>("journal_env", revision, ready && (tab === "records" || tab === "review"));
   const excursion = useJournalExtra<ExcursionView>("journal_excursion", revision, ready && tab === "review");
   const attribution = useJournalExtra<AttributionView>("journal_attribution", revision, ready && tab === "plans");
-  const extraBusy = env.busy || (tab === "review" && excursion.busy) || (tab === "plans" && attribution.busy);
+  const [profileBatch, setProfileBatch] = useState<string[]>();
+  const entry = useJournalExtra<EntryView>("journal_entry", revision, ready && tab === "profile");
+  const extraBusy = (tab === "profile" && entry.busy) || env.busy || (tab === "review" && excursion.busy) || (tab === "plans" && attribution.busy);
   const [drawer, setDrawer] = useState<DrawerKind | null>(null);
   const close = useCallback(() => setDrawer(null), []);
   const openShares = useMemo(() => {
@@ -155,7 +164,7 @@ export function Journal({ infoOpen = false }: { /** 一进来就展开页头的�
           </>
         )}
       />
-      <Tabs variant="nav" label="交易日志的栏目" className="mb-4 max-sm:justify-between max-sm:[&>button]:min-h-11 max-sm:[&>button]:px-1" value={tab} onChange={pick}
+      <Tabs variant="nav" label="交易日志的栏目" className="mb-4 max-sm:justify-between max-sm:[&>button]:min-h-11 max-sm:[&>button]:px-1" value={tab} onChange={next => { setProfileBatch(undefined); pick(next); }}
         options={TABS.map(({ key, label, icon: Icon }) => ({ key, label: <><Icon className="hidden h-3.5 w-3.5 sm:block" strokeWidth={1.75} aria-hidden="true" />{label}</> }))} />
 
       {st.state === "loading" ? <div className="panel p-5"><DataState loading skeleton="table" rows={6} /></div>
@@ -169,6 +178,7 @@ export function Journal({ infoOpen = false }: { /** 一进来就展开页头的�
             <Panel title="你自己的规矩"><RulesEditor settings={st.data.settings} act={act} /></Panel>
           </div>
         )
+        : tab === "profile" ? <PersonalReport key={profileBatch?.[0] ?? "ledger"} rows={st.data.rows} entry={entry.busy ? { state: "loading" } : entry.st} hide={hide} batch={profileBatch} onImport={toImport} />
         : tab === "modes" ? <ModesTab modes={st.data.modes} playbooks={st.data.playbooks} act={act} />
         : tab === "plans" ? <PlanTab v={st.data} attribution={attribution.st} hide={hide} act={act} />
         : tab === "review" && st.data.rows.length ? <LossTab v={st.data} env={env.st} excursion={excursion.st} hide={hide} />
@@ -178,7 +188,7 @@ export function Journal({ infoOpen = false }: { /** 一进来就展开页头的�
         {drawer === "record" && st.state === "done" && st.data.available && (
           <RecordForm today={st.data.today} playbooks={st.data.playbooks} hide={hide} act={act} openShares={openShares} />
         )}
-        {drawer === "import" && <JournalImport hide={hide} journal={journal} onOpen={(next) => { close(); pick(next); }} />}
+        {drawer === "import" && <JournalImport hide={hide} journal={journal} onOpen={(next, ids) => { setProfileBatch(ids); close(); pick(next); }} />}
         {drawer === "settings" && st.state === "done" && (
           <>
             <FeeSettings settings={st.data.settings} act={act} />

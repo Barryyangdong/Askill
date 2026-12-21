@@ -536,7 +536,7 @@ export const backend = {
   journal: (signal?: AbortSignal) => call<JournalView>("/view/journal", { signal }),
   journalAct: (body: { action: "tag" | "manual" | "record" | "record_status" | "record_cancel" | "delete_tag" | "settings" | "mode_save" | "mode_delete" } & Record<string, unknown>) =>
     call<{ result: unknown; view: JournalView }>("/view/journal", { method: "POST", body: JSON.stringify(body) }),
-  journalExtra: <T>(id: "journal_excursion" | "journal_attribution" | "journal_env", signal?: AbortSignal) => call<T>(`/view/${id}`, { signal }),
+  journalExtra: <T>(id: "journal_excursion" | "journal_attribution" | "journal_env" | "journal_entry", signal?: AbortSignal) => call<T>(`/view/${id}`, { signal }),
 
   /** 消息台:快讯流(带题材 / 个股标签与盘面反应);今天会顺带取一轮,refresh=true 强制重取 */
   newsDesk: (opts: { day?: string; refresh?: boolean } = {}, signal?: AbortSignal) =>

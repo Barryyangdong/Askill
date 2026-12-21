@@ -425,6 +425,8 @@ test("导入后的去向只看这批流水，只有已实现盈亏才给分析�
       createElement(ImportNextSteps, { rows, ids, hide: false, onOpen: noop })), {});
     const sold = VIEW.rows.find(row => row.episode?.closed)!;
     const soldId = sold.episode!.trade_ids.at(-1)!;
+    assert.match(textOf(show(sold.episode!.trade_ids)), /无须逐笔标注.*自动分析交易模式/);
+    assert.doesNotMatch(textOf(show([soldId])), /自动分析交易模式/);
     assert.match(textOf(show([soldId])), /查看盈亏分析.*查看交易记录/);
     assert.match(textOf(show([soldId], [{ ...sold, realized_pnl: 0 }])), /查看盈亏分析/, "已实现盈亏为零也能统计");
     const open = VIEW.rows.find(row => row.episode && row.realized_pnl === null)!;

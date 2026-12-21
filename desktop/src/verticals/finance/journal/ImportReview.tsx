@@ -46,7 +46,7 @@ function Annotate({ review, editing }: { review: ImportReviewData; editing: Revi
         <TagEditor key={picked.key} row={picked} {...editing} hide={false} onDone={() => setKey(null)} />
       </> : next ? (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span>{review.pending.length} 轮标注不全</span>
+          <span>{review.pending.length} 轮标注不全，可选填</span>
           {review.pending.length > 1 && (
             <select aria-label="待标注的交易" className={INPUT + " max-w-full"}
               value={Math.max(selected, 0)} onChange={e => setChoice(review.pending[e.target.selectedIndex]!.key)}>

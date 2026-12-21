@@ -51,6 +51,7 @@ const EXTRA_PAGES: { to: string; label: string; sub?: string; keywords: string[]
   { to: "/observations?due=1", label: "到期的观察条件", sub: "观察条件", keywords: ["dqdgctj", "gctj", "panding", "判定", "判据", "观察计划", "到期"] },
   { to: "/observations?new=1", label: "新建观察条件", sub: "观察条件", keywords: ["xjgctj", "tixing", "涨停提醒", "跌停提醒", "提醒我", "观察计划"] },
   { to: "/calendar", label: "题材催化与事件", sub: "事件日历", keywords: ["tccuihua", "cuihua", "催化", "解禁", "jiejin", "会议", "宏观"] },
+  { to: "/journal/profile", label: "个人交易分析报告", sub: "交易日志", keywords: ["grjyfxbg", "grbg", "交易模式识别", "年度报告", "战法对照", "个人报告"] },
   { to: "/journal/review", label: "哪里亏的", sub: "交易日志", keywords: ["nlkd", "kuisun", "亏损", "复查"] },
   { to: "/journal/plans", label: "按计划了吗", sub: "交易日志", keywords: ["ajhlm", "jihua", "纪律", "计划"] },
   { to: "/settings?section=data", label: "数据与更新", sub: "设置", keywords: ["sjygx", "更新", "升级", "旧版导入", "监测", "gx"] },

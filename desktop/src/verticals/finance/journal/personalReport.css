@@ -1,0 +1,13 @@
+.profile-groups { overflow-x: auto; }
+.profile-groups th, .profile-groups td { padding: 4px; }
+.profile-groups tr { border-bottom: 1px solid hsl(var(--line)); }
+.profile-groups tr[data-active="true"] { background: hsl(var(--accent) / .08); }
+.profile-groups td { white-space: nowrap; }
+.profile-example[open] > summary svg { transform: rotate(90deg); }
+.profile-example > summary { list-style: none; }
+.profile-example > summary::-webkit-details-marker { display: none; }
+.profile-example[open] { border-color: hsl(var(--accent) / .5); }
+@media (max-width: 480px) {
+  .profile-groups th, .profile-groups td { padding: 3px 2px; font-size: 12px; }
+  .profile-groups th:first-child { min-width: 5em; }
+}
