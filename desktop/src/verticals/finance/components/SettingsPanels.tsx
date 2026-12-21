@@ -121,9 +121,9 @@ export function PrivacySettings({ privacyOn, onTogglePrivacy, children }: { priv
     </Section>
     <Section title="什么不会交给 AI">
       <ul className="list-disc space-y-1 pl-5 text-body text-2">
-        <li>成交、持仓、成本、盈亏和交易日志只留在这台电脑，AI 读不到；持仓页只告诉 AI「这页是持仓」。</li>
+        <li>成交、持仓、成本、盈亏和交易记录只留在这台电脑，AI 读不到；持仓页只告诉 AI「这页是持仓」。</li>
         <li>唯一的例外是你自己点的「从截图或表格识别」：选中的文件交给当前 AI 识别，你核对后手动保存。</li>
-        <li>自选、笔记、论点、判据和复盘可以给 AI。</li>
+        <li>自选、笔记、论点、提醒条件和复盘可以给 AI。</li>
       </ul>
     </Section>
     <Section title="密钥和登录存在哪">

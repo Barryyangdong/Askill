@@ -18,7 +18,7 @@ export const TEMP_MINUTES_MAX = 480;
 export const LOCK_PAGES: { key: LockPage; label: string }[] = [
   { key: "board", label: "盯盘 · 看板" }, { key: "immersive", label: "盯盘 · 全屏看板" },
 ];
-export const LOCK_SCOPE_NOTE = "封盘只遮盯盘的看板和全屏看板；个股页、题材页、交易日志等其它页面现在不遮。";
+export const LOCK_SCOPE_NOTE = "封盘只遮盯盘的看板和全屏看板；个股页、题材页、交易记录等其它页面现在不遮。";
 export const UNLOCK_SCOPE_NOTE = "强制解锁只解到当前这一段结束，之后的时段照常封；每次解锁都记进封盘记录。";
 export const RECORD_KIND_TEXT: Record<LockRecordKind, string> = { config: "配置", temp_lock: "临时封盘", force_unlock: "强制解锁" };
 

@@ -9,7 +9,7 @@ test('seven task areas; utilities stay outside main navigation',()=>{
  assert.equal(new Set(paths).size, paths.length);
 });
 test('old routes retain task ownership and specific child titles',()=>{
- for(const path of ['/','/watch','/watch/intraday','/intel/news','/companion'])assert.equal(navPageOf(path)?.section.label,'今日');
+ for(const path of ['/','/watch','/watch/intraday','/intel/news','/companion','/calendar'])assert.equal(navPageOf(path)?.section.label,'今日',path);
  for(const path of ['/workbench','/s/600519','/research','/debate'])assert.equal(navPageOf(path)?.section.label,'个股');
  for(const path of ['/modes','/modes/tactics','/modes/report/r1','/modes/mode-report/r1','/candidates'])assert.equal(navPageOf(path)?.section.label,'模式',path);
  for(const path of ['/sectors','/signals','/backtest','/my-reports','/notes'])assert.equal(navPageOf(path)?.section.label,'研究',path);
@@ -51,15 +51,16 @@ test('复盘四个入口在侧栏：次日验证并进日报、四个统计地�
 });
 test('2026-12 目标导航：各栏目二级入口', () => {
  const pages = (label: string) => NAV_SECTIONS.find(s => s.label === label)!.pages.map(p => `${p.label} ${p.to}`);
- assert.deepEqual(pages('今日'), ['盯盘 /watch','专属盯盘 /watch/personal','市场资讯 /intel']);
+ assert.deepEqual(pages('今日'), ['盯盘 /watch','专属盯盘 /watch/personal','市场资讯 /intel','事件日历 /calendar']);
  assert.deepEqual(pages('个股'), ['个股 /workbench']);
  assert.equal(isGroup(NAV_SECTIONS.find(s => s.label === '个股')!), false, '只有一项：侧栏直接是一级链接');
- assert.deepEqual(pages('模式'), ['交易模式 /modes']);
+ assert.deepEqual(pages('模式'), ['模式 /modes']);
  assert.equal(isGroup(NAV_SECTIONS.find(s => s.label === '模式')!), false);
  assert.deepEqual(pages('研究'), ['产业链 /sectors','AI 回测 /backtest','资料库 /my-reports']);
  assert.equal(NAV_SECTIONS.find(s => s.label === '研究')!.related, undefined, '产业信号、条件筛选不再挂 related');
  assert.deepEqual(pages('游资'), ['游资 /distillation','选手 /player-analysis']);
- assert.deepEqual(pages('我的'), ['我的股票 /my-stocks','交易日志 /journal','观察条件 /observations','事件日历 /calendar']);
+ assert.deepEqual(pages('我的'), ['我的票 /my-stocks','提醒 /observations','交易记录 /journal','守规矩了吗 /journal/plans']);
+ assert.equal(navPageOf('/inbox')?.page.label, '提醒', '旧收件箱地址跟着「提醒」走');
  assert.equal(NAV_SECTIONS.find(s => s.label === '今日')!.related!.find(p => p.to === '/watch/intraday')!.label, '盯盘回看');
 });
 

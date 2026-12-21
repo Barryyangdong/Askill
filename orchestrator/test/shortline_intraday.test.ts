@@ -7,7 +7,7 @@ import { test } from "node:test";
 import "../src/finance/register.ts";
 import "../src/finance/register_tasks.ts";
 import {
-  MAX_TRIES, captureSnapshot, cohortStats, dayDir, intradayBeat, loadDay, quotesOf, readStatus, shortlineIntraday, shortlineIntradayAct,
+  MAX_TRIES, captureSnapshot, clockOf, cohortStats, dayDir, intradayBeat, loadDay, quotesOf, readStatus, shortlineIntraday, shortlineIntradayAct,
   slotDue, timingProblem, validWindow, windowEnd, type LadderStock, type Snapshot,
 } from "../src/finance/shortline/intraday.ts";
 import { shortlineCloseFetch } from "../src/finance/shortline/close_fetch.ts";
@@ -392,4 +392,37 @@ test("收盘取数:逐个现取当天数据和下一场题材样本;取到一部
     assert.equal(r.note, `${DAY} 已取好:每日情绪读数、昨日涨停股今日表现、事实表(部分)、连板天梯、题材收盘样本;没取到:涨停结构(eastmoney 连不上)`);
     await assert.rejects(shortlineCloseFetch(job(DAY), async () => { throw new Error("断网"); }), /都没取到/);
   } finally { clean(ctx); }
+});
+
+test("clockOf 按整秒记住上一次的结果:和原来每次现算的两行逐字符一致(跨午夜、跨日、毫秒、1970 前后、极大时间戳、同秒多次、时间倒退)", () => {
+  // 原来的写法照搬一份当对照:每次都走 Intl
+  const oldClock = (now: Date) => {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    }).formatToParts(now).map((p) => [p.type, p.value]));
+    const hms = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(now);
+    return { day: `${parts.year}-${parts.month}-${parts.day}`, hm: `${parts.hour}:${parts.minute}`, hms };
+  };
+  const base = Date.parse("2026-12-21T15:59:59.000Z");   // 北京时间 23:59:59,下一秒跨午夜、跨日
+  const times: number[] = [
+    base, base + 1, base + 999, base + 1000, base + 1001, base + 999, base, base - 1, base - 1000, base + 1000,   // 同秒多次、倒退、来回跳
+    Date.parse("2026-12-31T15:59:59.999Z"), Date.parse("2026-12-31T16:00:00.000Z"),   // 跨年
+    Date.parse("2028-02-28T16:00:00.500Z"),   // 闰日
+    0, -1, -999, -1000, -1001, -1500, 999, 1000, -86_400_000 - 1,   // 1970 前后(负数也要向下取整到秒)
+    -2_208_988_800_000, -8_640_000_000_000_000, 8_640_000_000_000_000, 8_639_999_999_999_999, 4_102_444_800_123,   // 很早、Date 能表示的两端、很大
+    Date.parse("2026-12-21T01:29:59.999Z"), Date.parse("2026-12-21T01:30:00.000Z"),   // 开盘那一秒
+  ];
+  for (let i = 0; i < 200; i++) times.push(base - 86_400_000 + Math.floor(((i * 7919) % 200_000) * 997.3));   // 一天里散落的时刻(带毫秒,含同秒)
+  for (const t of times) {
+    const got = clockOf(new Date(t));
+    assert.deepEqual(got, oldClock(new Date(t)), `时刻 ${t}`);
+    assert.deepEqual(clockOf(new Date(t)), got, `同一时刻再调一次 ${t}`);
+  }
+  // 返回的是新对象:调用方改了不影响下一次
+  const a = clockOf(new Date(base));
+  a.hms = "改坏了";
+  assert.equal(clockOf(new Date(base)).hms, "23:59:59");
+  // 无效日期照原来一样抛错,也不会污染记住的结果
+  assert.throws(() => clockOf(new Date(Number.NaN)), RangeError);
+  assert.equal(clockOf(new Date(base + 500)).hms, "23:59:59");
 });

@@ -74,10 +74,22 @@ export const slotDue = (hm: string): Slot | null => SLOTS.find((s) => validWindo
 /** 这个时点的窗口最后一分钟 */
 export const windowEnd = (slot: Slot): string => (slot === "09:25" ? "09:29" : hmOf(minutes(slot) + MAX_DRIFT_MIN));
 
+/**
+ * 上一次算出的北京时间(按整秒记)。一轮扫描里 clockOf 被调很多次,常常是同一个时刻或同一秒;
+ * 每次都走两遍 Intl 格式化(外加格式器缓存的查找键)在盘中占后台进程分配的约 3%。
+ * 日期、时分、时分秒都只到秒,只取决于「向下取整到秒」的那个值(Intl 对毫秒也是向下取整,1970 年以前同样),
+ * 所以同一秒的结果可以直接复用;只记最近一秒,时间倒退或跳着来就照原路重算,结果不变。
+ */
+let clockMemo: { sec: number; day: string; hm: string; hms: string } | null = null;
+
 /** 北京时间的日期、时分、时分秒 */
 export function clockOf(now: Date): { day: string; hm: string; hms: string } {
+  const sec = Math.floor(now.getTime() / 1000);   // 无效日期是 NaN,和谁都不相等,照原路走(原路会抛错)
+  // 每次给调用方一个新对象:调用方改了它也不会改到记住的那份
+  if (clockMemo && clockMemo.sec === sec) return { day: clockMemo.day, hm: clockMemo.hm, hms: clockMemo.hms };
   const { day, hm } = localClock(now, SCHEDULE_TZ);
   const hms = dateFormat("en-GB", { timeZone: SCHEDULE_TZ, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(now);
+  clockMemo = { sec, day, hm, hms };
   return { day, hm, hms };
 }
 

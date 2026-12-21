@@ -516,11 +516,21 @@ async function reloadAfterWrite(method: CostMethod, done: string): Promise<Portf
   }
 }
 
-/** 记一笔流水。表单检查与后端重放同口径;写进去以后持仓由重放重新算 */
-async function addTradeTo(form: TradeForm, method: CostMethod): Promise<PortfolioData> {
+/**
+ * 记一笔流水。表单检查与后端重放同口径;写进去以后持仓由重放重新算。
+ * `modeId`:A 股买入挂到哪个我的模式(交易记录按它自动对账);流水记上了、挂模式没成功时照实说,不让人重记。
+ */
+async function addTradeTo(form: TradeForm, method: CostMethod, modeId: string | null = null): Promise<PortfolioData> {
   const r = tradeRecord(form);
   if ("error" in r) throw new ApiError(r.error, 400, "bad_input");
-  await backend.ledgerSave("trade", r.record);
+  const saved = await backend.ledgerSave("trade", r.record);
+  if (modeId && form.type === "buy" && /^\d{6}$/.test(String(r.record.symbol ?? ""))) {
+    try { await backend.journalAct({ action: "mode_tag", trade_ids: [saved.id], mode_id: modeId }); }
+    catch (e) {
+      throw new ApiError(`这笔已经记下，挂到模式没成功（${e instanceof Error ? e.message : String(e)}）。到交易记录里这一笔上再挂，不用重记`,
+        e instanceof ApiError ? e.status : 0, SAVED_REFRESH_FAILED);
+    }
+  }
   return reloadAfterWrite(method, "这笔已经记下");
 }
 

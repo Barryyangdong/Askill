@@ -1,4 +1,4 @@
-/** 「望月分时」保留在同一张模式工作台。模式管账户，战法管入选与预算。 */
+/** 乌江望月 · 盘中版：模式页「今天」放盘中选股，「战绩」放组合回测，「规矩」放四组打法的开关、仓位倍率、账户参数和「单看这一组」。 */
 import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChartNoAxesCombined, Check, Play, RefreshCw, Settings2, WalletCards } from "lucide-react";
@@ -12,7 +12,7 @@ import { IntradayReview, minuteLabel, operation } from "./IntradayReview";
 import "./intradayMode.css";
 
 const key = queryKeys.own.any("intraday-mode");
-const tasks = { run: "组合回测", prepare: "补齐分时并重算", live: "盘中模拟", solo: "单组回测" };
+const tasks = { run: "组合回测", prepare: "补齐分时并重算", live: "盘中模拟", solo: "单看这一组" };
 const explain = [
   ["容量补涨", "成交放大，比较同方向的成交与涨幅排名。"],
   ["底仓试探", "连板分歧或弹性突破，先试仓，再看次日强度。"],
@@ -46,7 +46,7 @@ export function validRange(days: string[], s: IntradaySettings, live = false) {
   if (start < 0 || end < 0) return "日期超出可用范围，请重选交易日。";
   if (end < start) return "开始日期不能晚于结束日期。";
   if (end - start + 1 > 250) return "一次最多模拟 250 个交易日，请缩短区间。";
-  if (!s.scales.some(Boolean)) return "至少开启一组战法。";
+  if (!s.scales.some(Boolean)) return "至少开启一组打法。";
   if (!(s.capital >= 10000 && s.capital <= 100000000)) return "模拟本金要在 1 万至 1 亿元之间。";
   return null;
 }
@@ -143,20 +143,20 @@ export function IntradayCards({ settings: s, update, state, disabled, canTest, s
   };
   const current = state.last_run && equalSettings(s, state.last_run.settings) ? state.last_run.result : null;
   const single = state.last_solo;
-  return <section className="td-bank im-bank" aria-label="分时战法">
-    <header className="td-title"><WalletCards size={18}/><h2>战法</h2><span>分时选股{version && " · " + version}</span>
+  return <section className="td-bank im-bank" aria-label="四组打法">
+    <header className="td-title"><WalletCards size={18}/><h2>四组打法</h2><span>盘中按分钟出手{version && " · " + version}</span>
       <Button size="sm" variant="ghost" onClick={reset} disabled={disabled}>恢复四组</Button>
     </header>
     <div className="td-owner" data-draft="false">
       <div className="td-composition">
-        <header><b>乌江望月 · 分时模拟</b><span>{s.scales.filter(Boolean).length} 组竞争 {s.slots} 个名额</span></header>
+        <header><b>乌江望月 · 盘中版</b><span>{s.scales.filter(Boolean).length} 组竞争 {s.slots} 个名额</span></header>
         <div>{GROUPS.map((group,i) => <button type="button" key={group} data-active={!!s.scales[i]}
           aria-pressed={!!s.scales[i]} disabled={disabled} onClick={()=>setScale(i, s.scales[i] ? 0 : previous[i] || 1)}>
           {group}<span>{s.scales[i] ? Math.round(s.scales[i]! * 100) + "%" : "关"}</span>
         </button>)}</div>
       </div>
     </div>
-    <p className="im-note">预算倍率 100% 沿用原规则。单组回测独立计算，保留组合设置。</p>
+    <p className="im-note">仓位倍率 100% 沿用原规则。「单看这一组」只跑这一组，不改组合设置。</p>
     <div className="im-grid">
       {GROUPS.map((group,i) => {
         const [name, line] = explain[i]!;
@@ -170,7 +170,7 @@ export function IntradayCards({ settings: s, update, state, disabled, canTest, s
             <span className="td-rule">{line}</span>
           </button>
           <fieldset disabled={disabled || !enabled}>
-            <Slider title={group+"预算倍率"} min={50} max={150} step={5} value={Math.round((scale || previous[i] || 1)*100)}
+            <Slider title={group+"仓位倍率"} min={50} max={150} step={5} value={Math.round((scale || previous[i] || 1)*100)}
               label={enabled ? Math.round(scale*100)+"%" : "已关"} onChange={value=>setScale(i, value/100)}/>
           </fieldset>
           {enabled && current && <p className="im-note">组合内 · 入选 {current.signals.filter(v => v.group === group).length} 次
@@ -179,8 +179,8 @@ export function IntradayCards({ settings: s, update, state, disabled, canTest, s
           </p>}
           <footer>
             {solo && <b className={toneOf(solo.summary.ret)}>{fmtPct(solo.summary.ret,2,true)}{solo.summary.missing > 0 && " · 有缺口"}</b>}
-            <button type="button" disabled={disabled || !enabled || !canTest} aria-label={"单组回测 · " + name}
-              onClick={()=>submit(i)}><ChartNoAxesCombined size={14}/>单组回测</button>
+            <button type="button" disabled={disabled || !enabled || !canTest} aria-label={"单看这一组 · " + name}
+              onClick={()=>submit(i)}><ChartNoAxesCombined size={14}/>单看这一组</button>
           </footer>
         </article>;
       })}
@@ -193,9 +193,11 @@ interface ModeProps {
   active: boolean; hide: boolean; coverage: ReactNode;
   page: Page; select: (p: Page) => void;
   prepareHistory: () => void; preparing: boolean;
+  /** 嵌在模式页三个页签里：页头和分页由模式页给，这里不再画；四组打法只在「规矩」（solo）里放 */
+  embedded?: boolean;
 }
 
-export function IntradayMode({ state, panel, active, hide, coverage, page, select, prepareHistory, preparing }: ModeProps) {
+export function IntradayMode({ state, panel, active, hide, coverage, page, select, prepareHistory, preparing, embedded = false }: ModeProps) {
   const client = useQueryClient();
   const status = useQuery({
     queryKey: queryKeys.own.any("intraday-days", panel?.last, panel?.built_at),
@@ -266,14 +268,16 @@ export function IntradayMode({ state, panel, active, hide, coverage, page, selec
     canTest={!validRange(days, settings)} submit={i=>submit("solo", i)}
     reset={()=>update({scales:[1,1,1,1]})} version={status.data?.version}/> : null;
   return <div className="td-view">
-      <div className="im-heading">
-        <strong>乌江望月 · 分时模拟</strong><span>{version ? "配置 v"+version : "默认参数"}{dirty && " · 未保存"}</span>
-      </div>
-      <nav className="td-tabs td-pages" aria-label="分时账户">
-        {(["run","live","solo"] as const).map(p => <button key={p} type="button" aria-pressed={page===p}
-          onClick={()=>{setAuto(false); select(p);}}>{p==="live" ? "盘中选股" : tasks[p]}</button>)}
-      </nav>
-      {bank}
+      {embedded ? <p className="text-caption text-3">{version ? "设置第 "+version+" 版" : "默认参数"}{dirty && " · 未保存"}</p> : <>
+        <div className="im-heading">
+          <strong>乌江望月 · 盘中版</strong><span>{version ? "配置 v"+version : "默认参数"}{dirty && " · 未保存"}</span>
+        </div>
+        <nav className="td-tabs td-pages" aria-label="分时账户">
+          {(["run","live","solo"] as const).map(p => <button key={p} type="button" aria-pressed={page===p}
+            onClick={()=>{setAuto(false); select(p);}}>{p==="live" ? "盘中选股" : tasks[p]}</button>)}
+        </nav>
+      </>}
+      {(!embedded || single) && bank}
       {failure && <Notice tone="error" role="alert">{failure.message} <button className="underline" type="button" onClick={retry}>重新加载配置</button></Notice>}
       {currentError && <Notice tone="error" role="alert">{currentError}{last && " 下方保留上次成功结果。"}</Notice>}
       {status.data?.warnings?.map((v, i)=><Notice key={i}>{v}</Notice>)}
@@ -304,7 +308,7 @@ export function IntradayMode({ state, panel, active, hide, coverage, page, selec
             </Button>}
           </>}
         </div>
-        {page === "solo" && <p className="im-note">在战法卡上点「单组回测」，这里保留最近一组的完整结果。</p>}
+        {page === "solo" && <p className="im-note">在打法卡上点「单看这一组」，这里保留最近一组的完整结果。</p>}
         {!live && <details className="im-details" open={!!missing || !!currentError}>
           <summary>{missing ? "上次" + tasks[page] + "缺 " + missing + " 份分时" : "历史分钟行情"}</summary>
           <div className="im-pair">
@@ -319,13 +323,14 @@ export function IntradayMode({ state, panel, active, hide, coverage, page, selec
           </div>
         </details>}
       </div>}
-      {!last && <div className="im-flow">
+      {page === "run" && !last && <div className="im-flow">
         <div><b>盘中竞争</b><span>最多 {settings.slots} 只</span></div>
         <div><b>次日 09:25</b><span>持仓初筛</span></div>
         <div><b>{minuteLabel(settings.review)} 复核</b><span>{settings.add ? "晋级或减仓" : "保留或减仓"}</span></div>
       </div>}
       {last && <IntradayReview key={last.run_id} hide={hide} run={last} stale={!equalSettings(last.settings, compare)}/>}
-      <p className="text-micro text-3">按规则模拟，非本人实盘，不会真实下单。{TACTIC_FOOTNOTE}。</p>
+      {/* 嵌进模式页时，页面底部的出处那一行已经写了「历史统计不代表未来收益……」，这里不再说一遍 */}
+      <p className="text-micro text-3">按规矩模拟，不会真实下单。{!embedded && `${TACTIC_FOOTNOTE}。`}</p>
       {coverage}
     </div>;
 }

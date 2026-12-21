@@ -318,19 +318,21 @@ test("战法库拖动排序：往下拖落在目标后面，往上拖落在目�
   });
 });
 
-test("模式与战法合并：/modes/tactics 仅兼容旧入口；/modes 带旧参数时先跳到新地址（不渲染旧页面）", async () => {
+test("模式与战法合并：/modes/tactics 仅兼容旧入口；/modes 和 /modes/advanced 带旧参数时先跳到新地址（不渲染旧页面）", async () => {
   await withRenderer(async (r) => {
     const { MemoryRouter } = await r.load("react-router-dom");
-    const { ModesRoute, TacticsRoute } = await r.load("/src/verticals/finance/tactics/ModesRoute.tsx");
+    const { AdvancedRoute, TacticsRoute } = await r.load("/src/verticals/finance/tactics/ModesRoute.tsx");
+    const { ModesRoute } = await r.load("/src/verticals/finance/modes/routes.tsx");
     const page = (path: string, C: unknown) => textOf(r.html(() => createElement(MemoryRouter, { initialEntries: [path] }, createElement(C as never)), {}));
-    for (const path of ["/modes", "/modes?m=6f1c2a34-0000-4000-8000-000000000001"]) {
-      const mine = page(path, ModesRoute);
-      assert.match(mine, /交易模式/, path);
+    for (const path of ["/modes/advanced", "/modes/advanced?m=6f1c2a34-0000-4000-8000-000000000001"]) {
+      const mine = page(path, AdvancedRoute);
+      assert.match(mine, /高级/, path);
       assert.match(mine, /正在读取模式…/, path);
       assert.doesNotMatch(mine, /正在读取战法|战法 模式 观察|我的规则|经典战法/, path);
     }
     for (const old of ["/modes?view=rules", "/modes?view=patterns", "/modes?pattern=leader", "/modes?run=abc", "/modes?view=watch", "/modes?view=tactics&tactic=t1", "/modes?mode=abc"]) {
       assert.equal(page(old, ModesRoute), "", `${old}：先跳走，不渲染`);
+      assert.equal(page(old.replace("/modes", "/modes/advanced"), AdvancedRoute), "", `${old}：高级里也先换成现在的写法`);
     }
     const lib = page("/modes/tactics?tactic=t1", TacticsRoute);
     assert.equal(lib, "", "不挂载旧页面");

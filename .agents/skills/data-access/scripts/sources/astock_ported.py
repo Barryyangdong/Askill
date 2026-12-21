@@ -658,7 +658,12 @@ def _tdx_parse_package(content, ymd):
             try:                # replace 会把坏字节变成「�」当成正常名称返回（11 个真实包实测零替换字符）
                 name = raw_name.decode("gbk").strip()
             except UnicodeDecodeError as exc:
-                raise RuntimeError(f"通达信盘后包 {market}{code} 的名称不是 GBK，文件可能已损坏") from exc
+                # 名称太长时通达信按字节数截断，会截在半个汉字上（2022-10-13 的 508021、2023-03-29 的 508028，
+                # 都是上市首日名称很长的 REIT）：只多出末尾一个字节、去掉后能解出来的，按截断的名称收下，别的照旧报错
+                try:
+                    name = raw_name[:-1].decode("gbk").strip()
+                except UnicodeDecodeError:
+                    raise RuntimeError(f"通达信盘后包 {market}{code} 的名称不是 GBK，文件可能已损坏") from exc
             if not name:
                 raise RuntimeError(f"通达信盘后包 {market}{code} 有价格却没有名称，文件可能已损坏")
             rows.append({"date": f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:]}", "market": market,

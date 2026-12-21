@@ -55,7 +55,7 @@ test("预览:每类找到 / 要导入 / 以前导过 / 跳过(带原因);对不�
     assert.match(t, /内容 找到 要导入 以前导过 跳过/);
     assert.match(t, /交易记录 4 3 1 1 跳过的 1 项和原因 · 600000 2026-09-01：成交明细里卖出超过了持有/);
     assert.match(t, /盘中快照 6 4 0 0 旧版早期快照没记价格口径/);
-    assert.match(t, /导入后交易日志里会对不上的（按新版规则重算）： · 对不上 1/);
+    assert.match(t, /导入后交易记录里会对不上的（按新版规则重算）： · 对不上 1/);
     assert.match(t, /对不上 6 还有 2 条 · 对不上 7 · 对不上 8/, "前 6 条直接显示,其余折起来");
     assert.match(t, /旧版里这些不导入： · 复盘反思 8 个：新版没有对应的地方/);
     const quiet = textOf(r.html(VaImportPreviewView, { p: { ...p, warnings: [], not_imported: [] } }));

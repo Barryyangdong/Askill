@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, Download, ScanSearch } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { hideIf } from "@/lib/privacy";
@@ -10,8 +10,9 @@ import { caveat, caseMetrics, contrast, findings, method, reportText, reviewPair
 import { breakdown, dimensions, tradeProfile, type Dimension, type EntryView, type PatternItem, type Profile, type TradingSignals } from "./tradeProfile";
 import type { Load } from "./useJournal";
 import "./personalReport.css";
+import { stockLabel } from "../lib/stockNames";
 
-const classification = "每轮只归入一个入场模式。先看买入首日是否有涨停价成交，再看前日是首板、连板还是炸板，其余按首日买入均价相对前收的位置归类。没有可靠证据时列为「资料不足」。";
+const classification = "每轮只归入一个入场类型。先看买入首日是否有涨停价成交，再看前日是首板、连板还是炸板，其余按首日买入均价相对前收的位置归类。没有可靠证据时列为「资料不足」。";
 const entryBasis = "前收指交易所当日参考前收。入场位置按首日买入股数加权，成交顺序和多笔成交不能证明追涨、低吸或主动加仓。";
 const formatNet = (n: number | null, hide: boolean) => hideIf(hide, moneySigned(n));
 const compareHint = "按当时可观察的行情复核。只比对前一交易日收盘候选，重合不代表次日盘中买点已触发。名单使用战法库当前预设回放，不能证明当时已有这套规则或你实际使用了它。";
@@ -29,7 +30,7 @@ function Evidence({ item, hide }: { item: PatternItem; hide: boolean }) {
         首日 {item.initial} 笔买入，均价相对前收 {pctSigned(item.relative)}，相对开盘 {pctSigned(item.fromOpen)}。</p>
       <p>{item.price} · {item.behavior} · {item.exit} · {r.episode!.last_sell} 清仓。
         {r.playbook ? "本人标注为「" + r.playbook + "」。" : "未手动标注打法。"}
-        {r.as_planned != null && (r.as_planned ? "本人标为按计划。" : "本人标为计划外。")}
+        {r.as_planned != null && (r.as_planned ? "本人标为按规矩。" : "本人标为规矩外。")}
         {!hide && r.episode!.fees != null && "费用 " + money(r.episode!.fees) + " 元" + (r.episode!.fees_are_estimated ? "（含估算）" : "") + "。"}
       </p>
       {m?.gap && <p className="text-3">{m.gap}。</p>}
@@ -57,7 +58,7 @@ function Examples({ list, hide }: { list: PatternItem[]; hide: boolean }) {
         <details key={i.row.key} className="profile-example rounded-lg border border-line">
           <summary className="grid cursor-pointer grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 px-3 py-2">
             <span className="min-w-0">
-              <strong className="block truncate text-body font-medium text-1">{i.row.name || i.row.symbol}
+              <strong className="block truncate text-body font-medium text-1">{stockLabel(i.row.name, i.row.symbol)}
                 <span className="ml-2 text-caption font-normal text-3">{i.row.date}</span></strong>
               <span className="text-caption text-2">{i.pattern} · {i.mood}</span>
             </span>
@@ -102,7 +103,7 @@ function usePairReviews(pair: PatternItem[]) {
 function PairComparison({ pair, reviews }: { pair: PatternItem[]; reviews: ReturnType<typeof usePairReviews> }) {
   if (!pair.length) return null;
   return (
-    <Panel title={"同一模式的两次入场 · " + pair[0]!.pattern}
+    <Panel title={"同一类型的两次入场 · " + pair[0]!.pattern}
       hint="选取有前日行情、同时出现过盈利和亏损的最大样本组。只取最近一轮盈利和最近一轮亏损，不能从两个例子推断原因。"
       actions={<Button size="sm" aria-expanded={reviews.open} onClick={reviews.toggle}>{reviews.open ? "收起 AI 市场复盘" : "对照 AI 市场复盘"}</Button>}>
       <div className="grid gap-3 md:grid-cols-2">
@@ -112,7 +113,7 @@ function PairComparison({ pair, reviews }: { pair: PatternItem[]; reviews: Retur
           return <section className="min-w-0 rounded-lg border border-line p-3 text-caption leading-relaxed text-2" key={i.row.key}>
             <div className="mb-1 flex flex-wrap items-baseline gap-x-2">
               <span>{idx === 0 ? "最近盈利" : "最近亏损"}</span>
-              <strong className="text-body font-medium text-1">{i.row.name || i.row.symbol}</strong>
+              <strong className="text-body font-medium text-1">{stockLabel(i.row.name, i.row.symbol)}</strong>
               <span>{i.row.date} 入场</span>
               <b className={"num ml-auto text-body " + tone(i.row.pnl_pct)}>{pctSigned(i.row.pnl_pct)}</b>
             </div>
@@ -146,8 +147,10 @@ function Exclusions({ profile: p }: { profile: Profile }) {
   return excluded.length ? <p className="mt-2 text-caption text-3">另有{excluded.join("、")}，未计入统计。</p> : null;
 }
 
-export function ProfileBody({ profile: p, index, hide, pending }: {
+export function ProfileBody({ profile: p, index, hide, pending, middle }: {
   profile: Profile; index: TradingSignals | null; hide: boolean; pending: boolean;
+  /** 结论之后、逐组明细之前插进来的整本记录统计（分析页把原「盈亏分析」放这里） */
+  middle?: ReactNode;
 }) {
   const [dimension, setDimension] = useState<Dimension>("pattern");
   const [group, setGroup] = useState<string | null>(null);
@@ -159,10 +162,13 @@ export function ProfileBody({ profile: p, index, hide, pending }: {
   const pair = useMemo(() => pending ? [] : reviewPair(p), [p, pending]);
   const reviews = usePairReviews(pair);
   if (!p.count) return (
-    <Panel title="暂时没有完整清仓的交易">
-      <p className="text-body text-2">选择其他时段，或补齐从买入到卖出的实际成交流水。仅有持仓、期初成本或补记收益时，无法还原入场模式。</p>
-      <Exclusions profile={p} />
-    </Panel>
+    <>
+      <Panel title="这个时段没有完整清仓的交易">
+        <p className="text-body text-2">选择其他时段，或补齐从买入到卖出的实际成交流水。仅有持仓、期初成本或补记收益时，无法还原入场类型。</p>
+        <Exclusions profile={p} />
+      </Panel>
+      {middle}
+    </>
   );
   function focus(area: HTMLDivElement | null) {
     requestAnimationFrame(() => {
@@ -183,7 +189,7 @@ export function ProfileBody({ profile: p, index, hide, pending }: {
           <Tile k="平均每轮" v={pctSigned(p.avg)} cls={tone(p.avg)} sub="每轮等权" />
         </Tiles>
         <div className="profile-coverage mt-4 grid gap-3 border-t border-line pt-3 sm:grid-cols-3">
-          {([["入场模式已识别", p.recognized, "pattern"], ["有前日情绪", p.withMood, "mood"], ["有战法名单对照", p.covered, "tactic"]] as const).map(([label, n, dim]) => (
+          {([["入场类型已识别", p.recognized, "pattern"], ["有前日情绪", p.withMood, "mood"], ["有战法名单对照", p.covered, "tactic"]] as const).map(([label, n, dim]) => (
             <button key={label} onClick={() => { setDimension(dim); setGroup(null); focus(detail.current); }}
               className="text-left text-caption text-2 hover:text-accent">
               <span className="flex items-center justify-between gap-2">{label}<b className="num font-medium">{pending ? "核对中" : n + " / " + p.count}</b></span>
@@ -209,6 +215,7 @@ export function ProfileBody({ profile: p, index, hide, pending }: {
               核对{dimensions[f.dimension]}<ChevronRight /></Button>
           </article>)}
         </div>}
+      {middle}
       <PairComparison pair={pair} reviews={reviews} />
       <div ref={detail} tabIndex={-1} className="grid min-w-0 gap-3 outline-none lg:grid-cols-[1.15fr_1fr]">
         <Panel title="拆开看每种交易" hint={<><p>{classification}</p><p>{entryBasis}</p><p>{compareHint}</p></>}>
@@ -251,8 +258,8 @@ export function ProfileBody({ profile: p, index, hide, pending }: {
   );
 }
 
-export function PersonalReport({ rows, entry, hide, batch, onImport }: {
-  rows: JournalRow[]; entry: Load<EntryView>; hide: boolean; batch?: string[]; onImport: () => void;
+export function PersonalReport({ rows, entry, hide, batch, onImport, middle }: {
+  rows: JournalRow[]; entry: Load<EntryView>; hide: boolean; batch?: string[]; onImport: () => void; middle?: ReactNode;
 }) {
   const [period, setPeriod] = useState(batch ? "batch" : "year");
   const [index, setIndex] = useState<TradingSignals | null>();
@@ -281,7 +288,7 @@ export function PersonalReport({ rows, entry, hide, batch, onImport }: {
       {rows.length > 0 && index === null && <p role="status" className="text-caption text-2">战法候选档案缺失或版本不一致，保留成交和行情统计。</p>}
       {entry.state === "failed" && <p role="status" className="text-caption text-2">前序行情暂时读取失败，可刷新重试。先按成交节奏和现有候选复盘。</p>}
       {entry.state === "done" && !entry.data.available && rows.length > 0 && <p role="status" className="text-caption text-3">{entry.data.reason}</p>}
-      <ProfileBody key={period} profile={p} index={index ?? null} hide={hide} pending={pending} />
+      <ProfileBody key={period} middle={middle} profile={p} index={index ?? null} hide={hide} pending={pending} />
       {entry.state === "done" && entry.data.available && <p className="text-caption text-3">{entry.data.note}</p>}
     </div>
   );

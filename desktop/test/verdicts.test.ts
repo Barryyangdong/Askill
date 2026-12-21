@@ -36,11 +36,12 @@ test("前端调用:GET /view/verdicts,重新取数带 refresh=1", async () => {
   assert.deepEqual(urls, ["/api/view/verdicts", "/api/view/verdicts?refresh=1"]);
 });
 
-test("页面:只记兑现与否不算涨跌;到期判据不在过期卡片里重复;研究页判据显示中文状态", () => {
+test("页面:只记兑现与否不算涨跌;到复核日的条件不在日历过期卡片里;研究页判据显示中文状态", () => {
   const panel = read("components/ui/VerdictPanel.tsx");
   assert.match(panel, /不算涨跌、不算胜率/);
   assert.doesNotMatch(panel, /胜率\s*\{|收益率|目标价|买入|卖出/);
-  assert.match(read("pages/Calendar.tsx"), /filter\(\(e\) => e\.kind !== "criterion"\)/);
+  // 到复核日的条件在「提醒 · 我设的」判定；事件日历不再列自己写的复核日，过期卡片只留公司事件
+  assert.match(read("pages/Calendar.tsx"), /filter\(\(e\) => groupOf\(e\) === "company"\)/);
   const thesis = read("components/ui/ThesisPanel.tsx");
   assert.match(thesis, /verdictLabel\(c\.type, c\.status\)/);
   assert.doesNotMatch(thesis, /\{String\(c\.status \?\? ""\)\}/);

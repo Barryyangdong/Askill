@@ -36,7 +36,7 @@ export function simulationHref(target: TodayTarget, s: RunSettings) {
   for (const [key, value] of Object.entries(s.range)) q.set(key, String(value));
   for (const key of ["commission_bps", "slippage_pct", "oos_ratio", "execution", "ex_right"] as const)
     if (s[key] != null) q.set(key, String(s[key]));
-  return "/modes?" + q.toString();
+  return "/modes/advanced?" + q.toString();
 }
 
 export function outlineConditions(ast: TacticAst) {

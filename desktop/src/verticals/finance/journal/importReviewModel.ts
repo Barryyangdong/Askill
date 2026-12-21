@@ -66,7 +66,7 @@ export function importReview(rows: readonly JournalRow[], ids: readonly string[]
     periods,
     playbooks: complete.some(r => r.playbook) ? by(complete, r => r.playbook || "未标注") : [],
     plans: complete.some(r => r.as_planned != null) ? by(complete, r =>
-      r.as_planned == null ? "未标注" : r.as_planned ? "按计划" : "计划外") : [],
+      r.as_planned == null ? "未标注" : r.as_planned ? "按规矩" : "规矩外") : [],
     pending: complete.filter(r => !r.playbook || r.as_planned == null),
   };
 }

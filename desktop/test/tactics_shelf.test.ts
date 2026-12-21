@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { textOf, withRenderer } from "./helpers/render.ts";
+import archive from "../src/verticals/finance/tactics/exampleHistory.json" with { type: "json" };
+import presets from "../../backtest/tactics/mode_presets.json" with { type: "json" };
 
 const path = "/src/verticals/finance/tactics/ModeOverview.tsx";
 const noop = () => {};
@@ -10,24 +12,33 @@ const mine = {
   refs: [{ enabled: true, state: "ok" }, { enabled: false, state: "disabled" }],
   running: false, last_run: null, book: null, problems: [],
 };
-const demo = { ...mine, id: "system", name: "冰点首板", example: { key: "ice_relay" } };
+// 随包存档只配同一版的内置模式：版本号跟着存档走，内置模式升版后不用再改这里
+const demo = { ...mine, id: "system", name: "情绪轮动", version: archive.rotation.version, example: { key: "rotation" } };
 const props = {
   modes: [demo, mine], selected: mine.id, onSelect: noop, onNew: noop, onFilter: noop,
-  intraday: null, max: 2,
+  max: 2,
 };
 
-test("来源筛选保留分时账户和个人新建入口，只有个人模式占用名额", async () => {
+test("随包存档的版本就是内置模式现在的版本（升版要连同存档一起重跑，否则卡片上不出存档）", () => {
+  for (const p of presets.presets) {
+    const saved = (archive as Record<string, { version: number }>)[p.id];
+    if (saved) assert.equal(saved.version, p.version, `${p.id} 存档是 v${saved.version}，内置模式是 v${p.version}`);
+  }
+});
+
+test("来源筛选保留个人新建入口，只有个人模式占用名额；盘中版不在高级的列表里", async () => {
   await withRenderer(async r => {
     const { ModeSwitcher } = await r.load(path);
     const all = textOf(r.html(ModeSwitcher, props));
-    assert.match(all, /全部 3 系统 2 我的 1 系统模式 示例只读 冰点首板 .*望月分时 .*我的模式 可编辑 新建模式 我的轮动/);
+    assert.match(all, /全部 2 内置 1 我的 1 内置模式 只读 情绪轮动 .*我的模式 可编辑 新建模式 我的轮动/);
     assert.match(all, /2 条战法 · 可用 1 · 最多持有 3 只 未回测 未记账/);
     const system = textOf(r.html(ModeSwitcher, { ...props, filter: "system", selected: demo.id }));
-    assert.match(system, /冰点首板 .*望月分时/);
+    assert.match(system, /情绪轮动/);
+    assert.doesNotMatch(all, /望月|盘中版/);
     assert.doesNotMatch(system, /我的模式|新建模式|我的轮动/);
     const personal = textOf(r.html(ModeSwitcher, { ...props, filter: "mine" }));
     assert.match(personal, /新建模式 我的轮动/);
-    assert.doesNotMatch(personal, /冰点首板|望月分时/);
+    assert.doesNotMatch(personal, /情绪轮动/);
     const empty = textOf(r.html(ModeSwitcher, { ...props, filter: "mine", modes: [demo], selected: null }));
     assert.match(empty, /我的 0 我的模式 可编辑 新建模式/);
     const full = r.html(ModeSwitcher, { ...props, max: 1 });

@@ -245,17 +245,17 @@ test("后台监测、行情覆盖：状态缓存在同一份查询里，再打�
   });
 });
 
-test("AI 周报旁的本周交易：和交易日志页同一个 own 查询，看过交易日志再来直接有", async () => {
+test("AI 周报旁的本周交易：和交易记录页同一个 own 查询，看过交易记录再来直接有", async () => {
   await withRenderer(async r => {
     const { WeeklyReviewTab } = await r.load(`${F}/shortline/WeeklyReviewTab.tsx`);
     const { shortlineViewQuery } = await r.load(`${F}/shortline/useView.ts`);
     const client = r.queryClient() as Client;
     client.setQueryData(shortlineViewQuery.key({ id: "shortline_weekly_review", day: "2026-11-20", days: undefined }),
       { date: "2026-11-20", week_start: "2026-11-16", days: [], runs: [], versions: [] });
-    assert.match(await routed(r, WeeklyReviewTab, { day: "2026-11-20" }, client), /交易日志读取中/);
+    assert.match(await routed(r, WeeklyReviewTab, { day: "2026-11-20" }, client), /交易记录读取中/);
     client.setQueryData(["own", "journal"], { available: true, rows: [] });
     const text = await routed(r, WeeklyReviewTab, { day: "2026-11-20" }, client);
     assert.match(text, /这一周没有卖光的交易，也没有新开的/);
-    assert.doesNotMatch(text, /交易日志读取中/);
+    assert.doesNotMatch(text, /交易记录读取中/);
   });
 });

@@ -1,8 +1,10 @@
 /** 分时模式是独立的确定性模拟账户。报告只在工作台读取，不登记页面上下文。 */
 import { callBackend } from "./backend";
 
-export const INTRADAY_ID = "wujiang-intraday";
-export const INTRADAY_NAME = "望月分时";
+/** 模式页里盘中版的编号（旧地址 wujiang-intraday 在路由里改到这里） */
+export const INTRADAY_ID = "intraday";
+export const LEGACY_INTRADAY_ID = "wujiang-intraday";
+export const INTRADAY_NAME = "乌江望月 · 盘中版";
 export const GROUPS = ["容量", "试仓", "回流", "接力"] as const;
 export const ADD_TYPES = [
   { key: "晋级", name: "试仓晋级" },

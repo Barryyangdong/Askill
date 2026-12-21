@@ -1,41 +1,116 @@
-import {useEffect,useState} from 'react';
-import { Button } from '@/components/ui/Button';
-import { InfoButton } from '@/components/ui/InfoButton';
-import { MetricStrip } from '@/components/ui/MetricStrip';
-import { fieldClass } from '@/components/ui/Field';
-import {useDraft} from '../lib/useDraft';
-import {Link} from 'react-router-dom';
-import {backend,type LedgerRecord} from '../lib/backend';
-import {useQuery} from '@tanstack/react-query';
-import {queryKeys} from '../lib/query/keys';
-import { beijingText } from '../../../core/lib/beijingTime.ts';
-export const executionLabels:Record<string,string>={unreviewed:'待复核',stale:'条件已变更',not_triggered:'条件未发生',unexecuted:'发生但未执行',as_planned:'按计划执行',deviation:'执行偏差',unknown:'证据不足'};
-type Data={criteria:LedgerRecord[];reviews:LedgerRecord[];trades:LedgerRecord[];counts:Record<string,number>};
-export function PlanReview({hide,infoOpen=false}:{hide:boolean;/** 一进来就展开说明（测试用） */infoOpen?:boolean}){
- // 成交、复核只在本机：个人查询（own），只在内存，不进浏览器存储；再进来先摆上次的
- const read=useQuery({queryKey:queryKeys.own.any('plan-review'),queryFn:()=>backend.planReview() as Promise<Data>,staleTime:0,retry:false});
- const data=read.data??null;
- const [error,setError]=useState(''),[busy,setBusy]=useState(false);
- const [selected,setSelected]=useState(''),[outcome,setOutcome]=useState('unknown'),[reason,setReason]=useDraft('plan-review-reason'),[tradeIds,setTradeIds]=useState<string[]>([]);
- const load=async()=>{const r=await read.refetch();if(r.isError)throw r.error;};
- useEffect(()=>{if(read.isError&&!read.data)setError('计划复核未读取，请重试。');},[read.isError,read.data]);
- const criterion=data?.criteria.find(c=>c.id===selected);
- const control=fieldClass('md',{className:'h-auto min-h-8 py-1.5'});
- return <section aria-label="计划执行复核" className="space-y-4">
-   <div className="flex flex-wrap items-center gap-2"><h2 className="text-title font-semibold text-1">计划 → 条件 → 执行复核</h2><InfoButton label="执行复核的说明" defaultOpen={infoOpen}><p>复核由本人确认；行情命中不代表已经执行。</p><p>保留当次条件与成交快照；每次复核新增版本，统计按每条条件的最新复核。</p></InfoButton><Link className="link ml-auto text-caption" to="/observations">建立或查看观察条件</Link></div>
-   <p className="text-caption text-3">成交与复核依据仅存本机，不进入 AI。</p>
-   {error&&<p role="alert" className="alert-error text-caption">{error}<button type="button" className="link ml-2" onClick={()=>void load().then(()=>setError('')).catch(()=>setError('读取失败，请重试。'))}>重新读取</button></p>}
-   {data&&<>
-     <MetricStrip aria-label="执行复核统计" items={Object.entries(executionLabels).map(([key,label])=>({key,label,value:<span className={(data.counts[key]??0)?"num text-1":"num text-4"}>{data.counts[key]??0}</span>}))}/>
-     {!data.criteria.length?<p className="panel p-6 text-center text-body text-3">先建立观察条件；复核不会凭空创建计划或推断成交。</p>:<form className="panel grid gap-3 p-4 sm:grid-cols-2" onSubmit={async e=>{e.preventDefault();if(busy||hide)return;setBusy(true);setError('');try{await backend.savePlanReview({criterion_id:selected,outcome,reason,trade_ids:tradeIds});setReason('');await load();}catch(e){setError(e instanceof Error?e.message:'保存失败');}finally{setBusy(false);}}}>
-       <label className="grid gap-1 text-caption text-2">对应观察条件<select required className={control} value={selected} onChange={e=>{setSelected(e.target.value);setTradeIds([]);}}><option value="">选择已有条件</option>{data.criteria.map(c=><option key={c.id} value={c.id}>{String(c.symbol??'市场')} · {hide?'内容已隐藏':String(c.statement)}</option>)}</select></label>
-       <label className="grid gap-1 text-caption text-2">本次执行复核<select className={control} value={outcome} onChange={e=>{setOutcome(e.target.value);setTradeIds([]);}}>{Object.entries(executionLabels).filter(([key])=>!['unreviewed','stale'].includes(key)).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
-       {criterion&&<p className="text-xs text-muted-foreground sm:col-span-2">计划建立于 {beijingText(criterion.created_at)} · 到期 {String(criterion.due||'未设置')} · 条件状态 {({pending:'待核验',met:'已命中',broken:'已失效',dropped:'已停止'} as Record<string,string>)[String(criterion.status)]??'待复核'}</p>}
-       {['as_planned','deviation','unknown'].includes(outcome)&&criterion&&<fieldset className="sm:col-span-2"><legend className="mb-2 text-xs">关联同股成交（最多 50 条）</legend><div className="max-h-40 overflow-auto space-y-2">{data.trades.filter(t=>t.symbol===criterion.symbol).map(t=><label key={t.id} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={tradeIds.includes(t.id)} onChange={e=>setTradeIds(ids=>e.target.checked?[...ids,t.id]:ids.filter(id=>id!==t.id))}/>{String(t.date)} · {String(t.type)} · {hide?'••••':`${t.shares??'—'} 股 / ${t.price??'—'} 元`}</label>)}</div>{!data.trades.some(t=>t.symbol===criterion.symbol)&&<p className="text-xs text-muted-foreground">暂无同股成交；可先到交易记录补齐明细，或选择证据不足。</p>}</fieldset>}
-       <label className="grid gap-1 text-caption text-2 sm:col-span-2">复核依据<textarea required maxLength={2000} readOnly={hide} className={control} value={hide?'••••':reason} onChange={e=>setReason(e.target.value)} placeholder="说明条件是否发生、实际执行与原计划的差异，以及依据。"/></label>
-       <Button type="submit" variant="primary" disabled={busy||hide||!selected} className="sm:justify-self-start">{busy?'保存中…':'保存新的复核版本'}</Button>
-     </form>}
-     <div className="space-y-2">{data.reviews.map(r=><details key={r.id} className="panel px-4 py-2.5 text-caption"><summary className="cursor-pointer">{String(r.symbol??'市场')} · {executionLabels[String(r.outcome)]} · {beijingText(r.created_at)}</summary><p className="mt-2 whitespace-pre-wrap">{hide?'••••':String(r.reason)}</p></details>)}</div>
-   </>}
- </section>;
+/**
+ * 守规矩了吗 · 逐笔核对：每笔买入一行 = 日期、股票、在规矩内 / 规矩外 / 没法判（原因一句话）、依据。
+ *
+ * 挂了我的模式的买入由程序按那个模式前一个交易日收盘后记下的计划自动判定（后端 journal/mode_check.ts），
+ * 依据写哪个模式第几版、哪天的计划、哪一条；没挂模式的显示自己标的。
+ * 以前手动写过的执行复核（只读）只在关联到这一笔时作为这一行的小字。
+ * 🔴 成交、金额、对账结果只给这一页看：不登记 AI 页面上下文；隐私模式遮金额。
+ */
+import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { StockLink } from "@/components/StockLink";
+import { hideIf } from "@/lib/privacy";
+import { money, type JournalRow, type ModeCheck } from "@/lib/journal";
+import { backend } from "../lib/backend";
+import { queryKeys } from "../lib/query/keys";
+import { cn } from "@/lib/utils";
+import { executionLabels } from "./discipline";
+
+const SHOWN = 30;
+const md = (d: string) => d.slice(5);
+
+/** 结论一格：在规矩内 / 规矩外 / 没法判 / 自己标的 / 没标 */
+export function verdictOf(r: JournalRow): { text: string; tone: string; why: string | null } {
+  const c = r.mode_check;
+  if (c) {
+    if (c.verdict === "in") return { text: "在规矩内", tone: "text-1", why: null };
+    if (c.verdict === "out") return { text: "规矩外", tone: "text-warning", why: c.reason };
+    return { text: "没法判", tone: "text-3", why: c.reason };
+  }
+  if (r.as_planned === true) return { text: "按规矩", tone: "text-2", why: "自己标的" };
+  if (r.as_planned === false) return { text: "规矩外", tone: "text-warning", why: "自己标的" };
+  return { text: "没标", tone: "text-3", why: null };
+}
+
+/** 依据一格：哪个模式第几版、哪天的计划、核对到哪一条（金额隐私模式遮） */
+export function basisOf(c: ModeCheck, hide: boolean): string[] {
+  if (!c.mode_name) return [c.reason];
+  const head = `${c.mode_name} 第 ${c.version} 版${c.plan_day ? ` · ${md(c.plan_day)} 收盘后${c.replayed ? "按规矩重算" : "记下"}的计划` : ""}`;
+  const lines = [head, ...c.checks.map((x) => x.text)];
+  if (c.amount !== null && c.limit !== null) lines.push(`买入 ${hideIf(hide, money(c.amount))} 元，每只上限 ${hideIf(hide, money(c.limit))} 元`);
+  return lines;
+}
+
+type Reviews = Awaited<ReturnType<typeof backend.planReview>>;
+/** 以前的手动执行复核：关联到这一笔的哪几笔成交，取最新那条 */
+function oldReviewOf(r: JournalRow, data: Reviews | undefined): string | null {
+  if (!data || !r.episode) return null;
+  const ids = new Set(r.episode.trade_ids);
+  const hit = data.reviews.find((x) => Array.isArray(x.trade_ids) && (x.trade_ids as unknown[]).some((id) => ids.has(String(id))));
+  return hit ? `以前的复核：${executionLabels[String(hit.outcome)] ?? "证据不足"}（${String(hit.created_at).slice(5, 10)}）` : null;
+}
+
+/** 依据里这一句后面跟「去填账户规模」 */
+const NO_EQUITY = /^没填账户规模/;
+
+export function PlanReview({ rows, hide, onSettings }: { rows: readonly JournalRow[]; hide: boolean;
+  /** 打开「费率与账户」（填账户规模）；没给就不出这个入口 */
+  onSettings?: () => void }) {
+  // 以前写过的复核只读取来做小字；读不到不影响核对本身
+  const old = useQuery({ queryKey: queryKeys.own.any("plan-review"), queryFn: () => backend.planReview(), staleTime: 60_000, retry: false });
+  const buys = useMemo(() => rows.filter((r) => r.kind === "episode"), [rows]);
+  const [all, setAll] = useState(false);
+  const shown = all ? buys : buys.slice(0, SHOWN);
+  const linked = buys.some((r) => r.mode_check);
+  return (
+    <section aria-label="逐笔核对" className="space-y-2">
+      <h2 className="text-title font-semibold text-1">逐笔核对</h2>
+      {!buys.length ? <p className="text-caption text-3">还没有买入记录。</p> : (
+        <>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[560px] text-caption">
+              <thead>
+                <tr className="border-b border-line text-left text-micro text-3">
+                  <th className="px-2 py-1.5 font-normal">日期</th>
+                  <th className="px-2 py-1.5 font-normal">股票</th>
+                  <th className="px-2 py-1.5 font-normal">结论</th>
+                  <th className="px-2 py-1.5 font-normal">依据</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((r) => {
+                  const v = verdictOf(r);
+                  const note = oldReviewOf(r, old.data);
+                  const basis = r.mode_check ? basisOf(r.mode_check, hide) : ["没挂模式"];
+                  return (
+                    <tr key={r.key} className="border-b border-border/40 align-top last:border-0">
+                      <td className="num whitespace-nowrap px-2 py-2 text-2">{r.date}</td>
+                      <td className="whitespace-nowrap px-2 py-2"><StockLink code={r.symbol} name={r.name || null} showCode={!!r.name && r.name !== r.symbol} /></td>
+                      <td className="whitespace-nowrap px-2 py-2">
+                        <span className={cn("font-medium", v.tone)}>{v.text}</span>
+                        {v.why && <span className="block text-micro text-3">{v.why}</span>}
+                      </td>
+                      <td className="px-2 py-2 text-2">
+                        {basis.map((b, i) => <span key={i} className={cn("block", i > 0 && "text-micro text-3")}>{b}
+                          {onSettings && NO_EQUITY.test(b) && <button type="button" className="link ml-1.5" onClick={onSettings}>去填账户规模</button>}</span>)}
+                        {note && <span className="block text-micro text-3">{note}</span>}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {buys.length > SHOWN && <button type="button" className="link text-caption" onClick={() => setAll((x) => !x)}>{all ? "收起" : `显示全部 ${buys.length} 笔`}</button>}
+          <p className="text-micro text-3">
+            {linked
+              ? "挂了模式的按那个模式买入前一个交易日收盘后记下的计划核对，由程序算出，不经过 AI。历史统计不代表未来收益，不构成投资建议。"
+              : <><Link className="link" to="/modes">把你的做法定成模式</Link>，买入挂上模式后，这里自动告诉你每笔在不在规矩内。</>}
+            {" "}成交与核对结果仅存本机，不进入 AI。
+          </p>
+        </>
+      )}
+    </section>
+  );
 }

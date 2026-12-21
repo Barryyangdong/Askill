@@ -209,7 +209,8 @@ test("写进台账以后重读持仓失败：报「已经记下」而不是「�
     await assert.rejects(api.addTrade(form({ type: "buy", shares: "100", price: "12" }), "fifo"), (e) => e instanceof ApiError && e.code === "internal");
   } finally { s.restore(); }
   const page = fs.readFileSync(new URL("../src/verticals/finance/pages/Portfolio.tsx", import.meta.url), "utf8");
-  assert.match(page, /if \(e instanceof ApiError && e\.code === SAVED_REFRESH_FAILED\) setForm\(emptyTradeForm\(form\.type\)\);/, "已经记下就清表单");
+  const entry = fs.readFileSync(new URL("../src/verticals/finance/components/TradeEntry.tsx", import.meta.url), "utf8");
+  assert.match(entry, /if \(e instanceof ApiError && e\.code === SAVED_REFRESH_FAILED\) setForm\(emptyTradeForm\(form\.type\)\);/, "已经记下就清表单");
   assert.match(page, /setErr\(savedButStale\(e\) \?\? "删除流水失败，请重试"\)/);
   assert.match(page, /setErr\(savedButStale\(e\) \?\? "删除清仓记录失败，请重试"\)/);
 });

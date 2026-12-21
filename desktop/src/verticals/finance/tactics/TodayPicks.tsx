@@ -134,7 +134,7 @@ function ScreenResult({ r, replay }: { r: TodayResult; replay?: (code:string)=>v
                 {p.theme && <span className="text-caption text-2">{p.theme}</span>}
                 <span className="num text-caption text-3">{p.rank_text} · {p.rank_shown}</span>
                 {replay && <button className="ts-link" onClick={()=>replay(p.code)}>回放行情</button>}
-                <Link className="ml-auto text-caption text-2 hover:text-1" to={`/observations?symbol=${p.code}`}>建立观察条件</Link>
+                <Link className="ml-auto text-caption text-2 hover:text-1" to={`/observations?symbol=${p.code}`}>设提醒条件</Link>
               </div>
               <div className="mt-1 pl-8"><Basis lines={p.basis} /></div>
             </li>

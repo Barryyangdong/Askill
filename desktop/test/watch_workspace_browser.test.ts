@@ -198,12 +198,12 @@ test("真实根路由的四种时段、首次失败重试、行情池、历史�
     await page.getByRole("link",{name:/当日披露样本/}).waitFor();
     assert.deepEqual([...new Set(announcements)],[sample]);
     assert.doesNotMatch(await page.locator("main").innerText(),/98654|之后发布样本/);
-    await page.getByRole("link",{name:"建立观察条件",exact:true}).click();
+    await page.getByRole("link",{name:"设提醒条件",exact:true}).click();
     await page.waitForURL("**/observations?**");
-    await page.getByLabel("观察什么").fill("核对历史样本的观察条件").catch(async (error:Error) => {
+    await page.getByLabel("在等什么").fill("核对历史样本的提醒条件").catch(async (error:Error) => {
       throw new Error(`${error.message}\n${navigation.slice(-2).join("\n")}\n${(await page.locator("body").innerText()).slice(-1400)}\n${[...errors,...consoleErrors.slice(-3)].join("\n")}`);
     });
-    await page.getByRole("button",{name:"确认建立观察条件"}).click();
+    await page.getByRole("button",{name:"保存提醒条件"}).click();
     await page.getByRole("link",{name:/查看刚保存/}).waitFor();
     await page.getByRole("link",{name:/返回题材/}).click();
     await page.waitForURL("**/shortline/themes?**");
@@ -220,12 +220,12 @@ test("真实根路由的四种时段、首次失败重试、行情池、历史�
     assert.ok(positions.chart! < positions.events! && positions.events! < positions.plan!);
     assert.ok(await page.locator("main").evaluate(el=>el.scrollWidth<=el.clientWidth));
     await page.goto(base+"journal?date="+review+"&returnTo="+encodeURIComponent("/shortline/weekreview?date="+review));
-    await page.getByRole("tablist",{name:"交易日志的栏目"}).getByRole("tab",{name:"按计划了吗"}).click();
+    await page.getByRole("tablist",{name:"交易记录的栏目"}).getByRole("tab",{name:"分析"}).click();
     assert.equal(new URL(page.url()).searchParams.get("returnTo"),"/shortline/weekreview?date="+review);
     await page.goto(base+"companion");
     for(const id of ["A","B"]){
       await page.getByRole("link",{name:new RegExp("条件"+id)}).click();
-      await page.waitForURL("**/calendar?**");
+      await page.waitForURL("**/observations?**");
       assert.equal(new URL(page.url()).searchParams.get("object"),"due-"+id);
       await page.getByLabel("提醒关联对象").getByText(new RegExp("条件"+id)).waitFor();
       await page.goBack();

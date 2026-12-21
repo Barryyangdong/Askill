@@ -74,17 +74,17 @@ test("本周我的交易:写明只在本机、不发给 AI;隐私模式下金额
     const t = show({ view, from: "2026-10-05", to: "2026-10-09", hide: false });
     assert.match(t, /本周我的交易 10-05 到 10-09 · 只在本机算、只在这里显示，不发给 AI/);
     assert.match(t, /卖光 2 笔、补记 1 笔：赚 1 · 亏 2 · 卖光那几笔合计 \+934\.57/);
-    assert.match(t, /按计划 2 · 没按计划 1/);
+    assert.match(t, /按规矩 2 · 规矩外 1/);
     assert.doesNotMatch(t, /没标/);
     assert.match(t, /这一周新开 3 笔（含还没卖完的）/);
-    assert.match(t, /去交易日志看明细/);
+    assert.match(t, /去交易记录看明细/);
     const hidden = show({ view, from: "2026-10-05", to: "2026-10-09", hide: true });
     assert.match(hidden, /卖光那几笔合计 •••• /);
     assert.doesNotMatch(hidden, /934/);
     assert.match(hidden, /卖光 2 笔/);
-    assert.match(show({ view: { available: false, reason: "交易流水读不了" }, from: "2026-10-05", to: "2026-10-09", hide: false }), /交易日志暂时算不了：交易流水读不了/);
+    assert.match(show({ view: { available: false, reason: "交易流水读不了" }, from: "2026-10-05", to: "2026-10-09", hide: false }), /交易记录暂时算不了：交易流水读不了/);
     assert.match(show({ view: { available: true, rows: [] }, from: "2026-10-05", to: "2026-10-09", hide: false }), /这一周没有卖光的交易，也没有新开的。/);
-    assert.match(show({ view: null, from: "2026-10-05", to: "2026-10-09", hide: false }), /交易日志读取中/);
+    assert.match(show({ view: null, from: "2026-10-05", to: "2026-10-09", hide: false }), /交易记录读取中/);
   });
 });
 

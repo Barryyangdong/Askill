@@ -1,4 +1,4 @@
-// 战法详情里的「今日入选」：入选的股票带链接、逐条依据和「建立观察条件」；缺数据的单独列出并写原因；拒绝和出错各写各的。
+// 战法详情里的「今日入选」：入选的股票带链接、逐条依据和「设提醒条件」；缺数据的单独列出并写原因；拒绝和出错各写各的。
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createElement } from "react";
@@ -31,7 +31,7 @@ const result = (over: Partial<TodayResult> = {}): TodayResult => ({
 
 const router = async (r: any, el: any) => { const { MemoryRouter } = await r.load("react-router-dom"); return r.html(() => createElement(MemoryRouter, { initialEntries: ["/modes"] }, el), {}); };
 
-test("今日入选：入选股票链到个股页，带逐条依据和「建立观察条件」；缺数据的单独列出写原因；带固定提示", async () => {
+test("今日入选：入选股票链到个股页，带逐条依据和「设提醒条件」；缺数据的单独列出写原因；带固定提示", async () => {
   await withRenderer(async (r) => {
     const { TodayPicksView } = await r.load("/src/verticals/finance/tactics/TodayPicks.tsx");
     const html = await router(r, createElement(TodayPicksView, { state: { kind: "done", result: result() } }));
@@ -42,7 +42,7 @@ test("今日入选：入选股票链到个股页，带逐条依据和「建立�
     assert.match(html, /href="\/workbench\?symbol=000002"/);
     assert.match(text, /2026-12-04 收盘后/);
     assert.match(text, /当日有行情 5100 符合条件 3 昨日达标 1 排名靠后 1 最终入选 1 缺数据 2/);
-    assert.match(text, /贵州茅台 600519 白酒 按「成交额」从大到小排在第 1 名 · 12.5 亿元 建立观察条件/);
+    assert.match(text, /贵州茅台 600519 白酒 按「成交额」从大到小排在第 1 名 · 12.5 亿元 设提醒条件/);
     assert.match(text, /股票池 · 剔除 是否 ST 是 否 不剔除/);
     assert.match(text, /择股 是否全市场最高板 是 是 满足/);
     assert.match(text, /按规则在下一个交易日开盘买入/);

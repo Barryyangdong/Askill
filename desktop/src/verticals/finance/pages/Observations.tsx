@@ -4,18 +4,15 @@ import { ApiError, backend, type LedgerRecord } from "../lib/backend";
 import { useQueryClient } from "@tanstack/react-query";
 import { ledgerQuery, readLedger } from "../lib/query/personal";
 import type { LedgerOverview } from "../../../../../orchestrator/src/contract/ledger.ts";
-import { PageHeader } from "../components/ui/PageHeader";
 import { Button } from "../components/ui/Button";
 import { IconButton } from "../components/ui/IconButton";
-import { InfoButton } from "../components/ui/InfoButton";
-import { ToolbarGroup } from "../components/ui/Toolbar";
+import { Toolbar, ToolbarGroup } from "../components/ui/Toolbar";
 import { fieldClass } from "../components/ui/Field";
 import { Skeleton } from "../components/ui/DataState";
 import { MonitorStatus } from "../components/MonitorStatus";
 import { marketOfSymbol, normalizeMarketSymbol } from "../lib/marketSymbol";
 import { usePrivacyMode } from "../hooks/usePrivacyMode";
 import { maskPrivateText } from "../lib/privacy";
-import { PATTERN_PRESETS } from "../lib/modeRoutes";
 import { recordSource, recordSourceHref } from "../lib/recordSource";
 import { JourneyLink } from "../components/JourneyLink";
 import { beijingDay } from "../lib/homeTasks";
@@ -31,6 +28,8 @@ import type { VerdictResult } from "../lib/verdicts";
 import { VerdictDue, VerdictReview } from "../components/ui/VerdictPanel";
 import { ObservationTrail, type ObservationCheck } from "./ObservationTrail";
 import { CalendarTargets } from "./CalendarTargets";
+import { ReviewDays } from "./ReviewDays";
+import { INBOX_PATH } from "../lib/reminders";
 import { TradingEmpty } from "../components/TradingEmpty";
 import { Plus, Radar, RefreshCw } from "lucide-react";
 import "../components/myStocks.css";
@@ -38,9 +37,10 @@ import { favorLabel } from "../components/debate/DebateObservation";
 import { verdictLabel } from "../lib/verdicts";
 
 /**
- * /observations 观察条件：写下在等什么 → 程序在盘中帮你盯（A 股可选）→ 到日子回来判定 → 回看写下的条件兑现了多少。
- * 一条观察条件就是台账里的一条 criterion（判据）。个股页「我的观察」、自选卡片、候选、AI 草稿写的都是同一种记录，
- * 判定只在这一页做（原来在事件日历里）。只记录你自己写的条件，不给买卖建议。
+ * 「提醒 · 我设的」：写下在等什么（提醒条件）→ 程序在盘中帮你盯（A 股可选）→ 到复核日回来判定 → 回看写下的条件兑现了多少。
+ * 一条提醒条件就是台账里的一条 criterion。个股页「我的观察」、自选卡片、AI 草稿写的都是同一种记录，
+ * 判定只在这里做；论点、待办的复核日也列在这里（原来在事件日历里）。只记录你自己写的条件，不给买卖建议。
+ * 🔴 不登记页面上下文（不调 useAiPage）。
  */
 
 const labels: Record<string, string> = { pending: "观察中", met: "条件命中", broken: "已失效", dropped: "已停止" };
@@ -65,10 +65,10 @@ export function sortPlans(rows: readonly LedgerRecord[]): LedgerRecord[] {
   });
 }
 
-/** 一条观察条件都没有时的起步页 */
+/** 一条提醒条件都没有时的起步页 */
 export function ObservationStart({ onCreate }: { onCreate: () => void }) {
-  return <TradingEmpty icon={Radar} title="还没有观察条件" note="开启盯盘后，自动核对 A 股行情条件，到期提醒复核。">
-    <Button variant="primary" icon={<Plus />} onClick={onCreate}>新建观察条件</Button>
+  return <TradingEmpty icon={Radar} title="还没有提醒条件" note="开启盯盘后，自动核对 A 股行情条件，到复核日提醒你回来看。">
+    <Button variant="primary" icon={<Plus />} onClick={onCreate}>新建提醒条件</Button>
   </TradingEmpty>;
 }
 
@@ -99,7 +99,7 @@ function StatementEditor({ record, disabled, onSaved, onConflict }: {
     } finally { setSaving(false); }
   };
   return <div className="mt-2 grid gap-2">
-    <label className="grid gap-1 text-caption text-3">编辑观察正文<textarea className="block w-full rounded border border-line-strong bg-3 p-2 text-body text-1 outline-none focus:border-accent" maxLength={1000} value={draft.text}
+    <label className="grid gap-1 text-caption text-3">编辑正文<textarea className="block w-full rounded border border-line-strong bg-3 p-2 text-body text-1 outline-none focus:border-accent" maxLength={1000} value={draft.text}
       onChange={(e) => setDraft({ ...draft, text: e.target.value })} /></label>
     {stale && <p role="status">服务端记录已更新。请对照上方最新正文，再继续修改。
       <button type="button" className={`ml-2 ${LINK}`} onClick={() => { setDraft({ ...draft, updatedAt: record.updated_at }); setError(""); }}>已核对最新记录</button></p>}
@@ -109,6 +109,7 @@ function StatementEditor({ record, disabled, onSaved, onConflict }: {
   </div>;
 }
 
+/** 「提醒」页的「我设的」页签 */
 export function Observations() {
   const [params] = useSearchParams();
   return <ObservationPlan key={observationSlot(params).key} />;
@@ -156,7 +157,6 @@ function ObservationPlan() {
   if (returnTo) savedQuery.set("returnTo", returnTo);
   const symbolInput = useRef<HTMLInputElement>(null);
   const statementInput = useRef<HTMLTextAreaElement>(null);
-  const thesisInput = useRef<HTMLSelectElement>(null);
   const thresholdInput = useRef<HTMLInputElement>(null);
   const writing = useRef(false);
   const readSeq = useRef(0);
@@ -206,7 +206,7 @@ function ObservationPlan() {
       setRecordsReady(true);
       setLoadError("");
     } catch {
-      if (seq === readSeq.current) setLoadError("观察记录读取失败，请重试。已有记录可能不是最新。");
+      if (seq === readSeq.current) setLoadError("提醒条件读取失败，请重试。已有记录可能不是最新。");
     } finally {
       if (seq === readSeq.current) setLoading(false);
     }
@@ -242,11 +242,10 @@ function ObservationPlan() {
     setSaved(""); setSavedId(""); setError("");
     const code = normalizeMarketSymbol(symbol);
     if (!code) { setError("股票代码无效，请核对后再保存。"); symbolInput.current?.focus(); return; }
-    if (!statement.trim()) { setError("请填写观察内容。"); statementInput.current?.focus(); return; }
+    if (!statement.trim()) { setError("请写下在等什么。"); statementInput.current?.focus(); return; }
     const automatic = tpl.metric !== null;
     if (automatic && !/^\d{6}$/.test(code)) { setError("让程序帮你盯只支持 A 股代码；别的市场选「只写文字」。"); symbolInput.current?.focus(); return; }
     if (automatic && tpl.unit && (!threshold.trim() || !Number.isFinite(Number(threshold)))) { setError(`请填${tpl.label}多少（${tpl.unit}）。`); thresholdInput.current?.focus(); return; }
-    if (thesisId && !theses.some((t) => t.id === thesisId && t.symbol === code)) { setError("关联论点与股票不匹配，请重新选择。"); thesisInput.current?.focus(); return; }
     writing.current = true; setBusy(true);
     try {
       const origin = recordSource(returnTo);
@@ -254,34 +253,35 @@ function ObservationPlan() {
       // 等待保存时仍可离开页面。旧请求返回不能删除此后在同一入口写的新草稿。
       const sentDraft = readDraft(slot.key);
       const record = await backend.ledgerSave("criterion", {
-        symbol: code, thesis_id: thesisId, type: "decision_point", statement: statement.trim(), due, status: "pending",
+        // 关联论点的字段已从表单删掉；从论点入口带进来、和股票对得上的照存，对不上的不存
+        symbol: code, thesis_id: thesisId && theses.some((t) => t.id === thesisId && t.symbol === code) ? thesisId : "", type: "decision_point", statement: statement.trim(), due, status: "pending",
         ...(sourceSupported && origin ? { workspace_source: origin } : {}), ...(rule ? { rule } : {}),
       });
       setRecords((previous) => [record, ...previous.filter((r) => r.id !== record.id)]);
       setSavedId(record.id);
       if (readDraft(slot.key) === sentDraft) clearForm();
-      setSaved(returnTo && (!sourceSupported || !origin) ? "观察条件已保存；来源未保存" : "观察条件已保存");
+      setSaved(returnTo && (!sourceSupported || !origin) ? "提醒条件已保存；来源未保存" : "提醒条件已保存");
       void loadVerdicts(false);
     } catch (e) { setError(e instanceof Error ? e.message : "保存失败"); } finally { writing.current = false; setBusy(false); }
   };
 
   const control = fieldClass("md", { className: "h-auto min-h-8 py-1.5" });
   return <div>
-    <PageHeader title="观察条件" description="仅记录自定条件，不给买卖建议。"
-      info={<InfoButton label="观察条件的说明"><p>写下你在等的条件：程序在盘中帮你盯（A 股可选涨停、跌停、涨到、跌到、涨幅、成交额），到日子提醒你回来判定，再回看写下的条件兑现了多少。</p><p>复核日从北京时间今天起，按股票所在市场已公告的交易日计算。也可手动指定日期。</p></InfoButton>}
-      actionsLabel="观察条件工具"
-      actions={<>
+    <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
+      <Toolbar label="提醒条件工具">
         <ToolbarGroup><IconButton label="刷新" icon={<RefreshCw />} busy={loading || vLoading} disabled={loading || busy} onClick={() => { void load(); void loadVerdicts(true); }} /></ToolbarGroup>
-        {(!empty || formOpen) && <ToolbarGroup><IconButton primary label={formOpen ? "收起新建" : "新建观察条件"} icon={<Plus />} aria-expanded={formOpen} aria-controls="observation-form" onClick={() => setFormOpen((v) => !v)}>{formOpen ? "收起新建" : "新建观察条件"}</IconButton></ToolbarGroup>}
-      </>} />
+        {(!empty || formOpen) && <ToolbarGroup><IconButton primary label={formOpen ? "收起新建" : "新建提醒条件"} icon={<Plus />} aria-expanded={formOpen} aria-controls="observation-form" onClick={() => setFormOpen((v) => !v)}>{formOpen ? "收起新建" : "新建提醒条件"}</IconButton></ToolbarGroup>}
+      </Toolbar>
+    </div>
     <MonitorStatus />
     {returnTo && <p className="mb-3 text-xs"><Link className={LINK} to={returnTo}>← 返回来源</Link>{!sourceSupported && recordsReady && <span className="ml-2 text-muted-foreground">当前服务不支持保存来源。</span>}</p>}
     <CalendarTargets hide={hide} revision={verdicts?.generated_at ?? ""} />
 
-    {/* 到期待你判定：从事件日历挪过来，判定只在这一页做 */}
+    {/* 到复核日的提醒条件：判定只在这里做 */}
     <section id="observation-due" aria-label="到期待你判定" className="mb-4 scroll-mt-16">
       <VerdictDue hide={hide} data={verdicts} error={vErr} loading={vLoading} onRetry={() => void loadVerdicts(true)} onChanged={afterVerdict} />
     </section>
+    <ReviewDays hide={hide} />
 
     {requestedId && recordsReady && !loadError && !visible.length && <p role="status">原条件已删除或无法定位；未选择同股其他条件。</p>}
     <form id="observation-form" hidden={!formOpen} className={`panel mb-4 gap-3 p-4 sm:grid-cols-2 ${formOpen ? "grid" : "hidden"}`} onSubmit={(e) => { e.preventDefault(); void submit(); }}>
@@ -298,8 +298,7 @@ function ObservationPlan() {
           <button className={LINK} type="button" onClick={() => setConfirmDiscard(false)}>继续填写</button>
         </> : <button className={`ml-auto ${LINK}`} type="button" disabled={busy} onClick={() => setConfirmDiscard(true)}>放弃草稿</button>)}
       </div>}
-      <label className="grid gap-1 text-xs">股票代码<input ref={symbolInput} required className={control} value={symbol} onChange={(e) => update({ symbol: e.target.value })} /></label>
-      <label className="grid gap-1 text-xs">关联论点<select ref={thesisInput} className={control} value={thesisId} onChange={(e) => update({ thesisId: e.target.value })}><option value="">不关联，单独一条</option>{theses.filter((t) => t.symbol === normalizeMarketSymbol(symbol)).map((t) => <option key={t.id} value={t.id}>{hide ? maskPrivateText(String(t.title)) : String(t.title)}</option>)}</select></label>
+      <label className="grid gap-1 text-xs sm:col-span-2">股票代码<input ref={symbolInput} required className={control} value={symbol} onChange={(e) => update({ symbol: e.target.value })} /></label>
       <fieldset className="m-0 grid gap-1.5 border-0 p-0 text-xs sm:col-span-2">
         <legend className="mb-1">提醒条件 · A 股盘中开启盯盘后核对</legend>
         <div className="ms-chips" role="group" aria-label="快捷条件">{RULE_TEMPLATES.map((t) => <button key={t.key} type="button" className="ms-chip" aria-pressed={template === t.key} onClick={() => update({ template: t.key })}>{t.label}</button>)}</div>
@@ -312,13 +311,13 @@ function ObservationPlan() {
         {tpl.metric && <details className="rounded-lg bg-layer px-3 py-2 text-2">
           <summary className="cursor-pointer">
             <span className="font-medium text-1">如何收到提醒</span>
-            <span className="ml-2">命中后在「提醒」里查看</span>
+            <span className="ml-2">命中后在「收到的」查看</span>
           </summary>
           <p className="mt-2">保存后，在下方条件卡片的「最近核对」查看进度。已判定的条件可在「全部」中查看。</p>
-          <p className="mt-1">请保持本机程序运行，在本页上方的「后台监测」点「开启」。命中消息可在<Link className={LINK} to="/inbox">提醒</Link>里查看。</p>
+          <p className="mt-1">请保持本机程序运行，在本页上方的「后台监测」点「开启」。命中消息在<Link className={LINK} to={INBOX_PATH}>「收到的」</Link>查看。</p>
         </details>}
       </fieldset>
-      <label className="grid gap-1 text-xs sm:col-span-2">观察什么<textarea ref={statementInput} required maxLength={1000} placeholder={tpl.hint} className={control} value={hide ? "••••" : statement} readOnly={hide} onChange={(e) => update({ statement: e.target.value })} /></label>
+      <label className="grid gap-1 text-xs sm:col-span-2">在等什么<textarea ref={statementInput} required maxLength={1000} placeholder={tpl.hint} className={control} value={hide ? "••••" : statement} readOnly={hide} onChange={(e) => update({ statement: e.target.value })} /></label>
       <div className="grid gap-1 text-xs sm:col-span-2">
         <label className="grid gap-1">复核日期<input type="date" className={`${control} w-44`} value={due} onChange={(e) => update({ due: e.target.value })} /></label>
         <div className="flex flex-wrap items-center gap-1.5">{presets.map(({ label, date }) =>
@@ -329,7 +328,7 @@ function ObservationPlan() {
         <p role="alert" className="text-warn">草稿信息不完整，请重新核对股票和条件。请检查核验方式、阈值和复核日。</p>
         <button type="button" className={`mt-2 ${LINK}`} disabled={hide} onClick={() => update({ needsReview: false })}>我已核对股票和条件</button>
       </div>}
-      <div className="sm:col-span-2"><Button type="submit" variant="primary" disabled={busy || hide || needsReview || loading || !recordsReady || !!loadError}>{busy ? "保存中…" : "确认建立观察条件"}</Button>{hide && <span className="ml-3 text-caption text-3">隐私模式下不能新建，关掉隐私模式（按 .）再写。</span>}</div>
+      <div className="sm:col-span-2"><Button type="submit" variant="primary" disabled={busy || hide || needsReview || loading || !recordsReady || !!loadError}>{busy ? "保存中…" : "保存提醒条件"}</Button>{hide && <span className="ml-3 text-caption text-3">隐私模式下不能新建，关掉隐私模式（按 .）再写。</span>}</div>
     </form>
     {saved && <p role="status" className="mb-3 text-xs text-1">{saved} <Link className="ml-2 underline" to={`/observations?${savedQuery}`}>查看刚保存的条件 →</Link></p>}
     {loadError && <p role="alert" className="mb-3 text-sm text-warning">{loadError} <button type="button" className="link" disabled={loading || busy} onClick={() => void load()}>重新读取</button></p>}
@@ -338,17 +337,17 @@ function ObservationPlan() {
     {empty && !formOpen ? <ObservationStart onCreate={() => setFormOpen(true)} /> : <>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
         {!requestedId ? <div className="ms-chips" role="group" aria-label="按状态看">{STATUS_SCOPES.map((s) => <button key={s.key} type="button" className="ms-chip" aria-pressed={scope === s.key} onClick={() => setScope(s.key)}>{s.label}<b>{recordsReady ? counts[s.key] : "—"}</b></button>)}</div>
-          : <span>{recordsReady ? `共 ${visible.length} 条` : "观察记录尚未读取"}</span>}
-        <Link className="link text-caption" to="/journal/plans">查看执行复核</Link></div>
-      {loading && <div role="status" className="panel my-2 p-4"><span className="sr-only">正在读取观察条件…</span><Skeleton shape="table" rows={4} /></div>}
-      {!loading && recordsReady && !loadError && !empty && !visible.length && !requestedId && <p className="my-6 text-sm text-muted-foreground">这个状态下没有观察条件。{scope !== "all" && <button type="button" className={`ml-1 ${LINK}`} onClick={() => setScope("all")}>看全部</button>}</p>}
+          : <span>{recordsReady ? `共 ${visible.length} 条` : "提醒条件尚未读取"}</span>}
+        <Link className="link text-caption" to="/journal/plans">去逐笔核对</Link></div>
+      {loading && <div role="status" className="panel my-2 p-4"><span className="sr-only">正在读取提醒条件…</span><Skeleton shape="table" rows={4} /></div>}
+      {!loading && recordsReady && !loadError && !empty && !visible.length && !requestedId && <p className="my-6 text-sm text-muted-foreground">这个状态下没有提醒条件。{scope !== "all" && <button type="button" className={`ml-1 ${LINK}`} onClick={() => setScope("all")}>看全部</button>}</p>}
       {visible.length > 0 && <div className="panel divide-y divide-line">{visible.map((r) => <PlanCard key={r.id} r={r} today={today} hide={hide} check={checks[r.id]}
         disabled={busy || loading || !!loadError} onSaved={replaceRow} onConflict={load}
         onStop={async () => {
           if (writing.current) return;
           writing.current = true; setBusy(true); setError("");
           try { replaceRow(await backend.stopObservation(r.id)); void loadVerdicts(false); }
-          catch (e) { setError(e instanceof Error ? e.message : "停止观察未保存，请重试。"); await load(); }
+          catch (e) { setError(e instanceof Error ? e.message : "停止未保存，请重试。"); await load(); }
           finally { writing.current = false; setBusy(false); }
         }} />)}</div>}
     </>}
@@ -364,7 +363,6 @@ function PlanCard({ r, today, hide, check, disabled, onSaved, onConflict, onStop
 }) {
   const pending = statusOf(r) === "pending";
   const overdue = pending && /^\d{4}-\d{2}-\d{2}$/.test(String(r.due ?? "")) && String(r.due) < today;
-  const pattern = r.pattern_source as Record<string, unknown> | undefined;
   const sourceHref = recordSourceHref(r.workspace_source);
   const debate = r.debate_source as {point:number;metric:string;threshold:string;favors:string;previous_id?:string;ev:string[]}|undefined;
   return <article id={`observation-${r.id}`} tabIndex={-1} className="break-words px-4 py-4 text-xs outline-none focus-visible:bg-layer">
@@ -381,9 +379,8 @@ function PlanCard({ r, today, hide, check, disabled, onSaved, onConflict, onStop
       <Link className={LINK} to={`/debate?symbol=${encodeURIComponent(String(r.symbol))}`}>返回复辩 →</Link>
     </div>}
     <ObservationTrail record={r} check={check} hide={hide} today={today} />
-    {!!pattern && <p className="my-2 text-muted-foreground">来源：{String(pattern.name)} · v{String(pattern.version)} · 样本日 {String(pattern.sample_date)} {PATTERN_PRESETS[String(pattern.pattern)] && <Link className={LINK} to={`/modes?preset=${encodeURIComponent(PATTERN_PRESETS[String(pattern.pattern)]!)}`}>查看战法详情</Link>}</p>}
     {!!r.verdict_note && <details className="mt-2"><summary>判定依据</summary><p className="mt-2 break-words">{hide ? maskPrivateText(String(r.verdict_note)) : String(r.verdict_note)}</p></details>}
     {!hide && <StatementEditor record={r} disabled={disabled} onSaved={onSaved} onConflict={onConflict} />}
-    {pending && <Button variant="ghost" size="sm" className="-ml-2 mt-1" disabled={disabled} onClick={() => void onStop()}>停止观察</Button>}
+    {pending && <Button variant="ghost" size="sm" className="-ml-2 mt-1" disabled={disabled} onClick={() => void onStop()}>停止</Button>}
   </article>;
 }

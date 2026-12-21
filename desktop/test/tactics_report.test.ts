@@ -347,10 +347,10 @@ test("报告页的几种状态：回测中（能取消）、已取消、被拒�
       })), {});
     const fromMode = trail("m=m1&pane=rules&sourceRun=20261203-213323-a1b2c3&tactic=other&version=5&simulate=another");
     assert.match(fromMode, /aria-label="报告位置"/);
-    assert.match(textOf(fromMode), /交易模式.*模式报告.*战法详情.*战法报告/);
-    assert.match(fromMode, /href="\/modes\?m=m1&amp;pane=rules"/);
+    assert.match(textOf(fromMode), /高级.*模式报告.*战法详情.*战法报告/);
+    assert.match(fromMode, /href="\/modes\/advanced\?m=m1&amp;pane=rules"/);
     assert.match(fromMode, /href="\/modes\/mode-report\/20261203-213323-a1b2c3"/);
-    assert.match(fromMode, /href="\/modes\?m=m1&amp;pane=rules&amp;tactic=t1&amp;version=3"/);
+    assert.match(fromMode, /href="\/modes\/advanced\?m=m1&amp;pane=rules&amp;tactic=t1&amp;version=3"/);
     assert.doesNotMatch(fromMode, /战法库|←|tactic=other|simulate=/);
     assert.doesNotMatch(trail("m=m1&sourceRun=..%2F..%2Fsettings&returnTo=%2Fsettings"), /mode-report|settings/);
     assert.doesNotMatch(trail("m=m1", true), /报告位置/);
@@ -370,13 +370,13 @@ test("报告页的几种状态：回测中（能取消）、已取消、被拒�
     assert.doesNotMatch(cancelled, /胜率|回测出错/);
     const refused = html({ state: "ready", record: record({ status: "refused", stats: null, refused: { reason: "面板 2026-08-07 还没有算派生列", remedy: "先把面板补完再回测" } }, null) });
     assert.match(squash(textOf(refused)), /这次没跑成，没有生成统计。面板2026-08-07还没有算派生列怎么办：先把面板补完再回测/);
-    assert.match(refused, /href="\/modes\?tactic=t1&amp;version=3"/);
+    assert.match(refused, /href="\/modes\/advanced\?tactic=t1&amp;version=3"/);
     assert.match(view({ state: "ready", record: record({ status: "failed", stats: null, error: "战法回测内部执行失败（KeyError）" }, null) }), /回测出错，没有生成统计。战法回测内部执行失败（KeyError）/);
     const missing = html({ state: "missing", why: "没有这次回测" });
-    assert.match(squash(textOf(missing)), /这份回测没找到：没有这次回测.*交易模式/);
-    assert.match(missing, /href="\/modes"/);
+    assert.match(squash(textOf(missing)), /这份回测没找到：没有这次回测.*高级/);
+    assert.match(missing, /href="\/modes\/advanced"/);
     const preset = html({ state: "ready", record: record({ owner: { kind: "preset", id: "first_board", version: null } }) });
-    assert.match(preset, /href="\/modes\?preset=first_board"/);
+    assert.match(preset, /href="\/modes\/advanced\?preset=first_board"/);
   });
 });
 
@@ -395,12 +395,12 @@ test("独立战法报告按地址匹配个人模式和战法版本，找不到�
       createElement(TacticReportBody, { load:{state:"ready",record:record({owner:{kind:"tactic",id:"t1",version}})} })), {}, {client});
     const current = draw("m2");
     assert.match(textOf(current), /查看「我的组合」.*另建模式/);
-    assert.match(current, /href="\/modes\?m=m2&amp;pane=rules"/);
+    assert.match(current, /href="\/modes\/advanced\?m=m2&amp;pane=rules"/);
     assert.doesNotMatch(current, /addTo=|其他组合/);
     const library = draw("m2", 3, "&workspace=tactics&date=2026-12-18");
-    assert.match(library, /href="\/modes\?m=m2&amp;workspace=tactics&amp;pane=rules&amp;date=2026-12-18"[^>]*>战法库<\/a>/);
-    assert.match(library, /href="\/modes\?m=m2&amp;pane=rules&amp;date=2026-12-18"[^>]*>查看「我的组合」<\/a>/);
-    assert.match(library, /href="\/modes\?m=m2&amp;workspace=tactics&amp;pane=rules&amp;date=2026-12-18&amp;tactic=t1&amp;version=3"[^>]*>战法详情<\/a>/);
+    assert.match(library, /href="\/modes\/advanced\?m=m2&amp;workspace=tactics&amp;pane=rules&amp;date=2026-12-18"[^>]*>战法库<\/a>/);
+    assert.match(library, /href="\/modes\/advanced\?m=m2&amp;pane=rules&amp;date=2026-12-18"[^>]*>查看「我的组合」<\/a>/);
+    assert.match(library, /href="\/modes\/advanced\?m=m2&amp;workspace=tactics&amp;pane=rules&amp;date=2026-12-18&amp;tactic=t1&amp;version=3"[^>]*>战法详情<\/a>/);
     const other = draw("m2", 2);
     assert.match(textOf(other), /加入「我的组合」/);
     assert.match(other, /simulate=t1&amp;version=2.*&amp;m=m2&amp;pane=rules&amp;addTo=m2/);
@@ -540,7 +540,7 @@ test("样本明细：翻页状态、筛选计数、读取中和读不到；收�
 
     assert.deepEqual(ui.shownReturn(SAMPLES[0]), { value: -2.98, floating: false });
     assert.deepEqual(ui.shownReturn(SAMPLES[2]), { value: 3.21, floating: true });
-    assert.equal(m.tacticDetailHref(record().owner, m.reportOrigin("")), "/modes?tactic=t1&version=3");
+    assert.equal(m.tacticDetailHref(record().owner, m.reportOrigin("")), "/modes/advanced?tactic=t1&version=3");
     // 筛选、排序、分页和 CSV 不在页面上再算一遍
     for (const gone of ["selectSamples", "samplesCsv", "pageOf", "csvField", "statusCounts"]) assert.equal(m[gone], undefined, `${gone} 应该只在服务端`);
   });

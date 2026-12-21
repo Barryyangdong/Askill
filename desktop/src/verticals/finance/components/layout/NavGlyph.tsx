@@ -39,13 +39,13 @@ export const SECTION_GLYPH: Record<string, GlyphName> = {
 };
 /** 二级页面 → 图标（按地址） */
 export const PAGE_GLYPH: Record<string, GlyphName> = {
-  "/watch": "pulse", "/watch/personal": "today", "/intel": "news",
+  "/watch": "pulse", "/watch/personal": "today", "/intel": "news", "/calendar": "cal",
   "/shortline": "board", "/shortline/themes": "theme", "/shortline/review": "doc", "/shortline/history": "chart",
   "/modes": "mode", "/backtest": "flask",
   "/workbench": "stock",
   "/sectors": "research", "/my-reports": "doc",
   "/distillation": "people", "/player-analysis": "journal",
-  "/my-stocks": "mine", "/journal": "journal", "/observations": "check", "/calendar": "cal",
+  "/my-stocks": "mine", "/observations": "bell", "/journal": "journal", "/journal/plans": "check",
   "/settings": "settings",
 };
 

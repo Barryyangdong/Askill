@@ -1,11 +1,11 @@
 /**
- * 「模式 → 我的模式」：把几条战法配上仓位、名额和风控规则，程序按规则回测、逐日记模拟账本、列出下一个交易日按规则会怎么做。
- * 系统示例只读，复制时只带入规则和设置。回测与账本分别计时，账本和计划按同一天查看。
+ * 「模式 → 高级」（/modes/advanced）：把几条战法配上仓位、名额和风控规则，程序按规则回测、逐日记模拟账本、列出下一个交易日按规则会怎么做。
+ * 内置模式只读，复制时只带入规则和设置。回测与账本分别计时，账本和计划按同一天查看。
  * 这里只管取数和动作。账本、候选和持仓计划是模拟数据，不进台账，也不登记给 AI（这个目录不引用页面上下文登记）。
  */
 import { savedContrast } from "./ModeContrast";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Navigate, useSearchParams } from "react-router-dom";
 
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { storageGet, storageSet } from "@/lib/storage";
@@ -33,7 +33,6 @@ import { BookComparison } from "./BookComparison";
 import { ModeHead, ModeOverview, ModeSwitcher } from "./ModeOverview";
 import { ModeRules } from "./ModeRules";
 import { INTRADAY_ID } from "@/lib/intradayMode";
-import { IntradayMode, useIntradayState } from "./IntradayMode";
 import { TrashList } from "./Trash";
 import { MODE_MAX_STRATEGIES, refKey, MODE_FOOTNOTE, appendStrategy, modeSource, bookGateEnforce, emptyMode, singleModeDraft } from "./modeModel";
 import { parseSettings } from "./settingsModel";
@@ -95,7 +94,6 @@ export function ModesTab() {
   const personal = view?.modes ?? [];
   const modes = [...view?.examples ?? [], ...personal];
   const isMinute = params.get("m") === INTRADAY_ID;
-  const minute = useIntradayState(isMinute && !editing && !library);
   // 来自全局导航、报告或浏览器历史的模式定位要优先于之前选择的筛选项。
   const target = params.has("m") ? selectedMode(modes, params.get("m")) : null;
   const filter = (scope === "mine" && (isMinute || target?.example)) ||
@@ -111,7 +109,7 @@ export function ModesTab() {
   const synced = useRef("");
   const sync = useCallback(async () => {
     try { await tacticsApi.syncExamples(); if (alive.current) await load(); }
-    catch (e) { if (alive.current) setError(e instanceof Error ? e.message : "系统示例未能更新"); }
+    catch (e) { if (alive.current) setError(e instanceof Error ? e.message : "内置模式未能更新"); }
   }, [load]);
   const stamp = view?.examples?.length && view.panel?.last && !view.panel.updating && !view.panel.example_history_problem && !view.side?.running
     ? [view.panel.last, view.panel.built_at, ...Object.keys(view.panel.example_history_problems ?? {})].join("|") : "";
@@ -219,7 +217,7 @@ export function ModesTab() {
   if (!view) {
     return error
       ? <p role="alert" className="text-body text-2"><Notice tone="error" as="span">模式没读到：{error}</Notice> <button type="button" className="ml-2 underline" onClick={() => void load()}>再读一次</button></p>
-      : <div className="panel space-y-2 p-4"><h1 className="text-title font-semibold">交易模式</h1><p className="text-caption text-2">模式 = 战法 + 资金分配 + 模拟账户</p><p role="status" className="text-caption text-3">正在读取模式…</p><div className="skeleton h-4 w-2/3" /><div className="skeleton h-4 w-1/2" /></div>;
+      : <div className="panel space-y-2 p-4"><h1 className="text-title font-semibold">高级</h1><p className="text-caption text-2">模式 = 战法 + 资金分配 + 模拟账户</p><p role="status" className="text-caption text-3">正在读取模式…</p><div className="skeleton h-4 w-2/3" /><div className="skeleton h-4 w-1/2" /></div>;
   }
 
   const startNew = () => { setDraftError(""); switchPlace(false); draftFrom(); };
@@ -355,7 +353,7 @@ export function ModesTab() {
         {error && <Notice role="alert" tone="error">{error}</Notice>}
         <div className="mw-layout" hidden={library}>
           <aside className="mw-shelf mw-mode-list" aria-label="模式列表">
-            <ModeSwitcher modes={modes} intraday={minute.data ?? null} selected={isMinute ? INTRADAY_ID : mode?.id ?? null}
+            <ModeSwitcher modes={modes} selected={isMinute ? INTRADAY_ID : mode?.id ?? null}
               max={MAX_MODES} onSelect={id => choose(id)} onNew={startNew} busy={busy || disabled}
               hide={hide} record={latestRecord} draft={editing ? editing.id ? "edit" : "new" : undefined}
               filter={editing && !editing.id && filter === "system" ? "mine" : filter} onFilter={switchFilter}/>
@@ -382,14 +380,8 @@ export function ModesTab() {
   };
   const coverage = <details className="md-fold"><summary>行情数据与更新</summary><PanelCoverage panel={view.panel} errors={view.errors} busy={busy} refused={panelRefused} side={view.indicators_side} sideRuns={view.side}
           onUpdate={() => void act(() => tacticsApi.panelUpdate()).then((r) => setPanelRefused(r?.refused ?? null))} /></details>;
-  const minuteContent = (
-    <IntradayMode state={minute} active={!library && !action} hide={hide} panel={view.panel}
-      coverage={coverage}
-      preparing={busy || !!view.panel?.updating || !!view.side?.running}
-      prepareHistory={() => void act(() => tacticsApi.prepareExamples()).then(r => setPanelRefused(r?.refused ?? null))}
-      page={pane === "live" || pane === "solo" ? pane : "run"}
-      select={p => patch({ m: INTRADAY_ID, pane: p === "run" ? null : p })} />
-  );
+  // 盘中版并进模式页的同一骨架（今天 / 战绩 / 规矩），这里不再单独放
+  const minuteContent = <Navigate replace to={"/modes?m=" + INTRADAY_ID} />;
   const left = (
     <div className="td-view">
       {draftError && <Notice tone="error">{draftError} <button type="button" className="underline" onClick={()=>setDraftError("")}>知道了</button></Notice>}
@@ -421,7 +413,7 @@ export function ModesTab() {
         {mode.example && !view.panel?.example_history_problem && view.panel?.example_history_problems?.[mode.example.key] &&
           <Notice>{view.panel.example_history_problems[mode.example.key]}</Notice>}
         {mode.example && view.panel?.example_history_problem && <Notice>
-          {view.panel.example_history_problem} 补齐后自动更新系统示例的回测、模拟账本和每日计划。
+          {view.panel.example_history_problem} 补齐后自动更新内置模式的回测、模拟账本和每日计划。
           {view.panel.updating || view.side?.running ? <p role="status">正在准备行情和股本，请保持本机服务运行。</p> : <p>
             <button type="button" className="mr-2 font-medium underline" disabled={busy}
               onClick={() => void act(() => tacticsApi.prepareExamples()).then(r => setPanelRefused(r?.refused ?? null))}>补齐示例行情</button>
@@ -476,7 +468,7 @@ export function ModesTab() {
     </div>
   );
   return <>
-    {editing ? <ModeEditor fromTactic={editing.fromTactic} addedTactic={editing.addedTactic}
+    {editing ? <ModeEditor addedTactic={editing.addedTactic}
         desk={{view,firstToggle:editing.firstToggle,render:board,inspect,open,expanded:editing.expand,overlay:!!action || library}}
         onRunOnly={editing.id && editing.id===mode?.id ? async next=>{
           setSettings(next); setEditing(null); patch({pane:"history"}); await startRun(next);

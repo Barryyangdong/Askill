@@ -37,7 +37,7 @@ const COLS: { key: string; label: string; firstDir?: SortDir; right?: boolean; t
   { key: "name", label: "股票", firstDir: "asc", value: (r) => r.name },
   { key: "price", label: "现价", right: true, title: "按涨跌幅排序", value: (r) => r.changePct },
   { key: "hold", label: "持有盈亏", right: true, value: (r) => r.holdPct },
-  { key: "plan", label: "观察条件", firstDir: "asc", title: "按最近的复核日排序", value: (r) => r.nextDue ?? (r.plans ? "9999" : null) },
+  { key: "plan", label: "提醒条件", firstDir: "asc", title: "按最近的复核日排序", value: (r) => r.nextDue ?? (r.plans ? "9999" : null) },
   { key: "event", label: "近期事件", firstDir: "asc", title: "按事件日期排序", value: (r) => r.nextEvent?.date ?? null },
 ];
 const KEYS = COLS.map((c) => c.key);
@@ -47,10 +47,10 @@ export interface SourceState { holdings: string | null; plans: string | null; ev
 
 /** 仅在持仓和观察条件都已读取且确实为空时显示。 */
 export function OverviewStart({ onAddWatch, onAddHolding, onAddPlan }: { onAddWatch: () => void; onAddHolding: () => void; onAddPlan: () => void }) {
-  return <TradingEmpty icon={Star} title="还没有关注的股票" note="添加自选或持仓，集中查看行情、观察条件和近期事件。">
+  return <TradingEmpty icon={Star} title="还没有关注的股票" note="添加自选或持仓，集中查看行情、提醒条件和近期事件。">
     <Button variant="primary" icon={<Plus />} onClick={onAddWatch}>加自选</Button>
     <Button icon={<Wallet />} onClick={onAddHolding}>记一笔 / 导入</Button>
-    <Button variant="ghost" icon={<ListPlus />} onClick={onAddPlan}>写观察条件</Button>
+    <Button variant="ghost" icon={<ListPlus />} onClick={onAddPlan}>写提醒条件</Button>
   </TradingEmpty>;
 }
 
@@ -70,7 +70,7 @@ export function OverviewTable({ rows, sources, scope, onScope, onPlan }: {
   const counts = Object.fromEntries(SCOPES.map((s) => [s.key, rows.filter((r) => inScope(r, s.key)).length])) as Record<OverviewScope, number>;
   const notes = [
     sources.holdings && `持仓没取到（${sources.holdings}），「持有」一列暂缺。`,
-    sources.plans && `观察条件没取到（${sources.plans}）。`,
+    sources.plans && `提醒条件没取到（${sources.plans}）。`,
     sources.events && `近期事件没取到（${sources.events}），不代表没有事件。`,
     sources.quotes && `行情没取到（${sources.quotes}）。`,
   ].filter(Boolean) as string[];
@@ -125,7 +125,12 @@ export function OverviewTable({ rows, sources, scope, onScope, onPlan }: {
 const isScope = (v: string | null): v is OverviewScope => SCOPES.some((s) => s.key === v);
 
 /** 总览（容器）：取自选、持仓、观察条件、事件和行情，交给展示件 */
-export function MyStocksBoard({ tabs, onAddWatch, onAddHolding, infoOpen = false }: { tabs?: ReactNode; onAddWatch: () => void; onAddHolding: () => void; /** 一进来就展开页头的说明和状态（测试用） */ infoOpen?: boolean }) {
+export function MyStocksBoard({ tabs, modeLine, onAddWatch, onAddHolding, infoOpen = false }: {
+  tabs?: ReactNode;
+  /** 顶部一行「我的模式」今天的结论（MyModeLine，点进模式页）；不传就不画 */
+  modeLine?: ReactNode;
+  onAddWatch: () => void; onAddHolding: () => void; /** 一进来就展开页头的说明和状态（测试用） */ infoOpen?: boolean;
+}) {
   const navigate = useNavigate();
   // 台账、持仓、日历三样同时取，都走查询层的个人查询（只在内存）：外壳读过的台账直接用，再进来先摆上次的
   const client = useQueryClient();
@@ -158,9 +163,9 @@ export function MyStocksBoard({ tabs, onAddWatch, onAddHolding, infoOpen = false
 
   useAiPage({
     key: "my-stocks",
-    title: "我的股票",
+    title: "我的票",
     context: overviewAiContext(rows),
-    suggestions: ["自选里哪几只近期有公司事件", "我的观察条件里哪些快到复核日了", "这几只各自要盯的风险点"],
+    suggestions: ["自选里哪几只近期有公司事件", "我的提醒条件里哪些快到复核日了", "这几只各自要盯的风险点"],
   });
 
   const ready = loaded.ledger && loaded.holdings;
@@ -171,18 +176,18 @@ export function MyStocksBoard({ tabs, onAddWatch, onAddHolding, infoOpen = false
   };
 
   const empty = ready && rows.length === 0 && !errs.holdings && !errs.plans;
-  const gaps = [errs.holdings && "持仓", errs.plans && "观察条件", errs.events && "近期事件", quotes.error && "行情"].filter(Boolean) as string[];
+  const gaps = [errs.holdings && "持仓", errs.plans && "提醒条件", errs.events && "近期事件", quotes.error && "行情"].filter(Boolean) as string[];
   return <div>
-    <PageHeader title="我的股票" description="持仓只在本机显示，不发给 AI。"
+    <PageHeader title="我的票" description="持仓只在本机显示，不发给 AI。"
       status={<StatusChip tone={gaps.length ? "warn" : "idle"} text={!ready ? "正在读取…" : gaps.length ? `共 ${rows.length} 只 · 有没取到的` : `共 ${rows.length} 只`} detailLabel="取数状态" defaultOpen={infoOpen}>
-        {gaps.length ? <p>{gaps.join("、")}这次没取到，原因写在表格下面；没取到不代表没有。</p> : <p>自选、持仓、观察条件、近期事件和行情都取到了。</p>}
+        {gaps.length ? <p>{gaps.join("、")}这次没取到，原因写在表格下面；没取到不代表没有。</p> : <p>自选、持仓、提醒条件、近期事件和行情都取到了。</p>}
       </StatusChip>}
-      info={<InfoButton label="我的股票的说明" defaultOpen={infoOpen}>
+      info={<InfoButton label="我的票的说明" defaultOpen={infoOpen}>
         <p>每只股票一行。</p>
         <p>持有盈亏按移动加权平均成本、拿到的现价算，和持仓页口径一致；近期事件只看 30 天内的公司事件。</p>
         <p>点一行打开个股抽屉；焦点在表里时 J / K 上下移动，Enter 打开。</p>
       </InfoButton>}
-      actionsLabel="我的股票工具"
+      actionsLabel="我的票工具"
       actions={<>
         <ToolbarGroup>
           <IconButton label="重新取数" icon={<RefreshCw />} busy={quotes.loading} disabled={quotes.loading} onClick={refresh} />
@@ -191,8 +196,9 @@ export function MyStocksBoard({ tabs, onAddWatch, onAddHolding, infoOpen = false
         {!empty && <ToolbarGroup><IconButton primary label="加自选" icon={<Plus />} onClick={onAddWatch}>加自选</IconButton></ToolbarGroup>}
       </>} />
     {tabs}
+    {modeLine}
     {empty
-      ? <OverviewStart onAddWatch={onAddWatch} onAddHolding={onAddHolding} onAddPlan={() => navigate("/observations")} />
+      ? <OverviewStart onAddWatch={onAddWatch} onAddHolding={onAddHolding} onAddPlan={() => navigate("/observations?new=1")} />
       : <OverviewTable rows={rows} sources={sources} scope={scope} onScope={setScope} onPlan={(c) => navigate(`/observations?symbol=${encodeURIComponent(c)}`)} />}
   </div>;
 }

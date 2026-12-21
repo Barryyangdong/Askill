@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createElement } from "react";
 import { withRenderer, textOf } from "./helpers/render.ts";
 
 const root = "/src/verticals/finance/tactics/";
@@ -28,35 +27,6 @@ const run = {
 };
 const state = { version: 2, settings, last_run: { ...run, kind: "run" }, last_live: run, last_solo: null };
 
-test("侧栏直达盘中选股，切换后不再显示其他模式的战法或次日持仓计划", async () => {
-  await withRenderer(async r => {
-    const { MemoryRouter } = await r.load("react-router-dom");
-    const { PanelDock } = await r.load("/src/verticals/finance/components/layout/SidebarDock.tsx");
-    const { tacticsViewQuery } = await r.load("/src/verticals/finance/lib/query/shared.ts");
-    const client = r.queryClient();
-    client.setQueryData(tacticsViewQuery().queryKey, {
-      examples: [{ id:"default", name:"示例", version:1, refs:[{ name:"默认战法", enabled:true }], book:{ enabled:true } }],
-    });
-    const html = r.html(() => createElement(MemoryRouter, { initialEntries:["/modes?m=wujiang-intraday"] },
-      createElement(PanelDock, { section:"模式", onPick:()=>{} })), {}, {client});
-    assert.match(textOf(html), /分时模拟 盘中选股 望月分时.*分时战法 容量.*试仓.*回流.*接力/);
-    assert.doesNotMatch(textOf(html), /默认战法|次日候选/);
-    assert.match(html, /m=wujiang-intraday&amp;pane=live/);
-    client.clear();
-  });
-});
-
-test("望月分时入口与账户独立，不能借用另一版的成绩", async () => {
-  await withRenderer(async r => {
-    const { ModeSwitcher } = await r.load(root+"ModeOverview.tsx");
-    const props = { modes: [], selected: "wujiang-intraday", intraday: state };
-    const html = r.html(ModeSwitcher, props);
-    assert.match(textOf(html), /望月分时 盘中 4 组战法 · 最多持有 3 只 2日回测 -1.00% 回撤 -2.45% · 有缺口/);
-    assert.match(html, /aria-pressed="true"/);
-    assert.doesNotMatch(textOf(r.html(ModeSwitcher, { ...props, intraday: { ...state, version: 3 } })), /-1.00%/);
-  });
-});
-
 test("独立交易日范围、开关、分时区间与自动更新时段", async () => {
   await withRenderer(async r => {
     const { defaultIntraday, validRange, sessionOpen, IntradayControls } = await r.load(root+"IntradayMode.tsx");
@@ -79,12 +49,12 @@ test("独立交易日范围、开关、分时区间与自动更新时段", async
   });
 });
 
-test("四组战法支持倍率和单组回测，切换预算后不显示旧组合贡献", async () => {
+test("四组打法支持仓位倍率和「单看这一组」，切换仓位后不显示旧组合贡献", async () => {
   await withRenderer(async r => {
     const { IntradayCards } = await r.load(root+"IntradayMode.tsx");
     const html = r.html(IntradayCards, { settings, state, canTest: true });
-    assert.match(textOf(html), /4 组竞争 3 个名额.*容量补涨.*试仓.*入选 1 次.*回流预算倍率 80%.*早盘接力/);
-    assert.equal(html.match(/aria-label="单组回测 · /g)?.length, 4);
+    assert.match(textOf(html), /乌江望月 · 盘中版 4 组竞争 3 个名额.*容量补涨.*试仓.*入选 1 次.*回流仓位倍率 80%.*早盘接力/);
+    assert.equal(html.match(/aria-label="单看这一组 · /g)?.length, 4);
     assert.match(textOf(html), /组合收益贡献 -1.00 个百分点/);
     assert.equal(html.match(/role="checkbox"/g)?.length, 4);
     const next = r.html(IntradayCards, { settings: { ...settings, scales:[0,1,.9,1] }, state });
@@ -112,5 +82,23 @@ test("曲线联动当日入选、晋级、成交、未成交及行情缺口，�
     assert.doesNotMatch(one, /NaN|拖动查看交易日/);
     assert.equal(operation({ buy:false, remaining: 1200 }), "减仓");
     assert.equal(operation({ buy:false, remaining: 0 }), "清仓");
+  });
+});
+
+test("嵌进模式页时一屏只说一遍「不构成投资建议」：盘中选股只写不会真实下单，免责交给页面底部的出处那一行", async () => {
+  await withRenderer(async r => {
+    const { IntradayMode } = await r.load(root+"IntradayMode.tsx");
+    const props = { state: { data: state, error: null, refetch: () => undefined }, panel: null, active: false, hide: false, coverage: null,
+      page: "run", select: () => undefined, prepareHistory: () => undefined, preparing: false };
+    assert.match(textOf(r.html(IntradayMode, props)), /按规矩模拟，不会真实下单。历史统计不代表未来收益，不构成投资建议。/);
+    const embedded = textOf(r.html(IntradayMode, { ...props, embedded: true }));
+    assert.match(embedded, /按规矩模拟，不会真实下单。/);
+    assert.doesNotMatch(embedded, /不构成投资建议/);
+    const { IntradayToday, IntradayRecord } = await r.load("/src/verticals/finance/modes/ModeIntraday.tsx");
+    for (const page of [IntradayToday, IntradayRecord]) {
+      const text = textOf(r.html(page, {}));
+      assert.equal(text.match(/不构成投资建议/g)?.length, 1, "一屏一遍");
+      assert.match(text, /出自「乌江望月 · 盘中版」第 1 版/);
+    }
   });
 });

@@ -339,7 +339,7 @@ export const FINANCE_SCHEDULE: ScheduleDef = {
       run: watchChanges,
     },
     {
-      id: "verdict_due", label: "判据到期", at: "16:30", defaultEnabled: true,
+      id: "verdict_due", label: "到复核日了", at: "16:30", defaultEnabled: true,
       description: "台账里的裁决点 / 证伪条件到了日子,列出写下以来的公司公告标题(A 股),提醒回来标记兑现与否。周末到期的下一个交易日提醒。",
       // 箭头包一层:verdicts.ts 反过来引用本文件,直接写函数名在加载顺序颠倒时会读到未初始化的绑定
       run: (j) => verdictDue(j),
@@ -368,6 +368,11 @@ export const FINANCE_SCHEDULE: ScheduleDef = {
       description: "A 股收盘后、战法面板更新之后,给所有启用记账的模式把模拟账本记到当天,并按规则算出次日计划(程序按用户自己的规则算,是虚拟账户,不是真实成交,不构成投资建议)。面板还没到当天、或当天的分钟线和龙虎榜还在取,就不记、写明原因,隔 10 分钟再试;没有启用记账的模式时什么都不做。记完后,今天凌晨 02:00 的「战法数据夜间重算」没做成(电脑关着或白天开机跳过了)就在后台补做。不推送消息。",
       // 记完账本:今天凌晨 02:00 那趟没做成(电脑关着或白天开机跳过了)就在后台补做(tactics.ts 的 localCatchUp)
       run: async (j) => (await import("./tactics.ts")).localCatchUp(j, "heavy", await (await import("./tactic_modes.ts")).tacticModeBooksJob(j)),
+    },
+    {
+      id: "mode_plan_notice", label: "模式的次日计划", at: "17:50", defaultEnabled: true,
+      description: "17:45 模式账本记下次日计划的那一刻发一条提醒(这一趟是补发:中途重启、没发出去的,按编号去重),进「我的 · 提醒 · 收到的」。只写模式名、版本、出手还是休息和符合规矩的代码,不写金额、仓位和真实持仓;由程序按你自己的规矩算,不经过 AI,历史统计不代表未来收益,不构成投资建议。",
+      run: async (j) => (await import("./mode_views.ts")).planNoticeJob(j),
     },
     {
       id: "tactics_night_fill", label: "战法数据夜间补齐", at: "21:00", defaultEnabled: true,

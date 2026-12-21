@@ -78,13 +78,49 @@ export function registryPath(repoRoot: string): string {
   return path.join(repoRoot, REGISTRY_REL);
 }
 
+/**
+ * 解析并校验通过的注册表,按文件绝对路径记住。
+ * 为什么要记:每次取数都要按编号找端点定义(`endpointDef`),原来每次都整份读盘、解析、逐个校验,
+ * 一份两百多个端点,常驻进程里这是最大的一笔短命内存分配之一。
+ * 失效:文件的 mtime / ctime / 大小 / inode 任一变了就重读重校验;校验依赖当前插件的阶段表,
+ * 插件换了(对象身份或阶段名变了)也重读。只记校验通过的结果:非法内容每次都照旧抛错。
+ * 🔴 回的是同一个对象,调用方只能读、不能改(要改先拷贝)。
+ */
+interface RegistryMemo { mtimeMs: number; ctimeMs: number; size: number; ino: number; plugin: object; stagesSig: string; reg: Registry }
+const registryMemo = new Map<string, RegistryMemo>();
+/** 进程里一般只有一个仓库根;上限只防测试或工具反复换临时目录时只涨不落 */
+const REGISTRY_MEMO_MAX = 8;
+
 /** 读注册表;文件不存在 → null(调用方回退 Phase 0 常量);内容非法 → 抛错(配置错误必须冒泡) */
 export function loadRegistry(repoRoot: string): Registry | null {
-  const p = registryPath(repoRoot);
-  if (!fs.existsSync(p)) return null;
+  const p = path.resolve(registryPath(repoRoot));
+  let st: fs.Stats;
+  try { st = fs.statSync(p); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT" || (e as NodeJS.ErrnoException).code === "ENOTDIR") { registryMemo.delete(p); return null; }
+    throw e;
+  }
+  const plugin = currentPlugin();
+  const stagesSig = plugin.stages.join("\u0000");
+  const hit = registryMemo.get(p);
+  if (hit && hit.mtimeMs === st.mtimeMs && hit.ctimeMs === st.ctimeMs && hit.size === st.size && hit.ino === st.ino
+    && hit.plugin === plugin && hit.stagesSig === stagesSig) {
+    // 挪到最新,按最久没用的先丢
+    registryMemo.delete(p);
+    registryMemo.set(p, hit);
+    return hit.reg;
+  }
+  registryMemo.delete(p);
+  // 先 stat 后读:两步之间文件被改,记下的是旧元信息配新内容,下次 stat 对不上会再读一遍,不会回旧内容
+  const reg = parseRegistry(p, plugin.stages);
+  registryMemo.set(p, { mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size, ino: st.ino, plugin, stagesSig, reg });
+  while (registryMemo.size > REGISTRY_MEMO_MAX) registryMemo.delete(registryMemo.keys().next().value as string);
+  return reg;
+}
+
+function parseRegistry(p: string, stages: readonly string[]): Registry {
   const reg = JSON.parse(fs.readFileSync(p, "utf8")) as Registry;
   if (!reg || typeof reg.version !== "string" || !Array.isArray(reg.endpoints)) throw new Error(`注册表结构非法:${p}`);
-  const stageNames = [...currentPlugin().stages];
+  const stageNames = [...stages];
   const seen = new Set<string>();
   for (const e of reg.endpoints) {
     if (!e?.id || !e.module || !e.function || !Array.isArray(e.market)) throw new Error(`注册表端点缺字段(id/module/function/market):${JSON.stringify(e).slice(0, 120)}`);

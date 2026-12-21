@@ -30,7 +30,7 @@ export function ModeReportBody({ load, onRetry, cancel, hide }: { load: ModeRepo
   if (hide) return (
     <Panel title="模式报告">
       <p role="status" className="text-body text-2">隐私模式已隐藏完整报告。关闭隐私模式后即可查看模拟资金、曲线和逐笔交易。</p>
-      <Link className="mt-3 inline-flex min-h-8 items-center text-caption text-2 hover:text-accent" to="/modes">交易模式</Link>
+      <Link className="mt-3 inline-flex min-h-8 items-center text-caption text-2 hover:text-accent" to="/modes/advanced">高级</Link>
     </Panel>
   );
   if (load.state === "loading") {

@@ -15,11 +15,11 @@ export function findings(p: Profile, hide: boolean): Finding[] {
     const tied = breakdown(p.items, "pattern").filter(i => i.label !== "资料不足" && i.count === g.count);
     const label = tied.length > 1 ? tied.map(i => i.label).join("、") : g.label;
     out.push({
-      heading: tied.length > 1 ? "出现次数相同的主要模式" : "最常见的入场模式",
+      heading: tied.length > 1 ? "出现次数相同的主要类型" : "最常见的入场类型",
       body: label + (tied.length > 1 ? "各" : "") + "有 " + g.count + " 轮，占已识别交易的" +
         (tied.length > 1 ? "比例各为 " : " ") + ratePct(g.count / p.recognized) + "。" +
         (tied.length > 1 ? "" : "这组平均每轮 " + pctSigned(g.avg) + "。") + sample(g.count),
-      question: "同样的成交位置，在你的计划里是否对应同一种买入理由？",
+      question: "同样的成交位置，在你的规矩里是否对应同一种买入理由？",
       dimension: "pattern", group: tied.length === 1 ? g.label : undefined,
     });
   } else {
@@ -44,19 +44,19 @@ export function findings(p: Profile, hide: boolean): Finding[] {
   })).find(x => x.groups.length > 1);
   if (cross) {
     const [a, b] = cross.groups;
-    out.push({ heading: "同一模式，不同市场情绪",
+    out.push({ heading: "同一类型，不同市场情绪",
       body: cross.name + "中，前日情绪为" + a!.label + "的 " + a!.count + " 轮平均 " + pctSigned(a!.avg) +
         "，" + b!.label + "的 " + b!.count + " 轮平均 " + pctSigned(b!.avg) + "。只列样本较多的两组，不能据此判断因果。",
       question: "两组的入场位置和持有天数是否也有差异？", dimension: "pairing" });
   } else if (p.weak) {
-    out.push({ heading: "值得回看的入场模式", body: "除最常见的模式外，在至少 " + minGroup + " 轮的其他模式中，" + p.weak.label +
+    out.push({ heading: "值得回看的入场类型", body: "除最常见的类型外，在至少 " + minGroup + " 轮的其他类型中，" + p.weak.label +
       "平均收益率最低，" + p.weak.count + " 轮平均 " + pctSigned(p.weak.avg) + "。",
       question: "亏损是否集中在个别月份或同一种情绪下？", dimension: "pattern", group: p.weak.label });
   } else if (p.matched) {
     out.push({ heading: "与战法候选的交集", body: "有名单可比的 " + p.covered + " 轮中，" + p.matched +
       " 轮与至少一套预设的次日候选重合。每轮只算一次。", question: "同一只股票入选多套战法时，你当时关注的是哪项特征？", dimension: "tactic" });
   } else if (p.withMood) {
-    out.push({ heading: "市场情绪的覆盖范围", body: "有 " + p.withMood + " 轮能查到入场前一交易日的市场情绪。同一模式下还缺少两组各十轮的可比记录。",
+    out.push({ heading: "市场情绪的覆盖范围", body: "有 " + p.withMood + " 轮能查到入场前一交易日的市场情绪。同一类型下还缺少两组各十轮的可比记录。",
       question: "当时的市场强弱和你事后记得的一致吗？", dimension: "mood" });
   }
   return out;
@@ -65,7 +65,7 @@ export function findings(p: Profile, hide: boolean): Finding[] {
 export const method = "按首次买入日归组，只计完整清仓的 A 股交易。净额已扣费，不含分红。胜率按每轮收益率计算，持平不进分母。平均收益率按轮等权。";
 export const caveat = "同一轮可与多套预设重合，不能跨战法累加。候选重合不代表按该战法执行。历史统计不代表未来收益，不构成投资建议。";
 
-/** 在样本最多且有盈亏两方的同一模式下，各取最近的一个例子，不挑最大涨跌。 */
+/** 在样本最多且有盈亏两方的同一类型下，各取最近的一个例子，不挑最大涨跌。 */
 export function reviewPair(p: Profile) {
   for (const g of breakdown(p.items, "pattern")) {
     if (g.label === "资料不足") continue;
@@ -115,15 +115,15 @@ export function reportText(p: Profile, index: TradingSignals | null, excerpts?: 
     p.count + " 轮完整清仓，" + p.review.wins + " 胜、" + p.review.losses + " 负、" + p.review.flat + " 平。胜率 " +
       ratePct(p.rate) + "，净盈亏 " + moneySigned(p.net) + " 元，平均每轮 " + pctSigned(p.avg) + "。",
     "费用合计 " + money(p.allFees) + " 元，" + p.review.estimated + " 轮含费用估算。",
-    "识别入场模式 " + p.recognized + " 轮，有前日情绪 " + p.withMood + " 轮，有战法对照 " + p.covered + " 轮。",
+    "识别入场类型 " + p.recognized + " 轮，有前日情绪 " + p.withMood + " 轮，有战法对照 " + p.covered + " 轮。",
     "未计入完整交易的轮次  " + Object.entries(p.review.excluded).map(([k, n]) => k + " " + n).join("，"),
     ...findings(p, false).flatMap(f => ["", f.heading, f.body, f.question]),
-    "", "战法候选按前一交易日收盘名单比对。入场模式的分类优先顺序为涨停价成交、前日板位、首日买入均价相对前收的位置。",
+    "", "战法候选按前一交易日收盘名单比对。入场类型的分类优先顺序为涨停价成交、前日板位、首日买入均价相对前收的位置。",
     index ? "预设候选对照区间 " + index.start + " 至 " + index.end : "预设战法名单未加载。", caveat,
   ];
   const pair = reviewPair(p);
   if (pair.length) {
-    lines.push("", "同一模式的两次入场 · " + pair[0]!.pattern, "各取最近一轮盈利和亏损。", contrast(pair));
+    lines.push("", "同一类型的两次入场 · " + pair[0]!.pattern, "各取最近一轮盈利和亏损。", contrast(pair));
     for (const i of pair) {
       const date = i.market!.prev_date!;
       lines.push(i.row.date + " " + (i.row.name || i.row.symbol) + " " + pctSigned(i.row.pnl_pct), caseMetrics(i).join("，"));

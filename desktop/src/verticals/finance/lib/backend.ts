@@ -26,6 +26,8 @@ import type { AuditReport, HeadCheck } from "./auditView.ts";
 import type { RunCompareResult } from "./runCompareView.ts";
 import type { CostMethod, HoldingsView, ImportPreviewRow, MigrationResult, TradeIssue } from "./holdings.ts";
 import type { JournalView } from "./journal.ts";
+import { fillStockNames } from "./stockNames.ts";
+import { quoteQueryOfSymbol, symbolFromQuoteKey } from "./marketSymbol.ts";
 import type { VaImportInfo, VaImportPreview, VaImportResult } from "./vaImport.ts";
 import type { UpdateActionName, UpdateApplyJob, UpdateInfo } from "./update.ts";
 // 请求 / 响应形状与后端共用一份 zod 契约(只 import type,页面包里没有 zod)。新接口照这个写法接:见 orchestrator/src/contract/common.ts
@@ -533,9 +535,13 @@ export const backend = {
    * 写动作回来时带上新的主视图。最大浮盈浮亏、判断与执行归因、按入场日环境分组要取行情,各自单独一个视图。
    * 类型在 `journal.ts`;后端见 orchestrator/src/finance/journal/。
    */
-  journal: (signal?: AbortSignal) => call<JournalView>("/view/journal", { signal }),
-  journalAct: (body: { action: "tag" | "manual" | "record" | "record_status" | "record_cancel" | "delete_tag" | "settings" | "mode_save" | "mode_delete" } & Record<string, unknown>) =>
-    call<{ result: unknown; view: JournalView }>("/view/journal", { method: "POST", body: JSON.stringify(body) }),
+  journal: async (signal?: AbortSignal) => fillStockNames(await call<JournalView>("/view/journal", { signal }), quoteNames),
+  journalAct: async (body: { action: "tag" | "mode_tag" | "manual" | "record" | "record_status" | "record_cancel" | "delete_tag" | "settings" | "mode_save" | "mode_delete" } & Record<string, unknown>) => {
+    const r = await call<{ result: unknown; view: JournalView }>("/view/journal", { method: "POST", body: JSON.stringify(body) });
+    return { ...r, view: await fillStockNames(r.view, quoteNames) };
+  },
+  /** 真实持仓按我的模式的卖法(成本、止损价是个人数据,只给界面,不进 AI);类型在 `myModes.ts` */
+  modeHoldings: (signal?: AbortSignal) => call<import("./myModes.ts").ModeSellView>("/view/mode_holdings", { signal }),
   journalExtra: <T>(id: "journal_excursion" | "journal_attribution" | "journal_env" | "journal_entry", signal?: AbortSignal) => call<T>(`/view/${id}`, { signal }),
 
   /** 消息台:快讯流(带题材 / 个股标签与盘面反应);今天会顺带取一轮,refresh=true 强制重取 */
@@ -720,7 +726,6 @@ export const backend = {
   sourceSelfCheck: () => call<SourceOverview>("/view/source_overview", { method: "POST", body: JSON.stringify({ action: "self_check" }) }),
   observationChecks: () => call<Record<string,{status:string;reason?:string;checked_at:string}>>("/view/observation_checks"),
   planReview:()=>call<{criteria:LedgerRecord[];reviews:LedgerRecord[];trades:LedgerRecord[];counts:Record<string,number>}>("/view/plan_review"),
-  savePlanReview:(body:Record<string,unknown>)=>call<LedgerRecord>("/view/plan_review",{method:'POST',body:JSON.stringify(body)}),
   marketScan: (q='') => call<import('./marketPatterns.ts').MarketScanView>(`/view/market_scan?q=${encodeURIComponent(q)}`),
   marketScanRefresh: () => call<import('./marketPatterns.ts').MarketScanView>('/view/market_scan',{method:'POST',body:JSON.stringify({action:'refresh'})}),
   monitor: () => call<MonitorStatus>("/view/monitor"),
@@ -1178,3 +1183,17 @@ export interface BackgroundJob { outcome?: "needs_input"|"partial"|"complete"; i
 export interface MonitorStatus {enabled:boolean;running:boolean;last_at:string|null;started_at:string;error:string|null;interval_ms:number;interruptions:number;gaps?:{from:string;to:string;reason:string}[]}
 
 export { call as callBackend, requestRuntime as selectedAiRuntime };
+
+/** 只输了代码的股票：从公开批量行情取名字（交易记录各张表显示「名字 + 代码」用，见 stockNames.ts） */
+async function quoteNames(codes: string[]): Promise<Map<string, string>> {
+  const queries = codes.map(quoteQueryOfSymbol).filter((c): c is string => c !== null);
+  const out = new Map<string, string>();
+  if (!queries.length) return out;
+  const e = (await backend.fetch("tx_quotes_batch", { args: { codes: queries } })).envelope;
+  for (const r of rows(e)) {
+    const symbol = symbolFromQuoteKey(r.key);
+    const name = str(r.fields.security_name);
+    if (symbol && name) out.set(symbol, name);
+  }
+  return out;
+}

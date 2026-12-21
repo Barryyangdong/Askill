@@ -132,7 +132,7 @@ test("批次只认完整买卖，剔除跨批次和未清仓，缺失流水只�
   assert.equal(tradeProfile(rows, [], null, "all").count, 2);
 });
 
-test("按模式与情绪交叉比较需要每组至少十轮，未知情绪不补足样本", () => {
+test("按类型与情绪交叉比较需要每组至少十轮，未知情绪不补足样本", () => {
   const sample = Array.from({ length: 20 }, (_, n) => {
     const r = structuredClone(n < 10 ? win : loss);
     r.key = "round-" + n;
@@ -166,7 +166,7 @@ test("导出按轮等权，净额不重复扣费，估算与缺费分开，隐�
   assert.equal(tradeProfile([flat], [], null, "all").rate, null);
 });
 
-test("同一模式取最近一盈一亏，报告只附上对应日期已核验的 AI 市场档案", async () => {
+test("同一类型取最近一盈一亏，报告只附上对应日期已核验的 AI 市场档案", async () => {
   const { reviewPair, contrast } = await import("../src/verticals/finance/journal/profileReport.ts");
   const old = { ...win, key: "old", date: "2026-08-28", pnl_pct: 88 };
   const market = [entry(win), entry(loss, { prev_date: "2026-09-09", prev_mood: "hot" }), entry(old, { prev_date: "2026-08-27" })];
@@ -195,13 +195,13 @@ test("报告无需标注即可看模式与个股走势。隐私模式隐藏费�
     const view = (hide: boolean, pending = false) => textOf(r.html(ProfileBody, { profile: p, hide, pending, index: null }));
     assert.match(view(false), /个人交易分析报告.*下载报告.*已纳入 2 轮未标打法/);
     assert.match(view(false), /-2,055\.71.*55\.71.*单轮影响有多大/);
-    assert.match(view(true), /同一模式的两次入场.*对照 AI 市场复盘.*最近盈利.*14\.20%.*最近亏损.*-9\.00%/);
+    assert.match(view(true), /同一类型的两次入场.*对照 AI 市场复盘.*最近盈利.*14\.20%.*最近亏损.*-9\.00%/);
     assert.match(view(true), /前五日走势.*核对交易/);
     assert.doesNotMatch(view(true), /2,055|984\.29|3,040|55\.71|单轮影响有多大|下载报告/);
     assert.match(view(true), /••••/);
     assert.match(view(false, true), /正在核对交易日历/);
     const empty = textOf(r.html(ProfileBody, { profile: tradeProfile([], [], null, "all"), hide: false, pending: false, index: null }));
-    assert.match(empty, /暂时没有完整清仓的交易/);
+    assert.match(empty, /这个时段没有完整清仓的交易/);
     assert.doesNotMatch(empty, /0%|下载报告/);
   });
 });

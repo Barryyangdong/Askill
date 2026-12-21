@@ -7,13 +7,14 @@ import { fileURLToPath } from "node:url";
 import "../src/finance/register.ts";
 import { tacticsAction, tacticsView, tacticsDeps, tacticsIdle, tacticsPanelIdle, tacticsSideIdle, tacticsNightJob, tacticsLimits, type PyReply, type TacticsView } from "../src/finance/tactics.ts";
 import {
-  BOOK_SCHEMA, BOOK_STEP_DAYS, MAX_RUNS_PER_MODE, advanceBook, checkModeSettings, panelTradingDays, resolveMode, sweepModeTrash, tacticModeBooksJob, tacticModesIdle, weekdaysBetween,
+  BOOK_SCHEMA, BOOK_STEP_DAYS, exampleId, MAX_RUNS_PER_MODE, advanceBook, examples as EXAMPLE_MODES, mutateModes, readModes, checkModeSettings, panelTradingDays, resolveMode, sweepModeTrash, tacticModeBooksJob, tacticModesIdle, weekdaysBetween,
   type BookSummary, type ModeRunRecord, type ModeRunSummary, type ModeView,
 } from "../src/finance/tactic_modes.ts";
 import { ServiceError, ledgerKinds, listTools, runTool, type ServiceContext } from "../src/service.ts";
 import { currentPlugin } from "../src/plugin.ts";
 import { FINANCE_SCHEDULE } from "../src/finance/schedule.ts";
 import { coordination } from "../src/coordination.ts";
+import { appendRecords, readRecords } from "../src/finance/mode_records.ts";
 import { coordFiles, useMemoryCoordination } from "./helpers/memory_coordination.ts";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
@@ -500,7 +501,7 @@ test("规则、资金、开始记账日变了：账本不带 state 从头重算�
   await act(ctx, { action: "toggle", id: t.id, enabled: false });
   await advanceBook(ctx, m.id);
   book = await bookOf(ctx, m.id);
-  assert.equal(book.reset!.reason, "规则变了，账本已从开始记账日重算（引用的战法启停变了）");
+  assert.equal(book.reset!.reason, "规则变了，账本已从开始记账日重算（引用的战法改过规则或启停变了）");
   assert.deepEqual(book.notes, ["「首板试验」在战法库里停用了，这次不参与"]);
 
   // 手动重算
@@ -907,7 +908,7 @@ test("示例独立记账，加载只读、锁定规则、重复进入复用结�
   const calls = fakePython();
   const before = await view(ctx);
   assert.equal(before.modes.length, 0);
-  assert.deepEqual(EXAMPLES.slice(0, 3).map(m => m.id), ["ice_relay", "rotation", "wujiang_halfway"]);
+  assert.deepEqual(EXAMPLES.map(m => m.id), ["rotation", "wujiang_halfway"]);
   const examples = before.examples as (ModeView & { example: { key: string } })[];
   assert.deepEqual(examples.map(m => [m.example.key, m.version, m.name]), EXAMPLES.map(m => [m.id, m.version, m.spec.name]));
   assert.equal(new Set(examples.map(m => m.id)).size, EXAMPLES.length);
@@ -941,6 +942,52 @@ test("示例独立记账，加载只读、锁定规则、重复进入复用结�
   assert.notEqual(own.id, sample.id);
   assert.equal(own.book, null);
   assert.equal(own.run_count, 0);
+}));
+
+test("内置模式换阵容：下线的冰点首板、情绪轮动第 2 版留下的旧账本和实跑记录不报错、不列出；第 3 版从信号日空仓另起账本", async () => withRoot(async ctx => {
+  const calls = fakePython();
+  const ice = exampleId("ice_relay", 2), rotV2 = exampleId("rotation", 2);
+  const rot = EXAMPLE_MODES.find(m => m.example.key === "rotation")!;
+  assert.equal(rot.versions[0]!.version, 3);
+  assert.deepEqual(rot.example.prior_ids, [exampleId("rotation", 1), rotV2]);
+  assert.ok(!EXAMPLE_MODES.some(m => m.example.key === "ice_relay"));
+  // 线上数据目录里留着的旧东西：两个启用中的旧账本（记到上周），第 2 版还有实跑记录
+  await mutateModes(ctx, s => {
+    for (const id of [ice, rotV2]) s.books[id] = {
+      enabled: true, start: "2026-11-02", capital: 200000, commission_bps: 1, slippage_pct: 0.1, enabled_at: "2026-11-02T00:00:00.000Z",
+      mode_version: 2, as_of: "2026-11-27", days: 20, equity: 210000, day_pnl: 0, total_pnl: 10000, total_pnl_pct: 5, position_pct: 40,
+      holdings: 2, updated_at: null, error: null, pending: null, notes: [], reset: null,
+    } as never;
+  });
+  await appendRecords(ctx, rotV2, [{ kind: "plan", day: "2026-11-27", version: 2, body: { action: "rest" } }]);
+  await act(ctx, { action: "mode_examples_sync" });
+  await tacticModesIdle();
+  const v = await view(ctx);
+  assert.equal(v.examples_error, null);
+  const listed = (v.examples as (ModeView & { example: { key: string } })[]);
+  assert.deepEqual(listed.map(m => m.example.key), ["rotation", "wujiang_halfway"]);
+  assert.ok(!listed.some(m => m.id === ice || m.id === rotV2));
+  // 第 3 版是新编号、新账本：从面板最近收盘日（信号日）起、20 万空仓开始，不接第 2 版的钱和持仓
+  const v3 = listed.find(m => m.example.key === "rotation")!;
+  assert.equal(v3.id, rot.id);
+  assert.equal(v3.book?.start, "2026-12-03");
+  assert.equal(v3.book?.as_of, "2026-12-03");
+  const books = calls.filter(c => c.action === "mode_book");
+  assert.ok(books.length >= 1 && books.every(c => c.state === null), "新账本不带旧状态");
+  assert.equal((await readRecords(ctx, v3.id)).filter(r => r.version !== 3).length, 0);
+  // 旧的原样留着、不动
+  const store = await readModes(ctx);
+  assert.deepEqual([store.books[ice]!.as_of, store.books[rotV2]!.as_of, store.books[rotV2]!.start], ["2026-11-27", "2026-11-27", "2026-11-02"]);
+  assert.equal((await readRecords(ctx, rotV2)).length, 1);
+  // 例行记账任务跳过旧编号，不报错
+  calls.length = 0;
+  await tacticModeBooksJob({ ctx, signal, day: "2026-12-03" });
+  const after = (await readModes(ctx)).books;
+  assert.deepEqual([after[ice]!.as_of, after[ice]!.pending, after[ice]!.error], ["2026-11-27", null, null], "旧编号不记账、不挂等待原因");
+  // 点名下线的模式：回 mode_retired
+  for (const action of ["mode_book_get", "mode_runs", "mode_toggle"]) {
+    await assert.rejects(act(ctx, { action, id: ice }), (e: unknown) => e instanceof ServiceError && e.code === "mode_retired");
+  }
 }));
 
 test("同日更正行情后示例账本重算，首次留存不变，回测已完成但账本落后时单独修复", async () => withRoot(async (ctx, root) => {
@@ -982,9 +1029,12 @@ test("乌江多战法示例独立记账，复制保留全部门槛，老副本�
   const oldId = "d12feb96-26d9-8b16-aebe-758d6e1780b6";
   const demos = (await view(ctx)).examples as (ModeView & { example: { key:string; prior_ids?:string[] } })[];
   const demo = demos.find(m => m.example.key === "wujiang_halfway")!;
-  assert.equal(demo.version, 2);
+  assert.equal(demo.version, 3);
   assert.notEqual(demo.id, oldId);
-  assert.deepEqual(demo.example.prior_ids, [oldId]);
+  // 每升一版换一个编号，以前各版的编号按顺序留着（v1、v2）
+  assert.equal(demo.example.prior_ids?.length, 2);
+  assert.equal(demo.example.prior_ids?.[0], oldId);
+  assert.ok(!demo.example.prior_ids?.includes(demo.id));
   assert.deepEqual(demo.refs.map(s=>s.id), ["wujiang_ipo","wujiang_halfway_v2","wujiang_reversal","wujiang_dip","wujiang_leader","wujiang_roll"]);
   const prior = await newMode(ctx, "", {
     name: "新高半路副本", strategies: [{ref:{kind:"preset", id:"wujiang_breakout"}, lot:4}],
@@ -1000,7 +1050,7 @@ test("乌江多战法示例独立记账，复制保留全部门槛，老副本�
   assert.deepEqual(saved.tiers, draft.tiers);
   await act(ctx, {action:"mode_examples_sync"});
   await tacticModesIdle();
-  assert.equal(((await view(ctx)).examples as ModeView[]).find(m=>m.id === demo.id)?.book?.mode_version,2);
+  assert.equal(((await view(ctx)).examples as ModeView[]).find(m=>m.id === demo.id)?.book?.mode_version,3);
   const run = await runOnce(ctx, prior.id);
   assert.equal(run.status,"done");
   const legacy = calls.filter(c=>c.action === "mode_run").at(-1)!.mode as { strategies: {preset:string}[] };
@@ -1008,7 +1058,7 @@ test("乌江多战法示例独立记账，复制保留全部门槛，老副本�
   assert.equal(await bookOf(ctx,copy.id), null);
 }));
 
-test("分钟线中间缺日只暂停半路示例，补齐后恢复，例行记账不把缺行情写成零收益", async () => withRoot(async ctx => {
+test("分钟线中间缺日：半路示例不跑一年回测，但从开始记账日起分钟线齐就照常记实跑；从开始记账日起缺了就停，补齐后恢复，不把缺行情写成零收益", async () => withRoot(async ctx => {
   const first = "2025-10-03", last = "2026-12-03";
   const sessions = weekdaysBetween(null, first, last);
   let minute = sessions.filter(d => d !== "2026-10-15");
@@ -1026,8 +1076,15 @@ test("分钟线中间缺日只暂停半路示例，补齐后恢复，例行记�
   assert.equal(partial.examples_error, null);
   assert.equal(halfway(partial).last_run, null);
   assert.equal(halfway(partial).book, null);
-  assert.equal(calls.filter(c => c.action === "mode_run").length, EXAMPLES.length - 1);
+  assert.equal(calls.filter(c => c.action === "mode_run").length, EXAMPLES.length - 1, "半路示例不跑一年回测");
   for (const m of examples(partial).filter(m => m.example.key !== "wujiang_halfway")) assert.equal(m.book?.as_of, last);
+  // 缺的是 10-15，实跑账本从最近收盘日起记：那天有分钟线，照常建账、记到最近收盘日（旧工作台照旧退回随包存档）
+  const live = (await readModes(ctx)).books[halfway(partial).id];
+  assert.equal(live?.enabled, true);
+  assert.equal(live?.start, last);
+  assert.equal(live?.as_of, last);
+  assert.equal(live?.pending, null);
+  assert.ok((await act(ctx, { action: "mode_book_get", id: halfway(partial).id }) as { book: unknown }).book, "新页面读得到实跑账本");
 
   minute = sessions;
   await job();
@@ -1042,7 +1099,7 @@ test("分钟线中间缺日只暂停半路示例，补齐后恢复，例行记�
   const missing = await view(ctx);
   assert.equal(halfway(missing).last_run, null);
   assert.equal(halfway(missing).book, null);
-  const daily = examples(missing).find(m => m.example.key === "ice_relay")!;
+  const daily = examples(missing).find(m => m.example.key === "rotation")!;
   const before = calls.length;
   assert.ok((await act(ctx, { action: "mode_book_get", id: daily.id }) as { book: unknown }).book);
   assert.equal(calls.slice(before).some(c => c.action === "panel_status"), false);
@@ -1056,7 +1113,35 @@ test("分钟线中间缺日只暂停半路示例，补齐后恢复，例行记�
   assert.equal(restored.last_run?.run_id, halfway(full).last_run?.run_id);
 }));
 
-test("只启用系统示例时定时任务也标明等待原因，失败传给调度器，成功重试清除提示", async () => withRoot(async ctx => {
+test("半路示例实跑账本记着记着缺了一天分钟线：停在前一天、写明等哪天，补齐后接着记到最新", async () => withRoot(async ctx => {
+  const first = "2025-10-03";
+  let last = "2026-12-03";
+  let sessions = weekdaysBetween(null, first, last);
+  let minute = sessions.filter(d => d !== "2026-10-15");
+  fakePython({ panel_status: () => ({ ok: true, result: { first, last, ready: true, sessions, coverage: { cap: sessions, minute } } }) });
+  await act(ctx, { action: "mode_examples_sync" });
+  await tacticModesIdle();
+  const id = EXAMPLE_MODES.find(m => m.example.key === "wujiang_halfway")!.id;
+  assert.equal((await readModes(ctx)).books[id]?.as_of, last);
+  // 下一个交易日面板到了，但那天的分钟线没取到
+  last = "2026-12-04";
+  sessions = weekdaysBetween(null, first, last);
+  const out = await advanceBook(ctx, id);
+  assert.equal(out.status, "off");
+  assert.equal(out.note, "2026-12-04 的分钟行情还没取到，实跑账本等补齐后接着记");
+  const waiting = (await readModes(ctx)).books[id]!;
+  assert.equal(waiting.as_of, "2026-12-03", "停在前一天，不把缺分钟线的那天记成没触发");
+  assert.equal(waiting.pending, out.note);
+  assert.ok((await act(ctx, { action: "mode_book_get", id }) as { book: unknown }).book, "已经记下的照样能看");
+  // 补齐了接着记
+  minute = [...minute, "2026-12-04"];
+  assert.equal((await advanceBook(ctx, id)).status, "ok");
+  const done = (await readModes(ctx)).books[id]!;
+  assert.equal(done.as_of, "2026-12-04");
+  assert.equal(done.pending, null);
+}));
+
+test("只启用内置模式时定时任务也标明等待原因，失败传给调度器，成功重试清除提示", async () => withRoot(async ctx => {
   fakePython();
   await act(ctx, { action: "mode_examples_sync" });
   await tacticModesIdle();
@@ -1080,4 +1165,34 @@ test("只启用系统示例时定时任务也标明等待原因，失败传给�
   const done = await view(ctx);
   assert.equal(done.examples_error, null);
   for (const m of done.examples as ModeView[]) assert.deepEqual([m.book?.pending, m.book?.error], [null, null]);
+}));
+
+test("内置模式一版开始记实跑时是空仓的新账户：账本从面板最近收盘日起记；还没记过的老账本改到那天重来，已经在记的不动", async () => withRoot(async (ctx) => {
+  const calls = fakePython();
+  const site = ctx;
+  const [a, b] = EXAMPLE_MODES;
+  // b：上线前就有一本从 20 个交易日前倒推的老账本，这一版还没有实跑记录
+  await mutateModes(site, (s) => {
+    s.books[b!.id] = { enabled: true, start: "2026-11-05", capital: 200000, commission_bps: 2.5, slippage_pct: 0.1, enabled_at: "2026-11-05T09:00:00.000Z",
+      mode_version: null, as_of: "2026-12-03", days: 20, equity: 236000, day_pnl: null, total_pnl: null, total_pnl_pct: null, position_pct: null, holdings: null,
+      updated_at: null, error: null, pending: null, notes: [], reset: null };
+  });
+  await act(ctx, { action: "mode_examples_sync" });
+  await tacticModesIdle();
+  const books = (await readModes(site)).books;
+  for (const m of [a!, b!]) {
+    assert.equal(books[m.id]?.start, "2026-12-03", `${m.versions[0]!.name}：开始记账日 = 面板最近收盘日`);
+    const steps = calls.filter((c) => c.action === "mode_book" && (c.mode as { name?: string }).name === m.versions[0]!.spec.name);
+    assert.ok(steps.length > 0);
+    assert.deepEqual([...new Set(steps.map((c) => c.start))], ["2026-12-03"], "不从更早倒推");
+    assert.equal(steps.at(-1)!.state, null, "空仓的新账户，不接老账本的状态");
+    const plans = (await readRecords(site, m.id)).filter((r) => r.kind === "plan");
+    assert.deepEqual(plans.map((r) => r.day), ["2026-12-03"], "第一条就是开始记账那天的计划");
+  }
+  // 已经在记的：面板往后走、再同步，开始日不动
+  fakePython({}, "2026-12-04");
+  await act(ctx, { action: "mode_examples_sync" });
+  await tacticModesIdle();
+  assert.equal((await readModes(site)).books[a!.id]?.start, "2026-12-03", "在记的账本不拨回去");
+  assert.deepEqual((await readRecords(site, a!.id)).filter((r) => r.kind === "plan").map((r) => r.day), ["2026-12-03", "2026-12-04"]);
 }));
