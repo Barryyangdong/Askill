@@ -193,6 +193,40 @@ def test_explicit_falsy_args_are_not_replaced_by_defaults(monkeypatch):
         D.tdx_daily_package("2026-09-30", codes="")
 
 
+def _tdx_zip(ymd, entries):
+    """造一个只有沪深两市的盘后包：entries = [(市场, 代码, 名称字节, 收盘价)]"""
+    import io, struct, zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for market in ("sh", "sz"):
+            cod, md1 = b"", b""
+            for seq, (_, code, raw_name, close) in enumerate(e for e in entries if e[0] == market):
+                record = bytearray(150)
+                record[0:6] = code.encode("ascii")
+                record[32:34] = struct.pack("<H", seq)
+                record[40:40 + len(raw_name)] = raw_name
+                block = bytearray(512)
+                block[4:12] = struct.pack("<d", close)
+                block[12:44] = struct.pack("<4d", close, close, close, close)
+                block[56:64] = struct.pack("<Q", 100)
+                block[72:80] = struct.pack("<d", 1000.0)
+                cod, md1 = cod + bytes(record), md1 + bytes(block)
+            z.writestr(f"{market}{ymd[2:]}.cod", cod)
+            z.writestr(f"{market}{ymd[2:]}.md1", md1)
+    return buf.getvalue()
+
+
+def test_tdx_package_accepts_name_cut_mid_character_only(monkeypatch):
+    """名称太长被通达信截在半个汉字上（2022-10-13 的 508021 就是）：只多出末尾一个字节时收下截断的名称；别处有坏字节照旧报错"""
+    monkeypatch.setattr(P, "TDX_MIN_PRICED", {"sh": 1, "sz": 1, "bj": 0})
+    cut = "N国泰君安临港创新产业园".encode("gbk")[:-1]            # 最后一个汉字只剩前半个字节
+    rows = P._tdx_parse_package(_tdx_zip("20211013", [("sh", "508021", cut, 5.0), ("sz", "000001", "平安银行".encode("gbk"), 10.0)]), "20211013")
+    assert [(r["code"], r["name"]) for r in rows] == [("508021", "N国泰君安临港创新产业"), ("000001", "平安银行")]
+    broken = "平安".encode("gbk") + b"\xff\xff" + "银行".encode("gbk")   # 坏字节在中间，不是截断
+    with pytest.raises(RuntimeError, match="名称不是 GBK"):
+        P._tdx_parse_package(_tdx_zip("20211013", [("sh", "600000", broken, 5.0), ("sz", "000001", "平安银行".encode("gbk"), 10.0)]), "20211013")
+
+
 def test_tdx_package_filter_keeps_market_counts(monkeypatch):
     frame = pd.DataFrame({"market": ["sh", "sz", "sz", "bj"], "code": ["000001", "000001", "300308", "920982"], "close": [1.0, 2.0, 3.0, 4.0]})
     monkeypatch.setattr(P, "tdx_daily_package", lambda d: frame)
