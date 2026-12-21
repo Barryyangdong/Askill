@@ -42,8 +42,17 @@
 - 「我的」页面里的说法：网站 `lib/wording.ts` 的 `pick(本地, 网站)` 一律取本地那句；「仅本机」「不进入 AI」照旧。
 - 隐私：交易记录、提醒、守规矩了吗都不调 `useAiPage`；模式页只登记内置模式的规矩（公开内容）；七种 `hiddenFromAssistant` 不变，`journal_tag` 新字段 `mode_id` 随种类一起藏。
 
+## 发版前又补的
+- 搬自网站版 2.32.1–2.32.4（`1c107480`、`8ca48dab`、`5dad02de`、`cde9bfc4`）：
+  - 向导连点几档「不做」或几个仓位选项都记上：分段切换在 transition 里改状态，连点时后一下拿旧状态盖掉前一下；向导各步改成给「在最新状态上怎么改」的函数（`WizardUpdate`）。估算剩不到 0.1 万写「几乎亏光，剩不到 0.1 万」。
+  - 乌江望月 · 收盘版：一年回测照旧要整年分钟线；实跑账本只要从开始记账日起每个交易日都有分钟线（`tactics.ts` 的 `minuteGap`），缺哪天就停在前一天、写明等哪天的分钟行情，补齐后接着记。
+  - 设了「亏多少卖」，确认屏只写换上的这条止损（保存时 `tunedTactic` 就是换掉打法原来的止损），第 3 步说明照实写「换掉打法原来的止损」。
+  - 高级页、战法库和出错提示里「系统模式 / 系统示例 / 系统战法」改叫「内置」；搜索别名保留「系统模式」。「系统回测」指程序跑的标准回测，没改。
+- 本地另修：盘中版嵌进模式页时，盘中选股只写「按规矩模拟，不会真实下单」，「历史统计不代表未来收益」交给页面底部的出处那一行；「战绩」页签补上出处，三个页签都一屏一遍。
+- 网站 2.32.1 的运维命令退出修复（`web/ops.ts` 关协调层连接）本地没有这条命令，不搬。
+
 ## 检查
-- orchestrator：`npm test` 2534 例，2514 过、0 失败、20 跳过；`npm run typecheck`、`npm run lint` 无问题；API 特征快照按本地重录（`API_CHAR_UPDATE=1`）。
-- desktop：`node --test --test-concurrency=1 test/*.test.ts` 1400 例全过（含 `modes_pages_browser.test.ts` 无头浏览器那一例）；`npx tsc --noEmit` 无错；`npm run build` 通过（只有包体大于 500 kB 的老提示）。
+- orchestrator：`npm test` 2537 例，2517 过、0 失败、20 跳过；`npm run typecheck`、`npm run lint` 无问题；API 特征快照按本地重录（`API_CHAR_UPDATE=1`）。
+- desktop：`node --test --test-concurrency=1 test/*.test.ts` 1402 例全过（含 `modes_pages_browser.test.ts` 无头浏览器那一例）；`npx tsc --noEmit` 无错；`npm run build` 通过（只有包体大于 500 kB 的老提示）。
 - Python：`calc/tests backtest/tests .agents/skills/data-access/scripts/tests` 2376 例全过（`test_market_voice` 要 PATH 里有 node）；`mypy` 无问题。
-- 没做：没有启动本机服务做浏览器自查（`modes_pages_browser.test.ts` 用无头浏览器把模式各页先加载再给数据重画了一遍）。
+- 浏览器自查（本机起服务，`VRA_SCHEDULER=off`，面板是复制来的本机数据）：模式首屏；情绪轮动「今天」写「休息（行情不符合出手条件）」并逐条说明；盘中版三个页签各一遍免责；三步向导连点四档「不做」和第 3 步两项都记上，估算写「几乎亏光，剩不到 0.1 万」，确认屏只写「跌 5% 止损」；保存后模式页「今天」给预演、「战绩」正式回测跑完、「规矩」四句；「我的」四项和提醒、交易记录、守规矩了吗；旧地址 `/inbox`、`/journal/profile`、`/journal/review`、`/journal/modes`、`/modes?view=…`、`/modes/report` 都落到新页面；高级页能打开。

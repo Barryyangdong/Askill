@@ -140,7 +140,8 @@
 - 模式：首屏（选打法 → 五年体检）、模式页（今天 / 战绩 / 规矩）、三步向导，代码在 `desktop/src/verticals/finance/modes/`；后端视图 `modes_home` / `mode_today` / `mode_record` / `mode_rules` 和 `my_modes` 的 `wizard_load` / `wizard_save` / `adopt`（`orchestrator/src/finance/mode_views.ts`），实跑记录只追加带哈希链（`mode_records.ts`，数据根 `tactics/records/<模式>.jsonl`）；打法目录 `backtest/tactics/catalog.py` 由 `scripts/build_mode_catalog.py` 生成前后端两份 `modeCatalog.json`。内置模式换阵容：情绪轮动第 3 版观察中，冰点首板模式下线（后端回 `mode_retired`，前端跳回首屏）。原工作台在 `/modes/advanced`。17:50 新定时任务 `mode_plan_notice`。
 - 我的：侧栏「我的」= 我的票 / 提醒（`pages/Reminders.tsx`，收到的 / 我设的）/ 交易记录（记录、分析）/ 守规矩了吗（`/journal/plans`）；事件日历挪进「今日」；全站「记一笔 / 导入成交单」抽屉 `components/TradeEntry.tsx`；`journal_tag` 多 `mode_id`，挂了模式的买入按前一交易日计划自动核对（`journal/mode_check.ts`），持仓按模式卖法（`journal/mode_sell.ts`，视图 `mode_holdings`）。这几页都不调 `useAiPage`；模式页只登记内置模式的规矩。
 - 和网站版的差别：没有会员、名额、锁最近 3 个交易日、访客、埋点、`openToFreeAccounts`、运维命令 `ops modes examples`、使用引导和网站更新日志；我的模式本机不限个数；盘中版「今天」用本机盘中选股（网站版写「后续版本」）；本地没有资讯台和顶部导航，事件日历放「今日」，「市场资讯」照旧。
-- 检查：orchestrator 2534 例 2514 过、20 跳过、0 失败，typecheck、lint 干净；desktop 1400 例全过，打包通过；Python 2376 例全过，mypy 无问题。没有启动本机服务逐页自查。
+- 发版前又搬了网站版 2.32.1–2.32.4 的修正（向导连点、乌江收盘版按开始记账日起的分钟线记实跑、确认屏止损只写一条、高级页改叫内置），本地另修盘中版一屏只说一遍免责；详见 worklog。网站版 `078c67f5..cde9bfc4`（PR #66–#70）到这里全部核过，没搬的只有会员、运维命令和网站版本号提交。
+- 检查：orchestrator 2537 例 2517 过、20 跳过、0 失败，typecheck、lint 干净；desktop 1402 例全过，打包通过；Python 2376 例全过，mypy 无问题。本机起服务逐页自查过（向导、模式三个页签、「我的」四项、旧地址、高级页、盘中版）。
 
 ## 用户的偏好（项目主人是产品经理，用中文沟通）
 - 界面气质：扁平、极简、高级、有科技感、带一点炫酷，参考苹果和谷歌的克制；不要 AI 味（渐变铺色、光晕堆叠、emoji、胶囊按钮、仪表盘或粒子装饰、营销腔文案）。详见 `design-brief.md`。
