@@ -98,7 +98,7 @@ test("pyworker:取消 —— 排队中的直接移出,执行中的杀进程", as
     const running = new AbortController(), queued = new AbortController();
     const a = p.call({ op: "sleep", ms: 5_000 }, { timeoutMs: 10_000, signal: running.signal });
     const b = p.call({ op: "echo" }, { timeoutMs: 10_000, signal: queued.signal });
-    await new Promise(r => setTimeout(r, 50));
+    for (let i = 0; i < 200 && p.stats.queued !== 1; i++) await new Promise(r => setTimeout(r, 10));   // 等 worker 起来、第一个派出去
     assert.equal(p.stats.queued, 1);
     queued.abort();
     await assert.rejects(b, (e: unknown) => e instanceof PyWorkerError && e.code === "cancelled");

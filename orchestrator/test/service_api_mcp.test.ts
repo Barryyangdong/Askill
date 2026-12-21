@@ -321,10 +321,12 @@ for (const mode of ["pool", "process"] as const) {
     fs.writeFileSync(script, `import os,sys,time,json
 p=${JSON.stringify(pidFile)}
 def busy(mode):
-    open(${JSON.stringify(modeFile)},'w').write(mode)
-    with open(p+'.tmp','w') as f:
+    open(${JSON.stringify(modeFile)}+'.'+mode,'w').close()
+    # 几路取数同时开:临时文件各用各的,不然一个刚换走、另一个就找不到
+    tmp='%s.%d.tmp' % (p, os.getpid())
+    with open(tmp,'w') as f:
         f.write(str(os.getpid()))
-    os.replace(p+'.tmp',p)
+    os.replace(tmp,p)
     time.sleep(30)
 if '--serve' in sys.argv:
     print(json.dumps({"ready": True, "protocol": 1, "pid": os.getpid()}), flush=True)
@@ -345,7 +347,7 @@ else:
       request.end(JSON.stringify({ symbol: "300308", session: "http-dossier-cancel", llm: SYNTH_LLM }));
       await waitUntil(() => fs.existsSync(pidFile));
       pid = readTestPid(pidFile);
-      assert.equal(fs.readFileSync(modeFile, "utf8"), mode === "pool" ? "serve" : "argv", "取数没走预期的那条路径");
+      assert.deepEqual(["serve", "argv"].filter((x) => fs.existsSync(`${modeFile}.${x}`)), [mode === "pool" ? "serve" : "argv"], "取数没走预期的那条路径");
       request.destroy();
       await waitUntil(() => { try { process.kill(pid!, 0); return false; } catch { return true; } });
       assert.equal(await getDebate(ctx.dataRoot, "http-dossier-cancel"), null);
