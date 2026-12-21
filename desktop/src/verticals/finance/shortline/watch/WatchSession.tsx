@@ -26,22 +26,22 @@ interface Notice {
 }
 
 // 时段以行情服务为准。界面手动切换的盘中/收盘模式和浏览器时区都不能代替交易日历。
-function sessionNotice(data: WatchData, snapshot: boolean): Notice | null {
+function sessionNotice(data: WatchData): Notice | null {
   const { poll, board, themes } = data;
   const v = poll.data;
   const partial = board.error || themes.error;
-  if (!snapshot && (poll.error || partial)) return {
+  if (poll.error || partial) return {
     title: poll.error && !v ? "暂时无法获取盯盘行情" : "部分行情刷新失败",
     body: v ? `上次行情时间 ${v.date} ${v.clock.slice(0, 5)}，请稍后重试或查看数据与口径。` : "请检查连接后重试，已保存的看板不会丢失。",
     retry: true, warn: true,
   };
   const session = v ?? board.view ?? themes.view;
-  if (!session) return snapshot ? null : { title: "正在读取盯盘行情", body: "正在确认交易日与行情时段…" };
+  if (!session) return { title: "正在读取盯盘行情", body: "正在确认交易日与行情时段…" };
   const { trading_day, phase, quote_day, date, clock } = session;
   if (trading_day === false || phase === "weekend") return {
     title: "今日休市", body: (quote_day ? `当前行情日为 ${quote_day}。` : "暂无最近交易日的行情。") + "下个交易日 09:15 起更新。", review: quote_day,
   };
-  if (trading_day == null) return { title: "暂时无法确认交易日", body: "交易日历尚未返回，以下为常规交易时段。", warn: true, retry: !snapshot };
+  if (trading_day == null) return { title: "暂时无法确认交易日", body: "交易日历尚未返回，以下为常规交易时段。", warn: true, retry: true };
   if (phase === "pre_open") {
     const prev = v?.ladder?.sample_date;
     return { title: "盘前，今日行情尚未开始", body: "北京时间 09:15 起，各面板随报价到达陆续更新。", next: 0, review: prev && prev < date ? prev : null };
@@ -52,7 +52,7 @@ function sessionNotice(data: WatchData, snapshot: boolean): Notice | null {
   if (phase === "lunch") return { title: "午间休市", body: "保留上午行情，13:00 恢复交易与异动监测。" };
   if (phase === "closing_auction") return { title: "收盘集合竞价中", body: "异动监测已结束，15:00 收盘后保留当日行情。" };
   if (phase === "closed") return { title: "今日已收盘", body: "保留当日行情，下个交易日 09:15 起更新。", review: quote_day };
-  if (!snapshot && v && board.view && !board.view.breadth.data && !board.view.ranks.data && !v.live_now?.counts &&
+  if (v && board.view && !board.view.breadth.data && !board.view.ranks.data && !v.live_now?.counts &&
     !v.ladder?.rows.some(row => row.today && Number.isFinite(row.pct))) {
     const busy = v.updating || board.view.updating;
     return { title: busy ? "正在更新盘中行情" : "部分盘中数据尚未到达",
@@ -61,13 +61,11 @@ function sessionNotice(data: WatchData, snapshot: boolean): Notice | null {
   return null;
 }
 
-export function WatchSession({ data, refresh, snapshot = false, delayed = false }: {
-  data: WatchData; refresh?: () => void; snapshot?: boolean; delayed?: boolean;
-}) {
+export function WatchSession({ data, refresh }: { data: WatchData; refresh?: () => void }) {
   const [open, setOpen] = useState(false);
   const id = useId();
   if (data.replay || data.mode === "replay") return null;
-  const n = sessionNotice(data, snapshot);
+  const n = sessionNotice(data);
   if (!n) return null;
   const Icon = n.warn ? CircleAlert : n.next === 0 ? Sunrise : Clock3;
   return <section className="watch-session" aria-label="盯盘时段" data-warn={n.warn || undefined}>
@@ -75,8 +73,8 @@ export function WatchSession({ data, refresh, snapshot = false, delayed = false 
       <div className="ws-line">
         <Icon size={22} strokeWidth={1.7} aria-hidden />
         <div role="status">
-          <h2>{snapshot ? "快照时段 · " : delayed ? "延迟行情 · " : ""}{n.title}</h2>
-          <p>{n.body}{snapshot && " 访客快照不会自动更新。"}{delayed && " 此处时间以行情快照为准。"}</p>
+          <h2>{n.title}</h2>
+          <p>{n.body}</p>
         </div>
       </div>
       {n.next != null && <ol className="ws-steps" aria-label="开盘时序（北京时间）">

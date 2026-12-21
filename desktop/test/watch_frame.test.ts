@@ -260,13 +260,12 @@ test("回放帧：时点快照按时刻裁开，后面的时点改回待存、�
   const cut = cutIntraday(INTRADAY, 10 * 60 + 10);
   assert.deepEqual(cut.slots.map((s: { state: string }) => s.state), ["saved", "saved", "upcoming", "upcoming", "upcoming", "upcoming"]);
   assert.deepEqual(cut.checks.items, [], "没有版本的人工条件不进入回放");
-  const delayed = structuredClone(INTRADAY);
-  delayed.slots[0].snapshot.captured_at = "2026-12-02T09:38:23+08:00";
-  assert.equal(cutIntraday(delayed, 576).slots[0]?.snapshot, null);
-  assert.ok(cutIntraday(delayed, 578).slots[0]?.snapshot);
-  assert.equal(cutIntraday(delayed, 578, Date.parse("2026-12-02T09:38:22+08:00")).slots[0]?.snapshot, null);
-  assert.ok(cutIntraday(delayed, 578, Date.parse("2026-12-02T09:38:23+08:00")).slots[0]?.snapshot);
-  assert.equal(snapshotSource(delayed).marks[0], 578);
+  // 09:35 的快照 09:38 才存下：按存下的时刻算，回放到 09:38 才出现
+  const late = structuredClone(INTRADAY);
+  late.slots[0].snapshot.captured_at = "2026-12-02T09:38:23+08:00";
+  assert.equal(cutIntraday(late, 576).slots[0]?.snapshot, null);
+  assert.ok(cutIntraday(late, 578).slots[0]?.snapshot);
+  assert.equal(snapshotSource(late).marks[0], 578);
   assert.ok(cut.auction);
   assert.equal(cutIntraday(INTRADAY, 9 * 60 + 20).auction, null);
   assert.equal(INTRADAY.slots[2].state, "saved", "不改原对象");

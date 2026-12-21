@@ -148,9 +148,6 @@ test("回放条：播放 / 暂停、回到开头、1× 2× 4×、当前回放时
     const replay = { date: "2026-12-02", minute: 635, clock: "10:35", source: snapshotSource(INTRADAY), channels: ["intraday"], pinned: false };
     const props = { replay, playing: false, speed: 2, pos: 70, onToggle: noop, onRestart: noop, onSpeed: noop, onSeek: noop, onExit: noop };
     const html = wrap(createElement(ReplayBarView, props));
-    const delayed = wrap(createElement(ReplayBarView, { ...props, replay: { ...replay, source: { ...replay.source, visibleUntil: 630, label: "延迟 · 截至 10:30" } } }));
-    assert.match(delayed, /aria-valuetext="10:30"/);
-    assert.match(textOf(delayed), /延迟 · 截至 10:30/);
     const text = textOf(html);
     assert.match(text, /回放 1× 2× 4× 12-02 10:35 09:25 10:30 11:30 14:00 15:00 2 个时点快照 退出回放/);
     assert.match(html, /aria-label="播放"/);

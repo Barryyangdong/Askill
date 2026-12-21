@@ -105,7 +105,7 @@ export function useWatchSource({ date, forcedStage, boardPoll = "always", onOpen
     else if (!date && prevDate.current) replayDispatch({ type: "exit" });
     prevDate.current = date;
   }, [date, replayDispatch]);
-  const requestedMinute = useReplayStore(s => posToMinute(s.pos));
+  const minute = useReplayStore(s => posToMinute(s.pos));
   const livePoll = useWatchPoll(!date);
   const liveIntraday = useIntraday(date);
   const full = liveIntraday.st.state === "done" ? liveIntraday.st.r : null;
@@ -117,8 +117,7 @@ export function useWatchSource({ date, forcedStage, boardPoll = "always", onOpen
   const liveThemes = useWatchThemes(true, want.parts, want.allThemes);
   // 持仓读数只在本机：只在看今天、屏上有持仓面板时问
   const livePositions = useWatchPositions(!date && !replayOn && want.positions);
-  const { source } = useReplaySource(date, full, replayOn, requestedMinute, liveThemes.view);
-  const minute = Math.min(requestedMinute, source?.visibleUntil ?? Infinity);
+  const { source } = useReplaySource(date, full, replayOn, minute, liveThemes.view);
 
   const data = useMemo<WatchData>(() => {
     if (!replayOn) return { mode: "live", poll: livePoll, r: full, intraday: liveIntraday.st, board: liveBoard, themes: liveThemes, positions: livePositions, frame: null, stage: liveStage, replay: null, onOpenData };

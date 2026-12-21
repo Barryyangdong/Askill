@@ -440,7 +440,7 @@ export interface ReplayFrame {
 }
 export interface ReplayPanel { id: string; label: string; supported: boolean; reason: string | null }
 export interface ReplayIndexView { days: { date: string; frames: number; first: string | null; last: string | null; rebuilt: number }[]; panels: ReplayPanel[]; start: string }
-export interface ReplayDayView { delayed?: boolean; asOf?: string; visible_until?: string; date: string; times: string[]; rebuilt: number; panels: ReplayPanel[]; reason: string | null }
+export interface ReplayDayView { date: string; times: string[]; rebuilt: number; panels: ReplayPanel[]; reason: string | null }
 export interface ReplayFrameView {
   date: string; time: string; exact: boolean; frame: ReplayFrame; panels: ReplayPanel[];
   /** 这一分钟（含）之前的个股异动，新的在前，最多 200 条 */

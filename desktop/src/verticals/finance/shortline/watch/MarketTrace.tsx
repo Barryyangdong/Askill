@@ -21,7 +21,6 @@ export function TraceSheet({ trace, focusCodes = [], jump }: { trace: Trace; foc
     <div className="ob-line"><strong>天梯名单</strong>
       {first && last && <b className="num">{first.time}　{first.names.size} → {last.time}　{last.names.size} 只</b>}
       <span>{frames.length} 份现场快照</span>
-      {trace.delayed && <span>延迟行情</span>}
       {end !== trace.time && <button onClick={()=>setEnd(trace.time)}>恢复至 {trace.time}</button>}
     </div>
     {gaps.length>0 && <p className="text-warn" title={gaps.join("、")}>未留存天梯 {gaps.length} 分钟 · {gaps.slice(0,6).join("、")}{gaps.length>6?"…":""}</p>}
@@ -67,11 +66,7 @@ function TraceDialog({date, time, data, close}:{date:string; time:string; data:W
   const [since,setSince]=useState(Boolean(canCompare));
   const from=since && canCompare ? confirmed![1]! : tradingClock(timePos(time)-10);
   const q=useQuery({queryKey:["shortline_watch_trace",date,from,time],retry:false,queryFn:async({signal})=>{
-    const read=(a:string,b:string)=>callBackend<Trace>("/view/shortline_watch_trace?"+new URLSearchParams({date,from:a,time:b}),{signal});
-    const result=await read(from,time);
-    if(!since && result.delayed && result.time<time && result.time>="09:25")
-      return read(tradingClock(timePos(result.time)-10),result.time);
-    return result;
+    return callBackend<Trace>("/view/shortline_watch_trace?"+new URLSearchParams({date,from,time}),{signal});
   }});
   const jump=(t:string)=>{useReplayStore.getState().dispatch({type:"enter",pos:timePos(t)});close();};
   const last=q.data?.rows.at(-1)?.time;
