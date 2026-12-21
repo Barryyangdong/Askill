@@ -11,12 +11,15 @@
  * - 🔴 隐私:持仓和自选只在子进程内存里合成一个代码集合,用完就丢;个股缓存里只有按代码存的公开读数和不带代码的进度
  *   (日子、时刻、条数)。个人成交、持仓、金额都不经过这里,也不进 AI。
  * - 内存:在一个子进程里做(堆上限 PREPARE_HEAP_MB,常驻 Python 只起 1 个),和复盘补数的子进程排队(heavy_slot.ts),不同时跑;
- *   后台进程本身只留一个定时器和进度文件。
+ *   后台进程本身只留一个定时器和进度文件。每只股票取完、算完就丢,整轮不攒东西(网站版 2026-12-19 按 150 只上下跑一整轮,
+ *   堆最高约 80 MB、做完回到 44 MB,只加载模块就占 42 MB)。进度文件记着正在做哪一部分(step)和这一轮堆用到过多少(heap_mb);
+ *   子进程异常退出(堆满了、被杀)时父进程把原因、停在哪一部分记进 failure —— 子进程的报错只打在启动它的终端里,关了就没了。
  * - 只在 `scripts/start` 的独立后台进程里跑(workerOnly);进度写在 `stock-cache/prepare.json`。
  */
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import v8 from "node:v8";
 
 import { registerBackgroundService } from "../background_services.ts";
 import { fetchEndpoint, ledgerSnapshot, type ServiceContext } from "../service.ts";
@@ -30,7 +33,7 @@ import { readDaily } from "./shortline/dragon_review.ts";
 import { clockOf, fetchTodayCalendar } from "./shortline/intraday.ts";
 import { chartOf } from "./shortline/kline_chart.ts";
 import { dossierPublic, ladderDayOf, prepareMinutes, resolveWindow } from "./shortline/stock_dossier.ts";
-import { cachedNames, purgeStockCache, readPrepareState, writePrepareState, writeStockCache, type PrepareState } from "./shortline/stock_cache.ts";
+import { cachedNames, purgeStockCache, readPrepareState, writePrepareState, writeStockCache, type PrepareFailure, type PrepareState } from "./shortline/stock_cache.ts";
 import { symbolOf } from "./shortline/theme_calc.ts";
 import { warmTacticsCatalog } from "./tactics.ts";
 
@@ -110,21 +113,48 @@ export interface StockPrepareDeps {
   open?: () => boolean;
   pauseMs?: number;
   now?: () => Date;
+  /** 此刻堆用了多少 MB(测试用;默认读 V8) */
+  heap?: () => number;
+  /** 隔多久看一次堆(毫秒;测试用) */
+  heapEveryMs?: number;
 }
+
+const heapNowMb = () => v8.getHeapStatistics().used_heap_size / 1048576;
+/** 堆比上次记下的又涨了这么多(MB)就马上记一笔,免得在一部分中间撞顶时进度文件里还是这一部分开头的读数 */
+const HEAP_NOTE_STEP_MB = 32;
+const HEAP_EVERY_MS = 2_000;
 
 /** 做一轮。返回是不是全做完了(中途进了交易时段、被叫停 = false,做到哪算哪) */
 export async function prepareStocks(ctx: ServiceContext, day: string, signal: AbortSignal, deps: StockPrepareDeps = {}): Promise<boolean> {
+  const startedAt = (deps.now ?? (() => new Date()))();
+  const prev = readPrepareState(ctx);
+  // 上一次异常退出的记录照旧带着(重试做完了也看得出前面那次是怎么停的)
+  const state: PrepareState = { day, started_at: startedAt.toISOString(), counts: {},
+    ...(prev.attempts ? { attempts: prev.attempts } : {}), ...(prev.failure ? { failure: prev.failure } : {}) };
+  // 堆:隔几秒看一次、记最高值;换一部分、或比上次记下的又涨了 HEAP_NOTE_STEP_MB,就写进进度文件 ——
+  // 撞了堆上限,进程当场中止,文件里留着停在哪一部分、堆当时多大
+  const heapNow = deps.heap ?? heapNowMb;
+  let peak = 0, noted = 0;
+  const note = () => { peak = Math.max(peak, heapNow()); noted = peak; state.heap_mb = Math.round(peak); writePrepareState(ctx, state); };
+  const mark = (step: string) => { state.step = step; note(); };
+  const sampler = setInterval(() => { peak = Math.max(peak, heapNow()); if (peak - noted >= HEAP_NOTE_STEP_MB) note(); }, deps.heapEveryMs ?? HEAP_EVERY_MS);
+  sampler.unref();
+  try {
+    mark("stocks");
+    return await prepareSteps(ctx, day, signal, deps, { state, startedAt, mark, peak: () => Math.round(Math.max(peak, heapNow())) });
+  } finally { clearInterval(sampler); }
+}
+
+async function prepareSteps(ctx: ServiceContext, day: string, signal: AbortSignal, deps: StockPrepareDeps,
+  run: { state: PrepareState; startedAt: Date; mark: (step: string) => void; peak: () => number }): Promise<boolean> {
   const fetch = deps.fetch ?? fetchEndpoint;
   const now = deps.now ?? (() => new Date());
   const open = deps.open ?? (() => stockWindowOpen(now(), ctx.dataRoot));
   const pause = deps.pauseMs ?? PAUSE_MS;
   const rest = () => (pause ? new Promise((r) => setTimeout(r, pause)) : Promise.resolve());
   const going = () => !signal.aborted && open();
-  const startedAt = now();
+  const { state, startedAt, mark } = run;
   const today = clockOf(startedAt).day;
-  const prev = readPrepareState(ctx);
-  const state: PrepareState = { day, started_at: startedAt.toISOString(), counts: {}, ...(prev.attempts ? { attempts: prev.attempts } : {}) };
-  writePrepareState(ctx, state);
   const counts = state.counts!;
 
   // 1. 股票集合(只在内存里)
@@ -144,6 +174,7 @@ export async function prepareStocks(ctx: ServiceContext, day: string, signal: Ab
 
   // 2. 名字表(公开的代码 → 名字):事件日历补名字先查它
   if (going()) {
+    mark("names");
     const want = [...new Set([...followed, ...stocks])];
     const names = cachedNames(ctx);
     const missing = want.filter((s) => !names[s]);
@@ -160,10 +191,11 @@ export async function prepareStocks(ctx: ServiceContext, day: string, signal: Ab
   }
 
   // 3. 分时(一次 12 只)
-  if (going()) counts.minute = await (deps.minutes ?? prepareMinutes)(ctx, stocks, signal, now());
+  if (going()) { mark("minute"); counts.minute = await (deps.minutes ?? prepareMinutes)(ctx, stocks, signal, now()); }
 
   // 4. 整段日 K(和完整个股页同一份;已经是收盘后算的就跳过)
   counts.kline = 0;
+  if (going()) mark("kline");
   for (const s of stocks) {
     if (!going()) break;
     const sym = symbolOf(s)!;
@@ -178,6 +210,7 @@ export async function prepareStocks(ctx: ServiceContext, day: string, signal: Ab
   // 5. 档案公共部分(涨停池、题材、龙虎榜是全市场一份,前面取过以后每只只是挑出它自己的那几行)
   counts.dossier = 0;
   if (going()) {
+    mark("dossier");
     try {
       const win = await (deps.window ?? resolveWindow)(ctx, { date: day }, today, signal);
       for (const s of stocks) {
@@ -190,6 +223,7 @@ export async function prepareStocks(ctx: ServiceContext, day: string, signal: Ab
 
   // 6. 公告类:每只的预约披露、解禁、分红(快照按代码存;这一轮里已经取过的不重取)
   counts.events = 0;
+  if (going()) mark("events");
   for (const s of eventCodes) {
     if (!going()) break;
     let got = 0;
@@ -205,24 +239,29 @@ export async function prepareStocks(ctx: ServiceContext, day: string, signal: Ab
 
   // 7. 宏观日历:未来 90 天一份,事件日历不管看几天都从里面挑
   if (going()) {
+    mark("macro");
     const from = today;
     const got = await (deps.macro ?? fetchMacro)(ctx, from, addDays(from, MACRO_PREPARE_DAYS), { mode: "fresh" }, signal, now()).catch(() => ({ failed: "没取到" }));
     counts.macro = "events" in got ? got.events.length : -1;
   }
 
   // 8. 战法页的指标目录、预设、面板状态(按程序和面板的版本记住,页面打开不用再起 Python)
-  if (going()) { try { await (deps.tactics ?? warmTacticsCatalog)(ctx, signal); } catch { /* 页面打开时再问 */ } }
+  if (going()) { mark("tactics"); try { await (deps.tactics ?? warmTacticsCatalog)(ctx, signal); } catch { /* 页面打开时再问 */ } }
 
   // 9. 个股缓存收拾:几天没碰的 K 线、分时、档案删掉
+  mark("purge");
   purgeStockCache(ctx, "kline", 3 * 86_400_000);
   purgeStockCache(ctx, "minute", 3 * 86_400_000);
   purgeStockCache(ctx, "dossier", 5 * 86_400_000);
 
   const done = going();
-  writePrepareState(ctx, {
-    ...state, counts, finished_at: done ? now().toISOString() : undefined,
+  // heap_mb 是这一整轮的最高值;做完了不留 step
+  const last: PrepareState = {
+    ...state, counts, heap_mb: run.peak(), finished_at: done ? now().toISOString() : undefined,
     note: done ? `${day} 备好了 ${counts.stocks} 只股票、${counts.events} 只的公告` : `${day} 没做完(进了交易时段或被叫停),下一轮接着做`,
-  });
+  };
+  if (done) delete last.step;
+  writePrepareState(ctx, last);
   return done;
 }
 
@@ -253,23 +292,62 @@ export async function stockPrepareOnce(ctx: ServiceContext, signal: AbortSignal,
 }
 
 const CHILD = path.join(path.dirname(fileURLToPath(import.meta.url)), "stock_prepare_child.ts");
+/** 子进程报错留多少字(只用来认出退出原因) */
+const STDERR_TAIL = 16 * 1024;
 
-/** 在子进程里做一轮:做完退出、内存全还;超了堆上限、超时或被叫停,只停它自己 */
-export function prepareInChild(ctx: ServiceContext, day: string, signal: AbortSignal, heapMb = PREPARE_HEAP_MB): Promise<boolean> {
+/**
+ * 子进程异常退出的原因(给人看)。V8 撞了堆上限会先往 stderr 写 `FATAL ERROR: ... JavaScript heap out of memory` 再中止(SIGABRT)。
+ * 报错原文可能带股票代码、本机用户目录:只认几种情况,自己写的那行出错说明把 6 位以上数字和用户目录打码。
+ */
+export function failureReason(exit: { code: number | null; signal: NodeJS.Signals | null; timedOut: boolean }, stderr: string, heapMb: number): string {
+  if (/heap limit|heap out of memory|Allocation failed/i.test(stderr)) return `堆满了(上限 ${heapMb} MB)`;
+  if (exit.timedOut) return `超过 ${RUN_LIMIT_MS / 60_000} 分钟还没做完,停掉了`;
+  if (exit.signal === "SIGKILL") return "被强行终止(SIGKILL:多半是电脑内存不够,被系统杀掉)";
+  if (exit.signal) return `进程中止(${exit.signal})`;
+  const said = stderr.split("\n").reverse().find((l) => l.startsWith("[stock-prepare] "))?.slice(16)
+    .replace(/\d{6,}/g, "******").replace(/\/(?:Users|home)\/[^\s/]+/g, "~").slice(0, 160);
+  return `出错退出(退出码 ${exit.code})${said ? `:${said}` : ""}`;
+}
+
+/**
+ * 在子进程里做一轮:做完退出、内存全还;超了堆上限、超时或被叫停,只停它自己。
+ * 子进程的 stderr 照旧转到本进程的 stderr(启动的终端),同时留个尾巴:异常退出时认出原因,连同停在哪一部分、堆多大记进进度文件。
+ */
+export function prepareInChild(ctx: ServiceContext, day: string, signal: AbortSignal, opts: { heapMb?: number; script?: string; now?: () => Date } = {}): Promise<boolean> {
+  const heapMb = opts.heapMb ?? PREPARE_HEAP_MB;
   return new Promise((resolve) => {
     if (signal.aborted) { resolve(false); return; }
     const payload = JSON.stringify({ repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot, python: ctx.python });
     // 常驻 Python 只起 1 个:一只接一只取,多了只占内存
-    const child = spawn(process.execPath, [`--max-old-space-size=${heapMb}`, CHILD, payload, day], { stdio: ["ignore", "ignore", "inherit"], env: { ...process.env, VRA_PYWORKER_SIZE: "1" } });
+    const child = spawn(process.execPath, [`--max-old-space-size=${heapMb}`, opts.script ?? CHILD, payload, day], { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, VRA_PYWORKER_SIZE: "1" } });
+    let tail = "";
+    child.stderr?.on("data", (c: Buffer) => {
+      try { process.stderr.write(c); } catch { /* 写不了终端也照样收 */ }
+      tail = (tail + c.toString("utf8")).slice(-STDERR_TAIL);
+    });
+    let timedOut = false;
     const stop = () => { child.kill("SIGTERM"); setTimeout(() => child.kill("SIGKILL"), 5_000).unref(); };
-    const limit = setTimeout(stop, RUN_LIMIT_MS);
+    const limit = setTimeout(() => { timedOut = true; stop(); }, RUN_LIMIT_MS);
     limit.unref();
     signal.addEventListener("abort", stop, { once: true });
-    child.once("error", () => { clearTimeout(limit); resolve(false); });
-    child.once("exit", (code) => {
+    child.once("error", () => { clearTimeout(limit); signal.removeEventListener("abort", stop); resolve(false); });
+    // close 在 stderr 读完以后才来(exit 可能先于最后几行报错)
+    child.once("close", (code, sig) => {
       clearTimeout(limit);
       signal.removeEventListener("abort", stop);
-      if (code !== 0 && code !== 2) console.error(`[stock-prepare] ${day} 子进程异常退出(${code ?? "被终止"}),已存的读数留着,下一轮再试`);
+      // 后台进程自己在停(关掉、重启):不算子进程出了问题;超时是本进程叫停的,子进程按「没做完」退(2),也记下
+      if (((code !== 0 && code !== 2) || timedOut) && !signal.aborted) {
+        const state = readPrepareState(ctx);
+        const ran = state.day === day;
+        const failure: PrepareFailure = {
+          day, at: (opts.now?.() ?? new Date()).toISOString(),
+          ...(ran && state.step ? { step: state.step } : {}), ...(ran && typeof state.heap_mb === "number" ? { heap_mb: state.heap_mb } : {}),
+          limit_mb: heapMb, exit: sig ?? String(code), reason: failureReason({ code, signal: sig, timedOut }, tail, heapMb),
+        };
+        writePrepareState(ctx, { ...state, failure });
+        console.error(`[stock-prepare] ${day} 子进程异常退出(${failure.exit}):${failure.reason};停在 ${failure.step ?? "开头"},`
+          + `堆 ${failure.heap_mb ?? "?"} MB / 上限 ${heapMb} MB。已存的读数留着,下一轮再试`);
+      }
       resolve(code === 0);
     });
   });

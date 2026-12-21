@@ -8,9 +8,9 @@ test("盯盘时段依据交易日历和服务端时钟，解释盘前、竞价�
     const { WatchSession } = await r.load("/src/verticals/finance/shortline/watch/WatchSession.tsx");
     const { MemoryRouter } = await r.load("react-router-dom");
     const base = { phase: "pre_open", clock: "00:03:00", date: "2026-10-12", quote_day: "2026-10-12", trading_day: true, ladder: { sample_date: "2026-10-09", rows: [] } };
-    const draw = (props = {}, extra = {}, options = {}) => {
+    const draw = (props = {}, extra = {}) => {
       const data = { mode: "live", poll: { data: { ...base, ...props } }, board: { view: { breadth: { data: {} }, ranks: { data: null } } }, themes: {}, ...extra };
-      return r.html(() => createElement(MemoryRouter, {}, createElement(WatchSession, { data, refresh() {}, ...options })), {});
+      return r.html(() => createElement(MemoryRouter, {}, createElement(WatchSession, { data, refresh() {} })), {});
     };
     const pre = draw();
     assert.match(textOf(pre), /盘前，今日行情尚未开始/);
@@ -34,7 +34,5 @@ test("盯盘时段依据交易日历和服务端时钟，解释盘前、竞价�
     assert.match(textOf(draw({}, { poll: { error: "连接超时" } })), /暂时无法获取盯盘行情.*重新获取/);
     assert.match(textOf(draw({}, { poll: { error: "超时", data: base } })), /部分行情刷新失败/);
     assert.match(textOf(draw({ phase: "morning" }, { board: { view: { breadth: { data: null }, ranks: { data: null } } } })), /盘中数据尚未到达/);
-    assert.match(textOf(draw({}, {}, { snapshot: true })), /快照时段.*不会自动更新/);
-    assert.match(textOf(draw({}, {}, { delayed: true })), /延迟行情.*以行情快照为准/);
   });
 });

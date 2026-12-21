@@ -1,20 +1,20 @@
 /**
  * 命令面板的候选（纯数据，单测可跑）：页面、命令，以及「敲日期直接跳」。
- * 个股、题材、人物在组件里取（要请求后端 / 读题材库）。
+ * 个股、题材、游资在组件里取（要请求后端 / 读题材库）。
  */
 import type { CommandItem } from "../../../core/lib/commandSearch.ts";
 import { NAV_SECTIONS, sectionPages, type NavSection } from "./nav.ts";
 
-export const GROUPS = { recent: "最近", stock: "个股", theme: "题材", person: "人物", page: "页面", command: "命令" } as const;
+export const GROUPS = { recent: "最近", stock: "个股", theme: "题材", person: "游资", page: "页面", command: "命令" } as const;
 export const GROUP_ORDER: string[] = [GROUPS.recent, GROUPS.stock, GROUPS.theme, GROUPS.person, GROUPS.page, GROUPS.command];
 
 /** 页面名的拼音首字母（没有拼音库：手写一份，页面就这么多）。改了导航里的名字要跟着改，测试守着每页都有。 */
 const PINYIN: Record<string, string> = {
-  盯盘: "dp dingpan", 市场资讯: "sczx zixun kx kuaixun 快讯 xxt 消息台 dianbao 电报", 今日速览: "jrsl sulan ssbk 随身看板 shouji 手机", 今日: "jr jinri", 盯盘回看: "dphk jjypz jingjia 竞价与盘中",
+  盯盘: "dp dingpan", 专属盯盘: "zsdp zhuanshudingpan 固定名单 题材联动 盯盘计划", 市场资讯: "sczx zixun kx kuaixun 快讯 xxt 消息台 dianbao 电报", 今日速览: "jrsl sulan ssbk 随身看板 shouji 手机", 今日: "jr jinri", 盯盘回看: "dphk jjypz jingjia 竞价与盘中",
   盘面: "pm panmian", 题材: "tc ticai", "AI 解读": "aijd jiedu rb zb 日报 周报", 历史与统计: "lsytj tj tongji",
   个股: "gg gegu hq gghq 行情", 产业链: "cyl chanye tcycy",
   交易模式: "我的模式 jyms wdms ms msyj moshi 模式研究 账本 记账 模拟盘", "AI 回测": "aihc huice hc lsyz lssy 历史验证",
-  资料库: "zlk ziliao ybzl 研报", 游资: "yz youzi 游资人物 游资案例 人物档案 盲练 打法 历史案例", 选手: "xs xuanshou",
+  资料库: "zlk ziliao ybzl 研报", 游资: "yz youzi rw 人物 游资人物 游资案例 人物档案 盲练 打法 历史案例", 选手: "xs xuanshou rw 人物",
   我的股票: "wdgp zxycc zixuan chicang 自选 持仓", 交易日志: "jyrz", 观察条件: "gcjh", 事件日历: "sjrl",
   设置: "sz shezhi jrai 接入AI",
 };
@@ -45,12 +45,14 @@ const EXTRA_PAGES: { to: string; label: string; sub?: string; keywords: string[]
   { to: "/modes?lib=preset", label: "预设战法", sub: "交易模式", keywords: ["战法库", "zfk", "zhanfa", "zf", "tjsx", "tiaojian", "条件筛选", "xuangu", "选股", "jdzf", "经典战法", "战法回测", "规则回测"] },
   { to: "/modes?preset=first_board", label: "首板回测", sub: "交易模式 · 预设", keywords: ["sbhc", "首板战法", "首板回测", "first_board"] },
   { to: "/modes?new=1", label: "新建战法", sub: "交易模式", keywords: ["xjzf", "xinjian", "xzzf", "新增战法", "写战法"] },
+  { to: "/modes?pane=daily&compare=books", label: "多模式持续验证", sub: "交易模式", keywords: ["dmscxyz", "双账本", "多模式对照", "模拟账本对比"] },
   { to: "/notes", label: "研究记录", sub: "资料库", keywords: ["yjjl", "biji", "笔记"] },
   { to: "/my-stocks?tab=all", label: "我的股票 · 总览", sub: "我的", keywords: ["wdgpzl", "zl", "zonglan", "总览"] },
   { to: "/my-stocks?tab=hold&entry=1", label: "记一笔", sub: "我的股票 · 持仓", keywords: ["jyb", "jiyibi", "记账", "买入", "卖出", "成交"] },
   { to: "/observations?due=1", label: "到期的观察条件", sub: "观察条件", keywords: ["dqdgctj", "gctj", "panding", "判定", "判据", "观察计划", "到期"] },
   { to: "/observations?new=1", label: "新建观察条件", sub: "观察条件", keywords: ["xjgctj", "tixing", "涨停提醒", "跌停提醒", "提醒我", "观察计划"] },
   { to: "/calendar", label: "题材催化与事件", sub: "事件日历", keywords: ["tccuihua", "cuihua", "催化", "解禁", "jiejin", "会议", "宏观"] },
+  { to: "/journal/profile", label: "个人交易分析报告", sub: "交易日志", keywords: ["grjyfxbg", "grbg", "交易模式识别", "年度报告", "战法对照", "个人报告"] },
   { to: "/journal/review", label: "哪里亏的", sub: "交易日志", keywords: ["nlkd", "kuisun", "亏损", "复查"] },
   { to: "/journal/plans", label: "按计划了吗", sub: "交易日志", keywords: ["ajhlm", "jihua", "纪律", "计划"] },
   { to: "/settings?section=data", label: "数据与更新", sub: "设置", keywords: ["sjygx", "更新", "升级", "旧版导入", "监测", "gx"] },

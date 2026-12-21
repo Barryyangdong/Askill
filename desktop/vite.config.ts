@@ -182,7 +182,9 @@ export default defineConfig({
   server: {
     watch: { ignored: ["**/public", "**/public/**"] },
     fs: { allow: [here, path.join(repoRoot, "orchestrator/src/finance/market_symbol.ts"), path.join(repoRoot, "orchestrator/src/finance/readContestDay.js"), path.join(repoRoot, "orchestrator/src/finance/player_digest.ts"),
-      path.join(repoRoot, "orchestrator/src/finance/contest_page_script.ts")] },
+      path.join(repoRoot, "orchestrator/src/finance/contest_page_script.ts"),
+      // 交易日志的导入复盘、个人报告与服务端共用同一套取整和求和（journal/importReviewModel.ts、tradeProfile.ts）
+      path.join(repoRoot, "orchestrator/src/finance/journal/num.ts")] },
     // 🔴 必须写死 IPv4:默认 localhost 在本机解析成 [::1],而后端绑的是 127.0.0.1,对不上会 502
     host: listenHost(exposure, "dev"),
     port: uiPort,

@@ -66,6 +66,8 @@
 .tw-rules { border-top:1px solid var(--mw-line); padding-top:16px }
 .tw-actions { float:right; margin:-3px 0 4px 8px }
 .tw-runs .tch-history { margin-top:10px; padding-top:10px }
+.tw-runs > header h3 { margin-right:auto }
+.tw-runs > section[aria-label="多战法回测对比"] { margin-top:10px }
 .tw-runs > small { margin-top:12px }
 .tw-recent { border-top:1px solid var(--mw-line); margin-top:12px; padding-top:10px }
 .tw-recent header span { color:var(--mw-muted); font-size:12px }

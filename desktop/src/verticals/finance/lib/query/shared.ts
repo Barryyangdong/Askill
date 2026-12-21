@@ -33,7 +33,7 @@ export const myReportsQuery = () => ({
   staleTime: MIN5,
 });
 
-/** 游资大厅：游资页、侧栏「人物」和命令面板是同一份 */
+/** 游资大厅：游资页、侧栏「游资」和命令面板是同一份 */
 export const mentorHallQuery = {
   queryKey: queryKeys.kb.any("mentor-hall"),
   queryFn: ({ signal }: { signal: AbortSignal }) => worldApi.hall(signal),

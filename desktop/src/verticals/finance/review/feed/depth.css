@@ -12,11 +12,11 @@
 }
 .review-feed:has(> .feed-depth) .feed-bar-conclusion {font-size:13px;text-overflow:ellipsis}
 .review-feed:has(> .feed-depth) .feed-bar-core {gap:0}
-.review-feed:has(> .feed-depth) .feed-bar-core>div {padding:0 10px;border-inline-start:1px solid hsl(var(--line))}
+.review-feed:has(> .feed-depth) .feed-bar-core>.feed-bar-cell {padding:0 10px;border-inline-start:1px solid hsl(var(--line))}
 .review-feed:has(> .feed-depth) .feed-bar-core dd {font-size:14px}
 .review-feed:has(> .feed-depth) .feed-bar-progress {color:hsl(var(--text-3));font-size:11px}
 .review-feed:has(> .feed-depth) .feed-bar-line {background:hsl(var(--accent)/.35)}
-.review-feed:has(> .feed-depth) .feed-nav a {
+.review-feed:has(> .feed-depth) .feed-nav a[data-nav] {
   padding-inline:clamp(6px,.69cqi,16px);height:35px;gap:5px;font-size:var(--depth-title);
 }
 .review-feed:has(> .feed-depth) .feed-nav-dot {width:5px;height:5px}
@@ -141,14 +141,14 @@
   .feed-depth .exchange-row .text-caption {font-size:11px}
   .review-feed:has(> .feed-depth) .feed-bar-core {display:none}
   .review-feed:has(> .feed-depth) .feed-bar-progress {margin-left:auto}
-  .review-feed:has(> .feed-depth) .feed-nav a {height:38px}
+  .review-feed:has(> .feed-depth) .feed-nav a[data-nav] {height:38px}
 }
 
 /* 仅在常规复盘按板数排横行，股票名和首次封板时间不受梯队数影响。 */
 .feed-depth #review-ladder > header .panel-actions {flex:none}
 .feed-depth #review-ladder > header .co-open {min-height:26px;padding-block:3px}
 @media (max-width:540px) {
-  .feed-depth #review-ladder > header:has(.co-open) > span {display:none}
+  .feed-depth #review-ladder > header > span:has(~ * .co-open) {display:none}
 }
 .feed-depth [data-panel="relay.ladder"] .ladder-grid {display:grid;grid-template-columns:minmax(0,1fr);overflow:visible}
 .feed-depth [data-panel="relay.ladder"] .ladder-col {

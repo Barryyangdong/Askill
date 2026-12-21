@@ -86,3 +86,17 @@ cmp .local/tactic-history-check.json desktop/src/verticals/finance/tactics/tacti
 ```
 
 更新时将截止日改为最新完整收盘交易日，移除 `--out` 后写入前端快照。`--annual` 额外打印各次复测明细，生成文件始终含年度、近期和滑点对照。遇到规则变更、行情缺口或收益转负时保留真实结果，勿针对单条战法改变统计起点、费用或填补虚构曲线。快照中的 `snapshot_id`、`rules_hash` 和预设规则可供核对，无个人账户、订单、成交清单或本机路径。
+
+### 同步交易日志的预设候选
+
+先用同一份公开行情更新战法库，再运行以下命令。两份快照的起止日期、交易日历、规则指纹和行情版本须一致。报告仅对照前一交易日的排名，快照首日没有前序记录，末日收盘后才入选的候选不计入。
+
+同一股票可以出现在多套预设中。候选只表示重合，不回写个人标注，不代表模拟买单成交或用户执行了该战法。缺少个股指标可能影响入选，未重合不能据此排除某种打法。
+
+```sh
+.venv/bin/python scripts/build_journal_signals.py --as-of 2026-12-18
+.venv/bin/python -m pytest backtest/tests/test_journal_signals.py backtest/tests/test_tactic_history.py -q
+node --test --test-concurrency=1 desktop/test/trade_profile.test.ts
+```
+
+入场前行情（`journal_entry` 视图）从本机数据目录下的 `tactics/panel` 读取。检查 `meta.json` 的交易日和派生日线文件，滚动年度的首个入场日前还需五个连续交易日。面板还没建好时，报告仍可对照战法，个股走势、入场位置和情绪会标明缺失。战法面板更新后刷新交易日志即可。

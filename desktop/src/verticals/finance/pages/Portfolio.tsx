@@ -114,7 +114,7 @@ export function holdingContextLine(h: Holding): string {
 }
 
 export function PortfolioStart({ onOpen }: { onOpen: () => void }) {
-  return <TradingGuide kind="positions" title="还没有持仓记录" note={<>持仓、成本和盈亏只存在这台电脑上，不发给 AI。<br />批量导入 CSV 流水无需 AI。<br />选择「从截图或表格导入」时，文件交给 AI 识别，核对后手动确认才保存。</>}>
+  return <TradingGuide kind="positions" title="还没有持仓记录" note={<>持仓、成本和盈亏只存在这台电脑上，不发给 AI。<br />批量导入 Excel 或 CSV 成交单无需 AI。<br />选择「从截图或表格导入」时，文件交给 AI 识别，核对后手动确认才保存。</>}>
     <Button variant="primary" icon={<Plus />} onClick={onOpen}>记期初持仓或导入</Button>
   </TradingGuide>;
 }

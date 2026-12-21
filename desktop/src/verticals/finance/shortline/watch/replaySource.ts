@@ -15,7 +15,7 @@ import { callBackend } from "@/lib/backend";
 import { queryKeys } from "@/lib/query/keys";
 import { cleanReason } from "../api";
 import type { BackfillResult, IntradayResult, ReplayDayView, WatchThemesView } from "../watchTypes";
-import { clockOf, cutIntraday, minuteOf, minuteSource, parseFrameTimes, parseFrameView, snapshotSource, type ReplaySource } from "./replay";
+import { clockOf, minuteSource, parseFrameTimes, parseFrameView, snapshotSource, type ReplaySource } from "./replay";
 
 export const REPLAY_SOURCE_KIND: "snapshots" | "minutes" = "minutes";
 export const REPLAY_FRAMES_PATH = "/view/shortline_watch_replay";
@@ -35,15 +35,12 @@ export function useReplaySource(date: string | null, intraday: IntradayResult | 
   const on = enabled && minutes && Boolean(day);
   const index = useQuery<ReplayDayView>({
     queryKey: queryKeys.market.watch("replay", day ?? "today"), enabled: on, staleTime: 60_000, retry: false,
-    refetchInterval: q => q.state.data?.delayed ? 60_000 : false,
     queryFn: ({ signal }) => callBackend<ReplayDayView>(`${REPLAY_FRAMES_PATH}?date=${encodeURIComponent(day!)}`, { signal }),
   });
   const times = useMemo(() => parseFrameTimes(index.data), [index.data]);
-  const limit = minuteOf(index.data?.visible_until);
-  const asOf = index.data?.asOf;
-  const clock = clockOf(Math.min(limit ?? Infinity, Math.floor(minute)));
+  const clock = clockOf(Math.floor(minute));
   const frameQuery = (time: string, wanted: boolean) => ({
-    queryKey: queryKeys.market.watch("replay", day ?? "today", time, asOf ?? ""), enabled: on && wanted && times.some(t => t <= time), staleTime: Infinity, retry: false,
+    queryKey: queryKeys.market.watch("replay", day ?? "today", time), enabled: on && wanted && times.some(t => t <= time), staleTime: Infinity, retry: false,
     queryFn: ({ signal }: { signal: AbortSignal }) => callBackend<unknown>(`${REPLAY_FRAMES_PATH}?date=${encodeURIComponent(day!)}&time=${encodeURIComponent(time)}`, { signal }),
   });
   const frame = useQuery({ ...frameQuery(clock, true), placeholderData: keepPreviousData });
@@ -57,12 +54,10 @@ export function useReplaySource(date: string | null, intraday: IntradayResult | 
   const rebuilt = index.data?.rebuilt ?? 0;
   const source = useMemo<ReplaySource | null>(() => {
     if (!enabled || (on && index.isPending)) return null;
-    const visible = intraday && limit != null && asOf ? cutIntraday(intraday, limit, Date.parse(asOf)) : intraday;
-    const base = minutes && day && times.length
-      ? minuteSource(day, times, visible, loaded?.date === day && !frame.isPlaceholderData ? loaded : null, { rebuilt, liveThemes, frozen })
-      : visible ? snapshotSource(visible) : null;
-    return base && limit != null ? { ...base, visibleUntil: limit, label: "延迟 · 截至 " + clockOf(limit) } : base;
-  }, [enabled, on, index.isPending, limit, asOf, minutes, day, times, intraday, loaded, frame.isPlaceholderData, rebuilt, liveThemes, frozen]);
+    return minutes && day && times.length
+      ? minuteSource(day, times, intraday, loaded?.date === day && !frame.isPlaceholderData ? loaded : null, { rebuilt, liveThemes, frozen })
+      : intraday ? snapshotSource(intraday) : null;
+  }, [enabled, on, index.isPending, minutes, day, times, intraday, loaded, frame.isPlaceholderData, rebuilt, liveThemes, frozen]);
   const empty = on && index.isSuccess && !times.length ? index.data?.reason ?? `${day} 没有留下回放帧` : null;
   return { source, empty, error: minutes && index.isError ? `分钟帧没取到（${cleanReason(index.error instanceof Error ? index.error.message : String(index.error)) || "原因不明"}），先用时点快照回放` : null };
 }

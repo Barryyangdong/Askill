@@ -312,10 +312,10 @@ function ObservationPlan() {
         {tpl.metric && <details className="rounded-lg bg-layer px-3 py-2 text-2">
           <summary className="cursor-pointer">
             <span className="font-medium text-1">如何收到提醒</span>
-            <span className="ml-2">命中后查看站内收件箱</span>
+            <span className="ml-2">命中后在「提醒」里查看</span>
           </summary>
           <p className="mt-2">保存后，在下方条件卡片的「最近核对」查看进度。已判定的条件可在「全部」中查看。</p>
-          <p className="mt-1">请保持本机程序运行，在本页上方的「后台监测」点「开启」。命中消息可在<Link className={LINK} to="/inbox">站内收件箱</Link>查看。</p>
+          <p className="mt-1">请保持本机程序运行，在本页上方的「后台监测」点「开启」。命中消息可在<Link className={LINK} to="/inbox">提醒</Link>里查看。</p>
         </details>}
       </fieldset>
       <label className="grid gap-1 text-xs sm:col-span-2">观察什么<textarea ref={statementInput} required maxLength={1000} placeholder={tpl.hint} className={control} value={hide ? "••••" : statement} readOnly={hide} onChange={(e) => update({ statement: e.target.value })} /></label>

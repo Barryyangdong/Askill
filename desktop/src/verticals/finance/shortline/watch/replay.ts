@@ -105,7 +105,6 @@ export interface ReplayFrame {
 /** 后端分钟帧（形状照后端 watch_replay.ts 的 ReplayFrame） */
 export type MinuteFrame = ServerFrame;
 export interface ReplaySource {
-  visibleUntil?: number;
   /** snapshots = 时点快照；minutes = 后端的分钟帧 */
   kind: "snapshots" | "minutes";
   date: string;
@@ -138,8 +137,8 @@ function capturedMinute(r: IntradayResult, s: IntradayResult["auction"]) {
   const minutes = Math.floor((captured - Date.parse(`${r.date}T00:00:00+08:00`)) / 60000);
   return minutes >= 0 && minutes < 1440 ? Math.max(minutes, minuteOf(s.slot) ?? 0) : null;
 }
-export function cutIntraday(r: IntradayResult, minute: number, asOf = Infinity): IntradayResult {
-  const eligible = (s: IntradayResult["auction"]) => s != null && (capturedMinute(r, s) ?? Infinity) <= minute && Date.parse(s.captured_at) <= asOf;
+export function cutIntraday(r: IntradayResult, minute: number): IntradayResult {
+  const eligible = (s: IntradayResult["auction"]) => s != null && (capturedMinute(r, s) ?? Infinity) <= minute;
   const slots = r.slots.map(s => s.state === "saved" && eligible(s.snapshot) ? s
     : { ...s, state: "upcoming" as const, reason: null, snapshot: null });
   const auction = eligible(r.auction) ? r.auction : null;

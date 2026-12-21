@@ -50,7 +50,7 @@ test("打标:和来源同名的公司不按正文匹配;ST 前缀去掉后按全
   const t = tagItem(item({ title: "东方财富网讯 某某公告", content: "某某重组" }), dict);
   assert.deepEqual(t.stocks, []);
   assert.deepEqual(buildDict({ themes: [], stocks: [["sh600123", "*ST海越"]] }).names.get("海越"), undefined, "两个字的名字不按正文匹配");
-  assert.equal(buildDict({ themes: [], stocks: [["sh600123", "*ST中华"]] }).codes.get("600123"), "中华");
+  assert.equal(buildDict({ themes: [], stocks: [["sh600123", "*ST中华"]] }).codes.get("600123"), "*ST中华", "显示的名字留着 ST");
 });
 
 test("跨轮合并:同 id 更新;别的源 30 分钟内相似的并进早的那条", () => {

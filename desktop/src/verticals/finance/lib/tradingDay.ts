@@ -329,6 +329,7 @@ export function usePageTradingDay(): TradingDay {
  */
 export type TradingDayScope = "review" | "watch";
 export function tradingDayScope(path: string): TradingDayScope | null {
+  if (path === "/watch/personal") return null; // 专属盯盘自己选留存的观察日
   if (path === "/watch" || path.startsWith("/watch/")) return "watch";
   if (path === "/shortline" || path.startsWith("/shortline/")) return "review";
   return null;
@@ -349,7 +350,7 @@ let lastScope: TradingDayScope | null = typeof window === "undefined" ? null : t
 
 /** 认交易日的页面：只在这些地址上读写 `?date=` / `?mode=` */
 export function tradingDayPath(path: string): boolean {
-  return path === "/shortline" || path.startsWith("/shortline/") || path === "/watch" || path.startsWith("/watch/");
+  return tradingDayScope(path) !== null;
 }
 
 /**

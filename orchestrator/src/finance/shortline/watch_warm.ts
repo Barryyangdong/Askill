@@ -30,6 +30,7 @@ import type { ServiceContext } from "../../service.ts";
 import { snapshots } from "../../snapshots.ts";
 import { clockOf } from "./intraday.ts";
 import { tickMarket } from "./market_scan.ts";
+import { schedulePersonalWatches } from "./personal_watch.ts";
 import { markLocalWarm, warmElsewhere, warmIsLocal, warmOwnerFile } from "./monitor_state.ts";
 import { phaseOf, type Phase } from "./watch.ts";
 import { shortlineWatchBoard, type WatchBoardView } from "./watch_board.ts";
@@ -155,6 +156,8 @@ export async function warmOnce(ctx: ServiceContext, signal: AbortSignal, deps: W
   await publishShared(root, "theme-days", cfg, sharedThemeDays(ctx, board.date));
   // 改过盯盘规则的用户:按各自的规则另算一份(只读不取、不落盘,取到的数据和上面那份共用)
   if (deps.lanes !== false && backgroundInSeparateProcess()) await warmLanes(ctx, signal, cfg, board.date, deps).catch(() => {});
+  // 专属盯盘：有开着的计划才核对，沿用上面这一轮全市场扫描，不等它
+  if (trading === true) schedulePersonalWatches(ctx, signal);
   const pending = hasPending(board) || hasPending(themes);
   const delay = warmDelay(phase, trading);
   // 连着「正在取」最多快看一分钟(题材名单这种要一两分钟才建好的,之后照常节拍,不一直空转算)

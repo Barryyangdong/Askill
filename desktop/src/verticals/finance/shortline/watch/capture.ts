@@ -132,7 +132,10 @@ async function embeddedFonts(used: Set<string>): Promise<string> {
     if (!m || m[2]!.startsWith("data:")) { out.push(rule.cssText); return; }
     try {
       const base = rule.parentStyleSheet?.href ?? location.href;
-      const res = await fetch(new URL(m[2]!, base).href);
+      // 只取本页同源的字体文件：截图不往别的网站发请求，别家的字体就用系统字体
+      const url = new URL(m[2]!, base);
+      if (url.origin !== location.origin) return;
+      const res = await fetch(url.href);
       if (!res.ok) return;
       const data = await blobToDataUrl(await res.blob());
       out.push(rule.cssText.replace(m[0], `url("${data}")`));

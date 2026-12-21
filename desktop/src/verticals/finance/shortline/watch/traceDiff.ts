@@ -1,7 +1,7 @@
 import { clockOf, minuteOf, minuteToPos, posToMinute } from "./replay.ts";
 
 export interface TraceFrame { time: string; at: string; stocks: [string, string][] }
-export interface Trace { date: string; from: string; time: string; rows: TraceFrame[]; delayed?: boolean }
+export interface Trace { date: string; from: string; time: string; rows: TraceFrame[] }
 export const timePos = (time: string) => minuteToPos(minuteOf(time) ?? 0);
 export const tradingClock = (pos: number) => clockOf(posToMinute(pos));
 export const categories = ["有变化", "新进", "离开", "中途变化", "均在列"];

@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -143,6 +144,8 @@ function GroupReview({ day, group, saved, revealInitially }: { day: string; grou
     <div className="co-line co-actions">
       <p>{saved ? <span role="status" className="co-saved"><CheckCircle2 size={15} aria-hidden />已保存 · {criteria[saved.criterion]}</span>
         : canCompare ? "回看历史日期，可直接查看结果，无需先保存。" : "自建题材请先保存名单和理由，再核对次日结果。"}</p>
+      <Link className="co-button" to="/watch/personal" state={{watchDraft:{name:group.name,origin:day+" 复盘名单",
+        stocks:group.members.map(({code,name})=>({code,name}))}}}>带到专属盯盘 <ArrowRight size={14} aria-hidden /></Link>
       {canCompare && <button type="button" className="co-button" aria-expanded={reveal} aria-controls={regionId} onClick={() => show(!reveal)}>
         {reveal ? "收起次日结果" : <>查看次日结果 <ArrowRight size={14} aria-hidden /></>}
       </button>}

@@ -46,6 +46,7 @@ export const router = createBrowserRouter([
       { path: workspaceRoute("/workbench"), lazy: async () => ({ Component: (await import("@/pages/Workbench")).Workbench }) },
       { path: workspaceRoute("/observations"), lazy: async () => ({ Component: (await import("@/pages/Observations")).Observations }) },
       { path: workspaceRoute("/watch"), lazy: async () => ({ Component: (await import("@/pages/Watch")).Watch }) },
+      { path: workspaceRoute("/watch/personal"), lazy: async () => ({ Component: (await import("@/pages/PersonalWatch")).PersonalWatch }) },
       // 竞价与盘中（盯盘回看）：和盯盘同一个组件，地址写死(不用 :tab)，侧栏高亮盯盘
       { path: workspaceRoute("/watch/intraday"), lazy: async () => ({ Component: (await import("@/pages/Watch")).Watch }) },
       // 今日看板：盯盘页的全屏看板（盯盘页吸顶条「沉浸式 F」进入）

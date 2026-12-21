@@ -8,7 +8,7 @@ import { ChevronLeft, ChevronRight, Pause, Play, SkipBack, X } from "lucide-reac
 import { tradingDayActions } from "@/lib/tradingDay";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 import type { WatchReplayInfo } from "./WatchData";
-import { REPLAY_LENGTH, REPLAY_CLOSE, REPLAY_SPEEDS, clockOf, frameIndexAt, minuteToPos, posToMinute, REPLAY_LUNCH_START } from "./replay";
+import { REPLAY_LENGTH, REPLAY_SPEEDS, clockOf, frameIndexAt, minuteToPos, posToMinute, REPLAY_LUNCH_START } from "./replay";
 import { useReplayStore } from "./stores";
 
 const TICK_MS = 250;
@@ -35,8 +35,6 @@ export function ReplayBarView({ replay, playing, speed, pos, compact, onToggle, 
   replay: WatchReplayInfo; playing: boolean; speed: number; pos: number; compact?: boolean;
   onToggle: () => void; onRestart: () => void; onSpeed: (speed: number) => void; onSeek: (pos: number) => void; onExit: () => void;
 }) {
-  const limit = minuteToPos(replay.source?.visibleUntil ?? REPLAY_CLOSE);
-  pos = Math.min(pos, limit);
   const minute = posToMinute(pos);
   const marks = replay.source?.marks ?? [];
   const previous = marks[frameIndexAt(marks, minute - 1)];
@@ -69,7 +67,7 @@ export function ReplayBarView({ replay, playing, speed, pos, compact, onToggle, 
           <i className="watch-replay-lunch" style={{ left: pct(minuteToPos(REPLAY_LUNCH_START)) }} title="午休（11:30–13:00）跳过" />
           {marks.map(m => <i key={m} className="watch-replay-mark" style={{ left: pct(minuteToPos(m)) }} />)}
         </div>
-        <input type="range" min={0} max={REPLAY_LENGTH} step={1} value={Math.floor(pos)} onChange={e => onSeek(Math.min(limit, Number(e.target.value)))}
+        <input type="range" min={0} max={REPLAY_LENGTH} step={1} value={Math.floor(pos)} onChange={e => onSeek(Number(e.target.value))}
           aria-label="回放时间轴" aria-valuetext={clockOf(minute)} />
         {!compact && <div className="watch-replay-labels num" aria-hidden="true">{LABELS.map(l => {
           const [h, mm] = l.split(":").map(Number);
@@ -89,12 +87,6 @@ export function ReplayBarView({ replay, playing, speed, pos, compact, onToggle, 
 export function ReplayBar({ replay, compact }: { replay: WatchReplayInfo; compact?: boolean }) {
   const { playing, speed, pos, dispatch } = useReplayStore();
   useReplayTicker();
-  const limit = minuteToPos(replay.source?.visibleUntil ?? REPLAY_CLOSE);
-  useEffect(() => {
-    if (pos <= limit) return;
-    dispatch({ type: "pause" });
-    dispatch({ type: "seek", pos: limit });
-  }, [dispatch, limit, pos]);
   // 历史分钟缺少开盘样本时，从首个可用时点开始。手动回到开头、切回普通模式都尊重现有位置。
   const entered = useRef<string | null>(null);
   const first = replay.source?.kind === "minutes" ? replay.source.marks[0] : undefined;

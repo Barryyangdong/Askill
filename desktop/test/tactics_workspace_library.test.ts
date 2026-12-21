@@ -41,6 +41,8 @@ test("战法库按来源查看，独立回测与使用这条战法的模式分�
     assert.match(text, /冰点换手首板.*加入模式.*完整详情.*复制并编辑.*战法规则/);
     assert.match(text, /使用这条战法的模式.*冰点首板模式.*独立回测.*系统回测.*历史统计不代表未来收益/);
     assert.match(html, /查看预设战法每日累计收益/);
+    assert.match(text, /独立回测 对比回测 回测战法/);
+    assert.doesNotMatch(text, /正在核对回测口径/);
     const hidden = r.html(TacticWorkspace, { ...props, hide: true });
     assert.doesNotMatch(hidden, /查看预设战法每日累计收益|选择回测交易日/);
     assert.match(textOf(hidden), /隐私模式已隐藏净值曲线/);

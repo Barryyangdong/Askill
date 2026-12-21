@@ -3,13 +3,11 @@
  * 复盘日先用本机核对过的交易日历估（tradingDay.ts 的 reviewDayGuess，和后端同一口径），不等页头那一次往返；
  * 日历没核对过（第一次打开、取不到）才等页头定日子。后端定下的日子和估的不一样时以后端为准。
  * 盘面页（pages/Shortline.tsx）和沉浸式看板共用，同 key 的请求全站只发一次。
- * 页面右上角「刷新」用 useMarketRefresh：屏上所有行情查询带 refresh=1 重取。
+ * 页面右上角「刷新」是 ReviewRefreshButton：屏上所有行情查询带 refresh=1 重取，有没有在取只在按钮里订阅。
  */
 import { useMemo, useSyncExternalStore } from "react";
-import { useIsFetching, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { refreshQueries } from "@/lib/query/cached";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { useReviewDayGuess } from "@/lib/tradingDay";
-import { queryKeys } from "@/lib/query/keys";
 import {
   LOADING, badDayReason, blocksFailed, blocksOf, emotionFailed, emotionOf, shortlinePageQuery,
   type BlockQuery, type DayHead, type Panel,
@@ -74,11 +72,4 @@ export function useReviewDay({ date, blocks }: { date: string | undefined; block
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [emotion, blocks, head, headBusy, blocked, day, ready, ...settled]);
   return { head, defaultDay, day, panels, headBusy, bad, noDay, blocked };
-}
-
-/** 页面右上角「刷新」：屏上所有行情查询带 refresh=1 重取；busy = 还有行情查询在取 */
-export function useMarketRefresh() {
-  const client = useQueryClient();
-  const busy = useIsFetching({ queryKey: queryKeys.market.all }) > 0;
-  return { busy, refresh: () => refreshQueries(client, { queryKey: queryKeys.market.all }) };
 }

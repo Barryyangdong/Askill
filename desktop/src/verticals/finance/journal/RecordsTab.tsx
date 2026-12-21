@@ -204,7 +204,7 @@ export function TradeTable({ v, env, hide, onOpen, selected }: { v: Ready; env: 
 
 export function StartPage({ onImport, onRecord }: { onImport: () => void; onRecord: () => void }) {
   return (
-    <TradingGuide kind="journal" title="还没有交易记录" note={<>自动匹配入场当天的情绪和板位。<br className="sm:hidden" />成交只存在本机。</>}>
+    <TradingGuide kind="journal" title="还没有交易记录" note="选择同花顺或券商导出的成交单（Excel、CSV），也可以粘贴表格。有行情时自动匹配入场当天的情绪和板位。成交只存在本机。">
       <Button variant="primary" icon={<Upload />} onClick={onImport}>导入成交单</Button>
       <Button icon={<PenLine />} onClick={onRecord}>记一笔</Button>
       <span className="text-micro text-3">用过旧版 Vibe AStock?到<Link to="/settings" className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">「接入 AI」</Link>页最下面的「从旧版导入」。</span>

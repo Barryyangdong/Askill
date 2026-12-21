@@ -535,10 +535,10 @@ async function resolveLegacyPosition(action: "adopt" | "discard", id: string, me
   return assemble(r.view, r.result, false);
 }
 
-/** 从表格导入:后端一次写进去(要么全写、要么全不写,先备份),回新的持仓数据和这次导入了几笔、备份在哪 */
-async function importTradesTo(rows: Record<string, unknown>[], method: CostMethod): Promise<{ data: PortfolioData; imported: { backup: string; imported: number } }> {
+/** 整批导入后保留这批流水的编号，交易日志用它核对哪些进入了统计。 */
+async function importTradesTo(rows: Record<string, unknown>[], method: CostMethod): Promise<{ data: PortfolioData; imported: { backup: string; imported: number; ids: string[] } }> {
   const r = await backend.holdingsImport(rows, method);
-  const imported = { backup: r.imported.backup, imported: r.imported.imported };
+  const imported = r.imported;
   try {
     return { data: await assemble(r.view, null, false), imported };
   } catch (e) {

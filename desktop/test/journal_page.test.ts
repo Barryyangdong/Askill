@@ -5,6 +5,7 @@ import test from "node:test";
 import { createElement } from "react";
 import { textOf, withRenderer } from "./helpers/render.ts";
 import { MASK } from "../src/verticals/finance/lib/privacy.ts";
+import { importReview } from "../src/verticals/finance/journal/importReviewModel.ts";
 import {
   boardText, dayRecap, equityChart, lossLeaders, fillsPayload, journalDays, pickJournalDay, withDividends, maskJournalText, parseNum, rowState, ruleValueText, violationText,
   type EnvRow, type JournalRow, type JournalView, type Violation,
@@ -391,9 +392,120 @@ test("哪里亏的:首屏按平均每笔 % 排出亏得最多的几组,样本不
 test("没有交易:只展示导入与记账操作并说明数据范围", async () => {
   const { text } = await render("RecordsTab.tsx", "RecordsTab", { v: { ...VIEW, rows: [] }, env: done(ENV), hide: false, act: noop });
   assert.match(text, /还没有交易记录/);
+  assert.match(text, /同花顺或券商导出的成交单.*Excel.*CSV.*粘贴表格/);
   assert.match(text, /自动匹配入场当天的情绪和板位.*成交只存在.*记一笔/);
   assert.doesNotMatch(text, /1 · 把成交记进来/);
   assert.match(text, /导入成交单/);
+});
+
+test("交易日志：空账本只在起步页导入，记过交易后页头直接显示导入按钮", async () => {
+  await withRenderer(async r => {
+    const { Journal } = await r.load("/src/verticals/finance/pages/Journal.tsx");
+    const { queryKeys } = await r.load("/src/verticals/finance/lib/query/keys.ts");
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const client = r.queryClient();
+    const page = (rows: JournalRow[]) => {
+      client.setQueryData(queryKeys.own.any("journal"), { ...VIEW, rows });
+      return r.html(() => createElement(MemoryRouter, null, createElement(Journal)), {}, { client });
+    };
+    const empty = page([]);
+    assert.equal(textOf(empty).match(/导入成交单/g)?.length, 1);
+    assert.doesNotMatch(textOf(empty.split("</header>")[0]!), /导入成交单/);
+    const existing = page(VIEW.rows);
+    assert.equal(textOf(existing).match(/导入成交单/g)?.length, 1);
+    assert.match(textOf(existing.split("</header>")[0]!), /导入成交单.*记一笔/);
+  });
+});
+
+test("导入后的去向只看这批流水，只有已实现盈亏才给分析入口", async () => {
+  await withRenderer(async r => {
+    const { ImportNextSteps } = await r.load("/src/verticals/finance/pages/Journal.tsx");
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const show = (ids: string[], rows = VIEW.rows) => r.html(() => createElement(MemoryRouter, null,
+      createElement(ImportNextSteps, { rows, ids, hide: false, onOpen: noop })), {});
+    const sold = VIEW.rows.find(row => row.episode?.closed)!;
+    const soldId = sold.episode!.trade_ids.at(-1)!;
+    assert.match(textOf(show(sold.episode!.trade_ids)), /无须逐笔标注.*自动分析交易模式/);
+    assert.doesNotMatch(textOf(show([soldId])), /自动分析交易模式/);
+    assert.match(textOf(show([soldId])), /查看盈亏分析.*查看交易记录/);
+    assert.match(textOf(show([soldId], [{ ...sold, realized_pnl: 0 }])), /查看盈亏分析/, "已实现盈亏为零也能统计");
+    const open = VIEW.rows.find(row => row.episode && row.realized_pnl === null)!;
+    const onlyBuy = textOf(show(open.episode!.trade_ids));
+    assert.match(onlyBuy, /还没有已实现盈亏.*查看交易记录/);
+    assert.doesNotMatch(onlyBuy, /查看盈亏分析/);
+    const other = show(["etf"]);
+    assert.doesNotMatch(textOf(other), /查看盈亏分析|查看交易记录/);
+    assert.match(textOf(other), /没有可统计的 A 股股票交易.*查看交易流水/);
+    assert.match(other, /href="\/my-stocks\?tab=hold"/);
+  });
+});
+
+test("本次导入复盘只算这批完整清仓的轮次，按已扣费净额和收益率分别统计", () => {
+  const ids = VIEW.rows.flatMap(r => r.episode?.trade_ids ?? []);
+  const v = importReview(VIEW.rows, [...ids, "unmatched", ...ids]);
+  assert.equal(v.matched.length, 4, "略过补记，重复收到同一个编号不多记一轮");
+  assert.equal(v.unmatched, 1);
+  assert.equal(v.excluded.未清仓, 2);
+  assert.deepEqual([v.count, v.wins, v.losses, v.flat, v.rate, v.net], [2, 1, 1, 0, .5, -2055.71]);
+  assert.equal(v.estimated, 1);
+  assert.equal(v.largest?.symbol, "002002");
+  assert.equal(v.withoutLargest, 984.29);
+  assert.deepEqual(v.periods.map(g => [g.label, g.net]), [["隔日", -3040], ["2–3 天", 984.29]]);
+  assert.deepEqual(v.playbooks.map(g => [g.label, g.rate]), [["低吸", 0], ["打板", 1]]);
+  assert.deepEqual(v.plans.map(g => [g.label, g.net]), [["计划外", -3040], ["按计划", 984.29]]);
+  const flat = importReview(VIEW.rows.map(row => ({ ...row, realized_pnl: 0, pnl_pct: 0 })), ids);
+  assert.deepEqual([flat.net, flat.rate, flat.flat, flat.largest], [0, null, 2, null]);
+});
+
+test("现金分红不改变本次完整买卖的净额，单独补分红也不重报旧盈亏", () => {
+  const sold = VIEW.rows.find(row => row.episode?.closed)!;
+  const e = sold.episode!;
+  const row = { ...sold, episode: { ...e, has_split: false, dividends: 7, trade_ids: [...e.trade_ids, "div"] } };
+  assert.equal(importReview([row], e.trade_ids).net, sold.realized_pnl);
+  assert.equal(importReview([row], ["div"]).matched.length, 0);
+  assert.equal(importReview([{ ...row, episode: { ...row.episode, has_split: true } }], e.trade_ids).count, 0);
+});
+
+test("跨批次、底仓未核、期初持仓、明细缺失、部分卖出的金额不能混进本次结果", () => {
+  const sold = VIEW.rows.find(row => row.episode?.closed)!;
+  const ep = sold.episode!;
+  const ids = ep.trade_ids;
+  for (const [fields, reason] of [
+    [{ settlement_warning: "待核" }, "底仓未核"],
+    [{ from_opening: true }, "期初持仓"],
+    [{ fills: ep.fills.slice(1) }, "明细不全"],
+    [{ closed: false }, "未清仓"],
+    [{ trade_ids: [...ids, "prior"] }, "跨批次"],
+  ] as const) {
+    const v = importReview([{ ...sold, episode: { ...ep, ...fields } }], ids);
+    assert.equal(v.excluded[reason], 1);
+    assert.equal(v.count, 0);
+    assert.equal(v.net, null);
+    assert.equal(v.rate, null);
+    assert.equal(v.largest, null);
+  }
+});
+
+test("本次导入复盘：有清仓可看分组和补标注，隐私模式遮金额并隐藏单笔金额排名", async () => {
+  const rows = VIEW.rows.map(r => r.symbol === "600001" ? { ...r, playbook: null, as_planned: null } : r);
+  const ids = rows.flatMap(r => r.episode?.trade_ids ?? []);
+  const props = { review: importReview(rows, ids), editing: { act: noop, playbooks: VIEW.playbooks } };
+  const shown = await render("ImportReview.tsx", "ImportReview", { ...props, hide: false });
+  assert.match(shown.text, /本次导入复盘.*完整清仓 2 轮.*净盈亏（元） -2,055.71.*胜率 50%/);
+  assert.match(shown.text, /盈利合计 \+984.29 元.*亏损合计 -3,040 元/);
+  assert.match(shown.text, /1 轮含估算费用.*未清仓 2 轮.*单笔影响最大.*示例乙.*-3,040 元.*其余 1 轮合计 \+984.29/);
+  assert.match(shown.text, /按持有天数.*隔日.*按打法.*低吸.*按计划执行情况.*计划外.*1 轮标注不全.*补充打法和执行情况/);
+  const hidden = await render("ImportReview.tsx", "ImportReview", { ...props, hide: true });
+  assert.doesNotMatch(hidden.html, /2,055|2055|984\.29|3,040|3040|单笔影响最大|示例乙|trade-/);
+  assert.match(hidden.text, /净盈亏（元） ••••.*胜率 50%/);
+  const untagged = rows.map(r => ({ ...r, playbook: null, as_planned: null }));
+  const fresh = await render("ImportReview.tsx", "ImportReview", { ...props, review: importReview(untagged, ids), hide: false });
+  assert.match(fresh.html, /aria-label="待标注的交易"/);
+  assert.match(fresh.text, /2 轮标注不全.*示例乙.*示例甲.*补充打法和执行情况/);
+  assert.doesNotMatch(fresh.text, /按打法|按计划执行情况/, "未标注时不猜用户打法或计划");
+  const cross = await render("ImportReview.tsx", "ImportReview", { review: importReview(rows, [rows.find(r => r.episode?.closed)!.episode!.trade_ids[0]!]), hide: false });
+  assert.match(cross.text, /暂不计算本批盈亏和胜率.*跨批次 1 轮/);
+  assert.doesNotMatch(cross.text, /净盈亏（元）|胜率 0%|单笔影响最大/);
 });
 
 test("逐笔表:隐私模式下金额列不给排序", async () => {

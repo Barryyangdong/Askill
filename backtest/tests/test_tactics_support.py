@@ -14,7 +14,8 @@ from backtest.tactics.panel import INDEX_KEY, RAW_COLS, derive_day  # noqa: E402
 
 
 def business_days(n: int, start: str = "2026-03-02") -> list[str]:
-    out, cursor = [], date.fromisoformat(start)
+    out: list[str] = []
+    cursor = date.fromisoformat(start)
     while len(out) < n:
         if cursor.weekday() < 5:
             out.append(cursor.isoformat())

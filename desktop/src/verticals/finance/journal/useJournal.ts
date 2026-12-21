@@ -1,6 +1,6 @@
 /**
  * 交易日志页取数:主视图一份(进页面取一次,写完用写动作带回来的新视图换掉),
- * 三个要取行情的慢视图(最大浮盈浮亏 / 判断与执行归因 / 环境分组)由用到的分页各自取。
+ * 要取行情的慢视图(最大浮盈浮亏 / 判断与执行归因 / 环境分组 / 入场前行情)由用到的分页各自取。
  * 🔴 这些数据只给界面,不登记 AI 页面上下文;查询键在 `own` 下,不做本机快照。
  */
 import { useCallback, useRef } from "react";
@@ -14,7 +14,7 @@ export type Load<T> = { state: "loading" } | { state: "done"; data: T } | { stat
 export const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export type JournalAction = Parameters<typeof backend.journalAct>[0];
-type ExtraId = "journal_excursion" | "journal_attribution" | "journal_env";
+type ExtraId = "journal_excursion" | "journal_attribution" | "journal_env" | "journal_entry";
 
 const journalKey = queryKeys.own.any("journal");
 const extraKey = (id?: ExtraId) => id ? queryKeys.own.any("journal-extra", id) : queryKeys.own.any("journal-extra");

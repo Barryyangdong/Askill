@@ -34,6 +34,7 @@ import { Delta } from "./ui/Delta";
 import { MarketBadge } from "./ui/MarketBadge";
 import { DrawerCharts } from "./StockDrawerCharts";
 import { formatCombo, isImeComposing } from "../../../core/lib/hotkeys";
+import { useLingering } from "../../../core/lib/useLingering";
 import { StockTakesCard } from "@/mentor/StockTakesCard";
 import { DossierChips, DossierSummary, hasDossier, useStockDossier } from "@/stock/Dossier";
 
@@ -143,19 +144,8 @@ export function StockDrawer() {
     if (useStockDrawer.getState().current) close();
   }, [location.pathname, close]);
 
-  // 关的时候留一小会儿做淡出
-  const [leaving, setLeaving] = useState<typeof current>(null);
-  const last = useRef(current);
-  useEffect(() => {
-    if (current) { last.current = current; setLeaving(null); return; }
-    if (!last.current) return;
-    setLeaving(last.current);
-    last.current = null;
-    const t = window.setTimeout(() => setLeaving(null), CLOSE_MS);
-    return () => window.clearTimeout(t);
-  }, [current]);
-
-  const shown = current ?? leaving;
+  // 关的时候留一小会儿做淡出：接着画原来那个抽屉，不先拆掉再装回来
+  const shown = useLingering(current, CLOSE_MS);
   if (!shown) return null;
   const right = !mobile && wide && dockOpen ? dockWidth : 0;
   return (

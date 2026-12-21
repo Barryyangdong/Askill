@@ -367,6 +367,30 @@ const TAG_TONE: Record<string, string> = {
   跌停: "bg-down/20 text-down",
 };
 
+// 这两个放在组件外面：写在 Ledger 里面的话每画一次都是新的组件类型，一百多行会整批拆掉重建
+const LedgerRow = ({ e }: { e: LedgerEvent }) => (
+  <div className="flex items-center gap-2 border-b border-border/40 py-1 text-xs last:border-0">
+    <span className={cn("shrink-0 rounded px-1.5 py-0.5 text-micro font-bold", TAG_TONE[e.tag] || "bg-layer text-muted-foreground")}>{e.tag}</span>
+    <StockLink code={e.code} name={e.name} meta={{ boards: e.boards > 0 ? e.boards : null }} />
+    <span className="shrink-0 text-micro text-muted-foreground">{e.code}</span>
+    {e.boards > 0 && <span className="shrink-0 text-micro text-1">{e.boards}板</span>}
+    <span className={cn("shrink-0 tabular-nums", pctColor(e.ret))}>{signed(e.ret)}</span>
+    <span className="truncate text-micro text-muted-foreground" title={e.sector+" · "+e.note}>{e.sector} · {e.note}</span>
+  </div>
+);
+const LedgerGroup = ({ title, note, list }: { title: string; note: string; list: LedgerEvent[] }) => (
+  <div>
+    <div className="mb-1 flex items-baseline gap-2">
+      <span className="text-xs font-semibold text-1">{title}</span>
+      <span className="text-micro text-muted-foreground">{note}</span>
+      <span className="ml-auto text-micro tabular-nums text-muted-foreground">{list.length} 起</span>
+    </div>
+    <div className="max-h-56 space-y-1 overflow-y-auto">
+      {list.length ? list.map((e, i) => <LedgerRow key={`${e.code}-${e.tag}-${i}`} e={e} />) : <p className="text-xs text-muted-foreground">无</p>}
+    </div>
+  </div>
+);
+
 /** 关键事件账本:今天钱亏在哪 / 分歧最大的 / 今天钱赚在哪 */
 export function Ledger({ el }: { el?: EventLedger }) {
   const market = useMarketSelection();
@@ -376,29 +400,6 @@ export function Ledger({ el }: { el?: EventLedger }) {
   const loss = el?.loss_events ?? all.filter((e) => LOSS.includes(e.tag));
   const gain = el?.gain_events ?? all.filter((e) => GAIN.includes(e.tag));
   const split = el?.split_events ?? all.filter((e) => !LOSS.includes(e.tag) && !GAIN.includes(e.tag));
-
-  const Row = ({ e }: { e: LedgerEvent }) => (
-    <div className="flex items-center gap-2 border-b border-border/40 py-1 text-xs last:border-0">
-      <span className={cn("shrink-0 rounded px-1.5 py-0.5 text-micro font-bold", TAG_TONE[e.tag] || "bg-layer text-muted-foreground")}>{e.tag}</span>
-      <StockLink code={e.code} name={e.name} meta={{ boards: e.boards > 0 ? e.boards : null }} />
-      <span className="shrink-0 text-micro text-muted-foreground">{e.code}</span>
-      {e.boards > 0 && <span className="shrink-0 text-micro text-1">{e.boards}板</span>}
-      <span className={cn("shrink-0 tabular-nums", pctColor(e.ret))}>{signed(e.ret)}</span>
-      <span className="truncate text-micro text-muted-foreground" title={e.sector+" · "+e.note}>{e.sector} · {e.note}</span>
-    </div>
-  );
-  const Group = ({ title, note, list }: { title: string; note: string; list: LedgerEvent[] }) => (
-    <div>
-      <div className="mb-1 flex items-baseline gap-2">
-        <span className="text-xs font-semibold text-1">{title}</span>
-        <span className="text-micro text-muted-foreground">{note}</span>
-        <span className="ml-auto text-micro tabular-nums text-muted-foreground">{list.length} 起</span>
-      </div>
-      <div className="max-h-56 space-y-1 overflow-y-auto">
-        {list.length ? list.map((e, i) => <Row key={`${e.code}-${e.tag}-${i}`} e={e} />) : <p className="text-xs text-muted-foreground">无</p>}
-      </div>
-    </div>
-  );
 
   return (
     <Section
@@ -420,9 +421,9 @@ export function Ledger({ el }: { el?: EventLedger }) {
           <span key={label} style={{flex:Number(n)||0,background:"hsl(var(--"+color+"))"}} title={label+" · "+n+" 起"}/>)}
       </div>}
       <div className="space-y-3">
-        <Group title={market ? "亏损事件" : "今天钱亏在哪"} note="断板 · 炸板 · 跌停" list={loss} />
-        {split.length > 0 && <Group title="分歧最大的" note="反复开板后回封" list={split} />}
-        <Group title={market ? "盈利事件" : "今天钱赚在哪"} note="最高标 · 题材首封" list={gain} />
+        <LedgerGroup title={market ? "亏损事件" : "今天钱亏在哪"} note="断板 · 炸板 · 跌停" list={loss} />
+        {split.length > 0 && <LedgerGroup title="分歧最大的" note="反复开板后回封" list={split} />}
+        <LedgerGroup title={market ? "盈利事件" : "今天钱赚在哪"} note="最高标 · 题材首封" list={gain} />
       </div>
     </Section>
   );

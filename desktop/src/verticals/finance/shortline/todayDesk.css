@@ -143,9 +143,9 @@
 /* 看板格里：图跟着格子高度走 */
 .imm-content .live-ladder-wrap { height: 100%; display: flex; flex-direction: column; }
 .imm-content .live-ladder { flex: 1; min-height: 0; grid-template-rows: auto auto minmax(120px, 1fr) auto; }
-.imm-content .live-ladder-panel, .imm-content .live-ladder-panel > div, .imm-content .panel-board:has(> div > .live-ladder-wrap), .imm-content .panel-board:has(> div > .live-ladder-wrap) > div:last-child { height: 100%; min-height: 0; }
+.imm-content .live-ladder-panel, .imm-content .live-ladder-panel > div, .imm-content .panel-board:has(> div > .live-ladder-wrap), .imm-content .panel-board > div:last-child:has(> div.live-ladder-wrap) { height: 100%; min-height: 0; }
 .imm-content .panel-board:has(> div > .live-ladder-wrap) { display: flex; flex-direction: column; }
-.imm-content .panel-board:has(> div > .live-ladder-wrap) > div:last-child { flex: 1; height: auto; }
+.imm-content .panel-board > div:last-child:has(> div.live-ladder-wrap) { flex: 1; height: auto; }
 
 /* 盯盘 · 盘中面板（涨跌分布与量能、题材涨停、综合排名、昨日风向标）共用：脚注 */
 .watch-board-foot { padding: 6px 12px 8px; font-size: var(--fs-caption); color: hsl(var(--text-3)); border-top: 1px solid hsl(var(--line)); }
@@ -153,7 +153,7 @@
 /* 标题行右侧的切换条：不换行、不被元信息挤扁（元信息自己截断） */
 .watch-board-actions { display: inline-flex; flex: none; align-items: center; gap: 4px; white-space: nowrap; }
 .panel-board-head:has(.watch-board-actions) { flex-wrap: wrap; }
-.panel-board-head:has(.watch-board-actions) > span { max-width: 100%; }
+.panel-board-head > span:has(~ * .watch-board-actions) { max-width: 100%; }
 
 /* 涨跌分布与量能：左 11 档柱图 + 比例条，右量能四格；按面板自己的宽度折成上下两段 */
 .watch-breadth-wrap { container: watch-breadth / inline-size; min-width: 0; }
