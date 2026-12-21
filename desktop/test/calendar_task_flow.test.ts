@@ -18,7 +18,6 @@ function harness(path:string, dependencies:Record<string,any>) {
     // 情绪页的表头和今日几块走 TanStack Query（useReviewDay）；这里按「还在确定复盘日」模拟
     '@/shortline/useReviewDay': {
       useReviewDay: () => ({head: null, defaultDay: null, day: null, panels: {emotion: {state: 'loading'}}, headBusy: true, bad: null, noDay: null, blocked: null}),
-      useMarketRefresh: () => ({busy: false, refresh: async () => {}}),
     },
     '@/shortline/customize/FeedStudio': {useFeedStudio: () => ({button: null, dialog: null})},
     '../review/useFold': {useFold: (_key: string, initial: unknown) => [initial, () => {}]},

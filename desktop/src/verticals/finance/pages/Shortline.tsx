@@ -2,14 +2,13 @@ import { WorkspaceJourney } from "@/components/WorkspaceJourney";
 import { useEffect, useState } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import type { PageTab } from "@/components/ui/PageTabs";
 import { Disclaimer } from "@/components/ui/Disclaimer";
-import { IconButton } from "@/components/ui/IconButton";
 import { ToolbarGroup } from "@/components/ui/Toolbar";
 import { useFeedStudio } from "@/shortline/customize/FeedStudio";
-import { useMarketRefresh, useReviewDay } from "@/shortline/useReviewDay";
+import { useReviewDay } from "@/shortline/useReviewDay";
+import { ReviewRefreshButton } from "@/shortline/ReviewRefreshButton";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 import { ThemeWorkspace, prefetchThemes } from "@/shortline/ThemeWorkspace";
 import { ReviewBoard } from "@/shortline/ReviewBoard";
@@ -112,8 +111,6 @@ function ReviewWorkspace() {
 
   const { head, defaultDay, day, panels, headBusy, bad, noDay } = useReviewDay({ date, blocks: tab === "today" });
   // 只有未指定日期、默认复盘日解析失败时才查定稿归档，永远不替换用户选定的日期。
-  // 刷新:屏上(当前分页)的行情查询都带 refresh=1 重取;按钮转不转看还有没有行情查询在取
-  const { busy, refresh } = useMarketRefresh();
 
   // 回到默认复盘日：交给全局交易日（顺带清掉 sampleDate / 提醒上下文，见 paramsForTradingDay）
   const resetDay = () => td.goLatest();
@@ -156,7 +153,8 @@ function ReviewWorkspace() {
   const stickyCustomize = <span className="ps-sticky">{studio.button}</span>;
   const [reviewSlot, setReviewSlot] = useState<HTMLDivElement | null>(null);
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
-  const refreshButton = <IconButton label="刷新" hint="重新取当前分页" icon={<RefreshCw />} busy={busy} disabled={busy} onClick={() => void refresh()} />;
+  // 刷新按钮自己订阅「有没有在取」：写在这里的话，每个查询开始、结束，整页都要重画一遍
+  const refreshButton = <ReviewRefreshButton />;
   /* 日期、「同日盘中」「回到默认」已由顶栏交易日条接管（◀ ▶ / 盘中｜收盘 / 最新） */
   const reviewActions = <>
     {studio.button}

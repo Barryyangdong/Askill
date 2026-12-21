@@ -1,10 +1,9 @@
 import { WatchSession } from "@/shortline/watch/WatchSession";
 import { MarketTrace } from "@/shortline/watch/MarketTrace";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useIsFetching, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query/keys";
-import { RefreshCw } from "lucide-react";
-import { IconButton } from "@/components/ui/IconButton";
+import { RefreshButton } from "@/components/ui/RefreshButton";
 import { ToolbarGroup } from "@/components/ui/Toolbar";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Disclaimer } from "@/components/ui/Disclaimer";
@@ -99,9 +98,8 @@ export function Watch({ date: dateProp, stage: stageProp }: WatchProps = {}) {
         suggestions: ["昨日涨停的票今天整体强不强", "这些异动集中在哪些题材", "自选里有没有跟着梯队走弱的"] }
     : null);
 
-  // 刷新：屏上的盯盘查询（轮询、竞价与盘中路径）立刻重取；按钮转不转看还有没有在取的
+  // 刷新：屏上的盯盘查询（轮询、竞价与盘中路径）立刻重取。有没有在取由按钮自己订阅，不让整页跟着重画
   const client = useQueryClient();
-  const busy = useIsFetching({ queryKey: queryKeys.market.watch("intraday") }) > 0;
   const refresh = () => { void client.refetchQueries({ queryKey: queryKeys.market.watchAll(), type: "active" }); };
 
   const [collapsed, setCollapsed] = useCollapsedNav();
@@ -143,7 +141,7 @@ export function Watch({ date: dateProp, stage: stageProp }: WatchProps = {}) {
           </ToolbarGroup>
           <ToolbarGroup>
             {!date && !replay && <VoiceToggle />}
-            <IconButton label="刷新" icon={<RefreshCw />} busy={busy} disabled={busy} onClick={refresh} />
+            <RefreshButton watch={queryKeys.market.watch("intraday")} onRefresh={refresh} />
             <WatchMoreMenu onCollapse={() => setCollapsed(true)} capture={capture} extra={locked ? [] : templateActions} />
           </ToolbarGroup>
           <ToolbarGroup><TodayEntry /></ToolbarGroup>

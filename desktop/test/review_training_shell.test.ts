@@ -63,7 +63,6 @@ test('复盘页头只保留日期，页内统计和报告切换仍保留来源�
   '@/shortline/useReviewDay':{
    useReviewDay:()=>({head:{day:'2026-11-16',context:{review_date:'2026-11-16',review_reason:'盘中查看上一交易日'}},defaultDay:'2026-11-16',day:'2026-11-16',
     panels:{emotion:{state:'done',result:null}},headBusy:false,bad:null,noDay:null,blocked:null}),
-   useMarketRefresh:()=>({busy:false,refresh:async()=>{}}),
   },
   '@/lib/nav':{navTitle}, '@/lib/reviewNavigation':{reviewNavigation},
   '@/shortline/customize/FeedStudio':{useFeedStudio:()=>({button:null,dialog:null})},
