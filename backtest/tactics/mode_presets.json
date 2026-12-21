@@ -11,53 +11,33 @@
   },
   "presets": [
     {
-      "id": "ice_relay",
-      "version": 1,
-      "description": "涨停不超过 35 家时，筛选换手率至少 5% 的非一字首板，按成交额取前 3 只。",
-      "spec": {
-        "name": "冰点首板模式",
-        "strategies": [
-          {
-            "ref": {
-              "kind": "preset",
-              "id": "ice_turnover_first"
-            },
-            "enabled": true,
-            "pick_cap": "auto",
-            "lot": 3,
-            "gate": {
-              "mode": "always",
-              "items": []
-            },
-            "reserve": 0
-          }
-        ],
-        "tiers": [],
-        "default_tier": 10,
-        "max_holdings": 3,
-        "max_per_stock": 3,
-        "max_per_theme": null,
-        "max_turnover_pct": null,
-        "pick_cap": 3,
-        "take_order": "by_order",
-        "risk": [],
-        "open_gate": null
-      }
-    },
-    {
       "id": "rotation",
-      "version": 1,
-      "description": "冰点看换手首板，普跌看小振幅下跌股，分歧看缩量窄幅股。后两条战法每天各取前 2 只。",
+      "version": 3,
+      "description": "普涨的日子买炸板后收得强的，分歧的日子买高开后炸板的，普跌的日子买振幅小的，其余日子休息。",
       "spec": {
         "name": "情绪轮动模式",
         "strategies": [
           {
             "ref": {
               "kind": "preset",
-              "id": "ice_turnover_first"
+              "id": "breadth_strong_close_broken"
             },
             "enabled": true,
-            "pick_cap": "auto",
+            "pick_cap": 2,
+            "lot": 2,
+            "gate": {
+              "mode": "always",
+              "items": []
+            },
+            "reserve": 0
+          },
+          {
+            "ref": {
+              "kind": "preset",
+              "id": "split_high_open_broken"
+            },
+            "enabled": true,
+            "pick_cap": 2,
             "lot": 2,
             "gate": {
               "mode": "always",
@@ -78,20 +58,6 @@
               "items": []
             },
             "reserve": 0
-          },
-          {
-            "ref": {
-              "kind": "preset",
-              "id": "breadth_divergence_narrow"
-            },
-            "enabled": true,
-            "pick_cap": 2,
-            "lot": 2,
-            "gate": {
-              "mode": "always",
-              "items": []
-            },
-            "reserve": 0
           }
         ],
         "tiers": [],
@@ -99,19 +65,20 @@
         "max_holdings": 5,
         "max_per_stock": 2,
         "max_per_theme": null,
-        "max_turnover_pct": null,
+        "max_turnover_pct": 2,
         "pick_cap": 5,
         "take_order": "by_order",
         "risk": [],
         "open_gate": null
-      }
+      },
+      "disclosure": "这三条规矩是看过 2022–2026 这段历史以后挑出来的，回测只能当参考；从开始记实跑那天起的记录才算数。"
     },
     {
       "id": "wujiang_halfway",
-      "version": 2,
+      "version": 3,
       "description": "看收盘上涨家数占比，决定下一交易日可用战法和开仓额度。个股仍须满足战法条件。",
       "spec": {
-        "name": "乌江望月 · 多战法轮动",
+        "name": "乌江望月 · 收盘版",
         "strategies": [
           {
             "ref": {
@@ -260,12 +227,20 @@
         "max_holdings": 4,
         "max_per_stock": 2.5,
         "max_per_theme": null,
-        "max_turnover_pct": null,
+        "max_turnover_pct": 2,
         "pick_cap": 7,
         "take_order": "round_robin",
         "risk": [],
         "open_gate": null
       }
+    }
+  ],
+  "retired": [
+    {
+      "id": "ice_relay",
+      "name": "冰点首板模式",
+      "versions": 2,
+      "note": "五年长历史回测累计 −74.1%，已下线；它用的战法「冰点换手首板」还在战法库里"
     }
   ]
 }
