@@ -156,6 +156,8 @@ export function TodayPanel({ view: v, onDay, hide, reconcile, side, rules, gaveU
   const caps = [v.reason.max_holdings !== null ? `最多拿 ${v.reason.max_holdings} 只` : "", v.reason.per_stock !== null ? `每只最多 ${v.reason.per_stock} 成` : ""].filter(Boolean).join("，");
   // 结论是休息时列出来的票只是「符合选票条件」，这天不出手：不写买法和金额，次要色，默认露 3 只
   const resting = v.action !== "trade";
+  // 仓位档位开着却一只票都没有：逐条写每条打法为什么没出票，「这天仓位上限 x 成」那句就不写了（这天不买）
+  const whyNone = v.candidates.length === 0 ? v.why_none ?? [] : [];
   return <div className="modes-today">
     {preview && <p className="modes-preview-line">{v.preview_note ?? "这是预演，不计入实跑记录"}</p>}
     <div className="modes-today-grid">
@@ -168,10 +170,11 @@ export function TodayPanel({ view: v, onDay, hide, reconcile, side, rules, gaveU
         {v.next_note && <p className="modes-note">{v.next_note}</p>}
         <p className={cn("modes-hero", v.action === "trade" && "is-trade")}>{v.headline}</p>
         <p className="modes-sub">{regimeLine}</p>
-        {(v.reason.text || caps) && <p className="modes-sub">{[v.reason.text, caps].filter(Boolean).join("。")}</p>}
+        {(v.reason.text || caps) && !whyNone.length && <p className="modes-sub">{[v.reason.text, caps].filter(Boolean).join("。")}</p>}
 
         {v.candidates.length === 0 ? <section className="modes-section" aria-label="符合规矩的票">
-          <p className="modes-empty">{resting ? "这天没有符合选票条件的票" : v.empty_reason ?? "没有符合规矩的票"}</p>
+          {whyNone.length ? <ul className="modes-why" aria-label="每条打法这天为什么没出票">{whyNone.map((t) => <li key={t}>{t}</li>)}</ul>
+            : <p className="modes-empty">{resting ? "这天没有符合选票条件的票" : v.empty_reason ?? "没有符合规矩的票"}</p>}
         </section> : <Candidates list={v.candidates} resting={resting} hide={hide} past={v.past} />}
         {v.holdings.length > 0 && <section className="modes-section" aria-label="模拟账户手里的票">
           <div className="modes-h3-row">

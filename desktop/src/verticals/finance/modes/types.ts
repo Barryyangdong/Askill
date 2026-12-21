@@ -83,6 +83,8 @@ export interface TodayView {
   candidates: TodayCandidate[];
   holdings: TodayHolding[];
   empty_reason: string | null;
+  /** 仓位档位开着、却一只票都没有时，每条打法各自为什么没出票；别的情况是空数组（旧接口没有这一项） */
+  why_none?: string[];
   past: boolean;
   /**
    * ready = 有计划；preview = 还没有实跑记录，给的是预演（preview_note 写明按哪天收盘算、不计入实跑记录）；

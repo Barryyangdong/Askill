@@ -463,6 +463,46 @@ export function openReasonPlain(plan: Json | null, regime: { label: string | nul
   return cap ? `这天仓位上限 ${cap}` : "";
 }
 
+/**
+ * 一条打法这天为什么没出票，一句人话（计划里 screening 的 reason 是引擎原话）：
+ * 「择时未通过 · 上涨占比 ≥ 70%（实际 29.23%）」→「普涨炸板收强：上涨占比至少 70%，这天 29.23%」。
+ * market = 卡在全市场条件（行情）上：failed = 读数有、没满足；missing = 读数没取到，判断不了；null = 行情满足、卡在选股上。
+ */
+export interface ScreeningLine { text: string; market: "failed" | "missing" | null }
+const OP_PLAIN: [RegExp, string][] = [[/ ≥ /g, "至少 "], [/ ≤ /g, "最多 "], [/ > /g, "超过 "], [/ < /g, "不到 "], [/ = /g, "等于 "], [/ 介于 /g, "在 "], [/ 不属于 /g, "不是"], [/ 属于 /g, "是"], [/ 为 /g, "是"]];
+const condPlain = (t: string): string => OP_PLAIN.reduce((x, [re, to]) => x.replace(re, to), t.trim());
+/** 「A（实际 x），B（实际 y）」逐条拆开；条件文字里可能自带括号（「上个交易日（T−1）…」），按「（实际 」认 */
+function checksPlain(rest: string): string[] {
+  const out: string[] = [];
+  for (const m of rest.matchAll(/(?:^|，)(.+?)（实际 ([^）]*)）/g)) {
+    const actual = m[2]!.trim();
+    out.push(`${condPlain(m[1]!)}，${actual === "缺数据" || !actual ? "这天没取到" : `这天 ${actual}`}`);
+  }
+  return out;
+}
+export function screeningLine(item: Json): ScreeningLine {
+  const name = typeof item.name === "string" && item.name ? item.name : "这条打法";
+  const reason = typeof item.reason === "string" ? item.reason.trim() : "";
+  const timing = /^择时(未通过|数据不足) · (.*)$/.exec(reason);
+  if (timing) {
+    const checks = checksPlain(timing[2]!);
+    const market = timing[1] === "未通过" ? "failed" : "missing";
+    return { text: `${name}：${checks.length ? checks.join("；") : market === "failed" ? "这天的行情不符合它的出手条件" : "行情读数没取到，判断不了"}`, market };
+  }
+  switch (reason) {
+    case "未满足模式的战法启用条件": return { text: `${name}：这天的行情不在模式给它定的出手范围里`, market: "failed" };
+    case "启用条件缺数据": return { text: `${name}：出手范围要用的行情读数没取到，判断不了`, market: "missing" };
+    case "没有股票满足选股条件": return { text: `${name}：行情条件满足，但没有票符合选票条件`, market: null };
+    case "剔除连续入选后没有新候选": return { text: `${name}：符合条件的票前几天已经选过，没有新的`, market: null };
+    case "部分筛选或排序数据缺失，其余股票未入选": return { text: `${name}：有的票缺数据判断不了，其余的不符合条件`, market: null };
+    case "与其他候选重复或超出模式候选上限": return { text: `${name}：选出的票和别的打法重复，或超过模式每天的候选上限`, market: null };
+    default: {
+      const n = typeof item.shortlist === "number" ? item.shortlist : 0;
+      return { text: `${name}：${reason || `${n} 只入围`}`, market: null };
+    }
+  }
+}
+
 /** 休息时括号里的短原因：这一档定的是不做写「行情中性」，仓位档位为 0 写「仓位档位为 0」不写；风控写「风控不开新仓」 */
 export function restWhy(plan: Json, regime: { label: string | null; choice: RegimeChoice | null } | null): string | null {
   const raw = typeof plan.open_reason === "string" ? plan.open_reason : "";

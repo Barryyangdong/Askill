@@ -177,6 +177,18 @@ test("今天：我的模式能去核对自己守没守规矩；17:45 以前写�
     assert.equal(resting.match(/class="modes-row"/g)?.length, 3);
     assert.match(rt, /再看 2 只/);
     assert.match(resting, /modes-resting/);
+    // 仓位档位开着、每条打法都卡在自己的行情条件上：结论是休息，逐条写为什么没出票，不写「这天仓位上限」
+    const why = ["普涨炸板收强：上涨占比至少 70%，这天 29.23%", "普跌日小振幅：上涨占比不到 20%，这天 29.23%"];
+    const quiet = await inRouter(r, "/modes?m=s1", TodayPanel, { view: today({ candidates: [], holdings: [], action: "rest", headline: "12-22（周一）的计划：休息（行情不符合出手条件）",
+      reason: { regime: { day: "2026-12-19", index: 42.7, band: 2, label: "中性", choice: null, in_range: true, note: null }, max_holdings: 5, per_stock: 2, cap_tenths: 10, text: "这天仓位上限 10 成" },
+      empty_reason: why.join("；"), why_none: why }), onDay: noop, hide: false, reconcile: false });
+    const qt = textOf(quiet);
+    assert.match(qt, /12-22（周一）的计划：休息（行情不符合出手条件） 12-19 收盘行情中性（情绪指数 42.7） 普涨炸板收强：上涨占比至少 70%，这天 29.23% 普跌日小振幅：上涨占比不到 20%，这天 29.23%/);
+    assert.doesNotMatch(qt, /仓位上限|最多拿 5 只|可以出手|这天没有符合选票条件的票/);
+    assert.equal(quiet.match(/<li>/g)?.length, 2);
+    // 旧接口没有 why_none：照旧写一句
+    const old = textOf(await inRouter(r, "/modes?m=s1", TodayPanel, { view: today({ candidates: [], holdings: [], action: "rest", headline: "12-22（周一）的计划：可以出手，但没有符合规矩的票", empty_reason: "没有股票满足选股条件" }), onDay: noop, hide: false, reconcile: false }));
+    assert.match(old, /这天没有符合选票条件的票/);
     // 出手但计划金额是 0：不写「计划 0 元」
     const zero = textOf(await inRouter(r, "/modes?m=s1", TodayPanel, { view: today({ candidates: [{ ...candidate, planned_amount: 0 }] }), onDay: noop, hide: false, reconcile: false }));
     assert.match(zero, /开盘买，开盘就涨停则放弃/);

@@ -24,7 +24,7 @@ import { readRecords, verifyChain, type ModeRecord } from "./mode_records.ts";
 import { loadCatalog, tryCatalog, type CatalogArchetype, type CatalogFilter, type RegimeChoice } from "./mode_catalog.ts";
 import {
   INTRADAY_DEFAULTS, NO_AI, REGIME_BOUNDS, REGIME_LABELS, STATEMENT, bandOfIndex, buyText, intradayRules, modeRules, sellPlain,
-  holdSellPlain, latestSellPlain, openReasonPlain, planTitle, restWhy, shortBuyReason, shortBuyReasonText,
+  holdSellPlain, latestSellPlain, openReasonPlain, planTitle, restWhy, screeningLine, shortBuyReason, shortBuyReasonText,
   type IntradaySettingsLike, type RuleSentence, type StrategyInfo,
 } from "./mode_plain.ts";
 import { intradaySettingsOf } from "./tactic_intraday.ts";
@@ -167,6 +167,8 @@ export interface TodayView {
   holdings: TodayHolding[];
   /** 没有符合规矩的票时的原因 */
   empty_reason: string | null;
+  /** 仓位档位开着、却一只票都没有时，每条打法各自为什么没出票（「普涨炸板收强：上涨占比至少 70%，这天 29.23%」）；别的情况是空数组 */
+  why_none: string[];
   /** 这一天是过去的日子 */
   past: boolean;
   /**
@@ -367,7 +369,14 @@ function headlineOf(plan: Json | null, regime: RegimeReading | null): { action: 
   if (!plan) return null;
   const n = arr(plan.candidates).length;
   if (plan.open === true && n > 0) return { action: "trade", text: `可以出手，${n} 只符合` };
-  if (plan.open === true) return { action: "rest", text: "可以出手，但没有符合规矩的票" };
+  if (plan.open === true) {
+    // 模式的仓位档位开着，但每条打法都卡在自己的行情条件（择时、出手范围）上：这天就是休息，不写「可以出手」
+    const lines = arr(plan.screening).map(screeningLine);
+    if (lines.length && lines.every((x) => x.market)) {
+      return { action: "rest", text: lines.some((x) => x.market === "missing") ? "休息（有的行情读数没取到）" : "休息（行情不符合出手条件）" };
+    }
+    return { action: "rest", text: "可以出手，但没有符合规矩的票" };
+  }
   const why = restWhy(plan, regime);
   return { action: "rest", text: why ? `休息（${why}）` : "休息" };
 }
@@ -609,12 +618,13 @@ async function todayView(ctx: ServiceContext, query: Record<string, string>, sig
       ...(past ? { after: afterFor(code, day!, null, str(h.buy_date) || day!, trades) } : {}),
     };
   });
-  const screening = arr(plan?.screening).map((x) => `${str(x.name)}：${str(x.reason) || `${num(x.shortlist) ?? 0} 只入围`}`);
+  // 仓位档位开着、却一只票都没有：每条打法各自为什么没出票（行情没满足 / 选股没选出），一条一句
+  const whyNone = plan && plan.open === true && !candidates.length ? arr(plan.screening).map((x) => screeningLine(x).text) : [];
   const conf = at.store.books[id];
   const computing = !plan && !!pre?.computing;
   const empty = !plan ? (computing ? "正在算第一份计划，几秒到几十秒"
       : day ? "这天没有计划" : conf?.enabled ? (conf.error ?? conf.pending ?? "还在等第一次收盘后记账") : "这个模式还没开始记")
-    : candidates.length ? null : plan.open !== true ? "这天没有符合选票条件的票" : (screening.length ? screening.join("；") : "没有股票满足选股条件");
+    : candidates.length ? null : plan.open !== true ? "这天没有符合选票条件的票" : (whyNone.length ? whyNone.join("；") : "没有股票满足选股条件");
   const isPreview = !!shown && day === shown.based_on;
   const plan_status: TodayView["plan_status"] = plan ? (isPreview ? "preview" : "ready") : computing ? "computing" : "none";
   return {
@@ -627,7 +637,7 @@ async function todayView(ctx: ServiceContext, query: Record<string, string>, sig
       regime, max_holdings: num(plan?.max_holdings) ?? num(v.spec.max_holdings), per_stock: num(v.spec.max_per_stock), cap_tenths: num(plan?.cap_tenths),
       text: openReasonPlain(plan, regime),
     },
-    candidates, holdings, empty_reason: empty, past, statement: STATEMENT,
+    candidates, holdings, empty_reason: empty, why_none: whyNone, past, statement: STATEMENT,
   };
 }
 

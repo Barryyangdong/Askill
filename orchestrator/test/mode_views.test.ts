@@ -9,7 +9,7 @@ import { tacticsAction, tacticsDeps, tacticsIdle, tacticsPanelIdle, tacticsSideI
 import { advanceBook, exampleId, examples, mutateModes, readModes, tacticModesIdle, weekdaysBetween } from "../src/finance/tactic_modes.ts";
 import { appendRecords, planDeadline, readRecords, recordBook, verifyChain, type BookLike, type ModeRecord } from "../src/finance/mode_records.ts";
 import { modeCatalogDeps } from "../src/finance/mode_catalog.ts";
-import { bandOfIndex, intradayRules, modeRules, plainCond, sellTexts, STATEMENT, dayWithWeek, holdSellPlain, latestSellPlain, openReasonPlain, restWhy, shortBuyReasonText } from "../src/finance/mode_plain.ts";
+import { bandOfIndex, intradayRules, modeRules, plainCond, sellTexts, STATEMENT, dayWithWeek, holdSellPlain, latestSellPlain, openReasonPlain, restWhy, screeningLine, shortBuyReasonText } from "../src/finance/mode_plain.ts";
 import {
   INTRADAY_ID, checkWizard, modeViewDeps, planNoticeJob, firstPlanTiming, forDayFrom, nextPlanNote, sendPlanNotices, tunedTactic, wizardSpec,
   type HomeView, type RecordView, type RulesView, type TodayView, type WizardLoad,
@@ -433,9 +433,19 @@ test("内置模式定成我的：复制一份，标上来历，能进向导改",
 
 // ---------------------------------------------------------------- 今天、战绩、首屏
 
-async function recordedMode(env: Env): Promise<string> {
+async function recordedMode(env: Env, planOver?: (plan: Record<string, unknown>) => void): Promise<string> {
   const state = { last: DAYS[2]! };
   fakePython(state);
+  if (planOver) {
+    // 记账替身给的次日计划按用例改一改（没有候选、每条打法各自的筛选结果……）
+    const inner = tacticsDeps.python;
+    tacticsDeps.python = async (ctx, req, opts) => {
+      const r = await inner(ctx, req, opts);
+      const sim = req.action === "mode_book" && r.ok ? (r.result as { sim?: { plan?: Record<string, unknown> } }).sim : undefined;
+      if (sim?.plan) planOver(sim.plan);
+      return r;
+    };
+  }
   const saved = await act<{ id: string; backtest: { status: string } }>(env.ctx, { action: "wizard_save", ...WIZ });
   assert.equal(saved.backtest.status, "running", "存好就跑一次回测");
   await tacticModesIdle(); await tacticsIdle();
@@ -476,6 +486,40 @@ test("今天：看最新记下的计划，逐只写为什么、怎么买、怎�
   assert.deepEqual(m.days.slice(0, 3), [DAYS[0], DAYS[1], DAYS[2]], "能选的日子从最新的起");
   await assert.rejects(run("mode_today", env.ctx, { id, date: "2026-1-1" }), code("bad_query"));
 }));
+
+test("今天：仓位档位开着、每条打法都卡在自己的行情条件上，结论写休息、逐条写为什么；有一条行情满足只是没选出票，才写「可以出手，但没有符合规矩的票」", async () => {
+  const TIMING = [
+    { index: 0, name: "普涨炸板收强", shortlist: 0, missing: 0, taken: 0, reason: "择时未通过 · 上涨占比 ≥ 70%（实际 29.23%）" },
+    { index: 1, name: "分歧日高开炸板", shortlist: 0, missing: 0, taken: 0, reason: "择时未通过 · 上涨占比 ≥ 50%（实际 29.23%），昨日涨停溢价 < 0%（实际 2.32%）" },
+  ];
+  await withEnv(async (env) => {
+    const id = await recordedMode(env, (p) => { p.candidates = []; p.screening = TIMING; });
+    const m = await run<TodayView>("mode_today", env.ctx, { id });
+    assert.equal(m.action, "rest");
+    assert.equal(m.headline, `${DAYS[0]!.slice(5)} 收盘后记下的计划：休息（行情不符合出手条件）`);
+    assert.deepEqual(m.why_none, ["普涨炸板收强：上涨占比至少 70%，这天 29.23%", "分歧日高开炸板：上涨占比至少 50%，这天 29.23%；昨日涨停溢价不到 0%，这天 2.32%"]);
+    assert.doesNotMatch(JSON.stringify([m.headline, m.why_none, m.empty_reason]), /择时|实际|≥|可以出手/);
+    const home = await run<{ mine: { today: { action: string; text: string } | null }[] }>("modes_home", env.ctx);
+    assert.deepEqual([home.mine[0]!.today?.action, home.mine[0]!.today?.text], ["rest", "休息（行情不符合出手条件）"], "首屏一句话跟着改");
+  });
+  await withEnv(async (env) => {
+    const id = await recordedMode(env, (p) => { p.candidates = []; p.screening = [TIMING[0], { index: 1, name: "普跌日小振幅", shortlist: 0, missing: 0, taken: 0, reason: "没有股票满足选股条件" }]; });
+    const m = await run<TodayView>("mode_today", env.ctx, { id });
+    assert.equal(m.headline, `${DAYS[0]!.slice(5)} 收盘后记下的计划：可以出手，但没有符合规矩的票`);
+    assert.deepEqual(m.why_none, ["普涨炸板收强：上涨占比至少 70%，这天 29.23%", "普跌日小振幅：行情条件满足，但没有票符合选票条件"]);
+  });
+});
+
+test("每条打法没出票的原因说人话：引擎原话逐类翻译，条件里自带括号也拆得开，读数没取到写「这天没取到」", () => {
+  assert.deepEqual(screeningLine({ name: "甲", reason: "择时未通过 · 上个交易日（T−1）上涨占比 ≥ 70%（实际 29.23%），涨停家数 ≤ 30（实际 41）" }),
+    { text: "甲：上个交易日（T−1）上涨占比至少 70%，这天 29.23%；涨停家数最多 30，这天 41", market: "failed" });
+  assert.deepEqual(screeningLine({ name: "乙", reason: "择时数据不足 · 上涨占比 ≥ 70%（实际 缺数据）" }), { text: "乙：上涨占比至少 70%，这天没取到", market: "missing" });
+  assert.deepEqual(screeningLine({ name: "丙", reason: "未满足模式的战法启用条件" }), { text: "丙：这天的行情不在模式给它定的出手范围里", market: "failed" });
+  assert.deepEqual(screeningLine({ name: "丁", reason: "启用条件缺数据" }).market, "missing");
+  assert.deepEqual(screeningLine({ name: "戊", reason: "剔除连续入选后没有新候选" }), { text: "戊：符合条件的票前几天已经选过，没有新的", market: null });
+  assert.deepEqual(screeningLine({ name: "己", reason: "择时未通过 · 看不懂的格式" }), { text: "己：这天的行情不符合它的出手条件", market: "failed" }, "格式对不上不硬拆");
+  assert.equal(screeningLine({ name: "庚", reason: "", shortlist: 3 }).text, "庚：3 只入围");
+});
 
 test("战绩：实跑记录摘要、同期上证、逐笔、更正", async () => withEnv(async (env) => {
   const id = await recordedMode(env);

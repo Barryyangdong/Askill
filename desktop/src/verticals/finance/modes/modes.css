@@ -18,6 +18,9 @@
 .modes-sub { font-size: 13px; line-height: 20px; color: hsl(var(--text-2)); }
 .modes-note { font-size: 12px; line-height: 18px; color: hsl(var(--text-3)); }
 .modes-empty { font-size: 13px; line-height: 20px; color: hsl(var(--text-2)); padding: 12px 0; }
+.modes-why { display: grid; gap: 4px; padding: 12px 0; font-size: 13px; line-height: 20px; color: hsl(var(--text-2)); }
+.modes-why li { padding-left: 12px; position: relative; }
+.modes-why li::before { content: ""; position: absolute; left: 0; top: 9px; width: 4px; height: 1px; background: hsl(var(--text-3)); }
 .modes-saved { font-size: 13px; line-height: 20px; color: hsl(var(--text-1)); padding: 8px 12px; border-left: 2px solid hsl(var(--accent)); background: hsl(var(--bg-1)); }
 .modes-source { font-size: 11px; line-height: 16px; color: hsl(var(--text-3)); padding-top: 8px; border-top: 1px solid hsl(var(--line)); }
 .modes-quiet-link { width: fit-content; font-size: 12px; line-height: 16px; color: hsl(var(--text-2)); text-decoration: underline; text-decoration-color: hsl(var(--line-strong)); text-underline-offset: 3px; }
