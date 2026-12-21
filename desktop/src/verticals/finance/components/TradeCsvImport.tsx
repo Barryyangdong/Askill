@@ -302,7 +302,7 @@ export function TradeCsvImport({ method, hide, onDone, onInputChange, inline = f
                 {parsed.unused.length > 0 && <>以下列不写入流水：{hide ? "••••" : parsed.unused.join("、")}。</>}
               </p>
               {parsed.warnings?.map(w => <p key={w} className="text-caption text-2">{w}</p>)}
-              {missingFee && <p className="text-caption text-2">部分 A 股成交未填费用，交易日志将按费率估算。</p>}
+              {missingFee && <p className="text-caption text-2">部分 A 股成交未填费用，交易记录将按费率估算。</p>}
               {!rechecking && missingPosition && <p className="alert-warn text-caption">有卖出记录无法匹配持仓。请核对勾选，补齐更早的买入、送转或期初持仓，再检查盈亏。</p>}
               <div className="max-h-80 overflow-auto rounded-lg border border-border/50">
                 <table className="w-full text-xs max-sm:block">

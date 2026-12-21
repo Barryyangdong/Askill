@@ -5,6 +5,7 @@ import { hideIf } from "@/lib/privacy";
 import { INPUT, SMALL_SAMPLE } from "./bits";
 import { TagEditor, type Act } from "./forms";
 import type { ImportReviewData } from "./importReviewModel";
+import { stockLabel } from "../lib/stockNames";
 
 export type ReviewEditing = { act: Act; playbooks: readonly string[] };
 
@@ -32,7 +33,7 @@ function Groups({ title, groups, hide }: {
   );
 }
 
-/** 复用交易日志的标注表单，保存后从刷新过的真实日志重新分组。 */
+/** 复用交易记录的标注表单，保存后从刷新过的真实日志重新分组。 */
 function Annotate({ review, editing }: { review: ImportReviewData; editing: ReviewEditing }) {
   const [key, setKey] = useState<string | null>(null);
   const [choice, setChoice] = useState<string | null>(null);
@@ -42,7 +43,7 @@ function Annotate({ review, editing }: { review: ImportReviewData; editing: Revi
   return (
     <div className="space-y-2 border-t border-line pt-2">
       {picked ? <>
-        <p className="font-medium text-1">{picked.name || picked.symbol} · {picked.date} 入场 · {pctSigned(picked.pnl_pct)}</p>
+        <p className="font-medium text-1">{stockLabel(picked.name, picked.symbol)} · {picked.date} 入场 · {pctSigned(picked.pnl_pct)}</p>
         <TagEditor key={picked.key} row={picked} {...editing} hide={false} onDone={() => setKey(null)} />
       </> : next ? (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -50,7 +51,7 @@ function Annotate({ review, editing }: { review: ImportReviewData; editing: Revi
           {review.pending.length > 1 && (
             <select aria-label="待标注的交易" className={INPUT + " max-w-full"}
               value={Math.max(selected, 0)} onChange={e => setChoice(review.pending[e.target.selectedIndex]!.key)}>
-              {review.pending.map((r, i) => <option key={r.key} value={i}>{r.date} · {r.name || r.symbol} · {pctSigned(r.pnl_pct)}</option>)}
+              {review.pending.map((r, i) => <option key={r.key} value={i}>{r.date} · {stockLabel(r.name, r.symbol)} · {pctSigned(r.pnl_pct)}</option>)}
             </select>
           )}
           <Button size="sm" variant="link" onClick={() => setKey(next.key)}>补充打法和执行情况</Button>
@@ -93,7 +94,7 @@ export function ImportReview({ review: v, hide, editing }: {
       {!hide && v.largest && v.count > 1 && (
         <div className="flex flex-wrap gap-x-2 gap-y-1 break-words">
           <span>单笔影响最大</span>
-          <span className="font-medium text-1">{v.largest.name || v.largest.symbol} · {v.largest.date} 入场</span>
+          <span className="font-medium text-1">{stockLabel(v.largest.name, v.largest.symbol)} · {v.largest.date} 入场</span>
           <span className={"num " + tone(v.largest.realized_pnl)}>{moneySigned(v.largest.realized_pnl)} 元</span>
           <span>其余 {v.count - 1} 轮合计 {moneySigned(v.withoutLargest)} 元</span>
         </div>
@@ -102,7 +103,7 @@ export function ImportReview({ review: v, hide, editing }: {
         <div>
           <Groups title="按持有天数" groups={v.periods} hide={hide} />
           <Groups title="按打法" groups={v.playbooks} hide={hide} />
-          <Groups title="按计划执行情况" groups={v.plans} hide={hide} />
+          <Groups title="按规矩执行情况" groups={v.plans} hide={hide} />
           {!hide && editing ? <Annotate review={v} editing={editing} /> : v.pending.length > 0 && <p>可在交易记录中补充打法和执行情况。</p>}
         </div>
       )}

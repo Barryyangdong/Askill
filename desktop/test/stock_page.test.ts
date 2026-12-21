@@ -36,7 +36,7 @@ async function renderPage(path: string, route: "workbench" | "research" | "debat
   });
 }
 
-test("个股页：一页四个栏目，首屏是指标带，走势栏有图、当日公告、我的观察和自选", async () => {
+test("个股页：一页四个栏目，首屏是指标带，走势栏有图、当日公告、我的提醒条件和自选", async () => {
   const html = await renderPage("/workbench?symbol=600519", "workbench");
   const text = textOf(html);
   for (const tab of ["走势", "财报和事件", "深度研究", "多空辩论"]) assert.match(html, new RegExp(`role="tab"[^>]*>${tab}`), `栏目「${tab}」`);
@@ -44,9 +44,9 @@ test("个股页：一页四个栏目，首屏是指标带，走势栏有图、�
   assert.match(text, /深度研究.*多空辩论/, "指标带写明研究和辩论的近况");
   assert.match(html, /data-panel="chart"/);
   assert.match(text, /当日公告/);
-  assert.match(text, /我的观察/);
+  assert.match(text, /我的提醒条件/);
   assert.match(text, /加入自选/);
-  assert.match(text, /建立观察条件/);
+  assert.match(text, /设提醒条件/);
   assert.doesNotMatch(text, /编辑布局|联动组|锁定当前股票/, "自定义面板网格已删");
   assert.doesNotMatch(text, /跑一次研究|开一场辩论/, "研究和辩论栏目第一次点开才挂载");
 });

@@ -9,7 +9,7 @@ import { Panel } from "@/components/ui/Panel";
 import { backend, ApiError } from "@/lib/backend";
 import { peekNotify, publishNotify } from "@/hooks/useNotifyUnread";
 import { WEBHOOK_KINDS, formatInboxTime, jobStatusLabel, type NotifyJob, type NotifyOverview, type WebhookKind } from "@/lib/notify";
-import { useAiPage } from "../../../core/ai/pageContext";
+import { INBOX_PATH } from "@/lib/reminders";
 import { cn } from "@/lib/utils";
 import { Switch } from "../components/ui/Switch";
 import { fieldClass } from "../components/ui/Field";
@@ -83,7 +83,17 @@ function AddWebhook({ onAdd }: { onAdd: (b: { kind: WebhookKind; url: string; se
 }
 
 let returnMessage: {id:string;key:string} | null = null;
-export function Inbox({ settings = false }: { settings?: boolean } = {}) {
+/**
+ * 收到的提醒（settings=false，只在「提醒」页的页签里，embedded）和提醒设置（settings=true：设置页的「通知」分区，或「提醒」页头的设置抽屉里 embedded）。
+ * embedded：不画自己的页头，工具按钮排成一行。
+ * 🔴 不登记页面上下文：提醒里有自己的提醒条件和复核日（「我的」各页一律不进 AI 页面上下文）。
+ */
+export function Inbox({ settings = false, embedded = false, onSettings }: {
+  settings?: boolean;
+  embedded?: boolean;
+  /** 「收到的」没有消息时，「提醒设置」打开页头的设置抽屉 */
+  onSettings?: () => void;
+} = {}) {
   const { on: hide } = usePrivacyMode();
   const location=useLocation();
   const navigationType=useNavigationType();
@@ -174,27 +184,16 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
   };
 
   const inbox = data?.inbox;
-  useAiPage(settings ? null : {
-    key: "inbox",
-    title: "提醒",
-    context: inbox?.items.length
-      ? `提醒收件箱(最近 ${Math.min(inbox.items.length, 20)} 条):\n` + inbox.items.slice(0, 20).map((x) => `- ${x.title}\n  ${x.lines.join("\n  ")}`).join("\n")
-      : "提醒收件箱:还没有消息。",
-    suggestions: ["今天的盘前提醒和收盘摘要说了什么", "自选里谁的公告值得我回去看原文"],
-  });
 
   const s = data?.settings;
   const sched = data?.scheduler;
   return <div>
-    <PageHeader title={settings ? "通知设置" : "提醒"}
-      description={settings ? "安排定时任务、推送渠道和静默时段。" : "盘前提醒、收盘摘要和待复核事项。只列事实，不给买卖建议。"}
-      actions={settings ? <Link to="/inbox" className={BTN}>查看收件箱</Link> : <>
-        {inbox && inbox.total > 0 && <>
-          <button type="button" onClick={() => void act("read", "inbox/read", { all: true })} disabled={!inbox.unread || busy !== null} className={GHOST}><CheckCheck className="h-3.5 w-3.5" />全部标为已读</button>
-          <button type="button" onClick={() => { if (confirm("清空收件箱？")) void act("clear", "inbox/clear", {}); }} disabled={busy !== null} className={cn(GHOST, "hover:text-error")}><Trash2 className="h-3.5 w-3.5" />清空</button>
-        </>}
-        <Link to="/settings?section=notifications" className={BTN}>通知设置</Link>
-      </>} />
+    {embedded ? !settings && inbox && inbox.total > 0 && <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
+      <button type="button" onClick={() => void act("read", "inbox/read", { all: true })} disabled={!inbox.unread || busy !== null} className={GHOST}><CheckCheck className="h-3.5 w-3.5" />全部标为已读</button>
+      <button type="button" onClick={() => { if (confirm("清空收到的提醒？")) void act("clear", "inbox/clear", {}); }} disabled={busy !== null} className={cn(GHOST, "hover:text-error")}><Trash2 className="h-3.5 w-3.5" />清空</button>
+    </div> : <PageHeader title="通知设置"
+      description="安排定时任务、推送渠道和静默时段。"
+      actions={<Link to={INBOX_PATH} className={BTN}>查看收到的提醒</Link>} />}
 
     {settings && <div role="note" className="mb-4 space-y-1 rounded bg-layer px-3 py-2.5 text-caption leading-5 text-2">
       <p><b className="font-medium text-1">只在本程序运行时生效：</b>电脑关机或程序没开时不会运行；当天再打开时，过了时刻还没跑的任务会补跑一次。</p>
@@ -212,10 +211,10 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
     {!data && !error && <div role="status" aria-label="正在读取" className="space-y-2"><div className="skeleton h-4 w-48" /><div className="skeleton h-16 w-full" /><div className="skeleton h-16 w-full" /></div>}
 
     {data && <div className="space-y-4">
-      {!settings && <Section title="收件箱" icon={<InboxIcon className="h-3.5 w-3.5 text-3" />}
+      {!settings && <Section title="收到的" icon={<InboxIcon className="h-3.5 w-3.5 text-3" />}
         meta={inbox!.unread ? <span className="num text-2">{inbox!.unread} 条未读</span> : <span className="num">共 {inbox!.total} 条</span>}>
         {inbox!.items.length === 0
-          ? <p className="py-8 text-center text-body text-3">还没有消息。到点运行后会出现在这里，也可以在通知设置里点「立即运行」先看一眼。</p>
+          ? <p className="py-8 text-center text-body text-3">还没有消息。到点运行后会出现在这里，也可以在提醒设置里点「立即运行」先看一眼。{onSettings && <> <button type="button" className="link text-accent" onClick={onSettings}>提醒设置</button></>}</p>
           : <ul className="divide-y divide-line">
             {inbox!.items.map((x) => { const target=reminderTarget(x);return <li key={x.id} id={`message-${x.id}`} tabIndex={-1}
               className={cn("relative py-3 pl-3 outline-none focus-visible:bg-layer", !x.read && "before:absolute before:inset-y-3 before:left-0 before:w-0.5 before:rounded-xs before:bg-accent", x.kind === "notice" && "before:absolute before:inset-y-3 before:left-0 before:w-0.5 before:bg-warn")}>
@@ -245,8 +244,8 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
               onRun={() => void act(`run:${j.id}`, "jobs/run", { id: j.id })} />)}</div>}
         </Section>
 
-        <Section title="推送渠道" icon={<Send className="h-3.5 w-3.5 text-3" />} meta="不开渠道也照样进收件箱">
-          <p className="pt-2 text-caption leading-5 text-3">推送内容和收件箱里一样，外加一个本机链接。</p>
+        <Section title="推送渠道" icon={<Send className="h-3.5 w-3.5 text-3" />} meta="不开渠道也照样进「收到的」">
+          <p className="pt-2 text-caption leading-5 text-3">推送内容和「收到的」里一样，外加一个本机链接。</p>
           <div className="divide-y divide-line">
             <div className="flex flex-wrap items-center gap-3 py-3">
               <Switch on={s!.system} label="系统通知" disabled={!s!.system_supported} onChange={(v) => void act("system", "settings", { system: v })} />
@@ -279,7 +278,7 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
             到
             <input type="time" aria-label="静默结束" defaultValue={s!.quiet.to} key={`t${s!.quiet.to}`} onBlur={(e) => { if (e.target.value && e.target.value !== s!.quiet.to) void act("quiet", "settings", { quiet: { to: e.target.value } }); }} className={cn(INPUT, "num h-7 w-[7.5rem]")} />
           </div>
-          <p className="pb-3 pl-10 text-caption leading-6 text-3">静默时段里只进收件箱、不推送。同一条内容 24 小时内只推一次；同一个任务两次推送至少间隔
+          <p className="pb-3 pl-10 text-caption leading-6 text-3">静默时段里只进「收到的」、不推送。同一条内容 24 小时内只推一次；同一个任务两次推送至少间隔
             <input type="number" min={0} max={1440} aria-label="冷却分钟" defaultValue={s!.cooldown_min} key={`c${s!.cooldown_min}`}
               onBlur={(e) => { const n = Number(e.target.value); if (Number.isInteger(n) && n >= 0 && n <= 1440 && n !== s!.cooldown_min) void act("cooldown", "settings", { cooldown_min: n }); }}
               className={cn(INPUT, "num mx-1 h-6 w-14 px-1.5 text-caption")} />分钟。手动运行和发送测试不受这些限制。</p>

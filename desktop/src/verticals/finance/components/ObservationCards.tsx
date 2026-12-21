@@ -71,7 +71,7 @@ function ObservationEditor({ symbol }: { symbol: string }) {
       <div className="flex gap-2">
         <button type="button" className={BTN} disabled={busy || loading} onClick={() => void load()}>刷新记录</button>
         <button type="button" className={BTN} disabled={!code || !records || loading || busy || hide} onClick={() => setAdding(v => !v)}>{adding ? "收起草稿" : "新建观察"}</button>
-        <Link to="/calendar" className={BTN}>到期回看</Link>
+        <Link to="/observations?tab=mine" className={BTN}>到期回看</Link>
         {code && <Link to={`/research?symbol=${encodeURIComponent(code)}`} className={BTN}>全部论点与判据</Link>}
       </div>
     </div>

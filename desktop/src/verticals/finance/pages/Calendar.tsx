@@ -7,7 +7,7 @@ import { CalendarBand } from "./CalendarBand";
 import { CalendarTargets } from "./CalendarTargets";
 import { StockLink } from "@/components/StockLink";
 import { Link } from "react-router-dom";
-import { AlertTriangle, ClipboardCheck, RefreshCw, SearchX } from "lucide-react";
+import { AlertTriangle, RefreshCw, SearchX } from "lucide-react";
 import "../components/myStocks.css";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { DataState } from "@/components/ui/DataState";
@@ -22,15 +22,14 @@ import { GROUP_LABEL, aiVisibleEvents, aiVisibleGaps, badgeOf, dayLabel, groupBy
 import { PERSONAL_TRADES_TO_AI } from "@/lib/brand";
 import { storageGet, storageSet } from "@/lib/storage";
 import { shortTime } from "@/lib/chatSources";
-import type { VerdictResult } from "@/lib/verdicts";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { cn } from "@/lib/utils";
 
 /**
- * /calendar 事件日历：接下来会发生什么。
- * 我的票（自选和持仓的定期报告、解禁、除权除息、财报日）+ 题材催化（宏观日历里程序按题材词表认出题材的会议、政策、数据，配上题材最近的涨停只数）
- * + 宏观要事 + 我的复核日（观察条件、论点、待办到期）排成一条时间轴。
- * 到期的观察条件在「观察条件」页判定，这里只提示有几条、点过去。只列来源给的日期，不打分、不给买卖建议。
+ * /calendar 事件日历（挂在「资讯」下，2026-12-21）：接下来会发生什么。
+ * 题材催化（宏观日历里程序按题材词表认出题材的会议、政策、数据，配上题材最近的涨停只数）+ 宏观要事 + 我的票的公司事件
+ * （自选和持仓的定期报告、解禁、除权除息、财报日）排成一条时间轴。资讯的「政策与外围」只有已经发生的消息，没有往前看的日历，所以单列这一页。
+ * 自己写的复核日（提醒条件、论点、待办到期）搬到了「提醒 · 我设的」；旧链接（?kind=&object=）转过去。只列来源给的日期，不打分、不给买卖建议。
  */
 
 const LINK = "text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current";
@@ -42,25 +41,17 @@ const BADGE: Record<EventGroup, string> = {
   other: "text-3 shadow-[inset_0_0_0_1px_hsl(var(--line))]",
   ledger: "bg-selected text-1",
 };
-const GROUPS: EventGroup[] = ["company", "catalyst", "macro", "ledger", "other"];
-const DEFAULT_GROUPS: EventGroup[] = ["company", "catalyst", "macro", "ledger"];
+const GROUPS: EventGroup[] = ["catalyst", "macro", "company", "other"];
+const DEFAULT_GROUPS: EventGroup[] = ["catalyst", "macro", "company"];
 const DAY_OPTIONS = [{ key: "7", label: "7 天" }, { key: "30", label: "30 天" }, { key: "90", label: "90 天" }] as const;
 type Days = (typeof DAY_OPTIONS)[number]["key"];
 
-/** 显示哪几类：默认我的票、题材催化、宏观要事、我的复核日；其余宏观（海外零散数据、别国会议）要自己打开 */
+/** 显示哪几类：默认题材催化、宏观要事、我的票；其余宏观（海外零散数据、别国会议）要自己打开 */
 function readGroups(): Set<EventGroup> {
   // 旧版存的是「公司 / 台账 / 宏观」三类，没有版本头；认不出就用新的默认
   const raw = storageGet("vr-calendar-groups");
-  const picked = raw?.startsWith("v2:") ? raw.slice(3).split(",").filter((g): g is EventGroup => (GROUPS as string[]).includes(g)) : DEFAULT_GROUPS;
+  const picked = raw?.startsWith("v3:") ? raw.slice(3).split(",").filter((g): g is EventGroup => (GROUPS as string[]).includes(g)) : DEFAULT_GROUPS;
   return new Set(picked);
-}
-
-/** 我的复核日点进原记录：观察条件去观察条件页，论点、待办留在日历里定位 */
-function objectLink(e: CalendarEvent) {
-  if (!e.ref) return null;
-  if (e.kind === "criterion") return `/observations?id=${encodeURIComponent(e.ref)}`;
-  const kind = ({ review: "thesis", action: "action" } as Record<string, string>)[e.kind];
-  return kind ? `/calendar?kind=${kind}&object=${encodeURIComponent(e.ref)}&due=${e.date}` : null;
 }
 
 function ThemeChips({ e, date }: { e: CalendarEvent; date: string | null | undefined }) {
@@ -75,7 +66,6 @@ function ThemeChips({ e, date }: { e: CalendarEvent; date: string | null | undef
 
 function EventRow({ e, hide, catalystDate }: { e: CalendarEvent; hide: boolean; catalystDate: string | null | undefined }) {
   const g = groupOf(e);
-  const link = objectLink(e);
   return <li data-event={g} className="cal-entry flex flex-col gap-1 py-2.5 sm:flex-row sm:items-start sm:gap-3">
     <span className={cn("w-16 shrink-0 rounded-xs px-1.5 py-0.5 text-center text-micro leading-4", BADGE[g])}>{badgeOf(e)}</span>
     <div className="min-w-0 flex-1">
@@ -83,7 +73,7 @@ function EventRow({ e, hide, catalystDate }: { e: CalendarEvent; hide: boolean; 
         {e.symbol && <span className="mr-1.5 font-medium"><StockLink code={e.symbol} name={e.name || e.symbol} /><span className="ml-1 font-mono text-caption text-3">{e.name ? e.symbol : ""}</span></span>}
         {/* 宏观的 name 是国家;标题本身以国家开头时(「美国10年期国债拍卖」)不再重复 */}
         {!e.symbol && e.kind === "macro" && e.name && !e.title.startsWith(e.name) && <span className="mr-1.5 text-caption text-3">{e.name}</span>}
-        <span>{link ? <Link className={LINK} to={link}>{privateDisplay(hide, e.title)} · {e.kind === "criterion" ? "去看这条" : "查看原记录"}</Link> : privateDisplay(hide, e.title)}</span>
+        <span>{privateDisplay(hide, e.title)}</span>
         {e.estimated && <span className="ml-1.5 rounded-xs bg-warn/10 px-1 text-micro text-warn">预估</span>}
       </p>
       {e.detail.length > 0 && <p className="mt-0.5 text-caption leading-5 text-2">{privateDisplay(hide, e.detail.join(" · "))}</p>}
@@ -106,18 +96,6 @@ export function Calendar() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const seq = useRef(0);
-  const [verdicts, setVerdicts] = useState<VerdictResult | null>(null);
-  const vSeq = useRef(0);
-
-  // 到期的观察条件只数条数，判定在观察条件页
-  const loadVerdicts = useCallback(async (refresh: boolean) => {
-    const my = ++vSeq.current;
-    try {
-      const r = await backend.verdicts({ refresh });
-      if (my === vSeq.current && r && Array.isArray(r.due)) setVerdicts(r);
-    } catch { /* 只是一行提示，没取到就不显示 */ }
-  }, []);
-  useEffect(() => { void loadVerdicts(false); return () => { ++vSeq.current; }; }, [loadVerdicts]);
 
   const load = useCallback(async (refresh: boolean) => {
     const my = ++seq.current;
@@ -137,28 +115,26 @@ export function Calendar() {
   const toggleGroup = (g: EventGroup) => setGroups((prev) => {
     const next = new Set(prev);
     if (next.has(g)) next.delete(g); else next.add(g);
-    storageSet("vr-calendar-groups", `v2:${[...next].join(",")}`);
+    storageSet("vr-calendar-groups", `v3:${[...next].join(",")}`);
     return next;
   });
 
-  // 到期没判的观察条件在观察条件页逐条判定，这里只留论点、待办和过了预约日的定期报告
-  const overdueOther = useMemo(() => (data?.overdue ?? []).filter((e) => e.kind !== "criterion"), [data]);
-  const shown = useMemo(() => (data?.events ?? []).filter((e) => groups.has(groupOf(e))), [data, groups]);
+  // 自己写的复核日在「提醒 · 我设的」，这里只留过了预约日还没出的定期报告
+  const overdueOther = useMemo(() => (data?.overdue ?? []).filter((e) => groupOf(e) === "company"), [data]);
+  const shown = useMemo(() => (data?.events ?? []).filter((e) => groupOf(e) !== "ledger" && groups.has(groupOf(e))), [data, groups]);
   const counts = useMemo(() => Object.fromEntries(GROUPS.map((g) => [g, (data?.events ?? []).filter((e) => groupOf(e) === g).length])) as Record<EventGroup, number>, [data]);
   const byDate = useMemo(() => groupByDate(shown), [shown]);
   const selected = byDate.some(d => d.date === chosen) ? chosen : "";
   const timeline = selected ? byDate.filter(d => d.date === selected) : byDate;
   const macroSource = useMemo(() => (data?.events ?? []).find((e) => e.kind === "macro"), [data]);
-  const dueCount = verdicts?.due.length ?? 0;
 
   useAiPage({
     key: "calendar",
     title: "事件日历",
     context: data
       ? `事件日历 ${data.window.from} 到 ${data.window.to}(北京时间):\n`
-        + [...(verdicts?.due ?? []).map((v) => `到期的观察条件(${v.due}) ${v.name || ""}${v.symbol ? `(${v.symbol})` : ""}:${v.statement}`),
-          ...aiVisibleEvents(data, overdueOther, PERSONAL_TRADES_TO_AI).map((e) => `已过期未处理 ${e.date} ${e.name || e.symbol || ""} ${e.title} ${e.detail.join(";")}`),
-          ...aiVisibleEvents(data, data.events, PERSONAL_TRADES_TO_AI).filter((e) => groupOf(e) !== "other").slice(0, 80).map((e) => `${e.date} [${GROUP_LABEL[groupOf(e)]}] ${e.name || ""}${e.symbol ? `(${e.symbol})` : ""} ${e.title} ${e.detail.join(";")}${e.themes?.length ? ` 题材:${e.themes.map((t) => `${t.name}${t.limit_up !== null ? `(${data.catalyst_date ?? ""}涨停${t.limit_up})` : ""}`).join("、")}` : ""}`)].join("\n")
+        + [...aiVisibleEvents(data, overdueOther, PERSONAL_TRADES_TO_AI).map((e) => `已过期未处理 ${e.date} ${e.name || e.symbol || ""} ${e.title} ${e.detail.join(";")}`),
+          ...aiVisibleEvents(data, data.events, PERSONAL_TRADES_TO_AI).filter((e) => groupOf(e) !== "other" && groupOf(e) !== "ledger").slice(0, 80).map((e) => `${e.date} [${GROUP_LABEL[groupOf(e)]}] ${e.name || ""}${e.symbol ? `(${e.symbol})` : ""} ${e.title} ${e.detail.join(";")}${e.themes?.length ? ` 题材:${e.themes.map((t) => `${t.name}${t.limit_up !== null ? `(${data.catalyst_date ?? ""}涨停${t.limit_up})` : ""}`).join("、")}` : ""}`)].join("\n")
         + (aiVisibleGaps(data, PERSONAL_TRADES_TO_AI).length ? `\n没取到:${aiVisibleGaps(data, PERSONAL_TRADES_TO_AI).join(";")}` : "")
       : "事件日历:还没取到。",
     suggestions: ["未来两周有哪些题材催化", "我的票接下来有什么公司事件"],
@@ -179,8 +155,8 @@ export function Calendar() {
           </StatusChip>
         : undefined}
       info={<InfoButton label="事件日历的说明">
-        <p>我的票的公司事件（定期报告、解禁、除权除息、财报日）、能对上题材的会议和政策、宏观要事，加上我写的复核日，排成一条时间轴。</p>
-        <p>到期的观察条件在「观察条件」页判定，这里只提示有几条。第一次取数要逐只查，自选多时需要十几秒到半分钟。</p>
+        <p>能对上题材的会议和政策、宏观要事，加上我的票的公司事件（定期报告、解禁、除权除息、财报日），排成一条时间轴。</p>
+        <p>自己写的复核日在「提醒 · 我设的」。第一次取数要逐只查，自选多时需要十几秒到半分钟。</p>
         {macroSource && data && <p>
           题材催化、宏观要事和其余宏观来自{macroSource.source}{macroSource.fetched_at ? `（${shortTime(macroSource.fetched_at)} 取）` : ""}。
           题材是程序按题材词表在标题里认出来的，{data.catalyst_date ? `带数的是 ${data.catalyst_date} 这个题材的涨停只数，那天题材树里没有它的不写数` : "题材热度这次没取到"}；只说明有这件事，不代表会影响股价。
@@ -189,14 +165,10 @@ export function Calendar() {
       actionsLabel="事件日历工具"
       actions={<ToolbarGroup>
         <SegmentedToggle label="看多少天" value={days} options={[...DAY_OPTIONS]} onChange={(v) => { setChosen(""); setDays(v); storageSet("vr-calendar-days", v); }} disabled={loading} />
-        <IconButton label="重新取数" icon={<RefreshCw />} busy={loading} disabled={loading} onClick={() => { void load(true); void loadVerdicts(true); }} />
+        <IconButton label="重新取数" icon={<RefreshCw />} busy={loading} disabled={loading} onClick={() => { void load(true); }} />
       </ToolbarGroup>} />
 
     <CalendarTargets hide={hide} revision={data?.generated_at ?? ""} toObservations />
-
-    {dueCount > 0 && <Link to="/observations?due=1" className="panel mb-4 flex items-center gap-2 px-3 py-2.5 text-body text-1 shadow-[inset_2px_0_0_hsl(var(--accent))] transition-colors hover:bg-layer">
-      <ClipboardCheck className="h-4 w-4 text-3" strokeWidth={1.75} />有 <span className="num">{dueCount}</span> 条观察条件到期，等你判定<span className="ml-auto text-caption text-2">去观察条件</span>
-    </Link>}
 
     <div className="cal-overview">
     <div className="ms-chips" role="group" aria-label="事件类别">
@@ -221,7 +193,7 @@ export function Calendar() {
           <span className="num text-caption text-warn">{e.date}</span>
           <span className="w-full sm:w-auto sm:flex-1"><EventInline hide={hide} e={e} /></span>
         </li>)}</ul>
-        <p className="mt-3 text-caption text-3">论点原文在个股研究页可以看到；过了预约日的定期报告以公司公告为准。</p>
+        <p className="mt-3 text-caption text-3">过了预约日的定期报告以公司公告为准。</p>
       </Panel>}
 
       <Panel title={selected ? <span className="flex flex-wrap items-center gap-3">当天事件 <button className="text-caption font-normal text-accent" type="button" onClick={() => setChosen("")}>查看完整时间轴</button></span> : "时间轴"}>
@@ -245,11 +217,10 @@ export function Calendar() {
 }
 
 function EventInline({ e, hide }: { e: CalendarEvent; hide: boolean }) {
-  const link = objectLink(e);
   return <>
     <span className={cn("mr-1.5 rounded-xs px-1 text-micro", BADGE[groupOf(e)])}>{badgeOf(e)}</span>
     {e.symbol && <span className="mr-1 font-medium">{e.name || e.symbol}</span>}
-    <span>{link ? <Link className={LINK} to={link}>{privateDisplay(hide, e.title)} · 查看原记录</Link> : privateDisplay(hide, e.title)}</span>
+    <span>{privateDisplay(hide, e.title)}</span>
     {e.detail[0] && <span className="ml-1.5 text-caption text-3">{privateDisplay(hide, e.detail.join(" · "))}</span>}
     {e.fetched_at && <span className="ml-1.5 text-micro text-3">{e.source} · {shortTime(e.fetched_at)} 取</span>}
   </>;

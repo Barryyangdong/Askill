@@ -1,5 +1,5 @@
 /**
- * 交易日志 · 最近做了什么(进门的默认视图):某一天的复盘(跟着全局交易日,默认最近一个有交易的日子)、
+ * 交易记录 · 记录(进门的默认视图):某一天的复盘(跟着全局交易日,默认最近一个有交易的日子)、
  * 手上还没卖的在险资金、算不了的记录、逐笔表(可排序、Chip 筛选、整行点开详情、J/K 上下)。
  * 记一笔、导入、费率都在页头按钮打开的抽屉里。
  */
@@ -27,6 +27,7 @@ import { AtRiskPanel } from "./AtRiskPanel";
 import { TradeDetail } from "./TradeDetail";
 import type { Load } from "./useJournal";
 import { Notice } from "@/components/ui/Notice";
+import { stockLabel } from "../lib/stockNames";
 
 type Ready = Extract<JournalView, { available: true }>;
 const PAGE = 100;
@@ -34,7 +35,7 @@ const SORT_KEY = "journal.trades.sort";
 const WEEK = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 const weekday = (d: string) => WEEK[new Date(`${d}T00:00:00Z`).getUTCDay()] ?? "";
 
-/** 某一天做了什么:当天的买卖、落袋、违反了哪几条自己的规矩、被点名值得回头看的 */
+/** 某一天做了什么:当天的买卖、落袋、违反了哪几条我的底线、被点名值得回头看的 */
 export function DayPanel({ v, day, days, onDay, hide, onOpen }: {
   v: Ready; day: string; days: readonly string[]; onDay: (d: string) => void; hide: boolean; onOpen: (key: string) => void;
 }) {
@@ -55,7 +56,7 @@ export function DayPanel({ v, day, days, onDay, hide, onOpen }: {
         <Tile k="买 / 卖" v={`${recap.buys} / ${recap.sells} 笔`} />
         <Tile k="当天落袋（元）" v={recap.realized === null ? "—" : hideIf(hide, moneySigned(recap.realized))} cls={tone(recap.realized)}
           sub={recap.closedWin + recap.closedLoss ? `卖完 ${recap.closedWin} 赚 ${recap.closedLoss} 亏` : recap.sells ? undefined : "这天没卖"} />
-        <Tile k="违反自己的规矩" v={`${recap.violations.length} 条`} cls={recap.violations.length ? "text-warn" : undefined} />
+        <Tile k="违反我的底线" v={`${recap.violations.length} 条`} cls={recap.violations.length ? "text-warn" : undefined} />
         <Tile k="值得回头看" v={`${recap.flags.length} 笔`} cls={recap.flags.length ? "text-warn" : undefined} />
       </Tiles>
       <div className="mt-2">
@@ -69,7 +70,7 @@ export function DayPanel({ v, day, days, onDay, hide, onOpen }: {
                 {r.kind === "manual" ? "补记" : acts}
                 {l.entry && r.kind !== "manual" && <span className="ml-1 text-3">· 入场</span>}
                 {r.playbook && <span className="ml-1 text-3">· {r.playbook}</span>}
-                {r.as_planned === false && <span className="ml-1 text-warn">· 计划外</span>}
+                {r.as_planned === false && <span className="ml-1 text-warn">· 规矩外</span>}
                 {r.note && <span className="ml-1 text-3">· {hide ? maskPrivateText(maskJournalText(r.note, true)) : r.note}</span>}
               </span>
               <span className="num whitespace-nowrap text-right text-caption">
@@ -86,7 +87,7 @@ export function DayPanel({ v, day, days, onDay, hide, onOpen }: {
       {(recap.violations.length > 0 || recap.flags.length > 0) && (
         <ul className="mt-3 space-y-1 border-t border-line pt-2.5 text-caption text-2">
           {recap.violations.map((x, k) => <li key={`v${k}`}><span className="text-warn">{x.label}</span> · {violationText(x, hide)}</li>)}
-          {recap.flags.flatMap((it) => it.flags.map((f) => <li key={`${it.key}-${f.key}`}><b className="font-medium text-1">{it.name || it.symbol}</b> · {maskJournalText(f.text, hide)}</li>))}
+          {recap.flags.flatMap((it) => it.flags.map((f) => <li key={`${it.key}-${f.key}`}><b className="font-medium text-1">{stockLabel(it.name, it.symbol)}</b> · {maskJournalText(f.text, hide)}</li>))}
         </ul>
       )}
     </Panel>
@@ -103,7 +104,7 @@ function Problems({ v, act }: { v: Ready; act: Act }) {
   const tags = [...v.orphans.map((p) => ({ ...p, what: "对不上交易的标注" })), ...v.conflicts.map((p) => ({ ...p, what: "重复的标注" }))];
   if (!v.issues.length && !tags.length && !v.skipped_non_a.length && !v.orphan_dividends && !v.invalid_cards) return null;
   return (
-    <Panel title="有几条记录算不了" hint="这些没进统计。成交流水的问题去「我的股票」的交易流水里改；多出来的标注可以直接删。">
+    <Panel title="有几条记录算不了" hint="这些没进统计。成交流水的问题去「我的票」持仓页的交易流水里改；多出来的标注可以直接删。">
       <div className="space-y-1.5 text-xs">
         {v.issues.map((p) => (
           <Notice key={p.id} className="text-2">{p.date} {p.symbol} 的一笔流水：{p.why}</Notice>
@@ -119,7 +120,7 @@ function Problems({ v, act }: { v: Ready; act: Act }) {
         {v.invalid_cards > 0 && <Notice className="text-2">{v.invalid_cards} 条打法不合台账规则，没参与统计（可能在台账里被改过）。</Notice>}
         {msg && <Notice tone="error" role="status" className="text-1">{msg}</Notice>}
       </div>
-      <Link to="/my-stocks?tab=hold" className="mt-2 inline-block text-xs text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">去「我的股票」看交易流水</Link>
+      <Link to="/my-stocks?tab=hold" className="mt-2 inline-block text-xs text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">去「我的票」看交易流水</Link>
     </Panel>
   );
 }
@@ -170,8 +171,8 @@ export function TradeTable({ v, env, hide, onOpen, selected }: { v: Ready; env: 
                       </td>
                       <td className="whitespace-nowrap px-2 py-2">
                         {r.playbook ? <span className="rounded bg-muted px-1.5 py-0.5 text-micro">{r.playbook}</span> : <span className="text-3">—</span>}
-                        {r.as_planned === false && <span className="ml-1 text-micro text-warning">计划外</span>}
-                        {r.as_planned === true && <span className="ml-1 text-micro text-muted-foreground">按计划</span>}
+                        {r.as_planned === false && <span className="ml-1 text-micro text-warning">规矩外</span>}
+                        {r.as_planned === true && <span className="ml-1 text-micro text-muted-foreground">按规矩</span>}
                       </td>
                       <td className={cn("whitespace-nowrap px-2 py-2 text-right font-semibold", tone(r.pnl_pct))}>{pctSigned(r.pnl_pct)}</td>
                       <td className="px-2 py-2"><MoneyCell r={r} hide={hide} /></td>

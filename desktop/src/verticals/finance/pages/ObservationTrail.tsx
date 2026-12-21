@@ -65,7 +65,7 @@ export function ObservationTrail({ record, check, today, hide }: {
   const judged = String(record.judged_at ?? "");
   return <div className="obs-trail">
     <div className="obs-path">
-      <div><small>观察条件{label && rule.mode && ` · ${OBS_MODES[rule.mode]}`}</small><b>{ruleDisplay}</b></div>
+      <div><small>提醒条件{label && rule.mode && ` · ${OBS_MODES[rule.mode]}`}</small><b>{ruleDisplay}</b></div>
       {first && <div data-state="triggered"><small>首次触达</small><b className="num">{firstTime}{!hide && ` · ${numberText(first.value)}${rule?.metric==="pct"?"%":" 元"}`}</b></div>}
       <div data-state={checked?.status}>
         <small>最近核对{checked && <time>{checkTime(checked)}</time>}</small>

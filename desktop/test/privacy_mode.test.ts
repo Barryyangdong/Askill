@@ -74,9 +74,10 @@ test("隐私模式接到了持仓、导入预览、对话、研究记录和顶�
 
   assert.match(src("verticals/finance/components/PositionImport.tsx"), /hideIf\(hide, String\(draft\.fields/);
   // 「记一笔」的录入框：导入草稿填进来、手填分红金额时也不能明文（审计 C6）
-  assert.match(portfolio, /const PRIVATE_FIELDS = new Set\(\["shares", "price", "fee", "amount"\]\);/);
-  assert.match(portfolio, /style=\{hide && PRIVATE_FIELDS\.has\(k\) \? SECRET_INPUT : undefined\}/);
-  assert.match(portfolio, /const SECRET_INPUT = \{ WebkitTextSecurity: "disc" \}/);
+  const entry = src("verticals/finance/components/TradeEntry.tsx");
+  assert.match(entry, /const PRIVATE_FIELDS = new Set\(\["shares", "price", "fee", "amount"\]\);/);
+  assert.match(entry, /style=\{hide && PRIVATE_FIELDS\.has\(k\) \? SECRET_INPUT : undefined\}/);
+  assert.match(entry, /const SECRET_INPUT = \{ WebkitTextSecurity: "disc" \}/);
 
   const dock = src("verticals/finance/components/ui/FinanceAiDock.tsx");
   assert.equal((dock.match(/displayText=\{displayText\}/g) ?? []).length, 2, "底部控制台、AI 侧栏两处都要接（首页对话随死代码首页删除）");

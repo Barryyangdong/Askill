@@ -9,7 +9,7 @@ export function WorkspaceJourney(_props: {date?: string | null} = {}) {
   const path = back.split(/[?#]/)[0]!;
   const theme = pathname === "/observations" && path === "/workbench" && typeof state?.themeOrigin === "string"
     ? workspaceReturn(state.themeOrigin) : null;
-  const label = navPageOf(path)?.page.label ?? ({'/tasks':'任务中心','/inbox':'提醒'}[path]) ?? '来源页';
+  const label = navPageOf(path)?.page.label ?? ({'/tasks':'任务中心'}[path]) ?? '来源页';
   return (
     <div className="workspace-journey">
       <div className="workspace-location">

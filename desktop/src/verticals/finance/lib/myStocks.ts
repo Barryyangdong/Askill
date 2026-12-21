@@ -107,7 +107,7 @@ export const SCOPES: { key: OverviewScope; label: string }[] = [
   { key: "all", label: "全部" },
   { key: "watch", label: "自选" },
   { key: "held", label: "持有" },
-  { key: "plan", label: "有观察条件" },
+  { key: "plan", label: "有提醒条件" },
   { key: "event", label: "30 天内有事" },
 ];
 
@@ -125,13 +125,13 @@ export function inScope(r: OverviewRow, scope: OverviewScope): boolean {
  */
 export function overviewAiContext(rows: readonly OverviewRow[]): string {
   const shown = rows.filter((r) => r.inWatch || r.plans > 0);
-  if (!shown.length) return "我的股票：还没有自选和观察条件。持仓按本产品规则不发给 AI。";
+  if (!shown.length) return "我的票：还没有自选和提醒条件。持仓按本产品规则不发给 AI。";
   const pct = (v: number | null) => (v == null ? "涨跌没取到" : `${v > 0 ? "+" : ""}${v}%`);
   return "我的股票（自选与观察条件，本地；持仓按规则不发给 AI）：\n" + shown.map((r) => [
     `${r.name}(${r.code})`,
     r.price === null ? (r.quoteNote ?? "行情还在取") : `现价${r.price} ${pct(r.changePct)}`,
     r.inWatch ? "自选" : "",
-    r.plans ? `观察条件${r.plans}条${r.nextDue ? `，最近复核${r.nextDue}` : ""}` : "",
+    r.plans ? `提醒条件${r.plans}条${r.nextDue ? `，最近复核${r.nextDue}` : ""}` : "",
     r.nextEvent ? `近期${r.nextEvent.label} ${r.nextEvent.date}` : "",
   ].filter(Boolean).join(" ")).join("\n");
 }

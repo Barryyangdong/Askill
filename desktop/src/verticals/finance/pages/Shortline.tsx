@@ -3,6 +3,7 @@ import { WorkspaceJourney } from "@/components/WorkspaceJourney";
 import { useEffect, useState } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { INBOX_PATH } from "@/lib/reminders";
 import { PageHeader } from "@/components/ui/PageHeader";
 import type { PageTab } from "@/components/ui/PageTabs";
 import { Disclaimer } from "@/components/ui/Disclaimer";
@@ -87,7 +88,7 @@ export function Shortline() {
     // Only the state attached by an inbox message authorizes history back.
     // External links have no such state and must not navigate off the app.
     if (origin?.source === 'inbox-message' && typeof origin.key === 'string') navigate(-1);
-    else navigate('/inbox');
+    else navigate(INBOX_PATH);
   };
   // 换日子不再整页重挂：盘面按日重取、丢弃旧日结果（useMarketReview），表头按序号只认最后一次
   return <>{params.get('reminder') && <p role="note" className="mb-3 text-body text-2">{params.get('reminder')==='premarket'?`提醒日 ${params.get('reminderDay')??'未记录'}；前一交易日样本 ${requested}`:`收盘摘要业务日 ${requested}；此页展示历史情绪，完整摘要请返回原消息。`} <button type="button" onClick={backToInbox} className="text-primary underline">返回提醒</button></p>}<ReviewWorkspace /></>;

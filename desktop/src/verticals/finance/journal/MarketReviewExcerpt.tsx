@@ -10,7 +10,7 @@ import type { ReviewResult, ReviewStage } from "../shortline/viewTypes";
 const MARKET = new Map([
   ["cycle", "情绪周期"], ["mainline", "主线"], ["leader", "龙头与空间"], ["capital", "资金"],
 ]);
-const PRIVATE = /自选|交易日志|我的(?:持仓|交易|盈亏)|watch_(?:quiet|unknown)/i;
+const PRIVATE = /自选|交易日志|交易记录|我的(?:持仓|交易|盈亏)|watch_(?:quiet|unknown)/i;
 type Paragraph = { title: string; headline: string; sources: { id: string; line: string }[] };
 export type Excerpt =
   | { state: "empty" | "unverified" | "failed" }

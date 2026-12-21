@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { INBOX_PATH } from "@/lib/reminders";
 import { Plus, RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { callBackend } from "@/lib/backend";
@@ -19,7 +20,7 @@ const key=(date:string)=>[...base,date] as const;
 export function PersonalWatch() {
   return <div className="pw-shell">
     <PageHeader title="专属盯盘" actionsLabel="盯盘导航" actions={<>
-      <Link className="pw-link" to="/observations">单股观察</Link><Link className="pw-button" to="/watch">盘中看板</Link>
+      <Link className="pw-link" to="/observations?tab=mine">提醒条件</Link><Link className="pw-button" to="/watch">盘中看板</Link>
     </>}/>
     <Workspace/>
     <p className="pw-note">交易日按北京时间 09:30–11:30、13:00–15:00 采集。15:01 起核对收盘，缺报会再采集，最迟一轮从 15:08 开始。封板按当时价格达到涨停价统计。只记录已观察到的变化，不构成投资建议。</p>
@@ -126,11 +127,11 @@ function Workspace() {
               <button type="button" className="pw-button" disabled={busy} onClick={()=>void submit({action:"stop",id:p.id})}>确认停止</button></div></div>}
           <Rules plan={p}/>
           {r?<Evidence key={p.id+r.date+params.get("event")} record={r} event={p.id===selected?params.get("event"):null}/>:<div className="pw-wait"><strong>等待交易时段首轮核对</strong>
-            <p>计划已保存，交易时段由后台持续核对。关闭页面后也能在「提醒」里查看。</p>
+            <p>计划已保存，交易时段由后台持续核对。关闭页面后也能在「提醒 · 收到的」查看。</p>
             <details><summary>已固定 {p.codes.length} 只</summary>{p.codes.join("　")}</details></div>}
         </div>
       </div>:date?<button type="button" className="pw-button" onClick={()=>change(null,"")}>返回今天的计划</button>:<Preview create={()=>start()}/>}
-      <p className="pw-note">每天首次满足、首次失效、收盘复核各提醒一次，后续变化记在计划中。 <Link className="pw-link" to="/inbox">查看提醒</Link></p>
+      <p className="pw-note">每天首次满足、首次失效、收盘复核各提醒一次，后续变化记在计划中。 <Link className="pw-link" to={INBOX_PATH}>查看收到的提醒</Link></p>
     </>}
   </div>;
 }

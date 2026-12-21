@@ -34,17 +34,20 @@ export const router = createBrowserRouter([
       { path: workspaceRoute("/companion"), lazy: async () => ({ Component: (await import("@/pages/Companion")).Companion }) },
       { path: workspaceRoute("/distillation"), lazy: async () => ({ Component: (await import("@/pages/Distillation")).Distillation }) },
       { path: workspaceRoute("/player-analysis"), lazy: async () => ({ Component: (await import("@/pages/PlayerAnalysis")).PlayerAnalysis }) },
-      // 交易模式工作区，旧战法地址转到对应卡片。
-      { path: workspaceRoute("/modes"), lazy: async () => ({ Component: (await import("@/tactics/ModesRoute")).ModesRoute }) },
+      // 模式：首屏和模式页（?m=），三步定我的模式，高级（原来的工作台）；带旧参数的地址由 /modes 转到高级
+      { path: workspaceRoute("/modes"), lazy: async () => ({ Component: (await import("@/modes/routes")).ModesRoute }) },
+      { path: workspaceRoute("/modes/new"), lazy: async () => ({ Component: (await import("@/modes/ModeWizard")).ModeWizard }) },
+      { path: workspaceRoute("/modes/advanced"), lazy: async () => ({ Component: (await import("@/tactics/ModesRoute")).AdvancedRoute }) },
       { path: workspaceRoute("/modes/tactics"), lazy: async () => ({ Component: (await import("@/tactics/ModesRoute")).TacticsRoute }) },
       // 回测报告：一次回测一页，runId 是服务端给的。登记成工作台地址，从报告点进个股页再「返回」才回得到报告
-      // 缺少报告编号时直接打开交易模式
-      { path: workspaceRoute("/modes/report"), element: <Moved to="/modes" /> },
+      // 缺少报告编号时直接打开高级
+      { path: workspaceRoute("/modes/report"), element: <Moved to="/modes/advanced" /> },
       { path: workspaceRoute("/modes/report/:runId"), lazy: async () => ({ Component: (await import("@/tactics/ReportPage")).TacticReportPage }) },
-      { path: workspaceRoute("/modes/mode-report"), element: <Moved to="/modes" /> },
+      { path: workspaceRoute("/modes/mode-report"), element: <Moved to="/modes/advanced" /> },
       { path: workspaceRoute("/modes/mode-report/:runId"), lazy: async () => ({ Component: (await import("@/tactics/ModeReportPage")).ModeReportPage }) },
       { path: workspaceRoute("/workbench"), lazy: async () => ({ Component: (await import("@/pages/Workbench")).Workbench }) },
-      { path: workspaceRoute("/observations"), lazy: async () => ({ Component: (await import("@/pages/Observations")).Observations }) },
+      // 提醒：收到的（原收件箱）+ 我设的（原观察条件）
+      { path: workspaceRoute("/observations"), lazy: async () => ({ Component: (await import("@/pages/Reminders")).Reminders }) },
       { path: workspaceRoute("/watch"), lazy: async () => ({ Component: (await import("@/pages/Watch")).Watch }) },
       { path: workspaceRoute("/watch/personal"), lazy: async () => ({ Component: (await import("@/pages/PersonalWatch")).PersonalWatch }) },
       // 竞价与盘中（盯盘回看）：和盯盘同一个组件，地址写死(不用 :tab)，侧栏高亮盯盘
@@ -82,7 +85,8 @@ export const router = createBrowserRouter([
       { path: workspaceRoute("/debate"), lazy: async () => ({ Component: (await import("@/pages/Debate")).DebatePage }) },
       { path: workspaceRoute("/my-reports"), lazy: async () => ({ Component: (await import("@/pages/MyReports")).MyReports }) },
       { path: workspaceRoute("/notes"), lazy: async () => ({ Component: (await import("@/pages/Notes")).Notes }) },
-      { path: workspaceRoute("/inbox"), lazy: async () => ({ Component: (await import("@/pages/Inbox")).Inbox }) },
+      // 收件箱并进「提醒」的「收到的」（2026-12-21）
+      { path: workspaceRoute("/inbox"), element: <Moved to="/observations" tab="received" /> },
       { path: workspaceRoute("/s"), element: <Moved to="/workbench" /> },
       { path: workspaceRoute("/s/:symbol"), element: <StockAlias /> },
       { path: workspaceRoute("/settings"), lazy: async () => ({ Component: (await import("@/pages/Settings")).Settings }) },

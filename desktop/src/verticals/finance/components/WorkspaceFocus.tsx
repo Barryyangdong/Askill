@@ -5,19 +5,19 @@ import { PageTabs } from "@/components/ui/PageTabs";
 
 const MODES = [
   { key: "prepare", label: "盘前", links: [
-    { to: "/shortline/verify", title: "观察条件", detail: "查看上次计划与验证" },
+    { to: "/shortline/verify", title: "明日验证", detail: "查看上次计划与验证" },
     { to: "/calendar", title: "事件日历", detail: "关注对象的日程" },
     { to: "/watch/intraday", title: "盯盘回看", detail: "查看已记录的竞价与盘中快照" },
   ] },
   { key: "watch", label: "盘中", links: [
     { to: "/watch", title: "行情与异动", detail: "进入上次查看的行情池" },
-    { to: "/modes", title: "我的模式", detail: "开仓判定、明日候选和持仓卖出条件" },
-    { to: "/inbox", title: "提醒收件箱", detail: "查看真实提醒记录" },
+    { to: "/modes", title: "我的模式", detail: "今天的计划、实跑记录和规矩" },
+    { to: "/observations?tab=received", title: "收到的提醒", detail: "查看真实提醒记录" },
   ] },
   { key: "review", label: "盘后", links: [
     { to: "/shortline", title: "情绪复盘", detail: "市场事实与题材结构" },
     { to: "/shortline/history", title: "历史对照", detail: "多图查看读数变化" },
-    { to: "/journal", title: "交易日志", detail: "核对自己的交易记录" },
+    { to: "/journal", title: "交易记录", detail: "核对自己的交易记录" },
   ] },
 ] as const;
 

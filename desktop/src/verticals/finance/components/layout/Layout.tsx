@@ -1,6 +1,7 @@
 import { LedgerBoundary } from "./LedgerBoundary";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigation, useNavigationType } from "react-router-dom";
+import { INBOX_PATH } from "@/lib/reminders";
 import {
   Activity, Bell, BookOpenCheck, Flame, Gavel, Zap, CalendarDays, CandlestickChart, Eye, EyeOff, Network, FileText, FlaskConical, Home, LayoutGrid, Library, ListFilter, Menu, NotebookPen, Radar, Settings, Star, Swords, Thermometer, Wallet,
   Atom, BatteryCharging, BatteryFull, Bot, BrainCircuit, Cable, Car, CircuitBoard, ClipboardCheck, Cpu, Database, Dna, Glasses, History, MemoryStick, Microchip, Pickaxe, Pill, Plane, Rocket, Shield, UtilityPole,
@@ -333,7 +334,7 @@ export function Layout() {
               <DataStatusLight compact={dockSide} />
               <span className="mx-1 h-4 w-px bg-line" aria-hidden="true" />
               <Link to="/tasks" aria-current={pathname === "/tasks" ? "page" : undefined} aria-label="任务进度" title="任务进度" className="rounded p-1.5 text-muted-foreground hover:bg-muted"><Activity className="h-4 w-4"/></Link>
-              <Link to="/inbox" aria-current={pathname === "/inbox" ? "page" : undefined} aria-label={`提醒${unread?`，${unread}条未读`:''}`} title="提醒" className="relative rounded p-1.5 text-muted-foreground hover:bg-muted"><Bell className="h-4 w-4"/>{unread>0&&<span className="status-dot absolute right-0.5 top-0.5 bg-accent"/>}</Link>
+              <Link to={INBOX_PATH} aria-current={pathname === "/observations" && new URLSearchParams(search).get("tab") === "received" ? "page" : undefined} aria-label={`提醒${unread?`，${unread}条未读`:''}`} title="提醒" className="relative rounded p-1.5 text-muted-foreground hover:bg-muted"><Bell className="h-4 w-4"/>{unread>0&&<span className="status-dot absolute right-0.5 top-0.5 bg-accent"/>}</Link>
               {displayToggles}
               <span className="mx-1 h-4 w-px bg-line" aria-hidden="true" />
               <ToolLauncher />

@@ -136,8 +136,10 @@ test("输入代码的页面都接上了同一个搜索框", () => {
   assert.match(debate, /多空辩论目前只支持 A 股。\{code\} 是/);
   assert.match(debate, /setRunCode\(c\);/, "跑到一半换股票，显示的仍是开始时那只");
   assert.match(src("lib/stockPage.ts"), /if \(value === "overview"\) return "chart";/, "旧链接 ?tab=overview 落到走势");
-  assert.equal((portfolio.match(/<SymbolSearch/g) ?? []).length, 1, "买卖、分红、送转都在「记一笔」一处录");
-  assert.match(portfolio, /onPick=\{\(m\) => \{ if \(!form\.name\.trim\(\)\) set\(\{ name: m\.name \}\); \}\}/);
+  const entry = src("components/TradeEntry.tsx");
+  assert.equal((portfolio.match(/<SymbolSearch/g) ?? []).length, 0, "持仓页的「记一笔」打开全站同一个抽屉");
+  assert.equal((entry.match(/<SymbolSearch/g) ?? []).length, 1, "买卖、分红、送转都在「记一笔」一处录");
+  assert.match(entry, /onPick=\{\(m\) => \{ if \(!form\.name\.trim\(\)\) set\(\{ name: m\.name \}\); \}\}/);
   assert.match(watch, /runTool<unknown>\("search", \{ queries: plan\.search \}/);
   assert.match(watch, /offlineItems\(plan\.search/, "搜索不通时退回只认代码，并把其余词交给用户");
   assert.doesNotMatch(watch, /addCodes/, "旧的「纯字母一律当美股代码」不再用于自选批量添加");

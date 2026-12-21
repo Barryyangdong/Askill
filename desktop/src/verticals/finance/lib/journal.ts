@@ -7,6 +7,8 @@
  */
 import type { ChartPalette } from "./backtestView.ts";
 import { MASK } from "./privacy.ts";
+import type { ModeCheck } from "../../../../../orchestrator/src/finance/journal/mode_check_contract.ts";
+export type { ModeCheck, ModeCheckItem, Verdict } from "../../../../../orchestrator/src/finance/journal/mode_check_contract.ts";
 
 /* ---------------- 后端返回的形状 ---------------- */
 
@@ -38,6 +40,10 @@ export interface JournalRow {
   /** 止损 / 目标是送转之前写的(老后端没有) */
   plan_before_split?: boolean;
   note: string; pnl_pct: number | null; realized_pnl: number | null; hold_days: number | null;
+  /** 挂在哪个「我的模式」上(老后端没有) */
+  mode_id?: string | null;
+  /** 自动对账的结果和依据;没挂模式是 null(老后端没有)。🔴 含买入金额 */
+  mode_check?: ModeCheck | null;
 }
 export interface Problem { id: string; symbol: string; why: string }
 export interface TradeProblem { id: string; symbol: string; date: string; type: string; why: string }
@@ -115,7 +121,9 @@ export type Modes = Off | { available: true; cards: ModeCardPerf[]; min_per_vers
 
 export interface JournalStats { overall: Bucket; by_playbook: Group[]; by_planned: Group[]; by_hold: Group[] }
 
-interface ViewCommon { settings: JournalSettings; playbooks: string[]; today: string }
+/** 我的模式（记一笔、改标注时选挂哪个） */
+export interface MyModeRef { id: string; name: string; version: number }
+interface ViewCommon { settings: JournalSettings; playbooks: string[]; today: string; /** 老后端没有 */ my_modes?: MyModeRef[] }
 export type JournalView =
   | (ViewCommon & { available: false; reason: string })
   | (ViewCommon & {
@@ -319,7 +327,7 @@ export interface DayRecap {
 }
 
 /**
- * 某一天的交易:当天有买卖的每一笔各一行(补记按记的日子)、当天落袋多少、当天违反了哪几条自己的规矩、
+ * 某一天的交易:当天有买卖的每一笔各一行(补记按记的日子)、当天落袋多少、当天违反了哪几条我的底线、
  * 当天入场的单子有没有被「值得回头看」点名。只用页面已有的数,不另取行情。
  */
 export function dayRecap(v: { rows: readonly JournalRow[]; risk: { violations: Violations }; inbox: Inbox }, day: string): DayRecap {
@@ -361,7 +369,7 @@ export function dayRecap(v: { rows: readonly JournalRow[]; risk: { violations: V
 
 export type TradeFilter = "all" | "open" | "loss" | "unplanned";
 export const TRADE_FILTERS: { key: TradeFilter; label: string }[] = [
-  { key: "all", label: "全部" }, { key: "open", label: "还没卖完" }, { key: "loss", label: "亏的" }, { key: "unplanned", label: "计划外" },
+  { key: "all", label: "全部" }, { key: "open", label: "还没卖完" }, { key: "loss", label: "亏的" }, { key: "unplanned", label: "规矩外" },
 ];
 export function filterTrades(rows: readonly JournalRow[], f: TradeFilter): JournalRow[] {
   if (f === "open") return rows.filter((r) => rowState(r) === "open");
