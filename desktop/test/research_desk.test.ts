@@ -48,17 +48,22 @@ test("产业信号独立页撤掉：旧地址跳到 AI 算力板块；产业链�
   });
 });
 
-test("模式一级：交易模式与战法共用一页，页头一句话说明；没有三段切换，也没有观察、经典战法和条件筛选", async () => {
+test("模式一级：首屏是模式；原来的模式与战法工作台收在「高级」里，旧地址只跳转", async () => {
   await withRenderer(async (r) => {
-    const mine = await page(r, "/modes", "/src/verticals/finance/tactics/ModesRoute.tsx", "ModesRoute");
-    assert.match(mine, /交易模式/);
-    assert.match(mine, /模式 = 战法 \+ 资金分配 \+ 模拟账户/);
-    assert.match(mine, /正在读取模式…/);
-    assert.doesNotMatch(mine, /战法 模式 观察|我的规则|观察快照|经典战法|盘中自动留存/);
+    const adv = await page(r, "/modes/advanced", "/src/verticals/finance/tactics/ModesRoute.tsx", "AdvancedRoute");
+    assert.match(adv, /高级/);
+    assert.match(adv, /模式 = 战法 \+ 资金分配 \+ 模拟账户/);
+    assert.match(adv, /正在读取模式…/);
+    assert.doesNotMatch(adv, /新建模式/, "等读取成功后再显示新建按钮");
+    assert.doesNotMatch(adv, /战法 模式 观察|我的规则|观察快照|经典战法|盘中自动留存/);
 
+    const home = await page(r, "/modes", "/src/verticals/finance/modes/routes.tsx", "ModesRoute");
+    assert.match(home, /模式/);
+    assert.doesNotMatch(home, /模式 = 战法|战法库 · 进阶/);
     const lib = await page(r, "/modes/tactics", "/src/verticals/finance/tactics/ModesRoute.tsx", "TacticsRoute");
     assert.equal(lib, "", "旧地址仅重定向，不再渲染独立的战法库");
-    assert.doesNotMatch(mine, /完整战法库|回战法库|战法库 · 进阶/);
+    const old = await page(r, "/modes?lib=preset", "/src/verticals/finance/modes/routes.tsx", "ModesRoute");
+    assert.equal(old, "", "带旧参数的 /modes 只跳到高级");
   });
 });
 

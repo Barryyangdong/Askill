@@ -9,7 +9,7 @@ import { reportOrigin, tacticDetailHref } from "./reportModel";
 export const SourceMode = createContext<ModeView | undefined>(undefined);
 
 export function modeHome(mode?: ModeView, rules = false) {
-  return mode ? "/modes?m=" + encodeURIComponent(mode.id) + (rules ? "&pane=rules" : "") : "/modes";
+  return mode ? "/modes/advanced?m=" + encodeURIComponent(mode.id) + (rules ? "&pane=rules" : "") : "/modes/advanced";
 }
 
 /** 只在独立报告显示路径。嵌入式报告沿用抽屉或当前工作区的关闭操作。 */
@@ -18,7 +18,7 @@ export function ReportTrail(props: { kind: "mode"; modeId?: string } | { kind: "
   const mode = props.kind === "mode";
   const origin = reportOrigin(search, mode ? props.modeId : undefined);
   const sourceRun = new URLSearchParams(search).get("sourceRun");
-  const links = [{ label: origin.get("workspace") === "tactics" ? "战法库" : "交易模式", to: "/modes" + (origin.size ? "?" + origin : "") }];
+  const links = [{ label: origin.get("workspace") === "tactics" ? "战法库" : "高级", to: "/modes/advanced" + (origin.size ? "?" + origin : "") }];
   if (!mode) {
     // 仅接受服务端生成的模式回测编号，永远不将来源参数当作跳转地址。
     if (origin.has("m") && sourceRun && /^\d{8}-\d{6}-[a-f0-9]{6}$/.test(sourceRun)) {
@@ -58,7 +58,7 @@ export function ModeReturn({ target, settings }: { target: TodayTarget; settings
   const modeOrigin = new URLSearchParams(origin);
   modeOrigin.delete("workspace");
   return <>
-    {exists ? <Link className="ts-jump" to={"/modes?" + modeOrigin}>查看「{source.name}」</Link>
+    {exists ? <Link className="ts-jump" to={"/modes/advanced?" + modeOrigin}>查看「{source.name}」</Link>
       : <Link className="ts-jump" to={draft + "&addTo=" + id}>加入「{source.name}」</Link>}
     <Link className="text-2" to={draft}>另建模式</Link>
   </>;

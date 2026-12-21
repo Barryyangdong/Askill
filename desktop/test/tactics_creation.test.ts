@@ -79,7 +79,6 @@ test("多战法副本保留顺序和分配，按单票上限测算空仓时的�
     const html = show();
     const text = textOf(html);
     assert.match(text,/首板.*二板确认/);
-    assert.match(text,/每只计划 30%.*单只上限 20%/);
     assert.match(text,/模拟初始资金.*40,000 元/);
     assert.match(text,/保存并回测模式.*保存模式/);
     assert.match(text,/计划投入 60% · 现金 40%.*合计最多投入 120,000 元.*预留现金 80,000 元/);
@@ -104,7 +103,7 @@ test("试选一天解释市场未通过和条件缺数据，避免把缺数当�
   });
 });
 
-test("同一条战法转入模式解释资金口径；已有模式可仅回测，也能确认带入战法", async () => {
+test("同一条战法转入模式：已有模式可仅回测，也能确认带入战法", async () => {
   await withRenderer(async r => {
     const { ModeEditor } = await r.load(path + "ModeEditor.tsx");
     const { emptyMode } = await r.load(path + "modeModel.ts");
@@ -113,7 +112,7 @@ test("同一条战法转入模式解释资金口径；已有模式可仅回测�
     ] };
     const render = (extra = {}) => textOf(r.html(ModeEditor, { ...props, title: "模式", initial, tactics: [],
       settings: { ...settings, capital: 200000 }, onRunOnly: async () => {}, ...extra }));
-    assert.match(render({ fromTactic: true }), /战法验证 每日最多新买入 20%.*模式回测.*单只预算最高 20,000 元/);
+    assert.match(render(), /模拟初始资金.*保存并回测模式/);
     assert.match(render({ version: 1 }), /按当前设置回测.*原账本不变/);
     assert.match(render({ version: 1, addedTactic: "首板" }), /已将「首板」带入草稿，保存后才生效.*保存并回测模式/);
   });

@@ -108,7 +108,7 @@ function Shelf({ props, cards, active }: { props: Props; cards: Card[]; active?:
       })}
     </section>;
   };
-  return <aside className="mw-shelf tw-shelf" aria-label="战法列表" id="trading-deck" data-tour="tactics">
+  return <aside className="mw-shelf tw-shelf" aria-label="战法列表" id="trading-deck">
     <button className="tw-mobile tw-button" ref={toggle} type="button" aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>
       <Library size={16}/>{expanded ? "收起战法列表" : "切换战法"} · {cards.length}
       {expanded ? <ChevronUp size={16}/> : <ChevronDown size={16}/>}

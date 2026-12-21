@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createElement } from "react";
 import { withRenderer, textOf } from "./helpers/render.ts";
+import archive from "../src/verticals/finance/tactics/exampleHistory.json" with { type: "json" };
 import type {
   Indicator, ModeBookDay, ModeBookSummary, ModeReport, ModeRunRecord, ModeRunSummary, ModeSim, ModeSpec, ModeView, MyTactic, PanelStatus, PresetTactic, TacticAst, TacticStats,
 } from "../src/verticals/finance/lib/tactics.ts";
@@ -365,37 +366,24 @@ test("仓位与候选：只读列出档位、名额、候选、战法分配、�
   });
 });
 
-test("新建模式从可用战法快速创建，保留带入的版本，编辑已有模式可在快捷调整与完整设置之间切换", async () => {
+test("高级里新建、编辑模式只有一套完整的规则表单（「快速创建 / 完整设置」两套由三步定我的模式取代），保留带入的版本", async () => {
   await withRenderer(async r => {
-    const { ModeEditor, QuickModeForm } = await r.load("/src/verticals/finance/tactics/ModeEditor.tsx");
+    const mod = await r.load("/src/verticals/finance/tactics/ModeEditor.tsx");
+    const { ModeEditor } = mod;
+    assert.equal(mod.QuickModeForm, undefined, "快速创建表单删了");
     const m = await r.load("/src/verticals/finance/tactics/modeModel.ts");
     const props = { title: "新建模式", indicators: INDICATORS, tactics: MINE, presets: PRESETS, version: 0,
       initial: m.emptyMode(), onClose: noop, onSave: async () => [] };
     const show = (over = {}) => r.html(ModeEditor, { ...props, ...over });
-    const quick = show();
-    assert.match(textOf(quick), /快速创建 完整设置.*选一条战法.*设置模拟仓位.*确认模式.*保存模式/);
-    assert.match(quick, /value="我的首板 · v3 模拟"/);
-    assert.match(textOf(quick), /收益可能与单条战法不同/);
-    assert.match(textOf(quick), /按 5 只等分，每只计划投入总资产的 10%，单只上限 20%/);
-    assert.match(textOf(quick), /下一交易日开盘尝试买入.*未另设账户风控.*历史统计不代表未来收益，不构成投资建议/);
-    assert.doesNotMatch(textOf(quick), /战法分配|仓位档位|没有改动/);
+    const fresh = textOf(show());
+    assert.doesNotMatch(fresh, /快速创建|完整设置|快捷调整/);
+    assert.match(fresh, /新建模式 保存为 v1 .*战法分配.*模拟初始资金.*保存模式/);
     const imported = m.singleModeDraft(new URLSearchParams("simulate=t1&version=2"), MINE, PRESETS, run().settings);
-    assert.match(show({ initial: imported.initial }), /value="tactic:t1@2" selected/);
-    const disabled = MINE.map(t => ({ ...t, enabled: false }));
-    const presetOnly = show({ tactics: disabled, presets: [{ ...PRESETS[0], experimental: true, note: "历史筛选，仍需验证。" }] });
-    assert.match(presetOnly, /value="二板确认 · 预设 模拟"/);
-    assert.match(textOf(presetOnly), /二板确认（预设）.*历史筛选，仍需验证/);
-    assert.doesNotMatch(textOf(presetOnly), /我的首板/);
-    const none = show({ tactics: disabled, presets: [{ ...PRESETS[0], valid: false }] });
-    assert.match(textOf(none), /暂无可用战法/);
-    assert.match(none, /<button[^>]*disabled[^>]*>[^<]*保存模式/);
+    assert.match(textOf(show({ initial: imported.initial })), /我的首板 v2/);
     const existing = textOf(show({ version: 1, initial: SPEC }));
-    assert.match(existing, /快捷调整 完整设置.*组合战法.*设置模拟仓位.*保存为新版本/);
-    assert.doesNotMatch(existing, /快速创建/);
+    assert.match(existing, /战法分配.*保存为新版本/);
+    assert.doesNotMatch(existing, /快速创建|快捷调整/);
     const form = m.specToForm(SPEC);
-    const custom = textOf(r.html(QuickModeForm, { ...props, form, onForm: noop, errors: [{ path: "risk", message: "请核对风控条件" }] }));
-    assert.match(custom, /请核对风控条件.*已选 2 条战法.*已保留「完整设置」中的其他规则/);
-    assert.doesNotMatch(custom, /未另设账户风控|按 5 只等分/);
     assert.deepEqual(m.formToSpec(form, new Map(INDICATORS.map(i => [i.id, i]))), SPEC);
   });
 });
@@ -716,7 +704,7 @@ test("系统模式展示独立历史存档、可复制，个人模式不借用�
   await withRenderer(async r => {
     const { ModeOverview, ModeHead } = await r.load("/src/verticals/finance/tactics/ModeOverview.tsx");
     const { ModeDaily, NewModeChooser } = await r.load("/src/verticals/finance/tactics/ModeDesk.tsx");
-    const demo = mode({ example: { key:"ice_relay", description:"试验首板", settings:run().settings }, name:"示例甲", last_run:null, book:null, run_count:0 });
+    const demo = mode({ example: { key:"rotation", description:"试验轮动", settings:run().settings }, name:"示例甲", version:archive.rotation.version, last_run:null, book:null, run_count:0 });
     const show = async (c: any, props: object) => textOf(await router(r,createElement(c,props)));
     const head = await show(ModeHead,{ mode:demo, panel:PANEL, onCopy:noop });
     assert.match(head,/复制到我的模式/);

@@ -152,7 +152,7 @@ export function tacticDetailHref(owner: { kind: "tactic" | "preset"; id: string;
   const query = new URLSearchParams(origin);
   query.set(owner.kind, owner.id);
   if (owner.kind === "tactic" && owner.version) query.set("version", String(owner.version));
-  return "/modes?" + query;
+  return "/modes/advanced?" + query;
 }
 
 /** 请求的区间被面板覆盖范围夹过 */
