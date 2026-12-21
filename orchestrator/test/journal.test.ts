@@ -322,7 +322,7 @@ test("分组统计:胜率不算持平、全持平给 null;补记只进 %;持有�
   ]);
   assert.deepEqual(s.by_hold.map((g) => [g.key, g.count]), [["同日买卖(底仓待核)", 1], ["隔日", 1], ["持有3天", 1], ["持有12天", 1], ["还没卖", 1], ["未填明细", 1]]);
   assert.deepEqual(s.by_playbook.map((g) => [g.key, g.count]), [["打板", 2], ["低吸", 1], ["未标注", 3]]);
-  assert.deepEqual(s.by_planned.map((g) => [g.key, g.count]), [["按计划", 1], ["计划外", 1], ["未标注", 4]]);
+  assert.deepEqual(s.by_planned.map((g) => [g.key, g.count]), [["按规矩", 1], ["规矩外", 1], ["未标注", 4]]);
   assert.equal(s.by_playbook[0]!.win_rate, 0.5);
 });
 
@@ -433,7 +433,7 @@ test("记一笔:成交整批写进交易流水并写标注;算不了的一条都
   assert.ok(v.at_risk.available);
   if (v.at_risk.available) assert.deepEqual([v.at_risk.positions[0]!.shares, v.at_risk.positions[0]!.at_risk, v.at_risk.total_at_risk], [600, 300, 300]);
   assert.ok(v.risk.equity.available && v.risk.equity.trades === 1);
-  assert.equal(v.risk.violations.available && v.risk.violations.rule_status.max_loss_per_day_pct, "unavailable:没填账户规模,单日亏损占比没有分母");
+  assert.equal(v.risk.violations.available && v.risk.violations.rule_status.max_loss_per_day_pct, "unavailable:没填账户规模，单日亏损占比没有分母");
   assert.ok(v.inbox.available && v.inbox.count === 0);
 
   // 卖超:一条都不写
@@ -472,7 +472,7 @@ test("标注:有就改;只改备注不重盖标注时间;改了止损重盖", wi
   assert.equal((await ledgerList(ctx, "journal_tag")).journal_tag!.length, 1);
   await assert.rejects(act(ctx, { action: "tag", trade_id: "nope" }), bad(/找不到这笔交易/));
   await assert.rejects(act(ctx, { action: "tag", trade_id: b.id, playbook: "追涨" }), bad(/打法只能是/));
-  await assert.rejects(act(ctx, { action: "tag", trade_id: b.id, as_planned: "yes" }), bad(/按计划/));
+  await assert.rejects(act(ctx, { action: "tag", trade_id: b.id, as_planned: "yes" }), bad(/按规矩/));
   // 流水删了:标注挂不上,列出来
   await ledgerRemove(ctx, { kind: "trade", id: b.id });
   const gone = (await view(ctx)) as Avail;

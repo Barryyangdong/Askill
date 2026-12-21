@@ -17,6 +17,7 @@ import "./shortline/monitor.ts";
 import "./tactics.ts";
 import "./mentor_views.ts";
 import "./tactic_modes.ts";
+import "./mode_views.ts";
 import "./watchlist.ts";
 import "./plan_review.ts";
 import "./player_analysis.ts";
@@ -62,7 +63,7 @@ registerView({ id: "calendar_objects", label: "提醒关联对象", run: async (
   return { records: ((await ledgerList(ctx, kind))[kind!] ?? []).filter(r => ids.has(r.id)) };
 } });
 registerView({ id: "calendar", label: "事件日历", run: eventCalendar });
-registerView({ id: "verdicts", label: "判据回看", run: verdictReview });
+registerView({ id: "verdicts", label: "提醒条件回看", run: verdictReview });
 registerView({ id: "candidates", label: "候选池", run: candidatePool });
 registerView({ id: "abnormal", label: "异动接近度", run: abnormalWatch });
 registerView({ id: "review_tiers", label: "涨停分档", run: archived("review_tiers", reviewTiers, { ok: (r, q) => forDay(r, q) && noGaps(r) }) });

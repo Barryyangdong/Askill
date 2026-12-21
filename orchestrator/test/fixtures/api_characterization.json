@@ -3224,14 +3224,14 @@
     ],
     "headers": {
       "content-type": "application/json; charset=utf-8",
-      "content-length": "7364",
+      "content-length": "7950",
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
       "x-content-type-options": "nosniff",
       "connection": "close"
     },
-    "bodySha": "6763e28b72f28035",
-    "bodyBytes": 7364
+    "bodySha": "46155cb17f0a73ff",
+    "bodyBytes": 7950
   },
   "notify 未知动作": {
     "status": 400,
@@ -3382,14 +3382,14 @@
     ],
     "headers": {
       "content-type": "application/json; charset=utf-8",
-      "content-length": "23930",
+      "content-length": "24033",
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
       "x-content-type-options": "nosniff",
       "connection": "close"
     },
-    "bodySha": "88bb664429ac47ec",
-    "bodyBytes": 23930
+    "bodySha": "2191f7a1fa9e37c7",
+    "bodyBytes": 24033
   },
   "ledger 种类": {
     "status": 200,

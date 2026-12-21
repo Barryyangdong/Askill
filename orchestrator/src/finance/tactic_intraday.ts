@@ -76,6 +76,10 @@ function parse(body: string | null): Account {
   return v;
 }
 const read = async (ctx: ServiceContext) => parse((await userStore(ctx.dataRoot).docs.get(DOC, "account"))?.body ?? null);
+/** 自己存过的分时设置（模式页「规矩」照它说）；没存过、读不了是 null */
+export async function intradaySettingsOf(ctx: ServiceContext): Promise<Record<string, unknown> | null> {
+  try { const s = (await read(ctx)).settings; return s && typeof s === "object" ? s as unknown as Record<string, unknown> : null; } catch { return null; }
+}
 function update<T>(ctx: ServiceContext, fn: (account: Account) => T) {
   return userStore(ctx.dataRoot).docs.update(DOC, "account", body => {
     const account = parse(body);

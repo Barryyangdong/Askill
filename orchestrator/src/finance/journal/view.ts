@@ -5,7 +5,8 @@
  *     按打法 / 是否按计划 / 持有天数分组统计(stats.ts);风险与纪律、在险资金(risk.ts)、复查清单(inbox.ts)。
  *     设置(费率、规矩、账户规模)一起给。
  * 写(act):
- *   - `tag`:给某一笔交易写打法、是否按计划、计划止损 / 目标、备注(一笔一条标注,有就改);
+ *   - `tag`:给某一笔交易写打法、是否按计划、计划止损 / 目标、备注、挂哪个我的模式(一笔一条标注,有就改);
+ *   - `mode_tag`:把几笔买入挂到一个我的模式上(只改挂的模式;挂了模式的按不按规矩由自动对账判定,见 mode_check.ts);
  *   - `manual`:没有成交明细的补记(日期 + 盈亏 %),新建或修改;
  *   - `record`:记一笔交易 —— 几笔买卖成交一次写进交易流水(要么全写、要么全不写),再写标注;
  *   - `delete_tag`:删一条标注(补记就是删掉这条补记);
@@ -33,7 +34,8 @@ import { buildInbox, type ExcursionLite } from "./inbox.ts";
 import { MODE_CHANGES_MAX, MODE_KIND, MODE_NAME_MAX, MODE_TEXT_FIELDS, MODE_TEXT_LABELS, MODE_TEXT_MAX, MODE_VERSIONS_MAX, cardOf, isPlaybook, modeChanged, modesPerformance, type ModeCard, type ModeTextField, type ModeVersion } from "./modes.ts";
 import { realDay } from "./num.ts";
 import { atRisk, discipline, equityCurve, rolling, violations } from "./risk.ts";
-import { buildRows, tagOf, type JournalRow, type Tag, type TagProblem } from "./rows.ts";
+import { buildRows, entryAmount, tagOf, type JournalRow, type Tag, type TagProblem } from "./rows.ts";
+import { checkBuys, loadModeSource, NO_MODES, type ModeSource } from "./mode_check.ts";
 import { journalStats, type JournalStats } from "./stats.ts";
 
 /* ---------------- 设置 ---------------- */
@@ -100,18 +102,22 @@ export interface JournalData {
   /** 模式卡(建卡顺序);不合台账规则的不用,只计数 */
   cards: ModeCard[];
   invalid_cards: number;
+  /** 我的模式和被挂到的模式的计划(自动对账用);不给 = 不对账 */
+  modes?: ModeSource;
 }
 
 export async function loadJournalData(ctx: ServiceContext): Promise<JournalData> {
   const snap = await ledgerSnapshot(ctx);
   const tagIssues = new Set((snap.issues.journal_tag ?? []).map((i) => i.id));
+  // 字段不合规则的标注不用(台账页会列出来),和流水同一个处理
+  const tags = (snap.records.journal_tag ?? []).filter((r) => !tagIssues.has(r.id)).map(tagOf);
   return {
     trades: (snap.records.trade ?? []).map(tradeOf),
     tradeIssues: snap.issues.trade ?? [],
-    // 字段不合规则的标注不用(台账页会列出来),和流水同一个处理
-    tags: (snap.records.journal_tag ?? []).filter((r) => !tagIssues.has(r.id)).map(tagOf),
+    tags,
     settings: settingsOf(snap.records.journal_settings ?? [], snap.issues.journal_settings ?? []),
     ...cardsOf(snap.records[MODE_KIND] ?? [], snap.issues[MODE_KIND] ?? []),
+    modes: await loadModeSource(ctx, tags.flatMap((t) => (t.mode_id ? [t.mode_id] : []))),
   };
 }
 
@@ -135,7 +141,11 @@ export interface JournalComputed {
 export function computeJournal(d: JournalData, fees: FeeConfig): JournalComputed {
   const ep = buildEpisodes(d.trades, datedIfDefault(fees, d.settings), d.tradeIssues);
   const skipped = new Map(ep.issues.map((i) => [i.id, i.why]));
-  const rows = buildRows(ep.episodes, d.tags, skipped, new Set(d.trades.map((t) => t.id)));
+  const src = d.modes ?? NO_MODES;
+  // 自动对账:挂了模式的那一轮,按建仓那天的买入对那个模式前一个交易日记下的计划
+  const judge = (e: Episode, modeId: string) =>
+    checkBuys(src, [{ key: e.id, mode_id: modeId, buy_day: e.first_buy, code: e.symbol, amount: entryAmount(e) }], d.settings.equity_base).get(e.id) ?? null;
+  const rows = buildRows(ep.episodes, d.tags, skipped, new Set(d.trades.map((t) => t.id)), judge);
   return { episodes: ep.episodes, rows: rows.rows, issues: ep.issues, orphans: rows.orphans, conflicts: rows.conflicts, skipped_non_a: ep.skipped_non_a, orphan_dividends: ep.orphan_dividends };
 }
 
@@ -158,16 +168,19 @@ export function journalRisk(rows: readonly JournalRow[], s: JournalSettings, exc
 }
 export type JournalRisk = ReturnType<typeof journalRisk>;
 export type JournalModes = { modes: ReturnType<typeof modesPerformance>; invalid_cards: number };
+/** 我的模式清单(记一笔、改标注时选挂哪个):只有编号、名字、最新版本号 */
+export interface MyModeRef { id: string; name: string; version: number }
+const myModesOf = (d: JournalData): MyModeRef[] => (d.modes ?? NO_MODES).modes.map((m) => { const v = m.versions.at(-1)!; return { id: m.id, name: v.name, version: v.version }; });
 
 export type JournalView =
-  | { available: false; reason: string; settings: JournalSettings; playbooks: readonly string[]; today: string }
-  | ({ available: true; settings: JournalSettings; stats: JournalStats; playbooks: readonly string[]; today: string } & JournalComputed & JournalRisk & JournalModes);
+  | { available: false; reason: string; settings: JournalSettings; playbooks: readonly string[]; today: string; my_modes: MyModeRef[] }
+  | ({ available: true; settings: JournalSettings; stats: JournalStats; playbooks: readonly string[]; today: string; my_modes: MyModeRef[] } & JournalComputed & JournalRisk & JournalModes);
 
 const today = (now: Date) => localClock(now, SCHEDULE_TZ).day;
 
 export async function buildJournalView(ctx: ServiceContext, now = new Date()): Promise<JournalView> {
   const d = await loadJournalData(ctx);
-  const common = { settings: d.settings, playbooks: PLAYBOOKS, today: today(now) };
+  const common = { settings: d.settings, playbooks: PLAYBOOKS, today: today(now), my_modes: myModesOf(d) };
   if (!d.settings.fees) return { available: false, reason: d.settings.problem ?? "交易日志设置有问题", ...common };
   const c = computeJournal(d, d.settings.fees);
   // 复查清单只看最近 500 笔(INBOX_LIMIT),只读缓存
@@ -194,6 +207,11 @@ export async function journalExcursion(ctx: ServiceContext, _query: Record<strin
 const bad = (msg: string): never => { throw new ServiceError("bad_request", msg); };
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const NOTE_MAX = 500;
+const MODE_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** 挂的模式要是自己的我的模式 */
+function checkModeId(d: JournalData, id: unknown): void {
+  if (typeof id === "string" && !(d.modes ?? NO_MODES).modes.some((m) => m.id === id)) bad("这个模式已经不在了，刷新后再选");
+}
 
 /** 标注里用户能改的几个字段:取值检查交给台账规则,这里只管「传了什么」 */
 function tagFields(body: Record<string, unknown>, opts: { manual: boolean }): Record<string, unknown> {
@@ -203,12 +221,17 @@ function tagFields(body: Record<string, unknown>, opts: { manual: boolean }): Re
     out.playbook = body.playbook;
   }
   if (body.as_planned !== undefined && body.as_planned !== null) {
-    if (typeof body.as_planned !== "boolean") bad("「按计划」只能是 是 / 否 / 不填");
+    if (typeof body.as_planned !== "boolean") bad("「按规矩」只能是 是 / 否 / 不填");
     out.as_planned = body.as_planned;
   }
   if (typeof body.note === "string" && body.note.trim()) {
     if (body.note.trim().length > NOTE_MAX) bad(`备注最多 ${NOTE_MAX} 字`);
     out.note = body.note.trim();
+  }
+  if (body.mode_id !== undefined) {
+    if (opts.manual) bad("补记没有成交明细,挂不了模式");
+    if (body.mode_id !== null && (typeof body.mode_id !== "string" || !MODE_ID_RE.test(body.mode_id))) bad("模式编号不对");
+    out.mode_id = body.mode_id;
   }
   if (opts.manual) {
     if (body.pnl_pct !== undefined && body.pnl_pct !== null) out.pnl_pct = body.pnl_pct;
@@ -232,6 +255,11 @@ function saveTag(ctx: ServiceContext, d: JournalData, ep: Episode, fields: Recor
   const row = c.rows.find((r) => r.kind === "episode" && r.key === ep.id);
   const prev = row?.tag_id ? d.tags.find((t) => t.id === row.tag_id) ?? null : null;
   const rec: Record<string, unknown> = { symbol: ep.symbol, trade_id: ep.id, ...fields };
+  // 挂的模式:这次没说就沿用原来的;传 null = 不挂
+  if (!("mode_id" in fields) && prev?.mode_id) rec.mode_id = prev.mode_id;
+  if (rec.mode_id === null) delete rec.mode_id;
+  // 挂了模式的按不按规矩由程序判定,不再存手标的
+  if (rec.mode_id) delete rec.as_planned;
   if (ep.name) rec.name = ep.name;
   const hasPlan = rec.planned_stop !== undefined || rec.planned_target !== undefined;
   const samePlan = prev && (prev.planned_stop ?? undefined) === rec.planned_stop && (prev.planned_target ?? undefined) === rec.planned_target;
@@ -249,7 +277,39 @@ async function actTag(ctx: ServiceContext, body: Record<string, unknown>, now: D
   const { episodes } = computeJournal(d, d.settings.fees ?? DEFAULT_FEES);
   const ep = episodes.find((e) => e.trade_ids.includes(tradeId));
   if (!ep) bad("找不到这笔交易:对应的流水可能删了、不参与计算,或不是 A 股股票");
-  return saveTag(ctx, d, ep!, tagFields(body, { manual: false }), now);
+  const fields = tagFields(body, { manual: false });
+  checkModeId(d, fields.mode_id);
+  return saveTag(ctx, d, ep!, fields, now);
+}
+
+/**
+ * 把几笔买入挂到一个我的模式上(记一笔、导入成交单之后用;`mode_id: null` = 取消挂):
+ * 只动挂的模式,这一轮原来的打法、备注、止损目标都留着。给的流水里不是 A 股买入的跳过。
+ */
+export const MODE_TAG_MAX = 500;
+async function actModeTag(ctx: ServiceContext, body: Record<string, unknown>, now: Date): Promise<{ tagged: number; skipped: number }> {
+  const ids = body.trade_ids;
+  if (!Array.isArray(ids) || !ids.length || ids.length > MODE_TAG_MAX || ids.some((x) => typeof x !== "string")) bad(`trade_ids 要是 1 到 ${MODE_TAG_MAX} 个流水 id`);
+  if (body.mode_id !== null && (typeof body.mode_id !== "string" || !MODE_ID_RE.test(body.mode_id))) bad("模式编号不对");
+  let d = await loadJournalData(ctx);
+  checkModeId(d, body.mode_id);
+  const buyIds = new Set(d.trades.filter((t) => t.type === "buy" && (ids as string[]).includes(t.id)).map((t) => t.id));
+  const eps = computeJournal(d, d.settings.fees ?? DEFAULT_FEES).episodes.filter((e) => !e.from_opening && e.trade_ids.some((id) => buyIds.has(id)));
+  for (const ep of eps) {
+    const row = computeJournal(d, d.settings.fees ?? DEFAULT_FEES).rows.find((r) => r.kind === "episode" && r.key === ep.id);
+    const prev = row?.tag_id ? d.tags.find((t) => t.id === row.tag_id) ?? null : null;
+    const keep: Record<string, unknown> = {};
+    if (prev) {
+      if (prev.playbook) keep.playbook = prev.playbook;
+      if (prev.as_planned !== null) keep.as_planned = prev.as_planned;
+      if (prev.planned_stop !== null) keep.planned_stop = prev.planned_stop;
+      if (prev.planned_target !== null) keep.planned_target = prev.planned_target;
+      if (prev.note) keep.note = prev.note;
+    }
+    await saveTag(ctx, d, ep, { ...keep, mode_id: body.mode_id }, now);
+    d = await loadJournalData(ctx);
+  }
+  return { tagged: eps.length, skipped: (ids as string[]).length - buyIds.size };
 }
 
 async function actManual(ctx: ServiceContext, body: Record<string, unknown>): Promise<LedgerRecord> {
@@ -307,6 +367,7 @@ async function actRecord(ctx: ServiceContext, body: Record<string, unknown>, now
   // 先把所有检查做完再写:写了流水、标注却写不进去,用户就得去两个地方收拾
   if (Object.keys(tag).length) checkTag(ctx, { symbol, trade_id: "x", ...tag });
   const d = await loadJournalData(ctx);
+  checkModeId(d, tag.mode_id);
   const fees = d.settings.fees ?? DEFAULT_FEES;
   const pending: Trade[] = recs.map((r, i) => {
     const why = ledgerCheck(ctx, "trade", r);
@@ -480,11 +541,12 @@ async function journalWrite(ctx: ServiceContext, body: Record<string, unknown>, 
     }
   }
   return a === "tag" ? actTag(ctx, body, now)
+    : a === "mode_tag" ? actModeTag(ctx, body, now)
     : a === "manual" ? actManual(ctx, body)
     : a === "record" ? recorded
     : a === "delete_tag" ? actDeleteTag(ctx, body)
     : a === "settings" ? actSettings(ctx, body)
     : a === "mode_save" ? actModeSave(ctx, body, now)
     : a === "mode_delete" ? actModeDelete(ctx, body)
-    : bad(`不认识的动作 ${JSON.stringify(a)}(只有 tag / manual / record / delete_tag / settings / mode_save / mode_delete)`);
+    : bad(`不认识的动作 ${JSON.stringify(a)}(只有 tag / mode_tag / manual / record / delete_tag / settings / mode_save / mode_delete)`);
 }
