@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { pruneRawResponses, pruneRawRing, rawRetentionPolicy, rawRingPolicy } from "../src/raw_retention.ts";
+import { pruneRawResponses, pruneRawRing, rawRefCacheStats, rawRetentionPolicy, rawRingPolicy } from "../src/raw_retention.ts";
 
 const DAY = 24 * 3600 * 1000;
 
@@ -228,4 +228,25 @@ test("环形保留删哪些文件和原来的写法逐个一致(随机目录、�
     assert.deepEqual(fs.readdirSync(other).sort(), otherBefore, "别的会话不动");
     assert.equal(fs.lstatSync(path.join(raw, "link.json")).isSymbolicLink(), true);
   }
+});
+
+test("引用缓存只记不同的原始文件:一份快照里几百条证据指向同一个文件,只占一条;保护照旧", async () => {
+  const { root, raw, put } = setup();
+  const a = put("a_ref.json", 30), b = put("b_ref.json", 30), c = put("c_old.json", 30);
+  const before = rawRefCacheStats();
+  // 600 条证据引 a、1 条引 b:原来记 601 条路径
+  const evidence = [...Array.from({ length: 600 }, () => ({ raw_ref: "raw/a_ref.json" })), { raw_ref: "raw/b_ref.json" }];
+  fs.writeFileSync(path.join(root, "snapshots", "ep-many.json"), JSON.stringify({ schema: 1, payload: { out_dir: "mcp/default", envelope: { evidence } } }, null, 2));
+  const r = await pruneRawResponses(root, { enabled: true, maxAgeDays: 7, maxTotalBytes: 1 << 30 });
+  const after = rawRefCacheStats();
+  assert.equal(after.snapshots - before.snapshots, 1);
+  assert.equal(after.refs - before.refs, 2, "两个不同的文件,只记两条");
+  assert.equal(r.protected, 2);
+  assert.deepEqual([fs.existsSync(a), fs.existsSync(b), fs.existsSync(c)], [true, true, false], "被引用的两个都留着,没被引用的照删");
+  // 环形清理按文件名认的那一份同样只记不同的,保护也照旧
+  for (let i = 0; i < 4; i++) put(`n${i}.json`, i + 1);
+  const ring = await pruneRawRing(root, "default", 2);
+  assert.equal(ring.protected, 2);
+  assert.deepEqual([fs.existsSync(a), fs.existsSync(b)], [true, true]);
+  assert.equal(fs.readdirSync(raw).length, 4, "两个被引用的 + 最新的两个");
 });

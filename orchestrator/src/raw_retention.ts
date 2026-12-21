@@ -117,7 +117,10 @@ async function snapshotRefs(dataRoot: string): Promise<SnapshotRefs[]> {
     const byDir = new Map<string, string[]>();
     if (outDir) {
       const base = path.resolve(dataRoot, outDir);
-      for (const ref of text.match(RAW_REF_RE) ?? []) {
+      // 🔴 只记不同的:一份快照里每条证据都带着它的原始文件,几百条证据常常指向同一个文件。
+      //    原来每出现一次就记一条路径,常驻一百多 MB、每个取数的进程各背一份
+      //    (2026-12-21 线上实测:五千多份快照共出现约 79 万次、去重后约 4 万个;后台进程重启后新增常驻内存的九成在这张表里)。
+      for (const ref of new Set(text.match(RAW_REF_RE) ?? [])) {
         const abs = path.resolve(base, ref);
         refs.push(abs);
         const d = path.dirname(abs);
@@ -131,6 +134,13 @@ async function snapshotRefs(dataRoot: string): Promise<SnapshotRefs[]> {
   }
   for (const file of refCache.keys()) if (file.startsWith(dir + path.sep) && !seen.has(file)) refCache.delete(file);
   return out;
+}
+
+/** 引用缓存此刻记着几份快照、合计几条引用(给测试和排查用) */
+export function rawRefCacheStats(): { snapshots: number; refs: number } {
+  let refs = 0;
+  for (const s of refCache.values()) refs += s.refs.length;
+  return { snapshots: refCache.size, refs };
 }
 
 /** 所有快照引用到的原始文件(绝对路径) */
