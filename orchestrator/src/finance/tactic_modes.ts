@@ -6,7 +6,7 @@
  * 起回测、把账本一天一天接着记下去并落盘。
  *
  * - 接在视图 `tactics` 上：读取多一个 `modes`；动作 `mode_save / mode_delete / mode_restore / mode_purge / mode_toggle /
- *   mode_run / mode_run_cancel / mode_run_get / mode_run_samples / mode_run_csv / mode_runs / mode_book_get / mode_book_refresh`。
+ *   mode_run / mode_run_cancel / mode_run_get / mode_run_samples / mode_run_csv / mode_runs / mode_book_get / mode_books_compare / mode_book_refresh`。
  * - 存储：`<数据根>/tactics/modes.json`（模式与版本只追加、回测摘要、账本摘要；删掉的模式连回测摘要和账本摘要进 `trash`，30 天内可恢复）、
  *   `tactics/mode-runs/<模式>/<runId>.json`（完整报告，每个模式留最近 20 次）、
  *   `tactics/books/<模式>.json`（虚拟账本：算它时用的设置、不透明的 state、每天的账本与次日计划）。
@@ -29,6 +29,7 @@ import {
   type Preset, type PyReply, type RuleLine, type RunSettings, type RunStatus, type Store, type TacticError, type TrashItem,
 } from "./tactics.ts";
 import { tacticContext } from "./tactic_watchlist.ts";
+import { compareBooks } from "./tactic_book_compare.ts";
 import { CSV_NAME_RE, digestOf, modeSampleSpec, pageSamples, parseQuery as parseSampleQuery, samplesCsv } from "./tactic_samples.ts";
 
 // ---------------------------------------------------------------- 形状（与 desktop/.../lib/tactics.ts 同一份）
@@ -97,7 +98,7 @@ interface FrozenPlan {
   source: "legacy" | "replay" | "latest";
   snapshot?: string; engine?: string;
 }
-interface BookFile {
+export interface BookFile {
   originals?: Record<string, FrozenPlan>;
   engine?: string;
   snapshot?: string;
@@ -998,6 +999,30 @@ async function bookGet(ctx: ServiceContext, body: Json) {
   };
 }
 
+/** 只允许本机自己的两套模式。拒绝示例或已删除的模式，不触发重算、不改动原账。 */
+async function compareModeBooks(ctx: ServiceContext, body: Json) {
+  const left = modeId(body.left), right = modeId(body.right);
+  if (left === right) fail("请选择两套不同的个人模式。");
+  const end = body.date;
+  if (end !== undefined && (typeof end !== "string" || !DAY_RE.test(end))) fail("对照日期无效。");
+  const limit = body.limit ?? 20;
+  if (typeof limit !== "number" || ![5, 20, 60, MAX_BOOK_DAYS].includes(limit)) fail("对照区间无效。");
+  const store = await readModes(ctx);
+  const load = async (id: string) => {
+    const conf = store.books[id];
+    if (!conf || !store.modes.some(m => m.id === id)) fail("只能对照自己已记账的模式。", "not_found");
+    const book = await readBook(ctx, id);
+    if (!book || book.mode_id !== id || !book.as_of) fail("模拟账本还没有就绪，请在更新完成后重试。", "not_found");
+    if (book.schema !== BOOK_SCHEMA || staleState(book) || !book.engine) fail("旧账本需要更新后才能对照。");
+    if (book.mode_version !== conf.mode_version || book.as_of !== conf.as_of || book.start !== conf.start ||
+        book.capital !== conf.capital || book.commission_bps !== conf.commission_bps || book.slippage_pct !== conf.slippage_pct ||
+        book.snapshot !== conf.snapshot || book.engine !== conf.engine) fail("账本与摘要不一致，请在更新完成后重试。");
+    return book;
+  };
+  const [a, b] = await Promise.all([load(left), load(right)]);
+  return compareBooks(a, b, end, limit);
+}
+
 async function bookRefresh(ctx: ServiceContext, body: Json): Promise<void> {
   const id = modeId(body.id);
   if (examples.some(m => m.id === id)) fail("系统示例由程序统一更新");
@@ -1161,6 +1186,7 @@ async function modesAction(ctx: ServiceContext, body: Json, signal: AbortSignal)
     case "mode_run_samples": return runSamples(ctx, body);
     case "mode_run_csv": return runCsv(ctx, body);
     case "mode_runs": return runsOf(ctx, body);
+    case "mode_books_compare": return compareModeBooks(ctx, body);
     case "mode_book_get": return bookGet(ctx, body);
     case "mode_book_refresh": await bookRefresh(ctx, body); return withView();
     default: return fail("不支持的模式操作");

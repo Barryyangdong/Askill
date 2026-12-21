@@ -607,6 +607,25 @@ export interface ModeBookDay {
   full_dates?: string[];
 }
 
+/** 两本个人模拟账按共同交易日核对，不包含真实交易记录。 */
+export interface BookComparedRow {
+  code: string; name: string; left: string | null; right: string | null; different: boolean;
+}
+export interface BookComparedSide {
+  version: number; asOf: string | null; start: string;
+  metrics: { gain: number; drawdown: number } | null;
+  source: string; reason: string | null; screening: string[];
+}
+export interface ModeBooksComparison {
+  date: string; dates: string[]; start: string; count: number; warnings: string[];
+  left: BookComparedSide; right: BookComparedSide;
+  changes: { date: string; trades: number | null; candidates: number | null }[];
+  comparedTrades: number; comparedPlans: number;
+  prior: { note: string; rows: BookComparedRow[] | null };
+  trades: BookComparedRow[] | null; candidates: BookComparedRow[] | null;
+  first: { date: string; scope: string; row: BookComparedRow } | null;
+}
+
 export interface ModeView {
   example?: { key: string; description: string; settings: ModeRunSettings; prior_ids?: string[] };
   id: string;
@@ -904,6 +923,9 @@ export const tacticsApi = {
   modeRuns: (id: string, signal?: AbortSignal) => post<{ runs: ModeRunSummary[] }>({ action: "mode_runs", id }, signal),
   /** 某一天的账本和次日计划；不给日期 = 最近一天 */
   modeBookGet: (id: string, date?: string, signal?: AbortSignal) => post<ModeBookDay>({ action: "mode_book_get", id, ...(date ? { date } : {}) }, signal),
+  /** 两套个人模式的模拟账逐日对照（只读，不改原账） */
+  modeBooksCompare: (left: string, right: string, limit: number, date?: string, signal?: AbortSignal) =>
+    post<ModeBooksComparison>({ action: "mode_books_compare", left, right, limit, date }, signal),
   /** 把账本记到最近交易日；full = 从开始记账日重算 */
   modeBookRefresh: (id: string, full = false) => post<{ ok: true; view: TacticsView }>({ action: "mode_book_refresh", id, full }),
   /** 某一天收盘后的开仓读数（不给日期 = 面板最后一天）；config 是模式的开仓判定配置，不给用默认 */

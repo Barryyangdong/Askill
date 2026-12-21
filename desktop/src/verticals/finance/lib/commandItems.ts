@@ -45,6 +45,7 @@ const EXTRA_PAGES: { to: string; label: string; sub?: string; keywords: string[]
   { to: "/modes?lib=preset", label: "预设战法", sub: "交易模式", keywords: ["战法库", "zfk", "zhanfa", "zf", "tjsx", "tiaojian", "条件筛选", "xuangu", "选股", "jdzf", "经典战法", "战法回测", "规则回测"] },
   { to: "/modes?preset=first_board", label: "首板回测", sub: "交易模式 · 预设", keywords: ["sbhc", "首板战法", "首板回测", "first_board"] },
   { to: "/modes?new=1", label: "新建战法", sub: "交易模式", keywords: ["xjzf", "xinjian", "xzzf", "新增战法", "写战法"] },
+  { to: "/modes?pane=daily&compare=books", label: "多模式持续验证", sub: "交易模式", keywords: ["dmscxyz", "双账本", "多模式对照", "模拟账本对比"] },
   { to: "/notes", label: "研究记录", sub: "资料库", keywords: ["yjjl", "biji", "笔记"] },
   { to: "/my-stocks?tab=all", label: "我的股票 · 总览", sub: "我的", keywords: ["wdgpzl", "zl", "zonglan", "总览"] },
   { to: "/my-stocks?tab=hold&entry=1", label: "记一笔", sub: "我的股票 · 持仓", keywords: ["jyb", "jiyibi", "记账", "买入", "卖出", "成交"] },

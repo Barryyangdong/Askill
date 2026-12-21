@@ -65,6 +65,7 @@ test("每个导航页面都写了拼音首字母；全屏看板和设置分区�
   for (const p of pages) assert.ok((p.keywords ?? []).some((k) => /^[a-z]{2,}$/.test(k)), `${p.label} 没有拼音`);
   const top = (q: string) => rankCommands(pages, q, GROUP_ORDER, 6, NOW)[0]!.items[0]!.id;
   assert.equal(top("cjs"), "/shortline/immersive");
+  assert.equal(top("双账本"), "/modes?pane=daily&compare=books");
   assert.equal(top("tckb"), "/shortline/themes/immersive");
   assert.equal(top("sjyyc"), "/settings?section=remote");
   assert.equal(top("ysybf"), "/settings?section=privacy");

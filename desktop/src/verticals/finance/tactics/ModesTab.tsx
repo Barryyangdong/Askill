@@ -29,6 +29,7 @@ import { DeckActions } from "./DeckActions";
 import { useDeckNavigation, panelPollMs } from "./TacticsTab";
 import { defaultSearch } from "./TacticDeck";
 import { ModeGatePanel } from "./ModeGate";
+import { BookComparison } from "./BookComparison";
 import { ModeHead, ModeOverview, ModeSwitcher } from "./ModeOverview";
 import { ModeRules } from "./ModeRules";
 import { INTRADAY_ID } from "@/lib/intradayMode";
@@ -78,6 +79,7 @@ export function ModesTab() {
   const [day, setDay] = useState<{ key: string; day: ModeBookDay | null; error?: string } | null>(null);
   const [latestDay, setLatestDay] = useState<{ key: string; day: ModeBookDay | null; error?: string } | null>(null);
   const [date, setDate] = useState<{ id: string; date: string } | null>(null);
+  const compareBooks = params.get("compare") === "books";
   const [panelRefused, setPanelRefused] = useState<{ reason: string; remedy: string } | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const alive = useRef(true);
@@ -291,6 +293,13 @@ export function ModesTab() {
         history={history?.id === mode.id ? history.runs : null} historyError={history?.id === mode.id ? history.error : undefined}
         onSettings={setSettings} onRun={() => void startRun()} onCancel={() => void cancelRun()} cancelling={cancelling} onHistory={() => void toggleHistory()} />
   );
+  const activeBook = personal.find(m => m.id !== mode?.id && m.book?.enabled);
+  const openBook = (target: ModeView, day?: string) => {
+    setDate(day ? { id: target.id, date: day } : null);
+    setHistory(null);
+    setFilter("mine");
+    patch({ m: target.id, pane: "daily", compare: null });
+  };
   const inspect = (ref: StrategyRef) => open({kind:"inspect",ref});
   const current = mode?.versions.at(-1)?.spec.strategies.map(s => s.ref) ?? [];
   const latestRecord = record?.runId === lastRunId ? record.record : null;
@@ -394,7 +403,7 @@ export function ModesTab() {
           onEdit={()=>editMode()}
           onDelete={() => void act(() => tacticsApi.modeRemove(mode.id)).then((r) => { if (r) choose(null); })}
           onBook={(req) => void act(() => tacticsApi.modeToggle(mode.id, req)).then(r => {
-            if (r && req.enabled) { setDate(null); patch({m:mode.id, pane:"daily"}); }
+            if (r && req.enabled) { setDate(null); patch({m:mode.id, pane:"daily", compare: activeBook ? "books" : null}); }
           })} />
         <ModePages page={page} count={current.length} onChange={next => {
           setDetail(null);
@@ -420,6 +429,9 @@ export function ModesTab() {
           </p>}
         </Notice>}
         {page==="daily" && <>
+        <BookComparison key={mode.id} current={mode} modes={personal} hide={hide}
+          open={compareBooks} toggle={() => patch({ compare: compareBooks ? null : "books" })}
+          copy={full || busy ? undefined : draftFrom} onOpen={openBook} />
         {book && <p className="text-caption text-2">模拟账本从 {book.start} 独立起算，回测期末资金不会转入。</p>}
         {book ? <div ref={timeline} className="tc-plan-anchor space-y-2" tabIndex={-1}>
           <BookTimeline day={latestShown?.day} selected={wantDate} onDate={chooseDay} />
