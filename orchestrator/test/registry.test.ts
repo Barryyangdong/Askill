@@ -9,6 +9,8 @@ import { packCriticalScripts, stages, stageScripts, makeConfig } from "../src/co
 import { buildStagePlan, criticalScripts, endpointsById, fetchArgv, loadRegistry, planFileOf, regionOf } from "../src/registry.ts";
 import { loadRun, validateFetchIntegrity } from "../src/validator.ts";
 import { sha256File, writeJson } from "../src/fsutil.ts";
+import { FINANCE_PLUGIN } from "../src/finance/plugin.ts";
+import { registerPlugin, resetPlugin } from "../src/plugin.ts";
 
 
 import "../src/finance/register.ts";   // 测试文件也是入口:插件要先注册
@@ -207,4 +209,68 @@ test("validator:extra_findings 的 topic 枚举 / summary 上限 / id 必须存�
   writeJson(stageFile, { ...base, evidence_ids: ["ev-aa0001", "ev-bb0001", "ev-e00001"], extra_findings: [{ topic: "股本与市值", summary: "东财总股本", evidence_ids: ["ev-e00001"] }] });
   r = validateStage("profile", loadRun(run, ledger as never, pi));
   assert.ok(!r.errors.some((e) => e.includes("extra_findings")), r.errors.join("|"));
+});
+
+// ---------------- 注册表缓存:没变不重读,变了重读重校验 ----------------
+
+/** 临时仓库根:注册表只放两个端点,改起来方便 */
+function tmpRegistryRepo(): { repo: string; file: string; write: (reg: unknown) => void } {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "vra-regmemo-"));
+  fs.mkdirSync(path.join(repo, "datasources"));
+  const file = path.join(repo, "datasources", "registry.json");
+  let bump = 0;
+  // 每次写完把 mtime 往后推一秒:同一毫秒内连写也保证文件元信息变了
+  const write = (reg: unknown) => { fs.writeFileSync(file, JSON.stringify(reg)); bump += 1; const t = new Date(Date.now() + bump * 1000); fs.utimesSync(file, t, t); };
+  return { repo, file, write };
+}
+const ep = (id: string, extra: Record<string, unknown> = {}) => ({ id, module: "m", function: "f", market: ["CN"], ...extra });
+
+test("注册表缓存:文件没变时回同一个对象,且不再读文件", (t) => {
+  const { repo, write } = tmpRegistryRepo();
+  write({ version: "v1", endpoints: [ep("a"), ep("b")] });
+  const first = loadRegistry(repo);
+  assert.equal(first?.version, "v1");
+  const reads = t.mock.method(fs, "readFileSync");
+  const second = loadRegistry(repo);
+  assert.equal(second, first, "没变就回同一个对象");
+  assert.equal(reads.mock.callCount(), 0, "命中缓存不读文件");
+  // 换个写法的同一路径(带 ..)也命中同一项
+  assert.equal(loadRegistry(path.join(repo, "datasources", "..")), first);
+});
+
+test("注册表缓存:改了内容拿到新内容;改成非法每次都抛错;改回合法又正常;文件删掉回 null", () => {
+  const { repo, file, write } = tmpRegistryRepo();
+  write({ version: "v1", endpoints: [ep("a")] });
+  const v1 = loadRegistry(repo)!;
+  write({ version: "v2", endpoints: [ep("a"), ep("b")] });
+  const v2 = loadRegistry(repo)!;
+  assert.notEqual(v2, v1);
+  assert.equal(v2.version, "v2");
+  assert.deepEqual(v2.endpoints.map((e) => e.id), ["a", "b"]);
+  // 大小不变、只改内容:靠 mtime 变化失效
+  write({ version: "v3", endpoints: [ep("a"), ep("c")] });
+  assert.deepEqual(loadRegistry(repo)!.endpoints.map((e) => e.id), ["a", "c"]);
+  write({ version: "v4", endpoints: [ep("a"), ep("a")] });
+  assert.throws(() => loadRegistry(repo), /id 重复/);
+  assert.throws(() => loadRegistry(repo), /id 重复/, "失败不进缓存,第二次照样抛");
+  write({ version: "v5", endpoints: [ep("a", { stages: { profile: "optional" } })] });
+  assert.equal(loadRegistry(repo)!.version, "v5");
+  fs.rmSync(file);
+  assert.equal(loadRegistry(repo), null);
+});
+
+test("注册表缓存:插件换了要按新插件重新校验", () => {
+  const { repo, write } = tmpRegistryRepo();
+  write({ version: "v1", endpoints: [ep("a", { stages: { profile: "optional" } })] });
+  const before = loadRegistry(repo)!;
+  try {
+    resetPlugin();
+    registerPlugin({ ...FINANCE_PLUGIN });
+    const after = loadRegistry(repo)!;
+    assert.notEqual(after, before, "插件换了不能直接回旧的校验结果");
+    assert.equal(loadRegistry(repo), after, "同一个插件再读就命中");
+  } finally {
+    resetPlugin();
+    registerPlugin(FINANCE_PLUGIN);
+  }
 });

@@ -28,13 +28,29 @@ function etagMatches(header: string | string[] | undefined, tag: string): boolea
   return raw.split(",").some((t) => t.trim() === "*" || bare(t) === bare(tag));
 }
 
-/** 带 ETag 回现成结果:一致回 304 不带正文。只许浏览器自己留、每次先问(不给共享缓存) */
+/**
+ * 现成结果序列化后的正文,按结果对象记住。
+ * 为什么能记:现成结果的内容完全由指纹决定,同一版快照期间回的是同一个对象、发布后不再原地改
+ * (各视图的 prepared 都守着这一条);同一个对象第二次起不用再序列化一遍。
+ * 🔴 键必须是对象身份,不能是 ETag:ETag 可能相同而内容不同。对象没人引用了,这份跟着回收。
+ */
+const encoded = new WeakMap<object, Buffer>();
+function encodeOnce(body: unknown): Buffer {
+  if (body === null || typeof body !== "object") return Buffer.from(JSON.stringify(body));
+  const hit = encoded.get(body);
+  if (hit) return hit;
+  const data = Buffer.from(JSON.stringify(body));
+  encoded.set(body, data);
+  return data;
+}
+
+/** 带 ETag 回现成结果:一致回 304 不带正文(正文这时才序列化)。只许浏览器自己留、每次先问(不给共享缓存) */
 function sendTagged(c: ApiContext, etag: string, body: unknown): Response {
   const res = c.env.outgoing, tag = `"${etag}"`;
   const headers = { ...SECURITY_HEADERS, "Cache-Control": "private, no-cache", ETag: tag };
   if (etagMatches(c.env.incoming.headers["if-none-match"], tag)) { res.writeHead(304, headers); res.end(); return handled(); }
-  const data = JSON.stringify(body);
-  res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Content-Length": Buffer.byteLength(data), ...headers });
+  const data = encodeOnce(body);
+  res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Content-Length": data.length, ...headers });
   res.end(data);
   return handled();
 }
