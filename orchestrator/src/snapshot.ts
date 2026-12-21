@@ -356,6 +356,12 @@ export function servedFromSnapshot(snap: Snapshot | null, snapRoot: string, key:
   return false;
 }
 
+/** 有没有规则认这把键(不看快照本身):调用方据此决定要不要为「只回快照」去读一次盘 */
+export function servedRuleMatches(snapRoot: string, key: string): boolean {
+  for (const rule of servedRules) if (rule(snapRoot, key)) return true;
+  return false;
+}
+
 /** 测试用:清空内存层(磁盘层不动) */
 export function resetSnapshotMemory(): void {
   mem.clear();

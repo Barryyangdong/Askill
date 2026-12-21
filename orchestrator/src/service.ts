@@ -44,7 +44,7 @@ import { detectPython, loadProductConfig } from "./productConfig.ts";
 import { apiCapabilityOf, apiVerificationOf, loadProviderProfile, withOutputSchema } from "./providers.ts";
 import { REGISTRY_REL, buildStagePlan, fetchArgv, loadRegistry, type EndpointDef } from "./registry.ts";
 import { productVersion } from "./version.ts";
-import { DEFAULT_CONSISTENCY, noteStaleServed, outsideReadScope, preSettleSnapshot, readSnapshot, servedFromSnapshot, settledSnapshot, snapshotFile, snapshotKey, snapshotUsable, staleAllowed, staleServable, writeSnapshot, type Consistency } from "./snapshot.ts";
+import { DEFAULT_CONSISTENCY, noteStaleServed, outsideReadScope, preSettleSnapshot, readSnapshot, servedFromSnapshot, servedRuleMatches, settledSnapshot, snapshotFile, snapshotKey, snapshotUsable, staleAllowed, staleServable, writeSnapshot, type Consistency } from "./snapshot.ts";
 import { currentFetchPriority, fetchPriorityRank, withFetchPriority, type FetchPriority } from "./fetch_priority.ts";
 import { currentPlugin, type PageStoreRequest } from "./plugin.ts";
 import { ReportLibraryError, addReport, listReports as listStoredReports, removeReport, reportCitationErrors, reportCitations, reportContextAsync, reportFile, reportRecallPlan, reportText, type ReportRecord } from "./report_library.ts";
@@ -351,6 +351,12 @@ async function fetchEndpointCore(
     signal?: AbortSignal;
     /** 谁在等:不给 = 看当前异步上下文(fetch_priority.ts),决定在常驻取数进程池里排哪一档 */
     priority?: FetchPriority;
+    /**
+     * 这一次的结果只给调用方自己用:不读、也不留快照。给「每隔几秒要最新的、参数跟着各人的名单变」的查询用 ——
+     * 调用方自己留着结果,快照没有第二个读者,却每次都要读一份、写一份、解析好的整份还留在本进程内存里。
+     * 只在「要最新的」时生效;后台按节拍备着的查询(registerServedFromSnapshot)照旧只回快照。
+     */
+    transient?: boolean;
   },
 ): Promise<FetchResult> {
   if (req.signal?.aborted) throw new ServiceError("cancelled", "取数已取消");
@@ -382,7 +388,8 @@ async function fetchEndpointCore(
   // 端点自己声明的缓存上限(秒)。**调用方放宽不了** —— 它是数据本身的性质:
   // 产出里含"按此刻算出来"的字段时,缓存住就会被永久冻结(上午算的状态晚上还在读)。
   const epMaxAge = typeof ep.cache_max_age_sec === "number" ? ep.cache_max_age_sec * 1000 : null;
-  const hit = readSnapshot<FetchResult>(ctx.dataRoot, snapKey);
+  const transient = req.transient === true && consistency.mode === "fresh" && !servedRuleMatches(ctx.dataRoot, snapKey);
+  const hit = transient ? null : readSnapshot<FetchResult>(ctx.dataRoot, snapKey);
   // 后台定时备好的查询(插件登记,见 snapshot.ts 的 registerServedFromSnapshot):只回快照,「要最新的」也一样
   if (consistency.mode !== "cache_only" && servedFromSnapshot(hit, ctx.dataRoot, snapKey)) {
     return { ...(hit as NonNullable<typeof hit>).payload, cached: true, fetched_at: (hit as NonNullable<typeof hit>).fetched_at };
@@ -471,8 +478,8 @@ async function fetchEndpointCore(
     const result: FetchResult = { envelope, exit_code: p.status, out_dir: rel(ctx, outDir), duration_ms: dur, stderr_tail: redact(p.stderr || "", 300), cached: false, fetched_at: nowIso() };
     // 🔴 只有"真取到了"才写快照。判据取信封自己的 status 与证据条数 ——
     //    `failed` 或一条证据都没有,就是这次没取到,别让它变成用户下次打开看到的东西。
-    // 登记里写明不存快照的(调用方自己存、数据量大),取到就直接给
-    if (ep.snapshot === false) return result;
+    // 登记里写明不存快照的(调用方自己存、数据量大)、调用方说了只自己用的,取到就直接给
+    if (ep.snapshot === false || transient) return result;
     const snap = writeSnapshot(ctx.dataRoot, snapKey, { endpoint: ep.id, symbol }, result, (r) => {
       const env = r.envelope as { status?: unknown; evidence?: unknown };
       if (!Array.isArray(env.evidence) || !env.evidence.length) return false;

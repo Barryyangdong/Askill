@@ -437,12 +437,14 @@ async function calendar(ctx: ServiceContext, st: State, day: string, nowMs: numb
   return facts;
 }
 
-async function fetchQuotes(ctx: ServiceContext, codes: string[], fresh: boolean, fetch: Fetch, signal: AbortSignal): Promise<{ quotes: Map<string, WQuote>; failedBatches: number; batches: number }> {
+export async function fetchQuotes(ctx: ServiceContext, codes: string[], fresh: boolean, fetch: Fetch, signal: AbortSignal): Promise<{ quotes: Map<string, WQuote>; failedBatches: number; batches: number }> {
   const batches: string[][] = [];
   for (let i = 0; i < codes.length; i += QUOTE_BATCH) batches.push(codes.slice(i, i + QUOTE_BATCH));
   const envs = await pool(batches, 3, async (b) => {
     try {
-      const r = await fetch(ctx, { endpoint: "tx_quotes_batch", args: { codes: b }, ...(fresh ? { consistency: { mode: "fresh" as const } } : {}), signal });
+      // 现取的这一批只给本轮用(上面的逐只共用表留着):键跟着各人的名单变,存成快照没有第二个读者,
+      // 一批却有四百多 KB —— 盘中每分钟写几十份、解析好的整份还留在进程内存里(网站版 2026-12-21 接口进程堆顶满的主要来源)
+      const r = await fetch(ctx, { endpoint: "tx_quotes_batch", args: { codes: b }, ...(fresh ? { consistency: { mode: "fresh" as const }, transient: true } : {}), signal });
       return failed(r.envelope) ? undefined : r.envelope;
     } catch (e) {
       if (signal.aborted) throw e;
