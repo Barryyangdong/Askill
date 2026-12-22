@@ -131,7 +131,7 @@ export function IntradayReview({ run, hide, stale }: { run: IntradayRun; hide: b
   const dates = curve.map(c => c.date);
   const eventIndex = dates.findIndex((date, i) => i > index && changeDates.has(date));
   const event = eventIndex >= 0 ? eventIndex : dates.findIndex(date => changeDates.has(date));
-  const title = live ? "盘中模拟" : run.kind === "solo" ? "单看" + GROUPS[run.solo!] + "这一组" : "组合回测";
+  const title = live ? "盘中模拟" : run.kind === "solo" ? GROUPS[run.solo!] + " · 单组回测" : "组合回测";
   const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
   const previous = live && curve.at(-1)?.date !== today;
   return <section className="im-report panel" aria-label={title}>

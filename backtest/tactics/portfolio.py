@@ -331,17 +331,6 @@ def _strategy_label(s: dict) -> str:
     return s["tactic"]["name"] + (f"（v{s['version']}）" if s.get("version") else "")
 
 
-def _tick_down(level: float) -> float:
-    """写给人看的触发价向下取到分：引擎拿没取整的线和最低价比，股价最小变动 0.01 元，
-    「最低价 ≤ 6.4954」就是「≤ 6.49」；四舍五入会写成 6.50，比真正触发的价高一分。"""
-    return math.floor(level * 100 + 1e-6) / 100
-
-
-def _tick_up(level: float) -> float:
-    """止盈同理向上取到分：「最高价 ≥ 13.2046」就是「≥ 13.21」。"""
-    return math.ceil(level * 100 - 1e-6) / 100
-
-
 def _risk_action_text(rule: dict) -> str:
     if rule.get("when") == "intraday":
         if rule["action"] == "no_new":
@@ -487,8 +476,7 @@ class Simulator:
             t["hold_days"] = [t["default_hold"]]          # 模式里每条战法只用它的默认档
             self.engines[i] = Engine(t, self.cfg, starts)
         self.lead = self.engines[self.active[0]]            # 大盘层条件借它来取值
-        # 候选读数里的「近 20 个交易日涨幅」也要 20 天前的收盘，历史至少留 22 根（N + 2）。
-        self.lead.history_limit = max([FACT_HISTORY] + [engine.required_history() for engine in self.engines.values()])
+        self.lead.history_limit = max(engine.required_history() for engine in self.engines.values())
         self.gates = {i: [self.lead._compile(c) for c in mode["strategies"][i]["gate"]["items"]] for i in self.active}
         self.tiers = [[self.lead._compile(c) for c in t["conditions"]] for t in mode["tiers"]]
         self.risk = [[self.lead._compile(c) for c in r["conditions"]] for r in mode["risk"]]
@@ -1049,7 +1037,6 @@ class Simulator:
                     "themes": themes, "buy_date": None, "buy_price": None, "shares": None, "amount": None,
                     "position_pct": None, "sell_date": None, "sell_price": None, "exit_reason": None,
                     "return_pct": None, "excess_pct": None, "pnl": None, "holding": False,
-                    "_facts": candidate_facts(engine, s.code), "_checks": candidate_checks(engine, s.code),
                 })
                 cand = Candidate(s, i, len(self.samples) - 1, themes, rank_value if isinstance(rank_value, (int, float)) else None)
                 if not is_open:
@@ -1229,7 +1216,6 @@ class Simulator:
                 "rank_text": (f"{rec['rank_tier']} · {label}降序 · 第 {rec['rank_in_strategy']} 名"
                               if rec.get("rank_tier") else f"{ast.rank_label(rank)}排在该战法当天第 {rec['rank_in_strategy']} 名"),
                 **({"leader_history": rec["leader_history"]} if rec.get("leader_history") else {}),
-                "facts": rec.get("_facts") or [], "checks": rec.get("_checks") or [],
                 "buy_at": {"open": "开盘", "close": "收盘"}.get(engine.t["fill"]["at"], "盘中买点"),
                 "planned_amount": _r(planned), "capacity": _r(capacity),
                 "themes": c.themes, "deferred": c.sample.event_date != self.as_of,
@@ -1286,14 +1272,14 @@ class Simulator:
                           "text": f"下一个交易日开盘卖出：{EXIT_REASON.get(leg.pending, leg.pending)}（跌停卖不出就顺延）"})
         for kind, item in engine.exits.items():
             if kind == "stop_loss":
-                level = _tick_down(buy * (1 - item["pct"] / 100) / f)
-                conds.append({"type": kind, "price": level, "text": f"止损：最低价跌到 {level:.2f} 元（买入价下方 {item['pct']:g}%）"})
+                level = buy * (1 - item["pct"] / 100) / f
+                conds.append({"type": kind, "price": _r(level, 2), "text": f"止损：最低价跌到 {level:.2f} 元（买入价下方 {item['pct']:g}%）"})
             elif kind == "take_profit":
-                level = _tick_up(buy * (1 + item["pct"] / 100) / f)
-                conds.append({"type": kind, "price": level, "text": f"止盈：最高价涨到 {level:.2f} 元（买入价上方 {item['pct']:g}%）"})
+                level = buy * (1 + item["pct"] / 100) / f
+                conds.append({"type": kind, "price": _r(level, 2), "text": f"止盈：最高价涨到 {level:.2f} 元（买入价上方 {item['pct']:g}%）"})
             elif kind == "trailing":
-                level = _tick_down(leg.peak * (1 - item["pct"] / 100) / f)
-                conds.append({"type": kind, "price": level,
+                level = leg.peak * (1 - item["pct"] / 100) / f
+                conds.append({"type": kind, "price": _r(level, 2),
                               "text": f"移动止损：从买入后最高价回落 {item['pct']:g}%（按到今天为止的最高价，触发价 {level:.2f} 元）"})
             elif kind == "board_break":
                 mode_ = item.get("when", "same_day")
@@ -1353,7 +1339,7 @@ class Simulator:
                           for p in self.positions],
             "pending": [{"sample": asdict(c.sample), "si": c.si, "rec": c.rec, "themes": c.themes,
                          "rank_value": c.rank_value} for c in self.pending],
-            "samples": [_lean_sample(r) for r in self.samples], "curve": self.curve, "risk_log": self.risk_log, "next": self.next,
+            "samples": self.samples, "curve": self.curve, "risk_log": self.risk_log, "next": self.next,
             "dividend_log": self.dividend_log, "dividends_today": self.dividends_today, "gate_last": self.gate_last, "screening": self.screening,
             "no_new_left": self.no_new_left, "gate_open": {str(k): v for k, v in self.gate_open.items()},
             "theme_known_days": self.theme_known_days, "missing_days": self.missing_days, "account": self.account,
@@ -1432,106 +1418,6 @@ def _trade(rec: dict, order: int) -> dict:
 
 
 MAX_CUT_ROWS = 3000
-
-# 次日计划里每只候选的大白话读数：都取信号日（入选那天）收盘后的值，入选时算好存进样本记录（`_facts` / `_checks`，
-# 下划线开头的键不进报告），顺延的票也是它当初入选那天的读数。买进或落选后就从账本状态里去掉，状态不跟着样本数涨。
-_FACT_CONDS: dict[str, Compiled] = {}
-FACT_HISTORY = 22
-
-
-def _fact_cond(ind: str, param: Optional[int] = None) -> Compiled:
-    key = f"{ind}:{param}"
-    if key not in _FACT_CONDS:
-        cond: dict[str, Any] = {"ind": ind, "op": ">=", "value": 0}
-        if param is not None:
-            cond["param"] = param
-        _FACT_CONDS[key] = Compiled(cond, "")
-    return _FACT_CONDS[key]
-
-
-def _num(v: Any) -> Optional[float]:
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
-
-
-def _signed(v: float) -> str:
-    return f"{v:+.2f}%"
-
-
-def candidate_facts(engine: Engine, code: str) -> list[dict]:
-    """固定几项读数（连板、当天涨幅、成交额、换手、流通市值、近 20 日涨幅），取不到的项不写。"""
-    out: list[dict] = []
-    zt, lb = engine.value(_fact_cond("zt"), code), engine.value(_fact_cond("lb"), code)
-    if zt is False:
-        out.append({"label": "连板", "text": "没涨停"})
-    elif zt is True and isinstance(lb, int) and lb >= 1:
-        out.append({"label": "连板", "text": "首板" if lb == 1 else f"{lb} 连板"})
-    for label, ind, param, fmt in (("当天涨幅", "pct", None, _signed), ("成交额", "amount", None, lambda v: f"{v:.2f} 亿"),
-                                   ("换手", "turnover", None, lambda v: f"{v:.2f}%"), ("流通市值", "float_cap", None, lambda v: f"{v:.1f} 亿"),
-                                   ("近 20 个交易日涨幅", "ret_n", 20, _signed)):
-        v = _num(engine.value(_fact_cond(ind, param), code))
-        if v is not None:
-            out.append({"label": label, "text": fmt(v)})
-    return out
-
-
-def _reading(value: Any, spec: dict) -> str:
-    if value is None:
-        return "缺数据"
-    if isinstance(value, bool):
-        return "是" if value else "否"
-    if isinstance(value, list):
-        return "、".join(str(x) for x in value) or "无"
-    unit = spec.get("unit") or ""
-    if unit == "HHMM" and isinstance(value, (int, float)):
-        v = int(value)
-        return f"{v // 100:02d}:{v % 100:02d}"
-    if isinstance(value, float):
-        value = round(value, 2)
-        if value == int(value):
-            value = int(value)
-    unit = f" {unit}" if unit and unit not in ("%", "HHMM") else ("%" if unit == "%" else "")
-    return f"{value}{unit}"
-
-
-def candidate_checks(engine: Engine, code: str) -> list[dict]:
-    """这条战法的个股条件逐条：规矩页同一套白话，和这只票信号日的读数。"""
-    return [{"text": c.text, "reading": _reading(engine.value(c, code), c.spec)} for c in engine.stock]
-
-
-def _lean_sample(rec: dict) -> dict:
-    if rec.get("status") == "pending" or ("_facts" not in rec and "_checks" not in rec):
-        return rec
-    return {k: v for k, v in rec.items() if k not in ("_facts", "_checks")}
-
-
-TRADE_COLUMNS = ["买入日", "代码", "名称", "买价", "卖出日", "卖价", "盈亏%", "因为什么买", "因为什么卖"]
-
-
-def _buy_reason(rec: dict, mode: dict) -> str:
-    spec = mode["strategies"][rec["strategy"]]
-    rank = spec["tactic"]["rank"]
-    n = rec.get("rank_in_strategy")
-    if rec.get("rank_tier"):
-        why = f"{rec['rank_tier']}，排第 {n} 名"
-    else:
-        why = f"{ast.rank_label(rank)}排在该战法当天第 {n} 名"
-    return f"{rec['strategy_name']}：{why}"
-
-
-def trade_rows(samples: list[dict], mode: dict) -> list[list[Any]]:
-    """逐笔成交表（战绩页和打法目录的内置模式共用）：每笔一行，列见 TRADE_COLUMNS。
-    还没卖的卖出日、卖价、盈亏% 是 null；面板缺口了结的有卖出日、没有卖价和盈亏%。按买入日、代码排。"""
-    rows = []
-    for rec in samples:
-        if not rec.get("buy_date") or rec.get("status") not in ("counted", "holding", "ex_right"):
-            continue
-        holding = rec["status"] == "holding"
-        rows.append([rec["buy_date"], rec["code"], rec["name"], rec.get("buy_price"),
-                     None if holding else rec.get("sell_date"), None if holding else rec.get("sell_price"),
-                     None if holding else rec.get("return_pct"), _buy_reason(rec, mode),
-                     None if holding else rec.get("exit_reason")])
-    rows.sort(key=lambda r: (r[0], r[1]))
-    return rows
 
 
 def _attribution(samples: list[dict]) -> dict:
@@ -1680,7 +1566,7 @@ def build_report(sim: Simulator, oos_ratio: float, event_days: list[str]) -> dic
               "scale": [{"multiple": k, "over": sum(1 for rate in rates if rate * k > cap_pct)} for k in (1, 2, 5)],
               "slippage": adverse}
     return {
-        "stats": stats, "execution_stress": stress, "trade_columns": TRADE_COLUMNS, "trade_rows": trade_rows(samples, mode),
+        "stats": stats, "execution_stress": stress,
         "capital": {
             "initial": _r(sim.initial), "final": _r(final), "total_return_pct": _r((final / sim.initial - 1) * 100),
             "pnl": _r(final - sim.initial), "realized_pnl": _r(closed_pnl), "float_pnl": _r(float_pnl),

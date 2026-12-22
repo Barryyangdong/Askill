@@ -154,11 +154,11 @@ export const FINANCE_FIELD_LABELS: Record<string, string> = {
   judged_at: "判定日", verdict_note: "判定说明",
   date: "日期", price: "价格", fee: "费用", amount: "金额", ratio: "比例", migrated_from: "迁移自", written_at: "当初写下时间",
   metric: "读数", direction: "预期方向", reason: "理由",
-  trade_id: "所属交易", playbook: "打法", as_planned: "按规矩", planned_stop: "计划止损价", planned_target: "计划目标价",
+  trade_id: "所属交易", playbook: "打法", as_planned: "按计划", planned_stop: "计划止损价", planned_target: "计划目标价",
   pnl_pct: "盈亏 %", planned_at: "标注时间",
   commission_rate: "佣金费率", commission_min: "单笔佣金最低", stamp_tax_rate: "印花税", transfer_fee_rate: "过户费",
   max_loss_per_trade_pct: "单笔最大亏损 %", max_loss_per_day_pct: "单日最大亏损 %", max_positions: "最多同时持仓",
-  max_trades_per_day: "单日最多开仓", pause_after_losses: "连亏几笔后停手", max_unplanned_ratio: "规矩外占比上限", equity_base: "账户规模",
+  max_trades_per_day: "单日最多开仓", pause_after_losses: "连亏几笔后停手", max_unplanned_ratio: "计划外占比上限", equity_base: "账户规模",
   versions: "版本", version: "版本号", since: "生效日", changes: "改了什么", saved_at: "保存时间",
   setup: "什么情况下做", entry: "怎么进", exit: "怎么出", sizing: "仓位", phase: "适用的情绪阶段",
   prompt_refs: "提示词版本", model: "AI 来源",
@@ -473,8 +473,6 @@ export const FINANCE_LEDGER_KINDS: Record<string, LedgerKindDef> = {
    * 🔴 `planned_stop` 必须是**下单时**写下的:在险资金按它算,事后补填会让这个口径失真 ——
    *    `planned_at` 记第一次写下止损 / 目标的时间,晚于买入日的页面标「事后补填」。
    * `as_planned` 不写 = 未标注(不是「计划外」)。
-   * `mode_id` = 这笔挂在哪个「我的模式」上(可空)。挂了模式的买入由程序按那个模式买入前一个交易日记下的计划自动判定
-   *    在规矩内 / 规矩外(journal/mode_check.ts),`as_planned` 不再手标。
    */
   journal_tag: {
     label: "交易标注",
@@ -493,6 +491,10 @@ export const FINANCE_LEDGER_KINDS: Record<string, LedgerKindDef> = {
       note: TEXT(500),
       planned_at: TEXT(40),
       migrated_from: TEXT(80),
+      /**
+       * 只为读得进 2.23.0 写下的标注:那一版能把买入挂到「我的模式」,2.24.0 撤回了模式重做,
+       * 这个字段不再写、页面也不用;留在结构里是免得那几小时挂过模式的标注读出来「不合契约」、改不了。
+       */
       mode_id: { type: "string", pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
     },
     required: ["symbol"],

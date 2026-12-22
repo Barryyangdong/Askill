@@ -1,4 +1,4 @@
-/** 交易记录各分页共用的小件:面板、读数格、分组表、提示行、慢视图的加载与失败 */
+/** 交易日志各分页共用的小件:面板、读数格、分组表、提示行、慢视图的加载与失败 */
 import { Children, isValidElement, useEffect, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { isImeComposing } from "../../../core/lib/hotkeys";
@@ -115,11 +115,11 @@ export function Slot<T>({ st, label, slow, children }: { st: Load<T>; label: str
   return <>{children(st.data)}</>;
 }
 
-/** 按规矩 / 规矩外 / 不填 三态切换 */
+/** 按计划 / 计划外 / 不填 三态切换 */
 export function PlannedToggle({ value, onChange }: { value: boolean | null; onChange: (v: boolean | null) => void }) {
   return (
-    <div role="group" aria-label="按不按规矩" className="inline-flex items-center gap-0.5 rounded bg-layer p-0.5">
-      {([["按规矩", true], ["规矩外", false]] as const).map(([label, v]) => (
+    <div role="group" aria-label="按不按计划" className="inline-flex items-center gap-0.5 rounded bg-layer p-0.5">
+      {([["按计划", true], ["计划外", false]] as const).map(([label, v]) => (
         <button key={label} type="button" aria-pressed={value === v} onClick={() => onChange(value === v ? null : v)}
           className={cn("h-6 rounded-[3px] px-2.5 text-caption transition-colors", value === v ? "bg-selected font-medium text-1" : "text-2 hover:text-1")}>
           {label}

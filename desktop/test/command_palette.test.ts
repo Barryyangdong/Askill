@@ -52,7 +52,7 @@ test("页面候选来自导航：拼音首字母能搜到，不重复，含提�
   const pages = pageItems();
   const ids = pages.map((p) => p.id);
   assert.equal(new Set(ids).size, ids.length);
-  for (const to of ["/watch", "/shortline/themes", "/distillation", "/player-analysis", "/observations", "/journal/plans", "/tasks"]) assert.ok(ids.includes(to), to);
+  for (const to of ["/watch", "/shortline/themes", "/distillation", "/player-analysis", "/inbox", "/tasks"]) assert.ok(ids.includes(to), to);
   assert.ok(!ids.includes("/"), "根路径只是跳转，不列");
   const [g] = rankCommands(pages, "tc", GROUP_ORDER, 6, NOW);
   assert.equal(g!.items[0]!.id, "/shortline/themes", "tc → 题材");
@@ -73,15 +73,13 @@ test("每个导航页面都写了拼音首字母；全屏看板和设置分区�
   assert.equal(top("jrai"), "/settings");
 });
 
-test("合页以后的直达项：个股栏目、交易记录栏目、记一笔、总览、产业信号、次日验证都能搜到", () => {
+test("合页以后的直达项：个股栏目、交易日志栏目、记一笔、总览、产业信号、次日验证都能搜到", () => {
   const pages = pageItems();
   const top = (q: string) => rankCommands(pages, q, GROUP_ORDER, 6, NOW)[0]!.items[0]! as (typeof pages)[number];
   assert.equal(top("sdyj").to, "/workbench?tab=research");
   assert.equal(top("dkbl").to, "/workbench?tab=debate");
-  assert.equal(top("jyb").to, "/journal/records?entry=record");
-  assert.equal(top("drcjd").to, "/journal/records?entry=import");
-  assert.equal(top("nlkd").to, "/journal/analysis");
-  assert.equal(top("sgjlm").to, "/journal/plans");
+  assert.equal(top("jyb").to, "/my-stocks?tab=hold&entry=1");
+  assert.equal(top("nlkd").to, "/journal/review");
   assert.equal(top("ajhlm").to, "/journal/plans");
   assert.equal(top("wdgpzl").to, "/my-stocks?tab=all");
   const verify = top("cryz");
@@ -93,14 +91,13 @@ test("合页以后的直达项：个股栏目、交易记录栏目、记一笔�
   for (const gone of ["个股行情", "个股研究", "多空观点", "竞价与盘中", "自选与持仓", "题材与产业", "研报资料", "候选筛选"]) assert.ok(!labels.includes(gone), gone);
 });
 
-test("在高级里搜索战法保留当前模式、分页和日期，不重复执行旧操作；别处打开落到高级", () => {
-  const loc = { pathname: "/modes/advanced", search: "?m=old&pane=daily&date=2026-12-18&tactic=t1&version=3&simulate=t1&new=1" };
-  assert.equal(modeDeckHref(loc, "/modes?preset=first_board"), "/modes/advanced?preset=first_board&m=old&pane=daily&date=2026-12-18");
-  assert.equal(modeDeckHref(loc, "/modes?m=m2&tactic=t2&version=2"), "/modes/advanced?m=m2&tactic=t2&version=2&pane=daily&date=2026-12-18");
-  assert.equal(modeDeckHref(loc, "/modes?new=1"), "/modes/advanced?new=1&m=old&pane=daily&date=2026-12-18");
+test("在交易模式里搜索战法保留当前模式、分页和日期，不重复执行旧操作", () => {
+  const loc = { pathname: "/modes", search: "?m=old&pane=daily&date=2026-12-18&tactic=t1&version=3&simulate=t1&new=1" };
+  assert.equal(modeDeckHref(loc, "/modes?preset=first_board"), "/modes?preset=first_board&m=old&pane=daily&date=2026-12-18");
+  assert.equal(modeDeckHref(loc, "/modes?m=m2&tactic=t2&version=2"), "/modes?m=m2&tactic=t2&version=2&pane=daily&date=2026-12-18");
+  assert.equal(modeDeckHref(loc, "/modes?new=1"), "/modes?new=1&m=old&pane=daily&date=2026-12-18");
   assert.equal(modeDeckHref(loc, "/backtest"), "/backtest");
-  assert.equal(modeDeckHref({ ...loc, pathname: "/watch" }, "/modes?lib=preset"), "/modes/advanced?lib=preset");
-  assert.equal(modeDeckHref({ pathname: "/modes", search: "?m=x" }, "/modes?lib=preset"), "/modes/advanced?lib=preset", "新的模式页不把 m 带进高级");
+  assert.equal(modeDeckHref({ ...loc, pathname: "/watch" }, "/modes?lib=preset"), "/modes?lib=preset");
 });
 
 test("交易模式、预设战法、AI 回测都能搜到，旧关键词直达战法卡片", () => {

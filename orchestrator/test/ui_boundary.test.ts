@@ -108,20 +108,13 @@ test("导航与路由双向对得上 —— 有导航没路由=点了白屏,有�
   assert.match(watchSrc, /<ImmersiveEntry\b[^>]*\broute=\{TODAY_ROUTE\}/, "盯盘要挂今日看板入口");
   // 并进别的页的地址（个股页的研究/多空栏目、资料库里的研究记录等）挂在所属导航项的 activePaths 上，点导航项就能到
   const merged = NAV_SECTIONS.flatMap((s) => sectionPages(s).flatMap((p) => p.activePaths ?? []));
-  // 模式的子页（三步向导、高级编辑）不进侧栏，从模式首页和单个模式页里的入口进；入口真的挂在页面上才算点得到
-  const modeSubPages = ["/modes/new", "/modes/advanced"];
-  const modesHomeSrc = fs.readFileSync(path.join(FINANCE, "modes", "ModesHome.tsx"), "utf8");
-  const modePageSrc = fs.readFileSync(path.join(FINANCE, "modes", "ModePage.tsx"), "utf8");
-  assert.match(modesHomeSrc, /\/modes\/new/, "模式首页要有定我的模式（三步向导）的入口");
-  assert.match(modePageSrc, /\/modes\/advanced/, "单个模式页要有高级编辑的入口");
-  const orphan = staticRoutes.filter((p) => p !== "/" && !navTos.includes(p) && !merged.includes(p) && !["/tasks", "/inbox", ...boards, ...modeSubPages].includes(p) && !redirects.includes(p));
+  const orphan = staticRoutes.filter((p) => p !== "/" && !navTos.includes(p) && !merged.includes(p) && !["/tasks", "/inbox", ...boards].includes(p) && !redirects.includes(p));
   assert.deepEqual(orphan, [], "有路由不在导航里(永远点不到)");
   // 旧地址要跳到导航里还在的页面,不能跳到另一个旧地址或白屏
   const targets = [...routerSrc.matchAll(/element:\s*<(?:Navigate replace|Moved) to="([^"]+)"/g)].map((m) => m[1]!);
   targets.push(tacticsPath);
   assert.ok(targets.length >= redirects.length, `旧地址跳转只解析出 ${targets.length} 个目标`);
-  // 旧的战法报告地址跳到模式的高级编辑（入口在上面查过）
-  assert.deepEqual(targets.filter((t) => !navTos.includes(t) && !modeSubPages.includes(t)), [], "旧地址跳到了导航里没有的页面");
+  assert.deepEqual(targets.filter((t) => !navTos.includes(t)), [], "旧地址跳到了导航里没有的页面");
 
   // 参数路由的静态父路径必须真的存在,否则它谁也点不到
   assert.deepEqual(paramPrefixes.filter((p) => p !== "" && !staticRoutes.includes(p)), [],

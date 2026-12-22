@@ -32,10 +32,8 @@ const page=(to:string,label:string,icon:NavIcon):NavPage=>({to,label,icon});
  * - 今日：竞价与盘中是盯盘的回看（同一个组件）；今日速览（原随身看板，/companion）是手机上看一眼的页面，
  *   手机底部「今日」进它，桌面侧栏不列（盯盘已经是那一屏的完整版），⌘K 能搜到。
  * - 复盘：市场解读删掉、次日验证并进日报，都高亮「AI 解读」；近 5 天 / 情绪历史 / 涨停样本 / 结构变化合成「历史与统计」一页。
- * - 今日：事件日历（题材催化、宏观要事）跟市场资讯放在一起（2026-12-22 从「我的」挪来）。
- * - 我的（2026-12-22 整合）：我的票、提醒（收到的 / 我设的）、交易记录（记录 / 分析）、守规矩了吗。
  * - 个股：行情、深度研究、多空辩论是同一个个股页的栏目，侧栏只列一项。
- * - 模式：内置模式和我的模式，每个看今天的计划、实跑战绩和规矩；战法库、规则编辑器收在「高级」（/modes/advanced）。
+ * - 模式：在交易模式中查看战法、创建组合和核对报告。
  * - 研究：产业链、用对话验证想法的 AI 回测、资料库。
  * - activePaths：不在侧栏单列、但打开时高亮这一项的地址（旧地址、同页的另一个入口）。
  * - related：不在侧栏列出、但属于这个栏目的页面（侧栏照样高亮所属栏目；⌘K 里能搜到）。
@@ -45,7 +43,6 @@ export const NAV_SECTIONS: NavSection[] = [
     { ...page('/watch','盯盘','Activity'), activePaths: ['/watch/intraday'] },
     page('/watch/personal','专属盯盘','Radar'),
     page('/intel','市场资讯','Radar'),
-    page('/calendar','事件日历','CalendarDays'),
   ], related: [page('/','今日','Activity'), page('/watch/intraday','盯盘回看','Gavel'), page('/companion','今日速览','LayoutGrid')] },
   { label: '复盘', icon: 'Flame', pages: [
     { ...page('/shortline','盘面','Flame'), activePaths: ['/daily-review'] },
@@ -54,7 +51,7 @@ export const NAV_SECTIONS: NavSection[] = [
     { ...page('/shortline/history','历史与统计','History'), activePaths: ['/shortline/weekly', '/shortline/samples', '/shortline/structure'] },
   ] },
   { label: '模式', icon: 'Swords', pages: [
-    { ...page('/modes','模式','Swords'), activePaths: ['/candidates'] },
+    { ...page('/modes','交易模式','Swords'), activePaths: ['/candidates'] },
   ] },
   { label: '个股', icon: 'CandlestickChart', pages: [
     { ...page('/workbench','个股','CandlestickChart'), activePaths: ['/s', '/research', '/debate'] },
@@ -68,27 +65,23 @@ export const NAV_SECTIONS: NavSection[] = [
     page('/distillation','游资','BookOpenCheck'), page('/player-analysis','选手','UsersRound'),
   ] },
   { label: '我的', icon: 'Star', pages: [
-    { ...page('/my-stocks','我的票','Star'), activePaths: ['/watchlist', '/portfolio'] },
-    { ...page('/observations','提醒','Bell'), activePaths: ['/inbox'] },
-    page('/journal','交易记录','NotebookPen'),
-    page('/journal/plans','守规矩了吗','ClipboardCheck'),
+    page('/my-stocks','我的股票','Star'), page('/journal','交易日志','NotebookPen'),
+    page('/observations','观察条件','ClipboardCheck'), page('/calendar','事件日历','CalendarDays'),
   ] },
   { label: '设置', icon: 'Settings', pages: [page('/settings','设置','Settings')], pinned: true },
 ];
 
-/** 打开高级里的战法、预设（工作台的链接都写成 /modes?…，落到 /modes/advanced）；已在高级里时沿用当前模式、分页和日期，避免重复触发先前的编辑和模拟操作。 */
+/** 在当前交易模式打开战法，只沿用工作区位置，避免重复触发先前的编辑和模拟操作。 */
 export function modeDeckHref(location: { pathname: string; search: string }, target: string): string {
-  if (!target.startsWith("/modes?")) return target;
+  if (location.pathname !== "/modes" || !target.startsWith("/modes?")) return target;
+  const current = new URLSearchParams(location.search);
   const next = new URLSearchParams(target.slice("/modes?".length));
-  if (location.pathname === "/modes/advanced") {
-    const current = new URLSearchParams(location.search);
-    for (const key of ["m", "pane", "date"]) {
-      const value = current.get(key);
-      if (value && !next.has(key)) next.set(key, value);
-    }
-    if (current.get("workspace") === "tactics") next.set("workspace", "tactics");
+  for (const key of ["m", "pane", "date"]) {
+    const value = current.get(key);
+    if (value && !next.has(key)) next.set(key, value);
   }
-  return "/modes/advanced?" + next;
+  if (current.get("workspace") === "tactics") next.set("workspace", "tactics");
+  return "/modes?" + next;
 }
 
 /** 手机底部 5 个 Tab：其余页面（研究、游资）从侧栏抽屉（二级导航）或搜索进 */

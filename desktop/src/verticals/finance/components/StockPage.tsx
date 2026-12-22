@@ -119,7 +119,7 @@ export function StockFocus({symbol,records,hide}:{symbol:string;records:Record<s
     <Link to={href(last)} className="min-w-0"><span className="text-3">最近判定 · 反证 {all.filter(r=>r.type==="falsifier"&&r.status==="broken").length}</span>
       <p className="truncate text-1">{last?`${last.judged_at||""} ${verdictLabel(last.type,last.status)} · ${label(last.statement)}`:"暂无判定"}</p></Link>
     <Link to={href(first)} className="min-w-0"><span className="text-3">下次复核 · 待核 {pending.length}</span>
-      <p className="truncate text-1">{first?`${first.first_hit?"已触达 · ":""}${first.due||"未设日期"} · ${label(first.statement)}`:"设提醒条件"}</p></Link>
+      <p className="truncate text-1">{first?`${first.first_hit?"已触达 · ":""}${first.due||"未设日期"} · ${label(first.statement)}`:"建立观察条件 →"}</p></Link>
   </section>;
 }
 
@@ -361,7 +361,7 @@ export function StockPage({ route }: { route: StockRoute }) {
               <Events key={`${symbol}:${eventsDay ?? ""}`} symbol={symbol} asOf={eventsDay} historical={!!asOf} />
             </section>
             <section data-panel="plan" aria-label="我的观察" className="panel min-w-0">
-              <h2 className="sp-panel-head">我的提醒条件<Link className="sp-head-link" state={observationState} to={`/observations?symbol=${symbol}`}>设提醒条件</Link></h2>
+              <h2 className="sp-panel-head">我的观察<Link className="sp-head-link" state={observationState} to={`/observations?symbol=${symbol}`}>建立观察条件<span aria-hidden="true"> →</span></Link></h2>
               <div className="p-3">
                 {asOf ? <p className="text-caption text-3">观察记录是当前台账，没有留存回看日那天的状态。</p>
                   : watchState === "ready" ? <ThesisPanel key={symbol} symbol={symbol} name={stockName || undefined} />

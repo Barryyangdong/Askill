@@ -40,7 +40,7 @@ export function DebateObservation({symbol,session,point,watch,open,initial}:{sym
   const [mode,setMode]=useState<ObsMode|"text">("text");
   const rule=debateRule(metric,threshold);
   const control=fieldClass("md",{className:"min-w-0 w-full"});
-  if(hide)return open?<p className="text-caption text-3">退出隐私模式后可设提醒条件。</p>:null;
+  if(hide)return open?<p className="text-caption text-3">退出隐私模式后可建立观察条件。</p>:null;
   const automatic=mode!=="text" && rule;
   return <div className="text-caption text-2">
     {linked.length>0 && <div className="flex flex-wrap gap-3 py-1">{linked.map((r,i)=><Link className="underline underline-offset-2" key={r.id} to={`/observations?id=${encodeURIComponent(r.id)}`}>

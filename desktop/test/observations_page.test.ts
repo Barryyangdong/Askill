@@ -4,17 +4,17 @@ import { textOf, withRenderer } from "./helpers/render.ts";
 
 const rec = (id: string, status: string, due = "", updated_at = "1") => ({ id, kind: "criterion", created_at: "", updated_at, status, due });
 
-test("提醒条件排序：观察中的按复核日（没写日期的最后），其余按更新时间倒序排在后面", async () => {
+test("观察条件排序：观察中的按复核日（没写日期的最后），其余按更新时间倒序排在后面", async () => {
   await withRenderer(async (r) => {
     const { sortPlans, ObservationStart } = await r.load("/src/verticals/finance/pages/Observations.tsx");
     const rows = [rec("a", "met", "", "5"), rec("b", "pending"), rec("c", "pending", "2026-12-10"), rec("d", "dropped", "", "9"), rec("e", "pending", "2026-11-30")];
     assert.deepEqual(sortPlans(rows).map((x: { id: string }) => x.id), ["e", "c", "b", "d", "a"]);
     const text = textOf(r.html(ObservationStart, { onCreate: () => {} }));
-    for (const s of ["还没有提醒条件", "开启盯盘后", "到复核日提醒你", "新建提醒条件"]) assert.ok(text.includes(s), s);
+    for (const s of ["还没有观察条件", "开启盯盘后", "到期提醒复核", "新建观察条件"]) assert.ok(text.includes(s), s);
   });
 });
 
-test("提醒条件的写法：涨停 / 跌停不用填数、条件写成人话、含等号的阈值与结果一致", async () => {
+test("观察条件的写法：涨停 / 跌停不用填数、条件写成人话、含等号的阈值与结果一致", async () => {
   const { RULE_TEMPLATES, ruleText, addWeekdays, templateOf } = await import("../src/verticals/finance/lib/observationForm.ts");
   assert.deepEqual(RULE_TEMPLATES.map((t) => t.label), ["只写文字", "涨停了提醒我", "跌停了提醒我", "涨到", "跌到", "涨幅达到（≥）", "成交额达到（≥）"]);
   assert.equal(templateOf("limit_up").unit, null);

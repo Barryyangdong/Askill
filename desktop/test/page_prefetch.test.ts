@@ -121,25 +121,24 @@ test("按地址取那一页的代码：匹配上的路由调它的 lazy()，没�
 
 test("侧栏和页面用同一份查询：同时打开只请求一次，页面重读后侧栏显示新的", async () => {
   await withRenderer(async r => {
-    const { modesApi, modesHomeQuery } = await r.load("/src/verticals/finance/modes/api.ts");
+    const { tacticsApi } = await r.load("/src/verticals/finance/lib/tactics.ts");
     const { queryClient } = await r.load("/src/verticals/finance/lib/query/client.ts");
-    const { ledgerQuery } = await r.load("/src/verticals/finance/lib/query/shared.ts");
+    const { tacticsViewQuery, ledgerQuery } = await r.load("/src/verticals/finance/lib/query/shared.ts");
     const { PanelDock } = await r.load("/src/verticals/finance/components/layout/SidebarDock.tsx");
     const { MemoryRouter } = await r.load("react-router-dom");
-    const entry = (name: string) => ({ id: "m1", kind: "mine", name, version: 1, description: null, today: { day: "2026-12-19", for_day: "2026-12-22", action: "rest", text: "休息（行情中性）", preview: false }, today_note: null, record: null });
-    const view = (name: string) => ({ locked: false, open_day: null, mine: [entry(name)], showcase: [], room: 2, guest: false, statement: "" });
+    const view = (name: string) => ({ modes: [{ id: "m1", name, version: 1, book: null, last_run: null }], tactics: [], presets: [], running: [] });
     let calls = 0;
-    const original = modesApi.home;
-    modesApi.home = async () => { calls += 1; await tick(); return view(calls === 1 ? "低吸模式" : "低吸模式二版"); };
+    const original = tacticsApi.view;
+    tacticsApi.view = async () => { calls += 1; await tick(); return view(calls === 1 ? "低吸模式" : "低吸模式二版"); };
     try {
       queryClient.clear();
       // 侧栏的 useQuery 和页面的 fetchQuery 同时发起
-      await Promise.all([queryClient.prefetchQuery(modesHomeQuery()), queryClient.fetchQuery({ ...modesHomeQuery(), staleTime: 0 })]);
+      await Promise.all([queryClient.prefetchQuery(tacticsViewQuery()), queryClient.fetchQuery({ ...tacticsViewQuery(), staleTime: 0 })]);
       assert.equal(calls, 1);
       const dock = () => textOf(r.html(() => createElement(MemoryRouter, null, createElement(PanelDock, { section: "模式", onPick: () => {} })), {}, { client: queryClient }));
-      assert.match(dock(), /低吸模式 12-22：休息（行情中性）/);
+      assert.match(dock(), /低吸模式/);
       // 页面写完重读：侧栏跟着换新
-      await queryClient.fetchQuery({ ...modesHomeQuery(), staleTime: 0 });
+      await queryClient.fetchQuery({ ...tacticsViewQuery(), staleTime: 0 });
       assert.equal(calls, 2);
       assert.match(dock(), /低吸模式二版/);
       // 台账：工作台启动时读的那份就是侧栏「我的」显示的那份
@@ -147,7 +146,7 @@ test("侧栏和页面用同一份查询：同时打开只请求一次，页面�
       const mine = textOf(r.html(() => createElement(MemoryRouter, null, createElement(PanelDock, { section: "我的", onPick: () => {} })), {}, { client: queryClient }));
       assert.match(mine, /观察中 1/);
       assert.match(mine, /放量过前高/);
-    } finally { modesApi.home = original; queryClient.clear(); }
+    } finally { tacticsApi.view = original; queryClient.clear(); }
   });
 });
 

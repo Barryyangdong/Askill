@@ -65,8 +65,8 @@ export function MyWeekCard({ view, from, to, hide }: { view: JournalView | null;
       <span className="text-micro font-normal text-3">{md(from)} 到 {md(to)} · 只在本机算、只在这里显示，不发给 AI</span>
     </p>
   );
-  if (!view) return <div className="panel p-4">{head}<p className="text-caption text-3">交易记录读取中…</p></div>;
-  if (!view.available) return <div className="panel p-4">{head}<p className="text-caption text-3">交易记录暂时算不了：{view.reason}</p></div>;
+  if (!view) return <div className="panel p-4">{head}<p className="text-caption text-3">交易日志读取中…</p></div>;
+  if (!view.available) return <div className="panel p-4">{head}<p className="text-caption text-3">交易日志暂时算不了：{view.reason}</p></div>;
   const w = weekTrades(safeArray<JournalRow>(view.rows), from, to);
   const done = w.closed + w.manual;
   return (
@@ -81,11 +81,11 @@ export function MyWeekCard({ view, from, to, hide }: { view: JournalView | null;
               {w.net !== null && <> · 卖光那几笔合计 <b className={tone(w.net)}>{hideIf(hide, moneySigned(w.net))}</b></>}
             </li>
           )}
-          {done > 0 && <li className="text-2">按规矩 {w.planned} · 规矩外 {w.unplanned}{w.untagged ? ` · 没标 ${w.untagged}` : ""}</li>}
+          {done > 0 && <li className="text-2">按计划 {w.planned} · 没按计划 {w.unplanned}{w.untagged ? ` · 没标 ${w.untagged}` : ""}</li>}
           {w.opened > 0 && <li className="text-2">这一周新开 {w.opened} 笔（含还没卖完的）</li>}
         </ul>
       )}
-      <Link context={{date:to}} to="/journal" className="mt-2 inline-block text-caption text-2 underline-offset-2 hover:text-1 hover:underline">去交易记录看明细</Link>
+      <Link context={{date:to}} to="/journal" className="mt-2 inline-block text-caption text-2 underline-offset-2 hover:text-1 hover:underline">去交易日志看明细 →</Link>
     </div>
   );
 }

@@ -70,7 +70,7 @@ export const KIND_META: Record<EventKind, { label: string; group: EventGroup }> 
   earnings: { label: "财报日", group: "company" },
   dividend: { label: "除权除息", group: "company" },
   lockup: { label: "解禁", group: "company" },
-  criterion: { label: "提醒条件", group: "ledger" },
+  criterion: { label: "观察条件", group: "ledger" },
   review: { label: "论点复核", group: "ledger" },
   action: { label: "我的待办", group: "ledger" },
   macro: { label: "宏观", group: "macro" },

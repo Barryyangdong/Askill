@@ -1,16 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { withRenderer, textOf } from "./helpers/render.ts";
-import examples from "../../backtest/tactics/mode_presets.json" with {type:"json"};
 import templates from "../../backtest/tactics/presets.json" with {type:"json"};
+import examples from "../../backtest/tactics/mode_presets.json" with {type:"json"};
 
 const root="/src/verticals/finance/tactics/";
 const presets=templates.presets.map(p=>({...p,valid:true,rules_text:[],last_run:null,run_count:0}));
 const view={presets,tactics:[],running:[]};
 const ref={kind:"preset",id:"ice_turnover_first"};
-// 单条战法的模式（每只 3 成、最多 3 只）：测试自带，不依赖内置模式阵容
-const single={name:"单条战法",strategies:[{ref,enabled:true,pick_cap:"auto",lot:3,gate:{mode:"always",items:[]},reserve:0}],
-  tiers:[],default_tier:10,max_holdings:3,max_per_stock:3,max_per_theme:null,max_turnover_pct:2,pick_cap:3,take_order:"by_order",risk:[],open_gate:null};
 const other={kind:"preset",id:"breadth_decline_narrow"};
 
 test("战法卡片区显示真实曲线，跟随模式选择，隐私时隐藏曲线",async()=>{
@@ -34,7 +31,7 @@ test("空组合没有隐式持仓，加入再移除只改目标项，仓位和�
     const {catalogOf}=await r.load(root+"editorModel.ts");
     const empty=specToForm(emptyMode());
     assert.match(textOf(r.html(ModeComposer,{view,form:empty,capital:"200000"})),/勾选战法卡片/);
-    const original=structuredClone(single);
+    const original=structuredClone(examples.presets[0]!.spec);
     const form=specToForm(original);
     const both=toggleCard(form,other);
     assert.equal(both.strategies.length,2);
@@ -103,7 +100,7 @@ test("组合框显示当前模式与每只仓位，草稿按实际顺序显示�
   await withRenderer(async r=>{
     const {Composition,toggleCard}=await r.load(root+"ModeComposer.tsx");
     const {specToForm,emptyMode}=await r.load(root+"modeModel.ts");
-    const spec=single;
+    const spec=examples.presets[0]!.spec;
     const mode={name:"首板模拟",versions:[{spec}],refs:[{index:0,state:"ok",name:"冰点换手首板"}]};
     assert.match(textOf(r.html(Composition,{mode})),/首板模拟.*1 条战法.*总仓位 100%.*1.*冰点换手首板.*每只 30%/);
     const form=toggleCard(specToForm(spec),other);

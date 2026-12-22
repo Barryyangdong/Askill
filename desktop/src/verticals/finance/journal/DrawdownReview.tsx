@@ -3,14 +3,14 @@ import {useQuery} from "@tanstack/react-query";
 import {backend,type LedgerRecord} from "../lib/backend";
 import {queryKeys} from "../lib/query/keys";
 import {type JournalRow,type JournalView,type Equity,type EnvRow,moneySigned,pctSigned,tone,boardText} from "../lib/journal";
-import {executionLabels} from "./discipline";
+import {executionLabels} from "./PlanReview";
 import "../components/trace.css";
 type Data=Awaited<ReturnType<typeof backend.planReview>>;
 type Points=Extract<Equity,{available:true}>["points"];
 type Trade={row:JournalRow;point:Points[number];seq:number;env?:EnvRow;reviews:LedgerRecord[];execution:string};
 const fields={
   执行:(t:Trade)=>t.execution,打法:(t:Trade)=>t.row.playbook,股票:(t:Trade)=>t.row.name+" "+t.row.symbol,
-  入场环境:(t:Trade)=>t.env?.regime,板位:(t:Trade)=>t.env?.board,自评:(t:Trade)=>t.row.as_planned===null?null:t.row.as_planned?"按规矩":"规矩外",
+  入场环境:(t:Trade)=>t.env?.regime,板位:(t:Trade)=>t.env?.board,自评:(t:Trade)=>t.row.as_planned===null?null:t.row.as_planned?"按计划":"计划外",
 };
 type Field=keyof typeof fields;
 export function deepest(points:Points):[number,number]{

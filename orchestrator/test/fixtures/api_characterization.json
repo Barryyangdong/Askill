@@ -3224,14 +3224,14 @@
     ],
     "headers": {
       "content-type": "application/json; charset=utf-8",
-      "content-length": "7950",
+      "content-length": "7364",
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
       "x-content-type-options": "nosniff",
       "connection": "close"
     },
-    "bodySha": "46155cb17f0a73ff",
-    "bodyBytes": 7950
+    "bodySha": "6763e28b72f28035",
+    "bodyBytes": 7364
   },
   "notify 未知动作": {
     "status": 400,
@@ -3388,7 +3388,7 @@
       "x-content-type-options": "nosniff",
       "connection": "close"
     },
-    "bodySha": "2191f7a1fa9e37c7",
+    "bodySha": "73ce67aec00d08ca",
     "bodyBytes": 24033
   },
   "ledger 种类": {

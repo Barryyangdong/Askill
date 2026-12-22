@@ -115,7 +115,7 @@ export function NewModeChooser({ modes, selected, onChoose, onClose }: {
         <small>{m.refs.filter(r=>r.enabled).map(r=>r.name).join("、")}</small><small>{m.refs.filter(r=>r.enabled).length} 条战法 · 最多持有 {m.versions.at(-1)?.spec.max_holdings} 只</small></span><ChevronRight size={16}/>
       </button>)}
       <button type="button" className="md-start-choice" onClick={()=>onChoose()}><Plus size={18}/><span><strong>自己选战法</strong><small>从空白开始，选一条就能运行</small></span><ChevronRight size={16}/></button>
-      <Link className="md-start-choice" to="/modes/advanced?new=1"><Plus size={18}/><span><strong>自己写选股条件</strong><small>先验证战法，再用它建模式</small></span><ChevronRight size={16}/></Link>
+      <Link className="md-start-choice" to="/modes?new=1"><Plus size={18}/><span><strong>自己写选股条件</strong><small>先验证战法，再用它建模式</small></span><ChevronRight size={16}/></Link>
       <p>只复制规则和回测设置。新账户独立记账，保存前可以随时取消。</p>
     </div>
   </dialog>;

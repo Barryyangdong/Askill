@@ -370,14 +370,6 @@ def test_open_positions_at_range_end_are_holding_with_float_pnl():
     assert by_code(report, "600002")["status"] == "no_buy_data"
     f = funnel(report)
     assert (f["holding"], f["no_buy_data"], f["counted"]) == (1, 1, 0)
-    # 逐笔成交表：只列买进的；还没卖的卖出日、卖价、盈亏%、卖出原因是 null
-    assert report["trade_columns"][0] == "买入日" and len(report["trade_columns"]) == 9
-    assert report["trade_rows"] == [[D[2], "600001", s["name"], s["buy_price"], None, None, None,
-                                     "测试战法：按「成交额」从大到小排在该战法当天第 1 名", None]]
-    done = run(days_of(8, {"600001": {1: "zt"}}), mode({"tactic": hold(2), "lot": 5}))
-    row = done["trade_rows"][0]
-    sold = by_code(done, "600001")
-    assert row[4:7] == [sold["sell_date"], sold["sell_price"], sold["return_pct"]] and row[8] == "到期卖出"
 
 
 def test_report_sections_split_and_strategy_breakdown():
@@ -522,10 +514,6 @@ def test_book_fields_and_next_day_plan_sell_conditions():
     assert kinds["stop_loss"]["price"] == 10.45 and kinds["take_profit"]["price"] == 13.2
     assert kinds["trailing"]["price"] == pytest.approx(12.0 * 0.9) and "炸板卖出" in kinds["limit_broken"]["text"]
     assert ph["latest_sell_date"] == D[7] and ph["latest_sell_date_estimated"] and "开盘价" in ph["latest_sell_text"]
-    # 触发价写给人看时取到真正触发的那一分：止损、移动止损向下取，止盈向上取（四舍五入会比引擎触发的价差一分）
-    from backtest.tactics.portfolio import _tick_down, _tick_up
-    assert _tick_down(6.91 * 0.94) == 6.49 and _tick_down(11.0 * 0.95) == 10.45 and _tick_down(10.8) == 10.8
-    assert _tick_up(12.34 * 1.07) == 13.21 and _tick_up(11.0 * 1.2) == 13.2
     # 断板卖出的战法：买入当天封住涨停才留得下来，计划里写明断板怎么卖；到期日当天写「已到最长持有期」
     board = days_of(6, {"600001": {1: "zt", 2: "zt", 3: "zt"}})
     bm = mode({"tactic": hold(1, exits=[{"type": "board_break", "when": "observe"}]), "lot": 2})
@@ -534,29 +522,6 @@ def test_book_fields_and_next_day_plan_sell_conditions():
     assert bp["days_left"] == 1 and bp["latest_sell_date"] == D[3]
     gone = book_days(bm, board[:4], D[0], config=FREE, capital=100_000)["sim"]
     assert gone["holdings"] == [] and gone["sells_today"][0]["reason"] == "到期卖出"
-
-
-def test_plan_candidates_carry_signal_day_facts_and_checks():
-    # 600003 在 D[2] 首板入选、D[3] 一字买不进顺延：读数仍是 D[2] 的（首板、+10%），不是 D[3] 的 2 连板
-    days = days_of(8, {"600002": {3: "zt"}, "600003": {2: "zt", 3: "yz"}})
-    t = hold(5, name="甲", stock={"mode": "any", "items": [ZT, {"ind": "turnover", "op": "<", "value": 5},
-                                                         {"ind": "ret_n", "param": 20, "op": "<=", "value": 30}]},
-             fill={"at": "open", "skip_limit_open": True, "defer_days": 1})
-    m = mode({"tactic": t, "lot": 2})
-    out = book_days(m, days[:4], D[0], config=FREE, capital=100_000)
-    cands = {c["code"]: c for c in out["sim"]["plan"]["candidates"]}
-    old, new = cands["600003"], cands["600002"]
-    assert old["deferred"] and old["event_date"] == D[2] and new["event_date"] == D[3]
-    for c in (old, new):
-        facts = dict((f["label"], f["text"]) for f in c["facts"])
-        # 测试面板没有换手、流通市值，也只有 4 天（没有 20 天前的收盘）：取不到的项不列，不写成 0
-        assert list(facts) == ["连板", "当天涨幅", "成交额"]
-        assert facts["连板"] == "首板" and facts["当天涨幅"] == "+10.00%" and facts["成交额"].endswith(" 亿")
-        assert [x["text"] for x in c["checks"]] == ["收盘涨停：是", "换手率 < 5%", "近 20 日涨幅 ≤ 30%"]
-        assert [x["reading"] for x in c["checks"]] == ["是", "缺数据", "缺数据"]
-    # 样本记录里的读数不进报告，账本状态里只留还在等的候选的读数
-    state = json.dumps(out["state"], ensure_ascii=False)
-    assert state.count('"_facts"') == len(out["sim"]["plan"]["candidates"])
 
 
 def test_plan_says_why_not_opening_and_marks_forced_sells():

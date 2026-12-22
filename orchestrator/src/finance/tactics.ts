@@ -711,23 +711,6 @@ export function exampleHistoryProblems(status: Record<string, unknown>): Record<
   return { [MINUTE_EXAMPLE_KEY]: "近一年分钟行情不完整，暂用随包历史存档。" };
 }
 
-/**
- * 盘中买卖（盘中买点、跌破分时均价）要分钟线。一年回测要整年都有（exampleHistoryProblems）；实跑账本只要从开始记账日起
- * 每个交易日都有：缺的那天当作「没触发」会记错，所以缺哪天就停在那天之前、等补齐。
- * 返回 from 到 to（不给就是面板最近收盘日）之间第一个缺分钟线的交易日；都有返回 null；读不到交易日清单当作从 from 起就缺。
- */
-export function minuteGap(status: Record<string, unknown>, from: string, to?: string | null): string | null {
-  const end = to ?? strOrNull(status.last);
-  if (!end) return from;
-  if (!Array.isArray(status.sessions)) return from;
-  const minute = objOf(status.coverage).minute;
-  const have = new Set(Array.isArray(minute) ? minute : []);
-  return status.sessions.find((d): d is string => typeof d === "string" && d >= from && d <= end && !have.has(d)) ?? null;
-}
-
-/** 实跑账本等分钟线时写给人看的一句 */
-export const minuteWaitNote = (day: string): string => `${day} 的分钟行情还没取到，实跑账本等补齐后接着记`;
-
 /** 视图里的面板状态：Python 的 panel_status 原样，加上本服务的更新状态 */
 export async function panelView(ctx: ServiceContext, status: Record<string, unknown>): Promise<PanelView> {
   const update = panelUpdateState(ctx);

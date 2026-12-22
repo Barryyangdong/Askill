@@ -4,7 +4,6 @@ import { hideIf } from "@/lib/privacy";
 import { maskJournalText, money, priceText, sharesText, type AtRisk, type JournalSettings } from "@/lib/journal";
 import { Panel, Tile, Tiles } from "./bits";
 import { EquityBaseEditor, type Act } from "./forms";
-import { stockLabel } from "../lib/stockNames";
 
 export const pctOf = (v: number | null | undefined) => (typeof v === "number" ? `账户 ${v}%` : undefined);
 /** 已经是正数的金额,前面加负号显示(回撤、在险) */
@@ -34,7 +33,7 @@ export function AtRiskPanel({ a, settings, hide, act }: { a: AtRisk; settings: J
       )}
       {!!a.over_per_trade_limit?.length && (
         <p className="mt-1 text-xs text-warning">
-          单笔在险超过你的上限（{a.rules.max_loss_per_trade_pct}%）：{a.over_per_trade_limit.map((o) => `${stockLabel(o.name, o.code)} ${o.pct_of_equity}%`).join("、")}
+          单笔在险超过你的上限（{a.rules.max_loss_per_trade_pct}%）：{a.over_per_trade_limit.map((o) => `${o.name || o.code} ${o.pct_of_equity}%`).join("、")}
         </p>
       )}
       <div className="mt-3"><EquityBaseEditor value={a.equity_base} hide={hide} hint={a.equity_base_hint} act={act} /></div>

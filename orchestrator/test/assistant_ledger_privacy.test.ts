@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { assistantTools, ledgerUpsert, serviceContext } from "../src/service.ts";
 import { FINANCE_LEDGER_KINDS } from "../src/finance/ledger_kinds.ts";
 import "../src/finance/register.ts";
-import { upsertRecord } from "../src/ledger.ts";
+import {savePlanReview} from "../src/finance/plan_review.ts";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const HIDDEN = ["closed_position", "trade", "position", "journal_tag", "journal_settings", "mode_card", "plan_review"];
@@ -27,7 +27,7 @@ test("read_ledger 不返回成交、持仓和交易日志,只说明哪些没给"
     await ledgerUpsert(ctx, { kind: "closed_position", record: { symbol: "000002", closed_at: "2026-10-08", price: 7.77, shares: 500, cost: 8.88, note: "清仓备注CLOSED" } });
 
     const condition=await ledgerUpsert(ctx,{kind:"criterion",record:{symbol:"600519",type:"decision_point",statement:"公开条件"}});
-    await upsertRecord(dataRoot,"plan_review",{criterion_id:condition.id,symbol:"600519",outcome:"unknown",reason:"PRIVATE_EXECUTION_REVIEW",trade_ids:[],snapshot:{criterion:condition,trades:[],reviewed_at:"2026-11-14T00:00:00Z"}});
+    await savePlanReview(ctx,{criterion_id:condition.id,outcome:"unknown",reason:"PRIVATE_EXECUTION_REVIEW",trade_ids:[]});
 
     const tool = assistantTools(ctx, { provider: "cli-claude", model: "", apiKey: "" }).find((t) => t.name === "read_ledger")!;
     const out = await tool.run(tool.schema.parse({}) as never, new AbortController().signal) as { records: Record<string, unknown[]>; withheld: string[] };
