@@ -1,6 +1,7 @@
-import { Fragment, useState, useEffect, useRef, type ReactNode } from "react";
+import { FormActions, FormField, FormToolbar } from "@/components/ui/FormToolbar";
+import { useState, useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { TradingGuide } from "@/components/TradingGuide";
-import { Plus, ShieldCheck, RefreshCw, Trash2, AlertCircle, Archive, Upload } from "lucide-react";
+import { Plus, ShieldCheck, RefreshCw, Trash2, AlertCircle, Archive, X } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query/keys";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -17,22 +18,21 @@ import { useAiPage } from "../../../core/ai/pageContext";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Disclaimer } from "@/components/ui/Disclaimer";
 import { api, ApiError, SAVED_REFRESH_FAILED, type Holding, type PortfolioData } from "@/lib/api";
-import { TradeEntry, type EntryPane } from "@/components/TradeEntry";
-import { ModeSellLine } from "@/components/ModeSellLine";
-import { modeHoldingsQuery } from "@/lib/myModes";
 import {
-  TRADE_TYPE_LABELS, readCostMethod, tradeDetail, COST_METHOD_KEY,
-  type CostMethod, type MigrationResult, type TradeType,
+  FIELDS_OF, TRADE_TYPES, TRADE_TYPE_LABELS, emptyTradeForm, readCostMethod, tradeDetail, COST_METHOD_KEY,
+  type CostMethod, type MigrationResult, type TradeForm, type TradeType,
 } from "@/lib/holdings";
 import { cn } from "@/lib/utils";
 import { applyOrder, currencyRank, sortRows, visibleOrder, visibleSort, type SortDir, type SortValue } from "@/lib/tableSort";
 import { useTableSort } from "@/hooks/useTableSort";
 import { HOLDINGS_ORDER_KEY, useRowOrder } from "@/hooks/useRowOrder";
 import { MoveButtons, PRIVATE_SORT_TITLE, ReorderToggle, SortTh } from "@/components/ui/SortTh";
+import { PositionImport } from "@/components/PositionImport";
+import { SymbolSearch } from "@/components/SymbolSearch";
 import { PortfolioXrayCard, scrollToXray, usePortfolioXray, XrayBanner } from "@/components/PortfolioXray";
 import { PortfolioPerfCard, usePortfolioPerf } from "@/components/PortfolioPerf";
 import { ScenarioReplayCard, useScenarioReplay } from "@/components/ScenarioReplay";
-import { type TradeImportDone } from "@/components/TradeCsvImport";
+import { TradeCsvImport, type TradeImportDone } from "@/components/TradeCsvImport";
 import { perfContextText } from "@/lib/perfView";
 import { replayContextText } from "@/lib/replayView";
 import { xrayContextText } from "@/lib/xrayView";
@@ -43,6 +43,7 @@ import { currencyLabel } from "@/lib/marketSymbol";
 import { signClass } from "@/components/ui/numFormat";
 import { openStock, useStockDrawer } from "@/lib/stockDrawer";
 import { useRowNav } from "../../../core/lib/useRowNav";
+import { isImeComposing } from "../../../core/lib/hotkeys";
 import "../components/myStocks.css";
 import { beijingText } from "../../../core/lib/beijingTime.ts";
 
@@ -76,9 +77,27 @@ const holdValue = (h: Holding, k: string) => HOLD_COLS.find((c) => c.key === k)?
 const holdGroup = (h: Holding, k: string) => (HOLD_COLS.find((c) => c.key === k)?.byCurrency ? currencyRank(h.currency) : null);
 const NUM = "whitespace-nowrap px-2 py-2.5 text-right num tabular-nums";
 
+/** 隐私模式下「记一笔」里自己的数（数量、成交价 / 成本、费用、到账金额）也显示成圆点；拆股比例不是金额（审计 C6） */
+const PRIVATE_FIELDS = new Set(["shares", "price", "fee", "amount"]);
+const SECRET_INPUT = { WebkitTextSecurity: "disc" } as CSSProperties;
 /** 已经写进台账、只是重读失败：给这句（不让人以为没成功去重做），否则 null */
 const savedButStale = (e: unknown) => (e instanceof ApiError && e.code === SAVED_REFRESH_FAILED ? e.message : null);
 const saveMethod = (m: CostMethod) => { try { localStorage.setItem(COST_METHOD_KEY, m); } catch { /* 记不住就每次用默认 */ } };
+
+const FIELD_LABEL: Record<TradeType, Partial<Record<"shares" | "price" | "fee" | "amount" | "ratio", [string, string]>>> = {
+  buy: { shares: ["数量（股）", "如 100"], price: ["成交价", "如 12.5"], fee: ["费用（选填）", "佣金、税费合计"] },
+  sell: { shares: ["数量（股）", "如 100"], price: ["成交价", "如 13.2"], fee: ["费用（选填）", "佣金、税费合计"] },
+  dividend: { amount: ["到账金额（税后）", "如 320"] },
+  split: { ratio: ["每 1 股变成几股", "10 转 5 填 1.5"] },
+  opening: { shares: ["数量（股）", "如 100"], price: ["每股成本（可负）", "如 12.5"] },
+};
+const TYPE_HINT: Record<TradeType, string> = {
+  buy: "费用（佣金、印花税、过户费等）计入买入成本。",
+  sell: "卖出所得扣掉费用后算已实现盈亏，成本按下方选的成本法算。",
+  dividend: "记账户实际到账的金额（税后）。分红单独算收入，不改持仓成本。",
+  split: "送股、转增、拆股、合股都记这里：10 送 3 转 2 填 1.5，1 拆 4 填 4，10 合 1 填 0.1。数量按比例变，总成本不变。",
+  opening: "开始记流水之前就有的持仓：写当时的数量和每股成本，日期写建仓日（不记得就写开始记账那天，收益率从这天算起）。",
+};
 
 type Sub = "perf" | "trades" | "xray" | "replay";
 
@@ -102,7 +121,7 @@ export function PortfolioStart({ onOpen }: { onOpen: () => void }) {
 
 /**
  * `tabs`：页头下面的「总览 / 自选 / 持仓」切换。
- * `entryRequested`：地址带 `entry=1` 时打开「记一笔 / 导入成交单」抽屉（和交易记录页同一个，components/TradeEntry.tsx）；关抽屉时调 `onEntryClosed` 把它从地址里去掉。
+ * `entryRequested`：地址带 `entry=1` 时打开「记一笔 / 导入」抽屉；关抽屉时调 `onEntryClosed` 把它从地址里去掉。
  */
 export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tabs?: ReactNode; entryRequested?: boolean; onEntryClosed?: () => void } = {}) {
   // 隐私模式：自己的金额、股数、成交价显示成 ••••；现价是公开行情、百分比推不出本金，照常显示
@@ -116,23 +135,20 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
   const portfolioKey = queryKeys.own.any("portfolio", method);
   const read = useQuery({ queryKey: portfolioKey, queryFn: () => api.portfolio(method), staleTime: 30_000, refetchInterval: REFRESH_MS, retry: false });
   const data: PortfolioData | null = read.data ?? null;
-  // 按我的模式的卖法（只对买入时挂了我的模式、还拿着的 A 股）：个人查询，只在内存；持仓重读后跟着重取
-  const sells = useQuery(modeHoldingsQuery);
-  const refetchSells = sells.refetch;
-  useEffect(() => { if (read.dataUpdatedAt) void refetchSells(); }, [read.dataUpdatedAt, refetchSells]);
-  const sellOf = new Map((sells.data?.items ?? []).map((x) => [x.symbol.replace(/\D/g, "").slice(-6), x]));
   const [err, setErr] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [form, setForm] = useState<TradeForm>(() => emptyTradeForm());
+  const [saving, setSaving] = useState(false);
   const [confirmDel, setConfirmDel] = useState<string | null>(null);
   const [confirmLegacy, setConfirmLegacy] = useState<{ id: string; action: "adopt" | "discard" } | null>(null);
   const [allTrades, setAllTrades] = useState(false);
-  /** 「记一笔 / 导入成交单」抽屉（全站同一个）。关着时不卸载：填了一半的表单、选好的导入文件都还在 */
+  /** 「记一笔 / 导入」抽屉。关着时不卸载：填了一半的表单、选好的导入文件都还在，后台识别照常跑 */
   const [entryOpenState, setEntryOpenState] = useState(entryRequested);
-  const [entryPane, setEntryPane] = useState<EntryPane>("record");
   useEffect(() => { if (entryRequested) setEntryOpenState(true); }, [entryRequested]);
   const entryShown = entryOpenState;
   const setEntryOpen = (open: boolean) => { setEntryOpenState(open); if (!open && entryRequested) onEntryClosed?.(); };
   const [subPick, setSub] = useState<Sub>("perf");
+  const set = (patch: Partial<TradeForm>) => setForm((f) => ({ ...f, ...patch }));
   const [notice, setNotice] = useState<MigrationResult | null>(null);
   const [imported, setImported] = useState<TradeImportDone | null>(null);
   const seq = useRef(0);
@@ -169,6 +185,20 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
   };
 
   const pickMethod = (m: CostMethod) => { saveMethod(m); setMethod(m); };
+
+  const addTrade = async () => {
+    setSaving(true); setErr(null);
+    try {
+      await accept(api.addTrade(form, method));
+      setForm(emptyTradeForm(form.type));
+    } catch (e) {
+      // 已经写进台账、只是重读失败：照样清表单，别让人再点一次记成两笔
+      if (e instanceof ApiError && e.code === SAVED_REFRESH_FAILED) setForm(emptyTradeForm(form.type));
+      setErr(e instanceof ApiError ? e.message : "记录失败");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const removeTrade = async (id: string) => {
     if (confirmDel !== id) { setConfirmDel(id); return; }
@@ -220,6 +250,13 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
   };
   const nameOf = (code: string) => holdings.find((h) => h.code === code)?.name || closed.find((c) => c.code === code)?.name || trades.find((t) => t.symbol === code && t.name)?.name || "";
   const shownTrades = [...trades].reverse().slice(0, allTrades ? undefined : TRADES_SHOWN);
+  useEffect(() => {
+    if (!entryShown) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !isImeComposing(e) && !document.querySelector("dialog[open]")) setEntryOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entryShown]);
   // 整行点开个股抽屉；J / K 上下移动（抽屉开着时跟着换），Enter 打开
   const holdNav = useRowNav({
     count: shownHoldings.length,
@@ -254,6 +291,8 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
     suggestions: PERSONAL_TRADES_TO_AI ? ["我的持仓集中在哪些方向", "结构上有什么风险", "帮我梳理一下"] : ["持仓集中度一般怎么看", "怎么给自己定止损和仓位规矩"],
   });
 
+  const fields = FIELDS_OF[form.type];
+  const input = "h-8 rounded border border-line-strong bg-3 px-2.5 text-body text-1 outline-none placeholder:text-3 focus:border-accent";
 
   const costNote = data?.method === "fifo" ? "先进先出：卖出时先扣最早买入的那批，剩下的成本是还没卖掉那几批的成本。" : "移动加权平均：每次买入后重算平均成本，卖出不改平均成本。";
   return (
@@ -281,8 +320,7 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
             <IconButton label="刷新" icon={<RefreshCw />} busy={refreshing} disabled={refreshing} onClick={() => load(true)} />
           </ToolbarGroup>
           {!empty && <ToolbarGroup>
-            <IconButton label="导入成交单" data-keep-label icon={<Upload />} onClick={() => { setEntryPane("import"); setEntryOpen(true); }} aria-controls="trade-entry">导入成交单</IconButton>
-            <IconButton primary label="记一笔" icon={<Plus />} onClick={() => { setEntryPane("record"); setEntryOpen(true); }} aria-expanded={entryShown} aria-controls="trade-entry">记一笔</IconButton>
+            <IconButton primary label="记一笔 / 导入" icon={<Plus />} onClick={() => setEntryOpen(true)} aria-expanded={entryShown} aria-controls="portfolio-entry">记一笔 / 导入</IconButton>
           </ToolbarGroup>}
         </>}
       />
@@ -421,10 +459,64 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
         </div>
       )}
 
-      <TradeEntry open={entryShown} pane={entryPane} onPane={setEntryPane} onClose={() => setEntryOpen(false)} method={method} hide={hide}
-        existingCodes={holdings.map((h) => h.code)} startOpening={empty}
-        onSaved={(d) => { setErr(null); void accept(Promise.resolve(d)); }}
-        onImported={(d, r) => { setErr(null); setImported(r); void accept(Promise.resolve(d)); }} />
+      {/* 录入抽屉：关着时用 hidden 藏着而不是卸载 —— 填了一半的表单、选好的导入文件都还在 */}
+      <div className="ms-drawer-scrim" hidden={!entryShown} onClick={() => setEntryOpen(false)} />
+      <aside id="portfolio-entry" className="ms-drawer" hidden={!entryShown} role="dialog" aria-label="记一笔 / 导入" aria-modal={entryShown ? "true" : undefined}>
+      <div className="ms-drawer-head"><h2>记一笔 / 导入</h2>
+        <button type="button" className="ms-drawer-close" onClick={() => setEntryOpen(false)} aria-label="关闭"><X size={15} /></button></div>
+      <div className="ms-drawer-body">
+      {err && <p role="alert" className="flex items-center gap-2 text-sm alert-error"><AlertCircle className="h-4 w-4 shrink-0" /> {err}</p>}
+      <PositionImport hide={hide} existingCodes={holdings.map(h => h.code)} onFill={values => {
+        setForm({ ...emptyTradeForm("opening"), symbol: values.symbol, shares: values.shares, price: values.cost });
+      }} />
+      <GlassCard className="mb-4">
+        <h3 className="mb-3 text-body font-semibold text-1">记一笔</h3>
+        <div className="mb-3 flex flex-wrap gap-1.5" role="radiogroup" aria-label="流水类型">
+          {TRADE_TYPES.map((t) => (
+            <button key={t} role="radio" aria-checked={form.type === t} onClick={() => set({ type: t })}
+              className={cn("rounded-lg border px-3 py-1.5 text-sm", form.type === t ? "border-line-strong bg-selected text-1" : "border-border text-muted-foreground hover:text-foreground")}>
+              {TRADE_TYPE_LABELS[t]}
+            </button>
+          ))}
+        </div>
+        <FormToolbar>
+          <FormField label="代码 / 名称 / 拼音">
+            <SymbolSearch value={form.symbol} onChange={(v) => set({ symbol: v })} onPick={(m) => { if (!form.name.trim()) set({ name: m.name }); }}
+              placeholder="600519 / 腾讯 / AAPL" ariaLabel="股票代码" className="w-56" />
+          </FormField>
+          <FormField label="日期">
+            <div className="flex gap-1">
+              <input aria-label="流水日期" value={form.date} onChange={e => set({ date: e.target.value })} placeholder="YYYY-MM-DD" maxLength={10} className={cn(input, "w-36")} />
+              <input type="date" aria-label="用日历选择日期" title="用日历选择日期"
+                value={/^\d{4}-\d{2}-\d{2}$/.test(form.date) ? form.date : ""} onChange={e => set({ date: e.target.value })}
+                className="h-8 w-10 rounded border border-line-strong bg-3 p-2 text-transparent outline-none focus:border-accent" />
+            </div>
+          </FormField>
+          {fields.map((k) => {
+            const [label, ph] = FIELD_LABEL[form.type][k]!;
+            return (
+              <FormField key={k} label={label}>
+                <input aria-label={label} value={form[k]} onChange={(e) => set({ [k]: e.target.value } as Partial<TradeForm>)} placeholder={ph} className={cn(input, "w-32")}
+                  style={hide && PRIVATE_FIELDS.has(k) ? SECRET_INPUT : undefined} autoComplete="off" />
+              </FormField>
+            );
+          })}
+          <FormField label="名称（选填）">
+            <input aria-label="公司名称" value={form.name} onChange={e => set({ name: e.target.value })} maxLength={40} placeholder="便于查找" className={cn(input, "block w-32")} />
+          </FormField>
+          <FormActions>
+<Button variant="primary" icon={<Plus />} loading={saving} onClick={addTrade}>记录</Button>
+          </FormActions>
+        </FormToolbar>
+        <label className="mt-3 block text-xs text-muted-foreground">备注（选填）
+          <input aria-label="流水备注" value={form.note} onChange={e => set({ note: e.target.value })} maxLength={1000}
+            placeholder="当时的判断、要留意什么…" className={cn(input, "mt-1 block w-full")} />
+        </label>
+        <p className="mt-2 text-micro text-3">{TYPE_HINT[form.type]} 支持 A 股、港股和美股。只记已经发生的交易，不下单。</p>
+      </GlassCard>
+      <TradeCsvImport method={method} hide={hide} onDone={(d, r) => { setErr(null); setImported(r); void accept(Promise.resolve(d)); }} />
+      </div>
+      </aside>
 
       {err && (
         <div className="mb-4 flex items-center gap-2 text-sm alert-error">
@@ -453,7 +545,7 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
             </ul>
           </div>
         )}
-        {empty ? <PortfolioStart onOpen={() => { setEntryPane("record"); setEntryOpen(true); }} /> : holdings.length === 0 ? (
+        {empty ? <PortfolioStart onOpen={() => { if (form.type === "buy" && !Object.values({ ...form, type: "" }).some(Boolean)) set({ type: "opening" }); setEntryOpen(true); }} /> : holdings.length === 0 ? (
           <p className="py-8 text-center text-sm text-3">现在没有持仓。已卖光的和流水在下面「交易流水」里。</p>
         ) : (
           <div className="overflow-x-auto">
@@ -468,10 +560,9 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
                 </tr>
               </thead>
               <tbody {...holdNav.containerProps}>
-                {shownHoldings.map((h, i) => { const sell = /^\d{6}$/.test(h.code.replace(/^(sh|sz|bj)/i, "")) ? sellOf.get(h.code.replace(/\D/g, "").slice(-6)) : undefined; return (
-                  <Fragment key={h.code}>
-                  <tr {...holdNav.rowProps(i)} data-stock-code={h.code} onClick={() => openStock(h.code, { name: h.name || h.code })}
-                    className={cn("cursor-pointer border-b border-border/30 transition-colors hover:bg-muted/40", sell && "border-b-0")}>
+                {shownHoldings.map((h, i) => (
+                  <tr key={h.code} {...holdNav.rowProps(i)} data-stock-code={h.code} onClick={() => openStock(h.code, { name: h.name || h.code })}
+                    className="cursor-pointer border-b border-border/30 transition-colors hover:bg-muted/40">
                     <td className="px-2 py-2.5">
                       {reorder && <span className="mr-1.5 align-middle"><MoveButtons name={h.name || h.code} first={i === 0} last={i === shownHoldings.length - 1} onMove={(d) => savedHoldOrder.move(shownHoldCodes, h.code, d, holdOrderMasked)} /></span>}
                       <span className="font-medium text-1">{h.name || h.code}</span>
@@ -488,12 +579,9 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
                     <td className={cn(NUM, pnlColor(h.realized_pnl))}>{p(signed(h.realized_pnl))}</td>
                     <td className={cn(NUM, "text-muted-foreground")}>{p(fmt(h.dividends))}</td>
                   </tr>
-                  {sell && <tr className="border-b border-border/30"><td colSpan={HOLD_COLS.length} className="px-2 pb-2.5 pt-0"><ModeSellLine item={sell} hide={hide} /></td></tr>}
-                  </Fragment>
-                ); })}
+                ))}
               </tbody>
             </table>
-            {sellOf.size > 0 && <p className="mt-2 text-micro text-3">「按我的模式」由程序按你的模式的卖法和日线算出，不经过 AI；{sells.data?.statement}。</p>}
           </div>
         )}
       </GlassCard>
@@ -516,7 +604,7 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
       </div>
       <GlassCard className="mb-4">
         {trades.length === 0 ? (
-          <p className="py-6 text-center text-sm text-3">还没有流水。买入、卖出、分红、送转都点右上角「记一笔」，交割单点「导入成交单」。</p>
+          <p className="py-6 text-center text-sm text-3">还没有流水。买入、卖出、分红、送转都点右上角「记一笔 / 导入」。</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">

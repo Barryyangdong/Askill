@@ -16,7 +16,7 @@ export const DEFAULT_RULES = {
   max_positions: 3, // 最多同时持仓
   max_trades_per_day: 5, // 单日最多开仓
   pause_after_losses: 3, // 连亏几笔后停手
-  max_unplanned_ratio: 0.2, // 规矩外交易占比上限
+  max_unplanned_ratio: 0.2, // 计划外交易占比上限
 };
 export type RuleKey = keyof typeof DEFAULT_RULES;
 export type Rules = Record<RuleKey, number>;
@@ -27,7 +27,7 @@ export const RULE_LABELS: Record<RuleKey, string> = {
   max_positions: "最多同时持仓",
   max_trades_per_day: "单日最多开仓",
   pause_after_losses: "连亏几笔后停手",
-  max_unplanned_ratio: "规矩外交易占比上限",
+  max_unplanned_ratio: "计划外交易占比上限",
 };
 /** 百分比 / 占比类可以带小数,其余是笔数、只数,要整数 */
 export const isFractionRule = (k: RuleKey) => k.endsWith("_pct") || k.endsWith("_ratio");
@@ -36,7 +36,7 @@ export const isFractionRule = (k: RuleKey) => k.endsWith("_pct") || k.endsWith("
 export function ruleProblem(k: RuleKey, v: unknown): string | null {
   if (typeof v !== "number" || !Number.isFinite(v)) return `${RULE_LABELS[k]} 要是数字`;
   if (v < 0 || (v === 0 && k !== "max_unplanned_ratio")) return `${RULE_LABELS[k]} 要是正数`;
-  if (k.endsWith("_ratio") && v > 1) return "规矩外交易占比要在 0 到 1 之间";
+  if (k.endsWith("_ratio") && v > 1) return "计划外交易占比要在 0 到 1 之间";
   if (!isFractionRule(k) && !Number.isInteger(v)) return `${RULE_LABELS[k]} 要是整数`;
   return null;
 }

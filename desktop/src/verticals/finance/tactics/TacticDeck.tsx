@@ -77,7 +77,7 @@ export function TacticDeck({ view, refs, composition, draft, anchor, contributio
   const shown = all.filter(c=>(filter==="all" || (filter==="selected" ? selected.has(refKey(c.ref)) :
     filter==="mine" ? c.ref.kind==="tactic" : c.ref.kind==="preset")) && c.ast.name.toLowerCase().includes(text.trim().toLowerCase()));
   const choose = (filter:DeckFilter)=>onSearch({filter,text:""});
-  return <section className="td-bank" id="trading-deck" aria-label="战法卡片">
+  return <section className="td-bank" id="trading-deck" data-tour="tactics" aria-label="战法卡片">
     <header className="td-title"><WalletCards size={18}/><h2>战法</h2><span>选股与买卖</span>
       <Button size="sm" variant="secondary" icon={<Plus/>} onClick={()=>open({kind:"new"})}>新建战法</Button></header>
     {composition && <div className="td-owner" data-draft={!!draft}>{composition}</div>}

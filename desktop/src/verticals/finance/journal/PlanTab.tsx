@@ -1,90 +1,35 @@
 /**
- * 守规矩了吗（/journal/plans）：本周小结（在规矩内 / 规矩外各几笔、各自盈亏）→ 我的底线（自己写的 6 条）→ 逐笔核对。
- * 挂了「我的模式」的买入由程序按那个模式前一个交易日记下的计划自动判定在不在规矩内（后端 journal/mode_check.ts）；
- * 没挂的保留自己标的。页底给手写过旧「我的打法」的人一个只读入口。
- * 🔴 成交、金额、对账结果只给这一页看：不登记 AI 页面上下文（不调 useAiPage）；隐私模式遮金额。
+ * 交易日志 · 按计划了吗:纪律值多少钱(计划外交易的代价)、看错了还是没执行好、自己的规矩违反了哪几条、
+ * 计划 → 条件 → 执行复核。系统只对照用户自己写下的规矩和条件,不替他判断该不该交易。
  */
-import { useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/utils";
 import { hideIf } from "@/lib/privacy";
 import {
   moneySigned, pctSigned, ratePct, ruleValueText, tone, violationText,
-  type Discipline, type JournalSettings, type JournalView, type RuleKey, type Violations,
+  type AttributionView, type Discipline, type JournalSettings, type JournalView, type Quadrant, type RuleKey, type Violations,
 } from "@/lib/journal";
-import { Notes, Panel, Tile, Tiles } from "./bits";
+import { GroupTable, Notes, Panel, Slot, Tile, Tiles } from "./bits";
 import { RulesEditor, type Act } from "./forms";
 import { PlanReview } from "./PlanReview";
-import { OldModes } from "./OldModes";
-import { latestBuyWeek, weekCountsText, weekDiscipline, weekStart, type WeekBucket } from "./discipline";
+import type { Load } from "./useJournal";
 
 type Ready = Extract<JournalView, { available: true }>;
 
-const md = (d: string) => d.slice(5);
-/** 左边一栏已经写了日期：说明里开头的同一个日期去掉 */
-const withoutDate = (text: string, date: string) => (text.startsWith(`${date} `) ? text.slice(date.length + 1) : text);
-
-/**
- * 本周小结：本周有买入就按本周算；本周没有、以前有，显示最近有买入的那一周，下面小字「本周还没有买入」；
- * 一笔记录都没有时只留一句话和一个去记一笔的按钮。数字格只在有数据时出现。
- */
-export function WeekPanel({ v, d, hide }: { v: Ready; d: Discipline; hide: boolean }) {
-  const current = useMemo(() => weekDiscipline(v.rows, v.today), [v.rows, v.today]);
-  const week = useMemo(() => current.total ? current : latestBuyWeek(v.rows, v.today), [current, v.rows, v.today]);
-  const modes = v.my_modes ?? [];
-  const navigate = useNavigate();
-  if (!week) {
-    return (
-      <Panel title="本周小结">
-        <p className="text-caption text-2">本周还没有买入。记一笔或导入成交单后，这里会告诉你几笔在规矩内。</p>
-        <Button size="sm" className="mt-3" onClick={() => navigate("/journal/records?entry=record")}>记一笔</Button>
-      </Panel>
-    );
-  }
-  const isNow = week === current;
-  const lastWeek = !isNow && week.from === weekStart(new Date(Date.parse(`${weekStart(v.today)}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10));
-  const span = `${md(week.from)} 至 ${md(week.friday)}`;
-  const label = isNow ? "本周" : lastWeek ? `上周（${span}）` : `${span} 那一周`;
-  const sub = (b: WeekBucket) => !b.count ? undefined
-    : b.net === null ? "还没卖，盈亏没出来"
-    : `合计 ${hideIf(hide, moneySigned(b.net))} 元 · 平均每笔 ${pctSigned(b.avg_pct)}`;
-  const unlinked = week.total - week.linked;
-  return (
-    <Panel title="本周小结" hint={`${isNow ? `本周（${week.from} 起）` : "最近有买入的那一周"}入场的交易。挂了模式的由程序按模式记下的计划判定，没挂的按你自己标的。盈亏只算已经卖出的部分，已扣费用。`}>
-      {!isNow && <>
-        <p className="text-caption text-1">{label}买入 {week.total} 笔：{weekCountsText(week)}</p>
-        <p className="mb-3 text-micro text-3">本周还没有买入</p>
-      </>}
-      <Tiles>
-        <Tile k="在规矩内" v={`${week.planned.count} 笔`} sub={sub(week.planned)} />
-        <Tile k="规矩外" v={`${week.unplanned.count} 笔`} cls={week.unplanned.count ? "text-warn" : undefined} sub={sub(week.unplanned)} />
-        {week.unknown.count > 0 && <Tile k="没法判" v={`${week.unknown.count} 笔`} sub="买入前一天的计划缺失，见下面逐笔核对" />}
-        {week.untagged.count > 0 && <Tile k="没标" v={`${week.untagged.count} 笔`} sub="没挂模式也没自己标" />}
-      </Tiles>
-      {!modes.length
-        ? <p className="mt-3 text-caption text-3">还没有我的模式，上面是你自己标的。<Link className="link" to="/modes">把你的做法定成模式</Link>，以后买入挂上模式就自动核对。</p>
-        : unlinked > 0 && <p className="mt-3 text-caption text-3">{isNow ? "本周" : "那一周"}有 {unlinked} 笔没挂模式：在交易记录里这一笔上挂上，就能自动核对。</p>}
-      {d.available && <WholeLedger d={d} hide={hide} />}
-    </Panel>
-  );
-}
-
-function WholeLedger({ d, hide }: { d: Extract<Discipline, { available: true }>; hide: boolean }) {
+function DisciplinePanel({ d, hide }: { d: Discipline; hide: boolean }) {
+  if (!d.available) return <Panel title="纪律值多少钱" hint="如果删掉所有「计划外」交易，账户会是什么样。"><p className="text-xs text-muted-foreground">{d.reason}。</p></Panel>;
   const w = d.what_if_only_planned;
-  const rows: [string, typeof d.planned][] = [["在规矩内", d.planned], ["规矩外", d.unplanned], ["没标", d.untagged]];
+  const rows: [string, typeof d.planned][] = [["按计划", d.planned], ["计划外", d.unplanned], ["没标", d.untagged]];
   return (
-    <details className="mt-3 border-t border-line pt-3">
-      <summary className="cursor-pointer text-caption text-2">全部记录：只做规矩内的会怎样</summary>
+    <Panel title="纪律值多少钱" hint={`如果删掉所有「计划外」交易，账户会是什么样。${d.note}`}>
       {w.cost_of_indiscipline !== null && (
-        <div className="mt-3">
-          <Tiles>
-            <Tile k="实际净盈亏（元）" v={hideIf(hide, moneySigned(w.actual_net))} cls={tone(w.actual_net)} />
-            <Tile k="只做规矩内的（元）" v={hideIf(hide, moneySigned(w.planned_only_net))} cls={tone(w.planned_only_net)} />
-            <Tile k={w.cost_of_indiscipline < 0 ? "规矩外交易的代价" : "规矩外反而赚了"} v={hideIf(hide, moneySigned(w.cost_of_indiscipline))} cls={tone(w.cost_of_indiscipline)} />
-            <Tile k="规矩内的占比" v={ratePct(d.execution_rate)} />
-          </Tiles>
-        </div>
+        <Tiles>
+          <Tile k="实际净盈亏（元）" v={hideIf(hide, moneySigned(w.actual_net))} cls={tone(w.actual_net)} />
+          <Tile k="只做按计划的（元）" v={hideIf(hide, moneySigned(w.planned_only_net))} cls={tone(w.planned_only_net)} />
+          <Tile k={w.cost_of_indiscipline < 0 ? "计划外交易的代价" : "计划外反而赚了"} v={hideIf(hide, moneySigned(w.cost_of_indiscipline))} cls={tone(w.cost_of_indiscipline)} />
+          <Tile k="执行率" v={ratePct(d.execution_rate)} />
+        </Tiles>
       )}
       <div className="mt-3 overflow-x-auto">
         <table className="w-full min-w-[380px] text-xs tabular-nums">
@@ -106,8 +51,60 @@ function WholeLedger({ d, hide }: { d: Extract<Discipline, { available: true }>;
           </tbody>
         </table>
       </div>
-      <p className="mt-2 text-micro text-3">{d.note}</p>
-    </details>
+    </Panel>
+  );
+}
+
+const CELLS: { key: Quadrant; tag?: string; tint: string }[] = [
+  { key: "right_win", tint: "" },
+  { key: "right_lose", tag: "复核执行记录", tint: "before:absolute before:inset-y-3 before:left-0 before:w-0.5 before:bg-warn" },
+  { key: "wrong_win", tag: "复核盈利来源", tint: "before:absolute before:inset-y-3 before:left-0 before:w-0.5 before:bg-warn" },
+  { key: "wrong_lose", tag: "复核当时条件", tint: "" },
+];
+
+function AttributionPanel({ st, hide }: { st: Load<AttributionView>; hide: boolean }) {
+  const title = "入场日市场条件 × 已实现损益";
+  const hint = "按入场日分组，含部分卖出。市场条件的命中情况不能证明某笔交易存在执行偏差。";
+  return (
+    <Slot st={st} label="判断与执行归因">
+      {(a) => {
+        const skips = [
+          a.skipped_no_read ? `${a.skipped_no_read} 笔那天前一晚没写验证条件（或还没对账），没算进来` : null,
+          a.skipped_undecided ? `${a.skipped_undecided} 笔那天的条件一半成立一半不成立，不算判对也不算判错` : null,
+          a.skipped_no_amount ? `${a.skipped_no_amount} 笔没有成交明细或还没卖，算不出金额` : null,
+        ];
+        if (!a.available) return <Panel title={title} hint={hint}><p className="mb-2 text-xs text-muted-foreground">{a.reason}。</p><Notes items={skips} /><Notes kind="warn" items={a.gaps ?? []} /></Panel>;
+        return (
+          <Panel title={title} hint={<>{hint} {a.note}</>}>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {CELLS.map((c) => {
+                const q = a.quadrants[c.key];
+                return (
+                  <div key={c.key} className={cn("relative rounded bg-layer p-3", q.days > 0 && c.tint)}>
+                    <div className="flex flex-wrap items-baseline gap-1.5">
+                      <span className="text-caption font-semibold text-1">{a.quadrant_labels[c.key]}</span>
+                      {c.tag && q.days > 0 && <span className="text-micro text-warn">{c.tag}</span>}
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-2">
+                      <span className={cn("num text-metric font-medium", q.days ? "text-1" : "text-4")}>{q.days}</span>
+                      <span className="text-micro text-muted-foreground">天</span>
+                      {q.days > 0 && <span className={cn("num text-caption font-semibold", tone(q.pnl))}>{hideIf(hide, moneySigned(q.pnl))} 元</span>}
+                    </div>
+                    {q.days > 0 && <p className="mt-1 text-micro text-2">{q.days_list.slice(-6).join("、")}{q.days_list.length > 6 && " 等"}</p>}
+                  </div>
+                );
+              })}
+            </div>
+            <p className="mt-2.5 text-micro text-muted-foreground">
+              共 {a.days_counted} 个有盈亏的交易日（{a.window.from} 至 {a.window.to}）
+              {!a.enough_samples && <b className="font-medium text-warn"> · 不到 {a.min_days} 天，样本太少，别急着下结论</b>}
+            </p>
+            <Notes items={skips} />
+            <Notes kind="warn" items={a.gaps} />
+          </Panel>
+        );
+      }}
+    </Slot>
   );
 }
 
@@ -116,28 +113,28 @@ function RulesPanel({ vi, settings, hide, act }: { vi: Violations; settings: Jou
   const statuses = vi.available ? Object.entries(vi.rule_status).filter(([, s]) => s.startsWith("unavailable")) : [];
   const label = (k: string) => settings.labels.rules[k as RuleKey] ?? k;
   return (
-    <Panel title="我的底线" hint="系统只检查你有没有违反自己写下的这几条底线，不替你判断该不该交易。"
+    <Panel title="你自己的规矩" hint="系统只检查你有没有违反自己写下的规矩，不替你判断该不该交易。"
       actions={(
         <Button size="sm" onClick={() => setEditing((x) => !x)}
           className={cn(settings.rules_default && !editing && "border-warning/40 text-warning")}>
-          {editing ? "收起" : settings.rules_default ? "还在用初值 · 改成你自己的" : "改我的底线"}
+          {editing ? "收起" : settings.rules_default ? "还在用初值 · 改成你自己的" : "改我的规矩"}
         </Button>
       )}>
       {editing && <div className="mb-3"><RulesEditor settings={settings} act={act} onDone={() => setEditing(false)} /></div>}
       <p className="mb-2 text-micro text-muted-foreground">
-        现在的底线：{(Object.keys(settings.rules) as RuleKey[]).map((k) => `${settings.labels.rules[k]} ${ruleValueText(k, settings.rules[k])}`).join(" · ")}
+        现在的规矩：{(Object.keys(settings.rules) as RuleKey[]).map((k) => `${settings.labels.rules[k]} ${ruleValueText(k, settings.rules[k])}`).join(" · ")}
       </p>
       <Notes kind="warn" items={statuses.map(([k, s]) => `${label(k)}没法完整核对：${s.replace(/^unavailable[::]?/, "")}`)} />
       {!vi.available ? <p className="text-xs text-muted-foreground">{vi.reason}。</p>
         : vi.violation_count === 0 ? (
-          <p className="mt-1 text-xs text-muted-foreground">{statuses.length ? "查得到的范围内没有违反；上面没法核对的底线不能算通过。" : "查过的底线都没有违反记录。"}</p>
+          <p className="mt-1 text-xs text-muted-foreground">{statuses.length ? "查得到的范围内没有违反；上面没法核对的规矩不能算通过。" : "查过的规矩都没有违反记录。"}</p>
         ) : (
           <div className="mt-1 max-h-60 space-y-1 overflow-y-auto">
             {vi.violations.map((v, i) => (
               <div key={`${v.date}-${v.rule}-${i}`} className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
                 <span className="w-20 shrink-0 text-muted-foreground">{v.date}</span>
                 <span className="rounded bg-warning/15 px-1.5 py-0.5 text-micro font-semibold text-warning">{v.label}</span>
-                <span className="text-muted-foreground">{withoutDate(violationText(v, hide), v.date)}</span>
+                <span className="text-muted-foreground">{violationText(v, hide)}</span>
                 <span className="text-micro text-3">（你的上限 {ruleValueText(v.rule, v.limit)}）</span>
               </div>
             ))}
@@ -154,13 +151,16 @@ function RulesPanel({ vi, settings, hide, act }: { vi: Violations; settings: Jou
   );
 }
 
-export function PlanTab({ v, hide, act, onSettings }: { v: Ready; hide: boolean; act: Act; onSettings?: () => void }) {
+export function PlanTab({ v, attribution, hide, act }: { v: Ready; attribution: Load<AttributionView>; hide: boolean; act: Act }) {
   return (
     <div className="space-y-4">
-      <WeekPanel v={v} d={v.risk.discipline} hide={hide} />
+      <div className="grid gap-4 lg:grid-cols-2">
+        <DisciplinePanel d={v.risk.discipline} hide={hide} />
+        <GroupTable title="按是否按计划" hide={hide} groups={v.stats.by_planned} hint="「计划外」的单子是不是亏得更多：最容易发现纪律问题的一组。" />
+      </div>
+      <AttributionPanel st={attribution} hide={hide} />
       <RulesPanel vi={v.risk.violations} settings={v.settings} hide={hide} act={act} />
-      <PlanReview rows={v.rows} hide={hide} onSettings={onSettings} />
-      <OldModes modes={v.modes} />
+      <PlanReview hide={hide} />
     </div>
   );
 }

@@ -72,7 +72,7 @@ export function UsageList({ strategy, view, except, onViewMode }: {
     if (!s) return [];
     const {status, note} = refStatus(mode, s, index);
     const body = <>
-      <span>{mode.name}<small>{mode.example ? "内置" : "我的"}</small></span>
+      <span>{mode.name}<small>{mode.example ? "系统" : "我的"}</small></span>
       <span>{positions.length > 1 ? "第 " + positions.map(i => i + 1).join("、") + " 位" :
         status || (spec.tiers.length ? "默认档单只 " : "单只 ") + budget(spec, s)}
         {onViewMode && <ChevronRight size={15} />}</span>
@@ -260,7 +260,7 @@ export function ModeCombination(props: CombinationProps) {
           <strong>组合内战法</strong>
           <span aria-live="polite">{band ? "本档可参与" : "启用"} <b>{items.filter(s => s.active).length}</b> / {items.length} 条</span>
         </div>
-        {mode.example ? <span className="mc-line"><LockKeyhole size={13} />内置模式只读</span> :
+        {mode.example ? <span className="mc-line"><LockKeyhole size={13} />系统模式只读</span> :
           <div className="mc-line">
             {onAdjust && <button type="button" className="mc-link" onClick={onAdjust}><SlidersHorizontal size={14} />调仓位</button>}
             {onAdd && <button type="button" className="mc-link" onClick={onAdd}><Plus size={15} />添加战法</button>}

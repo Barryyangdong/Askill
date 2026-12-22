@@ -16,7 +16,7 @@ export function ruleUrl(mode: ModeView, ref?: ModeRefInfo, create = false) {
     if (ref.version != null) q.set("version", String(ref.version));
   }
   if (!ref && !create) q.set("lib", "preset");
-  return "/modes/advanced?" + q.toString();
+  return "/modes?" + q.toString();
 }
 
 function ticketBudget(spec: ModeSpec, index: number, ast: TacticAst) {

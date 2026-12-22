@@ -20,7 +20,7 @@ test("金融定时任务在 API 入口注册,形状合法", () => {
   assert.equal(currentSchedule(), FINANCE_SCHEDULE);
   validateSchedule(FINANCE_SCHEDULE);
   assert.equal(FINANCE_SCHEDULE.timeZone, "Asia/Shanghai");
-  assert.deepEqual(FINANCE_SCHEDULE.jobs.map((j) => [j.id, j.at]), [["shortline_premarket", "09:05"], ["close_digest", "15:40"], ["watch_changes", "16:15"], ["verdict_due", "16:30"], ["tactics_prepanel", "16:45"], ["shortline_close_fetch", "17:05"], ["tactics_panel_update", "17:30"], ["tactics_mode_books", "17:45"], ["mode_plan_notice", "17:50"], ["tactics_night_fill", "21:00"], ["tactics_nightly_heavy", "02:00"]]);
+  assert.deepEqual(FINANCE_SCHEDULE.jobs.map((j) => [j.id, j.at]), [["shortline_premarket", "09:05"], ["close_digest", "15:40"], ["watch_changes", "16:15"], ["verdict_due", "16:30"], ["tactics_prepanel", "16:45"], ["shortline_close_fetch", "17:05"], ["tactics_panel_update", "17:30"], ["tactics_mode_books", "17:45"], ["tactics_night_fill", "21:00"], ["tactics_nightly_heavy", "02:00"]]);
 });
 
 test("收盘后的时间表:16:05 的旁路数据回补撤掉;16:45 只取题材成分快照;21:00 夜间补齐跟着交易日走;02:00 夜间重算不看交易日、每天都看一眼", async () => {
@@ -33,7 +33,7 @@ test("收盘后的时间表:16:05 的旁路数据回补撤掉;16:45 只取题材
   assert.deepEqual(FINANCE_SCHEDULE.jobs.filter((j) => j.everyDay).map((j) => j.id), ["tactics_nightly_heavy"]);
   // 收盘后 15:00–18:30 的高峰里不再有回补这类重活:战法只剩只联网的快照、面板更新(增量)和模式账本
   assert.deepEqual(FINANCE_SCHEDULE.jobs.filter((j) => j.at >= "15:00" && j.at < "18:30").map((j) => j.id),
-    ["close_digest", "watch_changes", "verdict_due", "tactics_prepanel", "shortline_close_fetch", "tactics_panel_update", "tactics_mode_books", "mode_plan_notice"]);
+    ["close_digest", "watch_changes", "verdict_due", "tactics_prepanel", "shortline_close_fetch", "tactics_panel_update", "tactics_mode_books"]);
   const pre = job("tactics_prepanel")!, panel = job("tactics_panel_update")!;
   assert.deepEqual([pre.at, pre.everyDay === true, pre.defaultEnabled, pre.timeoutMs], ["16:45", false, true, undefined]);
   // 面板更新要先等快照重取完再补面板:时限放宽,和战法模块里的预算一致

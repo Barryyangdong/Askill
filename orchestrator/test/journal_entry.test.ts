@@ -8,6 +8,7 @@ import { gzipSync } from "node:zlib";
 import "../src/finance/register.ts";
 import "../src/finance/register_tasks.ts";
 import { journalEntry } from "../src/finance/journal/entry.ts";
+import { checkRecord } from "../src/ledger.ts";
 import { ledgerInsertMany, ledgerUpsert, type ServiceContext } from "../src/service.ts";
 import { runView } from "../src/views.ts";
 
@@ -135,4 +136,11 @@ test("同一天超过 500 轮也一起匹配，不从中间截断某个入场日
   assert.equal(result.rows.length, records.length);
   assert.equal(new Set(result.rows.map(r => r.key)).size, records.length);
   assert.ok(result.rows.every(r => r.prev_date === dates[4]));
+});
+
+test("撤回模式重做后，2.23.0 写过 mode_id 的交易标注照样合契约（读得进、改得了），乱写的编号照样拒", () => {
+  const tag = { symbol: "600000", date: "2025-03-10", playbook: undefined, mode_id: "a1b2c3d4-0000-8000-a000-000000000000" };
+  delete (tag as { playbook?: unknown }).playbook;
+  assert.equal(checkRecord("journal_tag", tag), null);
+  assert.match(checkRecord("journal_tag", { ...tag, mode_id: "不是编号" }) ?? "", /\S/);
 });

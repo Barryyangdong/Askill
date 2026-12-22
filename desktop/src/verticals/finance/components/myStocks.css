@@ -43,10 +43,3 @@
 .ms-drawer-body > .glass, .ms-drawer-body > .panel { background: transparent; padding: 0; margin-bottom: 0; }
 @keyframes ms-drawer-in { from { transform: translateX(16px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .ms-drawer { animation: none; } }
-
-/* 我的票顶部一行：我的模式今天的结论（点进模式页） */
-.ms-mode-line { margin: 0 0 .75rem; padding: .5rem 0; border-bottom: 1px solid hsl(var(--line)); }
-.ms-mode-line-link { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; color: inherit; text-decoration: none; }
-.ms-mode-line-link:hover span:last-child { text-decoration: underline; text-underline-offset: 3px; }
-/* 持仓页每只票下面一行「按我的模式」的卖法 */
-.ms-sell-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .75rem; }

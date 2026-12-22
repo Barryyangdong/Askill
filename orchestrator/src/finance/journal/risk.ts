@@ -18,17 +18,17 @@ import { RULE_LABELS, type Rules } from "./defs.ts";
 import { mean, pyRound, sum } from "./num.ts";
 import type { JournalRow } from "./rows.ts";
 
-/** 和 Python f"{x:.{n}f}" 同样的写法(恰好一半取偶)，用在说明文字里 */
+/** 和 Python f"{x:.{n}f}" 同样的写法(恰好一半取偶),用在说明文字里 */
 export const pyFixed = (x: number, n: number) => pyRound(x, n).toFixed(n);
 const money0 = (x: number) => Math.round(pyRound(x, 0)).toLocaleString("en-US");
 
-/** VA 的列表顺序:入场日新的在前，同一天后录的在前。各项计算按这个顺序遍历(浮点累加顺序要和 VA 一样) */
+/** VA 的列表顺序:入场日新的在前,同一天后录的在前。各项计算按这个顺序遍历(浮点累加顺序要和 VA 一样) */
 export function vaOrder(rows: readonly JournalRow[]): JournalRow[] {
   return [...rows].sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : a.created_at !== b.created_at ? (a.created_at < b.created_at ? 1 : -1) : 0));
 }
 
 const exitDay = (r: JournalRow) => r.episode?.last_sell ?? r.date;
-/** 有已实现盈亏的，按最后卖出日 → 录入时间排(稳定排序，同键保持 VA 列表顺序) */
+/** 有已实现盈亏的,按最后卖出日 → 录入时间排(稳定排序,同键保持 VA 列表顺序) */
 function closedByExit(rows: readonly JournalRow[]): JournalRow[] {
   return rows.filter((r) => r.realized_pnl !== null)
     .map((r, i) => ({ r, i }))
@@ -79,7 +79,7 @@ export function equityCurve(rows: readonly JournalRow[]) {
     current_drawdown: pyRound(peak - cum, 2),
     max_drawdown: pyRound(maxDd, 2),
     max_drawdown_since: maxDdFrom,
-    /** 多久没创新高(按笔数，不是日历天) */
+    /** 多久没创新高(按笔数,不是日历天) */
     trades_since_peak: under,
     longest_underwater: longest,
     win_rate: wins.length || losses.length ? pyRound(wins.length / (wins.length + losses.length), 3) : null,
@@ -134,7 +134,7 @@ export function rolling(rows: readonly JournalRow[]) {
   const out: Record<string, unknown> = { available: true, windows, lifetime };
   if (w10.enough && w10.win_rate != null && lifetime.win_rate != null) out.win_rate_drift = pyRound(w10.win_rate - lifetime.win_rate, 3);
   if (w10.enough && w10.profit_factor != null && lifetime.profit_factor != null) out.profit_factor_drift = pyRound(w10.profit_factor - lifetime.profit_factor, 2);
-  out.note = "10 笔看状态、20 笔看节奏、50 笔看打法是否还成立。终身统计会把最近的退化藏起来 —— 前面赚够了，最近一直亏，终身数字照样漂亮。";
+  out.note = "10 笔看状态、20 笔看节奏、50 笔看打法是否还成立。终身统计会把最近的退化藏起来 —— 前面赚够了,最近一直亏,终身数字照样漂亮。";
   return out as { available: true; windows: typeof windows; lifetime: WindowStats; win_rate_drift?: number; profit_factor_drift?: number; note: string };
 }
 
@@ -163,13 +163,13 @@ export function discipline(rows: readonly JournalRow[]) {
     available: true as const,
     planned: bucket(planned), unplanned: bucket(unplanned), untagged: bucket(untagged),
     execution_rate: planned.length || unplanned.length ? pyRound(planned.length / (planned.length + unplanned.length), 3) : null,
-    /** 只做按计划的交易，账户会是什么样 */
+    /** 只做按计划的交易,账户会是什么样 */
     what_if_only_planned: {
       actual_net: allMoney.length ? pyRound(sum(allMoney), 2) : null,
       planned_only_net: plannedMoney.length ? pyRound(sum(plannedMoney), 2) : null,
       cost_of_indiscipline: allMoney.length && plannedMoney.length ? pyRound(sum(allMoney) - sum(plannedMoney), 2) : null,
     },
-    note: "挂了模式的买入由程序按模式记下的计划判定，没挂的按你自己标的；没标的归到未标注，不猜。这不是市场分析，是你自己的行为统计。",
+    note: "「计划外」要你自己在记录时标 —— 没标的归到未标注,不猜。这不是市场分析,是你自己的行为统计。",
   };
 }
 
@@ -188,14 +188,14 @@ export function violations(rows: readonly JournalRow[], rules: Rules, rulesDefau
     const by = r.episode?.realized_by_date;
     if (by && Object.keys(by).length) for (const [d, v] of Object.entries(by)) dayPnl.set(d, (dayPnl.get(d) ?? 0) + v);
   }
-  if (!dayPnl.size) checked.max_loss_per_day_pct = "unavailable:没有带成交明细的已平仓交易，算不出单日盈亏";
-  else if (!equityBase) checked.max_loss_per_day_pct = "unavailable:没填账户规模，单日亏损占比没有分母";
+  if (!dayPnl.size) checked.max_loss_per_day_pct = "unavailable:没有带成交明细的已平仓交易,算不出单日盈亏";
+  else if (!equityBase) checked.max_loss_per_day_pct = "unavailable:没填账户规模,单日亏损占比没有分母";
   else {
     checked.max_loss_per_day_pct = "checked";
     const cap = Math.abs(rules.max_loss_per_day_pct);
     for (const [day, pnl] of [...dayPnl.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
       const pct = (pnl / equityBase) * 100;
-      if (pct < -cap) found.push({ date: day, rule: "max_loss_per_day_pct", label: RULE_LABELS.max_loss_per_day_pct, limit: -cap, actual: pyRound(pct, 2), detail: `${day} 当日净亏 ${pyRound(pnl, 2)} 元，占账户 ${pyRound(pct, 2)}%` });
+      if (pct < -cap) found.push({ date: day, rule: "max_loss_per_day_pct", label: RULE_LABELS.max_loss_per_day_pct, limit: -cap, actual: pyRound(pct, 2), detail: `${day} 当日净亏 ${pyRound(pnl, 2)} 元,占账户 ${pyRound(pct, 2)}%` });
     }
   }
 
@@ -217,7 +217,7 @@ export function violations(rows: readonly JournalRow[], rules: Rules, rulesDefau
       if (holding.size > capN) found.push({ date: day, rule: "max_positions", label: RULE_LABELS.max_positions, limit: capN, actual: holding.size, detail: `${day} 同时持有 ${holding.size} 只` });
     }
   }
-  if (undated) checked.max_positions = "unavailable:有没有成交明细的补记（缺买入、卖出日期），未能完整核对历史持仓上限；已确认的超限仍展示，结果可能漏计";
+  if (undated) checked.max_positions = "unavailable:有没有成交明细的补记(缺买入、卖出日期),未能完整核对历史持仓上限;已确认的超限仍展示,结果可能漏计";
 
   const byDay = new Map<string, JournalRow[]>();
   for (const r of rows) byDay.set(r.date, [...(byDay.get(r.date) ?? []), r]);
@@ -231,7 +231,7 @@ export function violations(rows: readonly JournalRow[], rules: Rules, rulesDefau
     if (tagged.length) {
       const un = tagged.filter((r) => r.as_planned === false).length;
       const ratio = un / tagged.length;
-      if (ratio > rules.max_unplanned_ratio) found.push({ date: day, rule: "max_unplanned_ratio", label: RULE_LABELS.max_unplanned_ratio, limit: rules.max_unplanned_ratio, actual: pyRound(ratio, 3), detail: `${day} 规矩外 ${un}/${tagged.length} 笔` });
+      if (ratio > rules.max_unplanned_ratio) found.push({ date: day, rule: "max_unplanned_ratio", label: RULE_LABELS.max_unplanned_ratio, limit: rules.max_unplanned_ratio, actual: pyRound(ratio, 3), detail: `${day} 计划外 ${un}/${tagged.length} 笔` });
     }
   }
 
@@ -245,7 +245,7 @@ export function violations(rows: readonly JournalRow[], rules: Rules, rulesDefau
   for (const v of scored) { if (streak >= limit) after.push(v); streak = v < 0 ? streak + 1 : 0; }
   checked.max_trades_per_day = "checked";
   checked.max_loss_per_trade_pct = "checked";
-  checked.max_unplanned_ratio = rows.some((r) => r.as_planned !== null) ? "checked" : "unavailable:还没有标注过「按规矩 / 规矩外」的交易";
+  checked.max_unplanned_ratio = rows.some((r) => r.as_planned !== null) ? "checked" : "unavailable:还没有标注过「按计划 / 计划外」的交易";
   checked.pause_after_losses = "checked";
   return {
     available: true as const,
@@ -266,7 +266,7 @@ export interface AtRiskPosition {
   key: string; symbol: string; name: string; date: string; playbook: string | null;
   shares: number; avg_cost: number; capital: number;
   planned_stop: number | null; planned_target: number | null; plan_late: boolean;
-  /** 止损是送转之前写的:价位和送转后的成本对不上，在险按「不知道」算 */
+  /** 止损是送转之前写的:价位和送转后的成本对不上,在险按「不知道」算 */
   stop_before_split: boolean;
   at_risk: number | null; at_risk_pct: number | null; bounded: boolean;
 }
@@ -308,7 +308,7 @@ export function atRisk(rows: readonly JournalRow[], rules: Rules, rulesDefault: 
     positions: pos,
     position_count: pos.length,
     total_capital: totalCapital,
-    /** 只加有边界的；没写止损的不能当 0 混进来 */
+    /** 只加有边界的;没写止损的不能当 0 混进来 */
     total_at_risk: totalRisk,
     bounded_count: bounded.length,
     unbounded_count: unbounded.length,
@@ -333,7 +333,7 @@ export function atRisk(rows: readonly JournalRow[], rules: Rules, rulesDefault: 
     const stale = unbounded.filter((p) => p.stop_before_split).length;
     const what = stale === unbounded.length ? "的止损是送转之前写的(价位对不上送转后的成本)"
       : stale ? `没写计划止损或止损是送转之前写的(${stale} 笔)` : "没写计划止损";
-    out.unbounded_note = `另有 ${unbounded.length} 笔${what}、占用本金 ${money0(unboundedCapital)} 元，最坏情况无从估计 —— 它们没算进上面的总在险，所以那个数是下限。`;
+    out.unbounded_note = `另有 ${unbounded.length} 笔${what}、占用本金 ${money0(unboundedCapital)} 元,最坏情况无从估计 —— 它们没算进上面的总在险,所以那个数是下限。`;
   }
   return out;
 }

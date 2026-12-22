@@ -20,7 +20,7 @@ export const RunDesk = createContext<{
 /** 工作区可能有未保存的模式。完整报告另开标签，只带当前模式与位置。 */
 function useReportTarget() {
   const { pathname, search } = useLocation();
-  const newTab = /^\/modes(\/advanced)?\/?$/.test(pathname);
+  const newTab = pathname === "/modes" || pathname === "/modes/";
   const origin = newTab ? reportOrigin(search).toString() : "";
   const href = (id: string, samples?: boolean) => "/modes/report/" + encodeURIComponent(id)
     + (origin ? "?" + origin : "") + (samples ? "#tactic-samples" : "");

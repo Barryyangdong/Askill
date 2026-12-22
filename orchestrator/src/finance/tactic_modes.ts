@@ -23,15 +23,14 @@ import type { Release } from "../coordination.ts";
 import { declareDocKind, userStore } from "../user_store.ts";
 import type { JobContext, JobResult } from "../notify.ts";
 import {
-  exampleHistoryProblem, exampleHistoryProblems, MINUTE_EXAMPLE_KEY, minuteGap, minuteWaitNote,
+  exampleHistoryProblem, exampleHistoryProblems, MINUTE_EXAMPLE_KEY,
   DAY_RE, holdRun, settleRunLists, QUICK_TIMEOUT_MS, SLOTS_FULL, TRASH_DAYS, acquireRunSlot, cachedPy, checkSettings, fail, findReportDir, inFlight, newRunId, numOrNull, panelRederives, panelUpdating, purgeAt, py,
-  readReport, readReportCached, readRunState, readStore, runProvenance, type RunSummary, requestCancel, sideRunning, strOrNull, tacticsLimits, tacticsModeHooks, tacticsView, userCoord, watchCancel, why, writeReport,
+  readReport, readRunState, readStore, runProvenance, type RunSummary, requestCancel, sideRunning, strOrNull, tacticsLimits, tacticsModeHooks, tacticsView, userCoord, watchCancel, why, writeReport,
   type Preset, type PyReply, type RuleLine, type RunSettings, type RunStatus, type Store, type TacticError, type TrashItem,
 } from "./tactics.ts";
 import { tacticContext } from "./tactic_watchlist.ts";
 import { compareBooks } from "./tactic_book_compare.ts";
 import { CSV_NAME_RE, digestOf, modeSampleSpec, pageSamples, parseQuery as parseSampleQuery, samplesCsv } from "./tactic_samples.ts";
-import { readRecords, recordBook, removeRecords, type ModeRecord } from "./mode_records.ts";
 
 // ---------------------------------------------------------------- 形状（与 desktop/.../lib/tactics.ts 同一份）
 
@@ -40,31 +39,8 @@ type Json = Record<string, unknown>;
 export type StrategyRef = { kind: "tactic"; id: string; version: number } | { kind: "preset"; id: string };
 /** 页面交来、也是存下来的模式：战法写成引用，其余字段照契约第 7 节（由 Python 校验和补默认值） */
 export interface ModeSpec extends Json { name: string; strategies: (Json & { ref: StrategyRef })[] }
-/** 三步向导定下的选项（向导建的模式才有；模式定义由服务端照它生成，见 mode_views.ts 的 wizardSpec） */
-export interface WizardOptions {
-  /** 打法（modeCatalog.json 的 archetypes[].key），1 到 3 个 */
-  archetypes: string[];
-  /** 行情冷热五档（冰点、低迷、中性、活跃、高潮）各自：不做 / 轻仓 / 正常 */
-  regimes: ("off" | "light" | "normal")[];
-  /** 最多同时拿几只（1–5） */
-  max_holdings: number;
-  /** 每只最多几成（0.5–10） */
-  per_stock: number;
-  /** 亏多少卖（%）；null = 不另设，沿用打法原来的卖法 */
-  stop_loss: number | null;
-  /** 最多拿几天 */
-  max_hold: number;
-  /** 「再挑一挑」：modeCatalog.json 顶层 filters[] 里各组选的第几项（0 = 不限）；没选的组不写 */
-  filters?: { cap?: number; pos?: number; turnover?: number };
-  /** 每个打法各自对应的我的战法（向导建的副本）；改规矩时在这几条上加新版本，不另建 */
-  tactic_ids?: Record<string, string>;
-}
-export interface ModeVersion {
-  version: number; created_at: string; name: string; spec: ModeSpec; rules_text: string[]; rules: RuleLine[];
-  wizard?: WizardOptions;
-}
-/** origin：wizard = 三步向导建的；showcase:<内置模式 key> = 从内置模式定成我的；不写 = 规则编辑器建的 */
-export interface StoredMode { id: string; versions: ModeVersion[]; origin?: string }
+interface ModeVersion { version: number; created_at: string; name: string; spec: ModeSpec; rules_text: string[]; rules: RuleLine[] }
+interface StoredMode { id: string; versions: ModeVersion[] }
 export interface ModeRunSettings extends RunSettings { capital: number; contrast?:string }
 export interface ModeRunSummary {
   provenance?: RunSummary["provenance"];
@@ -108,22 +84,16 @@ export interface BookSummary {
   notes: string[];
   /** 最近一次从头重算：什么时候、为什么 */
   reset: { at: string; reason: string } | null;
-  /** 刚定下的模式正在算第一份计划（正式记录或预演）；算完清掉。没算出来看 error */
-  first_plan?: { state: "computing"; since: string } | null;
-  /** 定模式时 based_on 的下一个交易日已经开盘：按 based_on 收盘算的计划只作预演，不进实跑记录 */
-  preview?: PreviewPlan | null;
 }
-/** 预演：按某天收盘算的次日计划，不进实跑记录 */
-export interface PreviewPlan { based_on: string; plan: Json; computed_at: string; version: number }
 /** 回收区里的一个模式：模式本身、回测摘要、账本摘要、什么时候删的。报告文件和账本文件留在原处，清理时一起删 */
 interface TrashedMode { mode: StoredMode; runs: ModeRunSummary[]; book: BookSummary | null; deleted_at: string }
-export interface ModeStore { examples_error?: string | null; schema: 1; modes: StoredMode[]; runs: Record<string, ModeRunSummary[]>; books: Record<string, BookSummary>; trash: TrashedMode[] }
+interface ModeStore { examples_error?: string | null; schema: 1; modes: StoredMode[]; runs: Record<string, ModeRunSummary[]>; books: Record<string, BookSummary>; trash: TrashedMode[] }
 /**
  * 账本文件。schema 2（契约第 8、13 节）：Python 的账本状态升到 2（每笔佣金最低 5 元、现金分红单独记、科创板和北交所的手数），
  * 旧状态接不上；这里多了 `steps`（每个交易日一条流水：资金曲线的一个点加当天的买入、卖出、没买成、分红、风控）
  * 和 `calendar`（账本起点以来面板里真实有行情的交易日）。旧文件读到就从开始记账日重算。
  */
-export interface FrozenPlan {
+interface FrozenPlan {
   plan: Json; version: number; fingerprint: string; recorded_at: string | null;
   source: "legacy" | "replay" | "latest";
   snapshot?: string; engine?: string;
@@ -155,7 +125,7 @@ export interface ModeView {
 export const MAX_MODES = 20;
 /** 每个模式留最近多少次回测 */
 export const MAX_RUNS_PER_MODE = 20;
-/** 每个账本留最近多少个交易日的每日账本和流水（首次记下的计划 originals 不删，实跑记录另见 mode_records.ts） */
+/** 每个账本留最近多少个交易日的每日账本 */
 export const MAX_BOOK_DAYS = 250;
 /** 一次最多给多少个交易日留完整的每日账本（持仓表和次日计划）；更早的一次算到那天，只留每天的流水 */
 export const BOOK_STEP_DAYS = 20;
@@ -180,7 +150,7 @@ const runHold = (id: string) => `tactics/mode-run/${id}`;
 /** 取消模式回测的标记（用户范围） */
 const cancelFlag = (id: string, runId: string) => `tactics/mode-cancel/${id}/${runId}`;
 /** 一个账本同时只有一个进程在记：页面点的（本机 API 进程）和收盘后的定时任务（后台进程）互相看得到（用户范围） */
-export const bookHold = (id: string) => `tactics/book/${id}`;
+const bookHold = (id: string) => `tactics/book/${id}`;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const PRESET_ID_RE = /^[a-z][a-z0-9_]{0,39}$/;
@@ -198,12 +168,12 @@ function parseModes(body: string | null): ModeStore {
   };
 }
 
-export async function readModes(ctx: ServiceContext): Promise<ModeStore> {
+async function readModes(ctx: ServiceContext): Promise<ModeStore> {
   return parseModes((await userStore(ctx.dataRoot).docs.get("tactic-modes", "modes"))?.body ?? null);
 }
 
 /** 读 → 改 → 写是一次原子更新；`fn` 同步，抛错就不写 */
-export function mutateModes<T>(ctx: ServiceContext, fn: (s: ModeStore) => T): Promise<T> {
+function mutate<T>(ctx: ServiceContext, fn: (s: ModeStore) => T): Promise<T> {
   return userStore(ctx.dataRoot).docs.update("tactic-modes", "modes", (cur) => {
     const s = parseModes(cur);
     const result = fn(s);
@@ -211,13 +181,13 @@ export function mutateModes<T>(ctx: ServiceContext, fn: (s: ModeStore) => T): Pr
   });
 }
 
-export async function readBook(ctx: ServiceContext, id: string): Promise<BookFile | null> {
+async function readBook(ctx: ServiceContext, id: string): Promise<BookFile | null> {
   const doc = await userStore(ctx.dataRoot).docs.get("tactic-book", id);
   return doc ? (JSON.parse(doc.body) as BookFile) : null;
 }
 
-export const modeId = (v: unknown): string => (typeof v === "string" && UUID_RE.test(v) ? v : fail("模式不存在"));
-export async function settledAll(ctx: ServiceContext, id: string, runs: ModeRunSummary[]): Promise<ModeRunSummary[]> {
+const modeId = (v: unknown): string => (typeof v === "string" && UUID_RE.test(v) ? v : fail("模式不存在"));
+async function settledAll(ctx: ServiceContext, id: string, runs: ModeRunSummary[]): Promise<ModeRunSummary[]> {
   return (await settleRunLists(ctx, { [id]: runs }, runHold, readModes))[id]!;
 }
 
@@ -319,22 +289,20 @@ function refProblems(refs: RefInfo[]): string[] {
 // ---------------------------------------------------------------- 视图
 
 // 示例是随代码发布的只读定义。只将计算产物写到保留编号下，绝不往个人模式列表插入记录。
-export interface ExampleMode extends StoredMode { example: { key: string; description: string; settings: ModeRunSettings; prior_ids?: string[] } }
+interface ExampleMode extends StoredMode { example: { key: string; description: string; settings: ModeRunSettings; prior_ids?: string[] } }
 const EXAMPLES_HOLD = "tactics/examples";
 const definitions = JSON.parse(fs.readFileSync(new URL("../../../backtest/tactics/mode_presets.json", import.meta.url), "utf8")) as {
   settings: ModeRunSettings;
-  presets: { id: string; version: number; description: string; spec: ModeSpec; disclosure?: string }[];
-  /** 下线的内置模式：key、名字和下线前的最后一版。只用来认出旧链接，回「已下线」 */
-  retired?: { id: string; name: string; versions: number; note: string }[];
+  presets: { id: string; version: number; description: string; spec: ModeSpec }[];
 };
 const exampleSettings = definitions.settings;
-export function exampleId(id: string, version: number): string {
+function exampleId(id: string, version: number): string {
   // v8 自定义命名空间，与个人模式的 randomUUID (v4) 不相交，升级版本不串账。
   const h = crypto.createHash("sha256").update(`mode-example/${id}/${version}`).digest("hex");
   return `${h.slice(0,8)}-${h.slice(8,12)}-8${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`;
 }
-export const examples: ExampleMode[] = definitions.presets.map(({ id, version, description, spec }) => {
-  if (spec.strategies.some(s => s.ref.kind !== "preset")) throw new Error("内置模式只能引用内置战法");
+const examples: ExampleMode[] = definitions.presets.map(({ id, version, description, spec }) => {
+  if (spec.strategies.some(s => s.ref.kind !== "preset")) throw new Error("系统示例只能引用预设战法");
   // 旧地址只用于页面定位。读取报告和推进账本始终按原始 ID，不在版本间迁移资金或交易。
   const prior = version > 1 ? { prior_ids: Array.from({ length: version - 1 }, (_, i) => exampleId(id, i + 1)) } : {};
   return {
@@ -343,19 +311,6 @@ export const examples: ExampleMode[] = definitions.presets.map(({ id, version, d
     example: { key: id, description, settings: exampleSettings, ...prior },
   };
 });
-
-// 下线的内置模式各版编号 → 名字和说明。它们的旧账本、回测、实跑记录原样留着、不再读也不再列出；
-// 点到旧编号（旧链接 ?m=…）的读取一律回 mode_retired。
-const retiredIds = new Map<string, { key: string; name: string; note: string }>(
-  (definitions.retired ?? []).flatMap((r) => [r.id, ...Array.from({ length: r.versions }, (_, i) => exampleId(r.id, i + 1))]
-    .map((k) => [k, { key: r.id, name: r.name, note: r.note }] as const)));
-if (examples.some((m) => retiredIds.has(m.id) || m.example.prior_ids?.some((p) => retiredIds.has(p)))) throw new Error("下线的内置模式和现有的撞了编号");
-export const RETIRED_CODE = "mode_retired";
-/** 点名的是下线的内置模式（任一版的编号，或它的 key）就回 mode_retired */
-export function failIfRetired(id: unknown): void {
-  const hit = typeof id === "string" ? retiredIds.get(id) : undefined;
-  if (hit) fail(`「${hit.name}」已经下线：${hit.note}`, RETIRED_CODE);
-}
 
 async function modesView(ctx: ServiceContext, tactics: Store, presets: Preset[], problems: Record<string, string>) {
   // 缺行情时仍展示示例定义，页面回退到随包存档，先前的完整报告和账本保留在磁盘上。
@@ -384,12 +339,7 @@ async function modesView(ctx: ServiceContext, tactics: Store, presets: Preset[],
 
 // ---------------------------------------------------------------- 增删改
 
-/**
- * 校验并存一版模式（新建或在 `id` 上加一版）。`extra` 是向导选项和来历，跟着这一版存。
- * 规则编辑器的保存和三步向导的保存都走这里。
- */
-export async function saveModeSpec(ctx: ServiceContext, body: Json, signal: AbortSignal, extra: { wizard?: WizardOptions; origin?: string } = {}):
-  Promise<{ ok: false; errors: TacticError[] } | { ok: true; id: string; version: number }> {
+async function save(ctx: ServiceContext, body: Json, signal: AbortSignal) {
   const id = body.id === undefined || body.id === null ? null : modeId(body.id);
   if (!Number.isInteger(body.base_version) || Number(body.base_version) < 0) fail("缺少 base_version");
   const resolved = resolveMode(body.mode, await readStore(ctx), false);
@@ -411,11 +361,11 @@ export async function saveModeSpec(ctx: ServiceContext, body: Json, signal: Abor
   };
   const now = new Date().toISOString();
   const made: Omit<ModeVersion, "version"> = {
-    created_at: now, name: spec.name, spec, ...(extra.wizard ? { wizard: extra.wizard } : {}),
+    created_at: now, name: spec.name, spec,
     rules_text: Array.isArray(r.result.rules_text) ? (r.result.rules_text as unknown[]).map(String) : [],
     rules: Array.isArray(r.result.rules) ? (r.result.rules as RuleLine[]).map((x) => ({ section: String(x?.section ?? ""), text: String(x?.text ?? "") })) : [],
   };
-  const saved = await mutateModes(ctx, (store) => {
+  const saved = await mutate(ctx, (store) => {
     const existing = id ? store.modes.find((m) => m.id === id) : undefined;
     if (id && !existing) fail("这个模式已经不在了，刷新后再试");
     const have = existing?.versions.at(-1)?.version ?? 0;
@@ -423,18 +373,13 @@ export async function saveModeSpec(ctx: ServiceContext, body: Json, signal: Abor
     if (have !== body.base_version) fail("模式已经有更新的版本，刷新后再保存", "tactic_conflict");
     if (existing) { existing.versions.push({ version: have + 1, ...made }); return { id: existing.id, version: have + 1 }; }
     if (store.modes.length >= MAX_MODES) fail(`模式最多 ${MAX_MODES} 个，先删掉不用的`);
-    const created: StoredMode = { id: crypto.randomUUID(), versions: [{ version: 1, ...made }], ...(extra.origin ? { origin: extra.origin } : {}) };
+    const created: StoredMode = { id: crypto.randomUUID(), versions: [{ version: 1, ...made }] };
     store.modes.push(created);
     return { id: created.id, version: 1 };
   });
   // 在记账的模式改了规则：账本要从开始记账日重算，后台就开始
   if ((await readModes(ctx)).books[saved.id]?.enabled) startBookAdvance(ctx, saved.id, false);
-  return { ok: true as const, ...saved };
-}
-
-async function save(ctx: ServiceContext, body: Json, signal: AbortSignal) {
-  const r = await saveModeSpec(ctx, body, signal);
-  return r.ok ? { ...r, view: await tacticsView(ctx, {}, signal) } : r;
+  return { ok: true as const, ...saved, view: await tacticsView(ctx, {}, signal) };
 }
 
 /**
@@ -445,7 +390,7 @@ async function remove(ctx: ServiceContext, body: Json): Promise<void> {
   const id = modeId(body.id);
   if (await userCoord(ctx).held(runHold(id))) fail("这个模式正在回测，等它跑完（或先取消）再删", "tactic_busy");
   if (await userCoord(ctx).held(bookHold(id))) fail("这个模式的账本正在更新，等它记完再删", "tactic_busy");
-  await mutateModes(ctx, (store) => {
+  await mutate(ctx, (store) => {
     const mode = store.modes.find((m) => m.id === id);
     if (!mode) fail("这个模式已经不在了");
     store.modes = store.modes.filter((m) => m.id !== id);
@@ -457,7 +402,7 @@ async function remove(ctx: ServiceContext, body: Json): Promise<void> {
 
 async function restore(ctx: ServiceContext, body: Json): Promise<void> {
   const id = modeId(body.id);
-  const booking = await mutateModes(ctx, (store) => {
+  const booking = await mutate(ctx, (store) => {
     const item = store.trash.find((t) => t.mode.id === id);
     if (!item) fail("回收区里没有这个模式（可能已经到期清理了）");
     if (store.modes.length >= MAX_MODES) fail(`模式最多 ${MAX_MODES} 个，先删掉不用的再恢复`);
@@ -475,13 +420,12 @@ async function eraseFiles(ctx: ServiceContext, id: string): Promise<void> {
   const store = userStore(ctx.dataRoot);
   await store.files.removePrefix(`${RUNS_PREFIX}/${id}`);
   await store.docs.remove("tactic-book", id);
-  await removeRecords(ctx, id);
 }
 
 /** 在回收区里彻底删除：不等到期，模式、回测记录和账本现在就删，恢复不了 */
 async function purge(ctx: ServiceContext, body: Json): Promise<void> {
   const id = modeId(body.id);
-  await mutateModes(ctx, (store) => {
+  await mutate(ctx, (store) => {
     if (!store.trash.some((t) => t.mode.id === id)) fail("回收区里没有这个模式");
     store.trash = store.trash.filter((t) => t.mode.id !== id);
   });
@@ -493,7 +437,7 @@ const expired = (deletedAt: string, now: number): boolean => !(Date.parse(delete
 /** 回收区里到期的模式：从库里拿掉，连回测报告和账本文件一起删。没有到期的就不写盘 */
 export async function sweepModeTrash(ctx: ServiceContext, now = Date.now()): Promise<string[]> {
   if (!(await readModes(ctx)).trash.some((t) => expired(t.deleted_at, now))) return [];
-  const gone = await mutateModes(ctx, (store) => {
+  const gone = await mutate(ctx, (store) => {
     const out = store.trash.filter((t) => expired(t.deleted_at, now)).map((t) => t.mode.id);
     store.trash = store.trash.filter((t) => !out.includes(t.mode.id));
     return out;
@@ -510,12 +454,12 @@ async function modeTrashItems(ctx: ServiceContext): Promise<TrashItem[]> {
 }
 
 /** 今天（上海时区）的日期：开始记账日不能在未来 */
-export function todaySh(): string {
+function todaySh(): string {
   const sh = new Date(Date.now() + 8 * 3600_000);
   return sh.toISOString().slice(0, 10);
 }
 
-export function bounded(v: unknown, lo: number, hi: number, what: string, fallback: number): number {
+function bounded(v: unknown, lo: number, hi: number, what: string, fallback: number): number {
   if (v === undefined || v === null) return fallback;
   if (typeof v !== "number" || !Number.isFinite(v) || v < lo || v > hi) fail(`${what}要在 ${lo} 到 ${hi} 之间`);
   return v;
@@ -536,7 +480,7 @@ async function toggle(ctx: ServiceContext, body: Json): Promise<void> {
     commission = bounded(body.commission_bps, 0, 30, "佣金（万分之几）", 2.5);
     slippage = bounded(body.slippage_pct, 0, 2, "滑点（%）", 0.1);
   }
-  await mutateModes(ctx, (store) => {
+  await mutate(ctx, (store) => {
     if (!store.modes.some((m) => m.id === id)) fail("这个模式已经不在了");
     const have = store.books[id];
     if (!enabling) { if (have) have.enabled = false; return; }
@@ -567,7 +511,7 @@ const summaryOf = (r: StoredModeRun): ModeRunSummary => {
 };
 
 async function putSummary(ctx: ServiceContext, id: string, summary: ModeRunSummary): Promise<void> {
-  const dropped = await mutateModes(ctx, (store) => {
+  const dropped = await mutate(ctx, (store) => {
     const list = store.runs[id] ?? [];
     const at = list.findIndex((r) => r.run_id === summary.run_id);
     if (at >= 0) list[at] = summary; else list.push(summary);
@@ -664,27 +608,6 @@ async function startRun(ctx: ServiceContext, body: Json, example?: ExampleMode):
   })();
   inFlight.set(runId, job);
   return { run_id: runId, status: "running" };
-}
-
-/**
- * 三步向导保存后跑一次回测：近 12 个月、和账本同样的资金与费率，走同一套名额与占位。
- * 名额满了、这个模式正有回测在跑都不挡保存，把原因交回去。
- */
-export async function startDefaultModeRun(ctx: ServiceContext, id: string, money: { capital: number; commission_bps: number; slippage_pct: number },
-  range?: { start: string; end: string }): Promise<{ status: "running"; run_id: string } | { status: "skipped"; note: string }> {
-  try {
-    const r = await startRun(ctx, { id, settings: { ...exampleSettings, ...money, ...(range ? { range } : {}) } });
-    return { status: "running", run_id: r.run_id };
-  } catch (e) {
-    return { status: "skipped", note: e instanceof Error ? redact(e.message, 200) : "回测没起来" };
-  }
-}
-
-/** 一次模式回测的完整报告（战绩页的「历史回测」用）；文件不在是 null */
-export async function modeRunReport(ctx: ServiceContext, id: string, runId: string): Promise<{ summary: ModeRunSummary; report: Json | null } | null> {
-  if (!RUN_ID_RE.test(runId)) return null;
-  const run = await readReportCached<StoredModeRun>(ctx, runKey(modeId(id), runId)).catch(() => null);
-  return run ? { summary: summaryOf(run), report: run.report } : null;
 }
 
 async function findRun(ctx: ServiceContext, runId: string): Promise<StoredModeRun | null> {
@@ -809,7 +732,7 @@ async function runsOf(ctx: ServiceContext, body: Json): Promise<{ runs: ModeRunS
 type BookOutcome = { status: "ok" | "off" | "busy" | "error"; note: string; as_of?: string | null };
 
 async function patchBook(ctx: ServiceContext, id: string, patch: Partial<BookSummary>): Promise<void> {
-  await mutateModes(ctx, (store) => { const b = store.books[id]; if (b) store.books[id] = { ...b, ...patch }; });
+  await mutate(ctx, (store) => { const b = store.books[id]; if (b) store.books[id] = { ...b, ...patch }; });
 }
 
 /** 从 a（不含）到 b（含）之间的工作日。读不到面板目录时的退路：节假日交给 Python（它会落到之前最近的交易日），按返回的 as_of 去重 */
@@ -872,27 +795,20 @@ export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?
     if (!mode || !conf) return { status: "off", note: "模式不在了" };
     if (!conf.enabled) return { status: "off", note: "没有启用记账" };
     const version = mode.versions.at(-1)!;
-    const stop = async (reason: string): Promise<BookOutcome> => { await patchBook(ctx, id, { error: reason, updated_at: new Date().toISOString(), first_plan: null }); return { status: "error", note: reason }; };
+    const stop = async (reason: string): Promise<BookOutcome> => { await patchBook(ctx, id, { error: reason, updated_at: new Date().toISOString() }); return { status: "error", note: reason }; };
 
     const resolved = resolveMode(version.spec, await readStore(ctx), true);
     if (resolved.errors.length) return await stop(`账本没记：${resolved.errors.map((e) => e.message).join("；")}`);
     const status = await cachedPy(ctx, "panel_status", { timeoutMs: QUICK_TIMEOUT_MS, signal: opts.signal });
     if (!status.ok) return await stop(`账本没记：面板状态没读到（${why(status)}）`);
     const last = strOrNull(status.result.last);
-    // 盘中买卖的例子：从开始记账日起每个交易日都要有分钟线，缺哪天就等那天补齐（一年回测要的整年分钟线这里不要求）
-    const gap = example?.example.key === MINUTE_EXAMPLE_KEY ? minuteGap(status.result, conf.start) : null;
-    if (gap) {
-      const wait = minuteWaitNote(gap);
-      if (conf.pending !== wait) await patchBook(ctx, id, { pending: wait });
-      return { status: "off", note: wait };
+    const pending = example && exampleHistoryProblems(status.result)[example.example.key];
+    if (pending) {
+      if (conf.pending !== pending) await patchBook(ctx, id, { pending });
+      return { status: "off", note: pending };
     }
     if (!last) return await stop("账本没记：本机还没有算好的面板数据");
-    if (last < conf.start) {
-      // 刚定下、从下一个交易日起记的模式：不是出错，是还没到日子
-      const wait = firstRecordNote(conf.start);
-      if (conf.pending !== wait || conf.error) await patchBook(ctx, id, { pending: wait, error: null });
-      return { status: "off", note: wait };
-    }
+    if (last < conf.start) return await stop(`账本没记：面板只到 ${last}，还没到开始记账日 ${conf.start}`);
 
     const print = fingerprint(resolved.mode, conf);
     const bookSource = () => runProvenance(ctx, resolved.mode, { range: { start: conf.start, end: last },
@@ -922,7 +838,7 @@ export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?
         : book.mode_version !== version.version ? `${RESET_REASON}（模式从 v${book.mode_version} 改到 v${version.version}）`
         : book.start !== conf.start || book.capital !== conf.capital || book.commission_bps !== conf.commission_bps || book.slippage_pct !== conf.slippage_pct
           ? `${RESET_REASON}（初始资金、费率或开始记账日变了）`
-        : book.fingerprint !== print ? `${RESET_REASON}（引用的战法改过规则或启停变了）`
+        : book.fingerprint !== print ? `${RESET_REASON}（引用的战法启停变了）`
         : !late ? "行情快照已更新，账本已从开始记账日重算，首次留存的计划保留供核对"
         : `${late} 起的龙虎榜、分钟线或分红明细是后来才补到的（面板从那天起重算过），账本已从开始记账日按补齐后的数据重算`;
       reset = { at: new Date().toISOString(), reason: whyReset };
@@ -939,8 +855,7 @@ export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?
     };
     const persist = async () => {
       if ((await bookSource()).snapshot !== source.snapshot) throw new Error("行情快照已变动，请刷新账本后继续");
-      // 首次记下的计划不删：实跑记录要从第一天一直核对得上
-      trim(cur.days); trim(cur.steps); cur.originals = originals; cur.engine = source.engine;
+      trim(cur.days); trim(cur.steps); trim(originals); cur.originals = originals; cur.engine = source.engine;
       cur.snapshot = source.snapshot;
       cur.updated_at = new Date().toISOString();
       await userStore(ctx.dataRoot).docs.put("tactic-book", id, JSON.stringify(cur));
@@ -1015,14 +930,7 @@ export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?
       if (failed) return await stop(`账本没记完：${failed}`);
       break;
     }
-    // 新记下的计划、新一天的成交、重算出的不同，补进只追加的实跑记录
-    let added: ModeRecord[];
-    try {
-      added = await recordBook(ctx, id, cur, version.version, reset?.reason ?? conf.reset?.reason ?? "按当前数据重算后，和首次记下的不一样");
-    } catch (e) { return await stop(`实跑记录没写上：${e instanceof Error ? redact(e.message, 120) : "写入失败"}`); }
-    await patchBook(ctx, id, { error: null, pending: null, notes: resolved.notes, first_plan: null });
-    const onTime = added.filter((r) => r.kind === "plan" && r.body.late !== true);
-    if (onTime.length && planHook.recorded) await planHook.recorded(ctx, id, onTime).catch(() => { /* 提醒没发出去不挡记账 */ });
+    await patchBook(ctx, id, { error: null, pending: null, notes: resolved.notes });
     return { status: "ok", note: cur.as_of ? `「${version.name}」账本记到 ${cur.as_of}` : `「${version.name}」开始记账日之后还没有交易日`, as_of: cur.as_of };
   } catch (e) {
     const reason = e instanceof Error ? redact(e.message, 200) : "账本没记成";
@@ -1031,104 +939,16 @@ export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?
   } finally { await release().catch(() => { /* 占位到期自己会放 */ }); }
 }
 
-/** 还没记下第一条时的说法：Y 是下一趟 17:45 所在的交易日 */
-export const firstRecordNote = (day: string): string => `第一条记录在 ${day} 收盘后（约 17:45）记下`;
-
-/** 面板里最近一个已定稿的收盘日；面板还没有或读不到是 null */
-export async function panelLastDay(ctx: ServiceContext, signal?: AbortSignal): Promise<string | null> {
-  const status = await cachedPy(ctx, "panel_status", { timeoutMs: QUICK_TIMEOUT_MS, signal });
-  return status.ok ? strOrNull(status.result.last) : null;
-}
-
-/** 面板现有的整段（第一天到最后一天）；读不到是 null */
-export async function panelSpan(ctx: ServiceContext, signal?: AbortSignal): Promise<{ first: string; last: string } | null> {
-  const status = await cachedPy(ctx, "panel_status", { timeoutMs: QUICK_TIMEOUT_MS, signal });
-  const first = status.ok ? strOrNull(status.result.first) : null, last = status.ok ? strOrNull(status.result.last) : null;
-  return first && last ? { first, last } : null;
-}
-
-/**
- * 按 day 收盘算一份次日计划（从空仓起算，不带账本状态）：和账本记那一天用同一个程序、同一套规则，只是不写账本、不进实跑记录。
- * 定模式时已经开盘的预演、内置模式还没有记录时的预演都用它。
- */
-export async function previewPlan(ctx: ServiceContext, spec: ModeSpec, day: string, money: { capital: number; commission_bps: number; slippage_pct: number }, signal?: AbortSignal):
-  Promise<{ ok: true; plan: Json } | { ok: false; note: string }> {
-  const resolved = resolveMode(spec, await readStore(ctx), true);
-  if (resolved.errors.length) return { ok: false, note: resolved.errors.map((e) => e.message).join("；") };
-  const r = await py(ctx, {
-    action: "mode_book", mode: resolved.mode, start: day, as_of: day, capital: money.capital, commission_bps: money.commission_bps, slippage_pct: money.slippage_pct,
-    state: null, include_state: false,
-    ...await tacticContext(ctx, resolved.mode),
-  }, { timeoutMs: BOOK_STEP_TIMEOUT_MS, signal });
-  if (!r.ok) return { ok: false, note: why(r) };
-  const sim = isObj(r.result.sim) ? r.result.sim : null;
-  if (!sim || !isObj(sim.plan) || sim.as_of !== day) return { ok: false, note: `${day} 的计划没算出来（面板里没有这一天）` };
-  return { ok: true, plan: sim.plan };
-}
-
-const previewJobs = new Map<string, Promise<void>>();
-/** 后台算自己模式的预演，算完写进账本摘要；已经在算就不起第二个 */
-export function startPreview(ctx: ServiceContext, id: string, day: string): void {
-  const key = `${ctx.dataRoot}\u0000${id}`;
-  if (previewJobs.has(key)) return;
-  const job = (async () => {
-    const store = await readModes(ctx);
-    const mode = store.modes.find((m) => m.id === id);
-    const conf = store.books[id];
-    if (!mode || !conf) return;
-    const v = mode.versions.at(-1)!;
-    const out = await previewPlan(ctx, v.spec, day, conf).catch((e: unknown) => ({ ok: false as const, note: e instanceof Error ? redact(e.message, 160) : "没算出来" }));
-    await patchBook(ctx, id, out.ok
-      ? { preview: { based_on: day, plan: out.plan, computed_at: new Date().toISOString(), version: v.version }, first_plan: null }
-      : { first_plan: null, error: `预演没算出来：${out.note}` });
-  })().catch(() => undefined).finally(() => { previewJobs.delete(key); });
-  previewJobs.set(key, job);
-}
-
-/** 内置模式还没有实跑记录时的预演：按面板最近收盘日算一次，存在数据根的 tactics/previews 下（同一天、同一版只算一次） */
-const examplePreviewFile = (site: ServiceContext, id: string) => path.join(site.dataRoot, "tactics", "previews", `${modeId(id)}.json`);
-export function readExamplePreview(site: ServiceContext, id: string): PreviewPlan | null {
-  try {
-    const p = JSON.parse(fs.readFileSync(examplePreviewFile(site, id), "utf8")) as PreviewPlan;
-    return p && typeof p.based_on === "string" && isObj(p.plan) ? p : null;
-  } catch { return null; }
-}
-/** 算内置模式的预演（后台）；返回 true = 正在算 */
-export function startExamplePreview(site: ServiceContext, id: string, day: string): boolean {
-  const example = examples.find((m) => m.id === id);
-  if (!example) return false;
-  const have = readExamplePreview(site, id);
-  const version = example.versions.at(-1)!.version;
-  if (have && have.based_on === day && have.version === version) return false;
-  const key = `example\u0000${site.dataRoot}\u0000${id}`;
-  if (previewJobs.has(key)) return true;
-  const job = (async () => {
-    const { capital, commission_bps, slippage_pct } = exampleSettings;
-    const out = await previewPlan(site, example.versions.at(-1)!.spec, day, { capital, commission_bps, slippage_pct });
-    if (!out.ok) return;
-    const file = examplePreviewFile(site, id);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ based_on: day, plan: out.plan, computed_at: new Date().toISOString(), version } satisfies PreviewPlan));
-    fs.renameSync(tmp, file);
-  })().catch(() => undefined).finally(() => { previewJobs.delete(key); });
-  previewJobs.set(key, job);
-  return true;
-}
-
-/** 记完账以后的钩子：mode_views.ts 接上「明天的计划」提醒（本模块不反过来引用它） */
-export const planHook: { recorded: ((ctx: ServiceContext, id: string, plans: ModeRecord[]) => Promise<void>) | null } = { recorded: null };
-
 const bookJobs = new Map<string, Promise<void>>();
 /** 页面触发的账本更新（启用记账、改了规则、手动重算）：后台跑，立即返回。已经在更新就不起第二个 */
-export function startBookAdvance(ctx: ServiceContext, id: string, full: boolean): void {
+function startBookAdvance(ctx: ServiceContext, id: string, full: boolean): void {
   if (bookJobs.has(id)) return;
   const job = advanceBook(ctx, id, { full }).then(() => undefined, () => undefined).finally(() => { bookJobs.delete(id); });
   bookJobs.set(id, job);
 }
 /** 等本进程里后台的账本更新收尾（测试用） */
 export async function tacticModesIdle(): Promise<void> {
-  while (bookJobs.size || previewJobs.size) await Promise.allSettled([...bookJobs.values(), ...previewJobs.values()]);
+  while (bookJobs.size) await Promise.allSettled([...bookJobs.values()]);
 }
 
 /** 逐日流水表里的一行：资金曲线的一个点，加当天买了几笔、卖了几笔、几只没买成、分红多少、有没有触发风控 */
@@ -1145,8 +965,7 @@ async function bookGet(ctx: ServiceContext, body: Json) {
   let unavailable = false;
   if (example) {
     const status = await cachedPy(ctx, "panel_status", { timeoutMs: QUICK_TIMEOUT_MS });
-    // 账本只记到分钟线齐全的日子；从开始记账日到记到的那天之间缺了（比如分钟线被撤掉）就不拿出来
-    unavailable = !!minuteGap(status.ok ? status.result : {}, conf.start, conf.as_of ?? conf.start);
+    unavailable = !!exampleHistoryProblems(status.ok ? status.result : {})[example.example.key];
   }
   if (!conf || unavailable) return { book: null, dates: [] as string[], date: null, sim: null, steps: [] as Json[], step: null, calendar: [] as string[], full_dates: [] as string[] };
   const raw = await readBook(ctx, id);
@@ -1206,7 +1025,7 @@ async function compareModeBooks(ctx: ServiceContext, body: Json) {
 
 async function bookRefresh(ctx: ServiceContext, body: Json): Promise<void> {
   const id = modeId(body.id);
-  if (examples.some(m => m.id === id)) fail("内置模式由程序统一更新");
+  if (examples.some(m => m.id === id)) fail("系统示例由程序统一更新");
   const conf = (await readModes(ctx)).books[id];
   if (!conf?.enabled) fail("这个模式没有启用记账");
   startBookAdvance(ctx, id, body.full === true);
@@ -1247,19 +1066,19 @@ export async function tacticModeBooksJob(j: Pick<JobContext, "ctx" | "signal"> &
   if (j.signal.aborted) throw new Error("已取消");
   if (exampleIds.length) {
     try { notes.push(...await syncExamples(j.ctx, j.signal)); }
-    catch (e) { errors.push(e instanceof Error ? e.message : "内置模式更新失败"); }
+    catch (e) { errors.push(e instanceof Error ? e.message : "系统示例更新失败"); }
   }
   if (errors.length) throw new Error(errors.join("；"));
   return { messages: [], note: notes.join("；") || "没有要记的账本" };
 }
 
-// 回测使用滚动一年，示例账本从这一版第一次记账的信号日（面板最近收盘日）起、空仓开始，此后保留起点。
+// 回测使用滚动一年，示例账本从首次使用时最近 20 个交易日起算，此后保留起点。
 // 独占一个调度锁，串行预跑，给用户手动回测留一个并发位。同快照、同规则复用报告。
 // 页面请求只发起同步。定时任务传入取消信号，等待结果并把失败交给调度器重试。
 async function syncExamples(ctx: ServiceContext, signal?: AbortSignal): Promise<string[]> {
   const release = await userCoord(ctx).tryHold(EXAMPLES_HOLD);
   if (!release) {
-    if (signal) throw new Error("内置模式正在更新，请稍后重试");
+    if (signal) throw new Error("系统示例正在更新，请稍后重试");
     return [];
   }
   const key = EXAMPLES_HOLD + "/" + ctx.dataRoot;
@@ -1272,6 +1091,8 @@ async function syncExamples(ctx: ServiceContext, signal?: AbortSignal): Promise<
     if (!last || !first || await panelUpdating(ctx, status.result)) return;
     if (exampleHistoryProblem(status.result)) return;
     const problems = exampleHistoryProblems(status.result);
+    const start = (panelTradingDays(ctx, null, first, last) ?? weekdaysBetween(null, first, last)).slice(-BOOK_STEP_DAYS)[0];
+    if (!start) return;
     const tactics = await readStore(ctx);
     const errors: string[] = [];
     const sources = new Map<string, Awaited<ReturnType<typeof runProvenance>>>();
@@ -1280,25 +1101,19 @@ async function syncExamples(ctx: ServiceContext, signal?: AbortSignal): Promise<
       const { id } = example;
       const version = example.versions[0]!;
       const store = await readModes(ctx);
-      // 一年回测要整年的分钟线，不齐就不跑（旧工作台退回随包存档）；实跑账本只要从开始记账日起每天都有分钟线，够就照常建账、记计划
-      let yearRun = true;
-      if (problems[example.example.key]) {
-        const gap = minuteGap(status.result, store.books[id]?.start ?? last);
-        if (gap) {
-          const wait = minuteWaitNote(gap);
-          const book = store.books[id];
-          if (book?.enabled && book.pending !== wait) await patchBook(ctx, id, { pending: wait });
-          notes.push("「" + version.name + "」" + wait);
-          continue;
-        }
-        yearRun = false;
+      const pending = problems[example.example.key];
+      if (pending) {
+        const book = store.books[id];
+        if (book?.enabled && book.pending !== pending) await patchBook(ctx, id, { pending });
+        notes.push("「" + version.name + "」" + pending);
+        continue;
       }
       const latest = (await settledAll(ctx, id, store.runs[id] ?? [])).at(-1);
       const source = await runProvenance(ctx, resolveMode(version.spec, tactics, true).mode, exampleSettings);
       const fresh = latest?.status === "done" && latest.provenance?.signature === source.signature
         && latest.provenance.rule === source.rule && latest.range?.end === last;
       try {
-        if (yearRun && !fresh) {
+        if (!fresh) {
           const run = await startRun(ctx, { id, settings: exampleSettings }, example);
           await inFlight.get(run.run_id);
           const done = (await readModes(ctx)).runs[id]?.at(-1);
@@ -1306,16 +1121,11 @@ async function syncExamples(ctx: ServiceContext, signal?: AbortSignal): Promise<
           if (done.provenance?.snapshot !== source.snapshot) throw new Error("行情快照已变动，请重新同步");
         }
         sources.set(id, source);
-        // 实跑从这一版第一次记账的信号日起、空仓的新账户：这一版还没有实跑记录时，账本开始日就是面板最近收盘日，
-        // 不从更早倒推（倒推出来的持仓和盈亏不是实跑）。已经在记的不动，不能把账本拨回去。
-        const running = (await readRecords(ctx, id)).some((r) => r.kind === "plan");
-        const had = store.books[id];
-        if (had && !running && had.start !== last) await patchBook(ctx, id, { start: last, as_of: null });
-        if (!had) {
+        if (!store.books[id]) {
           const { capital, commission_bps, slippage_pct } = exampleSettings;
-          await mutateModes(ctx, s => {
+          await mutate(ctx, s => {
             s.books[id] ??= {
-              enabled: true, start: last, capital, commission_bps, slippage_pct, enabled_at: new Date().toISOString(),
+              enabled: true, start, capital, commission_bps, slippage_pct, enabled_at: new Date().toISOString(),
               mode_version: null, as_of: null, days: null, equity: null, day_pnl: null, total_pnl: null,
               total_pnl_pct: null, position_pct: null, holdings: null, updated_at: null, error: null, pending: null, notes: [], reset: null,
             };
@@ -1341,10 +1151,10 @@ async function syncExamples(ctx: ServiceContext, signal?: AbortSignal): Promise<
       else notes.push(out.note);
     }
     failure = errors.join("；") || null;
-    if (((await readModes(ctx)).examples_error ?? null) !== failure) await mutateModes(ctx, s => { s.examples_error = failure; });
+    if (((await readModes(ctx)).examples_error ?? null) !== failure) await mutate(ctx, s => { s.examples_error = failure; });
   })().catch(async (e: unknown) => {
-    failure = redact(e instanceof Error ? e.message : "内置模式更新失败", 200);
-    await mutateModes(ctx, s => { s.examples_error = failure; });
+    failure = redact(e instanceof Error ? e.message : "系统示例更新失败", 200);
+    await mutate(ctx, s => { s.examples_error = failure; });
   }).finally(async () => {
     await release();
     bookJobs.delete(key);
@@ -1363,7 +1173,6 @@ async function syncExamples(ctx: ServiceContext, signal?: AbortSignal): Promise<
 
 async function modesAction(ctx: ServiceContext, body: Json, signal: AbortSignal): Promise<unknown> {
   const withView = async () => ({ ok: true as const, view: await tacticsView(ctx, {}, signal) });
-  failIfRetired(body.id);
   switch (body.action) {
     case "mode_examples_sync": await syncExamples(ctx); return withView();
     case "mode_save": return save(ctx, body, signal);

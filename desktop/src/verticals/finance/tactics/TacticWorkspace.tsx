@@ -91,7 +91,7 @@ function Shelf({ props, cards, active }: { props: Props; cards: Card[]; active?:
     if (!entries.length) return null;
     return <section className="tw-group">
       <h3>{system ? <LockKeyhole size={15}/> : <UserRound size={15}/>}
-        {system ? "内置战法" : "我的战法"}<small>{entries.length} 条</small></h3>
+        {system ? "系统战法" : "我的战法"}<small>{entries.length} 条</small></h3>
       {entries.map(({ ast, ref, kind, valid }) => {
         const key = refKey(ref);
         return <button type="button" className="tw-item" key={key} aria-pressed={activeKey === key}
@@ -108,7 +108,7 @@ function Shelf({ props, cards, active }: { props: Props; cards: Card[]; active?:
       })}
     </section>;
   };
-  return <aside className="mw-shelf tw-shelf" aria-label="战法列表" id="trading-deck">
+  return <aside className="mw-shelf tw-shelf" aria-label="战法列表" id="trading-deck" data-tour="tactics">
     <button className="tw-mobile tw-button" ref={toggle} type="button" aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>
       <Library size={16}/>{expanded ? "收起战法列表" : "切换战法"} · {cards.length}
       {expanded ? <ChevronUp size={16}/> : <ChevronDown size={16}/>}
@@ -119,7 +119,7 @@ function Shelf({ props, cards, active }: { props: Props; cards: Card[]; active?:
           <button key={key} type="button" aria-pressed={search.filter === key}
             title={key === "selected" ? (props.draftName === undefined ? "当前模式中的战法" : "当前草稿中的战法") : undefined}
             onClick={() => onSearch({ ...search, filter: key })}>
-            {{ all: "全部", preset: "内置", mine: "我的", selected: "已选 " + refs.length }[key]}
+            {{ all: "全部", preset: "系统", mine: "我的", selected: "已选 " + refs.length }[key]}
           </button>)}
       </div>
       <label className="tw-search"><Search size={15}/>
@@ -251,7 +251,7 @@ function TacticPane({ card, props }: { card: Card; props: Props }) {
   const filled = refs.length >= MODE_MAX_STRATEGIES;
   const preset = ref.kind === "preset" ? view.presets.find(p => p.id === ref.id) : null;
   const editable = ref.kind === "tactic" && view.tactics.some(t => t.id === ref.id && t.version === ref.version);
-  const label = ref.kind === "preset" ? (preset?.archived ? "旧版内置战法" : "内置战法") : card.kind;
+  const label = ref.kind === "preset" ? (preset?.archived ? "旧版系统战法" : "系统战法") : card.kind;
   const blocked = !valid ? (ref.kind === "preset" ? "战法不可用" : "战法已停用")
     : draft && included ? "已在草稿" : draft && filled ? "草稿已满" : "";
   const summary = ruleSummaries(ast, rules.map(splitRuleText)).filter(Boolean).join(" · ");

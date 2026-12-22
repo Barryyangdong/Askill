@@ -256,7 +256,7 @@ export function BookComparison({ current, modes, open, toggle, hide, onOpen, cop
       {hide ? <p>隐私模式已隐藏模拟账本对照。</p>
         : books.length >= 2 ? <PairView books={books} current={current} onOpen={onOpen} />
         : <>
-          <p>{active ? "保留现有账本，复制规则后只改一项，方便观察差异。" : "先为两套个人模式分别开启每日模拟。内置模式可复制，内置模式的账本不参与对照。"}</p>
+          <p>{active ? "保留现有账本，复制规则后只改一项，方便观察差异。" : "先为两套个人模式分别开启每日模拟。系统示例可复制，示例账本不参与对照。"}</p>
           <div className="bc-actions">
             {copy && <Button size="sm" variant="secondary" icon={<Copy/>} onClick={() => copy(source)}>{active ? "复制这套，改一条规则" : "复制到我的模式"}</Button>}
             {modes.filter(m => !m.book?.enabled).map(m => <button className="bc-link" key={m.id} type="button" onClick={() => onOpen(m)}>去「{m.name}」设置 →</button>)}

@@ -752,10 +752,6 @@ T 日 = 任意一个交易日。
 
 `rank_cut_summary` 记录全期因排名落选的次数及展示次数。每个选股日每条战法最多保留门槛之后三只，整份最多 3000 条。只在模式路径分页明确传入 `trace:true,include_cuts:true` 时列入查询，落选行不进成交明细、导出或业绩分母。占位说明保留当时最多三只持仓。额度不足时列实际可用预算和最小起买成本。成交额排序的读数以亿元计。
 
-`trade_columns` / `trade_rows` 是逐笔成交表（战绩页「历史回测」和打法目录的内置模式共用）：每笔买进的一行，
-列依次是买入日、代码、名称、买价、卖出日、卖价、盈亏%、因为什么买（战法名 + 排序名次）、因为什么卖（卖出原因）；还没卖的卖出日、卖价、盈亏%、卖出原因是 null，
-面板缺口了结的有卖出日、没有卖价和盈亏%。按买入日、代码排。
-
 `attribution` 按跟踪截止时已平仓的正盈利统计笔数、盈利合计及最大的五笔。战法贡献独立按各战法含浮动盈亏的合计计算。早期报告没有逐笔聚合时不从分页样本推算。
 
 ### 报告
@@ -902,9 +898,6 @@ T 日 = 任意一个交易日。
         "order": 1, "code": "688000", "name": "…", "strategy": 0, "strategy_name": "首板（v3）", "strategy_id": "t_ab12",
         "strategy_version": 3, "event_date": "2026-12-03", "rank_in_strategy": 1, "rank_by": "amount", "rank_by_label": "成交额",
         "rank_dir": "desc", "rank_value": 63.3327, "rank_text": "按「成交额」从大到小排在该战法当天第 1 名",
-        "facts": [{"label": "连板", "text": "首板"}, {"label": "当天涨幅", "text": "+10.02%"}, {"label": "成交额", "text": "27.44 亿"},
-                  {"label": "换手", "text": "39.17%"}, {"label": "流通市值", "text": "73.4 亿"}, {"label": "近 20 个交易日涨幅", "text": "+52.75%"}],
-        "checks": [{"text": "收盘涨停：是", "reading": "是"}, {"text": "流通市值 < 200 亿元", "reading": "73.37 亿元"}],
         "buy_at": "开盘", "planned_amount": 40862.04, "themes": ["芯片"], "deferred": false, "note": null
       }],
       "holdings": [{
@@ -948,9 +941,6 @@ T 日 = 任意一个交易日。
 - `risk_triggered`：T 日收盘触发的风控，`{rule(第几条), action, value, text, sell[要卖的代码]}`。
 - `candidates` 候选票，`order` 是尝试买入的顺序。`rank_by*` / `rank_value` / `rank_text` 是排序依据；`planned_amount` 是按规则每只打算用的金额
   （不开仓时是 0；实际还受名额、同题材、剩余额度、现金、整手约束）；`deferred: true` 是更早选中、因停牌或涨停没买进、按战法的顺延规则再试的。
-  `facts` 是信号日（入选那天，`event_date`）收盘后的几项读数，固定顺序：连板（首板 / N 连板 / 没涨停）、当天涨幅、成交额（亿）、换手、流通市值（亿）、
-  近 20 个交易日涨幅，取不到的项不列；`checks` 是这条战法的个股条件逐条（`text` 和规则文字同一句），`reading` 是这只票信号日的读数，取不到写「缺数据」。
-  两项都在入选时算好存进样本记录（下划线开头的键，不进报告），顺延的票仍是入选那天的读数；账本状态只留还在等的候选的这两项。这一版以前的状态里没有，给空数组。
 - `holdings` 每只持仓的处理：`sell_conditions` 是这只票所属战法的卖出条件，带价位的给了具体价格（止损价、止盈价、按到 T 日为止最高价算的移动止损价，
   跨除权已换算成当前价格口径）；`type: "pending"` 表示已经定了明天开盘卖（风控、断板观察、跌停顺延下来的）。
   `days_left` 还能持有几个交易日，`latest_sell_date` 最晚卖出日——先用面板里的交易日，再往后用深交所官方交易日历（`side/calendar.json`，`backfill calendar` 刷新）；日历覆盖到的 `latest_sell_date_estimated` 是 `false`，没覆盖到的才按工作日推算并标 `true`（页面这时带上「约」）。这些价位是用户自己规则里的卖出条件，不是目标价。
@@ -960,25 +950,6 @@ T 日 = 任意一个交易日。
 
 Python 侧的纯函数（服务端也可以直接看这两个的签名）：`portfolio.book_days(mode, days, start, config=, starts=, capital=, state=, calendar=)`
 → `{"sim", "state", "steps"}`（`days` 是截至 T 日的面板日列表）；`portfolio.run_mode_days(mode, days, start, end, …)` → 报告正文。
-
-**实跑记录（服务端，`orchestrator/src/finance/mode_records.ts`；Python 不参与）**
-
-- 账本每次记完，服务端把新东西补进这个模式只追加的实跑记录（用户数据存储的记录流 `mode-records`，段名 = 模式编号；落在数据根的 `tactics/records/<模式>.jsonl`，只留在本机）。
-  每条 `{seq, kind, day, version, at, body, prev, hash}`，`hash` = sha256(键排序 JSON 的 `seq/kind/day/version/at/body/prev`)，`prev` 是上一条的 `hash`（第一条 `null`）。
-- `plan`：`originals` 里 `source = "latest"`（当天收盘后真记下的）的次日计划，`body = {plan, recorded_at, late, imported?, equity, snapshot?, engine?}`；
-  `late` = 记下时刻不早于下一个交易日 09:15（北京时间）。第一次补记时把以前留下的 `latest` 一并导入，标 `imported`。按规则倒推的（`replay` / `legacy`）不记。
-- `fill`：第一条计划那天之后、账本流水里有的交易日，`body` = 资金曲线那一点加 `buys / sells / skipped`（字段取自 `steps[]` 的 `*_list`）。
-- `correction`：账本重算后，已记的计划（出不出手、仓位上限、候选代码顺序、持仓代码）或成交（资金取整到元、买卖代码 @ 价格）和第一次记下的不一样，
-  另记一条 `{ref, target: "plan" | "fill", before, after, reason}`，原条目不动；同样的「改后」不重复记，改回去再记一条。
-- 因为要和实跑记录一直对得上，账本的 `originals`（首次记下的计划）不再按 250 个交易日裁掉；`days` / `steps` 照旧只留最近 250 个交易日。
-- 开始记账日在面板最后一天之后（三步向导存的模式从下一个交易日起记）：不是出错，账本摘要的 `pending` 写「从 <日> 收盘后开始记」。
-
-**三步向导生成的模式（服务端 `mode_views.ts` 的 `wizardSpec`）**
-
-- 每个选中的打法（`modeCatalog.json` 的 `archetypes[]`）复制成用户自己的一条战法：`stop_loss` 给了数就把卖法里的 `stop_loss` 换成这个百分比（没有就加上），留空沿用原卖法；
-  `hold_days = [最多拿几天]`、`default_hold` 同值；「再挑一挑」选了的组，把 `modeCatalog.json` 顶层 `filters[]` 里那一项的 `conditions` 原样追加到 `stock.items`（`stock.mode` 须是 `all`）。改规矩时在同一条战法上加新版本，不另建。
-- 模式：`tiers` 五档，依次是 `emotion_index < 20`、`< 40`、`< 60`、`< 80`、`>= 80`（从上往下先满足的生效），权重「正常」= `min(10, 最多只数 × 每只几成)`、「轻仓」减半、「不做」0；
-  `default_tier = 0`（情绪指数算不出来的日子休息；五档都选「不做」也允许存）。档位按信号日（记下计划那天）收盘的 `emotion_index` 判，买入在其后；`max_holdings`、`max_per_stock` 和每条打法的 `lot` 照向导；`pick_cap = 10`；多个打法 `take_order = "round_robin"`；`max_turnover_pct = null`。
 
 ## 9. 开仓管理读数（`open_gate`）
 

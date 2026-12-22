@@ -78,18 +78,7 @@ Both require a connected AI. Reports are saved in Research records. Historical p
 
 ## Trading modes
 
-The Modes home page asks one question: how do you usually trade short-term?
-
-- **Set up my mode**. Pick the style closest to yours (first board, board relay, riding the leader, next-day rebound after a failed board, dip buying on sell-off days, weak-to-strong). The page immediately shows a five-year checkup of trading that style every day: average per trade, share of winning trades and number of trading days, split by market temperature (freezing, weak, neutral, active, euphoric), with small samples flagged. Then set four rules in three steps: when to trade, what to buy, how to sell and how much to stake; the estimate on the right follows along and says it is a rough estimate. From the next close, the program records the next trading day's plan after each close (around 17:45) and never edits it; later data corrections are logged separately. There is no limit on how many modes you keep locally.
-- **Read a mode**. Three tabs: Today puts the verdict (trade or rest) in the largest type, with one line of reasons, the stocks that meet the rules (checks folded by default) and the simulated account's holdings and exits; Record shows the run record (no chart before 20 trading days) plus the formal historical backtest and every trade; Rules shows four plain sentences that expand into exact conditions. Editing the rules saves a new version; earlier versions keep their records.
-- **Built-in modes**. A few built-in modes record their plans every day for reference. Rerun on five years of data (2022–2026), none of them passed our own six gates, so all are marked "under observation"; the former freezing-point first-board mode lost 74.1% over five years and has been retired, and old links return to the Modes home page with the reason. Wujiang Wangyue · intraday uses the same layout: Today is the local intraday picker (refreshes every minute during the session while the page is in front), Record is the combined backtest, and Rules holds the four groups and "test this group alone".
-- **Check your own trades**. When you record or import a buy you can attach it to one of your modes; "Mine → Did I follow my rules" then checks it against the plan that mode recorded the trading day before, and the Holdings page shows that mode's exits. All of this is computed locally and never sent to AI.
-
-Plans, backtests and the simulated account are computed by the program from the rules, without AI. Each one names the mode and version and carries "past statistics do not predict future returns and are not investment advice"; there are no price targets.
-
-### Advanced: tactic library and rule editor
-
-The former trading-mode workbench lives under Modes → Advanced (`/modes/advanced`), where you switch between **Trading modes** and the **Tactic library**. Old addresses (`/modes` with old parameters, `/modes/report/…`) redirect there.
+Open Modes to switch between **Trading modes** and the **Tactic library**.
 
 - **Inspect a mode.** Filter the list on the left by System or Mine, then select a mode. The panel on the right lists only the tactics in that mode. Select one to see its budget per stock, priority and eligible market conditions. The other tabs show account limits and risk controls, backtest results and daily simulation.
 - **Build a mode.** Select **+ New mode** under My modes, or copy a read-only example. In the editor, select **Add tactics**, check the tactics you want and confirm the selection. Set budgets, priority and holding limits. Removing a tactic from a draft leaves it in the library and in any other modes using it.
@@ -100,7 +89,7 @@ The former trading-mode workbench lives under Modes → Advanced (`/modes/advanc
 
 On small screens, use **Switch mode** or **Switch tactic** to open the list.
 
-The same tactic can have a different budget in each mode. For example, 普跌日小振幅 uses 20% per stock in 情绪轮动模式, and a copy of the mode can change that. A standalone backtest uses a single tactic. A mode backtest accounts for the cash and holding slots shared across all its tactics.
+The same tactic can have a different budget in each mode. For example, 冰点换手首板 has a 30% budget per stock in 冰点首板模式 and 20% in 情绪轮动模式. A standalone backtest uses a single tactic. A mode backtest accounts for the cash and holding slots shared across all its tactics.
 
 Open Research → AI backtest to test ideas in a conversation. The program computes each mode's results from its rules. These backtests, simulated trades and plans stay out of AI, the trade journal and real holdings.
 
@@ -117,10 +106,11 @@ Quick setup lets you choose a template and adjust daily picks, holding period an
 
 Daily data can be downloaded on request. Check the detail page for minute data coverage. From a tactic report, start a mode with the exact version tested. Set exposure and the maximum number of holdings, save and run a separate account simulation. Cash, position limits and lot sizes can change the outcome. Simulated bookkeeping for personal modes is opt-in. No real orders are placed. Historical results do not predict future returns or constitute investment advice.
 
-**Explore two system examples** under System. Review the historical results and rules, then copy a read-only example to edit it. Each copy has its own backtests and simulated book.
+**Explore three system examples** under System. Review the historical results and rules, then copy a read-only example to edit it. Each copy has its own backtests and simulated book.
 
-- **情绪轮动模式** (version 3): on broad-rally days it buys stocks that hit limit-up, failed to hold it and still closed strong; on divergence days it buys stocks that opened high and then failed to hold limit-up; on broad-decline days it buys narrow-range stocks; otherwise it rests. Each of the three tactics adds at most two candidates per day; the account allows up to five candidates and five holdings, each allocated 20%. Over 2022–2026 the backtest returned +68.8% with a 27.8% maximum drawdown, above the 20% limit, so it is marked "watching". The three tactics were chosen after looking at 2022–2026, so the backtest is only a reference; only the live record from its start date counts. The former 冰点首板模式 lost 74.1% over the same five years and has been retired; its tactic 冰点换手首板 remains in the library.
-- **乌江望月 · 收盘版** models six tactics using public position snapshots. Select a market state to preview eligible tactics. Inspect a tactic's rules in the mode and its standalone curve in the library. Copies of the original 新高半路 example keep their rules.
+- **冰点首板模式** uses a single tactic. On days with at most 35 stocks closing at limit-up, it looks for first limit-ups with at least 5% turnover, excluding one-price boards and stocks that also closed at limit-up the previous trading day. It takes the top three by traded value and allocates 30% per stock, with up to three holdings. The simulation tries to enter at the next open. Starting on the trading day after entry, a close below limit-up triggers an attempted exit at the following open. The maximum holding period is ten trading days. A locked limit-down can delay an exit.
+- **情绪轮动模式** runs the first tactic, then two narrow-range screens for a broad decline or market divergence. Each of the latter two can add at most two candidates per day. The account allows up to five candidates per day and five holdings, each allocated 20%. No new positions are opened if no stocks qualify.
+- **乌江望月 · 多战法轮动** models six tactics using public position snapshots. Select a market state to preview eligible tactics. Inspect a tactic's rules in the mode and its standalone curve in the library. Copies of the original 新高半路 example keep their rules.
 
 | Share of stocks up at the close | Exposure cap for new entries | Eligible tactics and budget per stock |
 |---|---:|---|
@@ -179,14 +169,12 @@ The other sections answer "what happened in the market"; Mine answers "what does
 
 | Page | Answers | When |
 |---|---|---|
-| My stocks | What I follow and hold | Any time; one row per stock combining watchlist, holdings, reminder conditions and upcoming events; the top line shows my mode's latest plan |
-| Reminders | What I received and what I am waiting for | Received is the inbox for local reminders (the bell in the top bar opens it); Mine holds reminder conditions: write them after the close, get a reminder when one is hit intraday, judge them when due |
-| Trade records | What I did and how it went | Records lists every trade (one "Record a trade / Import fills" drawer across the app); Analysis puts conclusions first: personal report, P&L analysis, and entry-day conditions × P&L |
-| Did I follow my rules | Whether I stuck to my own rules | This week (within rules / outside rules / untagged: counts and realized P&L) → my bottom lines → trade-by-trade check (buys attached to a mode are checked against that day's plan) |
+| My stocks | What I follow and hold | Any time; one row per stock combining watchlist, holdings, observation conditions and upcoming events |
+| Observation conditions | What I am waiting for | Write tomorrow's conditions after the close; get a reminder when one is hit intraday; judge them when due |
+| Event calendar | What is coming up | Before the open or at the weekend: company events for my stocks, theme catalysts, major macro releases |
+| Trading journal | What I did and how it went | Log trades after the close; at the weekend see where the losses came from and whether you followed your plan |
 
-The event calendar moved to Today. Old addresses still work: the inbox `/inbox` opens Reminders · Received, and the journal's My setups, Personal report and P&L analysis open the matching new tabs; setups you wrote by hand are shown read-only at the bottom of "Did I follow my rules", with a link to turn them into a mode.
-
-My stocks decides which stocks the calendar checks; reminder-condition due dates appear on the calendar and are judged under Reminders · Mine. Conditions written from the stock page, watchlist cards, strategy picks or AI drafts are the same record and are judged in one place.
+My stocks decides which stocks the calendar checks; observation-condition due dates appear on the calendar and are judged on the Observation conditions page; the journal's "Did I follow the plan" compares trades with the conditions you wrote. Conditions written from the stock page, watchlist cards, strategy picks or AI drafts are the same record and are judged in one place.
 
 ## My stocks, research records
 
@@ -203,9 +191,9 @@ My stocks has three views: Overview combines watchlist, holdings, observation co
 
 Watchlist and portfolio drafts can also be transcribed by AI from screenshots or tables. **Review them and confirm before saving**; an upload never changes the ledger by itself. Selected content is sent to the current AI provider, so remove unrelated sensitive information first. Local temporary files are cleaned up after success, failure, or cancellation; keep the originals for checking. Local cleanup does not mean the model provider deletes content it has already received.
 
-## Reminder conditions
+## Observation conditions
 
-A reminder condition (under Mine → Reminders → Mine) is a note to your future self: what you are waiting to see, and when to come back. (It used to be called an observation condition or observation plan; in the ledger it is a criterion.)
+An observation condition is a note to your future self: what you are waiting to see, and when to come back. (It used to be called an observation plan; in the ledger it is a criterion.)
 
 - Write: stock, what to watch, review date (quick buttons for next trading day / one week / one month, counted in weekdays; adjust for holidays yourself), optionally linked to a thesis.
 - Let the program watch it (A-shares, optional): hits limit-up, hits limit-down, rises to, falls to, gain above, turnover above. While the intraday monitor is on, quotes are checked during the session; a hit marks the condition as met and sends a reminder. Stale or missing quotes are recorded as "cannot tell". A hit only confirms the reading; it does not mean your view was right.

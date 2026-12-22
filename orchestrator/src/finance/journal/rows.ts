@@ -12,15 +12,12 @@ import type { LedgerRecord } from "../../ledger.ts";
 import { PLAYBOOKS } from "./defs.ts";
 import { isJournalSymbol, type Episode } from "./episodes.ts";
 import { realDay } from "./num.ts";
-import type { ModeCheck } from "./mode_check_contract.ts";
 
 export interface Tag {
   id: string; symbol: string; name: string; trade_id: string; date: string;
   playbook: string | null; as_planned: boolean | null;
   planned_stop: number | null; planned_target: number | null; pnl_pct: number | null;
   note: string; planned_at: string; migrated_from: string;
-  /** 挂在哪个「我的模式」上；没挂是 null */
-  mode_id?: string | null;
   created_at: string; updated_at: string;
 }
 
@@ -35,7 +32,6 @@ export function tagOf(r: LedgerRecord): Tag {
     as_planned: typeof r.as_planned === "boolean" ? r.as_planned : null,
     planned_stop: num(r.planned_stop), planned_target: num(r.planned_target), pnl_pct: num(r.pnl_pct),
     note: str(r.note), planned_at: str(r.planned_at), migrated_from: str(r.migrated_from),
-    mode_id: str(r.mode_id) || null,
     created_at: str(r.created_at), updated_at: str(r.updated_at),
   };
 }
@@ -59,12 +55,7 @@ export interface JournalRow {
   episode: Episode | null;
   tag_id: string | null;
   playbook: string | null;
-  /** 按规矩 / 规矩外：挂了模式的由自动对账给（没法判是 null），没挂的是自己标的 */
   as_planned: boolean | null;
-  /** 挂在哪个「我的模式」上；没挂是 null */
-  mode_id?: string | null;
-  /** 自动对账的结果和依据；没挂模式（或期初持仓、补记）是 null。🔴 含买入金额，不进 AI */
-  mode_check?: ModeCheck | null;
   planned_stop: number | null;
   planned_target: number | null;
   /** 止损 / 目标是在买入日之后才写下的(在险资金口径会失真,页面标出来) */
@@ -93,22 +84,13 @@ export interface RowsResult {
 
 const newer = (a: Tag, b: Tag) => (a.updated_at !== b.updated_at ? a.updated_at > b.updated_at : a.id > b.id);
 
-/** 建仓那天的买入金额(成交价 × 股数,不含费用);期初持仓开的那一轮不核对,返回 null */
-export function entryAmount(ep: Episode): number | null {
-  if (ep.from_opening) return null;
-  const buys = ep.fills.filter((f) => f.type === "buy" && f.date === ep.first_buy);
-  return buys.length ? Math.round(buys.reduce((a, f) => a + f.price * f.shares, 0) * 100) / 100 : null;
-}
-
 /**
  * @param skippedTradeIds 不参与计算的流水 id → 原因(交易日志里列出的那些)
  * @param knownTradeIds 台账里现有的全部流水 id(区分「流水删了」和「那笔不参与计算」)
- * @param judge 挂了模式的那一轮按建仓那天自动对账(journal/mode_check.ts);不给就不判
  */
 export function buildRows(
   episodes: readonly Episode[], tags: readonly Tag[],
   skippedTradeIds: ReadonlyMap<string, string>, knownTradeIds: ReadonlySet<string>,
-  judge?: (ep: Episode, modeId: string) => ModeCheck | null,
 ): RowsResult {
   const byTrade = new Map<string, Episode>();
   for (const ep of episodes) for (const id of ep.trade_ids) byTrade.set(id, ep);
@@ -123,7 +105,7 @@ export function buildRows(
       if (!realDay(t.date)) { orphans.push({ id: t.id, symbol: t.symbol, why: "没有成交明细的补记要写日期" }); continue; }
       manual.push({
         key: t.id, kind: "manual", symbol: t.symbol, name: t.name, date: t.date, created_at: t.created_at, episode: null, tag_id: t.id,
-        playbook: t.playbook, as_planned: t.as_planned, mode_id: null, mode_check: null, planned_stop: t.planned_stop, planned_target: t.planned_target,
+        playbook: t.playbook, as_planned: t.as_planned, planned_stop: t.planned_stop, planned_target: t.planned_target,
         plan_late: false, plan_before_split: false, note: t.note, pnl_pct: t.pnl_pct, realized_pnl: null, hold_days: null,
       });
       continue;
@@ -148,13 +130,9 @@ export function buildRows(
   const rows: JournalRow[] = episodes.map((ep) => {
     const t = winner.get(ep.id) ?? null;
     const planDay = t && (t.planned_stop !== null || t.planned_target !== null) ? cnDay(t.planned_at) : null;
-    const check = t?.mode_id && judge && !ep.from_opening ? judge(ep, t.mode_id) : null;
     return {
       key: ep.id, kind: "episode", symbol: ep.symbol, name: ep.name || t?.name || "", date: ep.first_buy, created_at: ep.created_at, episode: ep,
-      tag_id: t?.id ?? null, playbook: t?.playbook ?? null,
-      // 挂了模式的买入由程序判定,不再看手标的
-      as_planned: check ? (check.verdict === "in" ? true : check.verdict === "out" ? false : null) : t?.as_planned ?? null,
-      mode_id: t?.mode_id ?? null, mode_check: check,
+      tag_id: t?.id ?? null, playbook: t?.playbook ?? null, as_planned: t?.as_planned ?? null,
       planned_stop: t?.planned_stop ?? null, planned_target: t?.planned_target ?? null,
       // 没记标注时间(旧数据)不算事后:不知道就不指控
       plan_late: planDay !== null && planDay > ep.first_buy,

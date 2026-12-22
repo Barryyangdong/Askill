@@ -65,8 +65,8 @@ test("宏观条目分三类：能对上题材的是题材催化，名单里的�
   assert.equal(groupOf(ev("2026-12-09", "criterion")), "ledger");
   assert.equal(badgeOf(m({ themes: [{ name: "光伏", limit_up: null }] })), "催化");
   assert.equal(badgeOf(m({ major: true })), "要事");
-  assert.equal(badgeOf(ev("2026-12-09", "criterion")), "提醒条件");
+  assert.equal(badgeOf(ev("2026-12-09", "criterion")), "观察条件");
   const src = read("pages/Calendar.tsx");
-  assert.match(src, /const DEFAULT_GROUPS: EventGroup\[\] = \["catalyst", "macro", "company"\]/, "其余宏观默认收起");
+  assert.match(src, /const DEFAULT_GROUPS: EventGroup\[\] = \["company", "catalyst", "macro", "ledger"\]/, "其余宏观默认收起");
   assert.match(src, /不代表会影响股价/);
 });

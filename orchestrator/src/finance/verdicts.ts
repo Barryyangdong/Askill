@@ -204,7 +204,7 @@ async function collectFacts(ctx: ServiceContext, items: { record: LedgerRecord; 
   if (cnSymbols.length > checked.length) gaps.push(`公告只查了前 ${SYMBOLS_MAX} 只 A 股,另有 ${cnSymbols.length - checked.length} 只没查`);
   for (const { record, since } of items) {
     const s = str(record.symbol);
-    if (!s) { byId.set(record.id, noFacts("", "这条提醒条件没写代码,没有可对照的公告")); continue; }
+    if (!s) { byId.set(record.id, noFacts("", "这条判据没写代码,没有可对照的公告")); continue; }
     if (!/^\d{6}$/.test(s)) { byId.set(record.id, noFacts("", "港股 / 美股目前没有逐只公告来源,请自己核对")); continue; }
     if (!envs.has(s)) { byId.set(record.id, noFacts(ANN_SOURCE, "超出本次查询上限,没查")); continue; }
     const got = envs.get(s);
@@ -282,10 +282,10 @@ export function verdictMessage(day: string, fresh: VerdictItem[], olderPending: 
     if (it.facts.length) lines.push(`  ${it.since} 以来公告 ${it.facts_total} 条,最近:${it.facts[0]!.date} ${it.facts[0]!.title.slice(0, 40)}`);
     if (it.facts_note) lines.push(`  ${it.facts_note}`);
   }
-  if (fresh.length > 10) lines.push(`另有 ${fresh.length - 10} 条,见「提醒」页`);
+  if (fresh.length > 10) lines.push(`另有 ${fresh.length - 10} 条,见「观察条件」页`);
   if (olderPending) lines.push(`另有 ${olderPending} 条早先到期、还没判`);
-  lines.push("到「提醒」页对照后,标记兑现与否");
-  return { title: `到复核日了 ${day}`, lines, link: "/observations?due=1", context: { type: "criteria", refs: fresh.map(it => ({id:it.id,date:it.due})) }, dedupeKey: `verdict_due:${day}` };
+  lines.push("到「观察条件」页对照后,标记兑现与否");
+  return { title: `判据到期 ${day}`, lines, link: "/observations?due=1", context: { type: "criteria", refs: fresh.map(it => ({id:it.id,date:it.due})) }, dedupeKey: `verdict_due:${day}` };
 }
 
 export async function verdictDue(j: JobContext): Promise<JobResult> {
@@ -293,10 +293,10 @@ export async function verdictDue(j: JobContext): Promise<JobResult> {
   const notified = new Set(prev.notified ?? []);
   const recs = await ledgerList(j.ctx);
   const due = dueCriteria(recs.criterion ?? [], j.day);
-  if (!due.length) return { messages: [], note: "没有到复核日的提醒条件" };
+  if (!due.length) return { messages: [], note: "没有到期的判据" };
   // 手动「立即运行」列出全部到期没判的;定时只报新到期的,免得同一条天天推
   const fresh = j.manual ? due : due.filter((r) => !notified.has(keyOf(r)));
-  if (!fresh.length) return { messages: [], note: `没有新到复核日的提醒条件(还有 ${due.length} 条到期没判)` };
+  if (!fresh.length) return { messages: [], note: `没有新到期的判据(还有 ${due.length} 条到期没判)` };
 
   const r = await verdictReview(j.ctx, { refresh: "1" }, j.signal, j.now);
   const freshIds = new Set(fresh.map((x) => x.id));

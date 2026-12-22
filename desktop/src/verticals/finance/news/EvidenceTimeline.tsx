@@ -28,7 +28,7 @@ function Checks({code,day}:{code:string;day:string}){
   <div><h3>当前观察记录 · 复核日</h3>{checks.isError?<p>观察记录读取失败</p>:!checks.data?<p>正在核对…</p>:!items.length?<p>此代码尚无关联观察。</p>:items.map(r=><details key={r.id}><summary>{String(r.title)} · {String(r.review_by||"未设日期")}</summary>
    <p className="break-words">{String(r.statement??"")}</p>
    <Link className="link mr-3" to={`/research?symbol=${code}#observation-${encodeURIComponent(r.id)}`}>原记录</Link>
-   {!!r.review_by&&<Link className="link" to={`/observations?${new URLSearchParams({ tab: "mine", kind: "thesis", object: r.id, due: String(r.review_by) })}`}>定位复核日</Link>}</details>)}
+   {!!r.review_by&&<Link className="link" to={`/calendar?kind=thesis&object=${encodeURIComponent(r.id)}&due=${encodeURIComponent(String(r.review_by))}`}>定位复核日</Link>}</details>)}
    <p className="hint">按股票代码匹配，是否影响原判断由你核对。</p></div></div>;
 }
 export function EvidenceTimeline({item:f,items}:{item:DeskItem;items:DeskItem[]}){

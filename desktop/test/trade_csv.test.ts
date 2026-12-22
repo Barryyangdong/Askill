@@ -121,12 +121,11 @@ test("导入走后端整批写入,带回新视图直接拼持仓数据(不再多
 
 test("界面:导入面板挂在「记一笔」下面;本机解析不走 AI;数字列、检查结果、输入框在隐私模式下都遮", () => {
   const page = fs.readFileSync(new URL("../src/verticals/finance/pages/Portfolio.tsx", import.meta.url), "utf8");
-  const entry = fs.readFileSync(new URL("../src/verticals/finance/components/TradeEntry.tsx", import.meta.url), "utf8");
   const ui = fs.readFileSync(new URL("../src/verticals/finance/components/TradeCsvImport.tsx", import.meta.url), "utf8");
   const be = fs.readFileSync(new URL("../src/verticals/finance/lib/backend.ts", import.meta.url), "utf8");
-  assert.ok(entry.indexOf("<TradeCsvImport") > entry.indexOf(">记一笔</h3>"), "和记一笔在同一个抽屉里");
-  assert.match(page, /<TradeEntry /, "持仓页打开全站同一个「记一笔 / 导入成交单」抽屉");
-  assert.match(entry, /<TradeCsvImport inline method=\{method\} hide=\{hide\}/);
+  assert.ok(page.indexOf("<TradeCsvImport") > page.indexOf(">记一笔</h3>"), "放在记一笔下面");
+  assert.ok(page.indexOf("<TradeCsvImport") < page.indexOf(">持仓明细</h3>"));
+  assert.match(page, /<TradeCsvImport method=\{method\} hide=\{hide\}/);
   assert.match(page, /导入前的原文件备份在数据目录的 <span className="font-mono">\{imported\.backup\}<\/span>/);
   assert.match(ui, /\{r\.record \? p\(detailOf\(r\.record\)\) : ""\}/, "数字列遮");
   assert.match(ui, /\{show\(s\.text\)\}/, "检查结果里夹着的股数遮");

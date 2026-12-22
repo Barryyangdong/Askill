@@ -21,8 +21,8 @@ The product UI is in Chinese.
 - **Traders**: the repository ships profiles of 23 traders: how they talk, the order in which they check a stock, their setups, and public cases. The lobby shows each one's stance today and where they disagree on the same stock; inside a trader's room you can have them read the market, look at a stock, or chat. The stock page and drawer can ask them about that stock too. Everything is AI simulation, not the trader's own words. [Methods and public sources](../mentor-method-sources.md)
 - **Player Analysis**: compare competition standings and disclosed holdings by trading day, see what the leading and trailing groups hold, and who added or exited.
 - **Company research**: six-stage research for A-shares, Hong Kong, and US stocks (profile → financials → expectations → valuation → risk → report), with sourced raw data and derived figures that keep their formulas; plus bull/bear debate, event studies, and backtests described in plain language.
-- **Modes**. Pick the trading style closest to yours and set four rules in three steps: when to trade, what to buy, how to sell and how much to stake. After each close the program records the next trading day's plan under those rules (never edited afterwards) and shows a simulated account's run record and a historical backtest. You can also follow a few built-in modes. The rule editor and tactic library live under Advanced. Simulations never place orders; past statistics do not predict future returns and are not investment advice. For conversational testing, open Research → AI backtest. [Modes](research_en.md#trading-modes)
-- **Trade records and "Did I follow my rules"** (under Mine): each trade is matched to the sentiment tier and board position on its entry day; win rates by setup and by whether you stayed within your rules; a weekly summary, your bottom lines and a trade-by-trade check. Local only, never sent to AI.
+- **Trading modes**. Open Modes to switch between Trading modes and the Tactic library. Filter the list by System or Mine. Select a mode to inspect its tactics, position limits, risk controls, backtest and daily simulation. Copy a read-only example or use the plus button under My modes to start from scratch. The library offers 20 presets. Test a tactic on its own, then add it to a mode or draft. Simulations never place orders. For conversational testing, open Research → AI backtest. [Trading modes](research_en.md#trading-modes)
+- **Trade journal**: each trade is matched to the sentiment tier and board position on its entry day; win rates by setup and by whether you followed the plan; rule checks. Local only.
 - **Scheduled reminders**: pre-market brief, closing summary, watchlist changes, and due criteria, pushed to system notifications or Feishu, WeCom, or DingTalk groups.
 - **Data layer**: 204 data endpoints in 35 layers, 15 of them for short-term work. Runs on Windows, macOS, and Linux, or on a cloud computer opened through a link with an access token.
 
@@ -32,11 +32,11 @@ The sidebar has **7 primary sections**; settings, tasks and reminders are global
 
 <table>
 <tr><th nowrap>Section</th><th nowrap>Related features</th></tr>
-<tr><td nowrap>Today</td><td>Watch, personal watch, market news, event calendar; related: watch replay, today at a glance</td></tr>
+<tr><td nowrap>Today</td><td>Watch, personal watch, market news; related: watch replay, today at a glance</td></tr>
 <tr><td nowrap>Review</td><td>Market overview, themes, AI interpretation (with next-day checks), history and statistics</td></tr>
-<tr><td nowrap>Modes</td><td>Modes (my modes, built-in modes, daily plans, run records); related: Advanced (tactic library, rule editor)</td></tr>
+<tr><td nowrap>Modes</td><td>Trading modes (simulated accounts, tactics, reports, daily plans)</td></tr>
 <tr><td nowrap>Stocks</td><td>Stock page (quotes, research, bull/bear debate)</td></tr>
 <tr><td nowrap>Research</td><td>Industry chains (with industry signals), AI backtest, library (reports and research notes)</td></tr>
 <tr><td nowrap>Traders</td><td>Hot-money traders, competition players</td></tr>
-<tr><td nowrap>My</td><td>My stocks, reminders, trade records, rule check (did I follow my rules)</td></tr>
+<tr><td nowrap>My</td><td>My stocks, trade journal, observation conditions, calendar</td></tr>
 </table>

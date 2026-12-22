@@ -135,13 +135,10 @@
 - 没搬、本地不适用：AI 名额按任务种类分开算（f8548155，本地没有名额机制）、顶栏单一实底按钮（8763ffb0，本地页头本来只有一个实底按钮）、iPad 顶部导航选中线（87c94d87，本地没有顶部导航）、「游资」栏目名上的 AI 角标（9e82caf9，网站推广样式）。
 - 反方向：本地 0777444e（Codex 结构化输出改严格模式，`strict_schema.ts`）网站版原来没有，这次一并补到网站版，网站版 `docs/web/askill-sync` 推进到这次合并后的本地 main。
 
-## 2026-12-22 模式重做、日志并进「我的」（分支 port/modes-mine-redo，搬自网站版）
-- 范围：网站版 `origin/main..modes/redo`（078c67f5 之后的 88 个非合并提交）按补丁逐处搬，品牌保持「短线王」，版本 2.23.0。详见 `worklog/modes-mine-redo-done.md`。
-- 模式：首屏（选打法 → 五年体检）、模式页（今天 / 战绩 / 规矩）、三步向导，代码在 `desktop/src/verticals/finance/modes/`；后端视图 `modes_home` / `mode_today` / `mode_record` / `mode_rules` 和 `my_modes` 的 `wizard_load` / `wizard_save` / `adopt`（`orchestrator/src/finance/mode_views.ts`），实跑记录只追加带哈希链（`mode_records.ts`，数据根 `tactics/records/<模式>.jsonl`）；打法目录 `backtest/tactics/catalog.py` 由 `scripts/build_mode_catalog.py` 生成前后端两份 `modeCatalog.json`。内置模式换阵容：情绪轮动第 3 版观察中，冰点首板模式下线（后端回 `mode_retired`，前端跳回首屏）。原工作台在 `/modes/advanced`。17:50 新定时任务 `mode_plan_notice`。
-- 我的：侧栏「我的」= 我的票 / 提醒（`pages/Reminders.tsx`，收到的 / 我设的）/ 交易记录（记录、分析）/ 守规矩了吗（`/journal/plans`）；事件日历挪进「今日」；全站「记一笔 / 导入成交单」抽屉 `components/TradeEntry.tsx`；`journal_tag` 多 `mode_id`，挂了模式的买入按前一交易日计划自动核对（`journal/mode_check.ts`），持仓按模式卖法（`journal/mode_sell.ts`，视图 `mode_holdings`）。这几页都不调 `useAiPage`；模式页只登记内置模式的规矩。
-- 和网站版的差别：没有会员、名额、锁最近 3 个交易日、访客、埋点、`openToFreeAccounts`、运维命令 `ops modes examples`、使用引导和网站更新日志；我的模式本机不限个数；盘中版「今天」用本机盘中选股（网站版写「后续版本」）；本地没有资讯台和顶部导航，事件日历放「今日」，「市场资讯」照旧。
-- 发版前又搬了网站版 2.32.1–2.32.4 的修正（向导连点、乌江收盘版按开始记账日起的分钟线记实跑、确认屏止损只写一条、高级页改叫内置），本地另修盘中版一屏只说一遍免责；详见 worklog。网站版 `078c67f5..cde9bfc4`（PR #66–#70）到这里全部核过，没搬的只有会员、运维命令和网站版本号提交。
-- 检查：orchestrator 2537 例 2517 过、20 跳过、0 失败，typecheck、lint 干净；desktop 1402 例全过，打包通过；Python 2376 例全过，mypy 无问题。本机起服务逐页自查过（向导、模式三个页签、「我的」四项、旧地址、高级页、盘中版）。
+## 2026-12-22 模式重做和「我的」整合撤回（v2.24.0）
+- 2.23.0（PR #66，合并 `11b5d2a1`）搬来的网站版模式重做和「我的」整合，仓库主人看过效果后不满意，当天撤回；网站版同时撤回到 2.31.5 的样子（网站 2.33.0）。代码回到 `7846e005`（2.22.0 加 5 个搬自网站版、和模式无关的修复），v2.23.0 的标签和正式版留在历史里。
+- 撤回时发现：搬运通达信名称截断那次（`7846e005`）误把 `desktop/src/verticals/finance/journal/ModesTab.tsx`（交易日志「我的打法」页签）一起删了；2.23.0 的新页面不再用它，所以当时没暴露。2.24.0 从 2.22.0 原样恢复。
+- 改版的设计、实现和检查记录都在 `8c5b6980..11b5d2a1` 的历史里（工作记录 `docs/handoff/worklog/modes-mine-redo-done.md` 在 `11b5d2a1` 里能看到），要再做先从那里看起。
 
 ## 用户的偏好（项目主人是产品经理，用中文沟通）
 - 界面气质：扁平、极简、高级、有科技感、带一点炫酷，参考苹果和谷歌的克制；不要 AI 味（渐变铺色、光晕堆叠、emoji、胶囊按钮、仪表盘或粒子装饰、营销腔文案）。详见 `design-brief.md`。

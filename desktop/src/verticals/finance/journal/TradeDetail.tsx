@@ -14,7 +14,6 @@ import {
 import { Tile, Tiles } from "./bits";
 import { EnvCell } from "./cells";
 import { AppendFill, ManualEditor, TagEditor, type Act } from "./forms";
-import { verdictOf } from "./PlanReview";
 import type { Load } from "./useJournal";
 
 type Ready = Extract<JournalView, { available: true }>;
@@ -54,7 +53,7 @@ export function TradeDetail({ r, v, env, hide, act, onDone }: { r: JournalRow; v
   const withDiv = withDividends(ep);
   const drop = async () => {
     if (!r.tag_id) return;
-    const ask = r.kind === "manual" ? "删掉这条补记？删了不能恢复。" : "清掉这笔交易的标注（打法、按不按规矩、备注、止损）？成交流水不受影响。";
+    const ask = r.kind === "manual" ? "删掉这条补记？删了不能恢复。" : "清掉这笔交易的标注（打法、按计划、备注、止损）？成交流水不受影响。";
     if (!window.confirm(ask)) return;
     setMsg("");
     try { await act({ action: "delete_tag", id: r.tag_id }); if (r.kind === "manual") onDone?.(); } catch (err) { setMsg(err instanceof Error ? err.message : String(err)); }
@@ -103,7 +102,7 @@ export function TradeDetail({ r, v, env, hide, act, onDone }: { r: JournalRow; v
           </table>
           <div className="mt-2 space-y-1 text-micro text-2">
             {ep.dividends > 0 && (
-              <p>这一轮到账现金分红 {hideIf(hide, money(ep.dividends))} 元，没算进上面的盈亏（和持仓页同口径）。除权让卖价变低，
+              <p>这一轮到账现金分红 {hideIf(hide, money(ep.dividends))} 元，没算进上面的盈亏（和「我的股票」同口径）。除权让卖价变低，
                 {withDiv !== null ? <>算上分红是 <b className={tone(withDiv)}>{hideIf(hide, moneySigned(withDiv))}</b> 元。</> : "卖完后算上分红再看。"}</p>
             )}
             {ep.has_split && <p>中间有送转：股数按比例变，总成本不变。</p>}
@@ -117,12 +116,8 @@ export function TradeDetail({ r, v, env, hide, act, onDone }: { r: JournalRow; v
         <p><span className="text-3">当时情绪 </span><EnvCell e={e} env={env} /></p>
         <p><span className="text-3">当时板位 </span><span className="text-2">{env.state === "loading" ? "…" : boardText(e)}</span></p>
         <p><span className="text-3">打法 </span><span className="text-1">{r.playbook ?? "没填"}</span>
-          {!r.mode_check && r.as_planned === false && <span className="ml-2 text-warning">规矩外</span>}
-          {!r.mode_check && r.as_planned === true && <span className="ml-2 text-2">按规矩</span>}</p>
-        {r.mode_check && (() => { const m = verdictOf(r); return (
-          <p><span className="text-3">模式 </span><span className="text-1">{r.mode_check.mode_name ?? "已删的模式"}{r.mode_check.version ? ` 第 ${r.mode_check.version} 版` : ""}</span>
-            <span className={cn("ml-2", m.tone)}>{m.text}</span>{m.why && <span className="ml-1 text-3">（{m.why}）</span>}</p>
-        ); })()}
+          {r.as_planned === false && <span className="ml-2 text-warning">计划外</span>}
+          {r.as_planned === true && <span className="ml-2 text-2">按计划</span>}</p>
         {(r.planned_stop !== null || r.planned_target !== null) && (
           <p><span className="text-3">计划 </span>止损 {r.planned_stop === null ? "没写" : hideIf(hide, String(r.planned_stop))}
             {r.planned_target !== null && ` · 目标 ${hideIf(hide, String(r.planned_target))}`}
@@ -142,10 +137,10 @@ export function TradeDetail({ r, v, env, hide, act, onDone }: { r: JournalRow; v
             <Trash2 className="h-3.5 w-3.5" />{r.kind === "manual" ? "删掉这条补记" : "清掉标注"}
           </Button>
         )}
-        <span className="text-micro text-3">成交要改要删去「我的票」持仓页的交易流水。</span>
+        <span className="text-micro text-3">成交要改要删去「我的股票」的交易流水。</span>
       </div>
       {msg && <p role="status" className="text-destructive err-icon">{msg}</p>}
-      {editing === "tag" && <TagEditor row={r} playbooks={v.playbooks} modes={v.my_modes ?? []} hide={hide} act={act} onDone={() => setEditing(null)} />}
+      {editing === "tag" && <TagEditor row={r} playbooks={v.playbooks} hide={hide} act={act} onDone={() => setEditing(null)} />}
       {editing === "manual" && <ManualEditor row={r} playbooks={v.playbooks} act={act} onDone={() => setEditing(null)} />}
       {editing === "fill" && <AppendFill row={r} today={v.today} hide={hide} act={act} onDone={() => setEditing(null)} />}
     </div>

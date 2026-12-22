@@ -4,7 +4,6 @@ import { backend } from "@/lib/backend";
 import { encodeImportFiles, positionValues, type ImportResult, type PositionValues } from "@/lib/importPositions";
 import { ImportSteps } from "./ImportSteps";
 import { GlassCard } from "@/components/ui/GlassCard";
-import { Button } from "@/components/ui/Button";
 import { hideIf, maskPrivateText } from "@/lib/privacy";
 
 /** `hide`：隐私模式，由持仓页传进来（SSR 测试拿不到 usePrivacyMode 的状态） */
@@ -42,7 +41,7 @@ export function PositionImport({ onFill, existingCodes, hide }: { onFill: (value
       const values = positionValues(result.drafts[index]!.fields);
       if (existingCodes.includes(values.symbol)) throw new Error("该代码已有持仓。截图可能是总持仓，不能直接叠加；请先核对现有流水，再手动记一笔。");
       onFill(values);
-      setError(""); setNotice("已填入「记一笔」的期初持仓表单。补齐建仓日期后，点击「记录」才会保存。");
+      setError(""); setNotice("已填入下方期初持仓表单。补齐建仓日期后，点击「记录」才会保存。");
     } catch (e) { setError(e instanceof Error ? e.message : "草稿无效，请手动录入。"); }
   };
 
@@ -59,10 +58,10 @@ export function PositionImport({ onFill, existingCodes, hide }: { onFill: (value
           onChange={e => { setFiles(Array.from(e.target.files ?? [])); setResult(null); setError(""); setNotice(""); }}
           className="mt-1 block w-full min-w-0 rounded border border-border p-2 text-xs" />
       </label>
-      <Button disabled={busy || !files.length} onClick={transcribe}
-        icon={busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}>
-        {busy ? "正在转写" : "生成核对草稿"}
-      </Button>
+      <button type="button" disabled={busy || !files.length} onClick={transcribe}
+        className="inline-flex items-center gap-2 rounded-lg bg-selected px-4 py-2 text-sm text-1 disabled:opacity-50">
+        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} {busy ? "正在转写" : "生成核对草稿"}
+      </button>
       {busy && <button type="button" onClick={cancel} className="rounded border border-border px-3 py-2 text-sm">取消转写</button>}
     </div>
     <p className="mt-2 text-xs text-muted-foreground">每批最多 10 份，单份 8 MB、合计 20 MB。Excel 请先导出为 CSV；PDF 资料归档请使用「我的研报」。</p>
@@ -70,7 +69,7 @@ export function PositionImport({ onFill, existingCodes, hide }: { onFill: (value
     {notice && <p role="status" className="mt-3 text-sm">{notice}</p>}
     {result && <div className="mt-4 space-y-3" aria-live="polite">
       {result.warnings.map((w, i) => <p key={i} className="text-sm text-muted-foreground">转写提示：{hide ? maskPrivateText(w) : w}</p>)}
-      {!result.drafts.length && <p className="text-sm">没有可用草稿。请换一份清晰文件，或到「记一笔」手动填写。</p>}
+      {!result.drafts.length && <p className="text-sm">没有可用草稿。请换一份清晰文件，或在下方手动填写。</p>}
       {result.drafts.map((draft, i) => <div key={`${result.batch}-${i}`} className="rounded-lg border border-border p-3">
         <p className="break-all text-xs text-muted-foreground">草稿 {i + 1} · 来源：{hideIf(hide, draft.source_file)}</p>
         <dl className="mt-2 grid grid-cols-1 gap-2 text-sm sm:grid-cols-3">
@@ -79,12 +78,12 @@ export function PositionImport({ onFill, existingCodes, hide }: { onFill: (value
           </div>)}
         </dl>
         {draft.uncertain.length > 0 && <p className="mt-2 text-sm">待核对：{hide ? maskPrivateText(draft.uncertain.join("、")) : draft.uncertain.join("、")}</p>}
-        {draft.missing_required.length > 0 && <p className="mt-2 text-sm">缺少必填项：{draft.missing_required.join("、")}。请到「记一笔」手动补齐。</p>}
+        {draft.missing_required.length > 0 && <p className="mt-2 text-sm">缺少必填项：{draft.missing_required.join("、")}。请在下方手动补齐。</p>}
         <p className="mt-2 text-xs text-muted-foreground">只带入代码、数量、成本；名称、账户、日期、备注不会从草稿写入。</p>
         <label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={!!reviewed[i]}
           onChange={e => setReviewed(old => ({ ...old, [i]: e.target.checked }))} />已对照原文件核对这三个值</label>
         <button type="button" disabled={!reviewed[i] || !!draft.missing_required.length}
-          onClick={() => fill(i)} className="mt-2 rounded border border-border px-3 py-2 text-sm disabled:opacity-50">填入「记一笔」（尚不保存）</button>
+          onClick={() => fill(i)} className="mt-2 rounded border border-border px-3 py-2 text-sm disabled:opacity-50">填入下方表单（尚不保存）</button>
       </div>)}
     </div>}
   </GlassCard>;

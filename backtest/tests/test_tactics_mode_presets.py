@@ -24,51 +24,30 @@ def sample_days():
     return days
 
 
-def broad_days():
-    """第 1 天普涨（全部上涨），4 只摸到涨停没封住：三只收涨 ≥ 3%，收盘位置依次 90%、80%、50%；一只只涨 2%。
-    第 4 天普跌（全部下跌），成交额 ≥ 3 亿的下跌股按振幅从小到大。"""
-    stocks: dict = {"600001": {1: (10., 11., 10., 10.9)}, "600002": {1: (10., 11., 10., 10.8)},
-                    "600003": {1: (10., 11., 10., 10.5)}, "600004": {1: (10., 11., 10., 10.2)}}
-    for i in range(20):
-        stocks[f"6003{i:02d}"] = {1: (10., 10.2, 10., 10.1), 4: (10.1, 10.1, 10.0 - i * .01, 10.0)}
-    for code in ("600001", "600002", "600003", "600004"):
-        stocks[code][4] = (stocks[code][1][3], stocks[code][1][3], stocks[code][1][3] * .9, stocks[code][1][3] * .95)
-    days = make_days(12, stocks, amounts={code: 5e8 for code in stocks})
-    for day in days:
-        for row in day["rows"]:
-            row[day["cols"].index("ld")] = 100
-    return days
-
-
-def test_presets_and_retired():
-    data = definitions()
-    presets = data["presets"]
-    assert [p["id"] for p in presets] == ["rotation", "wujiang_halfway"]
-    assert {r["id"] for r in data["retired"]}.isdisjoint(p["id"] for p in presets)
-    rotation = presets[0]
-    assert rotation["version"] == 3 and rotation["disclosure"]
-    mode = mode_probe.resolve(rotation["spec"])
-    assert not portfolio.validate_mode(mode)
-    assert [(s["preset"], s["pick_cap"], s["lot"]) for s in mode["strategies"]] == [
-        ("breadth_strong_close_broken", 2, 2), ("split_high_open_broken", 2, 2), ("breadth_decline_narrow", 2, 2)]
-    assert (mode["max_holdings"], mode["max_per_stock"], mode["pick_cap"], mode["max_turnover_pct"]) == (5, 2, 5, 2)
-
-
-def test_rotation_picks_by_market_breadth_and_reconciles():
-    mode = mode_probe.resolve(definitions()["presets"][0]["spec"])
-    days = broad_days()
-    # 普涨日：普涨炸板收强按收盘位置取前 2 只（只涨 2% 的不算）；分歧、普跌两条腿不出手
-    plan = portfolio.book_days(mode, days[:2], days[0]["date"])["sim"]["plan"]
-    assert [s["code"] for s in plan["candidates"]] == ["600001", "600002"]
-    # 普跌日：普跌日小振幅按振幅从小到大取前 2 只
-    plan = portfolio.book_days(mode, days[:5], days[0]["date"])["sim"]["plan"]
-    assert [s["code"] for s in plan["candidates"]][-2:] == ["600300", "600301"]
-    result = portfolio.run_mode_days(mode, days, days[0]["date"], days[-1]["date"])
-    bought = [s for s in result["samples"] if s["buy_date"]]
-    assert [s["code"] for s in bought][:2] == ["600001", "600002"]
-    assert all(s["buy_date"] > s["event_date"] for s in bought)
-    assert result["capital"]["final"] == portfolio.book_days(mode, days, days[0]["date"])["sim"]["equity"]
-    assert result["capital"]["pnl_matches"] and result["funnel"]["sum_matches"]
+def test_system_examples_reconcile_selection_report_and_book():
+    presets = definitions()["presets"]
+    assert [p["id"] for p in presets] == ["ice_relay", "rotation", "wujiang_halfway"]
+    days = sample_days()
+    for item in presets[:2]:
+        mode = mode_probe.resolve(item["spec"])
+        assert not portfolio.validate_mode(mode)
+        expected = ["600005", "600004", "600003"]
+        if item["id"] == "rotation":
+            expected.extend(["600200", "600201"])  # 第二条战法每天只使用两个候选名额
+        plan = portfolio.book_days(mode, days[:2], days[0]["date"])["sim"]["plan"]
+        assert [s["code"] for s in plan["candidates"]] == expected
+        result = portfolio.run_mode_days(mode, days, days[0]["date"], days[-1]["date"])
+        samples = [s for s in result["samples"] if s["buy_date"]]
+        assert [s["code"] for s in samples] == expected
+        # 买入日虽未涨停，次日收盘才首次检查断板，之后再过一个交易日开盘才卖出。
+        for s in samples[:3]:
+            assert (s["buy_date"], s["sell_date"]) == (days[2]["date"], days[4]["date"])
+        assert result["capital"]["final"] == portfolio.book_days(mode, days, days[0]["date"])["sim"]["equity"]
+        assert result["capital"]["pnl_matches"] and result["funnel"]["sum_matches"]
+        days[1]["market"]["zt_count"] = 36
+        hot = portfolio.book_days(mode, days[:2], days[0]["date"])["sim"]["plan"]
+        assert [s["code"] for s in hot["candidates"]] == expected[3:]
+        days[1]["market"]["zt_count"] = 6
 
 
 def test_wujiang_uses_next_minute_and_exits_only_on_the_following_session():
@@ -159,8 +138,8 @@ def test_probe_cutoff_and_short_history_preserve_existing_snapshot(tmp_path, mon
     (34.99, 4.5, [2, 3]), (35, 7, [0, 1, 2, 5]), (59.99, 7, [0, 1, 2, 5]), (60, 9, [0, 1, 4, 5])
 ])
 def test_wujiang_breadth_allocates_from_previous_close(breadth, cap, active):
-    item = next(p for p in definitions()["presets"] if p["id"] == "wujiang_halfway")
-    assert item["id"] == "wujiang_halfway" and item["version"] == 3
+    item = definitions()["presets"][2]
+    assert item["id"] == "wujiang_halfway" and item["version"] == 2
     mode = mode_probe.resolve(item["spec"])
     assert not portfolio.validate_mode(mode)
     assert [r["lot"] for r in mode["strategies"]] == [1.5, 2.5, 1.5, 2, 2, 1.5]
@@ -183,7 +162,7 @@ def test_wujiang_breadth_allocates_from_previous_close(breadth, cap, active):
 
 
 def test_wujiang_ipo_requires_a_prior_close_and_never_simulates_allocation():
-    mode = mode_probe.resolve(next(p for p in definitions()["presets"] if p["id"] == "wujiang_halfway")["spec"])
+    mode = mode_probe.resolve(definitions()["presets"][2]["spec"])
     days = build(6, {"600001": {1: (10., 11., 10., 10.8)}}, amounts={"600001": 3e9})
     for i, day in enumerate(days):
         day["market"]["up_ratio"] = 60

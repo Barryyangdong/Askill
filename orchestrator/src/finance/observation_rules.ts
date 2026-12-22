@@ -74,7 +74,7 @@ async function deliverPending(ctx:ServiceContext,pending:PendingNotice[]) {
     const record=records.find(r=>r.id===item.id);
     if(record && (item.touch ? record.status==="pending" && record.statement===item.statement && (record.first_hit as FirstHit|undefined)?.quote_time===item.touch :
         record.verdict_note===item.reason&&["met","broken"].includes(String(record.status)))) {
-      await localNotice(ctx.dataRoot,{id:`criterion-${item.id}${item.touch?`-${item.touch}`:item.close?"-close":""}`,job:"observation",job_label:"提醒条件",title:`${item.symbol} · ${item.touch?"首次触达":item.close?"收盘核验":"条件命中"}`,lines:[item.statement,item.reason],link:`/observations?id=${encodeURIComponent(item.id)}`});
+      await localNotice(ctx.dataRoot,{id:`criterion-${item.id}${item.touch?`-${item.touch}`:item.close?"-close":""}`,job:"observation",job_label:"观察条件",title:`${item.symbol} · ${item.touch?"首次触达":item.close?"收盘核验":"条件命中"}`,lines:[item.statement,item.reason],link:`/observations?id=${encodeURIComponent(item.id)}`});
     }
     // An unapplied or edited verdict must not produce a stale notification.
     pending.splice(pending.indexOf(item),1);await writeDoc(ctx.dataRoot,NOTICES,pending);

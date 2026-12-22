@@ -16,7 +16,7 @@
     "max_positions": "最多同时持仓",
     "max_trades_per_day": "单日最多开仓",
     "pause_after_losses": "连亏几笔后停手",
-    "max_unplanned_ratio": "规矩外交易占比上限"
+    "max_unplanned_ratio": "计划外交易占比上限"
    }
   },
   "defaults": {
@@ -604,7 +604,7 @@
   ],
   "by_planned": [
    {
-    "key": "按规矩",
+    "key": "按计划",
     "count": 1,
     "scored": 1,
     "money_scored": 1,
@@ -615,7 +615,7 @@
     "worst": 9.84
    },
    {
-    "key": "规矩外",
+    "key": "计划外",
     "count": 1,
     "scored": 1,
     "money_scored": 1,
@@ -784,7 +784,7 @@
     "date_from": "2026-09-03",
     "date_to": "2026-09-11"
    },
-   "note": "10 笔看状态、20 笔看节奏、50 笔看打法是否还成立。终身统计会把最近的退化藏起来 —— 前面赚够了，最近一直亏，终身数字照样漂亮。"
+   "note": "10 笔看状态、20 笔看节奏、50 笔看打法是否还成立。终身统计会把最近的退化藏起来 —— 前面赚够了,最近一直亏,终身数字照样漂亮。"
   },
   "discipline": {
    "available": true,
@@ -812,7 +812,7 @@
     "planned_only_net": 984.29,
     "cost_of_indiscipline": -3040
    },
-   "note": "挂了模式的买入由程序按模式记下的计划判定，没挂的按你自己标的；没标的归到未标注，不猜。这不是市场分析，是你自己的行为统计。"
+   "note": "「计划外」要你自己在记录时标 —— 没标的归到未标注,不猜。这不是市场分析,是你自己的行为统计。"
   },
   "violations": {
    "available": true,
@@ -827,7 +827,7 @@
    "is_default_rules": true,
    "rule_status": {
     "max_loss_per_day_pct": "checked",
-    "max_positions": "unavailable:有没有成交明细的补记（缺买入、卖出日期），未能完整核对历史持仓上限；已确认的超限仍展示，结果可能漏计",
+    "max_positions": "unavailable:有没有成交明细的补记(缺买入、卖出日期),未能完整核对历史持仓上限;已确认的超限仍展示,结果可能漏计",
     "max_trades_per_day": "checked",
     "max_loss_per_trade_pct": "checked",
     "max_unplanned_ratio": "checked",
@@ -848,10 +848,10 @@
     {
      "date": "2026-09-10",
      "rule": "max_unplanned_ratio",
-     "label": "规矩外交易占比上限",
+     "label": "计划外交易占比上限",
      "limit": 0.2,
      "actual": 1,
-     "detail": "2026-09-10 规矩外 1/1 笔"
+     "detail": "2026-09-10 计划外 1/1 笔"
     }
    ],
    "violation_count": 2,
@@ -953,7 +953,7 @@
      },
      {
       "key": "unplanned",
-      "text": "自己标了「规矩外」"
+      "text": "自己标了「计划外」"
      }
     ]
    }

@@ -7,7 +7,7 @@ export function WorkspaceHeader({ library, draft, onSwitch, onNew, full, busy, t
   onNew: () => void; full: boolean; busy: boolean; tools?: ReactNode;
 }) {
   return <header className="mw-header">
-    <h1 className="sr-only">高级：模式工作台与战法库</h1>
+    <h1 className="sr-only">交易模式与战法库</h1>
     <nav className="mw-places" aria-label="模式与战法">
       <button type="button" aria-pressed={!library} onClick={() => onSwitch(false)}>
         <Layers3 aria-hidden size={21}/>交易模式{draft && <small>草稿</small>}

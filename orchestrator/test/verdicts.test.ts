@@ -95,9 +95,9 @@ test("提醒消息:逐条写判据和期间公告,不写建议", () => {
   const m = verdictMessage(TODAY, [
     item({ facts: [{ date: "2026-10-07", title: "关于获得发明专利证书的公告" }, { date: "2026-09-20", title: "x" }], facts_total: 18 }),
     item({ id: "c2", symbol: "AAPL", name: "", type: "falsifier", statement: "毛利率跌破 40%", facts_note: "港股 / 美股目前没有逐只公告来源,请自己核对" }),
-    item({ id: "c3", symbol: null, name: "", statement: "a".repeat(70), facts_note: "这条提醒条件没写代码,没有可对照的公告" }),
+    item({ id: "c3", symbol: null, name: "", statement: "a".repeat(70), facts_note: "这条判据没写代码,没有可对照的公告" }),
   ], 2);
-  assert.equal(m.title, "到复核日了 2026-10-08");
+  assert.equal(m.title, "判据到期 2026-10-08");
   assert.equal(m.dedupeKey, "verdict_due:2026-10-08");
   assert.equal(m.link,"/observations?due=1");
   assert.deepEqual(m.context?.refs.map(x=>x.id),["c1","c2","c3"]);
@@ -107,15 +107,15 @@ test("提醒消息:逐条写判据和期间公告,不写建议", () => {
     "AAPL 证伪条件 到期 2026-10-08:毛利率跌破 40%",
     "  港股 / 美股目前没有逐只公告来源,请自己核对",
     `裁决点 到期 2026-10-08:${"a".repeat(60)}…`,
-    "  这条提醒条件没写代码,没有可对照的公告",
+    "  这条判据没写代码,没有可对照的公告",
     "另有 2 条早先到期、还没判",
-    "到「提醒」页对照后,标记兑现与否",
+    "到「观察条件」页对照后,标记兑现与否",
   ]);
   assert.doesNotMatch(m.lines.join("\n"), /建议|买|卖|看好|评分/);
 });
 
 test("注册:判据到期任务排在自选变化之后,视图 verdicts 可用", () => {
-  assert.deepEqual(currentSchedule()!.jobs.map((j) => [j.id, j.at]), [["shortline_premarket", "09:05"], ["close_digest", "15:40"], ["watch_changes", "16:15"], ["verdict_due", "16:30"], ["tactics_prepanel", "16:45"], ["shortline_close_fetch", "17:05"], ["tactics_panel_update", "17:30"], ["tactics_mode_books", "17:45"], ["mode_plan_notice", "17:50"], ["tactics_night_fill", "21:00"], ["tactics_nightly_heavy", "02:00"]]);
+  assert.deepEqual(currentSchedule()!.jobs.map((j) => [j.id, j.at]), [["shortline_premarket", "09:05"], ["close_digest", "15:40"], ["watch_changes", "16:15"], ["verdict_due", "16:30"], ["tactics_prepanel", "16:45"], ["shortline_close_fetch", "17:05"], ["tactics_panel_update", "17:30"], ["tactics_mode_books", "17:45"], ["tactics_night_fill", "21:00"], ["tactics_nightly_heavy", "02:00"]]);
   assert.ok(listViews().some((v) => v.id === "verdicts"));
 });
 
@@ -138,7 +138,7 @@ test("整合:到期的带上事实说明;港股 / 没代码分别说明;来源�
   assert.equal(r.today, TODAY);
   assert.deepEqual(r.due.map((d) => [d.statement, d.overdue_days, d.name, d.facts_note]), [
     ["800G 过半", 7, "中际旭创", "公告没取到"],
-    ["降息落地", 3, "", "这条提醒条件没写代码,没有可对照的公告"],
+    ["降息落地", 3, "", "这条判据没写代码,没有可对照的公告"],
     ["游戏版号停发", 0, "", "港股 / 美股目前没有逐只公告来源,请自己核对"],
   ]);
   assert.equal(r.due[0]!.thesis, "光模块放量");
@@ -172,7 +172,7 @@ test("公告快照:两小时内的直接用、带上取数时间;更旧的不用
 test("定时任务:只报新到期的;同一条不天天推;改了到期日到新日子再报;手动运行列全部", withRoot(async (ctx) => {
   const sig = new AbortController().signal;
   const job = (day: string, state: unknown, manual = false) => verdictDue({ ctx, day, now: new Date(`${day}T08:30:00Z`), signal: sig, state, manual });
-  assert.deepEqual(await job(TODAY, undefined), { messages: [], note: "没有到复核日的提醒条件" });
+  assert.deepEqual(await job(TODAY, undefined), { messages: [], note: "没有到期的判据" });
 
   const a = await ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "600519", type: "decision_point", statement: "A", due: "2026-10-03", status: "pending" } });
   const r1 = await job(TODAY, undefined);
@@ -181,7 +181,7 @@ test("定时任务:只报新到期的;同一条不天天推;改了到期日到�
   assert.deepEqual(r1.state, { notified: [`${a.id}|2026-10-03`] });
 
   const r2 = await job("2026-10-09", r1.state);
-  assert.deepEqual(r2, { messages: [], note: "没有新到复核日的提醒条件(还有 1 条到期没判)" });
+  assert.deepEqual(r2, { messages: [], note: "没有新到期的判据(还有 1 条到期没判)" });
 
   await ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "600519", type: "decision_point", statement: "B", due: "2026-10-09", status: "pending" } });
   const r3 = await job("2026-10-09", r1.state);

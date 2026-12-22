@@ -41,7 +41,7 @@ export function bucketStats(rows: readonly JournalRow[]): Bucket {
 }
 
 export const UNTAGGED = "未标注";
-export const plannedKey = (v: boolean | null) => (v === true ? "按规矩" : v === false ? "规矩外" : UNTAGGED);
+export const plannedKey = (v: boolean | null) => (v === true ? "按计划" : v === false ? "计划外" : UNTAGGED);
 export function holdKey(r: JournalRow): string {
   const d = r.hold_days;
   if (d === null) return r.kind === "manual" ? "未填明细" : "还没卖";
@@ -67,7 +67,7 @@ export interface JournalStats {
 
 export function journalStats(rows: readonly JournalRow[]): JournalStats {
   const pbRank = (k: string) => { const i = (PLAYBOOKS as readonly string[]).indexOf(k); return i < 0 ? PLAYBOOKS.length : i; };
-  const plRank = (k: string) => ["按规矩", "规矩外", UNTAGGED].indexOf(k);
+  const plRank = (k: string) => ["按计划", "计划外", UNTAGGED].indexOf(k);
   return {
     overall: bucketStats(rows),
     by_playbook: groupBy(rows, (r) => r.playbook ?? UNTAGGED, pbRank),

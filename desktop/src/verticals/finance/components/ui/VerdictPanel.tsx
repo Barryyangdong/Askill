@@ -57,7 +57,7 @@ function DueRow({ it, today, onSaved, hide }: { hide: boolean; it: VerdictItem; 
       </details>}
 
     {!choice
-      ? <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="标记这条提醒条件">
+      ? <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="标记这条判据">
         <button type="button" className={cn(BTN, "text-foreground")} onClick={() => setChoice("met")}>{labels.met}</button>
         <button type="button" className={cn(BTN, "text-foreground")} onClick={() => setChoice("broken")}>{labels.broken}</button>
         <button type="button" className={cn(BTN, "text-muted-foreground")} onClick={() => setChoice("dropped")}>不再跟踪</button>
@@ -93,14 +93,14 @@ export function VerdictDue({ data, error, onChanged, loading = false, onRetry, h
   if (!data) return <GlassCard className="flex items-center gap-3 text-caption"><p role={error?"alert":"status"} className={error?"text-error":"text-3"}>{error?`到期的条件没取到：${error}`:"正在读取到期的条件…"}</p>{onRetry&&<button disabled={loading} onClick={onRetry} className="ml-auto h-7 rounded border border-line-strong px-2.5 text-1 hover:bg-layer disabled:opacity-50">重试</button>}</GlassCard>;
   return <>
     <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-3">
-      <p role="status" className="num" title={data.generated_at}>核对于 {snapStamp(data.generated_at)}{loading?' · 正在核验，暂不可写':error?' · 未更新，暂不可写':''}</p>
-      {!data.due.length&&<p>没有到复核日的条件。</p>}
+      <p role="status" className="num" title={data.generated_at}>判据快照 {snapStamp(data.generated_at)}{loading?' · 正在核验，暂不可写':error?' · 未更新，暂不可写':''}</p>
+      {!data.due.length&&<p>没有到期待判的条件。</p>}
       {onRetry&&<button disabled={loading} onClick={onRetry} className="ml-auto text-2 underline decoration-line-strong underline-offset-2 hover:text-1 disabled:opacity-50">重新读取</button>}
     </div>
     {error&&<p role="alert" className="alert-error mb-2">刷新失败：{error}</p>}
     <fieldset disabled={!!error||loading} className="m-0 min-w-0 border-0 p-0">
     {data.due.length > 0 && <GlassCard className="border-l-2 border-l-accent">
-      <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold"><ClipboardCheck className="h-4 w-4 text-3" />到复核日了（{data.due.length}）</h2>
+      <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold"><ClipboardCheck className="h-4 w-4 text-3" />到期待你判定（{data.due.length}）</h2>
       <p className="mb-3 text-micro leading-5 text-muted-foreground">到了你写的日子。下面列出写下以来的公司公告，对照后自己标记；只记兑现与否，不算涨跌。</p>
       <ul className="space-y-3">{data.due.map((it) => <DueRow hide={hide} key={it.id} it={it} today={data.today} onSaved={onChanged} />)}</ul>
       {data.gaps.length > 0 && <p className="mt-3 text-micro text-muted-foreground">{data.gaps.join(";")}</p>}

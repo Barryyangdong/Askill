@@ -5,13 +5,13 @@
  */
 import { useMemo, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { modesHomeQuery } from "../../modes/api";
-import type { HomeEntry } from "../../modes/types";
+import { modeDeckHref } from "@/lib/nav";
+import { INTRADAY_ID, INTRADAY_NAME, GROUPS } from "@/lib/intradayMode";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
 import { ATTITUDE_WORD } from "@/lib/mentorHall";
 import { roomHref } from "@/lib/mentorWorld";
-import { calendarQuery, ledgerQuery, mentorHallQuery, myReportsQuery, newsDeskQuery } from "@/lib/query/shared";
+import { calendarQuery, ledgerQuery, mentorHallQuery, modeBookQuery, myReportsQuery, newsDeskQuery, tacticsViewQuery } from "@/lib/query/shared";
 import { useAiRuntime } from "@/hooks/useAiRuntime";
 import { aiConnectionLabel } from "@/lib/aiConnection";
 import { useLiveQuotes } from "@/hooks/useLiveQuotes";
@@ -165,35 +165,88 @@ function ReviewDock({ onPick }: { onPick: () => void }) {
 
 // ---------------------------------------------------------------- 模式
 
-function useModesHome() {
-  return useQuery(modesHomeQuery());
+function useTactics() {
+  return useQuery(tacticsViewQuery());
 }
 
 function ModeStatus() {
-  const q = useModesHome();
+  const q = useTactics();
+  const modes = q.data?.modes ?? [];
   if (q.isError) return <Status tone="off">没取到：{errText(q.error)}</Status>;
   if (!q.data) return <Status tone="off">正在取…</Status>;
-  const mine = q.data.mine.length;
-  return <Status tone={mine ? "live" : "off"}>{mine ? `我的模式 ${mine} 个 · 内置 ${q.data.showcase.length} 个` : `内置模式 ${q.data.showcase.length} 个 · 还没有我的模式`}</Status>;
+  if (q.data.examples?.length) return <Status tone="live">{q.data.examples.length} 示例 · 1 分时 · {modes.length} 自建</Status>;
+  const booked = modes.filter(m => m.book?.enabled).length;
+  return <Status tone={booked ? "live" : "off"}>{modes.length} 个模式 · {booked} 个在模拟记账</Status>;
 }
 
-/** 侧栏只列模式名和今天一句话；计划、名单在模式页里看（这里不放金额和持仓） */
 function ModeDock({ onPick }: { onPick: () => void }) {
-  const q = useModesHome();
+  const q = useTactics();
+  const modes = q.data?.modes ?? [];
+  const examples = q.data?.examples ?? [];
   const location = useLocation();
-  const current = location.pathname === "/modes" ? new URLSearchParams(location.search).get("m") : null;
-  const row = (m: HomeEntry) => <Link key={m.id} to={`/modes?m=${encodeURIComponent(m.id)}`} onClick={onPick} className="sbd-row sbd-two" aria-current={current === m.id ? "page" : undefined}>
-    <span className="flex items-center gap-1.5"><Dot tone={current === m.id ? "accent" : m.today?.action === "trade" ? "live" : "off"} /><span className="n">{m.name}</span></span>
-    <small>{m.today ? `${m.today.for_day ? m.today.for_day.slice(5) : `${m.today.day.slice(5)} 收盘后记下`}：${m.today.text}` : m.today_note ?? (m.kind === "intraday" ? "盘中按分钟出手" : "还没有记下的计划")}</small>
-  </Link>;
-  if (q.isError) return <Block title="模式"><Empty>没取到：{errText(q.error)}</Empty></Block>;
-  if (!q.data) return <Block title="模式"><Empty>读取中…</Empty></Block>;
+  const requested = new URLSearchParams(location.search).get("m");
+  const all = [...examples, ...modes];
+  const minute = requested === INTRADAY_ID;
+  const active = minute ? undefined : all.find(m => m.id === requested) ?? all[0];
+  const booked = location.pathname === "/modes" && active?.book?.enabled ? active : null;
+  const plan = useQuery({ ...modeBookQuery(booked?.id ?? ""), enabled: !!booked });
+  const p = plan.data?.sim?.plan ?? null;
   return <>
-    <Block title="我的模式" more={<Link to="/modes" onClick={onPick}>全部</Link>}>
-      {q.data.mine.length ? q.data.mine.slice(0, 5).map(row)
-        : <Link to="/modes" onClick={onPick} className="sbd-row"><span className="n">定一个我的模式</span></Link>}
+    <Block title="分时模拟" more={<Link to={"/modes?m=" + INTRADAY_ID + "&pane=live"} onClick={onPick}>盘中选股</Link>}>
+      <Link to={"/modes?m=" + INTRADAY_ID} onClick={onPick} className="sbd-row" aria-current={minute ? "page" : undefined}>
+        <Dot tone={minute ? "accent" : "off"}/><span className="n">{INTRADAY_NAME}</span><span className="sbd-chip">回测</span>
+      </Link>
     </Block>
-    <Block title="内置模式">{q.data.showcase.map(row)}</Block>
+    {examples.length > 0 && <Block title="系统示例">
+      {examples.map(m => <Link key={m.id} to={`/modes?m=${encodeURIComponent(m.id)}`} onClick={onPick} className="sbd-row sbd-two">
+        <span className="flex items-center gap-1.5"><Dot tone={m.book?.as_of ? "live" : "off"} /><span className="n">{m.name}</span><span className="sbd-chip num">v{m.version}</span></span>
+        <small>{m.running ? "回测进行中" : m.book?.as_of ? "模拟至 " + m.book.as_of : "查看示例"}</small>
+      </Link>)}
+    </Block>}
+    <Block title="我的模式" more={<Link to="/modes" onClick={onPick}>全部</Link>}>
+      {q.isError ? <Empty>没取到：{errText(q.error)}</Empty>
+        : !q.data ? <Empty>读取中…</Empty>
+        : modes.length
+          ? modes.slice(0, 5).map(m => <Link key={m.id} to={`/modes?m=${encodeURIComponent(m.id)}`} onClick={onPick} className="sbd-row sbd-two">
+              <span className="flex items-center gap-1.5"><Dot tone={m.book?.enabled ? "live" : "off"} /><span className="n">{m.name}</span><span className="sbd-chip num">v{m.version}</span></span>
+              <small>{m.running ? "回测进行中" : m.book?.enabled ? `模拟记账中${m.book.as_of ? ` · 记到 ${m.book.as_of.slice(5)}` : ""}` : m.last_run ? "已回测过" : "还没回测"}</small>
+            </Link>)
+          : <Empty>{examples.length ? "可从系统示例复制" : "还没有创建模式"}</Empty>}
+    </Block>
+    {minute ? <Block title="分时战法">
+      {GROUPS.map((name, i) => <button key={name} type="button" className="sbd-row" onClick={() => {
+        onPick();
+        requestAnimationFrame(() => {
+          const item = document.getElementById("intraday-group-" + i);
+          item?.scrollIntoView({block:"center"});
+          item?.focus({preventScroll:true});
+        });
+      }}><span className="n">{name}</span><span className="sbd-chip">调预算</span></button>)}
+    </Block> : <Block title="模式内战法">
+      {active?.refs?.filter(r=>r.enabled).map(r=>{
+        const q = new URLSearchParams({m:active.id,[r.kind]:r.id});
+        if (r.kind==="tactic" && r.version!=null) q.set("version",String(r.version));
+        return <Link key={r.index} to={modeDeckHref(location, "/modes?" + q)} state={location.pathname === "/modes" ? {deck:"inspect"} : undefined} preventScrollReset onClick={onPick} className="sbd-row">
+          <span className="n">{r.name}</span><span className="sbd-chip">{r.kind==="preset" ? "预设" : "v"+r.version}</span>
+        </Link>;
+      })}
+      {!active?.refs?.some(r=>r.enabled) && <Empty>可直接从预设开始</Empty>}
+    </Block>}
+    {booked && <Block title="次日候选">
+      <div className="sbd-card">
+        {plan.isError ? <p className="sbd-k">没取到：{errText(plan.error)}</p>
+          : !p ? <p className="sbd-k">{plan.isPending ? "正在取…" : "这个模式还没有算出候选"}</p>
+          : <>
+              <p className="sbd-k"><span>{!p.open ? "不开新仓" : !p.free_slots ? "暂无空位" : p.candidates.length ? `空余 ${p.free_slots} 个名额` : "无候选"}</span><span className="num">{p.candidates.length} 只</span></p>
+              <p className="sbd-note">依据 {p.based_on} 收盘数据</p>
+              {!p.open && p.open_reason && <p className="sbd-k" style={{ marginTop: 4 }}>{p.open_reason}</p>}
+              {p.candidates.slice(0, 4).map(c => <button key={c.code} type="button" data-stock-code={c.code} className="flex w-full justify-between gap-2 pt-1.5 text-caption hover:text-1" onClick={() => { openStock(c.code, { name: c.name }); onPick(); }}>
+                <span className="truncate">{c.name}</span><span className="shrink-0 text-micro text-3">{c.strategy_name}</span>
+              </button>)}
+              <p className="sbd-note">出自「{booked.name}」v{booked.book?.mode_version ?? booked.version}，按规则算出。历史统计不代表未来收益，不构成投资建议</p>
+            </>}
+      </div>
+    </Block>}
   </>;
 }
 
@@ -262,7 +315,7 @@ function PeopleDock({ onPick }: { onPick: () => void }) {
 
 function MineDock({ onPick }: { onPick: () => void }) {
   const hide = usePrivacyMode().on;
-  // 台账和工作台启动时读的是同一份（LedgerBoundary）：自选（顺手刷新自选缓存）和提醒条件都从这里来，不另取
+  // 台账和工作台启动时读的是同一份（LedgerBoundary）：自选（顺手刷新自选缓存）和观察条件都从这里来，不另取
   const ledger = useQuery(ledgerQuery());
   const watchCodes = useMemo(() => ledger.data ? loadWatch() : undefined, [ledger.data]);
   const watch = { ...ledger, data: watchCodes };
@@ -274,8 +327,10 @@ function MineDock({ onPick }: { onPick: () => void }) {
   const cal = useQuery(calendarQuery(10));
   // 只列自选带出来的公司事件；只因持仓才出现的不放进侧栏
   const watched = new Set((cal.data?.symbols ?? []).filter(s => s.origin.includes("自选")).map(s => s.symbol));
-  // 只列自选的公司事件（题材催化、宏观在资讯的「事件日历」），最多 4 条
-  const events = (cal.data?.events ?? []).filter(e => e.symbol && watched.has(e.symbol) && groupOf(e) === "company").slice(0, 4);
+  // 自选的公司事件在前，再补能对上题材的催化（宏观里认出题材的会议、政策），合起来最多 4 条
+  const own = (cal.data?.events ?? []).filter(e => e.symbol && watched.has(e.symbol) && groupOf(e) === "company");
+  const catalysts = (cal.data?.events ?? []).filter(e => groupOf(e) === "catalyst");
+  const events = [...own.slice(0, 4), ...catalysts].slice(0, 4);
   return <>
     <Block title="自选" more={<Link to="/my-stocks" onClick={onPick}>{watch.data ? `全部 ${watch.data.length}` : "全部"}</Link>}>
       {watch.isError ? <Empty>没取到：{errText(watch.error)}</Empty>
@@ -286,7 +341,7 @@ function MineDock({ onPick }: { onPick: () => void }) {
             </button>; })
           : <Empty>还没有自选</Empty>}
     </Block>
-    <Block title="提醒条件" more={<Link to="/observations?tab=mine" onClick={onPick}>{ledger.data ? `观察中 ${pending.length}` : "全部"}</Link>}>
+    <Block title="观察条件" more={<Link to="/observations" onClick={onPick}>{ledger.data ? `观察中 ${pending.length}` : "全部"}</Link>}>
       {ledger.isError ? null
         : !ledger.data ? null
         : pending.length
@@ -295,16 +350,16 @@ function MineDock({ onPick }: { onPick: () => void }) {
                 <span className="sbd-clamp">{hide ? maskPrivateText(String(r.statement ?? "")) : String(r.statement ?? "")}</span>
                 <small className={cn("num", late && "text-warn")}>{String(r.symbol ?? "未指定股票")}{due ? ` · ${due.slice(5)} 复核` : ""}{late ? " · 到期，去判定" : ""}</small>
               </Link>; })
-          : <Empty>没有在观察的提醒条件</Empty>}
+          : <Empty>没有在观察的条件</Empty>}
     </Block>
-    <Block title="近期事件" more={<Link to="/my-stocks" onClick={onPick}>我的票</Link>}>
+    <Block title="近期事件" more={<Link to="/calendar" onClick={onPick}>日历</Link>}>
       {cal.isError ? <Empty>没取到：{errText(cal.error)}</Empty>
         : !cal.data ? null
         : events.length
-          ? events.map((e, i) => <button key={`${e.date}-${e.symbol}-${i}`} type="button" data-stock-code={e.symbol} className="sbd-row" onClick={() => { openStock(e.symbol!, { name: e.name }); onPick(); }}>
-              <span className="t num">{e.date.slice(5)}</span><span className="n">{`${e.name} · ${e.title}`}</span>
-            </button>)
-          : <Empty>未来 10 天自选没有公司事件</Empty>}
+          ? events.map((e, i) => <Link key={`${e.date}-${e.symbol}-${i}`} to="/calendar" onClick={onPick} className="sbd-row">
+              <span className="t num">{e.date.slice(5)}</span><span className="n">{e.symbol ? `${e.name} · ${e.title}` : `${e.themes?.map(t => t.name).slice(0, 2).join("、")} · ${e.title}`}</span>
+            </Link>)
+          : <Empty>未来 10 天自选没有公司事件，也没有对得上题材的催化</Empty>}
     </Block>
   </>;
 }

@@ -24,14 +24,15 @@ import { MoveButtons } from "@/components/ui/SortTh";
 import { Switch } from "@/components/ui/Switch";
 import { Tabs } from "@/components/ui/Tabs";
 import { AddCondition, CondList, ConditionRow, Errors, IndicatorPicker, Row } from "./Editor";
-import { catalogOf, newCondition, unitText, type Catalog, type CondForm, type PickLayers } from "./editorModel";
+import { astToForm, catalogOf, draftSummary, newCondition, unitText, type Catalog, type CondForm, type PickLayers } from "./editorModel";
 import {
   GATE_MAX_ITEMS, GATE_OPS, GATE_STATEMENT, MODE_FOOTNOTE, MODE_MAX_CONDITIONS, MODE_MAX_RISK, MODE_MAX_STRATEGIES, MODE_MAX_TIERS, RISK_TRAP_NOTE, THEME_LIMIT_NOTE,
   firstModeRef, modeSource,
   blockErrors, condErrorsAt, errorsAt, formToSpec, gateErrors, gateItemOnly, gateRuleOnly, looseModeErrors, modeDirty, moved, newGateItem, newRisk, newStrategy, newTier, refChoices, refKey, riskActions, riskLayers, riskOnly, specToForm,
   type GateForm, type GateItemForm, type ModeForm, type RiskForm, type StrategyForm, type TierForm,
 } from "./modeModel";
-import { ModeAllocation, validCapital } from "./ModeAllocation";
+import { dailyAllowance, percentage as percent } from "./allocation";
+import { ModeAllocation, StartCapital, validCapital, type CapitalProps } from "./ModeAllocation";
 import "./tactics.css";
 
 /** 一组条件：仓位档位、启用条件、风控规则共用 */
@@ -178,6 +179,102 @@ export interface ModeEditorFormProps {
   onForm: (f: ModeForm) => void;
 }
 
+/** 同一份草稿支持单条与组合。替换引用保留该位置的分配、条件和顺序，增删只作用于明确选择的条目。 */
+export function QuickModeForm({ form, tactics, presets, indicators, errors, onForm, fromTactic, ...money }: ModeEditorFormProps & CapitalProps & { fromTactic?: boolean }) {
+  const catalog = useMemo(() => catalogOf(indicators), [indicators]);
+  const strategies = form.strategies;
+  const first = strategies[0];
+  const options = (ref: StrategyForm["ref"]) => {
+    const choices = refChoices(tactics, presets, ref);
+    return [...choices.mine, ...choices.presets].filter(c => modeSource(c.ref, tactics, presets)
+      && (c.key === refKey(ref) || !strategies.some(s => refKey(s.ref) === c.key)));
+  };
+  const additional = options(null);
+  const multiple = strategies.length > 1;
+  const advanced = multiple || form.tiers.length || form.risk.length || form.gate.on || form.themeLimited
+    || form.max_turnover_pct?.trim() || (first && (!first.enabled || first.gateMode !== "always" || !first.pickAuto || Number(first.reserve) > 0));
+  const cap = Number(form.max_per_stock);
+  const active = strategies.filter(s => s.enabled && modeSource(s.ref, tactics, presets));
+  const selected = first && modeSource(first.ref, tactics, presets);
+  return <div className="tc-quick">
+    <Errors items={[...new Set(errors.map(e => e.message))]} />
+    <section>
+      <h3>{multiple ? "组合战法" : "选一条战法"} <small>选哪些股票、何时买卖</small></h3>
+      {multiple && <p>已选 {strategies.length} 条战法，{form.take_order === "by_order" ? "按顺序优先选股" : "各条轮流选一只"}，同一只股票只算一次。</p>}
+      <div className="tc-strategy-list">
+        {strategies.map((s, i) => {
+          const source = modeSource(s.ref, tactics, presets);
+          const refs = options(s.ref);
+          const name = source?.tactic.name || `第 ${i + 1} 条战法`;
+          const plan = s.lotEqual ? "按名额等分" : `每只计划 ${percent(Number(s.lot))}` + (Number(s.lot) > cap ? ` · 单只上限 ${percent(cap)}` : "");
+          return <div key={s.key}>
+            <div className="tc-strategy">
+              {multiple && <span className="tc-strategy-index">{i + 1}</span>}
+              <label><span className="sr-only">{multiple ? `第 ${i + 1} 条战法` : "使用的战法"}</span>
+                <Select block value={source ? refKey(s.ref) : ""} onChange={e => {
+                  const hit = refs.find(c => c.key === e.target.value);
+                  if (hit) onForm({ ...form, strategies: strategies.map(x => x === s ? { ...x, ref: hit.ref } : x) });
+                }}>
+                  {!source && <option value="">请选择可用战法</option>}
+                  {refs.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
+                </Select>
+              </label>
+              {multiple && <>
+                <MoveButtons name={name} first={!i} last={i === strategies.length - 1} onMove={d => onForm({ ...form, strategies: moved(strategies, i, d) })} />
+                <RemoveButton label={`从模式移除${name}`} onClick={() => onForm({ ...form, strategies: strategies.filter(x => x !== s) })} />
+              </>}
+            </div>
+            {source ? <>
+              <details>
+                <summary>{!s.enabled ? "已停用" : `${plan} · 每天最多选 ${Math.min(source.tactic.rank.top, s.pickAuto ? Infinity : Number(s.pickCap), Number(form.pick_cap))} 只`} · 查看规则</summary>
+                <dl className="tc-quick-summary mt-2">{draftSummary(astToForm(source.tactic), catalog, true).map(([label, text]) => <div key={label}><dt>{label}</dt><dd>{text}</dd></div>)}</dl>
+                {source.preset?.experimental && <p className="tc-compact mt-1 text-3">{source.preset.note}</p>}
+              </details>
+            </> : <Notice>这条战法未启用或版本不可用，请更换战法。</Notice>}
+          </div>;
+        })}
+      </div>
+      {strategies.length < MODE_MAX_STRATEGIES && additional.length > 0 && <div className="tc-optional">
+        <Select size="sm" aria-label="添加战法到模式" value="" onChange={e => {
+          const hit = additional.find(c => c.key === e.target.value);
+          if (hit) onForm({ ...form, strategies: [...strategies, newStrategy(hit.ref)] });
+        }}>
+          <option value="" disabled>{strategies.length ? "＋ 再加一条战法（可选）" : "＋ 选择战法"}</option>
+          {additional.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
+        </Select>
+      </div>}
+      {!strategies.length && !additional.length && <Notice>暂无可用战法。请在「我的」中启用战法，或检查预设是否加载成功。</Notice>}
+    </section>
+    <section>
+      <h3>设置模拟仓位 <small>资金和名额由模式分配</small></h3>
+      {fromTactic && !multiple && selected && <div className="tc-comparison">
+        <span><b>战法验证</b>每日最多新买入 {dailyAllowance(selected.tactic.default_hold)}，按委托均分</span>
+        <span><b>模式回测</b>按下方资金、名额和比例模拟</span>
+      </div>}
+      <ModeAllocation form={form} active={active} onForm={onForm} {...money} />
+    </section>
+    <section>
+      <h3>确认模式 <small>{multiple ? "多条战法共用一个账户" : "一条战法就能运行"}</small></h3>
+      <div className="tc-quick-fields">
+        <label className="tc-wide">模式名称
+          <Input block maxLength={40} placeholder="为模式取个名字，最多 40 字" value={form.name} onChange={e => onForm({ ...form, name: e.target.value })} />
+        </label>
+      </div>
+      <p className="tc-compact">本次按账户仓位模拟，收益可能与单条战法不同。</p>
+      {advanced ? <p className="tc-compact">已保留「完整设置」中的其他规则。</p> : selected && <details className="tc-cap">
+        <summary>查看每日候选和买卖安排</summary>
+        <dl className="tc-quick-summary mt-2">
+          <div><dt>每日候选</dt><dd>按战法排序取前 {Math.min(selected.tactic.rank.top, Number(form.pick_cap))} 只，有空位才买</dd></div>
+          <div><dt>模拟买卖</dt><dd>下一交易日{{ open: "开盘", close: "收盘", intraday: "盘中满足条件的下一分钟" }[selected.tactic.fill.at]}尝试买入。{selected.tactic.exits?.length ? "触发卖点或" : ""}持有满 {selected.tactic.default_hold} 个交易日时尝试卖出。</dd></div>
+          <div><dt>额外限制</dt><dd>未另设账户风控。需要时可在「完整设置」添加。</dd></div>
+        </dl>
+      </details>}
+      <p className="tc-compact text-3">{MODE_FOOTNOTE}。</p>
+    </section>
+  </div>;
+}
+
+/** 只读取表单里的配置数量。点节点定位相应规则，不触发计算或保存。 */
 function RuleIndex({ form }: { form: ModeForm }) {
   const steps = [
     ["战法分配", "战法", form.strategies.filter(s => s.ref && s.enabled).length + " 条启用"],
@@ -420,6 +517,7 @@ export interface ModeEditorProps {
   /** 这个模式正在记账：保存后账本会从开始记账日重算 */
   booking?: boolean;
   /** 战法带入的草稿显示两种资金口径。 */
+  fromTactic?: boolean;
   /** 给已有模式带入一条战法。initial 已是新草稿，需与原模式比较。 */
   addedTactic?: string;
   onRunOnly?: (next: ModeRunSettings) => Promise<void>;
@@ -433,7 +531,7 @@ export interface ModeEditorProps {
   onClose: () => void;
 }
 
-export function ModeEditor({ desk, title, version, initial, indicators, tactics, presets: allPresets, booking, addedTactic, onRunOnly, gateDefault, settings = DEFAULT_MODE_RUN_SETTINGS, panel, hide, onSave, onClose }: ModeEditorProps) {
+export function ModeEditor({ desk, title, version, initial, indicators, tactics, presets: allPresets, booking, fromTactic, addedTactic, onRunOnly, gateDefault, settings = DEFAULT_MODE_RUN_SETTINGS, panel, hide, onSave, onClose }: ModeEditorProps) {
   // refChoices 和 firstModeRef 隐藏未引用的旧预设。仍保留原版定义，供战法库带入的引用校验。
   const presets = useMemo(() => [
     ...comparisonRows(allPresets).map(row => row.preset), ...allPresets.filter(p => p.archived),
@@ -461,7 +559,6 @@ export function ModeEditor({ desk, title, version, initial, indicators, tactics,
   const [form, setForm] = useState<ModeForm>(()=>desk?.firstToggle ? named(start,toggleCard(start,desk.firstToggle)) : start);
   const [expanded, setExpanded] = useState(desk?.expanded ?? !start.strategies.length);
   const [slots, setSlots] = useState(form.strategies);
-  // 嵌在工作台里时分「组合分配 / 高级规则」两页；抽屉里只有完整的规则表单
   const [tab, setTab] = useState<"quick" | "full">("quick");
   const body = useRef<HTMLDivElement>(null);
   const [errors, setErrors] = useState<TacticError[]>([]);
@@ -574,11 +671,19 @@ export function ModeEditor({ desk, title, version, initial, indicators, tactics,
           <span className="num text-caption text-3">{version ? dirty ? `v${version} → 保存为 v${version + 1}` : `v${version}` : "保存为 v1"}</span>
           <button type="button" onClick={tryClose} aria-label="关上" title="关上（Esc）" className="ml-auto rounded p-1 text-3 hover:bg-layer hover:text-1"><X className="h-4 w-4" strokeWidth={1.75} /></button>
         </div>
+        <div className="tc-create-switch" inert={busy || asking}>
+          <Tabs<"quick" | "full"> variant="segment" size="sm" label="模式创建方式" value={tab}
+            options={[{ key: "quick", label: version ? "快捷调整" : "快速创建" }, { key: "full", label: "完整设置" }]}
+            onChange={next => { setTab(next); body.current?.scrollTo(0, 0); }} />
+          <span>战法选股买卖 · 模式管理资金</span>
+        </div>
         <div className="tc-drawer-body" ref={body} inert={busy || asking}>
           {addedRef && form.strategies.some(s => refKey(s.ref) === refKey(addedRef)) && <p className="tc-added" role="status">已将「{addedTactic}」带入草稿，保存后才生效。</p>}
-          <ModeEditorForm form={form} indicators={indicators} tactics={tactics} presets={presets} errors={errors} onForm={onForm} />
+          {tab === "quick"
+            ? <QuickModeForm fromTactic={fromTactic} form={form} tactics={tactics} presets={presets} indicators={indicators} errors={errors} onForm={onForm} {...moneyProps} />
+            : <ModeEditorForm form={form} indicators={indicators} tactics={tactics} presets={presets} errors={errors} onForm={onForm} />}
           {(!version || unsaved || onRunOnly) && <>
-            <div className="mt-3"><ModeAllocation form={form} active={form.strategies.filter(s => s.enabled && modeSource(s.ref, tactics, presets))} onForm={onForm} {...moneyProps} /></div>
+            {tab === "full" && <div className="tc-quick-fields mt-3"><StartCapital {...moneyProps} /></div>}
             <CreationRun settings={run} panel={panel} onChange={value => setRun({ ...run, ...value })} />
           </>}
         </div>

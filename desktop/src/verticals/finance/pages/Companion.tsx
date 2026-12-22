@@ -12,7 +12,6 @@ import { PersonalStrip } from "@/shortline/personal/PersonalStrip";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { INBOX_PATH } from "@/lib/reminders";
 import { ChevronRight, ExternalLink } from "lucide-react";
 import type { DeskItem, NewsReview } from "../../../../../orchestrator/src/finance/contract/news.ts";
 import { useAiPage } from "../../../core/ai/pageContext";
@@ -93,7 +92,7 @@ export function ReminderCard({ item, onRead, hide = false }: { item: InboxItem; 
   const lines = open ? item.lines : item.lines.slice(0, 5);
   const text = (s: string) => (hide ? maskPrivateText(s) : s);
   return (
-    <Card title={item.job_label || item.title} meta={`${formatInboxTime(item.at)} 生成${item.read ? "" : " · 未读"}`} to={INBOX_PATH} toLabel="收到的提醒">
+    <Card title={item.job_label || item.title} meta={`${formatInboxTime(item.at)} 生成${item.read ? "" : " · 未读"}`} to="/inbox" toLabel="收件箱">
       <ul className="space-y-1">{lines.map((l, i) => <li key={i} className="text-caption leading-relaxed text-2">{text(l)}</li>)}</ul>
       <div className="mt-1.5 flex gap-3 text-caption">
         {item.lines.length > 5 && <button type="button" className="text-1 underline decoration-line-strong underline-offset-2" onClick={() => { setOpen((x) => !x); if (!item.read) onRead(item.id); }}>{open ? "收起" : `展开全文（共 ${item.lines.length} 行）`}</button>}
@@ -192,10 +191,10 @@ export function MoversCard({ v, title }: { v: WatchView; title: string }) {
   );
 }
 
-/** 日历里的提醒条件、论点复核、待办 → 「提醒 · 我设的」按编号找回原记录（提醒关联对象）；公司事件去我的票 */
+/** 日历里的观察、条件、待办 → 台账种类（点进事件日历时定位到那一条） */
 const LEDGER_KIND: Record<string, string> = { criterion: "criterion", review: "thesis", action: "action" };
 export const agendaLink = (e: CalendarEvent) =>
-  e.ref && LEDGER_KIND[e.kind] ? `/observations?${new URLSearchParams({ tab: "mine", kind: LEDGER_KIND[e.kind]!, object: e.ref, due: e.date })}` : "/my-stocks";
+  e.ref && LEDGER_KIND[e.kind] ? `/calendar?${new URLSearchParams({ kind: LEDGER_KIND[e.kind]!, object: e.ref, due: e.date, ...(e.symbol ? { symbol: e.symbol } : {}) })}` : "/calendar";
 
 export interface AgendaProps { title: string; day: string; company: CalendarEvent[]; tasks: CalendarEvent[]; loading: boolean; error?: boolean }
 export function AgendaCard({ title, day, company, tasks, loading, error = false, hide = false }: AgendaProps & { hide?: boolean }) {

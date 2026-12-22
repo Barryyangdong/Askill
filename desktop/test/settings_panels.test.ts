@@ -40,7 +40,7 @@ test("设置：六个分区、顶上三盏状态灯、没接 AI 的三步起步�
     const off = inRouter(createElement(m.PrivacySettings, { privacyOn: false, onTogglePrivacy: () => {} }));
     assert.match(off, /role="switch" aria-checked="false"/);
     const offText = textOf(off);
-    assert.match(offText, /成交、持仓、成本、盈亏和交易记录只留在这台电脑，AI 读不到/);
+    assert.match(offText, /成交、持仓、成本、盈亏和交易日志只留在这台电脑，AI 读不到/);
     assert.match(offText, /localStorage/);
     assert.match(inRouter(createElement(m.PrivacySettings, { privacyOn: true, onTogglePrivacy: () => {} })), /aria-checked="true"/);
   });

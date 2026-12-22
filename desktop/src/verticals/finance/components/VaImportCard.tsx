@@ -73,7 +73,7 @@ export function VaImportPreviewView({ p, hide = false }: { p: VaImportPreview; h
           <tbody>{p.groups.map((g) => <GroupRows key={g.key} g={g} hide={hide} />)}</tbody>
         </table>
       </div>
-      <Folded items={p.warnings} title="导入后交易记录里会对不上的（按新版规则重算）：" tone="text-warning" hide={hide} />
+      <Folded items={p.warnings} title="导入后交易日志里会对不上的（按新版规则重算）：" tone="text-warning" hide={hide} />
       <Folded items={p.not_imported.map((x) => `${x.label} ${x.count} 个：${x.why}`)} title="旧版里这些不导入：" tone="text-muted-foreground" hide={hide} />
     </div>
   );
