@@ -68,7 +68,7 @@ export function SourcePanelView({ data, failed, busy, runError, onRun }: SourceP
       <strong className="font-medium">数据源过了报警线</strong>
       <ul className="mt-1 space-y-1">{over.map((a) => <li key={`${a.source}|${a.iface}|${a.kind}`}>{a.text}</li>)}</ul>
     </div>}
-    {!!passed.length && <p className="mt-3 text-caption text-2">今天盘中过过报警线，现在不在线上：{passed.map((a) => a.text).join("；")}</p>}
+    {!!passed.length && <p className="mt-3 text-caption text-2">今天早些时候过过报警线：{passed.map((a) => a.text).join("；")}</p>}
     {!!sc?.failing.length && <div role="alert" className="mt-3 alert-error text-body">
       <strong className="font-medium">自检没通过</strong>
       <ul className="mt-1 space-y-1">{sc.failing.map((c) => <li key={c.id}>{c.label}：{c.detail}{c.at && <span className="ml-2 text-caption text-2">{beijingText(c.at, "md-time")} · {triggerText(c)}</span>}</li>)}</ul>
