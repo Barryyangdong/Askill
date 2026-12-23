@@ -11,7 +11,7 @@
  *
  * **按小时记**:每个来源每个小时(产品时区 UTC+8)各类各几次,存 `source_hourly` 表,留 8 天。来源有两种行:
  * 端点登记的 `source`(整次取数,iface 为空串),来源尝试 / 候补链里的「来源 + 接口」(iface 是接口编号)。
- * 用途是攒一周数据再定告警门槛和来源先后,现在不据此告警。
+ * 插件据此定报警线(哪个来源在哪个时段坏得比平常多)。
  *
  * **来源尝试**:信封 extra.source_attempts(取数层 sources/_http.py 的 note_source)和工具输出顶层的 source_attempts,
  * Core 记进按小时的统计,再交给插件登记的接收方(`registerSourceAttemptSink`)记进它自己的来源状态(冷却、改用谁)。

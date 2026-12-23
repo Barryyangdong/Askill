@@ -1,6 +1,7 @@
 /**
  * 「数据源」概览:任务中心的「数据源」一节读它(视图 source_overview),网站版管理后台直接调 `sourceOverview`。
  * - 今天各来源的结果,按四类原因分开(Core 的按小时统计,source_health.ts);
+ * - 盘中过了报警线的来源(source_alarm.ts);
  * - 此刻没取到的来源接口:哪个来源的哪个接口不行、为什么、冷却到几点、改用了谁(shortline/source_fallback.ts);
  * - 演练中临时关掉的来源(source_drill.ts);
  * - 已知答案自检每一项最近一次的结果,没通过的是告警(self_check.ts);
@@ -10,9 +11,11 @@
 import type { ServiceContext } from "../service.ts";
 import { sourceHealth, sourceHourly } from "../source_health.ts";
 import { registerView } from "../views.ts";
-import type { SourceFallbackRow, SourceOverview, SourceTodayRow } from "./contract/sources.ts";
-import { clockOf } from "./shortline/intraday.ts";
+import type { SourceAlarmRow, SourceFallbackRow, SourceOverview, SourceTodayRow } from "./contract/sources.ts";
+import { cachedCalendar } from "./shortline/calendar_cache.ts";
+import { clockOf, isWeekend } from "./shortline/intraday.ts";
 import { IFACE_LABEL, SOURCE_LABEL, describeRecord, humanReason, isIface, isSourceId, sourceRecords } from "./shortline/source_fallback.ts";
+import { sourceAlarms } from "./source_alarm.ts";
 import { activeDrills, drillText } from "./source_drill.ts";
 import { runSelfChecks, selfCheckSummary } from "./self_check.ts";
 
@@ -34,6 +37,16 @@ export function registryLabel(source: string): string {
 const faults = (r: { broken: number; incomplete: number }) => r.broken + r.incomplete;
 const total = (r: SourceTodayRow) => r.ok + r.broken + r.incomplete + r.not_available + r.bad_params;
 
+const rowLabel = (source: string, iface: string): string => iface === "" ? registryLabel(source)
+  : `${isSourceId(source) ? SOURCE_LABEL[source] : source} · ${isIface(iface) ? IFACE_LABEL[iface] : iface}`;
+
+/** 今天盘中过了报警线的来源;周末、日历写明不开市的日子为空(日历还没取到的工作日照看) */
+export function sourceAlarmsToday(dataRoot: string, now = new Date()): SourceAlarmRow[] {
+  const { day, hm } = clockOf(now);
+  if (isWeekend(day) || cachedCalendar(dataRoot, day, hm)?.facts.is_today_trading_day === false) return [];
+  return sourceAlarms(sourceHourly(dataRoot, { days: 1, now }), day, hm, rowLabel);
+}
+
 /** 今天各来源各类各几次(按北京时间的今天) */
 export function sourcesToday(dataRoot: string, now = new Date()): SourceTodayRow[] {
   const day = clockOf(now).day;
@@ -41,8 +54,7 @@ export function sourcesToday(dataRoot: string, now = new Date()): SourceTodayRow
   for (const h of sourceHourly(dataRoot, { days: 1, now })) {
     if (!h.hour.startsWith(day)) continue;
     const key = `${h.source}|${h.iface}`;
-    const label = h.iface === "" ? registryLabel(h.source)
-      : `${isSourceId(h.source) ? SOURCE_LABEL[h.source] : h.source} · ${isIface(h.iface) ? IFACE_LABEL[h.iface] : h.iface}`;
+    const label = rowLabel(h.source, h.iface);
     const row = by.get(key) ?? { source: h.source, iface: h.iface, label, ok: 0, broken: 0, incomplete: 0, not_available: 0, bad_params: 0 };
     row.ok += h.ok; row.broken += h.broken; row.incomplete += h.incomplete; row.not_available += h.not_available; row.bad_params += h.bad_params;
     by.set(key, row);
@@ -73,6 +85,7 @@ export function sourceOverview(ctx: Pick<ServiceContext, "dataRoot">, now = new 
     generated_at: now.toISOString(),
     day: clockOf(now).day,
     today: sourcesToday(ctx.dataRoot, now),
+    alarms: sourceAlarmsToday(ctx.dataRoot, now),
     fallbacks: sourceFallbacks(ctx.dataRoot, now),
     drills: activeDrills(ctx.dataRoot, nowMs).map((d) => ({ ...d, text: drillText(d) })),
     self_check: selfCheckSummary(ctx.dataRoot, now),

@@ -11,6 +11,7 @@ const overview = (patch: Partial<SourceOverview> = {}): SourceOverview => ({
     { source: "tencent", iface: "quotes", label: "腾讯 · 全市场报价", ok: 120, broken: 3, incomplete: 0, not_available: 0, bad_params: 0 },
     { source: "eastmoney", iface: "", label: "东财", ok: 40, broken: 0, incomplete: 2, not_available: 5, bad_params: 1 },
   ],
+  alarms: [],
   fallbacks: [{
     source: "tencent", source_label: "腾讯", iface: "quotes", iface_label: "全市场报价", fault: "broken", reason: "拒绝访问（HTTP 502）",
     at: "2026-12-15T01:30:00.000Z", cool_until: "2026-12-15T01:35:00.000Z", fallback_to: "em_push2", fallback_label: "东财 push2",
@@ -79,5 +80,23 @@ test("数据源：一切正常时写明没有故障；演练中写明哪家关�
     assert.match(text, /正在自检/);
     assert.match(text, /自检没跑完，请稍后重试。/);
     assert.match(text, /今天还没有向来源取过数/);
+  });
+});
+
+test("数据源：盘中过了报警线的醒目标出，已经恢复的另起一行、不再报；和自检没通过同时出现时标题两样都写", async () => {
+  await withRenderer(async (r) => {
+    const { SourcePanelView } = await r.load("/src/verticals/finance/components/SourcePanel.tsx");
+    const alarms: SourceOverview["alarms"] = [
+      { kind: "broken", source: "eastmoney", iface: "", label: "东财", since: "09", hour: "09", active: true, text: "东财：09 点坏了 26 次，占 36%（报警线 30%）" },
+      { kind: "cooldown", source: "em_push2ex", iface: "limit_pools", label: "东财涨停池接口 · 涨停 / 炸板 / 跌停池", since: "09", hour: "09", active: false, text: "东财涨停池接口 · 涨停 / 炸板 / 跌停池：09 点主用坏了 3 次、每次冷却 5 分钟（报警线一小时 3 次）" },
+    ];
+    let html = r.html(SourcePanelView, { ...props, data: overview({ alarms }) });
+    assert.match(textOf(html), /数据源 1 个来源过了报警线/);
+    assert.match(html, /role="alert"[^>]*>[\s\S]*数据源过了报警线[\s\S]*东财：09 点坏了 26 次，占 36%（报警线 30%）/);
+    assert.match(textOf(html), /今天盘中过过报警线，现在不在线上：东财涨停池接口/);
+    html = r.html(SourcePanelView, { ...props, data: withFailing(overview({ alarms })) });
+    assert.match(textOf(html), /1 个来源过了报警线，1 项自检没通过/);
+    html = r.html(SourcePanelView, { ...props, data: overview({ alarms: [alarms[1]!] }) });
+    assert.doesNotMatch(textOf(html), /数据源过了报警线/);
   });
 });

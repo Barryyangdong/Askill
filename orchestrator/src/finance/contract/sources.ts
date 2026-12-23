@@ -33,6 +33,19 @@ export interface SourceFallbackRow {
   text: string;
 }
 
+/** 盘中过了报警线的来源(source_alarm.ts) */
+export interface SourceAlarmRow {
+  /** broken 坏了的比例过线 / incomplete 内容不全的比例过线 / cooldown 主用反复冷却、一直靠候补 */
+  kind: "broken" | "incomplete" | "cooldown";
+  source: string; iface: string; label: string;
+  /** 这一段从几点那个小时开始(「09」)、最近过线的是几点那个小时 */
+  since: string; hour: string;
+  /** 此刻还在过线;false = 今天过过线、已经恢复或已经收盘 */
+  active: boolean;
+  /** 给人看的一行 */
+  text: string;
+}
+
 /** 演练中临时关掉的来源 */
 export interface SourceDrillRow { source: string; label: string; until: string; left_ms: number; text: string }
 
@@ -87,6 +100,8 @@ export interface SourceOverview {
   /** 今天(北京时间) */
   day: string;
   today: SourceTodayRow[];
+  /** 今天盘中过了报警线的(还在过线的在前);非交易日为空 */
+  alarms: SourceAlarmRow[];
   fallbacks: SourceFallbackRow[];
   drills: SourceDrillRow[];
   self_check: SelfCheckSummary;
