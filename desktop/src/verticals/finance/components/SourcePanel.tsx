@@ -1,5 +1,5 @@
 /**
- * 任务中心的「数据源」一节:今天各来源按原因分开的次数、正在用的候补、演练、已知答案自检(没通过的醒目标出)、按端点累计。
+ * 任务中心的「数据源」一节:盘中过了报警线的来源(醒目标出)、今天各来源按原因分开的次数、正在用的候补、演练、已知答案自检(没通过的醒目标出)、按端点累计。
  * 读后端视图 source_overview(orchestrator/src/finance/source_overview.ts),每 30 秒重读(页面在后台时不读)。
  */
 import { useState } from "react";
@@ -51,16 +51,24 @@ export function SourcePanelView({ data, failed, busy, runError, onRun }: SourceP
   const today = data?.today ?? [];
   const sum = (k: (typeof CAUSES)[number]["key"]) => today.reduce((a, r) => a + r[k], 0);
   const faultTotal = sum("broken") + sum("incomplete");
-  const head = !data ? (failed ? "读不到" : "正在读取") : sc?.alarm ? `${sc.failing.length} 项自检没通过` : faultTotal ? `今天故障 ${faultTotal} 次` : "今天没有故障";
+  const over = data?.alarms.filter((a) => a.active) ?? [];
+  const passed = data?.alarms.filter((a) => !a.active) ?? [];
+  const problems = [over.length ? `${over.length} 个来源过了报警线` : "", sc?.alarm ? `${sc.failing.length} 项自检没通过` : ""].filter(Boolean);
+  const head = !data ? (failed ? "读不到" : "正在读取") : problems.length ? problems.join("，") : faultTotal ? `今天故障 ${faultTotal} 次` : "今天没有故障";
   return <section aria-label="数据源" className="panel mb-4 p-3">
     <div className="flex flex-wrap items-center gap-3">
       <h2 className="text-body font-medium text-1">数据源</h2>
-      <span className={`text-caption ${sc?.alarm ? "err-icon text-1" : "text-2"}`}>{head}</span>
+      <span className={`text-caption ${problems.length ? "err-icon text-1" : "text-2"}`}>{head}</span>
       {data && <span className="text-caption text-3">{beijingText(data.generated_at, "time-sec")} 的读数</span>}
       <Button size="sm" className="ml-auto" loading={busy} onClick={onRun}>{busy ? "正在自检" : "立即自检"}</Button>
     </div>
     {failed && <p role="status" className="mt-2 text-caption text-warning">数据源读数暂未更新，30 秒后再取{data ? "；下面是上一份" : ""}。</p>}
     {runError && <p role="alert" className="mt-2 text-caption alert-error">{runError}</p>}
+    {!!over.length && <div role="alert" className="mt-3 alert-error text-body">
+      <strong className="font-medium">数据源过了报警线</strong>
+      <ul className="mt-1 space-y-1">{over.map((a) => <li key={`${a.source}|${a.iface}|${a.kind}`}>{a.text}</li>)}</ul>
+    </div>}
+    {!!passed.length && <p className="mt-3 text-caption text-2">今天早些时候过过报警线：{passed.map((a) => a.text).join("；")}</p>}
     {!!sc?.failing.length && <div role="alert" className="mt-3 alert-error text-body">
       <strong className="font-medium">自检没通过</strong>
       <ul className="mt-1 space-y-1">{sc.failing.map((c) => <li key={c.id}>{c.label}：{c.detail}{c.at && <span className="ml-2 text-caption text-2">{beijingText(c.at, "md-time")} · {triggerText(c)}</span>}</li>)}</ul>

@@ -103,10 +103,13 @@ class Pool:
     checked: Optional[dict] = None         # 定稿前的核对结果 {by, result, at, …}
     saved_at: Optional[str] = None
     how: str = "once"                      # once / merged / day_pool / pending / fallback / local
+    suspended: tuple[str, ...] = ()        # 这一天停牌、东财却留在名单里的(已经从 rows 去掉,见 _drop_suspended)
 
     def meta(self) -> dict:
         m: dict[str, Any] = {"endpoint": KINDS[self.kind].em_endpoint, "date": self.date, "source": self.source, "how": self.how,
                              "final": self.final, "complete": self.complete, "scope": self.scope, "missing_fields": list(self.missing_fields)}
+        if self.suspended:
+            m["suspended"] = list(self.suspended)
         if self.notes:
             m["notes"] = self.notes
         if self.checked:
@@ -182,6 +185,22 @@ def _prev_trade_day(d8: str) -> Optional[str]:
     return compact(p) if p else None
 
 
+def _drop_suspended(rows: list) -> tuple[list[dict], tuple[str, ...]]:
+    """去掉这一天停牌、东财却留在池子里的票 → (名单, 停牌的代码)。
+    🔴 停牌的票东财偶尔照旧留在当天的池子里:涨跌幅 -100、成交额 0、没有封板时间(2026-12-22 的 603360,涨停池、昨日涨停池都有,
+    同花顺没有)。不去掉的话涨停家数多算一只、昨日涨停股的平均涨跌幅被 -100% 拉下来、第二天的天梯还当它「没接上」。
+    价格不可能跌 100%,所以只认「-100 且没有成交」这个组合,不会误伤真的在交易的票。"""
+    keep: list[dict] = []
+    gone: list[str] = []
+    for p in rows:
+        zdp = _num(p.get("zdp")) if isinstance(p, dict) else None
+        if zdp is not None and zdp <= -99.99 and not _num(p.get("amount")):
+            gone.append(str(p.get("c") or "").zfill(6))
+        else:
+            keep.append(p)
+    return keep, tuple(gone)
+
+
 # ---------------------------------------------------------------- 冷却(各进程共用一份 + 本进程)
 _DOWN: dict[str, float] = {}
 
@@ -251,14 +270,17 @@ def read_saved(kind: str, d8: str) -> Optional[Pool]:
         return None
     if not isinstance(doc, dict) or doc.get("endpoint") != k.em_endpoint or doc.get("date") != d8 or not isinstance(doc.get("pool"), list):
         return None
+    rows, gone = _drop_suspended(doc["pool"])   # 2026-12-23 以前存的里还留着停牌的
     if doc.get("version") == 1:
-        return Pool(kind, d8, doc["pool"], EM, final=True, how="day_pool", saved_at=doc.get("saved_at"))
+        return Pool(kind, d8, rows, EM, final=True, how="day_pool", saved_at=doc.get("saved_at"), suspended=gone)
     if doc.get("version") != _DAY_POOL_VERSION or doc.get("source") not in (EM, THS, LOCAL):
         return None
     notes = [str(n) for n in doc.get("notes") or [] if n]
-    return Pool(kind, d8, doc["pool"], str(doc["source"]), final=True, scope=str(doc.get("scope") or "all"),
+    gone = tuple(dict.fromkeys([*(str(c) for c in doc.get("suspended") or []), *gone]))
+    return Pool(kind, d8, rows, str(doc["source"]), final=True, scope=str(doc.get("scope") or "all"),
                 missing_fields=tuple(str(x) for x in doc.get("missing_fields") or []), notes=notes,
-                checked=doc.get("checked") if isinstance(doc.get("checked"), dict) else None, saved_at=doc.get("saved_at"), how="day_pool")
+                checked=doc.get("checked") if isinstance(doc.get("checked"), dict) else None, saved_at=doc.get("saved_at"), how="day_pool",
+                suspended=gone)
 
 
 def _save(pool: Pool) -> None:
@@ -266,6 +288,8 @@ def _save(pool: Pool) -> None:
     pool.saved_at = _now().isoformat(timespec="seconds")
     doc: dict[str, Any] = {"version": _DAY_POOL_VERSION, "endpoint": k.em_endpoint, "date": pool.date, "saved_at": pool.saved_at,
                            "source": pool.source, "scope": pool.scope, "missing_fields": list(pool.missing_fields), "pool": pool.rows}
+    if pool.suspended:
+        doc["suspended"] = list(pool.suspended)
     if pool.checked:
         doc["checked"] = pool.checked
     if pool.notes:
@@ -296,7 +320,7 @@ def _write_pending(pool: Pool, verdict: str, detail: dict) -> None:
     old = _read_pending(pool.kind, pool.date) or {}
     doc = {"version": 1, "endpoint": k.em_endpoint, "date": pool.date, "verdict": verdict, "since": old.get("since") or now.isoformat(timespec="seconds"),
            "checked_at": now.isoformat(timespec="seconds"), "retry_after": (now + timedelta(seconds=RECHECK_S)).isoformat(timespec="seconds"),
-           "notes": pool.notes, "detail": detail, "pool": pool.rows}
+           "notes": pool.notes, "detail": detail, "pool": pool.rows, "suspended": list(pool.suspended)}
     try:
         atomic_write_json(_pending_file(k.em_endpoint, pool.date), doc)
     except OSError:
@@ -646,6 +670,32 @@ def _record(pool: Pool) -> Pool:
     return pool
 
 
+def suspended_on(date: Any, codes: Any = ()) -> frozenset[str]:
+    """`codes`(昨天涨停、今天哪张池子里都没有的)里这一天停牌的,加上池子里已经去掉的那几只。
+    东财的昨日涨停池有时把停牌的整行不给(12-22 盘中)、有时给 -100%(收盘后),两种都要认:
+    - 今天(09:30 起):看腾讯报价,当天的报价没有成交、价格还是昨收 = 停牌;报价没取到就不知道,不猜;
+    - 往日:定稿的东财昨日涨停池里没有的就是停牌(定稿前和前一天的涨停名单比过,见 _check)。"""
+    d8 = compact(date)
+    out = {c for kind in ("zt", "yzt") if (hit := cached(kind, d8)) is not None for c in hit.suspended}
+    ask = [c for c in dict.fromkeys(str(c).zfill(6) for c in codes) if c not in out]
+    now = _now()
+    if ask and d8 == now.strftime("%Y%m%d"):
+        if now.strftime("%H:%M") >= "09:30":
+            from sources.tencent import tencent_quotes
+            try:
+                with aside():
+                    got = tencent_quotes(ask[:50])
+            except Exception:  # noqa: BLE001  报价没取到:还是「没取到」
+                got = {}
+            out |= {str(c)[-6:] for c, q in got.items() if q.get("is_stale") and str(q.get("quote_time") or "")[:8] == d8}
+    elif ask:
+        yzt = cached("yzt", d8)
+        if yzt is not None and yzt.final and yzt.source == EM and yzt.rows:
+            listed = {str(p.get("c") or "").zfill(6) for p in yzt.rows if isinstance(p, dict)}
+            out |= {c for c in ask if c not in listed}
+    return frozenset(out)
+
+
 def raw_ref_of(kind: str, date: Any) -> Optional[str]:
     """这次取数里这张池子记进 raw/ 的那份的 raw_ref(证据的 _raw 指向它)。"""
     cap = current_capture()
@@ -659,7 +709,8 @@ def view(pool: Pool) -> Pool:
     if cap is None or not cap.hs_only or pool.scope == "hs":
         return pool
     return Pool(pool.kind, pool.date, [r for r in pool.rows if not is_bse((r or {}).get("c"))], pool.source, final=pool.final, complete=pool.complete,
-                scope="hs", missing_fields=pool.missing_fields, notes=pool.notes, checked=pool.checked, saved_at=pool.saved_at, how=pool.how)
+                scope="hs", missing_fields=pool.missing_fields, notes=pool.notes, checked=pool.checked, saved_at=pool.saved_at, how=pool.how,
+                suspended=tuple(c for c in pool.suspended if not is_bse(c)))
 
 
 def get(kind: str, date: Any) -> Pool:
@@ -684,7 +735,8 @@ def _from_pending(kind: str, d8: str) -> Optional[Pool]:
         return None
     if retry <= _wall():
         return None
-    return Pool(kind, d8, doc["pool"], EM, complete=False, notes=[str(n) for n in doc.get("notes") or []], how="pending",
+    rows, gone = _drop_suspended(doc["pool"])
+    return Pool(kind, d8, rows, EM, complete=False, suspended=tuple(dict.fromkeys([*(str(c) for c in doc.get("suspended") or []), *gone])), notes=[str(n) for n in doc.get("notes") or []], how="pending",
                 checked={"result": doc.get("verdict"), **(doc.get("detail") or {})})
 
 
@@ -749,7 +801,8 @@ def _get(kind: str, d8: str) -> Pool:
                     note_source(EM, IFACE, "incomplete", em_err)
             else:
                 _ok(EM)
-                pool = Pool(kind, d8, rows, EM, how="merged" if em._settled_day(d8) else "once")
+                rows, gone = _drop_suspended(rows)
+                pool = Pool(kind, d8, rows, EM, suspended=gone, how="merged" if em._settled_day(d8) else "once")
                 if final_now:
                     if rows or em.empty_pool_worth_saving(k.em_endpoint, d8):
                         pool = _finalize_em(pool)

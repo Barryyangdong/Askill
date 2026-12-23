@@ -94,6 +94,15 @@ class TestBoardLadder:
         d = M.shortline_board_ladder_map(r, _mctx("cn_shortline_board_ladder"))
         assert d.get("status") is None and not d["missing"], "去向都有了才算完整"
 
+    def test_suspended_today_is_known_not_a_gap(self, monkeypatch):
+        """昨天涨停、今天停牌:去向是「停牌」,没有涨跌幅可缺,不算内容不全。"""
+        today = {"zt": [_zt("600001", 2)], "zb": [], "dt": []}
+        monkeypatch.setattr(B.LP, "suspended_on", lambda d, codes=(): frozenset({"600002"}) & set(codes))
+        r = _ladder(monkeypatch, today, [_zt("600001"), _zt("600002")], reasons={"600001": "机器人"}, settled_rows=None)
+        assert [(f["code"], f["outcome"], f["ret"]) for f in r["ladder"]["levels"][0]["fell"]] == [("600002", "停牌", None)]
+        d = M.shortline_board_ladder_map(r, _mctx("cn_shortline_board_ladder"))
+        assert d.get("status") is None and not d["missing"]
+
     def test_settled_gap_falls_back_to_pool_rows(self, monkeypatch):
         today = {"zt": [_zt("600001", 2)], "zb": [_row("600002", 3.5)], "dt": [_row("600003", -10.0)]}
         lad = _ladder(monkeypatch, today, [_zt("600001"), _zt("600002"), _zt("600003")], reasons={"600001": "机器人"}, settled_rows=None)["ladder"]
