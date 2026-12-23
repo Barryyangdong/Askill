@@ -19,6 +19,7 @@ import sys
 from typing import Any, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from sources import limit_pools as LP  # noqa: E402
 from sources import shortline as S  # noqa: E402
 from sources import shortline_themes as T  # noqa: E402
 
@@ -74,6 +75,8 @@ def board_ladder(date: str, prev: Optional[str]) -> dict:
         settled = {r["code"]: r.get("ret") for r in (S.settled_pool(date) or [])}
         zb_by = {r["code"]: r for r in zb}
         dt_by = {r["code"]: r for r in dt}
+        suspended = LP.suspended_on(date, [r["code"] for r in prev_zt if r["code"] not in today and settled.get(r["code"]) is None
+                                           and r["code"] not in zb_by and r["code"] not in dt_by])
         for r in prev_zt:
             b = int(r.get("boards") or 1)
             lv = level(b + 1)
@@ -87,6 +90,8 @@ def board_ladder(date: str, prev: Optional[str]) -> dict:
                 outcome, ret = "跌停", ret if ret is not None else dt_by[r["code"]].get("ret")
             elif r["code"] in zb_by:
                 outcome, ret = "炸板", ret if ret is not None else zb_by[r["code"]].get("ret")
+            elif r["code"] in suspended:
+                outcome, ret = "停牌", None
             else:
                 outcome = "没涨停" if ret is not None else "没取到"
             lv["fell"].append({"code": r["code"], "name": r["name"], "prev_boards": b,

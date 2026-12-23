@@ -585,7 +585,7 @@ def shortline_board_ladder_map(result: dict, ctx: dict) -> dict:
         if not lad.get("prev_available"):
             a.missing.append({"field": "ladder_tier_promotion_rate", "period": day, "reason": lad.get("prev_note") or "前一交易日涨停池未取得"})
         # 没接上的票去向 / 涨跌幅没取到、沪深涨停股缺原因 = 缺数,不能当完整的结果长期缓存
-        unknown = [f["code"] for lv in lad.get("levels") or [] for f in lv["fell"] if f["ret"] is None]
+        unknown = [f["code"] for lv in lad.get("levels") or [] for f in lv["fell"] if f["ret"] is None and f["outcome"] != "停牌"]
         if unknown:
             a.missing.append({"field": "ladder_fell_ret", "period": day,
                               "reason": f"{len(unknown)} 只昨天涨停、今天没再涨停的票当天表现没取到（{_codes(unknown)}）"})

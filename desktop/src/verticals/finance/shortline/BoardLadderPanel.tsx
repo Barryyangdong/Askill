@@ -27,6 +27,7 @@ const OUTCOME_TEXT: Record<LadderFell["outcome"], string> = {
   跌停: cn(DOWN_TEXT, "font-semibold"),
   炸板: "text-warn",
   没涨停: "text-muted-foreground",
+  停牌: "text-3",
   没取到: "text-3",
 };
 
@@ -82,7 +83,7 @@ function promotionText(lv: LadderLevel, prevAvailable: boolean): string | null {
 
 function fellSummary(fell: LadderFell[]): string {
   const n = (o: LadderFell["outcome"]) => fell.filter((f) => f.outcome === o).length;
-  const parts = (["跌停", "炸板", "没涨停", "没取到"] as const).map((o) => [o, n(o)] as const).filter(([, c]) => c > 0).map(([o, c]) => `${o} ${c}`);
+  const parts = (["跌停", "炸板", "没涨停", "停牌", "没取到"] as const).map((o) => [o, n(o)] as const).filter(([, c]) => c > 0).map(([o, c]) => `${o} ${c}`);
   return `没接上 ${fell.length} 只(${parts.join(" · ")})`;
 }
 

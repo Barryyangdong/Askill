@@ -178,7 +178,7 @@ export interface LadderStock {
   reason: string; tags: string[];
 }
 /** 昨天在这一层下面一层、今天没接上的 */
-export interface LadderFell { code: string; name: string; prev_boards: number; prev_label: string; outcome: "跌停" | "炸板" | "没涨停" | "没取到"; ret: number | null }
+export interface LadderFell { code: string; name: string; prev_boards: number; prev_label: string; outcome: "跌停" | "炸板" | "没涨停" | "停牌" | "没取到"; ret: number | null }
 export interface LadderLevel {
   boards: number; stocks: LadderStock[]; fell: LadderFell[];
   /** 昨天 boards-1 板的只数;首板层和昨天池子没取到时没有 */

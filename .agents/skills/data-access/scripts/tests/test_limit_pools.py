@@ -474,3 +474,59 @@ class TestReadingsOnFallback:
         assert "没有开板次数" in gaps["seal_never_broken"] and "没有行业" in gaps["themes"]
         fields = {e["field"] for e in res["evidence"]}
         assert "seal_total" in fields and "seal_never_broken" not in fields and "seal_avg_broken_times" not in fields
+
+
+class TestSuspendedRows:
+    """东财把停牌的票留在当天池子里(2026-12-22 的 603360:涨跌幅 -100、成交额 0、没有封板时间)。"""
+
+    @staticmethod
+    def _halted(code: str) -> dict:
+        return {**_em_zt(code, 2), "zdp": -100.0, "amount": 0, "hs": 0.0, "fbt": 0, "lbt": 0, "fund": 0}
+
+    def test_dropped_from_the_list_and_remembered(self, w):
+        w.em[("getTopicZTPool", "20261209")] = [_em_zt("600001"), self._halted("603360")]
+        w.ths[("limit_up_pool", "20261209")] = [_ths("600001", "2026-12-09")]
+        pool = LP.get("zt", "2026-12-09")
+        assert _codes(pool) == ["600001"] and pool.suspended == ("603360",)
+        assert pool.final and pool.checked["result"] == "ok", "去掉停牌的以后和同花顺一致"
+        assert LP.suspended_on("2026-12-09") == {"603360"}
+        LP._CACHE.clear()
+        again = LP.get("zt", "2026-12-09")
+        assert again.how == "day_pool" and again.suspended == ("603360",), "定稿里记着是谁停牌"
+
+    def test_old_saved_pool_is_cleaned_on_read(self, w):
+        path = em.day_pool_file("getTopicZTPool", "20261209")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"version": 2, "endpoint": "getTopicZTPool", "date": "20261209", "source": LP.EM, "pool": [_em_zt("600001"), self._halted("603360")]}, f)
+        pool = LP.read_saved("zt", "20261209")
+        assert pool is not None and _codes(pool) == ["600001"] and pool.suspended == ("603360",)
+
+    def test_missing_from_yesterday_pool_is_checked_against_todays_quote(self, w, monkeypatch):
+        """盘中东财的昨日涨停池不给停牌的那一行:看腾讯报价,没成交、价格是昨收才算;有成交的、报价停在前一天的、没取到的都不猜。"""
+        from sources import tencent
+        w.now = datetime(2026, 12, 9, 10, 30, tzinfo=TZ)
+        quotes = {"603360": {"is_stale": True, "quote_time": "20261209103000"}, "600002": {"is_stale": False, "quote_time": "20261209103000"},
+                  "600003": {"is_stale": True, "quote_time": "20261208150000"}}
+        monkeypatch.setattr(tencent, "tencent_quotes", lambda codes: {c: quotes[c] for c in codes if c in quotes})
+        assert LP.suspended_on("2026-12-09", ["603360", "600002", "600003", "600004"]) == {"603360"}
+
+        def boom(codes):
+            raise RuntimeError("连不上")
+        monkeypatch.setattr(tencent, "tencent_quotes", boom)
+        assert LP.suspended_on("2026-12-09", ["603360"]) == frozenset()
+        w.now = datetime(2026, 12, 9, 9, 26, tzinfo=TZ)
+        monkeypatch.setattr(tencent, "tencent_quotes", lambda codes: {c: quotes[c] for c in codes})
+        assert LP.suspended_on("2026-12-09", ["603360"]) == frozenset(), "没开盘谁都没成交,不判"
+
+    def test_past_day_uses_the_final_yesterday_pool(self, w):
+        w.em[("getTopicZTPool", "20261208")] = [_em_zt("600001"), _em_zt("603360")]
+        w.ths[("limit_up_pool", "20261208")] = [_ths("600001", "2026-12-08"), _ths("603360", "2026-12-08")]
+        w.em[("getYesterdayZTPool", "20261209")] = [{"c": "600001", "n": "甲", "p": 11000, "zdp": 1.0, "amount": 1e8, "ylbc": 1, "yfbt": 93000}]
+        w.now = datetime(2026, 12, 10, 10, 0, tzinfo=TZ)
+        assert LP.get("yzt", "2026-12-09").final
+        assert LP.suspended_on("2026-12-09", ["603360"]) == {"603360"}
+
+    def test_real_rows_are_never_dropped(self, w):
+        rows = [_em_zt("600001"), {**_em_zt("600002"), "zdp": -20.0}, {**_em_zt("600003"), "zdp": None, "amount": None}, {**_em_zt("600004"), "amount": 0}]
+        assert LP._drop_suspended(rows) == (rows, ())
