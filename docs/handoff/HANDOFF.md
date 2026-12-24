@@ -145,6 +145,13 @@
 - 主用和候补的先后按数据看过，不用调。
 - 定线时查出 12-22、12-23 整天「内容不全」是停牌票 603360 造成的：东财把它带着 -100% 留在涨停池里。`limit_pools.py` 的 `_drop_suspended` 去掉这种行，`suspended_on` 判断昨天涨停、今天停牌的，天梯写「停牌」。
 
+## 2026-12-24 找股票改成本机匹配（分支 perf/instant-search，v2.26.0，搬自网站版 9ec007eb）
+- 原来每个搜索词都由后台去问东财 / 腾讯联想，一次 0.8–1.8 秒。现在沪深京 A 股和场内基金的名单放进浏览器，敲字在本机匹配（实测 5 到 20 毫秒出候选、不发请求）；港股、美股仍联网，搜到过的记在本机。
+- 后台：`orchestrator/src/finance/symbol_index.ts`（视图 `symbol_index`、后台服务 `finance-symbol-index`）。A 股名单用全市场扫描那份（`market_scan.ts` 的 `marketInventory`；没有、超过 3 天或缺页时自己取），场内基金每 20 小时取一遍（`cn_market_inventory` 加了 `node` 参数：`etf_hq_fund` / `lof_hq_fund`）。双进程形态下后台进程取数并发布 `.local/symbol-index/index.json`，接口进程只读这一个文件；单进程形态由页面请求带着取。`version` 只跟代码和名称走，页面带 `?v=` 来问，没变只回一句。
+- 页面：`lib/pinyin.ts` + `lib/pinyinTable.ts`（按字查读音，多音字在 `READINGS` / `WORDS` 里；表是生成的，按需加载）、`lib/symbolIndex.ts`（纯函数：建名单、打分、合并、要不要联网）、`lib/useSymbolSuggest.ts`（名单记在 IndexedDB、空闲预取、联网补充防抖 250ms 并缓存 10 分钟、`suggestOnce` 给一次性核对用）。搜索框 `SymbolSearch`、命令面板、游资 `useStockPicker` 都用这一个；旧的 `liveMatches` 删了，「只认当前输入」由 `composeSuggest` 保证。
+- 排序：完全一致 > 开头一致 > 中间出现 > 同音 > 漏字 > 错一个；同档里自选、最近看过的在前，再按成交额。场内基金的名称不算「开头一致」（不然搜「银行」「证券」全是 ETF）。拼音不从一串字母中间起算（tme 不该对上 *ST美芝）。
+- 和网站版的差别：本地没有访客和公开入口，名单一律走 `/view/symbol_index`；联网补充走「找标的」工具。
+
 ## 用户的偏好（项目主人是产品经理，用中文沟通）
 - 界面气质：扁平、极简、高级、有科技感、带一点炫酷，参考苹果和谷歌的克制；不要 AI 味（渐变铺色、光晕堆叠、emoji、胶囊按钮、仪表盘或粒子装饰、营销腔文案）。详见 `design-brief.md`。
 - 复盘要两种模式并存且都做深：非全屏是上下滚动的信息流；全屏“沉浸式”是大屏看板，不对面板做取舍，全部面板靠场景编排纳入。详见 `review-modes-spec.md`。
