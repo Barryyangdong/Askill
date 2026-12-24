@@ -152,6 +152,8 @@ export interface LocalResult {
   matches: SymbolMatch[];
   /** 这些是不是「输错了也尽量找」找出来的（同音、漏字、错一个）：没有对得准的才会有 */
   loose: boolean;
+  /** 排最前的那个是不是整名对上的：名称一字不差、代码完整、或整个名称的拼音（首字母、全拼、混输都算） */
+  whole: boolean;
 }
 
 /**
@@ -161,7 +163,7 @@ export interface LocalResult {
 export function searchLocal(index: SymbolIndex, query: string, opts: SuggestOptions = {}): LocalResult {
   const { limit = LOCAL_LIMIT, prefer, markets } = opts;
   const q = foldText(query);
-  if (!q) return { matches: [], loose: false };
+  if (!q) return { matches: [], loose: false, whole: false };
   const code = /^(?:sh|sz|bj)?(\d{1,6})(?:\.(?:sh|sz|bj))?$/.exec(q);
   const digits = code ? code[1]! : null;
   const han = HAN.test(q);
@@ -187,6 +189,8 @@ export function searchLocal(index: SymbolIndex, query: string, opts: SuggestOpti
   hits = hits.slice(0, limit);
   return {
     loose: loose && hits.length > 0,
+    // 整名拼音是 95，按非主读音对上的少 3 分
+    whole: !loose && hits.length > 0 && hits[0]!.score >= 92,
     matches: hits.map(({ row }) => ({ symbol: row.symbol, name: row.name, market: row.market, kind: row.kind, board: row.board, pinyin: row.initials.toUpperCase() })),
   };
 }
@@ -218,15 +222,14 @@ export function mergeMatches(local: LocalResult, remote: SymbolMatch[] | null, m
  * 这个词还要不要联网：本机没找够、或只找到相近的，才去补。
  * - 名单还没取到（`local` 为 null）：要，和原来一样全靠联网；
  * - 本机找满了：不要；
- * - 输的是完整的 6 位代码、名单里就有这一只：不要；
+ * - 整名对上了（贵州茅台、600519、gzmt、guizhoumaotai）：不要 —— 要找的就是这一只，
+ *   输完一个词就再问一次是白问。同名的港股因此不会跟着出来，要找它输港股代码；
  * - 只要 A 股（多空辩论这类）、本机已经有对得准的：不要 —— A 股和场内基金名单是全的。
  */
-export function needsRemote(local: LocalResult | null, query: string, markets?: readonly MarketCode[], limit = LOCAL_LIMIT): boolean {
+export function needsRemote(local: LocalResult | null, markets?: readonly MarketCode[], limit = LOCAL_LIMIT): boolean {
   if (!local) return true;
   if (local.loose || !local.matches.length) return true;
-  if (local.matches.length >= limit) return false;
-  const code = /^(?:sh|sz|bj)?(\d{6})(?:\.(?:sh|sz|bj))?$/i.exec(query.trim());
-  if (code && local.matches[0]!.symbol === code[1]) return false;
+  if (local.whole || local.matches.length >= limit) return false;
   return !(markets?.length && markets.every((m) => m === "CN"));
 }
 
@@ -249,7 +252,7 @@ export interface Suggest {
 export function composeSuggest(local: LocalResult | null, remote: RemoteReply | null, key: string, ask: boolean, markets?: readonly MarketCode[]): Suggest {
   const live = ask && remote?.key === key ? remote : null;
   return {
-    matches: mergeMatches(local ?? { matches: [], loose: false }, ask ? live?.matches ?? null : [], markets),
+    matches: mergeMatches(local ?? { matches: [], loose: false, whole: false }, ask ? live?.matches ?? null : [], markets),
     pending: ask && !live,
     error: live?.error ?? "",
   };

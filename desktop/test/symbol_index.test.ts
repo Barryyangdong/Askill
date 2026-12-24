@@ -170,12 +170,12 @@ test("只要某几个市场：先按市场筛再取前几个；联网搜到过�
 const M = (symbol: string, name: string, market: "CN" | "HK" | "US" = "CN") => ({ symbol, name, market, kind: "股票", board: market === "CN" ? "沪A" : "", pinyin: "" });
 
 test("合并本机和联网的：摆出来的不挪位置；本机只有猜的时，联网搜到的排前面", () => {
-  const local = { matches: [M("600519", "贵州茅台"), M("000858", "五粮液")], loose: false };
+  const local = { matches: [M("600519", "贵州茅台"), M("000858", "五粮液")], loose: false, whole: false };
   const remote = [M("000858", "五粮液"), M("00700.HK", "腾讯控股", "HK"), M("AAPL", "苹果", "US")];
   assert.deepEqual(mergeMatches(local, null).map((m) => m.symbol), ["600519", "000858"], "联网没回话：先摆本机的");
   assert.deepEqual(mergeMatches(local, remote).map((m) => m.symbol), ["600519", "000858", "00700.HK", "AAPL"], "联网的接在后面，重复的不再加");
   assert.deepEqual(mergeMatches(local, remote, ["CN"]).map((m) => m.symbol), ["600519", "000858"]);
-  const guess = { matches: [M("600601", "方正科技")], loose: true };
+  const guess = { matches: [M("600601", "方正科技")], loose: true, whole: false };
   assert.deepEqual(mergeMatches(guess, null).map((m) => m.symbol), ["600601"], "猜的也当场摆，不等联网");
   assert.deepEqual(mergeMatches(guess, []).map((m) => m.symbol), ["600601"], "联网没结果：猜的原样不动");
   assert.deepEqual(mergeMatches(guess, [M("00700.HK", "腾讯控股", "HK")]).map((m) => m.symbol), ["00700.HK", "600601"], "联网搜到了：对上的排前面");
@@ -183,17 +183,26 @@ test("合并本机和联网的：摆出来的不挪位置；本机只有猜的�
   assert.equal(mergeMatches(local, many).length, TOTAL_LIMIT);
 });
 
-test("要不要联网：本机找满了、输完整代码找到了、只要 A 股又已经对上了，都不联网", () => {
-  const hit = (n: number, loose = false) => ({ matches: Array.from({ length: n }, (_, i) => M(String(600000 + i), `股票${i}`)), loose });
-  assert.equal(needsRemote(null, "gzmt"), true, "名单还没取到：全靠联网");
-  assert.equal(needsRemote(hit(0), "腾讯"), true, "本机没有：去联网找港股、美股");
-  assert.equal(needsRemote(hit(3, true), "贵洲茅台"), true, "只有猜的：联网再确认一下");
-  assert.equal(needsRemote(hit(LOCAL_LIMIT), "中国"), false, "本机找满了");
-  assert.equal(needsRemote(hit(2), "中国"), true, "没找满：可能还有同名的港股");
-  assert.equal(needsRemote({ matches: [M("600519", "贵州茅台")], loose: false }, "600519"), false);
-  assert.equal(needsRemote({ matches: [M("600519", "贵州茅台")], loose: false }, "sh600519"), false);
-  assert.equal(needsRemote(hit(2), "中国", ["CN"]), false, "只要 A 股：名单是全的");
-  assert.equal(needsRemote(hit(0), "新股", ["CN"]), true, "只要 A 股但本机没有：可能是今天才上市的");
+test("要不要联网：本机找满了、整名对上了、只要 A 股又已经对上了，都不联网", () => {
+  const hit = (n: number, loose = false) => ({ matches: Array.from({ length: n }, (_, i) => M(String(600000 + i), `股票${i}`)), loose, whole: false });
+  assert.equal(needsRemote(null), true, "名单还没取到：全靠联网");
+  assert.equal(needsRemote(hit(0)), true, "本机没有：去联网找港股、美股");
+  assert.equal(needsRemote(hit(3, true)), true, "只有猜的：联网再确认一下");
+  assert.equal(needsRemote(hit(LOCAL_LIMIT)), false, "本机找满了");
+  assert.equal(needsRemote(hit(2)), true, "没找满、也没有整名对上的：可能要找的是港股、美股");
+  assert.equal(needsRemote(hit(2), ["CN"]), false, "只要 A 股：名单是全的");
+  assert.equal(needsRemote(hit(0), ["CN"]), true, "只要 A 股但本机没有：可能是今天才上市的");
+  // 整名对上了就是要找这一只：输完一个词不再白问一次
+  const ask = (q: string) => needsRemote(searchLocal(index, q));
+  for (const q of ["贵州茅台", "600519", "sh600519", "gzmt", "guizhoumaotai", "gzmaotai", "cqpj", "沪深300ETF"]) {
+    assert.equal(searchLocal(index, q).whole, true, `${q} 是整名对上`);
+    assert.equal(ask(q), false, `${q} 不联网`);
+  }
+  // 只对上一部分的照旧联网：京东方、腾讯这类词要找的可能是港股、美股
+  for (const q of ["茅台", "贵州", "guizh", "6005", "tcl", "贵洲茅台", "腾讯"]) {
+    assert.equal(searchLocal(index, q).whole, false, `${q} 不算整名对上`);
+    assert.equal(ask(q), true, `${q} 照旧联网`);
+  }
 });
 
 test("候选只认当前输入：改了词、新词还没搜回来时，上一个词的联网结果一个都不摆", () => {
@@ -203,7 +212,7 @@ test("候选只认当前输入：改了词、新词还没搜回来时，上一�
   assert.deepEqual(composeSuggest(null, last, "茅台", true).matches.map((m) => m.symbol), ["600519"], "同一个词才用");
   assert.equal(composeSuggest(null, last, "茅台", true).pending, false);
   // 本机已经有结果、联网还没回话：先摆本机的，仍然不掺上一个词的
-  const local = { matches: [M("000858", "五粮液")], loose: false };
+  const local = { matches: [M("000858", "五粮液")], loose: false, whole: false };
   assert.deepEqual(composeSuggest(local, last, "五粮", true), { matches: local.matches, pending: true, error: "" });
   // 不用联网的词：联网那一路说什么都不看
   assert.deepEqual(composeSuggest(local, { key: "五粮", matches: [M("AAPL", "苹果", "US")], error: "" }, "五粮", false), { matches: local.matches, pending: false, error: "" });

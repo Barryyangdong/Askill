@@ -165,7 +165,7 @@ export function useSymbolSuggest(text: string, opts: { markets?: readonly Market
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [on, index, key, marketKey],
   );
-  const ask = on && needsRemote(local, q, markets);
+  const ask = on && needsRemote(local, markets);
 
   useEffect(() => {
     if (!ask) return;
@@ -200,8 +200,8 @@ export async function suggestOnce(text: string, opts: { markets?: readonly Marke
   if (!current) await Promise.race([loadSymbolIndex(), new Promise<void>((r) => setTimeout(r, ONCE_WAIT_MS))]);
   if (opts.signal?.aborted) throw new DOMException("已取消", "AbortError");
   const found = current && q && [...q].length <= QUERY_MAX_LEN ? searchLocal(current, q, { markets: opts.markets, prefer: preferred() }) : null;
-  const local: LocalResult = found && !found.loose ? found : { matches: [], loose: false };
-  if (found && !needsRemote(found, q, opts.markets)) return { ok: true, matches: local.matches };
+  const local: LocalResult = found && !found.loose ? found : { matches: [], loose: false, whole: false };
+  if (found && !needsRemote(found, opts.markets)) return { ok: true, matches: local.matches };
   const key = searchKey(q);
   const hit = cached(key);
   if (hit) return { ok: true, matches: mergeMatches(local, hit, opts.markets) };
