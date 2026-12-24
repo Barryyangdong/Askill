@@ -30,8 +30,8 @@ test("个股页读 ?symbol=:选股只换正在看的那只、显示走势,不自
   // start 这个名字只出现两次：定义一次、「开始」按钮里调用一次 —— 别处（effect、选股、打开报告）都不许碰它
   assert.deepEqual(src.match(/(?<![\w.$])start(?!\w)/g), ["start", "start"], "只有深度研究栏目里的「开始」按钮会启动研究");
   assert.match(src, /onClick=\{\(\) => void start\(\)\}/);
-  // 带进来的代码会触发一次名称搜索;没点输入框时结果不弹下拉
+  // 带进来的代码会在本机名单里找一遍;没点输入框时结果不弹下拉
   const search = read("components/SymbolSearch.tsx");
-  assert.equal((search.match(/setOpen\(focused\.current\)/g) ?? []).length, 2);
+  assert.equal((search.match(/setOpen\(searching && focused\.current\)/g) ?? []).length, 1);
   assert.doesNotMatch(search, /setHi\(0\); setOpen\(true\)/);
 });

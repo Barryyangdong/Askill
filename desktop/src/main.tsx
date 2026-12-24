@@ -8,6 +8,7 @@ import { PRODUCT_NAME } from "./verticals/finance/lib/brand";
 import { QueryProvider } from "./verticals/finance/lib/query/Provider";
 import { prefetchRoutes, setRouteTable } from "./verticals/finance/lib/routePrefetch";
 import { hydrateLastSeen } from "./verticals/finance/lib/query/lastSeen";
+import { whenIdle } from "./verticals/finance/lib/query/idle";
 
 document.title = PRODUCT_NAME;
 const root = document.getElementById("root");
@@ -19,4 +20,6 @@ void hydrateLastSeen().then(() => {
   createRoot(root).render(<StrictMode><QueryProvider><RouterProvider router={router} /></QueryProvider></StrictMode>);
   // 空闲时先把各页面的代码取下来，换页不用等（lib/routePrefetch.ts）
   if (import.meta.env.PROD) void prefetchRoutes(router.routes);
+  // 空闲时把搜索要用的名单取好（记在浏览器里的那份当场就能用），敲字时在本机匹配、不等网络（lib/useSymbolSuggest.ts）
+  whenIdle(() => { void import("./verticals/finance/lib/useSymbolSuggest").then((m) => m.loadSymbolIndex()); });
 });

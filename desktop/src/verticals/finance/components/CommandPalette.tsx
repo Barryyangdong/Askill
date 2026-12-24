@@ -2,7 +2,7 @@
  * 命令面板 + 键盘精灵。
  *
  * - ⌘K / Ctrl+K 唤起；不在输入框里时直接敲数字或字母（键盘精灵），面板打开并带入第一个字符。
- * - 分组：最近 → 个股 → 题材 → 游资 → 页面 → 命令。个股走「找标的」工具（代码 / 名称 / 拼音）。
+ * - 分组：最近 → 个股 → 题材 → 游资 → 页面 → 命令。个股在本机名单里当场匹配（代码 / 名称 / 拼音），港股、美股联网补（lib/useSymbolSuggest.ts）。
  * - 个股：Enter 打开个股抽屉，⌘Enter 打开完整个股页，⇧Enter 加入自选。
  * - 全程键盘：↑↓（或 Ctrl+N / Ctrl+P）选择，Enter 执行，Esc 关闭。
  */
@@ -14,8 +14,8 @@ import { CornerDownLeft, Search } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { mentorHallQuery } from "@/lib/query/shared";
 import { cn } from "@/lib/utils";
-import { backend } from "@/lib/backend";
-import { parseSearch, type SymbolMatch, matchTag } from "@/lib/symbolSearch";
+import { matchTag } from "@/lib/symbolSearch";
+import { useSymbolSuggest } from "@/lib/useSymbolSuggest";
 import { useShell } from "@/lib/shell";
 import { openTools } from "./ToolLauncher";
 import { visibleStock, stockTaskHref } from "@/lib/researchTools";
@@ -41,35 +41,6 @@ type Item = CommandItem & (
   | { kind: "command"; command: CommandId; hint?: string }
   | { kind: "day"; day: string }
 );
-
-const searchCache = new Map<string, SymbolMatch[]>();
-
-/** 个股候选：找标的工具，防抖 120ms，同一个词缓存 */
-function useStockSearch(query: string, enabled: boolean) {
-  const [state, setState] = useState<{ q: string; matches: SymbolMatch[]; loading: boolean; error: string | null }>({ q: "", matches: [], loading: false, error: null });
-  useEffect(() => {
-    const q = query.trim();
-    if (!enabled || !q || q.length > 30) { setState({ q, matches: [], loading: false, error: null }); return; }
-    const key = q.toLowerCase();
-    const hit = searchCache.get(key);
-    if (hit) { setState({ q, matches: hit, loading: false, error: null }); return; }
-    setState((s) => ({ ...s, q, loading: true, error: null }));
-    const ctl = new AbortController();
-    const t = window.setTimeout(() => {
-      backend.runTool<unknown>("search", { query: q }, ctl.signal)
-        .then((out) => {
-          if (ctl.signal.aborted) return;
-          const r = parseSearch(out);
-          if (!r.ok) { setState({ q, matches: [], loading: false, error: r.error }); return; }
-          searchCache.set(key, r.matches);
-          setState({ q, matches: r.matches, loading: false, error: null });
-        })
-        .catch((e: unknown) => { if (!ctl.signal.aborted) setState({ q, matches: [], loading: false, error: e instanceof Error ? e.message : String(e) }); });
-    }, 120);
-    return () => { ctl.abort(); window.clearTimeout(t); };
-  }, [query, enabled]);
-  return state;
-}
 
 const PAGES = pageItems();
 
@@ -108,7 +79,10 @@ function PaletteDialog({ initial, onClose, onHelp, navigate }: { initial: string
   const opener = useRef<HTMLElement | null>(typeof document === "undefined" ? null : document.activeElement as HTMLElement | null);
   const stored = useRecents();
   const recents = useMemo(() => stored.filter(r => r.kind !== "page" || !r.id.startsWith("/modes/tactics")), [stored]);
-  const stocks = useStockSearch(query, true);
+  // 个股候选：本机名单当场给，联网的（港股、美股）随后补在后面
+  const stocks = useSymbolSuggest(query);
+  // 本机已经有候选时不提示「搜索中」
+  const stocksLoading = stocks.pending && !stocks.matches.length;
   const { themes } = useThemeCatalog();
   const mentors = useQuery({ ...mentorHallQuery, retry: false }).data?.mentors ?? [];
 
@@ -134,7 +108,7 @@ function PaletteDialog({ initial, onClose, onHelp, navigate }: { initial: string
     }
     // 个股：后端候选 + 自选（本地，立刻有）
     const seen = new Set<string>();
-    for (const m of stocks.q === q ? stocks.matches : []) {
+    for (const m of stocks.matches) {
       seen.add(m.symbol);
       out.push({ kind: "stock", id: m.symbol, symbol: m.symbol, group: GROUPS.stock, label: m.name || m.symbol, sub: m.symbol, tag: matchTag(m), prematched: true, recentAt: at("stock", m.symbol) });
     }
@@ -145,7 +119,7 @@ function PaletteDialog({ initial, onClose, onHelp, navigate }: { initial: string
         out.push({ kind: "stock", id: code, symbol: code, group: GROUPS.stock, label: name, sub: code, tag: "自选", recentAt: at("stock", code) });
       }
       for (const r of recents) if (r.kind === "stock" && !seen.has(r.id)) out.push({ ...recentItem(r), group: GROUPS.stock });
-      if (/^\d{6}$/.test(q) && !seen.has(q) && !stocks.loading) {
+      if (/^\d{6}$/.test(q) && !seen.has(q) && !stocks.pending) {
         out.push({ kind: "stock", id: q, symbol: q, group: GROUPS.stock, label: q, sub: "按代码打开", prematched: true });
       }
     }
@@ -159,7 +133,7 @@ function PaletteDialog({ initial, onClose, onHelp, navigate }: { initial: string
     for (const p of PAGES) out.push({ ...p, recentAt: at("page", p.to) });
     for (const c of COMMANDS) out.push({ ...c });
     return out;
-  }, [query, recents, stocks, themes, mentors]);
+  }, [query, recents, stocks.matches, stocks.pending, themes, mentors]);
 
   const groups = useMemo(() => {
     const q = query.trim();
@@ -248,7 +222,7 @@ function PaletteDialog({ initial, onClose, onHelp, navigate }: { initial: string
             role="combobox" aria-expanded="true" aria-controls="cmdk-list" aria-activedescendant={current ? `cmdk-${hi}` : undefined}
             aria-label="搜索代码、名称、拼音、页面或命令" placeholder="代码 / 名称 / 拼音，页面，命令"
             className="cmdk-input h-full min-w-0 flex-1 bg-transparent text-title text-1 outline-none placeholder:text-3" autoComplete="off" spellCheck={false} />
-          {stocks.loading && <span className="text-micro text-3">搜索中</span>}
+          {stocksLoading && <span className="text-micro text-3">搜索中</span>}
           <kbd className="hidden rounded-xs border border-line-strong px-1 font-sans text-micro text-3 md:inline">Esc</kbd>
         </div>
         <div ref={list} id="cmdk-list" role="listbox" aria-label="结果" className="min-h-0 flex-1 overflow-auto py-1">
@@ -284,7 +258,7 @@ function PaletteDialog({ initial, onClose, onHelp, navigate }: { initial: string
             </div>
           ))}
           {!flat.length && <p className="px-3 py-6 text-center text-body text-3">
-            {stocks.loading ? "搜索中" : stocks.error ? `个股搜索没连上：${stocks.error}` : "没找到。代码、名称、拼音首字母都可以搜。"}
+            {stocksLoading ? "搜索中" : stocks.error ? `个股搜索没连上：${stocks.error}` : "没找到。代码、名称、拼音都可以搜。"}
           </p>}
         </div>
         <div className="flex h-8 shrink-0 items-center gap-3 border-t border-line px-3 text-micro text-3">

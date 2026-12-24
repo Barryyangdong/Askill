@@ -38,7 +38,7 @@ symbol_kind:cn6 = A 股 6 位码;us = 美股 ticker;hk = 港股 5 位;global = �
 | `tdx_daily_package` | 通达信官网盘后包(某交易日全市场日线含成交额,沪深京) | CN | tdx | cn-public | none | - | HTTP 下载约 2.7MB 压缩包(不是失效的 TCP 行情命令);date 缺省 = 最近一个 17 点后已收盘的交易日;codes 缺省 = 主要指数(sh999999 上证 / sz399001 / sz399006 / sh000300 / sh000688 / bj899050),逗号分隔、可带 sh/sz/bj 前缀;全市场原表在 raw 压缩包里。个股成交量是股、指数为通达信原值。上游 a-stock-data §1.3 |
 | `tx_ticks` | 腾讯当日逐笔成交(沪深个股 / ETF,最近一个交易日) | CN | tencent | cn-public | cn6 | - | 替代 2026-09 起失效的通达信逐笔;一页 70 笔逐页翻到底;15:31 以后才核对盘后定价段(之前取到的标 partial);成交量是手(科创板也是);不支持北交所 / 指数。上游 a-stock-data §1.4 |
 | `bse_quote_backup` | 北交所官网行情快照(单只:开高低收 + 量额 + 五档) | CN | bse | cn-public | cn6 | - | 只接受北交所代码(920 / 4 / 8 开头);官网当前快照,trade_date 缺省 = 今天(交易日)或最近一个交易日,快照日期对不上时上游直接报错、不冒充别的日子;成交量是股。上游 a-stock-data §12 官方备胎 |
-| `cn_market_inventory` | 沪深京 A 股名单分页（新浪） | CN | sina | cn-public | none | - | 代码稳定排序分页；逐页去重及总数核验，名单不包含实时价格。 |
+| `cn_market_inventory` | 沪深京 A 股名单分页（新浪） | CN | sina | cn-public | none | - | 代码稳定排序分页；逐页去重及总数核验，名单不包含实时价格。node 缺省 hs_a（沪深京 A 股）；etf_hq_fund / lof_hq_fund 是场内基金名单（带当日成交额，只给本机标的名单排先后用）。 |
 | `cn_market_quotes_backup` | 新浪股票报价备源（逐股时间戳） | CN | sina | cn-public | none | - | 最多100只；仅在主源缺失时补采；缺涨跌停价，不用于封板判断。 |
 | `cn_market_quotes` | 全市场扫描批量报价（腾讯） | CN | tencent | cn-public | none | - | 仅该端点允许最多200只；严格市场前缀代码、保留源时间戳及逐行证据；不改变其他端点限制。 |
 | `tx_board_rank` | 腾讯板块实时榜(申万一级 / 二级行业、概念:涨跌幅、成交额、主力净流入 / 流入 / 流出、上涨家数 / 成分股数、领涨股) | CN | tencent | cn-public | none | - | board_type = hy / hy2 / gn / all。成交额与主力净流入单位万元、市值亿元;主力 = 超大单 + 大单(单笔 ≥ 20 万元或 ≥ 6 万股),和东财主力净额不是同一口径;只有当日,信封 extra.result 是整张榜。 |

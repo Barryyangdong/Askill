@@ -6,7 +6,7 @@ import {withRenderer,textOf} from "./helpers/render.ts";
 
 import { normalizeMarketSymbol } from "../src/verticals/finance/lib/marketSymbol.ts";
 import {
-  BATCH_SEARCH_MAX, codeFallback, collectPicks, directCode, liveMatches, matchTag, offlineItems, parseBatch, parseSearch, planBatch,
+  BATCH_SEARCH_MAX, codeFallback, collectPicks, directCode, matchTag, offlineItems, parseBatch, parseSearch, planBatch,
   splitTokens, type BatchItem, type SymbolMatch,
 } from "../src/verticals/finance/lib/symbolSearch.ts";
 
@@ -145,7 +145,7 @@ test("输入代码的页面都接上了同一个搜索框", () => {
   assert.doesNotMatch(review, /<SymbolSearch|addWatch|loadWatch/, "每日复盘只看市场;自选在首页看盘,不在这里重复一份");
   assert.doesNotMatch(src("lib/watchlist.ts"), /addCodes|parseCodes/);
   const box = src("components/SymbolSearch.tsx");
-  assert.match(box, /runTool<unknown>\("search", \{ query: q \}/);
+  assert.doesNotMatch(box, /runTool/, "单个词的联想走全站共用的 lib/useSymbolSuggest.ts：本机名单当场匹配，搜索框自己不取数");
   assert.match(box, /isImeComposing\(e\)/, "中文输入法选字时的回车不算");
   assert.doesNotMatch(box, /bg-popover/, "没有 popover 这个颜色");
   assert.match(box, /createPortal\(/, "下拉挂到 body 上：卡片带毛玻璃各自成层，留在卡片里会被后面的卡片盖住");
@@ -176,18 +176,6 @@ test("个股页换股票：上一只的报错、已结束的研究、跑完的�
   assert.equal((page.match(/<Disclaimer/g) ?? []).length, 1, "免责声明由个股页给一次");
   assert.doesNotMatch(debate, /<Disclaimer/, "辩论本体不再自带一份");
   assert.doesNotMatch(research, /<Disclaimer/);
-});
-
-test("候选只认当前输入：改了词还没搜回来时，回车不能选中上一个词的结果", () => {
-  const r = { query: "茅台", matches: [M("600519", "贵州茅台")] };
-  assert.deepEqual(liveMatches(r, " 茅台 ").map((m) => m.symbol), ["600519"]);
-  assert.deepEqual(liveMatches({ query: "gzmt", matches: [M("600519", "贵州茅台")] }, "GZMT").length, 1, "大小写不算换词");
-  assert.deepEqual(liveMatches(r, "000858"), []);
-  assert.deepEqual(liveMatches(r, "茅"), []);
-  assert.deepEqual(liveMatches(null, "茅台"), []);
-  const c = src("components/SymbolSearch.tsx");
-  assert.match(c, /const matches = liveMatches\(result, value\);/, "回车和下拉用的必须是按词对号后的候选");
-  assert.doesNotMatch(c, /setMatches\(/);
 });
 
 test("辩论入口根据市场允许或禁止开始", async()=>{

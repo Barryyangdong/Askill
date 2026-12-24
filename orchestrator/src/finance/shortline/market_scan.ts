@@ -51,6 +51,24 @@ export function coverage(stocks:Stock[],quotes:MarketQuote[],expected:number|nul
 }
 function view(ctx:ServiceContext,query:Record<string,string>={}){const s=state(ctx);const term=(query.q??'').trim();const now=Date.now();const rows=s.quotes.filter(q=>!term||q.symbol.includes(term)||q.name.includes(term)).sort((a,b)=>(b.amount??-1)-(a.amount??-1));return {...s,health:marketHealth(ctx.dataRoot,clockOf(new Date()).day),stocks:undefined,quotes:undefined,alerts:alertsOf(ctx),coverage:coverage(s.stocks,s.quotes,s.expected,now),rows:rows.slice(0,200).map(q=>({...q,age_ms:quoteAge(q.quote_time,now)})),matched:rows.length,phase:phaseOf(new Date()),cadence_ms:MARKET_CADENCE_MS,source:'新浪沪深京名单 · 腾讯时间戳报价（失败时新浪备源）',scope_note:'源端名单核验；每轮分批轮询，不是同一时刻的推送快照。停牌或无新成交也计入旧报价，不冒充实时覆盖。'};}
 export function marketQuotes(ctx:ServiceContext){return state(ctx).quotes;}
+/** 最近一次取到的沪深京名单(代码带 sh / sz / bj 前缀)、取到的时刻、源站报的总数(有一页没取到时名单比总数少);还没扫过就是空的 */
+export function marketInventory(ctx:ServiceContext):{stocks:Stock[];inventory_at:string|null;expected:number|null}{const s=state(ctx);return {stocks:s.stocks,inventory_at:s.inventory_at,expected:s.expected};}
+/** 名单节点:沪深京 A 股(默认),或场内基金(ETF、LOF;带当日成交额) */
+export type InventoryNode='hs_a'|'etf_hq_fund'|'lof_hq_fund';
+const INVENTORY_RANGE:Record<InventoryNode,[number,number]>={hs_a:[1000,10000],etf_hq_fund:[300,6000],lof_hq_fund:[50,3000]};
+/**
+ * 取一遍名单(新浪,每页 100 只);总数对不上就抛。全市场扫描每天取一次沪深京 A 股;
+ * 本机标的名单(symbol_index.ts)另取场内基金,没人扫全市场的时候也自己取 A 股。
+ */
+export async function fetchInventory(ctx:ServiceContext,signal:AbortSignal,fetch:typeof fetchEndpoint=scanDeps.fetch,node:InventoryNode='hs_a'):Promise<{stocks:(Stock&{amount?:number})[];total:number}>{
+ const args=(page:number)=>node==='hs_a'?{page}:{page,node};
+ const first=result((await fetch(ctx,{endpoint:'cn_market_inventory',args:args(1),consistency:{mode:'fresh'},signal})).envelope);
+ const total=number(first?.total);const [low,high]=INVENTORY_RANGE[node];if(!total||total<low||total>high)throw Error('全市场名单总数未确认');
+ const pages=await pool(Array.from({length:Math.ceil(total/100)-1},(_,i)=>i+2),3,async page=>{try{return result((await fetch(ctx,{endpoint:'cn_market_inventory',args:args(page),consistency:{mode:'fresh'},signal})).envelope);}catch{return undefined;}});
+ if(signal.aborted)throw Error('采集已中止');
+ const stocks=[first,...pages].flatMap(p=>Array.isArray(p?.stocks)?p.stocks as (Stock&{amount?:number})[]:[]);
+ return {stocks:[...new Map(stocks.filter(x=>/^(sh|sz|bj)\d{6}$/.test(x.symbol)).map(x=>[x.symbol,x])).values()],total};
+}
 /** 取数入口(测试换成假的) */
 export const scanDeps:{fetch:typeof fetchEndpoint}={fetch:fetchEndpoint};
 /** 这一轮扫描是哪天的、什么时候扫完的（盯盘的综合排名用来判断新旧、攒涨速） */
@@ -63,12 +81,8 @@ async function scan(ctx:ServiceContext,signal:AbortSignal){
   const fetch=scanDeps.fetch;
   const cal=await fetchTodayCalendar(ctx,day,fetch,signal);tradingDay=cal?.is_today_trading_day??null;
   if(s.day!==day||!s.expected||s.stocks.length!==s.expected){
-   const first=result((await fetch(ctx,{endpoint:'cn_market_inventory',args:{page:1},consistency:{mode:'fresh'},signal})).envelope);
-   const total=number(first?.total);if(!total||total<1000||total>10000)throw Error('全市场名单总数未确认');
-   const pages=await pool(Array.from({length:Math.ceil(total/100)-1},(_,i)=>i+2),3,async page=>{try{return result((await fetch(ctx,{endpoint:'cn_market_inventory',args:{page},consistency:{mode:'fresh'},signal})).envelope);}catch{return undefined;}});
-   if(signal.aborted)throw Error('采集已中止');
-   const stocks=[first,...pages].flatMap(p=>Array.isArray(p?.stocks)?p.stocks as Stock[]:[]);
-   s.stocks=[...new Map(stocks.filter(x=>/^(sh|sz|bj)\d{6}$/.test(x.symbol)).map(x=>[x.symbol,x])).values()];s.expected=total;s.inventory_at=new Date().toISOString();s.day=day;
+   const inv=await fetchInventory(ctx,signal,fetch);
+   s.stocks=inv.stocks;s.expected=inv.total;s.inventory_at=new Date().toISOString();s.day=day;
   }
   const quotes=new Map<string,MarketQuote>();s.failed_batches=0;s.repaired=0;
   const SOURCE_OF:Record<string,string>={cn_market_quotes:'腾讯',em_quotes_batch:'东财',cn_market_quotes_backup:'新浪备源'};

@@ -32,15 +32,8 @@ const matchesOf = (v: unknown) => (Array.isArray(v) ? v.map(matchOf).filter((m):
 
 export type SearchReply = { ok: true; matches: SymbolMatch[] } | { ok: false; error: string };
 
-/** 一组候选连同它是哪个词搜出来的 */
-export interface SearchResult { query: string; matches: SymbolMatch[] }
+/** 比较两个搜索词是不是同一个：不分大小写、不看首尾空格 */
 export const searchKey = (text: string) => text.trim().toLowerCase();
-/**
- * 只认当前输入搜出来的候选。输入一变，上一个词的候选立刻作废 ——
- * 否则在防抖和请求返回之前按回车，会选中（自选页还会直接存进）上一个词的结果。
- */
-export const liveMatches = (r: SearchResult | null, text: string): SymbolMatch[] =>
-  r && r.query === searchKey(text) ? r.matches : [];
 export type BatchReply = { ok: true; items: BatchItem[] } | { ok: false; error: string };
 
 export function parseSearch(toolResult: unknown): SearchReply {

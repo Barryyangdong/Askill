@@ -26,6 +26,9 @@ export function addRecent(list: RecentItem[], item: Omit<RecentItem, "at">, now 
   return [{ ...item, at: now }, ...list.filter((x) => !(x.kind === item.kind && x.id === item.id))].slice(0, MAX);
 }
 
+/** 当前这一份（不订阅）：搜索给最近看过的股票排先后用 */
+export const loadRecents = (): RecentItem[] => items;
+
 export function pushRecent(item: Omit<RecentItem, "at">): void {
   items = addRecent(items, item);
   storageSet(KEY, JSON.stringify(items));

@@ -41,6 +41,7 @@ import "./journal/register.ts";
 import "./news/register.ts";
 import "./feeds_prefetch.ts";
 import "./source_overview.ts";
+import "./symbol_index.ts";
 
 registerDeepTargetResolver((dataRoot) => new FinanceDeepTargetResolver(dataRoot));
 // 定时提醒同样只在提供 API 的入口注册;真正开始按点运行的是 api.ts 的 main()
