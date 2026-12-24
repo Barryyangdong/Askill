@@ -4705,12 +4705,13 @@
       "mapper": "universe_map",
       "symbol_kind": "none",
       "args": {
-        "page": 1
+        "page": 1,
+        "node": "hs_a"
       },
       "enabled": true,
       "cache_max_age_sec": 3600,
       "stages": {},
-      "notes": "代码稳定排序分页；逐页去重及总数核验，名单不包含实时价格。"
+      "notes": "代码稳定排序分页；逐页去重及总数核验，名单不包含实时价格。node 缺省 hs_a（沪深京 A 股）；etf_hq_fund / lof_hq_fund 是场内基金名单（带当日成交额，只给本机标的名单排先后用）。"
     },
     {
       "id": "cn_market_quotes_backup",

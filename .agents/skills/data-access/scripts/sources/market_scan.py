@@ -47,22 +47,41 @@ def quotes_map(result, ctx):
     return mapped
 
 
-def universe_page(page=1):
+#: 名单节点 → (认的代码号段, 总数下限, 总数上限)。hs_a = 沪深京 A 股;另两个是场内基金(ETF、LOF),只给本机标的名单用
+_NODES = {
+    'hs_a': (r'(?:sh60\d{4}|sh68\d{4}|sz00\d{4}|sz30\d{4}|bj\d{6})', 1000, 10000),
+    'etf_hq_fund': (r'(?:sh5\d{5}|sz1[568]\d{4})', 300, 6000),
+    'lof_hq_fund': (r'(?:sh5\d{5}|sz1[568]\d{4})', 50, 3000),
+}
+
+
+def universe_page(page=1, node='hs_a'):
     page = int(page)
     if not 1 <= page <= 100:
         raise ValueError('page must be 1..100')
+    if node not in _NODES:
+        raise ValueError('node must be one of ' + ' / '.join(_NODES))
+    pattern, low, high = _NODES[node]
     total = None
     if page == 1:
-        text = http_get(_SINA_JSON + 'Market_Center.getHQNodeStockCount', params={'node': 'hs_a'}, headers=_SINA_HDR, timeout=10, ext='json').text
+        text = http_get(_SINA_JSON + 'Market_Center.getHQNodeStockCount', params={'node': node}, headers=_SINA_HDR, timeout=10, ext='json').text
         total = int(text.strip().strip('"'))
-        if not 1000 <= total <= 10000:
+        if not low <= total <= high:
             raise ValueError('Unexpected market inventory count')
-    rows = _sina_list('Market_Center.getHQNodeData', {'page': page, 'num': 100, 'sort': 'symbol', 'asc': 1, 'node': 'hs_a', 'symbol': '', '_s_r_a': 'page'})
+    rows = _sina_list('Market_Center.getHQNodeData', {'page': page, 'num': 100, 'sort': 'symbol', 'asc': 1, 'node': node, 'symbol': '', '_s_r_a': 'page'})
     stocks = []
     for row in rows:
         symbol = str(row.get('symbol', ''))
-        if re.fullmatch(r'(?:sh60\d{4}|sh68\d{4}|sz00\d{4}|sz30\d{4}|bj\d{6})', symbol):
-            stocks.append({'symbol': symbol, 'name': str(row.get('name', ''))})
+        if re.fullmatch(pattern, symbol):
+            item: dict[str, str | float] = {'symbol': symbol, 'name': str(row.get('name', ''))}
+            if node != 'hs_a':
+                # 场内基金不进全市场扫描、没有逐轮报价,顺手带上名单接口里的当日成交额(元),只用来给联想排先后
+                try:
+                    amount = float(row.get('amount') or 0)
+                except (TypeError, ValueError):
+                    amount = 0.0
+                item['amount'] = amount if math.isfinite(amount) and amount > 0 else 0.0
+            stocks.append(item)
     return {'page': page, 'total': total, 'stocks': stocks, 'source_rows': len(rows)}
 
 

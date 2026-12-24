@@ -1,7 +1,7 @@
 // 游资页的数据和不依赖界面的小计算：大厅、房间、看票、聊天。
-import { useEffect, useState } from 'react';
-import { backend, callBackend, selectedAiRuntime } from './backend';
-import { liveMatches, parseSearch, searchKey, type SearchResult, type SymbolMatch } from './symbolSearch';
+import { callBackend, selectedAiRuntime } from './backend';
+import { useSymbolSuggest } from './useSymbolSuggest';
+import type { SymbolMatch } from './symbolSearch';
 import type { Attitude, Persona, PersonaSources } from './mentorHall';
 import type { JournalEntry, ModeFit } from './mentorJournal';
 
@@ -115,22 +115,8 @@ export function tableSummary(takes: { appetite: Appetite }[]): string {
 
 // ── 找股票 ──
 export function useStockPicker(text: string): { matches: SymbolMatch[]; loading: boolean; error: string } {
-  const [found, setFound] = useState<SearchResult | null>(null);
-  const [state, setState] = useState({ loading: false, error: '' });
-  useEffect(() => {
-    const query = searchKey(text);
-    if (!query || query.length > 30) { setState({ loading: false, error: '' }); return; }
-    const ctl = new AbortController();
-    setState({ loading: true, error: '' });
-    const timer = window.setTimeout(() => {
-      backend.runTool<unknown>('search', { query }, ctl.signal).then(out => {
-        if (ctl.signal.aborted) return;
-        const r = parseSearch(out);
-        if (r.ok) setFound({ query, matches: r.matches });
-        setState({ loading: false, error: r.ok ? '' : r.error });
-      }).catch((e: unknown) => { if (!ctl.signal.aborted) setState({ loading: false, error: e instanceof Error ? e.message : '没搜成，再试一次' }); });
-    }, 140);
-    return () => { ctl.abort(); window.clearTimeout(timer); };
-  }, [text]);
-  return { matches: liveMatches(found, text).filter(m => m.market === 'CN' && /^\d{6}$/.test(m.symbol)).slice(0, 6), ...state };
+  // 和全站同一套：A 股在本机名单里当场匹配（lib/useSymbolSuggest.ts）
+  const { matches, pending, error } = useSymbolSuggest(text, { markets: ['CN'] });
+  const shown = matches.filter(m => m.market === 'CN' && /^\d{6}$/.test(m.symbol)).slice(0, 6);
+  return { matches: shown, loading: pending && !shown.length, error: shown.length ? '' : error };
 }

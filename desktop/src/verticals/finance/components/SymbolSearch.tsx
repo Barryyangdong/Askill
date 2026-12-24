@@ -2,16 +2,12 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import { createPortal } from "react-dom";
 import { Loader2, Search } from "lucide-react";
 
-import { backend } from "@/lib/backend";
 import { cn } from "@/lib/utils";
 import { marketOfSymbol, type MarketCode } from "@/lib/marketSymbol";
-import { directCode, MARKET_TAG, liveMatches, matchTag, parseSearch, searchKey, type SearchResult, type SymbolMatch } from "@/lib/symbolSearch";
+import { directCode, MARKET_TAG, matchTag, type SymbolMatch } from "@/lib/symbolSearch";
+import { useSymbolSuggest } from "@/lib/useSymbolSuggest";
 import { isImeComposing } from "../../../core/lib/hotkeys";
 
-/** 联想结果缓存十分钟：同一个词来回改不必每次都等东财限流（每次约 1 秒）。 */
-const CACHE_MS = 10 * 60 * 1000;
-const cache = new Map<string, { at: number; matches: SymbolMatch[] }>();
-const DEBOUNCE_MS = 300;
 /** 下拉最高 18rem；输入框下方不够这么高、上方更宽裕时往上弹 */
 const DROP_MAX_PX = 288;
 
@@ -32,63 +28,37 @@ interface Props {
 }
 
 /**
- * 四个页面共用的搜索框：代码、中文名、拼音首字母都能找（gzmt / 茅台 / 600519）。
+ * 全站共用的搜索框：代码、中文名、拼音（首字母、全拼都行）都能找（gzmt / maotai / 茅台 / 600519）。
+ * A 股和场内基金在本机名单里当场匹配，不等网络；港股、美股由联网搜索随后补在后面（lib/useSymbolSuggest.ts）。
  * 搜不通时不挡路：照样可以直接输入代码，下面一行说明原因。
  */
 export function SymbolSearch({ value, onChange, onPick, onEnter, markets, placeholder, title, disabled, className, ariaLabel }: Props) {
-  const [result, setResult] = useState<SearchResult | null>(null);
-  const matches = liveMatches(result, value);
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
   const [picked, setPicked] = useState<SymbolMatch | null>(null);
-  const ctl = useRef<AbortController | null>(null);
-  /** 搜索结果回来时只有输入框正拿着焦点才弹下拉:页面从链接带代码进来(没点输入框)时不弹,点进去再显示 */
+  /** 只有输入框正拿着焦点才弹下拉:页面从链接带代码进来(没点输入框)时不弹,点进去再显示 */
   const focused = useRef(false);
   const box = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<CSSProperties | null>(null);
   const listId = useId();
-  const marketKey = (markets ?? []).join(",");
+  const q = value.trim();
+  // 刚选中的那一个不再找；清空也不找
+  const searching = !!q && !(picked && picked.symbol === q);
+  // 点进来过才取名单：这个框常年摆在页面上，没点进去就不必取
+  const [touched, setTouched] = useState(false);
+  const { matches, pending, error: remoteError } = useSymbolSuggest(value, { markets, enabled: searching, warm: touched });
+  // 本机已经有候选时不转圈：联网只是在后面补港股、美股
+  const loading = pending && !matches.length;
   const explicitCode = directCode(value);
   const canUseCode = !!explicitCode && (!markets?.length || markets.includes(marketOfSymbol(explicitCode)!));
-  const searchFailure = canUseCode ? "" : "名称搜索暂不可用，请稍后重试，或输入完整代码";
+  // 联网没搜成：有候选、或者输入本身就是能用的代码，就不必说
+  const error = matches.length || canUseCode ? "" : remoteError;
 
   useEffect(() => {
-    const q = value.trim();
-    // 输入一变：上一个词的请求作废、下拉先收起（旧候选本身由 liveMatches 按词作废）
-    ctl.current?.abort();
-    ctl.current = null;
-    setLoading(false);
-    setOpen(false);
-    setError("");
-    // 刚选中的那一个不再弹下拉；清空也不搜
-    if (!q || (picked && picked.symbol === q)) { setResult(null); return; }
-    const key = searchKey(q);
-    const keep = (ms: SymbolMatch[]) => (markets?.length ? ms.filter((m) => markets.includes(m.market)) : ms);
-    const hit = cache.get(key);
-    if (hit && Date.now() - hit.at < CACHE_MS) { setResult({ query: key, matches: keep(hit.matches) }); setHi(0); setOpen(focused.current); setError(""); return; }
-    const t = setTimeout(() => {
-      const c = new AbortController();
-      ctl.current = c;
-      setLoading(true);
-      backend.runTool<unknown>("search", { query: q }, c.signal)
-        .then((out) => {
-          if (c.signal.aborted) return;
-          const r = parseSearch(out);
-          if (!r.ok) { setError(canUseCode ? "" : r.error); setResult(null); setOpen(false); return; }
-          cache.set(key, { at: Date.now(), matches: r.matches });
-          setError(""); setResult({ query: key, matches: keep(r.matches) }); setHi(0); setOpen(focused.current);
-        })
-        .catch(() => { if (!c.signal.aborted) { setError(searchFailure); setResult(null); setOpen(false); } })
-        .finally(() => { if (!c.signal.aborted) setLoading(false); });
-    }, DEBOUNCE_MS);
-    return () => clearTimeout(t);
-    // markets 用拼接后的字符串比较，页面每次渲染传新数组也不会重搜
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value, picked, marketKey]);
-
-  useEffect(() => () => ctl.current?.abort(), []);
+    // 输入从外面变了（页面带代码进来、选中后换成规范代码）：从第一个候选选起，正拿着焦点才开下拉
+    setHi(0);
+    setOpen(searching && focused.current);
+  }, [q, searching]);
 
   const pick = (m: SymbolMatch) => {
     setPicked(m);
@@ -109,7 +79,8 @@ export function SymbolSearch({ value, onChange, onPick, onEnter, markets, placeh
   };
 
   const showName = picked && picked.symbol === value.trim() ? picked.name : "";
-  const empty = open && !loading && !matches.length && value.trim().length > 0;
+  // 「没找到」要等联网那一路也回了话、而且是搜成了没结果；搜不成的另有一行说明
+  const empty = open && searching && !pending && !matches.length && !remoteError;
   const showList = open && matches.length > 0;
 
   // 🔴 下拉挂到 body 上、按输入框位置固定定位：卡片带毛玻璃（backdrop-filter）各自成层，
@@ -145,9 +116,16 @@ export function SymbolSearch({ value, onChange, onPick, onEnter, markets, placeh
         <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-3" />
         <input
           value={value}
-          onChange={(e) => { onChange(e.target.value); if (picked && e.target.value.trim() !== picked.symbol) setPicked(null); }}
+          onChange={(e) => {
+            const next = e.target.value.trim();
+            onChange(e.target.value);
+            if (picked && next !== picked.symbol) setPicked(null);
+            // 和输入同一拍：下拉当场打开、从第一个候选选起（不等上面那个副作用）
+            setHi(0);
+            setOpen(!!next && !(picked && picked.symbol === next));
+          }}
           onKeyDown={onKeyDown}
-          onFocus={() => { focused.current = true; if (matches.length) setOpen(true); }}
+          onFocus={() => { focused.current = true; setTouched(true); if (searching) setOpen(true); }}
           onBlur={() => { focused.current = false; setOpen(false); }}
           placeholder={placeholder}
           title={title}
@@ -165,7 +143,7 @@ export function SymbolSearch({ value, onChange, onPick, onEnter, markets, placeh
         {loading && <Loader2 className="absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-muted-foreground" />}
       </div>
       {showName && <p className="symbol-search-feedback truncate text-muted-foreground" title={showName}>{showName}</p>}
-      {error && !open && <p role="status" className="symbol-search-feedback text-warn">{error}</p>}
+      {error && !showList && <p role="status" className="symbol-search-feedback text-warn">{error}</p>}
       {showList && place && createPortal(
         <ul id={listId} role="listbox" style={place}
           className="z-50 max-h-72 overflow-auto floating p-1">
