@@ -160,6 +160,24 @@ test("中途启动、当天一张时点快照都没有：全市场家数用此�
     nowReading(v, noSnap).pending, nowReading(null, null).pending], [false, false, false, false, false, false, false]);
 });
 
+test("休市日：家数和昨涨停都是上一个交易日收盘的，写明是哪天，不说成此刻", () => {
+  const counts = { limit_up: 24, broken: 15, limit_down: 66, highest_board: 4, consec_count: 7, seal_rate: 0.62, broken_rate: 0.38, promotion_1to2: 0.07, promotion_all: 0.11 };
+  const rows = WATCH.ladder.rows.map((x: any, i: number) => ({ ...x, today: false, at_limit: null, quote_time: i === 3 ? null : "20261203150003" }));
+  const v = { ...WATCH, date: "2026-12-05", clock: "10:20:00", phase: "weekend", trading_day: false, quote_day: "2026-12-03", ladder: { ...WATCH.ladder, sample_date: "2026-12-02", quote_date: "2026-12-03", rows },
+    live_now: { counts, at: "2026-12-03T07:00:00.000Z" } } as any;
+  const now = nowReading(v, null);
+  assert.deepEqual([now.label, now.live?.limit_up, now.median, now.at], ["12-03 收盘", 24, 0.5, "15:00"]);
+  assert.deepEqual(todayCore(v, null).map(x => `${x.label} ${x.text}`), ["涨停 24", "跌停 66", "昨涨停中位 +0.50%", "昨涨停红/绿 2/1"]);
+  assert.match(todayConclusion("closed", v, null).parts[1]!, /^12-03 收盘：涨停 24、炸板 15、跌停 66/, "写成一句话时带上是哪天的");
+  // 家数没取到：昨涨停照出；那天没有报价的不算
+  const bare = nowReading({ ...v, live_now: null }, null);
+  assert.deepEqual([bare.label, bare.live, bare.median], ["今天休市", null, 0.5]);
+  // 报价和梯队对不上那一天：不拿来充数
+  assert.equal(nowReading({ ...v, quote_day: "2026-12-04" }, null).median, null);
+  // 交易日照旧只认今天的报价
+  assert.equal(nowReading({ ...v, date: "2026-12-04", clock: "09:40:00", phase: "morning", trading_day: true, live_now: null }, null).median, null);
+});
+
 test("看板总览和信息流章节画出来的是读数本身；持仓不出现在今日看板总览里", async () => {
   await withRenderer(async r => {
     const { MemoryRouter } = await r.load("react-router-dom");

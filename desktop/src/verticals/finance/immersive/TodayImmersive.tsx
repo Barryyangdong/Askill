@@ -86,7 +86,7 @@ export function TodayImmersive() {
   const date = replay?.date ?? null, clock = ctx.frame?.t ?? replay?.clock ?? null;
   useEffect(() => { setDrawerAt(date && clock ? {date,clock} : null); }, [date,clock,setDrawerAt]);
   useEffect(() => () => setDrawerAt(null), [setDrawerAt]);
-  const statusText = replay ? `回放 ${(replay.date ?? "").slice(5)} ${replay.clock}` : v ? `${v.phase === "lunch" && v.trading_day !== false ? "午间休市" : STAGE_TEXT[stage]} · ${v.clock.slice(0, 5)}` : "正在取行情";
+  const statusText = replay ? `回放 ${(replay.date ?? "").slice(5)} ${replay.clock}` : v ? `${v.trading_day === false ? "今天休市" : v.phase === "lunch" ? "午间休市" : STAGE_TEXT[stage]} · ${v.clock.slice(0, 5)}` : "正在取行情";
   const conclusion = todayConclusion(stage, v, r);
   const tone = conclusion.mood === "hot" ? "strong" : conclusion.mood === "cold" ? "weak" : "neutral";
 

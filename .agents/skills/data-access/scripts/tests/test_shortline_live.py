@@ -79,6 +79,50 @@ class TestPhase:
             L.build_live()
 
 
+class TestPastSession:
+    """休市日的盯盘停在上一个交易日:给了那天的日期,回那一场收盘时的同一组数。"""
+
+    @staticmethod
+    def _weekend(monkeypatch, **kw):
+        _setup(monkeypatch, **kw)
+        monkeypatch.setattr(S, "now_sh", lambda: _at("09:20", "2026-10-10"))
+        monkeypatch.setattr(S, "is_trade_day", lambda d: d == "2026-10-09")
+
+    def test_same_readings_as_at_the_close(self, monkeypatch):
+        prev, settled = [_zt("600001"), _zt("600002"), _zt("600009")], [{"code": "600001", "ret": 10.0}, {"code": "600009", "ret": -6.0}]
+        _setup(monkeypatch, now="15:30", zb=("600010",), dt=("600011",), prev_zt=prev, settled=settled)
+        close = L.build_live()
+        self._weekend(monkeypatch, zb=("600010",), dt=("600011",), prev_zt=prev, settled=settled)
+        r = L.build_live("2026-10-09")
+        assert (r["live"], r["names"], r["prev_date"]) == (close["live"], close["names"], "2026-10-08"), "和当天收盘后看到的是同一组数"
+        assert (r["date"], r["as_of"], r["phase"], r["past"]) == ("2026-10-09", "15:00:00", "已收盘", True), "周末 09:20 也不按集合竞价挡下"
+        assert "此刻" not in L.render_live(r)
+        d = M.shortline_live_map(r, _mctx())
+        assert {e["period"] for e in d["evidence"]} == {"2026-10-09"}
+        assert not any(w in (e.get("note") or "") for e in d["evidence"] for w in ("此刻", "随盘变化")), "收了盘的数不写成还会变"
+        assert d["extra"]["computation"]["params"] == {"date": "2026-10-09"}
+
+    def test_without_a_date_a_weekend_still_has_no_reading(self, monkeypatch):
+        self._weekend(monkeypatch)
+        with pytest.raises(DataNotAvailable, match="不是交易日"):
+            L.build_live()
+
+    def test_only_real_past_sessions(self, monkeypatch):
+        self._weekend(monkeypatch)
+        with pytest.raises(DataNotAvailable, match="2026-10-07 不是交易日"):
+            L.build_live("2026-10-07")
+        with pytest.raises(ValueError, match="还没到"):
+            L.build_live("2026-10-12")
+        monkeypatch.setattr(S, "zt_pool", lambda d: None)
+        with pytest.raises(DataNotAvailable, match="2026-10-09 的涨停池没取到"):
+            L.build_live("2026-10-09")
+
+    def test_today_by_date_is_the_live_reading(self, monkeypatch):
+        _setup(monkeypatch, now="09:20")
+        with pytest.raises(DataNotAvailable, match="09:30"):
+            L.build_live("2026-10-09")
+
+
 class TestReadings:
     def test_counts_and_rates(self, monkeypatch):
         prev = [_zt("600001"), _zt("600002"), _zt("600003", 2), _zt("600009")]
@@ -193,5 +237,5 @@ def test_registry_entry():
     reg = json.load(open(REGISTRY, encoding="utf-8"))
     e = next(x for x in reg["endpoints"] if x["id"] == "cn_shortline_live")
     assert e["cache_max_age_sec"] == 15, "盘中数随盘变化:快照最多用 15 秒"
-    assert e["symbol_kind"] == "none" and e["computed"] is True and e["args"] is None
+    assert e["symbol_kind"] == "none" and e["computed"] is True and e["args"] == {"date": None}
     assert e["module"] == "shortline_live" and callable(getattr(L, e["function"])) and callable(getattr(M, e["mapper"]))

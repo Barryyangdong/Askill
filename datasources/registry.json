@@ -4102,9 +4102,11 @@
       "function": "build_live",
       "mapper": "shortline_live_map",
       "endpoint_label": "push2ex 今日涨停 / 炸板 / 跌停 / 昨日涨停池 + 前一交易日涨停池 → live_emotion",
-      "args": null,
+      "args": {
+        "date": null
+      },
       "cache_max_age_sec": 15,
-      "notes": "计算型端点,移植自 Vibe AStock v2.0.0 duanxian/live_emotion;只算今天此刻,复盘口径用 cn_shortline_emotion / cn_shortline_daily。开盘前、集合竞价、收盘集合竞价、非交易日直接说明没有(不拿上一交易日冒充)。约 5 次东财请求;缓存最多 15 秒(页面轮询不叠加,隔天也不会读到旧数)"
+      "notes": "计算型端点,移植自 Vibe AStock v2.0.0 duanxian/live_emotion;不给 date 只算今天此刻,复盘口径用 cn_shortline_emotion / cn_shortline_daily;给往日的 date 回那一场收盘时的同一组数(休市日的盯盘用)。开盘前、集合竞价、收盘集合竞价、非交易日直接说明没有(不拿上一交易日冒充)。约 5 次东财请求;缓存最多 15 秒(页面轮询不叠加,隔天也不会读到旧数)"
     },
     {
       "market": [

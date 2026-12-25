@@ -24,7 +24,7 @@ import { sectorName } from "./sectorName";
 import { reading } from "./format";
 import type { IntradayResult, LadderWatchRow, LiveNameKind, ReplayFrame, WatchView } from "./watchTypes";
 import type { TodayStage } from "./todayBoard";
-import { nowReading, stageOf } from "./todayReadings";
+import { nowReading, sessionRows, stageOf } from "./todayReadings";
 
 export type { TodayStage };
 export { stageOf };
@@ -37,7 +37,7 @@ export function LiveBand({ v, r, replayFrame }: { v: WatchView | null; r: Intrad
     return <p className="p-3 text-caption text-2" role="status">等待今日行情。09:15 起采集竞价报价，09:30 起更新盘中情绪指标。</p>;
   }
   const { live, label, median, up_rate, names, at } = nowReading(v, r);
-  const ls = v?.ladder ? ladderStats(v.ladder.rows) : null;
+  const ls = v?.ladder ? ladderStats(sessionRows(v)!) : null;
   // 部分历史日只保留分钟帧，没有当日定时快照。上方已显示全市场家数，这里补充同帧指数，保留昨涨停股反馈。
   const indices = !live && replayFrame?.breadth ? replayFrame.indices?.slice(0, 5) : null;
   const top = topBoardText(names?.consec, live?.highest_board);
@@ -57,7 +57,7 @@ export function LiveBand({ v, r, replayFrame }: { v: WatchView | null; r: Intrad
   const cells: BandItem[] = [
     ...market,
     { label: "昨涨停 · 中位", value: <Num value={median} unit="%" signed colorBy="sign" flash />, sub: up_rate != null ? `红盘 ${Math.round(up_rate * 100)}%` : undefined },
-    { label: "昨涨停 · 此刻", value: ls && ls.sample ? <><Num value={ls.up} digits={0} colorBy="up" flash /><span className="mx-0.5 text-3">/</span><Num value={ls.down} digits={0} colorBy="down" flash /></> : "—",
+    { label: replayFrame || v?.trading_day !== false ? "昨涨停 · 此刻" : "昨涨停 · 收盘", value: ls && ls.sample ? <><Num value={ls.up} digits={0} colorBy="up" flash /><span className="mx-0.5 text-3">/</span><Num value={ls.down} digits={0} colorBy="down" flash /></> : "—",
       sub: ls ? `${sealedText(ls)} · 取到 ${ls.sample}/${ls.total}` : v ? undefined : "没有逐只报价" },
   ];
   return (

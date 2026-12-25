@@ -52,7 +52,7 @@ export function filterAlerts(alerts: WatchAlert[], threshold: number, scope: Sco
 }
 
 /** 昨日涨停的票今天怎么样:只数行情时间是今天的;封住与否后端不说(午休、竞价、休市)时是 null,不当 0 */
-export function ladderStats(rows: LadderWatchRow[]) {
+export function ladderStats(rows: readonly LadderWatchRow[]) {
   const today = rows.filter((r) => r.today && finite(r.pct) !== null);
   return {
     total: rows.length, sample: today.length,

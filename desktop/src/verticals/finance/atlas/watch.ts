@@ -1,7 +1,7 @@
 import type { WatchData } from "../shortline/watch/WatchData";
 import type { SlotState, WatchView } from "../shortline/watchTypes.ts";
 import { publicPart } from "../shortline/watchPublic.ts";
-import { nowReading } from "../shortline/todayReadings.ts";
+import { nowReading, sessionRows } from "../shortline/todayReadings.ts";
 import { minuteOf } from "../shortline/watch/replay.ts";
 import { TODAY_PANELS } from "../shortline/todayBoard.ts";
 import { FEEDBACK_LABELS, liveFeedback } from "../shortline/liveFeedback.ts";
@@ -81,7 +81,8 @@ export function watchMarket(d: WatchData): Market {
       });
     }
   }
-  const ladder = v?.ladder?.quote_date === day ? v.ladder.rows : [];
+  // 休市日停在上一个交易日收盘：那天的逐只报价照样进各格
+  const ladder = v?.ladder?.quote_date === day ? sessionRows(v)! : [];
   const prices: Row[] = ladder
     .filter((s) => s.today && s.pct != null)
     .sort((a, b) => b.boards - a.boards || b.pct! - a.pct!)
@@ -156,7 +157,7 @@ export function watchMarket(d: WatchData): Market {
       tone: tone(s.pct),
     })),
   );
-  const reason = replay ? "该时点没有留存这项读数" : "等待对应交易日行情";
+  const reason = replay ? "该时点没有留存这项读数" : raw?.trading_day === false ? "今天休市，没有这项读数" : "等待对应交易日行情";
   const auctionRows: Row[] = (auction?.rows ?? []).map((s) => ({
     label: s.name,
     note: signed(s.pct),
@@ -173,7 +174,8 @@ export function watchMarket(d: WatchData): Market {
     topics,
     live: !replay,
     replay: !!replay,
-    stamp: day.slice(5) + " " + (frame?.t ?? replay?.clock ?? v?.clock ?? ""),
+    // 休市日停在上一个交易日收盘：不把那天的日子和现在的钟点拼在一起（页脚后面接着写「12-25 收盘」）
+    stamp: !replay && raw?.trading_day === false ? "今天休市" : day.slice(5) + " " + (frame?.t ?? replay?.clock ?? v?.clock ?? ""),
     status: replay
       ? frame
         ? "读数截至 " + frame.t + (frame.rebuilt ? " · 补录摘要" : "")
@@ -260,7 +262,7 @@ export function watchMarket(d: WatchData): Market {
         rows: path.length
           ? path.map((p) => ({ label: p.label, note: p.extra, value: signed(p.y), tone: tone(p.y) }))
           // 一个时点都还没存上（每天 09:35 之前）：摆此刻的读数
-          : now.median != null ? [{ label: "此刻", note: "涨停 " + count(live?.limit_up), value: signed(now.median), tone: tone(now.median) }] : [],
+          : now.median != null ? [{ label: v?.trading_day === false ? "收盘" : "此刻", note: "涨停 " + count(live?.limit_up), value: signed(now.median), tone: tone(now.median) }] : [],
         empty: "09:35 起每个时点存一次",
       },
       { title: "涨跌幅榜", caption: "涨幅 / 跌幅交替", rows: quotes, empty: board?.ranks.reason || reason },
