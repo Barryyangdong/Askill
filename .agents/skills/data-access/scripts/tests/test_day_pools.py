@@ -26,7 +26,7 @@ LATE = "600467"   # 好当家
 
 
 def _zt(code: str, boards: int = 1, lbt: int = 93000) -> dict:
-    return {"c": code, "n": f"股{code}", "p": 1100, "zdp": 10.0, "hs": 3.0, "amount": 1e8, "ltsz": 5e9, "fund": 2e7,
+    return {"c": code, "n": f"股{code}", "p": 1100, "zdp": 10.0, "hs": 3.0, "amount": 1e8 + int(code), "ltsz": 5e9, "fund": 2e7,
             "fbt": 93000, "lbt": lbt, "zbc": 0, "lbc": boards, "hybk": "甲", "zttj": {"days": boards, "ct": boards}}
 
 
@@ -247,7 +247,7 @@ class TestFinalDayPools:
         assert meta["how"] == "day_pool" and meta["source"] == "em_push2ex" and meta["saved_at"] and meta["final"] and meta["complete"]
 
     def test_settled_merge_is_recorded_as_the_last_raw(self, world, tmp_path, monkeypatch):
-        """收盘后到定稿前取三次合并:最后一条原文是三次的并集,不是最后那一次上游响应(恰好少给时下游就少算)。"""
+        """收盘后到定稿前取三份合并:最后一条原文是三份的并集,不是最后那一次上游响应(恰好少给时下游就少算)。"""
         up, clock = world
         clock.at(16, 0)
         n = {"i": 0}

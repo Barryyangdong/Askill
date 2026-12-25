@@ -206,16 +206,17 @@ class TestRows:
         assert dt[0]["consec_dt"] == 2 and dt[0]["last_seal"] == "", "封板时间 0 = 没有"
 
     def test_duplicate_rows_in_a_pool_count_once(self, monkeypatch):
-        """东财偶尔把同一只票回两行:只算一只,留最后封板晚的那行;昨日梯队照常出,不因重复整份拒收。"""
+        """东财有的服务器存坏了、把同一只票回两行:只收两台以上说得一样的那行,只算一只;昨日梯队照常出,不因重复整份拒收。"""
         def zt(lbt, lbc):
             return {"c": "000521", "n": "长虹美菱", "p": 5520, "zdp": 9.96, "hs": 13.0, "amount": 6e8, "ltsz": 4.8e9, "fund": 6e7,
                     "fbt": 93039, "lbt": lbt, "zbc": 2, "lbc": lbc, "hybk": "白色家电", "zttj": {"days": 2, "ct": 2}}
         other = {"c": "600825", "n": "新华传媒", "p": 8800, "zdp": 10.0, "hs": 4.7, "amount": 1e9, "ltsz": 9e9, "fund": 2e8,
                  "fbt": 92500, "lbt": 92500, "zbc": 0, "lbc": 1, "hybk": "出版", "zttj": {"days": 1, "ct": 1}}
-        raw = [zt(93500, 1), other, zt(94133, 2)]
+        raw = [[zt(93500, 1), other, zt(94133, 2)], [zt(94133, 2), other], [zt(94133, 2), other]]   # 一台坏的、两台好的轮着回
+        asked: list = []
         S._MAPPED.clear(); S.LP._CACHE.clear()
-        # 走真实的东财取数(去重在那里),只替换网络这一层
-        monkeypatch.setattr(S.em, "em_json", lambda url, **kw: {"rc": 0, "data": {"qdate": "20261208", "pool": raw}})
+        # 走真实的东财取数(认坏名单在那里),只替换网络这一层
+        monkeypatch.setattr(S.em, "em_json", lambda url, **kw: asked.append(url) or {"rc": 0, "svr": (len(asked) - 1) % 3, "data": {"qdate": "20261208", "pool": raw[(len(asked) - 1) % 3]}})
         monkeypatch.setattr(W.S, "prev_trade_date", lambda d: "2026-12-07")
         monkeypatch.setattr(W.S, "today_sh", lambda: "2026-12-08")
         monkeypatch.setattr(W.S, "is_trade_day", lambda d: True)
@@ -224,8 +225,8 @@ class TestRows:
             ladder = W.build_ladder()
         finally:
             S._MAPPED.clear(); S.LP._CACHE.clear()
-        assert [r["code"] for r in rows] == ["000521", "600825"]
-        assert rows[0]["boards"] == 2 and rows[0]["last_seal"] == "094133"
+        assert [r["code"] for r in rows] == ["600825", "000521"], "照首封时间排"
+        assert rows[1]["boards"] == 2 and rows[1]["last_seal"] == "094133"
         assert ladder["total"] == 2 and ladder["highest"] == 2
 
     def test_upstream_fallback_to_an_earlier_session_is_not_a_pool(self, monkeypatch):

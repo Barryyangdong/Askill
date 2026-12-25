@@ -93,25 +93,114 @@ def test_yesterday_pool_seal_time_is_named_last_seal(monkeypatch):
     assert any("首封 09:31:00" in e.get("note", "") for e in r["evidence"] if e.get("record_key") == "600001")
 
 
-def test_settled_day_merges_several_reads_so_a_short_reply_is_not_kept(monkeypatch):
-    """东财偶尔回缺行的名单(12-09 实测 12-04 涨停池 12 次里 3 次 33 只、9 次 37 只,短的是子集)。
-    收盘后的日子取三次按代码合并;盘中只取一次(不加倍压上游)。"""
-    full = [{"c": f"60000{i}", "n": f"票{i}", "lbt": 100000 + i} for i in range(5)]
-    replies = [full[:3], full, full[1:]]
-    calls: list = []
+def _row(code: str, **over) -> dict:
+    return {"c": code, "n": f"票{code}", "amount": 1e8 + int(code), "ltsz": 5e9 + int(code), "fbt": 92500 + int(code) % 10, "lbt": 93000, "zbc": 0, **over}
 
-    def fake(url, params=None, **k):
-        calls.append(params["date"])
-        return {"rc": 0, "data": {"qdate": 20261209, "pool": replies[(len(calls) - 1) % len(replies)]}}
 
-    monkeypatch.setattr(em, "em_json", fake)
+@pytest.fixture()
+def nodes(monkeypatch):
+    """东财几台服务器各存各的一份:`nodes((台号, 名单), …)` 依次由这几台回(回完一圈再从头来),返回问了几次的记录。"""
     monkeypatch.setattr(em, "_now_sh", lambda: datetime(2026, 12, 9, 14, 0, tzinfo=TZ_SH))
-    assert len(em.fetch_pool("getTopicZTPool", "fbt:asc", "20261204")) == 5, "往日:三次合并,缺的补回来"
-    assert len(calls) == 3
-    calls.clear()
-    assert len(em.fetch_pool("getTopicZTPool", "fbt:asc", "20261209")) == 3, "今天盘中:只取一次"
-    assert len(calls) == 1
-    calls.clear()
+
+    def serve(*replies: tuple) -> list:
+        calls: list = []
+
+        def fake(url, params=None, **k):
+            server, pool = replies[len(calls) % len(replies)]
+            calls.append(server)
+            return {"rc": 0, "svr": server, "data": {"qdate": 20261209, "pool": pool}}
+        monkeypatch.setattr(em, "em_json", fake)
+        return calls
+    return serve
+
+
+PAST, TODAY = "20261204", "20261209"
+FULL = [_row("600001"), _row("600002"), _row("600003"), _row("600004")]
+# 2026-12-25 实测的样子:行数不变,一只出现两遍、一只不见了,还有一行代码是这只、别的全是另一只的
+SCRAMBLED = [FULL[0], FULL[1], FULL[1], {**FULL[0], "c": "000847"}]
+# 没有重复、也看不出哪里不对的:600002 的封板时间是别人的
+SWAPPED = [FULL[0], *FULL[2:], _row("600002", fbt=94351, lbt=101327, zbc=2)]
+
+
+def _get(date: str) -> list[dict]:
+    return em.fetch_pool("getTopicZTPool", "fbt:asc", date)
+
+
+def test_past_day_takes_only_rows_two_servers_agree_on(nodes):
+    """往日的逐行核对:一行至少两台给得一字不差才收。存坏的那几台,没坏的行照样算数。"""
+    calls = nodes((1, FULL), (2, FULL), (3, FULL))
+    assert _get(PAST) == FULL and len(calls) == 3, "都一样:三份就够"
+    calls = nodes((1, SCRAMBLED), (2, SWAPPED), (3, FULL))
+    assert _get(PAST) == FULL and len(calls) == 3, "拼错的行(000847、封板时间是别人的 600002)一行也不进来,先后照东财的排法"
+    calls = nodes((1, SWAPPED), (1, SWAPPED), (2, FULL), (3, FULL))
+    assert _get(PAST) == FULL and len(calls) == 4, "同一台说两遍不算两台"
+
+
+def test_past_day_row_only_one_server_has_is_not_taken(nodes):
+    """有一台多出一只:再问几次看有没有第二台也这么说,没有就不要。"""
+    more = [*FULL, _row("600009")]
+    calls = nodes((1, more), *[(i, FULL) for i in range(2, 12)])
+    assert _get(PAST) == FULL and len(calls) == em._PAST_DOUBT_READS
+    calls = nodes((1, more), (2, FULL), (3, FULL), (4, more))
+    assert _get(PAST) == more and len(calls) == 4
+
+
+def test_past_day_servers_that_never_agree_is_a_miss(nodes):
+    calls = nodes(*[(i, [FULL[0], _row("600002", lbt=100000 + i)]) for i in range(20)])
+    with pytest.raises(em.PoolScrambled, match="有 1 只几台服务器给的对不上"):
+        _get(PAST)
+    assert len(calls) == em._PAST_READS_MAX, "不一直问下去"
+    calls = nodes((1, SCRAMBLED), (2, SCRAMBLED), (3, FULL), (4, FULL))
+    with pytest.raises(em.PoolScrambled, match="600001 和 000847 的名称一样"):
+        _get(PAST)
+    assert len(calls) == 4, "两台说得一样、可还是乱的:也不要"
+
+
+def test_past_day_only_one_server_answers(nodes):
+    """一直只碰上一台、或者回的里面没写是哪台:多问几次看有没有第二台,没有就按问了几次算,不会永远取不到。"""
+    calls = nodes((None, FULL))
+    assert _get(PAST) == FULL and len(calls) == em._PAST_DOUBT_READS
+    calls = nodes((1, SWAPPED), (1, SWAPPED), (1, SWAPPED), (2, FULL), (3, FULL))
+    assert _get(PAST) == FULL and len(calls) == 5, "头三次都是同一台存坏的"
+
+
+def test_today_is_read_once_in_session_and_three_times_after_the_close(nodes, monkeypatch):
+    """当天的各台还在变,不要求一字不差:收盘后取三份并在一起(哪份少了票都补得回来),盘中只取一份、不加倍压上游。"""
+    calls = nodes((1, FULL[:3]), (2, FULL))
+    assert len(_get(TODAY)) == 3 and len(calls) == 1
     monkeypatch.setattr(em, "_now_sh", lambda: datetime(2026, 12, 9, 15, 10, tzinfo=TZ_SH))
-    assert len(em.fetch_pool("getTopicZTPool", "fbt:asc", "20261209")) == 5, "今天收盘后:也合并"
-    assert len(calls) == 3
+    calls = nodes((1, FULL[:3]), (2, FULL), (3, FULL[1:]))
+    assert len(_get(TODAY)) == 4 and len(calls) == 3
+
+
+def test_today_scrambled_copy_is_thrown_away_whole(nodes):
+    """当天的没见过存坏的;真碰上了,看得出来的整份丢掉重取,一直是坏的就当没取到。"""
+    calls = nodes((1, SCRAMBLED), (2, FULL))
+    assert _get(TODAY) == FULL and len(calls) == 2
+    calls = nodes((1, SCRAMBLED))
+    with pytest.raises(em.PoolScrambled, match="600002 出现了两遍"):
+        _get(TODAY)
+    assert len(calls) == em._SCRAMBLED_MAX
+
+
+def test_stale_servers_give_way_to_the_later_seal(nodes):
+    """2026-12-09 好当家:15:00:00 收盘那一下回封,一个机房记上了,另一个停在 14:54:15,两种都有好几台给。
+    先碰上停在早一刻的两台也不急着收:有一台说得更晚,就再问几次。"""
+    late, early = _row("600467", lbt=150000, zbc=8), _row("600467", lbt=145415, zbc=7)
+    calls = nodes((1, [FULL[0], early]), (2, [FULL[0], late]), (3, [FULL[0], early]), (4, [FULL[0], early]), (5, [FULL[0], late]))
+    assert _get(PAST) == [FULL[0], late] and len(calls) == 5
+    calls = nodes((1, [FULL[0], early]), (2, [FULL[0], late]), *[(i, [FULL[0], early]) for i in range(3, 12)])
+    assert _get(PAST) == [FULL[0], early] and len(calls) == em._PAST_DOUBT_READS, "一直只有一台这么说:不要"
+
+
+@pytest.mark.parametrize("pool, why", [
+    ([_row("600001"), _row("600001")], "600001 出现了两遍"),
+    ([_row("600001"), _row("600002", n="票600001")], "600001 和 600002 的名称一样"),
+    ([_row("600001"), {**_row("600001"), "c": "600002", "n": "乙"}], "600001 和 600002 的成交额一样"),
+    ([_row("600001"), _row("600002")], ""),
+    ([_row("600001", amount=0), _row("600002", amount=0, ltsz=5e9 + 600001)], ""),       # 还没成交的
+    ([{"c": "600001", "amount": 1e8}, {"c": "600002", "amount": 1e8}, {"c": "600003"}], ""),  # 没给流通市值、名称的
+    ([], ""),
+])
+def test_what_counts_as_scrambled(pool, why):
+    assert em.scrambled(pool) == why

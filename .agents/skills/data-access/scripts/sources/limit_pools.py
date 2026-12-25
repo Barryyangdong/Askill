@@ -6,7 +6,7 @@ fbt 首封 / lbt 最后封板 / zbc 开板次数 / lbc 连板数 / hybk 行业 /
 `Pool.missing_fields` 列出来,读的人写「缺」,不补 0、不拿别家补。
 
 路由(取数路由表的七条规矩在这里落地):
-- 主用东财 push2ex。收盘后(15:05 起)取 3 次合并;定稿(17:00 起,往日一律)前和同花顺的沪深名单逐只核对:
+- 主用东财 push2ex:往日的几台服务器逐行核对,当天收盘后取 3 份合起来(eastmoney.fetch_pool);定稿(17:00 起,往日一律)前和同花顺的沪深名单逐只核对:
   同花顺有、东财没有 = 东财这份不全,不存定稿、标「不全」,10 分钟后再取再核对(期间各处读同一份,写进 pending/);
   同花顺没取到 = 还没核对,等到下一个交易日 9:00 再按「未核对」定稿;核对一致(或东财只是多了几只)就存定稿。
   昨日涨停池不找同花顺:和上一交易日定稿的涨停名单比(停牌的不算缺)。
@@ -15,6 +15,8 @@ fbt 首封 / lbt 最后封板 / zbc 开板次数 / lbc 连板数 / hybk 行业 /
   候补的结果「不齐」:不存定稿,东财恢复后重新取。
 - 昨日涨停池东财没取到:上一交易日定稿的涨停名单 + 这一天的行情(今天用腾讯实时行情,往日用通达信盘后包)本机算。
 - 东财只保留最近一个月左右(更早的日子回空名单、不报错):过了保留期的往日改用同花顺并按同花顺定稿,标明来源。
+- 2026-12-25 以前存下的东财定稿没有核对过,可能混着东财存坏的行(见 _old_rule):用到时重取一遍,读数和原来不一样的
+  那天记进 fixed/,编排器(pool_recheck.ts)把那几天的复盘重算。东财已经不给的老日子,留着原来那份用。
 - 冷却:东财失败后 5 分钟里直接走候补(编排器 source_fallback.ts 记在 <数据根>/shortline/source-status.json,
   本进程里也记一份)。每次尝试经 `note_source` 进信封,后台「数据源」一栏和来源健康按它记。
 
@@ -85,7 +87,7 @@ RETENTION_GUARD_DAYS = 14      # 东财对这么多个自然日以前的交易�
 EM_SURELY_GONE_DAYS = 45       # 这么多个自然日以前的不再去问东财(2026-10 实测保留 29 天,12 月只剩 20 多天)
 CHECK_DEADLINE_HM = "09:00"    # 同花顺一直没取到:到下一个交易日这个时刻按「未核对」定稿
 LOCAL_MIN_COVER = 0.9          # 本机推算昨日涨停池:行情至少取到上一交易日涨停名单的这么多(其余多是停牌)才算取齐
-_DAY_POOL_VERSION = 2
+_DAY_POOL_VERSION = 3          # 3 = 东财存坏的行不收了;1、2 的东财名单里可能混着拼错的行(见 _old_rule),候补和本机推算的没变
 _THS_URL = "https://data.10jqka.com.cn/dataapi/limit_up/"
 _THS_FIELDS = "199112,10,9001,330323,330324,330325,9002,330329,133971,133970,1968584,3475914,9003,9004"
 _THS_PAGE = 200
@@ -106,7 +108,7 @@ class Pool:
     notes: list[str] = field(default_factory=list)
     checked: Optional[dict] = None         # 定稿前的核对结果 {by, result, at, …}
     saved_at: Optional[str] = None
-    how: str = "once"                      # once / merged / day_pool / pending / fallback / local
+    how: str = "once"                      # once / merged / day_pool / pending / fallback / local / old_rule(见 _old_rule)
     suspended: tuple[str, ...] = ()        # 这一天停牌、东财却留在名单里的(已经从 rows 去掉,见 _drop_suspended)
 
     def meta(self) -> dict:
@@ -263,33 +265,92 @@ def _pending_file(endpoint: str, d8: str) -> str:
     return os.path.join(em.day_pool_dir(), "pending", f"{d8}-{endpoint}.json")
 
 
-def read_saved(kind: str, d8: str) -> Optional[Pool]:
-    """存下的定稿 → Pool;没有、读不了、对不上 = None。v1(2026-12-16 以前,东财、没核对过)照样认。"""
+def _read_doc(kind: str, d8: str) -> Optional[dict]:
+    """存下的那份原样读出来;没有、读不了、对不上 = None。"""
     k = KINDS[kind]
-    path = em.day_pool_file(k.em_endpoint, d8)
     try:
-        with open(path, "rb") as f:
+        with open(em.day_pool_file(k.em_endpoint, d8), "rb") as f:
             doc = json.loads(f.read())
     except (OSError, ValueError):
         return None
     if not isinstance(doc, dict) or doc.get("endpoint") != k.em_endpoint or doc.get("date") != d8 or not isinstance(doc.get("pool"), list):
         return None
-    rows, gone = _drop_suspended(doc["pool"])   # 2026-12-23 以前存的里还留着停牌的
     if doc.get("version") == 1:
-        return Pool(kind, d8, rows, EM, final=True, how="day_pool", saved_at=doc.get("saved_at"), suspended=gone)
-    if doc.get("version") != _DAY_POOL_VERSION or doc.get("source") not in (EM, THS, LOCAL):
-        return None
-    notes = [str(n) for n in doc.get("notes") or [] if n]
-    gone = tuple(dict.fromkeys([*(str(c) for c in doc.get("suspended") or []), *gone]))
+        doc["source"] = EM   # v1(2026-12-16 以前)只有东财的,没写来源
+    return doc if doc.get("version") in (1, 2, _DAY_POOL_VERSION) and doc.get("source") in (EM, THS, LOCAL) else None
+
+
+def _doc_pool(kind: str, d8: str, doc: dict) -> Pool:
+    rows, gone = _drop_suspended(doc["pool"])   # 2026-12-23 以前存的里还留着停牌的
     return Pool(kind, d8, rows, str(doc["source"]), final=True, scope=str(doc.get("scope") or "all"),
-                missing_fields=tuple(str(x) for x in doc.get("missing_fields") or []), notes=notes,
+                missing_fields=tuple(str(x) for x in doc.get("missing_fields") or []), notes=[str(n) for n in doc.get("notes") or [] if n],
                 checked=doc.get("checked") if isinstance(doc.get("checked"), dict) else None, saved_at=doc.get("saved_at"), how="day_pool",
-                suspended=gone)
+                suspended=tuple(dict.fromkeys([*(str(c) for c in doc.get("suspended") or []), *gone])))
 
 
-def _save(pool: Pool) -> None:
+def _by_old_rule(doc: dict) -> bool:
+    return doc["source"] == EM and doc["version"] != _DAY_POOL_VERSION
+
+
+def read_saved(kind: str, d8: str) -> Optional[Pool]:
+    """存下的定稿 → Pool;没有、读不了、对不上 = None。按老办法存的东财名单不算定稿,见 _old_rule。"""
+    doc = _read_doc(kind, d8)
+    return None if doc is None or _by_old_rule(doc) else _doc_pool(kind, d8, doc)
+
+
+def _old_rule(kind: str, d8: str) -> Optional[Pool]:
+    """2026-12-25 以前按老办法存下的东财名单:存坏的那几份去了重就并进来,可能混着拼错的行(见 eastmoney._SETTLED_READS)。
+    重取到了就换掉;东财不给这一天了、这次没取到,才用它。"""
+    doc = _read_doc(kind, d8)
+    if doc is None or not _by_old_rule(doc):
+        return None
+    pool = _doc_pool(kind, d8, doc)
+    pool.how = "old_rule"
+    return pool
+
+
+def _note_fixed(d8: str) -> None:
+    """往日的名单换成对的了:在 fixed/ 里按日期记下时刻,编排器(pool_recheck.ts)据此把这几天的复盘重算。
+    后两个交易日也记:它们用到前一天、前两天的名单(晋级、昨日涨停、涨停分档)。"""
+    root = os.path.join(em.day_pool_dir(), "fixed")
+    at, today = _now().isoformat(timespec="seconds"), _now().strftime("%Y%m%d")
+    day: Optional[str] = d8
+    try:
+        os.makedirs(root, exist_ok=True)
+        for _ in range(3):
+            if not day or day > today:
+                break
+            with open(os.path.join(root, day), "w", encoding="utf-8") as f:
+                f.write(at)
+            day = _next_trade_day(day)
+    except OSError:
+        pass
+
+
+# 变了也不算原来那份有错的几列:东财事后会改的(流通股本更正、行业改分类),和各台有零头差、哪里都没用到的板上成交额
+_REVISED = ("ltsz", "tshare", "hs", "hybk", "pe", "fba")
+
+
+def _readings(rows: list[dict]) -> dict[str, dict]:
+    return {str(p.get("c") or "").zfill(6): {f: v for f, v in p.items() if f not in _REVISED} for p in rows}
+
+
+def _replace_old(old: Pool, pool: Pool) -> Pool:
+    """按老办法存的那份换成刚取到的。名单上的票没变,当时核对过的照旧算数,不再去问同花顺;读数变了的那天记下来。"""
+    was, now = _readings(old.rows), _readings(pool.rows)
+    if old.checked and was.keys() == now.keys():
+        pool.checked, pool.notes = old.checked, [*old.notes]
+        _save(pool)
+    else:
+        pool = _finalize_em(pool)
+    if pool.final and was != now:
+        _note_fixed(pool.date)
+    return pool
+
+
+def _save(pool: Pool, saved_at: Optional[str] = None) -> None:
     k = KINDS[pool.kind]
-    pool.saved_at = _now().isoformat(timespec="seconds")
+    pool.saved_at = saved_at or _now().isoformat(timespec="seconds")
     doc: dict[str, Any] = {"version": _DAY_POOL_VERSION, "endpoint": k.em_endpoint, "date": pool.date, "saved_at": pool.saved_at,
                            "source": pool.source, "scope": pool.scope, "missing_fields": list(pool.missing_fields), "pool": pool.rows}
     if pool.suspended:
@@ -640,7 +701,7 @@ def _finalize_em(pool: Pool) -> Pool:
 
 # ---------------------------------------------------------------- 入口
 _LIVE_TTL = 30.0
-# (池, 日期) → (名单, 取到的时刻, 取的时候是否已到定稿时刻)。定稿的一直用;没定稿的只用 _LIVE_TTL 秒(一次请求里各处读同一份),
+# (池, 日期) → (名单, 取到的时刻, 取的时候是否已到定稿时刻)。定稿的一直用;没定稿的、按老办法存的只用 _LIVE_TTL 秒(一次请求里各处读同一份),
 # 取的时候还没到定稿时刻、现在到了的立即作废(好去定稿)
 _CACHE: dict[tuple[str, str], tuple[Pool, float, bool]] = {}
 
@@ -650,7 +711,7 @@ def cached(kind: str, date: Any) -> Optional[Pool]:
     if hit is None:
         return None
     pool, at, was_final_time = hit
-    if pool.final or (time.monotonic() - at < _LIVE_TTL and (was_final_time or not em.pool_is_final(pool.date))):
+    if (pool.final and pool.how != "old_rule") or (time.monotonic() - at < _LIVE_TTL and (was_final_time or not em.pool_is_final(pool.date))):
         return pool
     return None
 
@@ -748,6 +809,13 @@ def _beyond_retention(d8: str) -> bool:
     return (_now() - datetime.strptime(d8, "%Y%m%d").replace(tzinfo=TZ_SH)).days >= RETENTION_GUARD_DAYS
 
 
+def _em_withholds(kind: str, d8: str) -> bool:
+    """往日回了空名单,是东财没给这一天,还是真的一只都没有。交易日不可能没有涨停;炸板、跌停真可能一只没有,
+    得看东财还给不给这一天的涨停名单(过了保留期,几张池子都回空的,不报错)。"""
+    zt = KINDS["zt"]
+    return kind in ("zt", "yzt") or not em.fetch_pool(zt.em_endpoint, zt.em_sort, d8)
+
+
 def _same_day_source(kind: str, d8: str) -> Optional[str]:
     """炸板 / 跌停池跟着同一天定稿的涨停池走同一个来源(一天的三张池不混来源);同一天的涨停池还没定稿的先去定稿。"""
     if kind not in ("zb", "dt"):
@@ -806,6 +874,7 @@ def _fetch(kind: str, d8: str, final_now: bool) -> Pool:
     k = KINDS[kind]
     em_err: Optional[str] = None
     em_gone = False
+    old = _old_rule(kind, d8) if final_now else None
     follow = _same_day_source(kind, d8) if final_now else None
     cool = cooling(EM)
     if (_now() - datetime.strptime(d8, "%Y%m%d").replace(tzinfo=TZ_SH)).days >= EM_SURELY_GONE_DAYS:
@@ -821,9 +890,13 @@ def _fetch(kind: str, d8: str, final_now: bool) -> Pool:
     else:
         try:
             rows = em.fetch_pool(k.em_endpoint, k.em_sort, d8)
+            withheld = not rows and d8 < _now().strftime("%Y%m%d") and _em_withholds(kind, d8)
         except em.PoolNotYet as exc:
             note_source(EM, IFACE, "not_available", str(exc))
             raise DataNotAvailable(str(exc)) from exc
+        except em.PoolScrambled as exc:
+            em_err = str(exc)
+            note_source(EM, IFACE, "incomplete", em_err)   # 接口没坏,不进冷却
         except Exception as exc:  # noqa: BLE001
             em_err = f"东财没取到:{str(exc)[:150]}"
             _broken(EM, em_err)
@@ -832,8 +905,8 @@ def _fetch(kind: str, d8: str, final_now: bool) -> Pool:
             if bad:
                 em_err = bad
                 _broken(EM, bad)
-            elif not rows and kind in ("zt", "yzt") and d8 < _now().strftime("%Y%m%d"):
-                # 交易日不可能没有涨停:往日回空名单,久的是过了东财的保留期(按候补定稿),近的当它出错(候补不定稿)
+            elif withheld:
+                # 往日回空名单,久的是过了东财的保留期(按候补定稿),近的当它出错(候补不定稿)
                 if _beyond_retention(d8):
                     em_err = "东财只保留最近一个月左右,这一天已经取不到"
                     em_gone = True
@@ -847,12 +920,20 @@ def _fetch(kind: str, d8: str, final_now: bool) -> Pool:
                 pool = Pool(kind, d8, rows, EM, suspended=gone, how="merged" if em._settled_day(d8) else "once")
                 if final_now:
                     if rows or em.empty_pool_worth_saving(k.em_endpoint, d8):
-                        pool = _finalize_em(pool)
+                        pool = _finalize_em(pool) if old is None else _replace_old(old, pool)
                     else:
                         # 空名单又核对不了日期(同一天的涨停池没定稿):不当定稿,也不当「0 只」
                         pool.complete = False
                         pool.notes.append(f"东财{k.label}是空的,同一天的涨停池还没定稿,先不当定稿")
                 return pool
+    if old is not None:
+        # 本机原来存过东财这一天的名单,比候补齐全。东财不会再给的就此定下来;这次没取到的先用着,过一会儿再取
+        if em_gone:
+            bad = em.scrambled(old.rows)
+            if bad:
+                old.notes.append(f"这份名单里有几行是东财拼错的({bad}),没法重取:{em_err}")
+            _save(old, old.saved_at)
+        return old
     # 候补
     if kind == "yzt":
         pool = local_yzt(d8)
