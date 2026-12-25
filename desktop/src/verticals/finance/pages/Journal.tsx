@@ -72,7 +72,7 @@ export function ImportNextSteps({ rows, ids, onOpen, hide, editing }: {
   );
 }
 
-/** 结果跟随抽屉挂载，关掉后才返回的写入仍刷新日志，但不影响下一次导入。 */
+/** 结果跟随抽屉挂载，关掉后才返回的写入仍刷新日志，但不影响下一次导入。写进去以后收起表单，只留这批的结果和下一步。 */
 function JournalImport({ hide, journal, onOpen }: { hide: boolean; journal: ReturnType<typeof useJournal>; onOpen: OpenJournalTab }) {
   const { st, revision, busy, staleWhy, reload } = journal;
   const [saved, setSaved] = useState<(TradeImportDone & { revision: number }) | null>(null);
@@ -89,8 +89,8 @@ function JournalImport({ hide, journal, onOpen }: { hide: boolean; journal: Retu
             : <ImportNextSteps rows={st.data.rows} ids={saved.ids} onOpen={onOpen} hide={hide} editing={{ act: journal.act, playbooks: st.data.playbooks }} />}
         </section>
       )}
-      <TradeCsvImport inline method={readCostMethod()} hide={hide} onInputChange={() => setSaved(null)}
-        onDone={(_data, result) => { setSaved({ ...result, revision }); reload(); }} />
+      {saved ? <div><Button onClick={() => setSaved(null)}>再导一份</Button></div>
+        : <TradeCsvImport inline method={readCostMethod()} hide={hide} onDone={(_data, result) => { setSaved({ ...result, revision }); reload(); }} />}
     </>
   );
 }
@@ -178,7 +178,7 @@ export function Journal({ infoOpen = false }: { /** 一进来就展开页头的�
             <Panel title="你自己的规矩"><RulesEditor settings={st.data.settings} act={act} /></Panel>
           </div>
         )
-        : tab === "profile" ? <PersonalReport key={profileBatch?.[0] ?? "ledger"} rows={st.data.rows} entry={entry.busy ? { state: "loading" } : entry.st} hide={hide} batch={profileBatch} onImport={toImport} />
+        : tab === "profile" && st.data.rows.length ? <PersonalReport key={profileBatch?.[0] ?? "ledger"} rows={st.data.rows} entry={entry.busy ? { state: "loading" } : entry.st} hide={hide} batch={profileBatch} />
         : tab === "modes" ? <ModesTab modes={st.data.modes} playbooks={st.data.playbooks} act={act} />
         : tab === "plans" ? <PlanTab v={st.data} attribution={attribution.st} hide={hide} act={act} />
         : tab === "review" && st.data.rows.length ? <LossTab v={st.data} env={env.st} excursion={excursion.st} hide={hide} />

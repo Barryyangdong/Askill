@@ -131,7 +131,7 @@ const ok = (errors: string[], warnings: string[] = []): ValidationResult => ({ o
  * ⇒ 出现这类错误时立刻停,并如实说是取数层的问题。
  */
 export function isUpstreamContractError(e: string): boolean {
-  return /^fetch\/[\w.-]+\.json 不符契约:/.test(e);
+  return /^fetch\/[\w.-]+\.json (?:不符契约:|不是合法取数信封)/.test(e);
 }
 
 export function validateFetchIntegrity(run: RunView): ValidationResult {
@@ -146,6 +146,7 @@ export function validateFetchIntegrity(run: RunView): ValidationResult {
     const entry = run.ledger[script];
     if (!entry) { errors.push(`fetch/${base} 没有编排器账本记录(取数只能由编排器执行,疑似 agent 自写)`); continue; }
     if (entry.sha256 && sha256File(f) !== entry.sha256) errors.push(`fetch/${base} 内容与账本 sha256 不一致(文件被改写)`);
+    // 这条和下面的「不符契约」都被 `isUpstreamContractError` 认,改文案要同步改那里(有测试盯着)
     if (!run.fetch[script]) { errors.push(`fetch/${base} 不是合法取数信封(无法解析或缺 script)`); continue; }
     // 统一退出码契约的两条不变量(不信任账本自报):① 账本 exit_code ↔ status 自洽(0 ⇔ ok、2 ⇔ partial、其它 / 无退出码 ⇔ failed|timeout|error);② 按退出码推导的状态 ⇔ 信封 status
     if (!entry.injected) {
@@ -181,7 +182,6 @@ export function validateFetchIntegrity(run: RunView): ValidationResult {
   }
   for (const [script, env] of Object.entries(run.fetch)) {
     const se = validateFetchEnvelope(env);
-    // 这条错误的措辞被 `isUpstreamContractError` 认,改文案要同步改那里(有测试盯着)
     if (se.length) errors.push(`fetch/${script}.json 不符契约:${se.slice(0, 3).join("; ")}`);
     const rawKind = run.endpoints[script]?.symbol_kind === "raw";
     for (const e of env.evidence ?? []) {

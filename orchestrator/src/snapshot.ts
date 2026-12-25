@@ -396,6 +396,19 @@ export function settledSnapshot(snap: Snapshot | null, date: unknown, settlesAt:
   return Number.isFinite(cut) && Number.isFinite(at) && at >= cut && status === "ok";
 }
 
+/**
+ * 那天定稿时刻以后取的、但没取全(status partial)的快照:读数是定稿后的,只是缺几样。
+ * 过了有效期、甚至隔了几天,都可以先顶上、后台再补 —— 那天的数不会再变,不存在「拿别的时段冒充」;
+ * 不这样的话,缺口补不回来的那些日子每次打开都要现取一遍。
+ */
+export function settledPartialSnapshot(snap: Snapshot | null, date: unknown, settlesAt: unknown): boolean {
+  const status = ((snap?.payload as { envelope?: { status?: unknown } } | null | undefined)?.envelope)?.status;
+  if (!snap || status !== "partial" || typeof settlesAt !== "string" || typeof date !== "string") return false;
+  const m = /^(\d{4})-?(\d{2})-?(\d{2})$/.exec(date.trim());
+  const at = Date.parse(snap.fetched_at);
+  return !!m && at >= Date.parse(`${m[1]}-${m[2]}-${m[3]}T${settlesAt}`);
+}
+
 // ---------------------------------------------------------------- 先回旧、后台补
 
 /**

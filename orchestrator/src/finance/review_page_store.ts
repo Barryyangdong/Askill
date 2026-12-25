@@ -15,7 +15,7 @@
 import type { PageStoreRequest } from "../plugin.ts";
 import type { PageBlockResult, PageResult, ServiceContext } from "../service.ts";
 import { bindReviewPageStore } from "./page_queries.ts";
-import { daySettled, PARTIAL_PAST_MS, PARTIAL_TODAY_MS, readArchive, readComplete, settleHmOf, writeArchive } from "./review_archive.ts";
+import { daySettled, isRecomputing, PARTIAL_PAST_MS, PARTIAL_TODAY_MS, readArchive, readComplete, readStored, settleHmOf, writeArchive, writePartial } from "./review_archive.ts";
 import { LIVE_MAX_AGE_MS, servedToday } from "./review_today.ts";
 import { clockOf } from "./shortline/intraday.ts";
 
@@ -46,6 +46,24 @@ export const liveKey = (day: string): Record<string, string> => ({ date: day, mo
 
 /** 两融、国债收益率、指数估值各按自己的节奏发布:截到之前某天也算定稿(业务日核对见 review_business_day.ts) */
 const PUBLISHED = new Set(["margin", "valuation", "bond"]);
+
+/** 这几块的新旧两份留哪份:截到的日子更近的;同一天的留条数多的(两融回看时只剩逐日那几列) */
+export function newerPublished(was: PageBlockResult | undefined, now: PageBlockResult, day: string): PageBlockResult {
+  if (!was || typeof was.business_date !== "string" || was.business_date > day) return now;
+  const got = typeof now.business_date === "string" ? now.business_date : "";
+  const size = (b: PageBlockResult) => (Array.isArray(b.envelope?.evidence) ? b.envelope.evidence.length : 0);
+  return was.business_date > got || (was.business_date === got && size(was) > size(now)) ? was : now;
+}
+
+/**
+ * 重算、刷新往日的一屏时,估值、国债这类只给最新一天的读数已经走到后面去了,再也取不到那天的:
+ * 仓里存过的留下来,不让「包含之后的观测」盖掉它。
+ */
+export function keepPublished(stored: unknown, page: PageResult, day: string): PageResult {
+  const was = (stored as PageResult | undefined)?.blocks;
+  if (!Array.isArray(was)) return page;
+  return { ...page, blocks: page.blocks.map((b) => (PUBLISHED.has(b.id) ? newerPublished(was.find((x) => x.id === b.id), b, day) : b)) };
+}
 
 function reviewBlockFinal(b: PageBlockResult, day: string): boolean {
   if (b.status === "ok" && b.business_date === day) return true;
@@ -90,7 +108,7 @@ export function makeReviewPageStore(now: () => Date = () => new Date()): NonNull
         const warm = servedToday(ctx, id, liveKey(day), at.getTime(), LIVE_MAX_AGE_MS);
         return warm === undefined ? undefined : withContext(warm, req);
       }
-      if (req.mode !== undefined) return undefined;
+      if (req.mode !== undefined || isRecomputing()) return undefined;
       const id = PAGE_ARCHIVE_IDS[req.query];
       const day = id && pageDay(req);
       if (!id || !day) return undefined;
@@ -108,18 +126,20 @@ export function makeReviewPageStore(now: () => Date = () => new Date()): NonNull
       }
       return undefined;
     },
-    write(ctx: ServiceContext, req: PageStoreRequest, page: PageResult): PageResult {
+    write(ctx: ServiceContext, req: PageStoreRequest, fetched: PageResult): PageResult {
+      let page = fetched;
       if (req.mode !== undefined) return page;
       const id = PAGE_ARCHIVE_IDS[req.query];
       const day = id && pageDay(req);
       if (!id || !day) return page;
       const at = now();
       if (!daySettled(day, at, settleHmOf(id))) return page;
+      if (page.blocks.some((b) => PUBLISHED.has(b.id))) page = keepPublished(readStored(ctx, id, pageKey(day)), page, day);
       if (pageFinal(req.query, page, day)) {
         writeArchive(ctx, id, pageKey(day), page);
         return { ...page, archive_final: true };
       }
-      if (ctx.fetchTimeoutFloorMs) writeArchive(ctx, id, pageKey(day), page, at.getTime() + (day < clockOf(at).day ? PARTIAL_PAST_MS : PARTIAL_TODAY_MS));
+      if (ctx.fetchTimeoutFloorMs) writePartial(ctx, id, pageKey(day), page, at.getTime() + (day < clockOf(at).day ? PARTIAL_PAST_MS : PARTIAL_TODAY_MS));
       return page;
     },
   };

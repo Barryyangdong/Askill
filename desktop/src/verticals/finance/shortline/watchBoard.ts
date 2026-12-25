@@ -2,7 +2,7 @@
  * 盯盘 · 盘中四个面板（涨跌分布与量能、题材涨停、综合排名、昨日风向标）的排版和文案计算（纯函数，不引组件）。
  * 读数由后端算好（watch_board.ts），这里只管怎么摆：柱高、比例条、金额写法、分栏和折叠、脚注、章节读数。
  */
-import type { BoardBlock, BreadthBin, Distribution, RankBoard, RankLists, RankRow, ThemeColumn, VaneStock, VolumeRead, WatchBoardView } from "./watchTypes.ts";
+import type { BoardBlock, BreadthBin, Distribution, RankBoard, RankLists, RankRow, SoloStock, ThemeColumn, ThemeLimitsData, VaneStock, VolumeRead, WatchBoardView } from "./watchTypes.ts";
 
 // ---------------------------------------------------------------- 通用
 
@@ -105,6 +105,34 @@ export function themeView(themes: readonly ThemeColumn[], cols: number, rows: nu
     const shown = all ? t.stocks : t.stocks.slice(0, rows);
     return { ...t, shown, rest: t.stocks.length - shown.length };
   });
+}
+
+/**
+ * 题材按热度排：涨停多的在前。按地区、按政策口号圈的大名单（数字经济 382 只）排到最后：里面的票互不相干，涨停多只是因为名单大，
+ * 它的成分股、分时、日 K 看不出热点在哪；和「龙头模式」的主线同一条规矩。
+ */
+export const hotFirst = <T extends { wide?: boolean; limit_up: number | null; pct: number | null }>(list: readonly T[]): T[] =>
+  [...list].sort((a, b) => Number(!!a.wide) - Number(!!b.wide) || (b.limit_up ?? -1) - (a.limit_up ?? -1) || (b.pct ?? -99) - (a.pct ?? -99));
+
+/** 单独成栏的题材：两只以上涨停是同一个原因。只有一只票的原因不占一栏（弱市里占满了也只列得到零星几只），那只票在「其余」里；联动选中的那个例外 */
+export const groupColumns = (themes: readonly ThemeColumn[], picked: string | null = null): ThemeColumn[] => themes.filter(t => t.limit_up >= 2 || t.tag === picked);
+
+/**
+ * 「涨停归因」这类只有几行的地方：两只以上同一个原因的在前，不够的用其余的票补，一只票只占一行（写它的第一个原因）。
+ * 弱市里一只 4 板的票挂着三个原因，按题材排会连占三行。
+ */
+export function reasonRows(data: Pick<ThemeLimitsData, "themes" | "solo"> | null | undefined, n: number): ThemeColumn[] {
+  const byHeat = [...(data?.themes ?? [])].sort((a, b) => b.limit_up - a.limit_up || b.highest - a.highest);
+  const rows = data?.solo ? [...groupColumns(byHeat), ...data.solo.filter(s => s.reason).map(s => ({ tag: s.reason.split("、")[0]!, limit_up: 1, limit_down: null, highest: s.boards, stocks: [s] }))] : byHeat;
+  return rows.slice(0, n);
+}
+
+/** 没列进上面那几栏的涨停股，一只写一次：板数高的在前，同板数按首封时间；first 里的（联动选中的）排最前 */
+export function restStocks(data: Pick<ThemeLimitsData, "themes" | "solo">, shown: readonly ThemeColumn[], first: ReadonlySet<string> | null = null): SoloStock[] {
+  const seen = new Set(shown.flatMap(t => t.stocks.map(s => s.code))), out: SoloStock[] = [];
+  for (const s of [...(data.solo ?? []), ...data.themes.flatMap(t => t.stocks.map(x => ({ ...x, reason: t.tag })))]) if (!seen.has(s.code)) { seen.add(s.code); out.push(s); }
+  const lead = (s: SoloStock) => Number(first?.has(s.code) ?? false);
+  return out.sort((a, b) => lead(b) - lead(a) || b.boards - a.boards || (a.first_seal ?? "999999").localeCompare(b.first_seal ?? "999999") || a.code.localeCompare(b.code));
 }
 
 // ---------------------------------------------------------------- 综合排名

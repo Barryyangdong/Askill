@@ -93,7 +93,8 @@ export function TodayTab({ day, panels, showDate = true, onOpenThemes, section }
           {r => <>
             {!section && <div className="grid grid-cols-2 gap-3 rounded border border-border p-3 text-xs sm:hidden" aria-label="同日情绪摘要">
               <span>同日涨停 <b>{r.promotion?.limit_up_count ?? "—"} 家</b></span>
-              <span>整体晋级率 <b>{r.promotion?.available ? rate(r.promotion.overall?.rate) : "—"}</b></span>
+              <span>整体晋级率 <b>{r.promotion?.available ? rate(r.promotion.overall?.rate) : "—"}</b>
+                {r.promotion?.available && r.promotion.overall?.base != null && <span className="num text-muted-foreground"> {r.promotion.overall.promoted}/{r.promotion.overall.base}</span>}</span>
               <span>昨日涨停反馈中位数 <b>{r.money_effect?.available ? signed(r.money_effect.median) : "—"}</b></span>
               <span>最高板 <b>{r.ladder_gap?.available && r.ladder_gap.highest != null ? `${r.ladder_gap.highest} 板` : "—"}</b></span>
             </div>}
@@ -128,7 +129,7 @@ export function TodayTab({ day, panels, showDate = true, onOpenThemes, section }
         <BoardSystemSection bb={f.by_board} />
       </>}</Slot>}
 
-      {show("themes") && <Slot p={themes} title={onOpenThemes ? "当日题材" : "题材事件树"}>
+      {show("themes") && <Slot p={themes} title="当日题材">
         {t => <ThemeTreeView t={t.tree} onOpenThemes={onOpenThemes} />}
       </Slot>}
       {show("timing") && <Slot p={facts} title="首封时段分布">{f => <Themes ts={f.themes} />}</Slot>}

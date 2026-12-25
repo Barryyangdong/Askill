@@ -11,9 +11,11 @@
 import { localClock } from "../../notify.ts";
 import { ServiceError, type FetchResult, type ServiceContext } from "../../service.ts";
 import { klineBars } from "../abnormal.ts";
+import { handFetch, isFetching } from "../hand_fetch.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
 import { dayFetch, settledRow } from "./day_inputs.ts";
-import { consistencyFor, dailySeries, noteOf, retentionFloor, roundTo, validDate, fetchPastDay } from "./history.ts";
+import { consistencyFor, dailySeries, fetchingNote, noteOf, retentionFloor, roundTo, validDate, fetchPastDay } from "./history.ts";
+import { SETTLE_HM, beijingMs } from "./settle_clock.ts";
 
 export const WEEKLY_DAYS = 5;
 const CONCURRENCY = 3;
@@ -112,7 +114,7 @@ export async function shortlineWeekly(ctx: ServiceContext, query: Record<string,
 
   const { series, gaps } = await dailySeries(ctx, date, WEEKLY_DAYS, refresh, signal, now);
   const oldest = retentionFloor(now);
-  const structures = await pool(series.map((s) => s.date), CONCURRENCY, async (d) => {
+  const structures = await pool(series.map((s) => s.date), CONCURRENCY, async (d): Promise<ReturnType<typeof leadersDay> & { fetching?: boolean }> => {
     const fresh = refresh && d === date;
     // 那天定稿的快照算出的最高标已经存着(往日读存档):直接用
     const kept = fresh ? undefined : settledRow(ctx, "cn_shortline_structure", d, "leaders", leadersDay, import.meta.url);
@@ -121,18 +123,20 @@ export async function shortlineWeekly(ctx: ServiceContext, query: Record<string,
       return leadersDay(await fetchPastDay(ctx, "cn_shortline_structure", d, consistencyFor(d, oldest, fresh), signal, now));
     } catch (e) {
       if (signal.aborted) throw e;
-      return { leaders: [], total: null, note: noteOf(e) };
+      return { leaders: [], total: null, note: noteOf(e), fetching: isFetching(e) };
     }
   });
 
   const days: WeeklyDay[] = series.map((s, i) => {
     const st = structures[i]!;
-    const note = [s.note, st.note ? `最高标没取到(${st.note})` : ""].filter(Boolean).join(";");
+    const note = [s.note, st.fetching ? "最高标正在取" : st.note ? `最高标没取到(${st.note})` : ""].filter(Boolean).join(";");
     return { date: s.date, limit_up: s.values.limit_up ?? null, highest_board: s.values.highest_board ?? null, broken_rate: s.values.broken_rate ?? null,
       leaders: st.leaders, leader_total: st.total, settled: s.settled, note };
   });
   const last = days[days.length - 1];
-  if (last && !last.leaders.length) gaps.push(`${last.date} 的最高标没取到,现在的最高标未知`);
+  const waiting = fetchingNote(series.filter((_s, i) => structures[i]!.fetching).map((s) => s.date), "最高标");
+  if (waiting) gaps.push(waiting);
+  if (last && !last.leaders.length && !structures.at(-1)!.fetching) gaps.push(`${last.date} 的最高标没取到,现在的最高标未知`);
 
   // 龙头谱系:按上榜先后去重
   const firsts: { leader: Leader; day: string }[] = [];
@@ -140,18 +144,23 @@ export async function shortlineWeekly(ctx: ServiceContext, query: Record<string,
   for (const d of days) for (const l of d.leaders) if (!seen.has(l.code)) { seen.add(l.code); firsts.push({ leader: l, day: d.date }); }
   const current = new Set(last?.leaders.map((l) => l.code) ?? []);
   const endSettled = last?.settled === true;
-  const kline = refresh ? { mode: "fresh" as const } : endSettled ? { mode: "prefer_cache" as const } : { mode: "prefer_cache" as const, max_age_ms: KLINE_MAX_AGE_MS };
+  // 最后一天已经收盘:只认那天收盘以后取的日 K。同一份查询(起止日相同)盘中也会取到,那份的最后一根是盘中价,
+  // 不设这个下限的话收盘后会一直拿它当收盘价(日 K 端点自己不写有效期,由各调用方定)
+  const sinceClose = last && endSettled ? now.getTime() - beijingMs(last.date, SETTLE_HM) : 0;
+  const kline = refresh ? { mode: "fresh" as const } : { mode: "prefer_cache" as const, max_age_ms: Math.max(KLINE_MAX_AGE_MS, sinceClose) };
   const lineage = await pool(firsts, CONCURRENCY, async ({ leader: l, day }): Promise<LineageItem> => {
     const base = { code: l.code, name: l.name, sector: l.sector, appear_date: day, boards_then: l.boards, is_current_top: current.has(l.code) };
     const none = (why: string): LineageItem => ({ ...base, cum_return_since: null, series: [], series_warning: why, peak_cum_ret: null, drawdown_from_peak: null });
     try {
-      const r = await dayFetch(ctx, { endpoint: "tx_kline", symbol: l.code, args: { start: day, end: date }, consistency: kline, signal }, "kline");
+      const req = { endpoint: "tx_kline", symbol: l.code, args: { start: day, end: date }, consistency: kline, signal };
+      const r = await handFetch(ctx, req, { direct: () => dayFetch(ctx, req, "kline") });
       const pts = followthrough(klineBars(ctx, r.envelope, r.out_dir), day, date);
       if (!pts.length) return none("后续收盘行情没取到,算不了走势");
       const { peak, drawdown } = peakDrawdown(pts);
       return { ...base, cum_return_since: pts[pts.length - 1]!.cum_ret, series: pts, series_warning: "", peak_cum_ret: peak, drawdown_from_peak: drawdown };
     } catch (e) {
       if (signal.aborted) throw e;
+      if (isFetching(e)) return none("后续走势正在取,取到就补上");
       return none(`后续收盘行情没取到(${noteOf(e)})`);
     }
   });

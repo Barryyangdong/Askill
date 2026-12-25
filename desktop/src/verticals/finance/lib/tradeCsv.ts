@@ -9,6 +9,7 @@
 import { tradeRecord, emptyTradeForm, type TradeForm, type TradeType } from "./holdings.ts";
 import { feeColumns, readTradeFee } from "./brokerTradeFees.ts";
 import { checkAccounts, checkBrokerRows, literal, SUMMARY } from "./brokerTradeRows.ts";
+import { codeBackThen } from "./marketSymbol.ts";
 
 export const CSV_MAX_ROWS = 1000;
 
@@ -140,7 +141,7 @@ export function parseTradeCsv(input: string): CsvParse {
   const all = parsed.rows.filter(r => r.cells.some(c => c.trim() !== ""));
   const start = Math.max(0, all.slice(0, 30).findIndex(r => isHeader(r.cells.map(headerOf))));
   const head = all[start];
-  if (!head) return { ok: false, error: "没有内容:请粘贴表格,或选一个 CSV 文件" };
+  if (!head) return { ok: false, error: "没有内容：请粘贴表格，或选一个 CSV 文件" };
   const headers = head.cells.map(headerOf);
   const prefix = all.slice(0, start).map(r => r.cells);
   // 同花顺教程的第二种交割单会额外列出「委托类别」，方向取业务名称。
@@ -174,7 +175,7 @@ export function parseTradeCsv(input: string): CsvParse {
       sideIndices.push(i);
       if (sideIndices.length > 1) continue;
     }
-    if (col.has(f)) return { ok: false, error: `有两列都是「${FIELD_NAMES[f]}」:第 ${col.get(f)! + 1} 列和第 ${i + 1} 列,请删掉一列` };
+    if (col.has(f)) return { ok: false, error: `有两列都是「${FIELD_NAMES[f]}」：第 ${col.get(f)! + 1} 列和第 ${i + 1} 列，请删掉一列` };
     col.set(f, i);
   }
   if (timeAsDate && headers.includes("交收日期") && !col.has("date")) {
@@ -182,11 +183,11 @@ export function parseTradeCsv(input: string): CsvParse {
   }
   const missing = REQUIRED.filter(f => !col.has(f));
   if (missing.length) {
-    return { ok: false, error: `请检查表头，至少要有${missing.map(f => `「${FIELD_NAMES[f]}」`).join("")}这几列(认得的写法:${missing.map(f => HEADER_ALIASES[f].join(" / ")).join(";")})。可以先点「填入格式示例」照着改` };
+    return { ok: false, error: `请检查表头，至少要有${missing.map(f => `「${FIELD_NAMES[f]}」`).join("")}这几列（认得的写法：${missing.map(f => HEADER_ALIASES[f].join(" / ")).join("；")}）。可以先点「填入格式示例」照着改` };
   }
 
   const table = all.slice(start + 1).filter(r => !SUMMARY.test(norm(r.cells.find(c => c.trim()) ?? "")));
-  if (table.length > CSV_MAX_ROWS) return { ok: false, error: `一次最多导入 ${CSV_MAX_ROWS} 行,这份有 ${table.length} 行:请分成几份` };
+  if (table.length > CSV_MAX_ROWS) return { ok: false, error: `一次最多导入 ${CSV_MAX_ROWS} 行，这份有 ${table.length} 行：请分成几份` };
   if (table.some(r => isHeader(r.cells.map(headerOf)))) return { ok: false, error: "发现多组表头，请将不同表格分开导入。" };
   const sourceRows = table.map(r => r.cells);
   const accounts = checkAccounts(headers, prefix, sourceRows);
@@ -208,9 +209,11 @@ export function parseTradeCsv(input: string): CsvParse {
       return row("买卖方向列不一致或含未知类型，请核对后只保留一列。");
     }
     if (!type && broker && /^(其他|其它|撤单|废单|未成交|申购配号|融券回购|融券购回)$/.test(norm(c.type))) {
-      return row("非普通买卖或未明确业务类型，已跳过。");
+      return row(`「${c.type}」不是买卖成交，已跳过。`);
     }
-    if (!type) return row(`类型「${c.type || "空"}」不认识(写 买入 / 卖出 / 现金分红 / 送转 / 期初持仓)`);
+    if (!type) return row(broker
+      ? `「${c.type || "类型是空的"}」不算买入或卖出，没有导入。如果它是一笔成交，请把类型改成买入或卖出。`
+      : `类型「${c.type || "空"}」不认识，请写买入、卖出、现金分红、送转或期初持仓。`);
     const symbol = literal(c.symbol);
     const note = get(cells, "note");
     if (broker && (type === "buy" || type === "sell")) {
@@ -227,7 +230,7 @@ export function parseTradeCsv(input: string): CsvParse {
       }
     }
     if (/^\d{1,5}$/.test(symbol)) {
-      return row(`代码「${symbol}」只有 ${symbol.length} 位:表格软件常把开头的 0 去掉。A 股请写满 6 位(如 000001),港股写成 00700.HK 这样`);
+      return row(`代码「${symbol}」只有 ${symbol.length} 位：表格软件常把开头的 0 去掉。A 股请写满 6 位（如 000001），港股写成 00700.HK 这样`);
     }
     if (/^(sh|sz|bj)\d+$/i.test(symbol) && symbol.length !== 8) return row("A 股代码请写满 6 位。");
     const fee = type === "buy" || type === "sell" ? readTradeFee(fees, cells, warnings) : { fee: "" };
@@ -257,7 +260,9 @@ export function parseTradeCsv(input: string): CsvParse {
       amount: normalizeNumber(get(cells, "amount")), ratio: normalizeNumber(get(cells, "ratio")), note: omitNote ? "" : note,
     };
     const r = tradeRecord(form);
-    return "error" in r ? row(r.error) : { line, cells: c, record: r.record, error: null };
+    if ("error" in r) return row(r.error);
+    if (codeBackThen(String(r.record.symbol), String(r.record.date))) warnings.add("北交所换代码以前的成交，按现在的代码记，和换代码以后的算同一只股票。");
+    return { line, cells: c, record: r.record, error: null };
   });
   if (broker) checkBrokerRows(headers, sourceRows, rows, warnings);
   return { ok: true, rows, columns: [...col.keys()], unused, delimiter,
@@ -269,10 +274,10 @@ export function parseTradeCsv(input: string): CsvParse {
 export function decodeTableFile(buf: ArrayBuffer | Uint8Array): { text: string } | { error: string } {
   const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
   if (bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04) {
-    return { error: "这是 Excel 工作簿(.xlsx),读不了:请在表格软件里「另存为 CSV」,或者直接选中表格复制、粘贴到下面" };
+    return { error: "这是 Excel 工作簿（.xlsx），读不了：请在表格软件里「另存为 CSV」，或者直接选中表格复制、粘贴到下面" };
   }
   try { return { text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) }; } catch { /* 不是 UTF-8 */ }
-  try { return { text: new TextDecoder("gb18030").decode(bytes) }; } catch { return { error: "文件编码认不出:请另存为「CSV UTF-8」再选" }; }
+  try { return { text: new TextDecoder("gb18030").decode(bytes) }; } catch { return { error: "文件编码认不出：请另存为「CSV UTF-8」再选" }; }
 }
 
 /** 模板:列名 + 每种类型一行。数量、价格是格式示例,不是谁的真实交易;导入前换成自己的 */

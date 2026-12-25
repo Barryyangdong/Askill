@@ -30,7 +30,7 @@ const REPORT: ModeReport = {
     costs: { commission_bps: 2.5, slippage_pct: 0.1, ex_right: "adjust", note: "佣金按成交金额单边计。", capital: 200000 }, notes: ["回测起点之前只有 39 个面板日可以预热"],
   },
   mode: { strategies: [{ tactic: { fill: { at: "open" } } }, { tactic: { fill: { at: "close" } } }] }, rules_text: [],
-  rules: [{ section: "战法 1", text: "首板：每只 2 成；一直启用" }, { section: "仓位档位", text: "涨停家数 ≥ 60 家 → 8 成；都不满足 → 6 成" }, { section: "风控 1", text: "账户当日盈亏 ≤ -3% → 接下来 2 个交易日不开新仓" }],
+  rules: [{ section: "战法 1", text: "首板：每只 20%；一直启用" }, { section: "仓位档位", text: "涨停家数 ≥ 60 家 → 80%；都不满足 → 60%" }, { section: "风控 1", text: "账户当日盈亏 ≤ -3% → 接下来 2 个交易日不开新仓" }],
   stats: { ...stats(), holding: 5 },
   capital: {
     initial: 200000, final: 115209.58, total_return_pct: -42.4, pnl: -84790.42, realized_pnl: -85215.76, float_pnl: 425.34, pnl_matches: true,
@@ -110,7 +110,7 @@ test("模式报告：头部、模式配置、资金、单笔统计、仓位影�
     // 模式配置：只读、可折叠
     assert.match(html, /<details[^>]*><summary[^>]*>模式配置/);
     assert.match(t, /模式配置 v2 · 只读，3 行/);
-    assert.match(t, /仓位档位 涨停家数 ≥ 60 家 → 8 成；都不满足 → 6 成/);
+    assert.match(t, /仓位档位 涨停家数 ≥ 60 家 → 80%；都不满足 → 60%/);
     // 资金
     assert.match(t, /初始资金 200,000 期末资金 115,210 累计收益 -42\.40% 盈亏 -84,790 最大回撤 -49\.37% 110,665 元 已了结盈亏 -85,216 持仓浮动盈亏 \+425 还在持有 5 笔 现金分红 没有数 这份报告是旧口径，没有单独记分红 空仓日 27 天 占 21\.6%/);
     assert.match(t, /单笔统计/);
@@ -338,5 +338,83 @@ test("组合的冲击成本和流动性均展示分母与测算边界", async ()
     assert.match(text, /税费合计 127\.50 .*最长回撤期 18 个交易日.*1\.6321%.*未设硬上限/);
     assert.match(text, /5× 4 \/ 11 笔.*可测 11 \/ 13 笔买入/);
     assert.match(text, /10 bp 300\.00 -1\.50%/);
+  });
+});
+
+// ------------------------------------------------------------------ 2026-12-24：没连上不等于没找到、没跑成能回去重跑、资金曲线提到前面
+
+test("模式报告没读到分两种：明确没有才写「没找到」；没连上写「暂时没读到」并自动重试；回测中断线写明不用重新提交", async () => {
+  await withRenderer(async (r) => {
+    const { ModeReportBody } = await r.load("/src/verticals/finance/tactics/ModeReportPage.tsx");
+    const show = async (props: object) => textOf(await render(r, createElement(ModeReportBody, props as any)));
+    const offline = await show({ load: { state: "offline", why: "网络没连上" }, onRetry() {} });
+    assert.match(offline, /暂时没读到这份模式回测：网络没连上 正在自动重试，连上后这里自己显示。回测记录不会因为这次没读到而丢。/);
+    assert.match(offline, /现在再读一次/);
+    assert.doesNotMatch(offline, /没找到|只留最近 20 次/);
+    const running = record({ status: "running", report: null, stats: null, capital: null, finished_at: null });
+    assert.match(await show({ load: { state: "ready", record: running, stale: true } }), /回测中.*暂时没读到进度，正在重新连接。回测在后台照常跑，不用重新提交。/);
+    assert.doesNotMatch(await show({ load: { state: "ready", record: running } }), /暂时没读到进度/);
+  });
+});
+
+test("没跑成、出错、取消的模式报告给「回到模式回测，重新回测」，落在这个模式的回测页签", async () => {
+  await withRenderer(async (r) => {
+    const { ModeReportBody } = await r.load("/src/verticals/finance/tactics/ModeReportPage.tsx");
+    const html = (rec: ModeRunRecord) => render(r, createElement(ModeReportBody, { load: { state: "ready", record: rec } } as any));
+    for (const rec of [
+      record({ status: "cancelled", report: null, stats: null, capital: null }),
+      record({ status: "refused", report: null, stats: null, capital: null, refused: { reason: "面板没算好", remedy: "等回补结束" } }),
+      record({ status: "failed", report: null, stats: null, capital: null, error: "内部执行失败" }),
+    ]) assert.match(await html(rec), /<a class="ts-jump" href="\/modes\?m=m1&amp;pane=history"[^>]*>回到模式回测，重新回测<\/a>/, rec.status);
+    assert.doesNotMatch(await html(record()), /重新回测/, "跑成了的报告不需要");
+  });
+});
+
+test("模式报告先看钱：资金、资金曲线排在模式配置和各项统计前面", async () => {
+  await withRenderer(async (r) => {
+    const { ModeReportView } = await r.load("/src/verticals/finance/tactics/ModeReportView.tsx");
+    const t = textOf(await render(r, createElement(ModeReportView, { record: record() })));
+    const at = (word: string) => { const i = t.indexOf(word); assert.ok(i >= 0, word); return i; };
+    assert.ok(at("资金曲线") < at("单笔统计"), "曲线在单笔统计前");
+    assert.ok(at("资金曲线") < at("仓位影响"), "曲线在仓位影响前");
+    assert.ok(at("资金曲线") < at("各战法拆分"), "曲线在各战法拆分前");
+  });
+});
+
+test("资金各格怎么算收进「资金」标题旁的说明按钮；计算程序的原话不动", async () => {
+  await withRenderer(async (r) => {
+    const { ModeReportView } = await r.load("/src/verticals/finance/tactics/ModeReportView.tsx");
+    const squash = (s: string) => s.replace(/\s+/g, "");
+    const html = await render(r, createElement(ModeReportView, { record: record() }));
+    assert.match(html, /<button[^>]*aria-label="资金各项怎么算"/);
+    const text = squash(textOf(html));
+    for (const line of [
+      "累计收益：区间最后一天的总资产 ÷ 初始资金 − 1，已扣费用和滑点。总资产 = 现金 + 持仓按当日收盘价的市值，所以含还没卖的持仓的浮动盈亏",
+      "最大回撤：按每天收盘的总资产算：从之前的最高点跌到之后最低点的最大幅度",
+      "已了结盈亏：已经卖出的各笔盈亏相加",
+      "持仓浮动盈亏：还没卖的持仓按最后一天收盘价算的盈亏",
+      "空仓日：收盘时一只股票都没持有的交易日",
+    ]) assert.ok(text.includes(squash(line)), line);
+    assert.ok(text.includes(squash("回测起点之前只有 39 个面板日可以预热")));
+  });
+});
+
+test("头部的版本编号：一行直白的标题，点开才是几串编号；没有记下版本的旧报告写明只能当参考；不出现「引擎」「运行签名」「核验口径」", async () => {
+  await withRenderer(async (r) => {
+    const { ModeReportView } = await r.load("/src/verticals/finance/tactics/ModeReportView.tsx");
+    const provenance = { snapshot: "0a055194e1f2aa", engine: "e77", rule: "r19", signature: "s42", execution: "strict" };
+    const stamped = record({ report: { ...REPORT, header: { ...REPORT.header, provenance } } as ModeReport });
+    const head = (html: string) => textOf(html.slice(0, html.indexOf("模式配置")));
+
+    const withIds = head(await render(r, createElement(ModeReportView, { record: stamped })));
+    assert.match(withIds, /严格执行 · 数据和规则的版本编号/);
+    assert.match(withIds, /行情数据 0a055194e1f2aa 计算程序 e77 规则 r19 这次回测 s42/);
+    assert.match(withIds, /「对比上一次」只拿同一版规则、同一段区间、同样费用、同一份行情数据算出来的报告来比/);
+    // 「涨停池快照」是另一回事（哪几天有涨停池数据），照旧写；这里说的是版本编号那几行
+    assert.doesNotMatch(withIds, /快照 [0-9a-f]|引擎|运行签名|核验口径|同快照/);
+
+    const old = head(await render(r, createElement(ModeReportView, { record: record() })));
+    assert.match(old, /这份报告是早先算的，没有记下规则和行情数据的版本，只能当参考/);
+    assert.doesNotMatch(old, /版本编号|旧口径 · 仅供复核/);
   });
 });

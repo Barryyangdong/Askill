@@ -1,7 +1,7 @@
 {
  "id": "tgb-2101931",
  "name": "北京炒家",
- "edition": "persona-2",
+ "edition": "persona-3",
  "card": {
   "tier": "classic",
   "glyph": "京",
@@ -49,18 +49,21 @@
    },
    {
     "step": "扫还是排",
+    "scope": "self",
     "ask": "板前就定：怕买不到就扫，能买到就排；排在第几位？",
     "pass": "排位靠前，或者果断扫进去。",
     "kill": "排得太靠后；看到爆头大单、大小非减持砸盘就撤。"
    },
    {
     "step": "溢价怎么样",
+    "scope": "market",
     "ask": "昨天的涨停今天溢价如何？最近有没有连续小面？",
     "pass": "首板次日开得好，封板率正常。",
     "kill": "首板低开几个点、连续小面：少打或空仓。"
    },
    {
     "step": "今天能盯盘吗",
+    "scope": "self",
     "ask": "今天上午能不能看盘？会不会开会、出差、在火车上？",
     "pass": "能盯盘就打秒板快速板。",
     "kill": "看不了盘就别碰早盘板，分仓猥琐熬着。"
@@ -595,6 +598,7 @@
   },
   {
    "id": "supermarket-defense",
+   "side": "defend",
    "title": "超市防御流与非打板补仓",
    "stages": [
     "weak-small-losses",

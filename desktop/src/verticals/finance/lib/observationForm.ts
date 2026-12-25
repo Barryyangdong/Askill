@@ -58,15 +58,16 @@ export function addWeekdays(day: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** 只转换单位和边界均明确的包容比较。比例、次数、严格不等式等均留给人工。 */
+/** 只转换单位和边界均明确的包容比较。比例、次数、严格不等式等均留给人工。「是否涨停：涨停」对应盘中触及涨停价。 */
 export function debateRule(metric:string, threshold:string):ObservationRule|null {
   const key=metric.trim();
+  if(/^(是否涨停|是否在涨停池|涨停池状态)$/.test(key)&&/^(涨停|在涨停池内?|进入涨停池)$/.test(threshold.trim()))return {metric:"limit_up",operator:"gte",value:0};
   const match=/^(>=|<=|≥|≤|不低于|不高于|至少|至多)\s*([+-]?\d+(?:\.\d+)?)\s*(元|万元|亿元|%|％)?$/.exec(threshold.trim());
   if(!match)return null;
   const operator=/^(>=|≥|不低于|至少)$/.test(match[1]!)?"gte":"lte";
   const value=Number(match[2]), unit=match[3]??"";
   if(!Number.isFinite(value))return null;
-  if(/^(现价|股价|最新价)$/.test(key)&&unit==="元"&&value>0)return {metric:"price",operator,value};
+  if(/^(现价|股价|最新价|收盘价)$/.test(key)&&unit==="元"&&value>0)return {metric:"price",operator,value};
   if(/^(涨跌幅|涨幅|当日涨跌幅)$/.test(key)&&/^[％%]$/.test(unit))return {metric:"pct",operator,value};
   if(key==="成交额"&&unit&&value>=0&&/^(元|万元|亿元)$/.test(unit)){
     const amount=value*(unit==="亿元"?1e8:unit==="万元"?1e4:1);

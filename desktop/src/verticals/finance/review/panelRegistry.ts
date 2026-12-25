@@ -8,7 +8,7 @@
  *   · 章节读数 REVIEW_SECTION_META.readout：信息流每章的一句话。
  * 组件和面板自己的一句话读数在 review/panels.tsx 里按 id 接上。
  */
-import { CHAPTER_READOUTS, CHAPTER_RULES, panelChanges, type ChangeKey, type ChapterReadout, type ChapterRule, type FeedReadings, type FeedSectionId } from "./readingRules.ts";
+import { CHAPTER_READOUTS, CHAPTER_RULES, amountPhrase, panelChanges, type ChangeKey, type ChapterReadout, type ChapterRule, type FeedReadings, type FeedSectionId } from "./readingRules.ts";
 
 export type ReviewSectionId = FeedSectionId;
 /** 沉浸式场景：0 总览（摘要视图，可以重复），1–6 覆盖全部面板 */
@@ -123,7 +123,7 @@ export const PANEL_META: PanelMeta[] = [
   { id: "abnormalDisclosures", title: "严重异动公告", section: "risk", scene: 5, grid: g(6, 4, 4, 3), priority: 2 },
   { id: "abnormalMonitor", title: "严重异动监控中", section: "risk", scene: 5, grid: g(10, 1, 3, 3), priority: 2 },
   { id: "events", title: "关键盘面事件", section: "risk", scene: 5, grid: g(1, 1, 5, 6), priority: 1 },
-  { id: "checks", title: "昨日条件验证", section: "risk", scene: 5, grid: g(10, 4, 3, 3), priority: 2 },
+  { id: "checks", title: "昨天写的验证", section: "risk", scene: 5, grid: g(10, 4, 3, 3), priority: 2 },
   // 6 市场背景
   { id: "trendTable", title: "主要指数的中长期位置", section: "background", scene: 6, grid: g(1, 1, 8, 3), priority: 1 },
   { id: "amounts", title: "两市成交额趋势", section: "background", scene: 6, grid: g(1, 4, 8, 3), priority: 2, chart: { reserve: 40, min: 150 } },
@@ -221,7 +221,7 @@ export const FEED_UNITS: FeedUnit[] = [
   { id: "market.charts", panels: ["intraday", "limits"], title: "上证分时 · 涨跌停家数", place: "main", chrome: "inner", keep: true, watch: ["limitUp", "limitDown"] },
   { id: "market.indices", panels: ["indices"], place: "side", chrome: "own" },
   { id: "market.breadth", panels: ["breadth"], place: "main", chrome: "own",
-    info: "涨跌幅每 1% 一档，涨停、跌停单列。东财盘后归档口径；三所家数按通达信日行情统计（有成交且收盘、昨收有效的 A 股，剔除 B 股、基金和停牌），两种样本各自统计，家数可能不同。" },
+    info: "涨跌幅每 1% 一档，两头是超过 9% 的（含涨跌停）。分布和三所家数都按通达信盘后日行情统计：有成交且收盘、昨收有效的 A 股，含 ST，剔除 B 股、基金和停牌。盘后包还没发布时分布先用东财的，那份不含 ST，图下会写明。" },
   { id: "market.exchanges", panels: ["breadth"], part: true, title: "三所家数与成交额", place: "side", chrome: "own", watch: ["amount"] },
   { id: "market.live", panels: [], aux: true, title: "看今日盘中", place: "full", chrome: "bare", fold: false, keep: true },
   /* 短线情绪 */
@@ -240,11 +240,11 @@ export const FEED_UNITS: FeedUnit[] = [
   { id: "relay.seal", panels: ["seal"], place: "side", chrome: "own", watch: ["brokenRate"], lazy: true },
   { id: "relay.system", fold: false, panels: ["boardSystem"], place: "full", chrome: "inner", lazy: true, summary: () => "10cm / 20cm / 北交所 / ST 分开看" },
   { id: "relay.broken", clamp: 250, fold: false, panels: ["brokenPool"], place: "full", chrome: "own", watch: ["brokenRate"], lazy: true,
-    summary: r => [r.brokenCount == null ? "" : `炸板 ${r.brokenCount} 只`, r.brokenRate == null ? "" : `炸板率 ${Math.round(r.brokenRate * 100)}%`].filter(Boolean).join(" · ") },
+    summary: r => [r.brokenCount == null ? "" : `炸板 ${r.brokenCount} 只`, r.brokenRate == null ? "" : `炸板率 ${(r.brokenRate * 100).toFixed(1)}%`].filter(Boolean).join(" · ") },
   /* 题材与资金 */
   { id: "themes.tree", panels: ["themeTree"], place: "main", chrome: "own", keep: true, lazy: true },
   { id: "themes.news", panels: ["newsPairing"], place: "main", chrome: "own", lazy: true, clamp: 260,
-    info: "前一交易日 15:00 到当天 15:00 的快讯（财联社、东财、华尔街见闻合流），按题材标签和题材成分股名字配到当天的涨停题材；「早 N 分钟」= 最早一条对应消息到题材首只封板的间隔。程序配对，先后不代表因果。" },
+    info: "前一交易日 15:00 到当天 15:00 的快讯（财联社、东财、华尔街见闻合流），按题材标签和题材成分股名字配到当天的涨停题材：首封之前、标题就写到它的优先，没有才用正文里提到的。「早多久」= 其中最早一条到题材首只封板的间隔，前一晚的消息也算。程序配对，先后不代表因果。" },
   { id: "themes.tiers", clamp: 254, fold: false, panels: ["tiers"], place: "full", chrome: "own", lazy: true,
     summary: r => r.limitUp == null ? "按行业分档" : `涨停 ${r.limitUp} 只按行业分档`, info: "行业用东财涨停池自带的行业名；「连续集中」= 今天同一行业 ≥ 3 只涨停且前两个交易日每天也 ≥ 2 只。" },
   { id: "themes.timing", fold: false, panels: ["timing"], place: "full", chrome: "own", lazy: true,
@@ -258,7 +258,7 @@ export const FEED_UNITS: FeedUnit[] = [
   { id: "risk.check", panels: ["checks"], place: "side", chrome: "own", keep: true, lazy: true },
   /* 市场背景 */
   { id: "background.charts", panels: ["trendTable", "amounts", "margin", "valuation"], title: "指数位置 · 量能 · 两融 · 估值", place: "full", chrome: "inner", fold: false, lazy: true,
-    summary: r => r.volVsMa20 == null ? "" : `成交额比 20 日均量${r.volVsMa20 >= 0 ? "高" : "低"} ${Math.abs(r.volVsMa20).toFixed(1)}%` },
+    summary: amountPhrase },
   { id: "background.global", fold: false, panels: ["global"], title: "全球市场快照", place: "full", chrome: "bare", lazy: true },
 ];
 

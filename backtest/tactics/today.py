@@ -15,6 +15,7 @@ from typing import Any, Optional
 
 from backtest.tactics import extras, report
 from backtest.tactics.ast import normalize, rank_label, render_text, validate
+from backtest.tactics.bse_codes import current_code
 from backtest.tactics.engine import NEVER, WARMUP_DAYS, Compiled, Config, DayCtx, Engine, compare
 from backtest.tactics.report import Refused
 
@@ -30,6 +31,7 @@ GROUP_REASON = {
     "seal": "这一天既没有涨停池快照，这只股票也没有分钟线，首封时间、开板次数推不出",
     "cap": "没有这只股票的股本记录（北交所没有），这一天也不在涨停池快照里",
     "lhb": "这一天的龙虎榜还没回补",
+    "seat": "这一天的龙虎榜还没回补，或这只股票的榜没有营业部明细（只按投资者类别给合计）、明细和汇总对不上账",
     "minute": "这只股票这一天没有分钟线",
     "theme": "这一天没有题材成分快照，或这只股票不属于任何题材",
     "theme_any": "这一天没有题材成分快照，或这只股票不属于任何题材",
@@ -256,7 +258,7 @@ def picks_from_context(req: dict, status: dict, days: list[str], target: str, en
     stage("入选", len(picks))
     explain = None
     if explain_code:
-        code = explain_code
+        code = current_code(explain_code)      # 旧报告、旧链接里的北交所老代码
         row = ctx.rows.get(code)
         place = next((i + 1 for i, pair in enumerate(order) if pair[0] == code), None)
         details = basis(engine, ctx, code) if row and not row["halt"] else []

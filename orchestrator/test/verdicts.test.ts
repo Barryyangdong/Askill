@@ -97,7 +97,7 @@ test("提醒消息:逐条写判据和期间公告,不写建议", () => {
     item({ id: "c2", symbol: "AAPL", name: "", type: "falsifier", statement: "毛利率跌破 40%", facts_note: "港股 / 美股目前没有逐只公告来源,请自己核对" }),
     item({ id: "c3", symbol: null, name: "", statement: "a".repeat(70), facts_note: "这条判据没写代码,没有可对照的公告" }),
   ], 2);
-  assert.equal(m.title, "判据到期 2026-10-08");
+  assert.equal(m.title, "观察条件到期 2026-10-08");
   assert.equal(m.dedupeKey, "verdict_due:2026-10-08");
   assert.equal(m.link,"/observations?due=1");
   assert.deepEqual(m.context?.refs.map(x=>x.id),["c1","c2","c3"]);

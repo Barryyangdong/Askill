@@ -8,6 +8,7 @@ import { BoardBadge, ReviewBadge } from "@/components/ReviewBadge";
 import { TIERS, ladderOf, prevText, topOf, type ReviewTiersResult, type TierId } from "@/lib/reviewTiers";
 import { shortTime } from "@/lib/chatSources";
 import { cn } from "@/lib/utils";
+import { sectorName } from "@/shortline/sectorName";
 
 const BTN = "inline-flex items-center gap-1.5 rounded-lg border border-border/60 px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50";
 const TIER_STYLE = {
@@ -34,7 +35,7 @@ export function ReviewTiersCard({ data, loading, error, bizDay, onRefresh }: {
         <h3 className="flex items-center gap-1.5 font-semibold"><Layers className="h-4 w-4 text-3" /> 涨停行业分布</h3>
         <ContextHelp>按东财行业归类，对照前两个交易日的涨停数。「最高板」取连板数最多、同板数中首封最早的一只。「梯队」展示各板数的股票只数。档位按固定规则划分，也不是推荐。</ContextHelp>
       </div>
-      <button type="button" onClick={onRefresh} disabled={loading || !bizDay} className={BTN} title="重新读取所选复盘日的涨停池">
+      <button type="button" data-capture-skip="" onClick={onRefresh} disabled={loading || !bizDay} className={BTN} title="重新读取所选复盘日的涨停池">
         <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} /> 重新取
       </button>
     </div>
@@ -72,7 +73,7 @@ export function ReviewTiersCard({ data, loading, error, bizDay, onRefresh }: {
                 const unknown = unknownBoards(g.stocks);
                 return <li key={g.industry} className={cn("min-w-0 rounded-lg border border-l-2 px-3 py-2.5", TIER_STYLE[t.id].panel)}>
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <h5 className="text-sm font-semibold">{g.industry}</h5>
+                    <h5 className="text-sm font-semibold">{sectorName(g.industry)}</h5>
                     <ReviewBadge tone={TIER_STYLE[t.id].tone}><strong className="tabular-nums">{g.today}</strong> 只涨停</ReviewBadge>
                     <span className="text-xs tabular-nums text-muted-foreground">前两日 {prevText(g)}</span>
                   </div>
@@ -109,12 +110,12 @@ export function ReviewTiersCard({ data, loading, error, bizDay, onRefresh }: {
             <h4 className="flex flex-wrap items-center gap-2 text-xs font-semibold">
               <ReviewBadge>单只</ReviewBadge><span className="font-normal text-muted-foreground">{singles.length} 个行业各 1 只涨停</span>
             </h4>
-            <button type="button" aria-expanded={showSingle} onClick={() => setShowSingle(v => !v)} className={BTN}>{showSingle ? "收起单只明细" : "展开单只明细"}</button>
+            <button type="button" data-capture-skip="" aria-expanded={showSingle} onClick={() => setShowSingle(v => !v)} className={BTN}>{showSingle ? "收起单只明细" : "展开单只明细"}</button>
           </div>
-          {!showSingle && <p className="text-xs leading-5 text-muted-foreground">{singles.map(g => g.industry).join("、")}</p>}
+          {!showSingle && <p className="text-xs leading-5 text-muted-foreground">{singles.map(g => sectorName(g.industry)).join("、")}</p>}
           {showSingle && <ul className="rv-groups rv-single">
             {singles.map(g => <li key={g.industry} className="flex min-w-0 flex-wrap items-center gap-1.5 border-b border-border/40 py-2 text-xs">
-              <ReviewBadge>{g.industry}</ReviewBadge>
+              <ReviewBadge>{sectorName(g.industry)}</ReviewBadge>
               {g.stocks.map(s => <span className="flex flex-wrap items-center gap-1" key={s.symbol}>
                 <StockLink name={s.name || s.symbol} code={s.symbol} />
                 {s.boards != null && s.boards > 1 && <BoardBadge boards={s.boards} />}
@@ -129,7 +130,7 @@ export function ReviewTiersCard({ data, loading, error, bizDay, onRefresh }: {
         <h4 className="mb-1 text-xs font-semibold">没取到的</h4>
         <ul className="space-y-1 text-xs text-muted-foreground">{data.gaps.map((g) => <li key={g}>{g}</li>)}</ul>
       </div>}
-      <p className="mt-3 text-micro text-2">来源：{data.source}。行业用东财涨停池自带的行业名（东财截成最长 4 个字，原样显示）；题材标签是同花顺的市场叙事，不是核验过的因果。</p>
+      <p className="mt-3 text-micro text-2">来源：{data.source}。题材标签是同花顺的市场叙事，不是核验过的因果。</p>
     </>}
   </GlassCard>;
 }

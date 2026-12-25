@@ -52,7 +52,12 @@ export interface ShareCardResult {
 
 /** 注册表里查不到的几项:计算步骤和研究流程里的核对项(实跑里出现过的) */
 const OP_LABEL: Record<string, string> = {
-  quarterize: "单季拆分", ttm_from_ytd: "累计值推近四季", ttm_yoy_from_ytd: "近四季同比", fx_convert: "汇率换算", identity_check: "公司身份核对",
+  quarterize: "单季拆分", latest_quarter: "最新单季利润", ttm_sum: "近四季利润", ttm_yoy: "近四季同比", qoq: "单季环比",
+  ttm_from_ytd: "累计值推近四季", ttm_yoy_from_ytd: "近四季同比", growth_rate: "同比增速", ratio: "毛利率这类比率",
+  forward_cagr: "预期利润增速", consensus_dispersion: "机构预期分歧",
+  pe_deducted_annualized: "市盈率(最新季年化)", pe_ttm_from_parts: "市盈率(近四季)", forward_pe: "市盈率(按预期利润)", percentile_rank: "历史估值分位",
+  peg: "PEG", pe_digestion_scenarios: "估值消化年数", forward_vs_ttm_judgement: "预期与实际增速对比",
+  fx_convert: "汇率换算", identity_check: "公司身份核对",
   technical_indicators: "技术指标", chip_distribution: "筹码分布",
   "industry-chain": "产业链核对", industry_chain: "产业链核对", knowledge_conflicts: "研究记忆核对", pledge_ratio: "质押比例",
 };

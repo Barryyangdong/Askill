@@ -9,16 +9,17 @@
  * 例外是夜里 02:00 的「战法数据夜间重算」(`everyDay`):凌晨不属于哪个交易日,它收拾的是前面攒下的活
  * (股本每周全量、21:00 没做成的整条重算),每天都看一眼,没活就很快结束;周末、节假日后的第一个凌晨照样跑。
  *
- * 收盘后的时间表(2026-12-15 起):15:40 收盘摘要、16:15 自选变化、16:30 判据到期、16:45 战法题材成分快照(只联网取数)、
+ * 收盘后的时间表(2026-12-15 起):15:40 收盘摘要、16:15 自选变化、16:30 观察条件到期、16:45 战法题材成分快照(只联网取数)、
  * 17:05 短线收盘取数、17:30 战法面板更新、17:45 模式账本、21:00 战法数据夜间补齐(口径升级的整条重算也在这里)、
  * 02:00 战法数据夜间重算。
  * 重活(起子进程的大批取数和整理)放在夜里,和复盘补数这些后台大活共用一个名额(heavy_slot.ts),不同时跑。
  */
 import type { GateResult, JobContext, JobResult, NotifyMessage, ScheduleDef } from "../notify.ts";
 import { fetchEndpoint, ledgerList, pageQuery, type PageResult } from "../service.ts";
-import { calendarFromEnvelope } from "./session.ts";
+import type { CalendarFacts } from "./session.ts";
 import { verdictDue } from "./verdicts.ts";
 import { dateFormat } from "../intl_cache.ts";
+import { cnQuoteCode } from "./market_symbol.ts";
 
 export const SCHEDULE_TZ = "Asia/Shanghai";
 
@@ -70,23 +71,17 @@ function weekdayOf(now: Date): number {
   return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(w);
 }
 
-export function gateFromCalendar(env: unknown, day: string): GateResult {
-  const facts = env && typeof env === "object" ? calendarFromEnvelope(env as never) : null;
-  if (!facts) {
-    const src = (env as Env | null)?.errors?.map((e) => e?.source).filter(Boolean)[0];
-    return { status: "unavailable", reason: `拿不到 A 股交易日历${src ? `(数据源 ${src} 没取到)` : ""}` };
-  }
-  const period = evs(env).find((e) => e.field === "is_today_trading_day")?.period;
-  if (period !== day) return { status: "unavailable", reason: `交易日历的日期(${period ?? "缺失"})和今天(${day})对不上` };
+/** 当天的日历 → 今天跑不跑;没有日历 = 说不准,不当成开市 */
+export function gateFromCalendar(facts: CalendarFacts | null): GateResult {
+  if (!facts) return { status: "unavailable", reason: "拿不到 A 股交易日历" };
   return facts.is_today_trading_day ? { status: "open" } : { status: "closed", reason: "今天 A 股休市" };
 }
 
 async function financeGate(g: { ctx: JobContext["ctx"]; day: string; now: Date; signal: AbortSignal }): Promise<GateResult> {
   const wd = weekdayOf(g.now);
   if (wd === 0 || wd === 6) return { status: "closed", reason: "周末休市" };
-  // 日历端点要一个主体,只用来定位市场(与每日复盘页同一个写法)
-  const r = await fetchEndpoint(g.ctx, { endpoint: "fetch_trade_calendar", symbol: "300308", consistency: { mode: "fresh" }, signal: g.signal });
-  return gateFromCalendar(r.envelope, g.day);
+  const { fetchTodayCalendar } = await import("./shortline/intraday.ts");   // 那边顶层引用本文件,用时再加载
+  return gateFromCalendar(await fetchTodayCalendar(g.ctx, g.day, fetchEndpoint, g.signal));
 }
 
 // ---------------------------------------------------------------- 收盘摘要
@@ -165,7 +160,7 @@ async function closeDigest(j: JobContext): Promise<JobResult> {
 
 /** 台账规范形(600519 / 00700.HK / AAPL)→ 腾讯批量行情入参 */
 export function quoteCodeOf(symbol: string): string {
-  if (/^\d{6}$/.test(symbol)) return symbol;
+  if (/^\d{6}$/.test(symbol)) return cnQuoteCode(symbol);
   const hk = /^(\d{5})\.HK$/.exec(symbol);
   return hk ? `hk${hk[1]}` : `us${symbol}`;
 }
@@ -339,8 +334,8 @@ export const FINANCE_SCHEDULE: ScheduleDef = {
       run: watchChanges,
     },
     {
-      id: "verdict_due", label: "判据到期", at: "16:30", defaultEnabled: true,
-      description: "台账里的裁决点 / 证伪条件到了日子,列出写下以来的公司公告标题(A 股),提醒回来标记兑现与否。周末到期的下一个交易日提醒。",
+      id: "verdict_due", label: "观察条件到期", at: "16:30", defaultEnabled: true,
+      description: "设了复核日的观察条件到了日子时发一条:列出写下以来的公司公告标题(A 股),提醒回来核对。周末到期的下一个交易日提醒。",
       // 箭头包一层:verdicts.ts 反过来引用本文件,直接写函数名在加载顺序颠倒时会读到未初始化的绑定
       run: (j) => verdictDue(j),
     },
@@ -371,12 +366,12 @@ export const FINANCE_SCHEDULE: ScheduleDef = {
     },
     {
       id: "tactics_night_fill", label: "战法数据夜间补齐", at: "21:00", defaultEnabled: true,
-      description: "A 股交易日 21:00:派生口径升级了先把面板整条重算成新口径(150 来个交易日约两分钟,17:30 只下载没算的今天一起算上),这一趟结束后当晚接着记一次模式账本(17:45 那次因为面板没到当天没记上);再逐类看今天和近几天的战法旁路数据齐没齐 —— 面板没到当天(盘后包发布晚了)先把面板补到当天,近 10 个交易日里还没有的龙虎榜(收盘后晚发布的)、缺的分钟线(最多 5 天)、新股和除权除息股票的股本,缺的重取;变了就让面板把受影响的日子重算,并同步回测读的列式文件。晚到的数据当天夜里补上,不拖到第二天下午。和复盘补数这些大活排队,不同时跑。一趟比较长时在后台接着做完,结果记在战法页的旁路数据状态里;有一类没补成写明是哪一类和原因,隔 10 分钟再试。这时电脑关着的话:口径升级的整条重算 17:30 已经接着做了,晚到的龙虎榜、缺的分钟线由第二天 17:30 面板更新后那一趟补上。不推送消息。",
+      description: "A 股交易日 21:00:派生口径升级了先把面板整条重算成新口径(150 来个交易日约两分钟,17:30 只下载没算的今天一起算上),再逐类看今天和近几天的战法旁路数据齐没齐 —— 面板没到当天(盘后包发布晚了)先把面板补到当天,近 10 个交易日里还没有的龙虎榜(收盘后晚发布的)、缺的分钟线(最多 5 天)、新股和除权除息股票的股本,缺的重取;变了就让面板把受影响的日子重算,并同步回测读的列式文件。晚到的数据当天夜里补上,不拖到第二天下午;面板有变动就接着把模式账本和次日计划按补齐后的数据重记一遍。和复盘补数这些大活排队,不同时跑。一趟比较长时在后台接着做完,结果记在战法页的旁路数据状态里;有一类没补成写明是哪一类和原因,隔 10 分钟再试。这时电脑关着的话:口径升级的整条重算 17:30 已经接着做了,晚到的龙虎榜、缺的分钟线由第二天 17:30 面板更新后那一趟补上。不推送消息。",
       run: async (j) => (await import("./tactics.ts")).tacticsNightJob(j),
     },
     {
       id: "tactics_nightly_heavy", label: "战法数据夜间重算", at: "02:00", defaultEnabled: true, everyDay: true,
-      description: "每天夜里 02:00(不看是不是交易日,没活就很快结束):股本每 7 天一轮全量(约半小时)、21:00 没做成的整条重算(兜底)、同步回测读的列式文件,再清掉回收区里过期的战法和模式、换下来的旧版列式文件。和复盘补数这些大活排队,不同时跑;错过了夜里(电脑关着)的:早上 09:00 前开机就补跑;09:00 到 20:30 之间开机先不跑(不和盯盘抢),等 17:45 模式账本记完再在后台补做。一趟比较长时在后台接着做完,结果记在战法页的旁路数据状态里。不推送消息。",
+      description: "每天夜里 02:00(不看是不是交易日,没活就很快结束):股本每 7 天一轮全量(约半小时)、龙虎榜历史里还没存席位原文的日子(从近到远接着取,每趟最多取到开跑后 35 分钟)、21:00 没做成的整条重算(兜底)、同步回测读的列式文件,再清掉回收区里过期的战法和模式、换下来的旧版列式文件。和复盘补数这些大活排队,不同时跑;错过了夜里(电脑关着)的:早上 09:00 前开机就补跑;09:00 到 20:30 之间开机先不跑(不和盯盘抢),等 17:45 模式账本记完再在后台补做。一趟比较长时在后台接着做完,结果记在战法页的旁路数据状态里。不推送消息。",
       run: async (j) => (await import("./tactics.ts")).tacticsHeavyJob(j),
     },
   ],

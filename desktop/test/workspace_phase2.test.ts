@@ -22,7 +22,7 @@ test('actual public navigation retains selected job/run; return UI suppresses le
   const {WorkspaceNavigation}=await r.load('/src/verticals/finance/components/WorkspaceNavigation.tsx');
   const {WorkspaceJourney}=await r.load('/src/verticals/finance/components/WorkspaceJourney.tsx');
   const render=(route:string,C:any)=>r.html(()=>createElement(MemoryRouter,{initialEntries:[route]},createElement(C)),{});
-  for(const route of ['/my-reports?report=R1','/notes?id=N1']){
+  for(const route of ['/intel/filings?symbol=600825']){
    const html=render(route,WorkspaceNavigation);const current=links(html).find(h=>url(h).pathname===url(route).pathname)!;
    assert.ok(sameWorkspaceLocation(current,route));assert.equal(url(current).searchParams.has('returnTo'),false);
   }

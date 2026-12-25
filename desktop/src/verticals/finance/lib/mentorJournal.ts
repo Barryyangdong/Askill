@@ -14,6 +14,8 @@ export interface JournalReading {
   avoid: string;
   journal: string;
   review?: string;
+  /** 上一篇的三套预案里今天走的是哪一套（他自己的对账结论；三套都没对上是 none）。早先的手记没有这一项 */
+  reviewHit?: 'better' | 'asExpected' | 'worse' | 'none';
 }
 export interface JournalEntry {
   id: string;
@@ -38,6 +40,8 @@ export interface JournalPersona {
   edition: string;
   stages: {id: string; name: string}[];
   modes: {id: string; title: string}[];
+  /** 防守打法（止损、减仓、空仓等待）的编号；旧接口没有这一项 */
+  defend?: string[];
 }
 export type JournalList = {available: false} | {available: true; persona: JournalPersona; days: JournalDay[]};
 

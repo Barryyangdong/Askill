@@ -36,9 +36,14 @@ export async function withRenderer<T>(fn: (r: Renderer) => Promise<T>): Promise<
     const client = await server.ssrLoadModule("/src/verticals/finance/lib/query/client.ts");
     return await fn({
       load: (path) => server.ssrLoadModule(path),
-      html: (component, props, options) => renderToStaticMarkup(
-        createElement(provider.QueryProvider, { client: options?.client ?? client.createQueryClient() }, createElement(component, props)),
-      ),
+      html: (component, props, options) => {
+        const own = options?.client ? null : client.createQueryClient();
+        try {
+          return renderToStaticMarkup(createElement(provider.QueryProvider, { client: options?.client ?? own }, createElement(component, props)));
+        } finally {
+          own?.clear(); // 自带过期时间的查询（分时、日 K 留 5 分钟）会留下计时器，不清掉测试进程要干等到点才退出
+        }
+      },
       queryClient: () => client.createQueryClient(),
     });
   } finally {

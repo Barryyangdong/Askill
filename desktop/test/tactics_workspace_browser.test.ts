@@ -22,6 +22,10 @@ import {createRoot} from "react-dom/client";
 import {MemoryRouter} from "react-router-dom";
 import {QueryProvider} from "/src/verticals/finance/lib/query/Provider.tsx";
 import {ModesTab} from "/src/verticals/finance/tactics/ModesTab.tsx";
+import {queryClient} from "/src/verticals/finance/lib/query/client.ts";
+import {tacticsViewQuery} from "/src/verticals/finance/lib/query/shared.ts";
+// 侧栏已经取过一次
+await queryClient.prefetchQuery(tacticsViewQuery());
 const app = React.createElement(MemoryRouter, {initialEntries:["/modes"]}, React.createElement(ModesTab));
 createRoot(document.getElementById("root")).render(React.createElement(QueryProvider, null, app));
 </script></html>`;
@@ -49,6 +53,7 @@ test("模式和战法库切换保留版本、行情预览和未保存草稿，�
     const page = await browser.newPage({viewport:{width:1220,height:850}});
     page.setDefaultTimeout(12000);
     const writes: string[] = [], errors: string[] = [];
+    let reads = 0;
     page.on("pageerror", e => errors.push(e.stack ?? e.message));
     const presets = templates.presets.map(p => ({...p, valid:true, rules_text:["【择股】" + p.tactic.name], last_run:null, run_count:0}));
     const spec = examples.presets.find(p => p.id === "wujiang_halfway")!.spec;
@@ -62,6 +67,7 @@ test("模式和战法库切换保留版本、行情预览和未保存草稿，�
     const view = {presets:[...presets, oldPreset], examples:[mode, oldMode], modes:[], indicators:[], tactics:[], running:[], errors:[], panel:null};
     await page.route("**/api/**", route => {
       const req = route.request();
+      if (req.method() === "GET" && req.url().endsWith("/view/tactics")) reads++;
       if (req.method() === "POST") writes.push(req.postDataJSON()?.action);
       return route.fulfill({json: req.url().endsWith("/view/tactics") ? view : {}});
     });
@@ -70,6 +76,7 @@ test("模式和战法库切换保留版本、行情预览和未保存草稿，�
     const tiles = page.locator(".mc-tile");
     await tiles.first().waitFor();
     assert.equal(await tiles.count(), spec.strategies.length);
+    assert.equal(reads, 1, "侧栏刚取过的直接用，打开模式页不再取一遍");
     const bands = page.locator(".mc-scene button");
     await bands.first().click();
     await tiles.first().click();
@@ -81,9 +88,19 @@ test("模式和战法库切换保留版本、行情预览和未保存草稿，�
     await byName("关闭详情").click();
     assert.equal(await bands.first().getAttribute("aria-pressed"), "true");
     await page.locator(".mw-ms-filter button").last().click();
+    const create = page.locator(".mw-header .mw-create");
+    const createAt = (await create.boundingBox())!.x;
     await page.locator(".mw-ms-add").click();
     const input = page.locator(".td-name input");
+    // 草稿开着时页头的「新建模式」留在原位、灰着：拿掉的话右边的说明按钮会滑到鼠标底下，说明浮层自己弹出来盖住草稿的关闭键
+    await input.waitFor();
+    assert.equal(await create.isDisabled(), true);
+    assert.equal((await create.boundingBox())!.x, createAt);
     await input.fill("草稿甲");
+    // 卡片里多了一行表现读数：每张卡片都要装得下自己的内容（清单有高度上限，行高被压住时读数会叠到下一行的名字上），装不下的靠清单自己滚
+    const cramped = () => page.locator(".mc-pickgrid button").evaluateAll(cards => cards.filter(c => c.scrollHeight > c.clientHeight + 1).length);
+    assert.ok(await page.locator(".mc-pickgrid .trd").count() > 0, "卡片上有表现读数");
+    assert.equal(await cramped(), 0, "电脑上没有卡片的内容溢出");
     await page.locator(".mc-pickgrid button").first().click();
     const slider = page.getByRole("slider", {name:/每只计划投入/}).first();
     await slider.fill("13");
@@ -123,6 +140,9 @@ test("模式和战法库切换保留版本、行情预览和未保存草稿，�
     await byName("继续编辑").click();
     await page.locator(".td-member").waitFor();
     assert.match(await input.inputValue(), /旧版条件/);
+    // 手机上一列一条，读数不挤成几行
+    assert.equal(await cramped(), 0, "手机上没有卡片的内容溢出");
+    assert.equal(await page.locator(".mc-pickgrid").evaluate(g => getComputedStyle(g).gridTemplateColumns.split(" ").length), 1, "手机上清单是一列");
     assert.equal(await byName("保存模式").isEnabled(), true);
     assert.deepEqual(writes, []);
     assert.deepEqual(errors, []);

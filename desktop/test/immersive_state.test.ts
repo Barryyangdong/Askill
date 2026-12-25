@@ -107,6 +107,9 @@ test("排布档位与小屏分页：不到 1280×720 每个场景分两屏，核
   assert.equal(layoutMode(1920, 899), "short");
   assert.equal(layoutMode(1279, 900), "paged");
   assert.equal(layoutMode(1440, 700), "paged");
+  assert.equal(layoutMode(768, 1024), "paged", "平板分两屏");
+  assert.equal(layoutMode(759, 1024), "phone");
+  assert.equal(layoutMode(390, 844), "phone", "手机不分屏，一列往下滚");
   const tiles = [3, 1, 2, 1, 3, 2, 2].map((priority, i) => ({ key: `t${i}`, priority }));
   const pages = pageTiles(tiles);
   assert.equal(pages.length, 2);

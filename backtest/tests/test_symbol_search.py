@@ -37,7 +37,7 @@ SAMPLES = {
     "腾讯": TENCENT,
     "gzmt": [row("600519", "贵州茅台", "1", "沪A", "AStock", "GZMT")],
     "茅台": [row("600519", "贵州茅台", "1", "沪A", "AStock", "GZMT"), row("BK0999", "茅指数", "90", "板块", "BK", "MZS")],
-    "430047": [row("920047", "诺思兰德", "0", "京A", "NEEQ", "NSLD")],
+    "920047": [row("920047", "诺思兰德", "0", "京A", "NEEQ", "NSLD")],
     "中国平安": [row("601318", "中国平安", "1", "沪A", "AStock", "ZGPA"), row("02318", "中国平安", "116", "港股", "HK", "ZGPA"),
                row("82318", "中国平安-R", "116", "港股", "HK", "ZGPAR")],
     "ndsd": [row("300750", "宁德时代", "0", "深A", "AStock", "NDSD"), row("03750", "宁德时代", "116", "港股", "HK", "NDSD"),
@@ -169,6 +169,20 @@ def test_primary_retried_once_before_fallback(monkeypatch):
     assert got["source"] == "东财搜索联想" and [m["symbol"] for m in got["matches"]] == ["688560"] and len(tries) == 2
 
 
+def test_retired_bse_codes_are_asked_by_the_current_one(monkeypatch, fake):
+    """北交所换过代码的：东财、腾讯都拿现在的代码去问；别的搜索词原样交出去"""
+    assert [m["symbol"] for m in S.search("430047")] == ["920047"] and fake == [("920047", S.FETCH_COUNT)]
+    S.search("833994")
+    assert fake[-1] == ("833994", S.FETCH_COUNT), "换代码以前就转板的没有新代码"
+    asked = []
+
+    def down(*_a):
+        raise RuntimeError("down")
+    monkeypatch.setattr(em, "suggest_rows", down)
+    monkeypatch.setattr(S, "tencent_suggest_rows", lambda q: asked.append(q) or [])
+    assert S.search("831832") == [] and asked == ["920932"]
+
+
 @pytest.mark.parametrize("q, pick, reason", [
     ("AAPL", "AAPL", "代码一致"),
     ("gzmt", "600519", "拼音一致"),
@@ -212,6 +226,8 @@ def test_resolve_explicit_codes_survive_empty_search(fake):
     assert "按代码原样使用" in it["reason"]
     assert S.resolve("hk700", [])["pick"]["symbol"] == "00700.HK"
     assert S.resolve("600519", [])["pick"]["market"] == "CN"
+    old = S.resolve("831832", [])
+    assert (old["pick"]["symbol"], old["reason"]) == ("920932", "代码已变更：831832 → 920932"), "搜索不通也不把停用的代码交出去"
     letters = S.resolve("zzzqqq", [])
     assert letters["pick"] is None and letters["reason"] == "没找到", "纯字母搜不到不能自动当美股代码（可能是拼错的拼音）"
     assert S.resolve("茅台啊", [])["pick"] is None
@@ -220,6 +236,7 @@ def test_resolve_explicit_codes_survive_empty_search(fake):
 # 和前端 lib/marketSymbol.ts 的 normalizeMarketSymbol 同一张表（desktop/test/symbol_search.test.ts 直接读这张表，改格式要两边一起看）
 NORMALIZE = [
     ("600519", "600519"), ("sh600519", "600519"), ("600519.SZ", "600519"), ("bj920047", "920047"),
+    ("430047", "920047"), ("bj831832", "920932"), ("831832.BJ", "920932"), ("833994", "833994"),   # 北交所换过代码的给现在的；换代码以前就转板的没有新代码
     ("700", "00700.HK"), ("hk700", "00700.HK"), ("HK:00700", "00700.HK"), ("00700.hk", "00700.HK"),
     ("AAPL", "AAPL"), ("usAAPL", "AAPL"), ("US:aapl", "AAPL"), ("brk.b", "BRK.B"), ("USB", "USB"),
     ("gzmt", "GZMT"), ("茅台", None), ("", None), ("600519x", None), ("1234567", None),

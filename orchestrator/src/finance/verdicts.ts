@@ -16,9 +16,10 @@
 import type { JobContext, JobResult, NotifyMessage } from "../notify.ts";
 import { localClock } from "../notify.ts";
 import type { LedgerRecord } from "../ledger.ts";
-import { fetchEndpoint, ledgerList, ledgerSnapshot, type ServiceContext } from "../service.ts";
+import { ledgerList, ledgerSnapshot, ServiceError, type ServiceContext } from "../service.ts";
 import { quoteNames } from "./events.ts";
-import { heldFromLedger } from "./holdings.ts";
+import { agedNote, handFetch, isFetching } from "./hand_fetch.ts";
+import { heldFromLedger, MY_STOCK_KINDS } from "./holdings.ts";
 import { SCHEDULE_TZ, pool, quoteCodeOf } from "./schedule.ts";
 
 export type CriterionType = "decision_point" | "falsifier";
@@ -190,15 +191,19 @@ async function collectFacts(ctx: ServiceContext, items: { record: LedgerRecord; 
   const gaps: string[] = [];
   const cnSymbols = [...new Set(items.map((i) => str(i.record.symbol)).filter((s) => /^\d{6}$/.test(s)))];
   const checked = cnSymbols.slice(0, SYMBOLS_MAX);
-  const envs = new Map<string, { env: Env; at: string } | null>();
+  /** 取到的信封;没取到的只有原因(`why` 空 = 源站没说) */
+  const envs = new Map<string, { env: Env; at: string; aged: string } | { why: string }>();
   await pool(checked, CONCURRENCY, async (s) => {
     try {
-      const r = await fetchEndpoint(ctx, { endpoint: "fetch_announcements", symbol: s, consistency, signal });
+      // 页面请求里手上有就先用(写明是几点的),旧了、没有的后台取;定时提醒和「重新取数」照旧等取完
+      const r = await handFetch(ctx, { endpoint: "fetch_announcements", symbol: s, consistency, signal });
       const env = r.envelope as Env;
-      envs.set(s, env.status === "failed" ? null : { env, at: r.fetched_at });
+      envs.set(s, env.status === "failed" ? { why: "公告没取到" } : { env, at: r.fetched_at, aged: agedNote(r) });
     } catch (e) {
       if (signal.aborted) throw e;
-      envs.set(s, null);
+      if (isFetching(e)) { envs.set(s, { why: "公告正在取,取到就补上" }); return; }
+      const why = e instanceof ServiceError && e.code === "fetch_failed" ? `(${e.message.slice(0, 60)})` : "";
+      envs.set(s, { why: `公告没取到${why}` });
     }
   });
   if (cnSymbols.length > checked.length) gaps.push(`公告只查了前 ${SYMBOLS_MAX} 只 A 股,另有 ${cnSymbols.length - checked.length} 只没查`);
@@ -207,15 +212,17 @@ async function collectFacts(ctx: ServiceContext, items: { record: LedgerRecord; 
     if (!s) { byId.set(record.id, noFacts("", "这条判据没写代码,没有可对照的公告")); continue; }
     if (!/^\d{6}$/.test(s)) { byId.set(record.id, noFacts("", "港股 / 美股目前没有逐只公告来源,请自己核对")); continue; }
     if (!envs.has(s)) { byId.set(record.id, noFacts(ANN_SOURCE, "超出本次查询上限,没查")); continue; }
-    const got = envs.get(s);
-    if (!got) { byId.set(record.id, noFacts(ANN_SOURCE, "公告没取到")); continue; }
+    const got = envs.get(s)!;
+    if ("why" in got) { byId.set(record.id, noFacts(ANN_SOURCE, got.why)); continue; }
     const f = factsFromAnnouncements(got.env, since, today);
-    byId.set(record.id, { ...f, source: ANN_SOURCE, fetched_at: got.at, note: f.note || (f.total ? "" : "来源里这段时间没有公告") });
+    byId.set(record.id, { ...f, source: ANN_SOURCE, fetched_at: got.at, note: [f.note || (f.total ? "" : "来源里这段时间没有公告"), got.aged].filter(Boolean).join(";") });
   }
   return { byId, gaps };
 }
 
-function namesFrom(snap: Awaited<ReturnType<typeof ledgerSnapshot>>): Map<string, string> {
+const REVIEW_KINDS = [...MY_STOCK_KINDS, "criterion", "thesis"] as const;
+
+function namesFrom(snap: Awaited<ReturnType<typeof ledgerSnapshot<(typeof REVIEW_KINDS)[number]>>>): Map<string, string> {
   const recs = snap.records;
   const names = new Map<string, string>();
   const named = [...heldFromLedger(recs, snap.issues), ...(recs.trade ?? []), ...(recs.watch ?? [])];
@@ -223,12 +230,16 @@ function namesFrom(snap: Awaited<ReturnType<typeof ledgerSnapshot>>): Map<string
   return names;
 }
 
-/** 台账没写名字的代码,用一次腾讯批量行情补(取不到就显示代码) */
+/** 台账没写名字的代码:先查现成的名字表,查不到的用一次腾讯批量行情补(取不到就显示代码) */
 async function fillNames(ctx: ServiceContext, names: Map<string, string>, symbols: string[], consistency: Consistency, signal: AbortSignal): Promise<void> {
-  const missing = [...new Set(symbols.filter((s) => s && !names.has(s)))];
+  let missing = [...new Set(symbols.filter((s) => s && !names.has(s)))];
+  if (!missing.length) return;
+  const known = (await import("./symbol_index.ts")).knownNames(ctx);
+  for (const s of missing) if (known(s)) names.set(s, known(s));
+  missing = missing.filter((s) => !names.has(s));
   if (!missing.length) return;
   try {
-    const r = await fetchEndpoint(ctx, { endpoint: "tx_quotes_batch", args: { codes: missing.map(quoteCodeOf) }, consistency, signal });
+    const r = await handFetch(ctx, { endpoint: "tx_quotes_batch", args: { codes: missing.map(quoteCodeOf) }, consistency, signal });
     for (const [s, n] of quoteNames(r.envelope)) if (missing.includes(s)) names.set(s, n);
   } catch (e) {
     if (signal.aborted) throw e;
@@ -239,7 +250,7 @@ export async function verdictReview(ctx: ServiceContext, query: Record<string, s
   const consistency: Consistency = query.refresh === "1" ? { mode: "fresh" } : { mode: "prefer_cache", max_age_ms: ANN_MAX_AGE_MS };
   const today = localClock(now, SCHEDULE_TZ).day;
   // 一次读出,判据和名字来自同一份台账
-  const snap = await ledgerSnapshot(ctx);
+  const snap = await ledgerSnapshot(ctx, REVIEW_KINDS);
   const recs = snap.records;
   const criteria = recs.criterion ?? [];
   const theses = new Map((recs.thesis ?? []).map((t) => [t.id, str(t.title)]));
@@ -285,13 +296,13 @@ export function verdictMessage(day: string, fresh: VerdictItem[], olderPending: 
   if (fresh.length > 10) lines.push(`另有 ${fresh.length - 10} 条,见「观察条件」页`);
   if (olderPending) lines.push(`另有 ${olderPending} 条早先到期、还没判`);
   lines.push("到「观察条件」页对照后,标记兑现与否");
-  return { title: `判据到期 ${day}`, lines, link: "/observations?due=1", context: { type: "criteria", refs: fresh.map(it => ({id:it.id,date:it.due})) }, dedupeKey: `verdict_due:${day}` };
+  return { title: `观察条件到期 ${day}`, lines, link: "/observations?due=1", context: { type: "criteria", refs: fresh.map(it => ({id:it.id,date:it.due})) }, dedupeKey: `verdict_due:${day}` };
 }
 
 export async function verdictDue(j: JobContext): Promise<JobResult> {
   const prev = (j.state && typeof j.state === "object" ? j.state : {}) as VerdictState;
   const notified = new Set(prev.notified ?? []);
-  const recs = await ledgerList(j.ctx);
+  const recs = await ledgerList(j.ctx, "criterion");
   const due = dueCriteria(recs.criterion ?? [], j.day);
   if (!due.length) return { messages: [], note: "没有到期的判据" };
   // 手动「立即运行」列出全部到期没判的;定时只报新到期的,免得同一条天天推

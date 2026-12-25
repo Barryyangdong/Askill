@@ -1,4 +1,5 @@
 import { PersonalStrip } from "@/shortline/personal/PersonalStrip";
+import { SinceAway } from "@/shortline/watch/SinceAway";
 import { WatchSession } from "@/shortline/watch/WatchSession";
 import { MarketTrace } from "@/shortline/watch/MarketTrace";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -10,6 +11,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Disclaimer } from "@/components/ui/Disclaimer";
 import { useWheelRouting } from "../../../core/lib/wheelRouting";
 import { useDrawerReplayAt } from "@/lib/stockDrawer";
+import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { useAiDockState } from "../../../core/ai/dockState";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { intradaySummary } from "@/shortline/IntradayTab";
@@ -63,6 +65,7 @@ export function Watch({ date: dateProp, stage: stageProp }: WatchProps = {}) {
   const closeData = useCallback(() => setDrawer(false), []);
   // 「数据」抽屉开着时问一份题材资金流读数，拿每块数据此刻用的源和各源成败（和资金流面板同一份缓存）
   const srcThemes = useWatchThemes(drawer && !date, SOURCE_PARTS);
+  const { on: hide } = usePrivacyMode();
   const template = useBoardStore(s => templateOf(s.doc, s.activeId));
   // 屏上有哪些面板：按当前模版（决定问题材读数的哪几块、问不问持仓读数）
   const templatePanels = useMemo(() => [...template.items.map(it => it.panel), ...(template.deck ? ["allThemes", "flow", "vaneMarket"] : [])].join(","), [template.items, template.deck]);
@@ -160,9 +163,9 @@ export function Watch({ date: dateProp, stage: stageProp }: WatchProps = {}) {
           {!date&&!replay&&!editing&&!collapsed&&<PersonalStrip/>}
           <TemplateBar live={!date && !replay} />
           {!date && template.items.length > 0 && <WatchSession data={data} refresh={refresh} />}
+          <SinceAway v={date || replay ? null : data.poll.data} r={data.r} hide={hide} />
           <div ref={captureRef} className="watch-capture" data-watch-capture>
-            {(template.deck ?? template.builtin) && <MarketDeck data={data} items={template.items} />}
-            <WatchBoardView />
+            <WatchBoardView lead={(template.deck ?? template.builtin) && <MarketDeck data={data} items={template.items} />} />
           </div>
         </WatchDataProvider>
       )}

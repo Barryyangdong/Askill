@@ -1,9 +1,11 @@
 import { readSnapshot,snapshotKey } from "../snapshot.ts";
 import type { FetchResult } from "../service.ts";
+import { lineThemes,savedLadder } from "./mentor_theme_lines.ts";
 import type { Basis,Quote } from "./shortline/intraday.ts";
 
 export interface ThemeMember { code:string; name:string }
-export interface ThemePool { name:string; members:ThemeMember[]; count:number; previous:number|null; continued:number|null }
+/** ways = 这条线里几种涨停原因写法各几只;只有一种时为 null */
+export interface ThemePool { name:string; members:ThemeMember[]; count:number; previous:number|null; continued:number|null; ways:string|null }
 export interface FrozenGroup {
   name:string; sourceDay:string; sourceAt:string;
   firstSlot?:string;
@@ -40,7 +42,9 @@ export function themePools(rows:SourceRow[]):ThemePool[] {
       const value=related.find(r=>r.field===key)?.value;
       return Number.isSafeInteger(value) && Number(value)>=0 ? Number(value) : null;
     };
-    pools.set(name,{name,count:Number(row.value),members:[...members.values()].slice(0,8),previous:countOf("topic_prev_members"),continued:countOf("topic_prev_still_up")});
+    const ways=related.find(r=>r.field==="topic_ways")?.value;
+    pools.set(name,{name,count:Number(row.value),members:[...members.values()].slice(0,8),previous:countOf("topic_prev_members"),continued:countOf("topic_prev_still_up"),
+      ways:typeof ways==="string" && ways ? ways : null});
   }
   return [...pools.values()].sort((a,b)=>b.count-a.count || a.name.localeCompare(b.name)).slice(0,8);
 }
@@ -50,20 +54,23 @@ export function frozenThemePlans(root:string,day:string,prev:string,slot:string,
   let groups:FrozenGroup[];
   if (prior?.length) groups=prior;
   else {
-    const source=cachedMarketSource(root,"cn_shortline_themes",prev);
+    const {source}=lineThemes(root,prev,savedLadder(root,prev));
     const pools=themePools(settledRows(source,prev,Math.min(at.getTime(),Date.parse(day+"T09:25:00+08:00"))));
     groups=pools.filter(p=>p.members.length).map(p=>({name:p.name,sourceDay:prev,sourceAt:source!.fetched_at,members:p.members.map(m=>({...m,pct:null,quoteTime:null}))}));
   }
-  const provisional=cachedMarketSource(root,"cn_shortline_themes",day);
+  const provisional=savedLadder(root,day);
   const env=provisional?.envelope,extra=env?.extra as {date?:string;settled?:boolean}|undefined;
   const acquired=Date.parse(provisional?.fetched_at ?? "");
   if (!provisional || !env || env.status!=="partial" && env.status!=="ok" || extra?.date!==day || extra.settled!==false ||
       !(acquired>=Date.parse(day+"T09:30:00+08:00") && acquired< Date.parse(day+"T15:00:00+08:00") && acquired<=at.getTime()) || !Array.isArray(env.evidence)) return groups;
   // 当天临时池只说明首次看到这个标签；其当时的前排样本一旦入组即冻结，避免用今天后面的入选股改早盘分母。
-  const seen=new Set(groups.map(g=>g.name));
+  const {source,lines}=lineThemes(root,day,provisional);
+  if (!source || !lines) return groups;
+  // 昨天叫「人形机器人」、今天并成了「机器人」的是同一条线,不当成新出现的
+  const seen=new Set(groups.flatMap(g=>[g.name,lines.book.parentOf(g.name) ?? g.name]));
   const slotsLeft=Math.max(0,3-groups.filter(g=>g.sourceDay===day).length);
-  const additions=themePools((env.evidence as SourceRow[]).filter(r=>r.period===day)).filter(p=>p.members.length && !seen.has(p.name)).slice(0,slotsLeft);
-  return [...groups,...additions.map(p=>({name:p.name,sourceDay:day,sourceAt:provisional.fetched_at,firstSlot:slot,
+  const additions=themePools((source.envelope.evidence as SourceRow[]).filter(r=>r.period===day)).filter(p=>p.members.length && !seen.has(p.name)).slice(0,slotsLeft);
+  return [...groups,...additions.map(p=>({name:p.name,sourceDay:day,sourceAt:source.fetched_at,firstSlot:slot,
     members:p.members.map(m=>({...m,pct:null,quoteTime:null}))}))];
 }
 export function measureGroups(groups:FrozenGroup[],day:string,basis:Basis,slot:string,end:Date,quotes:ReadonlyMap<string,Quote>):FrozenGroup[] {

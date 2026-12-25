@@ -251,8 +251,9 @@ export function ProfileBody({ profile: p, index, hide, pending }: {
   );
 }
 
-export function PersonalReport({ rows, entry, hide, batch, onImport }: {
-  rows: JournalRow[]; entry: Load<EntryView>; hide: boolean; batch?: string[]; onImport: () => void;
+/** 至少有一笔交易才摆这一页；一笔都没有时页面摆的是「还没有交易记录」和怎么导入 */
+export function PersonalReport({ rows, entry, hide, batch }: {
+  rows: JournalRow[]; entry: Load<EntryView>; hide: boolean; batch?: string[];
 }) {
   const [period, setPeriod] = useState(batch ? "batch" : "year");
   const [index, setIndex] = useState<TradingSignals | null>();
@@ -276,11 +277,10 @@ export function PersonalReport({ rows, entry, hide, batch, onImport }: {
           {p.range.years.map(y => <option key={y} value={y}>{y} 年入场</option>)}
         </select></label>
         <span>自动识别，不改本人标注。私人交易不发给 AI。</span>
-        {!rows.length && <Button onClick={onImport}>导入成交单</Button>}
       </div>
-      {rows.length > 0 && index === null && <p role="status" className="text-caption text-2">战法候选档案缺失或版本不一致，保留成交和行情统计。</p>}
+      {index === null && <p role="status" className="text-caption text-2">战法候选档案缺失或版本不一致，保留成交和行情统计。</p>}
       {entry.state === "failed" && <p role="status" className="text-caption text-2">前序行情暂时读取失败，可刷新重试。先按成交节奏和现有候选复盘。</p>}
-      {entry.state === "done" && !entry.data.available && rows.length > 0 && <p role="status" className="text-caption text-3">{entry.data.reason}</p>}
+      {entry.state === "done" && !entry.data.available && <p role="status" className="text-caption text-3">{entry.data.reason}</p>}
       <ProfileBody key={period} profile={p} index={index ?? null} hide={hide} pending={pending} />
       {entry.state === "done" && entry.data.available && <p className="text-caption text-3">{entry.data.note}</p>}
     </div>

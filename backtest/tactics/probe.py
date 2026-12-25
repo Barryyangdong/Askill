@@ -67,7 +67,7 @@ class _PresetEngine(report._ResearchEngine):
         start = perf_counter()
         self.finish()
         count, equal = self.check_today(prep, previous)
-        payload = report.build(self, self.t, 0.3)
+        payload = report.build(self, self.t, 0.3, prep=prep)
         reasons = []
         if not equal:
             reasons.append("今日筛选与事件的代码顺序、排名或题材不一致")

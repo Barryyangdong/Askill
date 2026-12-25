@@ -14,8 +14,8 @@ export const mentor = (id: string, name: string, over: Record<string, unknown> =
   steps: ["先看情绪", "再看位置", "最后看量"], modes: 3, cases: 12, today: null, said: [name + "公开说过的一句话"], recent: null, ...over,
 });
 
-export const take = (id: string, mentorId: string, appetite: string, line: string) => ({
-  id, mentorId, date: "2026-12-16", slot: "收盘", generatedAt: "2026-12-16T08:30:00.000Z", appetite, line,
+export const take = (id: string, mentorId: string, appetite: string, line: string, over: Record<string, unknown> = {}) => ({
+  id, mentorId, symbol: "600001", name: "样本甲", date: "2026-12-16", slot: "收盘", generatedAt: "2026-12-16T08:30:00.000Z", appetite, line, ...over,
 });
 
 export const hall = (over: Record<string, unknown> = {}) => ({ date: "2026-12-16", mentors: [], table: [], ...over });
@@ -27,7 +27,7 @@ const bars = Array.from({ length: 6 }, (_, i) => ({
 export const stockTake = (mentorId: string, over: Record<string, unknown> = {}, takeOver: Record<string, unknown> = {}) => ({
   id: "take-" + mentorId, mentorId, symbol: "600001", name: "样本甲", date: "2026-12-16", slot: "收盘", generatedAt: "2026-12-16T08:30:00.000Z", appetite: "再看看",
   take: {
-    line: "位置太高，我不追。",
+    line: "位置太高，我不追。", role: "高位的跟风",
     eyes: [
       { step: "先看情绪", see: "涨停 80 家", say: "情绪还行。", ok: "过关" },
       { step: "再看位置", see: "已经 5 板", say: "高了。", ok: "存疑" },
@@ -41,7 +41,7 @@ export const stockTake = (mentorId: string, over: Record<string, unknown> = {}, 
 });
 
 export const persona = (over: Record<string, unknown> = {}) => ({
-  id: "m-a", name: "甲先生", edition: "persona-2", basis: { quotes: 420, from: "2018-03-01", to: "2025-11-30" },
+  id: "m-a", name: "甲先生", edition: "persona-3", basis: { quotes: 420, from: "2018-03-01", to: "2025-11-30" },
   portrait: "做龙头接力出身。", card: card("甲", 200, { signature: "relay" }),
   cycle: { note: "看高标和亏钱效应。", stages: [
     { id: "s1", name: "冰点", signs: ["跌停多"], stance: "空仓等。", position: "一成以内", refs: [1] },
@@ -72,7 +72,7 @@ export const reading = (over: Record<string, unknown> = {}) => ({
 
 export const journalEntry = (over: Record<string, unknown> = {}) => ({
   id: "e1", mentorId: "m-a", date: "2026-12-16", slot: "收盘", asOf: "2026-12-16T07:30:00.000Z", frameId: "f1", generatedAt: "2026-12-16T08:00:00.000Z",
-  reading: reading(), unverified: [], gaps: [], edition: "persona-2", watchCodes: { 样本甲: "600001" }, ...over,
+  reading: reading(), unverified: [], gaps: [], edition: "persona-3", watchCodes: { 样本甲: "600001" }, ...over,
 });
 
 export const room = (over: Record<string, unknown> = {}) => ({

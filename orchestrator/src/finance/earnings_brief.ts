@@ -18,7 +18,10 @@ import { localClock } from "../notify.ts";
 import { fetchEndpoint, runTool, ServiceError, type FetchResult, type ServiceContext } from "../service.ts";
 import { klineBars } from "./abnormal.ts";
 import { readRawDoc } from "./candidates.ts";
+import { behind, fromHand, STILL_FETCHING, takenAt } from "./hand_fetch.ts";
 import { failedNote } from "./schedule.ts";
+import { freshEnough } from "./shortline/settle_clock.ts";
+import { readStockCache, writeStockCache } from "./shortline/stock_cache.ts";
 
 export type Timing = "before_open" | "during" | "after_close";
 export type Market = "CN" | "US" | "HK";
@@ -198,6 +201,15 @@ const numOf = (o: { status?: unknown; value?: unknown; display?: unknown; reason
 const evsOf = (r: FetchResult | null) => (r && Array.isArray((r.envelope as { evidence?: unknown }).evidence) ? (r.envelope as { evidence: Record<string, unknown>[] }).evidence : []);
 const rawRefOf = (r: FetchResult | null, prefix = "raw/") => evsOf(r).map((e) => (typeof e.raw_ref === "string" ? e.raw_ref : "")).find((x) => x.startsWith(prefix)) ?? "";
 
+/** 算好的一份:公开读数,按代码(和回看日)存在本机,打开就有。`misses` = 有几项没取到 / 没算出来 */
+interface Computed { result: EarningsBriefResult; misses: number }
+/** 缺了几项的那份多久后再试 */
+const RETRY_MS = 5 * 60_000;
+
+/**
+ * 财报卡。页面请求不等取数和计算:有上一份算好的就先给它(旧了标 stale、后台整份重算),一份都没有先写「正在取」,
+ * 后台算好以后页面再取就有。后台任务、给 AI 的资料和「重新取」照旧现算。
+ */
 export async function earningsBrief(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal, now = new Date()): Promise<EarningsBriefResult> {
   const symbol = String(query.symbol ?? "").trim().toUpperCase();
   // 和取数器的 global 判别一致:4–5 位数字或 .HK 后缀 = 港股,其余按美股代码
@@ -209,6 +221,54 @@ export async function earningsBrief(ctx: ServiceContext, query: Record<string, s
       new Date(asOf).toISOString().slice(0,10) !== asOf || asOf > localClock(now, EXCHANGE.CN.tz).day)) {
     throw new ServiceError("bad_query","财报回看日无效或晚于今天");
   }
+  const cacheKey = `${symbol}${asOf ? `.${asOf}` : ""}`;
+  const read = () => readStockCache<Computed>(ctx, "earnings", cacheKey);
+  /** 存这一份;缺得比手上那份还多就不存(返回 false),免得一次取数失败把好的盖掉 */
+  const save = (c: Computed): boolean => {
+    const before = read();
+    if (c.misses && before && before.value.misses < c.misses) return false;
+    try { writeStockCache(ctx, "earnings", cacheKey, c, Date.now()); } catch { /* 写不了:下次再算 */ }
+    return true;
+  };
+  if (!fromHand(ctx, fresh ? { mode: "fresh" } : undefined)) {
+    const c = await compute(ctx, symbol, asOf, fresh, signal, now);
+    save(c);
+    return c.result;
+  }
+  const hit = read();
+  // A 股收盘后日 K 不再变,等到财报日、预期那 6 小时;港美股的收盘时刻不同,一律按盘中算
+  const age = hit ? now.getTime() - hit.at : 0;
+  const isNew = hit && (hit.value.misses ? age < RETRY_MS : age < KLINE_MAX_AGE_MS
+    || (marketOf(symbol) === "CN" && age < SLOW_MAX_AGE_MS && freshEnough(hit.at, now, KLINE_MAX_AGE_MS, ctx.dataRoot)));
+  /** 存着的那份给今天看:还有几天按今天算;「还没收盘」是算的那天的事,换了日子就不成立 */
+  const forToday = (h: NonNullable<typeof hit>): EarningsBriefResult => {
+    const old = h.value.result, today = localClock(now, EXCHANGE[old.market].tz).day;
+    return {
+      ...old,
+      ...(old.upcoming ? { upcoming: { ...old.upcoming, days: daysBetween(today, old.upcoming.date) } } : {}),
+      intraday: old.intraday && localClock(new Date(h.at), EXCHANGE[old.market].tz).day === today,
+    };
+  };
+  if (hit && isNew) return forToday(hit);
+  const reason = behind(`earnings|${ctx.dataRoot}|${cacheKey}`, async () => {
+    const c = await compute(ctx, symbol, asOf, false, AbortSignal.timeout(COMPUTE_TIMEOUT_MS), new Date());
+    if (!save(c)) throw new Error(c.result.gaps[0] ?? "没取到");
+  });
+  if (!hit) return waiting(symbol, asOf, reason === null ? STILL_FETCHING.replace("正在取", "正在取财报日和预期") : `没取到(${reason})`, now);
+  const last = forToday(hit);
+  return reason === null ? last : { ...last, gaps: [...last.gaps, `没更新上(${reason}),这份是 ${takenAt(new Date(hit.at).toISOString())} 算的`] };
+}
+
+const COMPUTE_TIMEOUT_MS = 120_000;
+const marketOf = (symbol: string): Market => (/^\d{6}$/.test(symbol) ? "CN" : /^\d{4,5}$|\.HK$/.test(symbol) ? "HK" : "US");
+/** 一份都还没有时给页面的:什么读数都不写,只说在做什么 */
+const waiting = (symbol: string, asOf: string | undefined, note: string, now: Date): EarningsBriefResult => ({
+  symbol, market: marketOf(symbol), ...(asOf ? { as_of: asOf } : {}), upcoming: null, consensus: null, forecast: null, history: [], reaction: null,
+  intraday: false, fetched_at: null, cached: false, generated_at: now.toISOString(), gaps: [note], sources: [],
+});
+
+async function compute(ctx: ServiceContext, symbol: string, asOf: string | undefined, fresh: boolean, signal: AbortSignal, now: Date): Promise<Computed> {
+  let misses = 0;
   /** 缺口按代码里的先后排,不按并发取数 / 计算谁先回来:异步的在发起时就占好位置 */
   const gapAt: [number, string][] = [];
   let seq = 0;
@@ -222,6 +282,7 @@ export async function earningsBrief(ctx: ServiceContext, query: Record<string, s
       const r = await fetchEndpoint(ctx, { endpoint, symbol, args, signal, consistency: fresh ? { mode: "fresh" } : { mode: "prefer_cache", max_age_ms: maxAge } });
       const env = r.envelope as { status?: string; evidence?: unknown[] };
       if (env.status === "failed" || !Array.isArray(env.evidence) || !env.evidence.length) {
+        misses++;
         gap(`${label}没取到(${failedNote(env) || "没有数据"})`, at);
         return null;
       }
@@ -230,6 +291,7 @@ export async function earningsBrief(ctx: ServiceContext, query: Record<string, s
       return r;
     } catch (e) {
       if (e instanceof ServiceError && e.code === "cancelled") throw e;
+      misses++;
       gap(`${label}没取到(${e instanceof Error ? e.message.slice(0, 80) : String(e)})`, at);
       return null;
     }
@@ -239,9 +301,11 @@ export async function earningsBrief(ctx: ServiceContext, query: Record<string, s
     try {
       const r = await runTool(ctx, "calc", { fn, args }, signal) as { ok?: boolean; result?: CalcOut; error?: string };
       if (r?.ok && isObj(r.result)) return r.result;
+      misses++;
       gap(`${what}没算出来(${typeof r?.error === "string" ? r.error.slice(0, 80) : "计算没返回结果"})`, at);
     } catch (e) {
       if (e instanceof ServiceError && e.code === "cancelled") throw e;
+      misses++;
       gap(`${what}没算出来(${e instanceof Error ? e.message.slice(0, 80) : String(e)})`, at);
     }
     return null;
@@ -319,7 +383,7 @@ export async function earningsBrief(ctx: ServiceContext, query: Record<string, s
       get("日 K", "yahoo_kline", { interval: "1d", range_: "2y" }, KLINE_MAX_AGE_MS),
     ]);
     const envMarket = String((ya?.envelope as { market?: unknown } | undefined)?.market ?? (kl?.envelope as { market?: unknown } | undefined)?.market ?? "");
-    market = envMarket === "HK" || /^\d{4,5}$|\.HK$/.test(symbol) ? "HK" : "US";
+    market = envMarket === "HK" || marketOf(symbol) === "HK" ? "HK" : "US";
     const today = localClock(now, EXCHANGE[market].tz).day;
     const y = ya ? parseYahoo(readRawDoc(ctx, ya.out_dir, rawRefOf(ya))) : null;
     if (ya && !y) gap("Yahoo 原始文件读不到,财报日和历史没列");
@@ -413,5 +477,5 @@ export async function earningsBrief(ctx: ServiceContext, query: Record<string, s
     sources,
   };
   if (!events.length && !result.gaps.length) result.gaps.push("没有找到已披露的财报");
-  return result;
+  return { result, misses };
 }

@@ -12,14 +12,16 @@
  * 行为约定:
  * - 每个子进程同一时刻只处理一个请求;请求排队(有上限,满了直接拒绝,不无限堆积)。
  * - 请求分两档:`high`(有人在等,默认)和 `low`(后台、补数)。空出来的进程先给 high;
- *   low 最多占 size−1 个进程(池里至少留一个给 high,size=1 时不留),
+ *   low 最多占 size−1 个进程(池里至少留一个给 high,size=1 时留不出来),
  *   排了超过 `lowMaxWaitMs` 的 low 插到 high 前面(仍受「留一个」约束)—— 后台不会被页面请求饿死。
+ *   只有一个进程时,插队每 `lowMaxWaitMs` 至多一次:积压时排着的 low 往往个个都超时,不限的话会一个接一个全跑在 high 前面。
  *   档位可以给函数,派活那一刻才求值:后台发起的取数中途有页面请求合并进来,就按 high 排(改了档位后调 `reprioritized()`)。
  * - 再往上一档 `now`:用户当场点开、正盯着等的取数(比如点开的一张图)。排在所有 high / low 前面(含排太久的 low);
  *   进程都在忙时多起一个进程专门接它(总数最多 size + 1)。high、low 合起来最多占 size 个进程,
  *   多出来的那个只给 now —— 不然一屏页面的批量取数会把点开的那张图挤到后面(实测排队 6–11 秒)。
- * - 每个请求有超时;调用方可用 AbortSignal 取消。正在执行的请求被超时 / 取消时,
- *   只能杀掉那个子进程(解释器里的调用无法从外部打断),之后按需重启。
+ * - 每个请求有超时;超时只能杀掉那个子进程(解释器里的调用无法从外部打断),之后按需重启。
+ * - 调用方可用 AbortSignal 取消,取消后立即以 `cancelled` 失败。还在排队的直接移出;正在执行的让它跑完、应答丢掉
+ *   (杀掉的话下一个请求要等解释器冷启动,比等它跑完更久),从派出去算起满 `CANCELLED_RUN_MS` 还没完才杀。
  * - 子进程崩溃、启动失败:连续失败按指数退避再试;退避期间若一个可用进程都没有,
  *   排队与新来的请求立即以 `unavailable` 失败 —— 调用方据此退回一次一进程的老路径。
  * - 子进程处理满一定请求数或空闲一段时间后自行退役,控制内存、不占资源。
@@ -40,6 +42,9 @@ export class PyWorkerError extends Error {
     this.code = code;
   }
 }
+
+/** 没人等了的执行中请求,从派出去算起最多跑这么久;到点还没完就杀掉那个子进程 */
+export const CANCELLED_RUN_MS = 10_000;
 
 export interface PyWorkerReply {
   exit_code: number | null;
@@ -73,6 +78,8 @@ export interface PyWorkerPoolOptions {
   keepWarm?: number;
   /** low 档排了这么久就插到 high 前面,默认 30 秒 */
   lowMaxWaitMs?: number;
+  /** 被取消的执行中请求最多跑多久(从派出去算起),默认 CANCELLED_RUN_MS */
+  cancelledRunMs?: number;
   /** 单行应答上限,默认 64 MB */
   maxLineBytes?: number;
   /** 连续失败的退避:首次等待与上限,默认 1 秒 / 60 秒 */
@@ -92,6 +99,8 @@ export interface PyWorkerCallOptions {
   env?: Record<string, string>;
   /** 档位,默认 high。给函数时在派活那一刻求值(见文件头) */
   priority?: PyWorkerPriority | (() => PyWorkerPriority);
+  /** 派给子进程、开始执行时叫一次(调用方据此区分「还在排队」和「已经在跑」) */
+  onStart?: () => void;
 }
 
 export type PyWorkerPriority = "now" | "high" | "low";
@@ -122,6 +131,11 @@ interface Job {
   worker?: Worker;
   lane: () => PyWorkerPriority;
   queuedAt: number;
+  /** 派出去的时刻 */
+  startedAt?: number;
+  /** 不管有没有人等,最晚跑到这一刻 */
+  deadline: number;
+  onStart?: () => void;
   /** 派出去那一刻是不是 low(算「low 占了几个进程」用) */
   ranLow?: boolean;
   /** 派出去那一刻是不是 now(多出来的那个进程只给 now;算 high / low 占了几个进程时不算它) */
@@ -148,6 +162,8 @@ interface Worker {
   logWindowStart: number;
   startTimer: NodeJS.Timeout | null;
   idleTimer: NodeJS.Timeout | null;
+  /** 手上那个请求被取消了:到点还没应答就杀 */
+  abandonTimer: NodeJS.Timeout | null;
   killTimer: NodeJS.Timeout | null;
 }
 
@@ -171,11 +187,13 @@ export class PyWorkerPool {
   #retryAt = 0;
   #retryTimer: NodeJS.Timeout | null = null;
   #closed = false;
+  /** 上一次派出 low 的时刻(只有一个进程时限制插队用) */
+  #lastLowAt = 0;
   #stats = { spawned: 0, served: 0, crashes: 0, startFailures: 0 };
 
   constructor(opts: PyWorkerPoolOptions) {
     this.#o = {
-      size: 3, maxQueue: 64, startTimeoutMs: 20_000, maxRequestsPerWorker: 500, idleMs: 300_000, keepWarm: 0, lowMaxWaitMs: 30_000,
+      size: 3, maxQueue: 64, startTimeoutMs: 20_000, maxRequestsPerWorker: 500, idleMs: 300_000, keepWarm: 0, lowMaxWaitMs: 30_000, cancelledRunMs: CANCELLED_RUN_MS,
       maxLineBytes: 64 * 1024 * 1024, backoffBaseMs: 1_000, backoffMaxMs: 60_000, killGraceMs: 2_000,
       ...opts,
     };
@@ -202,9 +220,10 @@ export class PyWorkerPool {
     if (this.#queue.filter(j => j.lane() === mine).length >= this.#o.maxQueue) return Promise.reject(new PyWorkerError("queue_full", `排队已满(${this.#o.maxQueue})`));
     return new Promise<PyWorkerReply>((resolve, reject) => {
       const job: Job = { id: this.#nextId++, request, env: opts.env, resolve, reject, settled: false, signal: opts.signal, lane, queuedAt: Date.now(),
+        deadline: Date.now() + opts.timeoutMs, ...(opts.onStart ? { onStart: opts.onStart } : {}),
         timer: setTimeout(() => this.#fail(job, new PyWorkerError("timeout", `超时(${Math.round(opts.timeoutMs / 1000)} 秒)`)), Math.max(1, opts.timeoutMs)) };
       if (opts.signal) {
-        job.onAbort = () => this.#fail(job, new PyWorkerError("cancelled", "已取消"));
+        job.onAbort = () => this.#cancel(job);
         opts.signal.addEventListener("abort", job.onAbort, { once: true });
       }
       this.#queue.push(job);
@@ -272,7 +291,9 @@ export class PyWorkerPool {
     if (now >= 0) return now;
     if (this.#normalRoom() <= 0) return -1;
     const lowOk = low >= 0 && this.#lowRoom() > 0;
-    if (lowOk && Date.now() - this.#queue[low]!.queuedAt >= this.#o.lowMaxWaitMs) return low;
+    const nowMs = Date.now();
+    const mayJump = this.#o.size > 1 || nowMs - this.#lastLowAt >= this.#o.lowMaxWaitMs;
+    if (lowOk && mayJump && nowMs - this.#queue[low]!.queuedAt >= this.#o.lowMaxWaitMs) return low;
     if (high >= 0) return high;
     return lowOk ? low : -1;
   }
@@ -324,7 +345,7 @@ export class PyWorkerPool {
     }
     this.#stats.spawned++;
     const w: Worker = { child, pid: child.pid ?? -1, state: "starting", spawnEnv, served: 0, job: null, stopping: null, stoppedWhileStarting: false,
-      buf: [], bufLen: 0, errLine: "", logBudget: LOG_LINES_PER_MIN, logWindowStart: Date.now(), startTimer: null, idleTimer: null, killTimer: null };
+      buf: [], bufLen: 0, errLine: "", logBudget: LOG_LINES_PER_MIN, logWindowStart: Date.now(), startTimer: null, idleTimer: null, abandonTimer: null, killTimer: null };
     this.#workers.add(w);
     LIVE.add(child);
     w.startTimer = setTimeout(() => { this.#log(w, "启动超时"); this.#stop(w, "timeout"); }, this.#o.startTimeoutMs);
@@ -388,6 +409,7 @@ export class PyWorkerPool {
     const job = w.job;
     if (!job || msg.id !== job.id) return this.#protocolError(w, "应答编号对不上");
     w.job = null;
+    if (w.abandonTimer) { clearTimeout(w.abandonTimer); w.abandonTimer = null; }
     w.served++;
     this.#stats.served++;
     this.#failures = 0;
@@ -433,13 +455,29 @@ export class PyWorkerPool {
     job.worker = w;
     job.ranLow = job.lane() === "low";
     job.ranNow = job.lane() === "now";
+    job.startedAt = Date.now();
+    if (job.ranLow) this.#lastLowAt = job.startedAt;
     this.#setRef(w, true);
     const env = envDelta(w.spawnEnv, job.env);
     const line = JSON.stringify({ ...job.request, id: job.id, ...(env ? { env } : {}) }) + "\n";
     w.child.stdin?.write(line);
+    job.onStart?.();
   }
 
-  /** 超时 / 取消:还在排队就移出队列;正在跑就杀掉那个子进程 */
+  /** 取消:马上回给调用方。正在跑的不杀,让它跑完(应答到了按编号对上、丢掉),满时限还没完才杀 */
+  #cancel(job: Job): void {
+    const w = job.worker;
+    const err = new PyWorkerError("cancelled", "已取消");
+    if (job.settled || !w || w.job !== job) return this.#fail(job, err);
+    this.#settle(job, err);
+    const left = Math.min(job.startedAt! + this.#o.cancelledRunMs, job.deadline) - Date.now();
+    w.abandonTimer = setTimeout(() => { if (w.job === job) { w.job = null; this.#stop(w, "cancelled"); } }, Math.max(0, left));
+    // 没人等它了:不为它拦着本进程退出
+    w.abandonTimer.unref();
+    this.#setRef(w, false);
+  }
+
+  /** 超时(或取消时还在排队):还在排队就移出队列;正在跑就杀掉那个子进程 */
   #fail(job: Job, err: PyWorkerError): void {
     if (job.settled) return;
     const i = this.#queue.indexOf(job);
@@ -465,6 +503,7 @@ export class PyWorkerPool {
     w.state = "retiring";
     if (w.startTimer) { clearTimeout(w.startTimer); w.startTimer = null; }
     if (w.idleTimer) { clearTimeout(w.idleTimer); w.idleTimer = null; }
+    if (w.abandonTimer) { clearTimeout(w.abandonTimer); w.abandonTimer = null; }
     try { w.child.stdin?.end(); } catch { /* 已关闭 */ }
     if (why !== "retire" && why !== "closed") { try { w.child.kill("SIGTERM"); } catch { /* 已退出 */ } }
     w.killTimer = setTimeout(() => { try { w.child.kill("SIGKILL"); } catch { /* 已退出 */ } }, this.#o.killGraceMs);
@@ -482,7 +521,7 @@ export class PyWorkerPool {
     w.state = "dead";
     this.#workers.delete(w);
     LIVE.delete(w.child);
-    for (const t of [w.startTimer, w.idleTimer, w.killTimer]) if (t) clearTimeout(t);
+    for (const t of [w.startTimer, w.idleTimer, w.abandonTimer, w.killTimer]) if (t) clearTimeout(t);
     if (w.errLine) { this.#log(w, w.errLine); w.errLine = ""; }
     const planned = w.stopping;
     if (w.job) {

@@ -9,7 +9,8 @@
  *   mode_run / mode_run_cancel / mode_run_get / mode_run_samples / mode_run_csv / mode_runs / mode_book_get / mode_books_compare / mode_book_refresh`。
  * - 存储：`<数据根>/tactics/modes.json`（模式与版本只追加、回测摘要、账本摘要；删掉的模式连回测摘要和账本摘要进 `trash`，30 天内可恢复）、
  *   `tactics/mode-runs/<模式>/<runId>.json`（完整报告，每个模式留最近 20 次）、
- *   `tactics/books/<模式>.json`（虚拟账本：算它时用的设置、不透明的 state、每天的账本与次日计划）。
+ *   `tactics/books/<模式>.json`（虚拟账本：算它时用的设置、不透明的 state、每天的账本与次日计划）、
+ *   `tactics/books-redo/<模式>.json`（从头重算还没追上原来那本时的进度，追上就删）。
  *
  * 🔴 全部是程序按用户规则算的模拟数据，和用户真实的成交、持仓分开存：不进台账、不建台账种类。
  * 🔴 不登记成垂类工具（理由同 `tactics.ts`）：模型拿不到模式、账本、候选和持仓计划，也触发不了回测。
@@ -24,12 +25,13 @@ import { declareDocKind, userStore } from "../user_store.ts";
 import type { JobContext, JobResult } from "../notify.ts";
 import {
   exampleHistoryProblem, exampleHistoryProblems, MINUTE_EXAMPLE_KEY,
-  DAY_RE, holdRun, settleRunLists, QUICK_TIMEOUT_MS, SLOTS_FULL, TRASH_DAYS, acquireRunSlot, cachedPy, checkSettings, fail, findReportDir, inFlight, newRunId, numOrNull, panelRederives, panelUpdating, purgeAt, py,
+  DAY_RE, holdRun, settleRunLists, QUICK_TIMEOUT_MS, SLOTS_FULL, TRASH_DAYS, acquireRunSlot, cachedPy, servedPy, checkSettings, fail, findReportDir, inFlight, newRunId, numOrNull, panelRederives, panelUpdating, purgeAt, py,
   readReport, readRunState, readStore, runProvenance, type RunSummary, requestCancel, sideRunning, strOrNull, tacticsLimits, tacticsModeHooks, tacticsView, userCoord, watchCancel, why, writeReport,
   type Preset, type PyReply, type RuleLine, type RunSettings, type RunStatus, type Store, type TacticError, type TrashItem,
 } from "./tactics.ts";
 import { tacticContext } from "./tactic_watchlist.ts";
-import { compareBooks } from "./tactic_book_compare.ts";
+import { inHeavySlot } from "./heavy_slot.ts";
+import { compareBooks, keptPair } from "./tactic_book_compare.ts";
 import { CSV_NAME_RE, digestOf, modeSampleSpec, pageSamples, parseQuery as parseSampleQuery, samplesCsv } from "./tactic_samples.ts";
 
 // ---------------------------------------------------------------- 形状（与 desktop/.../lib/tactics.ts 同一份）
@@ -70,7 +72,7 @@ export interface ModeRunRecord extends StoredModeRun {
 }
 /** 账本摘要：设置（用户定的）加最近一次记到哪（程序算的）。完整的每日账本在 books/<模式>.json */
 export interface BookSummary {
-  /** 最近一次完成记账所用的行情快照，独立于滚动回测和首次留存的计划。 */
+  /** 最近一次完成记账所用的行情快照，独立于滚动回测和当时留存的计划。 */
   snapshot?: string; engine?: string; rule?: string;
   enabled: boolean; start: string; capital: number; commission_bps: number; slippage_pct: number; enabled_at: string;
   mode_version: number | null; as_of: string | null; days: number | null;
@@ -84,6 +86,11 @@ export interface BookSummary {
   notes: string[];
   /** 最近一次从头重算：什么时候、为什么 */
   reset: { at: string; reason: string } | null;
+  /**
+   * 该从开始记账日重算而还没算成：什么时候定的、为什么。定下要重算就先记上，换成重算出来的账本才清掉。
+   * 有几种原因只有当时看得出来（同一天行情快照变了、点名重算、引擎说状态对不上）：不记下来，这次没算成，下次就会带着旧状态接着往后记
+   */
+  redo_due?: { at: string; reason: string } | null;
 }
 /** 回收区里的一个模式：模式本身、回测摘要、账本摘要、什么时候删的。报告文件和账本文件留在原处，清理时一起删 */
 interface TrashedMode { mode: StoredMode; runs: ModeRunSummary[]; book: BookSummary | null; deleted_at: string }
@@ -93,13 +100,24 @@ interface ModeStore { examples_error?: string | null; schema: 1; modes: StoredMo
  * 旧状态接不上；这里多了 `steps`（每个交易日一条流水：资金曲线的一个点加当天的买入、卖出、没买成、分红、风控）
  * 和 `calendar`（账本起点以来面板里真实有行情的交易日）。旧文件读到就从开始记账日重算。
  */
+/** 当时留存的次日计划。什么时候定稿见 KeptStep：当晚数据补齐时可能换一次，过了当天不再改写 */
 interface FrozenPlan {
   plan: Json; version: number; fingerprint: string; recorded_at: string | null;
   source: "legacy" | "replay" | "latest";
   snapshot?: string; engine?: string;
 }
+/**
+ * 当时记下的流水：某个交易日还是行情最新一天时记下的那一行（资金、买入、卖出、没买成、分红、风控）。
+ * 当天收盘后先记一份；当晚数据补齐（晚到的龙虎榜、分钟线）后按同一套规则重记、事实变了，就换成补齐后的那一份——
+ * 那才是当晚看到的（`openTonight`）。过了当天不再改写：以后改规则、行情更正、记账程序升级让账本从头重算，
+ * `steps` 里那天的数字会跟着变，这一份不变，留着核对。
+ * 事后回放出来的日子（开始记账日早于启用那天的那一段、中间漏记后补上的）不收：那不是当时的记录。
+ */
+interface KeptStep { step: Json; version: number; fingerprint: string; recorded_at: string; snapshot?: string; engine?: string }
 export interface BookFile {
   originals?: Record<string, FrozenPlan>;
+  /** 当时记下的流水，按交易日（见 KeptStep）；和每日账本一样只留最近 MAX_BOOK_DAYS 个交易日 */
+  kept?: Record<string, KeptStep>;
   engine?: string;
   snapshot?: string;
   schema: 2; mode_id: string; fingerprint: string; mode_version: number; start: string; capital: number; commission_bps: number; slippage_pct: number;
@@ -108,12 +126,15 @@ export interface BookFile {
 export const BOOK_SCHEMA = 2;
 // 文件结构兼容，Python 接续状态的版本单独检查，即使今天没有新行情也要识别旧账本。
 const staleState = (b: BookFile) => isObj(b.state) && typeof b.state.schema === "number" && b.state.schema !== 3;
-export type RefState = "ok" | "stale" | "disabled" | "deleted" | "missing_version";
+/** invalid = 这个版本的规则过不了现在的校验（条件的可选项变了等），要改了才能用 */
+export type RefState = "ok" | "stale" | "disabled" | "deleted" | "missing_version" | "invalid";
 export interface RefInfo {
   index: number; kind: "tactic" | "preset"; id: string; version: number | null; name: string; latest_version: number | null; state: RefState; enabled: boolean;
   experimental?: boolean;
   /** 战法删了、但还在回收区（恢复它，这一条就又能用） */
   in_trash?: boolean;
+  /** state 是 invalid 时：规则要改哪里；fixed = 战法库里已经有改好的新版本 */
+  problem?: string; fixed?: boolean;
 }
 export interface ModeView {
   id: string; version: number; name: string; versions: ModeVersion[]; refs: RefInfo[]; problems: string[];
@@ -133,6 +154,7 @@ export const BOOK_STEP_DAYS = 20;
 const BOOK_STEP_TIMEOUT_MS = 600_000;
 const DEFAULT_CAPITAL = 200_000;
 const RESET_REASON = "规则变了，账本已从开始记账日重算";
+const EXAMPLE_SETTINGS_RESET = "示例的初始资金或费率设置更新了，账本已按新设置从开始记账日重算";
 const SCHEMA_RESET = "记账口径升级了（每笔佣金最低 5 元、现金分红单独记进现金、科创板 200 股起和北交所 100 股起按 1 股递增），旧账本接不上，已从开始记账日按新口径重算";
 
 // ---------------------------------------------------------------- 存储
@@ -141,6 +163,11 @@ const SCHEMA_RESET = "记账口径升级了（每笔佣金最低 5 元、现金�
 declareDocKind("tactic-modes", { dir: "tactics", sealed: true, maxBytes: 32 * 1024 * 1024 });
 /** 模拟账本：`tactics/books/<模式>.json`（最多 250 天的账本加流水，是个大文档） */
 declareDocKind("tactic-book", { dir: "tactics/books", sealed: true, maxBytes: 64 * 1024 * 1024 });
+/**
+ * 从头重算还没追上原来那本账时的进度：`tactics/books-redo/<模式>.json`，结构和账本文件一样。
+ * 页面不读它；追上以后换成正式账本并删掉。规则、口径或行情变了就作废（见 `advanceBook`）。
+ */
+declareDocKind("tactic-book-redo", { dir: "tactics/books-redo", sealed: true, maxBytes: 64 * 1024 * 1024 });
 
 /** 模式回测报告走文件：`tactics/mode-runs/<模式>/<runId>.json` */
 const RUNS_PREFIX = "tactics/mode-runs";
@@ -156,15 +183,36 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const PRESET_ID_RE = /^[a-z][a-z0-9_]{0,39}$/;
 const RUN_ID_RE = /^\d{8}-\d{6}-[0-9a-f]{6}$/;
 
+/**
+ * 账户读数「今天买成的成数」（`acct_bought_tenths`，十分之一）换成了「今天买进的仓位」（`acct_bought_pct`，%）：
+ * 仓位写给人看的一律是百分比。旧模式里存着的风控条件读出来时换成新写法，门槛乘 10（1 成 = 10%），判定结果不变；
+ * 下一次写模式库时跟着存成新写法。只有收盘后判的风控规则用得上这个读数。
+ */
+const LEGACY_BOUGHT = "acct_bought_tenths";
+const tenthsAsPct = (v: unknown): unknown => typeof v === "number" ? Math.round(v * 10 * 1e6) / 1e6 : Array.isArray(v) ? v.map(tenthsAsPct) : v;
+export function currentSpec<T extends ModeSpec>(spec: T): T {
+  const risk: unknown = spec?.risk;
+  const legacy = (c: unknown) => isObj(c) && c.ind === LEGACY_BOUGHT;
+  if (!Array.isArray(risk) || !risk.some((r) => isObj(r) && Array.isArray(r.conditions) && r.conditions.some(legacy))) return spec;
+  return { ...spec, risk: risk.map((r) => !isObj(r) || !Array.isArray(r.conditions) ? r : {
+    ...r, conditions: r.conditions.map((c: unknown) => legacy(c) ? { ...(c as Json), ind: "acct_bought_pct", value: tenthsAsPct((c as Json).value) } : c),
+  }) };
+}
+const currentMode = (m: StoredMode): StoredMode => {
+  if (!Array.isArray(m?.versions)) return m;
+  const versions = m.versions.map((v) => { const spec = currentSpec(v.spec); return spec === v.spec ? v : { ...v, spec }; });
+  return versions.some((v, i) => v !== m.versions[i]) ? { ...m, versions } : m;
+};
+
 /** 没有存过是空库；内容坏了照样抛出（要让人看见，不能当成「没有模式」再把它覆盖掉） */
 function parseModes(body: string | null): ModeStore {
   if (body === null) return { schema: 1, modes: [], runs: {}, books: {}, trash: [] };
   const raw: unknown = JSON.parse(body);
   const s = (raw && typeof raw === "object" ? raw : {}) as Partial<ModeStore>;
   return {
-    schema: 1, examples_error: s.examples_error ?? null, modes: Array.isArray(s.modes) ? s.modes : [],
+    schema: 1, examples_error: s.examples_error ?? null, modes: Array.isArray(s.modes) ? s.modes.map(currentMode) : [],
     runs: s.runs && typeof s.runs === "object" ? s.runs : {}, books: s.books && typeof s.books === "object" ? s.books : {},
-    trash: Array.isArray(s.trash) ? s.trash.filter((t) => t && t.mode && typeof t.deleted_at === "string") : [],
+    trash: Array.isArray(s.trash) ? s.trash.filter((t) => t && t.mode && typeof t.deleted_at === "string").map((t) => ({ ...t, mode: currentMode(t.mode) })) : [],
   };
 }
 
@@ -185,6 +233,17 @@ async function readBook(ctx: ServiceContext, id: string): Promise<BookFile | nul
   const doc = await userStore(ctx.dataRoot).docs.get("tactic-book", id);
   return doc ? (JSON.parse(doc.body) as BookFile) : null;
 }
+/** 上一次没算完的重算进度；没有、或读出来不成样子都是 null（那就从头算） */
+async function readRedo(ctx: ServiceContext, id: string): Promise<BookFile | null> {
+  try {
+    const doc = await userStore(ctx.dataRoot).docs.get("tactic-book-redo", id);
+    const redo = doc ? (JSON.parse(doc.body) as BookFile) : null;
+    return redo && isObj(redo) && isObj(redo.days) && isObj(redo.steps) ? redo : null;
+  } catch { return null; }
+}
+const dropRedo = async (ctx: ServiceContext, id: string): Promise<void> => {
+  try { await userStore(ctx.dataRoot).docs.remove("tactic-book-redo", id); } catch { /* 没删掉：下次重算时核对不上会被换掉 */ }
+};
 
 const modeId = (v: unknown): string => (typeof v === "string" && UUID_RE.test(v) ? v : fail("模式不存在"));
 async function settledAll(ctx: ServiceContext, id: string, runs: ModeRunSummary[]): Promise<ModeRunSummary[]> {
@@ -269,8 +328,9 @@ function refInfos(spec: ModeSpec, tactics: Store, presets: Preset[]): RefInfo[] 
     }
     const latest = stored.versions.at(-1)!;
     const mine = stored.versions.find((v) => v.version === ref.version);
-    const state: RefState = !mine ? "missing_version" : !stored.enabled ? "disabled" : latest.version !== ref.version ? "stale" : "ok";
-    return { index, kind: "tactic", id: ref.id, version: ref.version, name: mine?.name ?? latest.name, latest_version: latest.version, state, enabled };
+    const state: RefState = !mine ? "missing_version" : mine.problems?.length ? "invalid" : !stored.enabled ? "disabled" : latest.version !== ref.version ? "stale" : "ok";
+    return { index, kind: "tactic", id: ref.id, version: ref.version, name: mine?.name ?? latest.name, latest_version: latest.version, state, enabled,
+      ...(state === "invalid" ? { problem: mine!.problems!.join("；"), fixed: latest.version !== ref.version && !latest.problems?.length } : {}) };
   });
 }
 
@@ -280,6 +340,7 @@ function refProblems(refs: RefInfo[]): string[] {
     if (r.state === "deleted" && r.in_trash) out.push(`「${r.name}」在回收区：回测和记账都跑不了，到战法库的回收区把它恢复，或编辑模式把它换掉`);
     else if (r.state === "deleted") out.push(`第 ${r.index + 1} 条引用的战法已经删掉了：回测和记账都跑不了，编辑模式把它换掉或移除`);
     else if (r.state === "missing_version") out.push(`「${r.name}」没有 v${r.version} 这个版本：编辑模式重新选一次`);
+    else if (r.state === "invalid") out.push(`「${r.name}」v${r.version} 的规则要改，改好之前这个模式不能回测和记账。${r.fixed ? `已有改好的 v${r.latest_version}，编辑模式换成它` : "先到战法库改好它，再编辑模式换成新版本，或把它移除"}`);
     else if (r.state === "disabled" && r.enabled) out.push(`「${r.name}」在战法库里停用了：回测和记账里这一条不参与`);
     else if (r.state === "stale") out.push(`「${r.name}」已经改到 v${r.latest_version}，模式用的还是 v${r.version}`);
   }
@@ -319,7 +380,9 @@ async function modesView(ctx: ServiceContext, tactics: Store, presets: Preset[],
     : { ...view, example };
   const store = await readModes(ctx);
   const settledRuns = await settleRunLists(ctx, store.runs, runHold, readModes);
-  const one = async (m: StoredMode): Promise<ModeView> => {
+  // 「正在记账」一次问齐,不逐个模式问
+  const booking = await userCoord(ctx).heldAmong([...store.modes, ...examples].filter((m) => store.books[m.id]).map((m) => bookHold(m.id)));
+  const one = (m: StoredMode): ModeView => {
     const latest = m.versions.at(-1)!;
     const runs = settledRuns[m.id] ?? [];
     const refs = refInfos(latest.spec, tactics, presets);
@@ -327,12 +390,12 @@ async function modesView(ctx: ServiceContext, tactics: Store, presets: Preset[],
     return {
       id: m.id, version: latest.version, name: latest.name, versions: m.versions, refs, problems: refProblems(refs),
       last_run: runs.at(-1) ?? null, run_count: runs.length, running: runs.some((r) => r.status === "running"),
-      book: book ? { ...book, updating: await userCoord(ctx).held(bookHold(m.id)) } : null,
+      book: book ? { ...book, updating: bookJobs.has(m.id) || booking.has(bookHold(m.id)) } : null,
     };
   };
   return {
-    modes: await Promise.all(store.modes.map(one)),
-    examples: await Promise.all(examples.map(async (m) => exampleView(await one(m), m.example))),
+    modes: store.modes.map(one),
+    examples: examples.map((m) => exampleView(one(m), m.example)),
     examples_updating: await userCoord(ctx).held(EXAMPLES_HOLD), examples_error: store.examples_error ?? null,
   };
 }
@@ -420,6 +483,7 @@ async function eraseFiles(ctx: ServiceContext, id: string): Promise<void> {
   const store = userStore(ctx.dataRoot);
   await store.files.removePrefix(`${RUNS_PREFIX}/${id}`);
   await store.docs.remove("tactic-book", id);
+  await store.docs.remove("tactic-book-redo", id);
 }
 
 /** 在回收区里彻底删除：不等到期，模式、回测记录和账本现在就删，恢复不了 */
@@ -485,10 +549,12 @@ async function toggle(ctx: ServiceContext, body: Json): Promise<void> {
     const have = store.books[id];
     if (!enabling) { if (have) have.enabled = false; return; }
     const same = have && have.start === start && have.capital === capital && have.commission_bps === commission && have.slippage_pct === slippage;
-    store.books[id] = same ? { ...have, enabled: true } : {
-      enabled: true, start, capital, commission_bps: commission, slippage_pct: slippage, enabled_at: new Date().toISOString(),
-      mode_version: null, as_of: null, days: null, equity: null, day_pnl: null, total_pnl: null, total_pnl_pct: null, position_pct: null, holdings: null,
-      updated_at: null, error: null, pending: null, notes: [], reset: null,
+    if (same) { store.books[id] = { ...have, enabled: true }; return; }
+    const conf = { enabled: true, start, capital, commission_bps: commission, slippage_pct: slippage, enabled_at: new Date().toISOString(), error: null, pending: null, notes: [] };
+    // 改了资金、费率或开始记账日：摘要先留着上一本的读数，和还没被换掉的账本文件一致，重算追上后一起换
+    store.books[id] = have ? { ...have, ...conf } : {
+      ...conf, mode_version: null, as_of: null, days: null, equity: null, day_pnl: null, total_pnl: null, total_pnl_pct: null, position_pct: null, holdings: null,
+      updated_at: null, reset: null,
     };
   });
   if (enabling) startBookAdvance(ctx, id, false);
@@ -769,6 +835,14 @@ export function panelTradingDays(ctx: ServiceContext, after: string | null, from
   return out.length || years.length ? out.sort() : null;
 }
 
+/** 点名要从头重算（页面上没有这个入口，接口才有） */
+const FULL_RESET = "手动重算，账本已从开始记账日重算";
+/** 重算没完成的提示里说明「页面上还是原来那本」的那半句；`bookGet` 靠它知道这句话已经说过了 */
+const OLD_BOOK_SHOWN = "下面显示的仍是重算前的账本";
+// 接着算只在行情没再更新时成立（每个交易日收盘后、晚间补数后快照都会变，变了就从头算），话里照实写
+const redoFailed = (reason: string, upTo: string | null = null): string =>
+  `按新规则或新数据的重算没完成，${OLD_BOOK_SHOWN}。原因：${reason}${upTo ? `。已经算到 ${upTo}，行情更新前再记会从这里接着算` : ""}`;
+
 const fingerprint = (mode: Json, b: Pick<BookSummary, "start" | "capital" | "commission_bps" | "slippage_pct">): string =>
   crypto.createHash("sha256").update(JSON.stringify({ mode, start: b.start, capital: b.capital, commission_bps: b.commission_bps, slippage_pct: b.slippage_pct })).digest("hex");
 
@@ -783,10 +857,25 @@ function summaryFromSim(sim: Json): Partial<BookSummary> {
  * 把一个模式的账本记到面板最后一天（`full` = 丢掉 state 从开始记账日重算）。
  * 模式、资金、费率、开始记账日任一变了（指纹对不上），同样不带 state 从头重算，并记下「规则变了，账本已从开始记账日重算」。
  * 一天一天往后记：每一步把上一步的 state 原样传回 Python，拿回那天的账本和次日计划存下来。
+ * 重算追上原来那本记到的日子之前不换掉它：进度另存一份（`tactic-book-redo`），中途没算成，原来的账本和摘要都还在；
+ * 下次规则、设置、记账程序和行情都没变就从存下的那天接着算，变了就作废从头算。
+ * 「该重算」一定下来就记到摘要上（`redo_due`），换成重算出来的账本才清：没算成的那次，下次不管还看不看得出原因都照样重算。
  */
 export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?: boolean; signal?: AbortSignal } = {}): Promise<BookOutcome> {
   const release: Release | null = await userCoord(ctx).tryHold(bookHold(id));
   if (!release) return { status: "busy", note: "账本正在更新" };
+  // 正在从头重算、盘上还是原来那本账时：要算到哪天才能换掉它。null = 照常落盘
+  let guard: string | null = null;
+  // 重算进度已经另存到哪天（行情没变时下次从这里接着算）；null = 没有存下的进度
+  let redoSaved: string | null = null;
+  // 行情是不是还是起算时那一份（变了的话存下的进度下次用不上，不许诺「接着算」）
+  let sameData: (() => Promise<boolean>) | null = null;
+  const keepOld = async (reason: string): Promise<BookOutcome> => {
+    const resumable = redoSaved !== null && sameData !== null && await sameData().catch(() => false);
+    const note = redoFailed(reason, resumable ? redoSaved : null);
+    await patchBook(ctx, id, { error: note, pending: null });
+    return { status: "error", note };
+  };
   try {
     const store = await readModes(ctx);
     const example = examples.find(m => m.id === id);
@@ -795,7 +884,7 @@ export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?
     if (!mode || !conf) return { status: "off", note: "模式不在了" };
     if (!conf.enabled) return { status: "off", note: "没有启用记账" };
     const version = mode.versions.at(-1)!;
-    const stop = async (reason: string): Promise<BookOutcome> => { await patchBook(ctx, id, { error: reason, updated_at: new Date().toISOString() }); return { status: "error", note: reason }; };
+    const stop = async (reason: string): Promise<BookOutcome> => { await patchBook(ctx, id, { error: reason, pending: null, updated_at: new Date().toISOString() }); return { status: "error", note: reason }; };
 
     const resolved = resolveMode(version.spec, await readStore(ctx), true);
     if (resolved.errors.length) return await stop(`账本没记：${resolved.errors.map((e) => e.message).join("；")}`);
@@ -814,41 +903,72 @@ export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?
     const bookSource = () => runProvenance(ctx, resolved.mode, { range: { start: conf.start, end: last },
       commission_bps: conf.commission_bps, slippage_pct: conf.slippage_pct, execution: "strict", oos_ratio: 0 });
     const source = await bookSource();
+    sameData = async () => (await bookSource()).snapshot === source.snapshot;
     let book = await readBook(ctx, id);
-    // 首次留存与现行重算分开。旧账本不倒填生成时间，不把事后回放当作事前记录。
+    // 摘要上「待重算」的记号（BookSummary.redo_due）：定下要重算就打上，这次没算成，下次凭它照样重算
+    let due = conf.redo_due ?? null;
+    const markDue = async (r: { at: string; reason: string }) => { if (!due) { due = r; await patchBook(ctx, id, { redo_due: r }); } };
+    // 没有账本文件：这次本来就是从开始记账日算起，落盘时留下的记号一起清
+    const fromScratch = !book;
+    // 当时留存的和现行重算的分开。旧账本不倒填生成时间，不把事后回放当作事前记录。
     const originals = book?.originals ?? {};
     if (book) for (const [day, snap] of Object.entries(book.days ?? {})) {
       if (isObj(snap.plan)) originals[day] ??= {
         plan: snap.plan, version: book.mode_version, fingerprint: book.fingerprint, recorded_at: null, source: "legacy",
       };
     }
+    // 当时记下的流水和当时留存的计划一样，重算不覆盖、不清掉
+    const kept = book?.kept ?? {};
+    // 今天留存的那一份当晚还能换：记的是今天、现在也还是今天，规则、设置和记账程序都没变
+    const openTonight = (day: string, first: Pick<FrozenPlan, "version" | "fingerprint" | "recorded_at" | "engine">) => {
+      const today = shanghaiDay();
+      return day === today && !!first.recorded_at && shanghaiDay(Date.parse(first.recorded_at)) === today
+        && first.version === version.version && first.fingerprint === print && first.engine === source.engine;
+    };
     let reset: BookSummary["reset"] | undefined;
+    // 盘上那本能给页面看的账本记到哪天（没有、或旧口径读不出来是 null）
+    let onDisk = book?.schema === BOOK_SCHEMA ? book.as_of : null;
     // 旁路数据晚到（龙虎榜、分钟线、分红明细）、面板因此把账本已经记过的日子重算过：那几天是按不全的数据记的
     const late = book?.as_of ? panelRederives(ctx).filter((e) => e.at > book!.updated_at && e.since <= book!.as_of!).map((e) => e.since).sort()[0] : undefined;
     const engineChanged = book && (staleState(book) || (book.engine && book.engine !== source.engine));
     // 同一天在服务外重建面板不会有 panelRederives 记录，也没有新交易日可推进。
     // 正常追加交易日仍接续旧状态。旧版示例没有签名，首次同步时补算一次。
     const batch = examples.some(m => m.id === id);
+    // 面板可能退回到更早的一天，那就算到面板最后一天为止。示例一次算完，失败时本来就不落盘
+    const guardOld = () => { guard = batch || !onDisk ? null : [onDisk, last].sort()[0]!; };
     const snapshotChanged = book?.as_of && (book.as_of > last ||
       (book.as_of === last && (batch || !!book.snapshot) && book.snapshot !== source.snapshot));
-    if (book && (opts.full || book.schema !== BOOK_SCHEMA || book.mode_version !== version.version || book.fingerprint !== print || late || engineChanged || snapshotChanged)) {
-      const whyReset = opts.full ? "手动重算，账本已从开始记账日重算"
+    if (book && (opts.full || book.schema !== BOOK_SCHEMA || book.mode_version !== version.version || book.fingerprint !== print || late || engineChanged || snapshotChanged || due)) {
+      const whyReset = opts.full ? FULL_RESET
         : book.schema !== BOOK_SCHEMA ? SCHEMA_RESET
-        : engineChanged ? "执行口径更新，按当前数据重算，首次留存的计划保留供核对"
+        : engineChanged ? "执行口径更新，按当前数据重算，当时留存的计划保留供核对"
         : book.mode_version !== version.version ? `${RESET_REASON}（模式从 v${book.mode_version} 改到 v${version.version}）`
         : book.start !== conf.start || book.capital !== conf.capital || book.commission_bps !== conf.commission_bps || book.slippage_pct !== conf.slippage_pct
           ? `${RESET_REASON}（初始资金、费率或开始记账日变了）`
         : book.fingerprint !== print ? `${RESET_REASON}（引用的战法启停变了）`
-        : !late ? "行情快照已更新，账本已从开始记账日重算，首次留存的计划保留供核对"
-        : `${late} 起的龙虎榜、分钟线或分红明细是后来才补到的（面板从那天起重算过），账本已从开始记账日按补齐后的数据重算`;
+        : late ? `${late} 起的龙虎榜、分钟线或分红明细是后来才补到的（面板从那天起重算过），账本已从开始记账日按补齐后的数据重算`
+        : snapshotChanged || !due ? "行情快照已更新，账本已从开始记账日重算，当时留存的计划保留供核对"
+        // 上面这些这会儿都看不出来：是之前定下要重算、还没算成的那一次，原因照当时记的
+        : due.reason;
       reset = { at: new Date().toISOString(), reason: whyReset };
-      book = null;
+      await markDue(reset);
+      guardOld();
+      // 上一次没算完的重算（时限到了、进程重启、中途出错）：规则、设置、记账程序和行情都没变，就从它存下的那天接着算
+      const redo = guard !== null ? await readRedo(ctx, id) : null;
+      if (redo && redo.schema === BOOK_SCHEMA && redo.mode_version === version.version && redo.fingerprint === print && !staleState(redo)
+        && redo.engine === source.engine && redo.snapshot === source.snapshot && redo.as_of && redo.as_of <= last) {
+        for (const [day, first] of Object.entries(redo.originals ?? {})) originals[day] ??= first;
+        for (const [day, first] of Object.entries(redo.kept ?? {})) kept[day] ??= first;
+        book = redo;
+        redoSaved = redo.as_of;
+      } else book = null;
     }
     const fresh = (): BookFile => ({
       schema: BOOK_SCHEMA, mode_id: id, fingerprint: print, mode_version: version.version, start: conf.start, capital: conf.capital,
       commission_bps: conf.commission_bps, slippage_pct: conf.slippage_pct, state: null, as_of: null, days: {}, steps: {}, calendar: [], updated_at: new Date().toISOString(),
     });
     let cur: BookFile = book ?? fresh();
+    const behind = () => guard !== null && (!cur.as_of || cur.as_of < guard);
     const trim = <T>(map: Record<string, T>) => {
       const dates = Object.keys(map).sort();
       for (const d of dates.slice(0, Math.max(0, dates.length - MAX_BOOK_DAYS))) delete map[d];
@@ -856,15 +976,32 @@ export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?
     const persist = async () => {
       if ((await bookSource()).snapshot !== source.snapshot) throw new Error("行情快照已变动，请刷新账本后继续");
       trim(cur.days); trim(cur.steps); trim(originals); cur.originals = originals; cur.engine = source.engine;
+      trim(kept); cur.kept = kept;
       cur.snapshot = source.snapshot;
       cur.updated_at = new Date().toISOString();
+      if (behind()) {
+        // 还没追上原来那本：进度另存，原来的账本和摘要不动
+        if (cur.as_of && cur.as_of !== redoSaved) {
+          await userStore(ctx.dataRoot).docs.put("tactic-book-redo", id, JSON.stringify(cur));
+          redoSaved = cur.as_of;
+        }
+        return;
+      }
       await userStore(ctx.dataRoot).docs.put("tactic-book", id, JSON.stringify(cur));
+      // 换成正式账本了，重算进度用不着了
+      if (reset) { await dropRedo(ctx, id); redoSaved = null; }
+      onDisk = cur.as_of;
+      guard = null;
       const sim = cur.as_of ? cur.days[cur.as_of] : undefined;
       await patchBook(ctx, id, {
         ...(sim ? summaryFromSim(sim) : { as_of: null, days: null, equity: null, day_pnl: null, total_pnl: null, total_pnl_pct: null, position_pct: null, holdings: null }),
         snapshot: cur.snapshot, engine: source.engine, rule: source.rule,
-        mode_version: cur.mode_version, updated_at: cur.updated_at, ...(reset ? { reset } : {}),
+        mode_version: cur.mode_version, updated_at: cur.updated_at,
+        // 重算出来的账本换上去了：「没算成、下面还是原来那本」那句话跟着清掉，不等整趟记完（后面几天再没记成，是另一句「没记完」）
+        ...(reset ? { reset, error: null, pending: null } : {}),
+        ...(due && (reset || fromScratch) ? { redo_due: null } : {}),
       });
+      if (reset || fromScratch) due = null;
     };
 
     let retried = false;
@@ -893,7 +1030,14 @@ export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?
         if (!sim || !asOf) { failed = "账本输出里没有截至日"; break; }
         // 这一步推进的每一天各留一条流水（一步可能推进好几天）
         for (const step of Array.isArray(r.result.steps) ? (r.result.steps as unknown[]) : []) {
-          if (isObj(step) && typeof step.date === "string" && DAY_RE.test(step.date)) cur.steps[step.date] = step;
+          if (!isObj(step) || typeof step.date !== "string" || !DAY_RE.test(step.date)) continue;
+          cur.steps[step.date] = step;
+          // 行情最新的这一天：这一行是当时记下的，留一份（更早的日子是这次回放出来的，不算）
+          if (step.date !== last) continue;
+          const first = kept[step.date];
+          if (!first || (openTonight(step.date, first) && stepFacts(first.step) !== stepFacts(step))) kept[step.date] = {
+            step, version: version.version, fingerprint: print, recorded_at: new Date().toISOString(), snapshot: source.snapshot, engine: source.engine,
+          };
         }
         // 节假日（没有面板日历时的退路）：Python 落回之前的交易日，这一步没有新的一天
         if (cur.as_of && asOf <= cur.as_of) continue;
@@ -911,7 +1055,8 @@ export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?
             };
           }
         }
-        if (isObj(rest.plan)) originals[asOf] ??= {
+        const planned = originals[asOf];
+        if (isObj(rest.plan) && (!planned || (openTonight(asOf, planned) && JSON.stringify(planned.plan) !== JSON.stringify(rest.plan)))) originals[asOf] = {
           plan: rest.plan, version: version.version, fingerprint: print, recorded_at: new Date().toISOString(),
           source: asOf === last ? "latest" : "replay", snapshot: source.snapshot, engine: source.engine,
         };
@@ -921,34 +1066,92 @@ export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?
       if (mismatch) {
         retried = true;
         reset = { at: new Date().toISOString(), reason: "账本状态和现在的规则或面板对不上，已从开始记账日重算（预设战法、回测程序更新过，或回补了更早的行情，都会这样）" };
+        await markDue(reset);
+        guardOld();
+        // 存下的重算进度和这份状态是一路的，一起作废
+        await dropRedo(ctx, id);
+        redoSaved = null;
         cur = fresh();
         continue;
       }
+      if (behind()) return await keepOld(failed ?? `只算到 ${cur.as_of ?? "开始记账日之前"}，没到原来那本记到的 ${guard}`);
       // 示例批量计算只有一次调用，失败时不能拿未完成的空账本覆盖上一份有效记录。
       if (batch && failed) return await stop(`账本没记完：${failed}`);
       await persist();
       if (failed) return await stop(`账本没记完：${failed}`);
       break;
     }
+    // 没走重算的这次也顺手清掉留下的重算进度（当时要重算的原因后来不成立了，那份进度再也用不上）
+    if (!reset) await dropRedo(ctx, id);
     await patchBook(ctx, id, { error: null, pending: null, notes: resolved.notes });
     return { status: "ok", note: cur.as_of ? `「${version.name}」账本记到 ${cur.as_of}` : `「${version.name}」开始记账日之后还没有交易日`, as_of: cur.as_of };
   } catch (e) {
     const reason = e instanceof Error ? redact(e.message, 200) : "账本没记成";
-    try { await patchBook(ctx, id, { error: reason, updated_at: new Date().toISOString() }); } catch { /* 摘要没写上：下一次更新会再写 */ }
+    if (guard !== null) return await keepOld(reason).catch((): BookOutcome => ({ status: "error", note: redoFailed(reason) }));
+    try { await patchBook(ctx, id, { error: reason, pending: null, updated_at: new Date().toISOString() }); } catch { /* 摘要没写上：下一次更新会再写 */ }
     return { status: "error", note: reason };
   } finally { await release().catch(() => { /* 占位到期自己会放 */ }); }
 }
 
 const bookJobs = new Map<string, Promise<void>>();
-/** 页面触发的账本更新（启用记账、改了规则、手动重算）：后台跑，立即返回。已经在更新就不起第二个 */
+/** 账本在记的时候又来的请求：记完再跑一次。来多少次都只补一次，有一次要从头重算就从头重算 */
+const bookAgain = new Map<string, { ctx: ServiceContext; full: boolean }>();
+/** 同一本账正被别处记着（后台进程的定时任务）时，页面触发的更新隔多久再看一次、最多看几次（约 5 分钟） */
+export const bookBusyRetry = { everyMs: 3000, times: 100 };
+/** 等别处放手再记：这次请求可能带着刚改的规则，不能因为撞上别处在记就丢掉 */
+async function advanceWhenFree(ctx: ServiceContext, id: string, full: boolean): Promise<void> {
+  for (let i = 0; ; i++) {
+    const outcome = await advanceBook(ctx, id, { full });
+    if (outcome.status !== "busy") return;
+    if (i >= bookBusyRetry.times) {
+      // 等不到别处放手：点名的从头重算不能就这么丢了，记到摘要上，下一次记账（定时任务、再点一次）照样重算。
+      // 改了规则或设置的不用记：账本文件和现在的对不上，下一次自己看得出来
+      if (full) await mutate(ctx, (store) => {
+        const b = store.books[id];
+        if (b && !b.redo_due) store.books[id] = { ...b, redo_due: { at: new Date().toISOString(), reason: FULL_RESET } };
+      }).catch(() => undefined);
+      return;
+    }
+    await new Promise<void>((resolve) => { setTimeout(resolve, bookBusyRetry.everyMs).unref(); });
+  }
+}
+/** 页面触发的账本更新（启用记账、改了规则、手动重算）：后台跑，立即返回。已经在更新就等它结束再接着跑一次 */
 function startBookAdvance(ctx: ServiceContext, id: string, full: boolean): void {
-  if (bookJobs.has(id)) return;
-  const job = advanceBook(ctx, id, { full }).then(() => undefined, () => undefined).finally(() => { bookJobs.delete(id); });
+  if (bookJobs.has(id)) {
+    bookAgain.set(id, { ctx, full: full || !!bookAgain.get(id)?.full });
+    return;
+  }
+  const job = advanceWhenFree(ctx, id, full).then(() => undefined, () => undefined).finally(() => {
+    bookJobs.delete(id);
+    const again = bookAgain.get(id);
+    bookAgain.delete(id);
+    if (again) startBookAdvance(again.ctx, id, again.full);
+  });
   bookJobs.set(id, job);
 }
-/** 等本进程里后台的账本更新收尾（测试用） */
+/** 等本进程里后台的账本更新收尾，连同接着补跑的那次（测试用） */
 export async function tacticModesIdle(): Promise<void> {
   while (bookJobs.size) await Promise.allSettled([...bookJobs.values()]);
+}
+
+/** 上海时区的日子 */
+const shanghaiDay = (at = Date.now()): string => new Date(at + 8 * 3600_000).toISOString().slice(0, 10);
+
+/**
+ * 一天流水里的事实：总资产、现金、持有只数，买了卖了什么（代码、股数、价格）、哪几只没买成、分红。
+ * 句子的写法（没买成的原因、风控说明怎么措辞）不算：只有这些事实不一样，才说「和当时记下的不一样」。
+ */
+export function stepFacts(step: Json): string {
+  const cents = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v * 100) : null);
+  const price = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v * 10000) : null);
+  const rows = (v: unknown, pick: (r: Json) => unknown[]) => (Array.isArray(v) ? v.filter(isObj).map((r) => JSON.stringify(pick(r))).sort() : []);
+  return JSON.stringify([
+    cents(step.equity), cents(step.cash), typeof step.holdings === "number" ? step.holdings : null,
+    rows(step.buys_list, (b) => [b.code, b.strategy ?? null, b.shares ?? null, price(b.price)]),
+    rows(step.sells_list, (s) => [s.code, s.shares ?? null, price(s.price)]),
+    rows(step.skipped_list, (k) => [k.code, k.strategy ?? null, k.status ?? null]),
+    rows(step.dividends_list, (d) => [d.code, cents(d.cash)]),
+  ]);
 }
 
 /** 逐日流水表里的一行：资金曲线的一个点，加当天买了几笔、卖了几笔、几只没买成、分红多少、有没有触发风控 */
@@ -960,11 +1163,12 @@ function stepRow(step: Json): Json {
 
 async function bookGet(ctx: ServiceContext, body: Json) {
   const id = modeId(body.id);
-  const conf = (await readModes(ctx)).books[id];
+  const store = await readModes(ctx);
+  const conf = store.books[id];
   const example = conf && examples.find(m => m.id === id && m.example.key === MINUTE_EXAMPLE_KEY);
   let unavailable = false;
   if (example) {
-    const status = await cachedPy(ctx, "panel_status", { timeoutMs: QUICK_TIMEOUT_MS });
+    const status = await servedPy(ctx, "panel_status", { timeoutMs: QUICK_TIMEOUT_MS });
     unavailable = !!exampleHistoryProblems(status.ok ? status.result : {})[example.example.key];
   }
   if (!conf || unavailable) return { book: null, dates: [] as string[], date: null, sim: null, steps: [] as Json[], step: null, calendar: [] as string[], full_dates: [] as string[] };
@@ -986,16 +1190,58 @@ async function bookGet(ctx: ServiceContext, body: Json) {
         && original.engine === book.engine && original.source !== "legacy" && !!book.days[d]?.plan,
       changed: !!book.days[d]?.plan && JSON.stringify(original.plan) !== JSON.stringify(book.days[d]?.plan) };
   };
+  // 当时记下的流水和现在账本里那一天对一下：事实一样是 same，不一样是 changed（改过规则、行情更正过、记账程序升级后重算出来的）
+  const keptOf = (d: string) => {
+    const first = book?.kept?.[d], now = book?.steps?.[d];
+    if (!first || !book || !isObj(first.step)) return null;
+    return { first, same: !!now && stepFacts(first.step) === stepFacts(now) };
+  };
+  const keptDay = (d: string | null) => {
+    const k = d ? keptOf(d) : null;
+    if (!k || !book) return null;
+    const { first, same } = k;
+    return {
+      version: first.version, recorded_at: first.recorded_at, same,
+      // 规则版本、引用的战法、资金费率和开始记账日都和现在这本一样：不一样就只能是行情更正或记账程序更新
+      same_rules: first.fingerprint === book.fingerprint && first.version === book.mode_version,
+      same_engine: !first.engine || !book.engine || first.engine === book.engine,
+      // 一样的时候页面用不着那一份原件，不带
+      ...(same ? {} : { step: first.step }),
+    };
+  };
   // 必须是日历上相邻的交易日，避免缺一天流水时错位归因。
   const index = date ? book?.calendar?.indexOf(date) ?? -1 : -1;
+  const before = index > 0 ? book?.calendar[index - 1] : undefined;
+  const prior = frozen(before);
+  // 盘上这本是按别的规则版本、别的资金、费率或开始记账日记的（改完还没重算出来：行情还没到开始记账日、
+  // 撞上别处在记没等到）：页面据此写明这还是原来那本。重算没完成的提示里已经说过的不重复；系统示例由程序统一更新，不报
+  const current = store.modes.find((m) => m.id === id)?.versions.at(-1) ?? null;
+  const latest = current?.version ?? null;
+  const otherSettings = !!book && (book.start !== conf.start || book.capital !== conf.capital || book.commission_bps !== conf.commission_bps || book.slippage_pct !== conf.slippage_pct);
+  const said = !!conf.error?.includes(OLD_BOOK_SHOWN);
+  // 规则版本和设置都没变、账本却要从开始记账日重算而还没算成的：摘要上留着「待重算」的记号，
+  // 或引用的战法在战法库里停用、恢复了（和记账时同一个指纹，对不上下一次记账就会重算）
+  let redo = false;
+  if (book?.as_of && current && !said && book.mode_version === latest && !otherSettings) {
+    redo = !!conf.redo_due;
+    if (!redo && conf.enabled) {
+      const resolved = resolveMode(current.spec, await readStore(ctx), true);
+      redo = !resolved.errors.length && fingerprint(resolved.mode, conf) !== book.fingerprint;
+    }
+  }
+  const outdated = !!book?.as_of && latest !== null && !said && (book.mode_version !== latest || otherSettings || redo);
   return {
-    book: { ...conf, updating: await userCoord(ctx).held(bookHold(id)) }, dates, date,
+    ...(outdated && book ? { outdated: { mode_version: book.mode_version, settings: otherSettings, ...(redo ? { redo: true as const } : {}) } } : {}),
+    book: { ...conf, updating: bookJobs.has(id) || await userCoord(ctx).held(bookHold(id)) }, dates, date,
     sim: date && book ? book.days[date] ?? null : null,
-    steps: book ? stepDates.map((d) => stepRow(book.steps[d]!)) : [],
+    steps: book ? stepDates.map((d) => { const k = keptOf(d); return k ? { ...stepRow(book.steps[d]!), kept: k.same ? "same" : "changed" } : stepRow(book.steps[d]!); }) : [],
     step: date && book ? book.steps?.[date] ?? null : null,
+    kept: keptDay(date),
     calendar: book?.calendar ?? [], full_dates: full,
     legacy: !!book && (staleState(book) || !book.engine),
-    original: frozen(date ?? undefined), prior: frozen(index > 0 ? book?.calendar[index - 1] : undefined),
+    original: frozen(date ?? undefined),
+    // paired：上一交易日的计划和这一天的流水都是当时留下的同一套，账本后来重算过也照样能核对
+    prior: prior && { ...prior, ...(book && date && before && keptPair(book, date, before) ? { paired: true as const } : {}) },
   };
 }
 
@@ -1072,6 +1318,17 @@ export async function tacticModeBooksJob(j: Pick<JobContext, "ctx" | "signal"> &
   return { messages: [], note: notes.join("；") || "没有要记的账本" };
 }
 
+/**
+ * 夜里数据补齐之后把模拟账本补记一遍（tactics.ts 的 booksAfterNight），次日计划在第二天开盘前就按齐的数据算好。不推送消息。
+ * 做的就是「模式账本更新」那一套，排进后台大活的队（heavy_slot.ts），不和复盘补数同时跑。没记成的原因写在账本上，第二天 17:45 照常再记。
+ * 同一晚又起了一趟回补（上一趟有一类没补成，隔 10 分钟重试）：等它做完再记，不然账本会当成「还在取」。
+ */
+export async function tacticBooksTonight(j: Pick<JobContext, "ctx" | "signal"> & { day?: string }): Promise<void> {
+  const until = Date.now() + tacticsLimits.nightBooksMs;
+  while (Date.now() < until && await sideRunning(j.ctx)) await new Promise<void>((resolve) => { setTimeout(resolve, tacticsLimits.nightBooksWaitMs).unref(); });
+  await inHeavySlot(() => tacticModeBooksJob(j), j.ctx);
+}
+
 // 回测使用滚动一年，示例账本从首次使用时最近 20 个交易日起算，此后保留起点。
 // 独占一个调度锁，串行预跑，给用户手动回测留一个并发位。同快照、同规则复用报告。
 // 页面请求只发起同步。定时任务传入取消信号，等待结果并把失败交给调度器重试。
@@ -1121,8 +1378,9 @@ async function syncExamples(ctx: ServiceContext, signal?: AbortSignal): Promise<
           if (done.provenance?.snapshot !== source.snapshot) throw new Error("行情快照已变动，请重新同步");
         }
         sources.set(id, source);
-        if (!store.books[id]) {
-          const { capital, commission_bps, slippage_pct } = exampleSettings;
+        const { capital, commission_bps, slippage_pct } = exampleSettings;
+        const had = store.books[id];
+        if (!had) {
           await mutate(ctx, s => {
             s.books[id] ??= {
               enabled: true, start, capital, commission_bps, slippage_pct, enabled_at: new Date().toISOString(),
@@ -1130,10 +1388,17 @@ async function syncExamples(ctx: ServiceContext, signal?: AbortSignal): Promise<
               total_pnl_pct: null, position_pct: null, holdings: null, updated_at: null, error: null, pending: null, notes: [], reset: null,
             };
           });
+        } else if (had.capital !== capital || had.commission_bps !== commission_bps || had.slippage_pct !== slippage_pct) {
+          // 示例账本的资金和费率跟着示例的设置走：设置改了，账本按新设置从原来的开始记账日重算，页面写的设置和账本里的数字才是一回事。
+          // 先记上「待重算」：这次没算成，下面那句「账本已记到」也不会把它跳过去
+          await mutate(ctx, s => {
+            const b = s.books[id];
+            if (b) s.books[id] = { ...b, capital, commission_bps, slippage_pct, redo_due: b.redo_due ?? { at: new Date().toISOString(), reason: EXAMPLE_SETTINGS_RESET } };
+          });
         }
       } catch (e) { errors.push(version.name + " · " + redact(e instanceof Error ? e.message : "更新失败", 200)); }
     }
-    // 先显示各模式回测，再补各自的逐日持仓、计划与首次留存。
+    // 先显示各模式回测，再补各自的逐日持仓、计划与当时留存的那一份。
     const books = (await readModes(ctx)).books;
     for (const { id, versions } of examples) {
       if (signal?.aborted) throw new Error("已取消");
@@ -1141,7 +1406,7 @@ async function syncExamples(ctx: ServiceContext, signal?: AbortSignal): Promise<
       const source = sources.get(id);
       if (!book || !source) continue;
       if (book.snapshot === source.snapshot && book.engine === source.engine && book.rule === source.rule
-        && book.as_of === last && !book.error && !book.pending) {
+        && book.as_of === last && !book.error && !book.pending && !book.redo_due) {
         notes.push(`「${versions[0]!.name}」账本已记到 ${last}`);
         continue;
       }
@@ -1197,4 +1462,4 @@ tacticsModeHooks.view = modesView;
 tacticsModeHooks.act = modesAction;
 tacticsModeHooks.trash = modeTrashItems;
 tacticsModeHooks.sweep = async (ctx) => { await sweepModeTrash(ctx); };
-tacticsModeHooks.books = (j) => tacticModeBooksJob(j);
+tacticsModeHooks.books = tacticBooksTonight;

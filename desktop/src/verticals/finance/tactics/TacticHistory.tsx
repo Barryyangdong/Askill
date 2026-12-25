@@ -1,6 +1,11 @@
-/** 系统固定区间的单战法回测。和个人最近一次回测分开，不替换或补齐用户报告。 */
+/**
+ * 系统固定区间的单战法回测。和个人最近一次回测分开，不替换或补齐用户报告。
+ *
+ * 在架的预设多数为正，是因为条件就是照这段行情挑出来的（docs/handoff/tactic-history.md：几轮筛选前后试过一千四百多组），
+ * 不是战法好用的证据。所以这里的读数只陈述：不数「几条为正」，不标红绿，不按收益高低排，来历写在数字旁边。
+ */
 import { useId, useMemo, useState } from "react";
-import { fmtPct, listedPresets, LOW_SAMPLE_N, toneOf, type PresetTactic, type RunSettings, type StrategyRef } from "@/lib/tactics";
+import { fmtPct, listedPresets, LOW_SAMPLE_N, type PresetTactic, type RunSettings, type StrategyRef } from "@/lib/tactics";
 import { dailyAllowance } from "./allocation";
 import archive from "./tacticHistory.json";
 import "./tacticHistory.css";
@@ -8,6 +13,8 @@ import "./tacticHistory.css";
 type Result = (typeof archive.presets)[keyof typeof archive.presets];
 const fixed = new Map(Object.entries(archive.presets));
 export const comparisonPeriod = `${archive.start} 至 ${archive.end}`;
+/** 挑条件时看过的行情到哪天为止。之后的行情没参与挑选 */
+export const tunedThrough = archive.end;
 export const comparisonSettings: RunSettings = {
   range: { start: archive.start, end: archive.end },
   execution: "strict", ex_right: "adjust",
@@ -39,20 +46,15 @@ export function presetResult(p: PresetTactic): Result | undefined {
   return r;
 }
 
-/** 同一条规则的独立年度、固定区间及滑点复测。近期表现单列，不参与排序复核。 */
+/** 在架战法和各自的系统回测。没有要留意的（数据齐、笔数够、不靠个别几笔）排前面，没挑过条件的原始规则排最后做对照；收益高低不参与排序。 */
 export function comparisonRows(presets: readonly PresetTactic[], refs?: readonly StrategyRef[]) {
   return listedPresets(presets, refs).map(preset => {
     const result = presetResult(preset);
-    const positive = !!result && result.return_pct > 0;
-    const checks = result?.checks;
-    const reviewed = !!(preset.experimental && positive && checks &&
-      [checks.previous, checks.current, checks.stress].every(c => c.return_pct > 0 && c.closed > 0));
-    // 优先展示不依赖个别成交、有完整数据的跨期实验，不按单年最高收益推荐。
-    const order = !result ? 6 : reviewed ? Number(!!historyCaution(result) || result.checks.previous.partial)
-      : (positive ? 2 : 4) + Number(result.partial || result.closed < LOW_SAMPLE_N);
-    return { preset, result, positive, reviewed, order };
+    const order = !result ? 4 : (preset.experimental ? 0 : 2) + Number(!!historyCaution(result) || result.checks.previous.partial);
+    return { preset, result, order };
   }).sort((a, b) => a.order - b.order || Number(!!b.result?.baseline_id) - Number(!!a.result?.baseline_id));
 }
+export type ComparisonRow = ReturnType<typeof comparisonRows>[number];
 
 export function historyCaution(r: Result) {
   if (r.partial) return r.checks.recent.return_pct < 0 ? "部分缺数 · 近 3 月亏损" : "部分缺数";
@@ -74,7 +76,7 @@ function geometry(curve: number[], reference: number[] = []) {
 
 export function HistorySpark({ result }: { result: Result }) {
   const g = useMemo(() => geometry(result.curve), [result]);
-  return <span className={`tch-spark num ${toneOf(result.return_pct)}`}>
+  return <span className="tch-spark num">
     <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
       <path d={`M0,${g.zero}H1000`} className="tch-base"/>
       <path d={g.line} className="tch-line"/>
@@ -96,12 +98,12 @@ function HistoryCurve({ result }: { result: Result }) {
   return <div className="tch-curve num">
     <div className="tch-range">
       <span>累计收益曲线</span>
-      <span>{date} {!original && <b className={toneOf(value)}>{fmtPct(value, 2, true)}</b>}</span>
+      <span>{date} {!original && <b>{fmtPct(value, 2, true)}</b>}</span>
     </div>
     {original && <div className="tch-pair">
-      <span>{result.name} <b className={toneOf(value)}>{fmtPct(value, 2, true)}</b></span>
+      <span>{result.name} <b>{fmtPct(value, 2, true)}</b></span>
       <button type="button" aria-pressed={compare} onClick={() => setCompare(c => !c)}>
-        {compare ? <>原版 · {original.name} <b className={toneOf(original.curve[i])}>{fmtPct(original.curve[i], 2, true)}</b></>
+        {compare ? <>原版 · {original.name} <b>{fmtPct(original.curve[i], 2, true)}</b></>
           : "对照原版 · " + original.name}
       </button>
     </div>}
@@ -157,8 +159,9 @@ export function TacticHistory({ result: r, experimental, note, settings, onSetti
   const aligned = alignedSettings(settings);
   return <section className="tch-history" aria-label="预设战法历史回测">
     <div className="tch-heading"><strong>系统回测</strong><span>固定区间 · {archive.dates.length} 个交易日</span></div>
+    <p>{experimental ? "条件照这段行情挑过，收益偏高，不能当成以后的预期。" : "原始规则，没照历史挑过条件。"}</p>
     <dl className="tch-stats">
-      <div><dt>累计收益</dt><dd className={toneOf(r.return_pct)}>{fmtPct(r.return_pct, 2, true)}</dd></div>
+      <div><dt>累计收益</dt><dd>{fmtPct(r.return_pct, 2, true)}</dd></div>
       <div><dt>最大回撤</dt><dd>{fmtPct(r.max_drawdown_pct)}</dd></div>
       <div><dt>已平仓</dt><dd>{r.closed} 笔</dd></div>
       <div><dt>平均仓位</dt><dd>{fmtPct(r.avg_position_pct, 1)}</dd></div>
@@ -171,7 +174,7 @@ export function TacticHistory({ result: r, experimental, note, settings, onSetti
           recent: "近 3 个月", stress: "滑点 " + p.slippage_pct + "%" }[key];
         return <div key={key} title={p.start + " 至 " + p.end + " · 平仓 " + c.closed + " 笔"}>
           <dt>{label}</dt>
-          <dd className={toneOf(c.return_pct)}>{fmtPct(c.return_pct, 2, true)}</dd>
+          <dd>{fmtPct(c.return_pct, 2, true)}</dd>
           <small>{c.signal_days} 个信号日{c.partial && " · 缺数"}</small>
         </div>;
       })}
@@ -179,8 +182,8 @@ export function TacticHistory({ result: r, experimental, note, settings, onSetti
     {r.return_pct > 0 && r.top_trade_pp >= r.return_pct / 2 &&
       <p className="text-warn">盈利集中，最大一笔贡献 {r.top_trade_pp.toFixed(2)} 个百分点。</p>}
     <div className="tch-split num">
-      <span>前 {100 - last}% 交易日 <b className={toneOf(r.first_pct)}>{fmtPct(r.first_pct, 2, true)}</b></span>
-      <span>后 {last}% 交易日 <b className={toneOf(r.last_pct)}>{fmtPct(r.last_pct, 2, true)}</b></span>
+      <span>前 {100 - last}% 交易日 <b>{fmtPct(r.first_pct, 2, true)}</b></span>
+      <span>后 {last}% 交易日 <b>{fmtPct(r.last_pct, 2, true)}</b></span>
     </div>
     {r.closed < LOW_SAMPLE_N && <p className="text-warn">平仓不足 {LOW_SAMPLE_N} 笔，样本少。</p>}
     {r.partial && <p className="text-warn">{r.missing ? `${r.missing} 条个股日数据不完整` : "部分条件或行情缺失"}，按可用数据模拟。</p>}
@@ -189,11 +192,10 @@ export function TacticHistory({ result: r, experimental, note, settings, onSetti
         <summary>严格执行 · 佣金万 {archive.commission_bps} · 滑点 {archive.slippage_pct}%</summary>
         <p>每天最多用前一日总资产的 {dailyAllowance(r.default_hold)} 新开仓，按委托数均分。模式会按你设置的仓位重新计算。</p>
         <p>年度和近 3 个月各自从空仓起算。双倍滑点沿用上方 12 个月。信号日只计实际买入对应的选股日。</p>
-        <p>年度与近 12 个月区间有重叠，不能当作独立验证。</p>
+        <p>年度与近 12 个月区间有重叠{experimental && "，前后两段和近 3 个月也都在挑条件时看过的行情里"}，不能当作独立验证。</p>
         <p>后段从 {archive.split_date} 开始，持仓延续。{note}</p>
       </details>
       {canCompare(first, end) && onSettings && <button type="button" disabled={aligned} onClick={() => onSettings(comparisonSettings)}>{aligned ? "已沿用系统设置" : "沿用系统回测设置"}</button>}
     </div>
-    {experimental && <p className="text-3">规则经过历史筛选，分段收益也可能受筛选影响。</p>}
   </section>;
 }

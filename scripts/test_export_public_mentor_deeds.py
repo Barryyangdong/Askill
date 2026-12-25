@@ -1,8 +1,12 @@
 import json
 import runpy
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mentor_data_common import Names  # noqa: E402
 
 exporter = runpy.run_path(str(Path(__file__).with_name("export_public_mentor_deeds.py")))
 SHA = "a" * 64
@@ -92,6 +96,16 @@ class ExportPublicDeedsTest(unittest.TestCase):
                 if path.name == "posts.jsonl":
                     self.assertTrue(row["source_url"].startswith("https://"))
                     self.assertLessEqual(len(row["text"]), 161)
+
+    def test_published_names_are_the_ones_used_that_day(self):
+        """name_that_day follows the name table: a corrected date there has to reach these rows too."""
+        names = Names(all_names_path=Path("/nonexistent"))
+        repo = Path(__file__).resolve().parents[1] / "knowledge" / "mentors" / "deeds"
+        for path in [*repo.glob("*/trades.jsonl"), *repo.glob("*/positions.jsonl")]:
+            for row in read(path):
+                known = names.name_on(row["code"], row["date"]) if row.get("code") else None
+                if known:
+                    self.assertEqual(row.get("name_that_day"), known, (path.parent.name, path.name, row))
 
 
 if __name__ == "__main__":

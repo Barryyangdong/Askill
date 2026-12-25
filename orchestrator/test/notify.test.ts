@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import {
   checkWebhookUrl, dingtalkSign, feishuSign, inQuietHours, localClock, maskWebhookUrl, messageText, notifyAction, notifyOverview,
-  scrubSecrets, tick, uiBase, validateSchedule, type GateResult, type JobContext, type JobResult, type ScheduleDef,
+  scrubSecrets, tick, uiBase, validateSchedule, webhookKindOf, type GateResult, type JobContext, type JobResult, type ScheduleDef,
 } from "../src/notify.ts";
 import { ServiceError, type ServiceContext } from "../src/service.ts";
 import { UI_PORT } from "../src/brand.ts";
@@ -273,13 +273,14 @@ test("设置文件仅当前用户可读;接口只回显打码地址,不回显签
   } finally { clean(ctx); }
 });
 
-test("发送测试:飞书带秒级时间戳与签名;钉钉签名拼在地址上;失败原因去掉地址", async () => {
+test("发送测试:飞书带秒级时间戳与签名;钉钉签名拼在地址上;失败原因去掉地址;每个机器人记着上次发到没有", async () => {
   const ctx = tmpCtx();
   try {
     const h = harness();
     await notifyAction(ctx, "webhooks/add", { kind: "feishu", url: FEISHU, secret: "SECsupersecret999" }, { def: h.def });
     await notifyAction(ctx, "webhooks/add", { kind: "dingtalk", url: DING, secret: "SECdingsecret0001" }, { def: h.def });
     const hooks = (await notifyOverview(ctx, { def: h.def })).settings.webhooks;
+    assert.deepEqual([hooks[0]!.last_ok_at, hooks[0]!.last_error], [null, null], "还没发过");
     const calls: { url: string; body: Record<string, unknown> }[] = [];
     const deps = { fetch: fakeFetch(calls), sleep: async () => undefined };
     assert.deepEqual(await notifyAction(ctx, "test", { channel: hooks[0]!.id }, { def: h.def, deps }), { channel: "飞书", ok: true });
@@ -293,6 +294,8 @@ test("发送测试:飞书带秒级时间戳与签名;钉钉签名拼在地址上
     assert.equal(u.searchParams.get("access_token"), "abcdef0123456789abcdef");
     assert.match(u.searchParams.get("timestamp")!, /^\d{13}$/);
     assert.equal(encodeURIComponent(u.searchParams.get("sign")!), dingtalkSign("SECdingsecret0001", Number(u.searchParams.get("timestamp"))));
+    const sent = (await notifyOverview(ctx, { def: h.def })).settings.webhooks[0]!;
+    assert.ok(sent.last_ok_at && !sent.last_error, "发到了:记下时间");
     // 平台回错误码:不重试,原因里没有地址和密钥
     const bad = await notifyAction(ctx, "test", { channel: hooks[0]!.id }, {
       def: h.def, deps: { fetch: fakeFetch(calls, () => ({ status: 200, body: { code: 19021, msg: `sign match fail ${FEISHU}` } })), sleep: async () => undefined },
@@ -300,10 +303,41 @@ test("发送测试:飞书带秒级时间戳与签名;钉钉签名拼在地址上
     assert.equal(bad.ok, false);
     assert.match(bad.error, /19021/);
     assert.doesNotMatch(bad.error, /0123abcd|feishu\.cn/);
+    const failed = (await notifyOverview(ctx, { def: h.def })).settings.webhooks[0]!;
+    assert.equal(failed.last_ok_at, sent.last_ok_at, "没发到:上次发到的时间留着");
+    assert.match(failed.last_error!, /19021/);
+    assert.doesNotMatch(failed.last_error!, /0123abcd|feishu\.cn/);
     // 网络错误 / 5xx 重试 3 次
     const before = calls.length;
     await notifyAction(ctx, "test", { channel: hooks[0]!.id }, { def: h.def, deps: { fetch: fakeFetch(calls, () => ({ status: 502, body: {} })), sleep: async () => undefined } });
     assert.equal(calls.length - before, 3);
+  } finally { clean(ctx); }
+});
+
+test("加群机器人:贴地址自动认是哪一家;认不出来的说清楚该检查什么;旧设置里的机器人(含钉钉)升级后照常在", async () => {
+  const ctx = tmpCtx();
+  try {
+    const h = harness();
+    assert.deepEqual([webhookKindOf(FEISHU), webhookKindOf(` ${WECOM} `), webhookKindOf(DING), webhookKindOf("https://example.com/x")], ["feishu", "wecom", "dingtalk", null]);
+    // 不给 kind:按地址认
+    const added = await notifyAction(ctx, "webhooks/add", { url: WECOM }, { def: h.def }) as Awaited<ReturnType<typeof notifyOverview>> & { added: string };
+    assert.deepEqual(added.settings.webhooks.map((x) => [x.id, x.kind, x.kind_label]), [[added.added, "wecom", "企业微信"]]);
+    await assert.rejects(notifyAction(ctx, "webhooks/add", { url: "https://example.com/x" }, { def: h.def }), /^Error: 这不像飞书、企业微信或钉钉群机器人的地址，检查一下是不是复制全了$/);
+    await assert.rejects(notifyAction(ctx, "webhooks/add", { kind: "slack", url: DING }, { def: h.def }), /只接飞书、企业微信和钉钉/);
+    await assert.rejects(notifyAction(ctx, "webhooks/add", { url: "  " }, { def: h.def }), /贴进来/);
+    await assert.rejects(notifyAction(ctx, "settings", { cooldown_min: 5 }, { def: h.def }), /不认识的字段/);
+    // 旧版存下的设置:钉钉照常在,认不得的旧字段(推送间隔)读到就放下,不报文件损坏
+    const file = path.join(ctx.dataRoot, "notify", "settings.json");
+    const saved = JSON.parse(fs.readFileSync(file, "utf8")) as { webhooks: unknown[]; cooldown_min?: number };
+    saved.webhooks.push({ id: "old-ding", kind: "dingtalk", url: DING, label: "旧的", enabled: true });
+    saved.cooldown_min = 30;
+    fs.writeFileSync(file, JSON.stringify(saved));
+    const ov = await notifyOverview(ctx, { def: h.def });
+    assert.deepEqual(ov.settings.webhooks.map((x) => [x.id, x.kind_label, x.label, x.enabled]), [[added.added, "企业微信", "", true], ["old-ding", "钉钉", "旧的", true]]);
+    assert.equal("cooldown_min" in ov.settings, false);
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    assert.deepEqual(await notifyAction(ctx, "test", { channel: "old-ding" }, { def: h.def, deps: { fetch: fakeFetch(calls), sleep: async () => undefined } }), { channel: "旧的", ok: true });
+    assert.equal(new URL(calls[0]!.url).hostname, "oapi.dingtalk.com");
   } finally { clean(ctx); }
 });
 
@@ -313,7 +347,7 @@ test("推送过滤:静默时段只进收件箱;24 小时内同一条不重复推
     const h = harness();
     h.setRun(async () => ({ messages: [{ title: "同一条", lines: ["x"], dedupeKey: "same" }] }));
     await notifyAction(ctx, "webhooks/add", { kind: "wecom", url: WECOM }, { def: h.def });
-    await notifyAction(ctx, "settings", { quiet: { enabled: true, from: "15:00", to: "16:00" }, cooldown_min: 0 }, { def: h.def });
+    await notifyAction(ctx, "settings", { quiet: { enabled: true, from: "15:00", to: "16:00" } }, { def: h.def });
     const calls: { url: string; body: Record<string, unknown> }[] = [];
     const deps = { fetch: fakeFetch(calls), sleep: async () => undefined };
     await tick(ctx, { now: sh("2026-10-08T15:40"), def: h.def, deps });
@@ -662,13 +696,13 @@ test("换一个存储:设置、状态、收件箱都走它,原数据目录下不
   try {
     const h = harness();
     await notifyAction(ctx, "webhooks/add", { kind: "wecom", url: WECOM }, { def: h.def });
-    await notifyAction(ctx, "settings", { cooldown_min: 5 }, { def: h.def });
+    await notifyAction(ctx, "settings", { quiet: { enabled: true, from: "23:00", to: "07:00" } }, { def: h.def });
     await tick(ctx, { now: sh("2026-10-08T15:40"), def: h.def });
     assert.equal((await jobState(ctx, h)).status, "ok");
     assert.equal((await inbox(ctx)).unread, 1);
     await notifyAction(ctx, "inbox/read", { all: true }, { def: h.def });
     const ov = await notifyOverview(ctx, { def: h.def });
-    assert.deepEqual([ov.inbox.unread, ov.settings.cooldown_min, ov.settings.webhooks.length], [0, 5, 1]);
+    assert.deepEqual([ov.inbox.unread, ov.settings.quiet.from, ov.settings.webhooks.length], [0, "23:00", 1]);
     const local = fs.existsSync(path.join(ctx.dataRoot, "notify")) ? fs.readdirSync(path.join(ctx.dataRoot, "notify")) : [];
     assert.deepEqual(local.filter((n) => /^(settings|state|inbox)\.json$/.test(n)), []);
     assert.deepEqual(fs.readdirSync(path.join(other, "notify")).filter((n) => n.endsWith(".json")).sort(), ["inbox.json", "settings.json", "state.json"]);

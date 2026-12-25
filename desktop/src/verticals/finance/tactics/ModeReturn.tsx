@@ -1,18 +1,11 @@
-import { createContext, useContext } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { tacticsViewQuery } from "./tacticsViewQuery";
+import { tacticsViewQuery } from "@/lib/query/shared";
 import { Link, useLocation } from "react-router-dom";
-import type { ModeView, RunOwner, RunSettings, TodayTarget } from "@/lib/tactics";
+import type { RunOwner, RunSettings, TodayTarget } from "@/lib/tactics";
 import { simulationHref } from "./studio";
 import { reportOrigin, tacticDetailHref } from "./reportModel";
 
-export const SourceMode = createContext<ModeView | undefined>(undefined);
-
-export function modeHome(mode?: ModeView, rules = false) {
-  return mode ? "/modes?m=" + encodeURIComponent(mode.id) + (rules ? "&pane=rules" : "") : "/modes";
-}
-
-/** 只在独立报告显示路径。嵌入式报告沿用抽屉或当前工作区的关闭操作。 */
+/** 报告页顶上的位置路径 */
 export function ReportTrail(props: { kind: "mode"; modeId?: string } | { kind: "tactic"; owner?: RunOwner }) {
   const { search } = useLocation();
   const mode = props.kind === "mode";
@@ -20,7 +13,7 @@ export function ReportTrail(props: { kind: "mode"; modeId?: string } | { kind: "
   const sourceRun = new URLSearchParams(search).get("sourceRun");
   const links = [{ label: origin.get("workspace") === "tactics" ? "战法库" : "交易模式", to: "/modes" + (origin.size ? "?" + origin : "") }];
   if (!mode) {
-    // 仅接受服务端生成的模式回测编号，永远不将来源参数当作跳转地址。
+    // 仅接受程序生成的模式回测编号，永远不将来源参数当作跳转地址。
     if (origin.has("m") && sourceRun && /^\d{8}-\d{6}-[a-f0-9]{6}$/.test(sourceRun)) {
       links.push({ label: "模式报告", to: "/modes/mode-report/" + sourceRun });
     }
@@ -36,17 +29,15 @@ export function ReportTrail(props: { kind: "mode"; modeId?: string } | { kind: "
 }
 
 export function ModeReturn({ target, settings }: { target: TodayTarget; settings: RunSettings }) {
-  const embedded = useContext(SourceMode);
   const { search } = useLocation();
-  const origin = reportOrigin(search, embedded?.id);
+  const origin = reportOrigin(search);
   const modeId = origin.get("m");
-  // 另开标签后没有工作区上下文，只能按来源编号匹配当前用户的个人模式。
-  const { data, isPending } = useQuery({
-    ...tacticsViewQuery,
-    enabled: !!modeId && !embedded,
+  // 报告另开标签，只能按来源编号匹配自己的模式。
+  const { data: source, isPending } = useQuery({
+    ...tacticsViewQuery(),
+    enabled: !!modeId,
     select: view => view.modes?.find(mode => mode.id === modeId),
   });
-  const source = embedded ?? data;
   if (modeId && !source && isPending) return <span role="status" className="text-3">正在读取来源模式…</span>;
   const draft = simulationHref(target, settings) + (origin.size ? "&" + origin : "");
   if (!source || source.example) return <Link className="ts-jump" to={draft}>用这条战法新建模式</Link>;

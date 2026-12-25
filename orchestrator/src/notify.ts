@@ -1,10 +1,11 @@
 /**
- * **定时任务与提醒**(通用机制):到点跑垂类声明的任务 → 结果进本机收件箱 → 按用户设置推送到系统通知或群机器人。
+ * **定时任务与提醒**(通用机制):到点跑垂类声明的任务 → 结果进本机收件箱 → 按用户设置推送到系统通知、微信或群机器人。
  *
  * Core 只管:什么时候跑(时区 + 时刻 + 当天补跑)、能不能跑(垂类给的「今天开不开门」判定)、
- * 跑出来的消息往哪送(收件箱 / 系统通知 / 飞书 · 企业微信 · 钉钉群机器人)、
- * 怎么不吵人(静默时段、同一条 24 小时内不重复推、同一任务冷却)。
+ * 跑出来的消息往哪送(收件箱 / 系统通知 / 微信 / 飞书 · 企业微信 · 钉钉群机器人)、
+ * 怎么不吵人(静默时段、同一条 24 小时内不重复推)。
  * **任务做什么、门怎么判**全在垂类(`registerSchedule`),Core 不认识它们。
+ * 垂类里随时发生的事(某个条件刚满足)走 `alertNotices`:同样进收件箱、发到接上的渠道,不经过定时那一套。
  *
  * 🔴 只在本程序运行时生效:电脑关机、程序没开就不会跑;当天再打开时,过了时刻还没跑的任务补跑一次。
  *    这句话界面上要原样说给用户 —— 不能让人以为装了就会准点推。
@@ -26,6 +27,7 @@ import { coordination, type Release } from "./coordination.ts";
 import { ServiceError, type ServiceContext } from "./service.ts";
 import { dateFormat } from "./intl_cache.ts";
 import { declareDocKind, UserStoreError, userStore } from "./user_store.ts";
+import { wechatBinding, wechatEnable, wechatNote, wechatPoll, wechatRemove, wechatSend, wechatStart, wechatStatusOf } from "./notify_wechat.ts";
 
 /** notify/state.json、notify/inbox.json */
 declareDocKind("notify", { dir: "notify" });
@@ -138,6 +140,7 @@ export function validateSchedule(def: ScheduleDef): void {
 
 // ---------------------------------------------------------------- 存储
 
+/** 能接的群机器人;再加上微信(notify_wechat.ts)和这台电脑的系统通知 */
 export type WebhookKind = "feishu" | "wecom" | "dingtalk";
 
 interface Webhook { id: string; kind: WebhookKind; url: string; secret?: string; label: string; enabled: boolean }
@@ -146,7 +149,6 @@ interface Settings {
   version: 1;
   system: boolean;
   quiet: { enabled: boolean; from: string; to: string };
-  cooldown_min: number;
   webhooks: Webhook[];
   jobs: Record<string, { enabled?: boolean; at?: string }>;
 }
@@ -167,15 +169,16 @@ interface State {
   jobs: Record<string, JobState>;
   /** dedupeKey → 最近一次成功推送时间 */
   sent: Record<string, string>;
-  /** 任务 id → 最近一次成功推送时间(冷却用) */
-  pushed: Record<string, string>;
+  /** 群机器人 id → 上次发到、上次没发到(页面在每个渠道旁边如实写) */
+  channels?: Record<string, ChannelMark>;
 }
+interface ChannelMark { ok_at?: string; error?: string; error_at?: string }
 
 export interface InboxItem { context?: NotifyContext; id: string; at: string; job: string; job_label: string; title: string; lines: string[]; link?: string; read: boolean; kind: "message" | "notice" }
 
 const INBOX_MAX = 300;
 const DEFAULT_SETTINGS: Settings = {
-  version: 1, system: false, quiet: { enabled: false, from: "22:00", to: "08:00" }, cooldown_min: 30, webhooks: [], jobs: {},
+  version: 1, system: false, quiet: { enabled: false, from: "22:00", to: "08:00" }, webhooks: [], jobs: {},
 };
 
 /**
@@ -253,7 +256,6 @@ function parseSettings(raw: unknown): Settings {
       from: typeof quiet.from === "string" && HM.test(quiet.from) ? quiet.from : DEFAULT_SETTINGS.quiet.from,
       to: typeof quiet.to === "string" && HM.test(quiet.to) ? quiet.to : DEFAULT_SETTINGS.quiet.to,
     },
-    cooldown_min: Number.isInteger(raw.cooldown_min) && (raw.cooldown_min as number) >= 0 && (raw.cooldown_min as number) <= 1440 ? raw.cooldown_min as number : DEFAULT_SETTINGS.cooldown_min,
     webhooks: hooks.map((h): Webhook => {
       if (!isObj(h) || typeof h.id !== "string" || typeof h.url !== "string" || !isKind(h.kind)) return corrupt("settings");
       if (checkWebhookUrl(h.kind, h.url) === null) return corrupt("settings");
@@ -275,10 +277,10 @@ function mutateSettings(dataRoot: string, fn: (s: Settings) => void): Promise<vo
   return updateNotify(dataRoot, "settings", (raw) => { const s = parseSettings(raw); fn(s); return { value: s, result: undefined }; });
 }
 
-/** 运行状态只是去重 / 冷却用的记账:坏了按空状态重来(最多重推一次),不挡住调度。符号链接照样拒绝 */
+/** 运行状态只是去重和「上次发到没有」的记账:坏了按空状态重来(最多重推一次),不挡住调度。符号链接照样拒绝 */
 function parseState(raw: unknown): State {
   const strMap = (v: unknown): Record<string, string> => (isObj(v) ? Object.fromEntries(Object.entries(v).filter(([, x]) => typeof x === "string")) as Record<string, string> : {});
-  if (!isObj(raw)) return { version: 1, jobs: {}, sent: {}, pushed: {} };
+  if (!isObj(raw)) return { version: 1, jobs: {}, sent: {} };
   const gate = isObj(raw.gate) && typeof raw.gate.day === "string" && typeof raw.gate.checked_at === "string"
     && ["open", "closed", "unavailable"].includes(String(raw.gate.status)) ? raw.gate as State["gate"] : undefined;
   return {
@@ -287,7 +289,7 @@ function parseState(raw: unknown): State {
     ...(typeof raw.gate_notice_day === "string" ? { gate_notice_day: raw.gate_notice_day } : {}),
     jobs: isObj(raw.jobs) ? Object.fromEntries(Object.entries(raw.jobs).filter(([, v]) => isObj(v))) as Record<string, JobState> : {},
     sent: strMap(raw.sent),
-    pushed: strMap(raw.pushed),
+    ...(isObj(raw.channels) ? { channels: Object.fromEntries(Object.entries(raw.channels).filter(([, v]) => isObj(v)).map(([k, v]) => [k, strMap(v) as ChannelMark])) } : {}),
   };
 }
 const corruptAsEmpty = (e: unknown): null => { if (e instanceof ServiceError && e.code === "notify_file_corrupt") return null; throw e; };
@@ -342,9 +344,20 @@ function addInbox(dataRoot: string, items: InboxItem[]): Promise<void> {
   return mutateInbox(dataRoot, (all) => [...items, ...all]);
 }
 
-/** Local-only notices; this does not transmit to configured external channels. */
-export async function localNotice(dataRoot:string, item:Omit<InboxItem,"read"|"kind"|"at">) {
-  await mutateInbox(dataRoot, (all) => (all.some(x=>x.id===item.id) ? undefined : [{...item,read:false,kind:"message",at:new Date().toISOString()},...all]));
+/** 一条要放进收件箱的消息(编号由调用方给,同一个编号只放一次) */
+export type NoticeItem = Omit<InboxItem, "read" | "kind" | "at">;
+
+/** 放进收件箱,已经在的不重复放;返回这次新放进去的那几条 */
+function addFresh(dataRoot: string, items: NoticeItem[], now: Date): Promise<NoticeItem[]> {
+  if (!items.length) return Promise.resolve([]);
+  return updateNotify(dataRoot, "inbox", (raw) => {
+    const all = parseInbox(raw);
+    const have = new Set(all.map((x) => x.id));
+    const fresh = items.filter((x, i) => !have.has(x.id) && items.findIndex((y) => y.id === x.id) === i);
+    if (!fresh.length) return { result: fresh };
+    const add = fresh.map((x): InboxItem => ({ ...x, read: false, kind: "message", at: now.toISOString() }));
+    return { value: { version: 1, items: [...add, ...all].slice(0, INBOX_MAX) }, result: fresh };
+  });
 }
 
 const newId = () => crypto.randomBytes(6).toString("hex");
@@ -373,7 +386,13 @@ const WEBHOOK_RULES: Record<WebhookKind, { label: string; hosts: string[]; path:
   dingtalk: { label: "钉钉", hosts: ["oapi.dingtalk.com"], path: /^\/robot\/send$/, query: "access_token" },
 };
 
-const isKind = (v: unknown): v is WebhookKind => v === "feishu" || v === "wecom" || v === "dingtalk";
+const KINDS: readonly WebhookKind[] = ["feishu", "wecom", "dingtalk"];
+const isKind = (v: unknown): v is WebhookKind => KINDS.includes(v as WebhookKind);
+
+/** 粘贴进来的地址是哪一家的(页面只让用户贴地址,不用先选);三家都不是返回 null */
+export function webhookKindOf(raw: string): WebhookKind | null {
+  return KINDS.find((k) => checkWebhookUrl(k, raw) !== null) ?? null;
+}
 
 /**
  * 只接受三家官方机器人地址(https + 固定域名 + 固定路径)。
@@ -510,10 +529,11 @@ async function postWebhook(hook: Webhook, text: string, deps: Deps): Promise<voi
 export function systemSupported(platform: NodeJS.Platform = process.platform): boolean {
   return platform === "darwin" || platform === "linux";
 }
+const SYSTEM_UNSUPPORTED = "系统通知目前只支持 macOS 和 Linux;Windows 可以接到微信、飞书、企业微信或钉钉";
 
 /**
  * 系统通知。参数**按 argv 传**,不拼进脚本字符串 —— 消息里有引号、反斜杠也不会变成脚本。
- * ⚠️ Windows 暂不支持(没有不装第三方模块就稳定可用的写法),界面上会说明并建议用群机器人。
+ * ⚠️ Windows 暂不支持(没有不装第三方模块就稳定可用的写法),界面上会说明并建议接到微信或群机器人。
  */
 function systemNotify(title: string, body: string, platform: NodeJS.Platform): Promise<void> {
   const run = (cmd: string, args: string[]) => new Promise<void>((resolve, reject) => {
@@ -523,27 +543,154 @@ function systemNotify(title: string, body: string, platform: NodeJS.Platform): P
     return run("osascript", ["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", title, body]);
   }
   if (platform === "linux") return run("notify-send", ["--", title, body]);
-  return Promise.reject(new PushError("系统通知目前只支持 macOS 和 Linux;Windows 请用群机器人推送", false));
+  return Promise.reject(new PushError(SYSTEM_UNSUPPORTED, false));
 }
 
-interface PushOutcome { channel: string; ok: boolean; error?: string }
+interface PushOutcome { channel: string; ok: boolean; error?: string; hook?: string }
 
+/** 系统通知和各个群机器人同时发:一个不通(连重试最长等三十多秒)不拖住别的。结果的先后和设置里的先后一致 */
 async function pushAll(settings: Settings, m: NotifyMessage, deps: Deps): Promise<PushOutcome[]> {
-  const out: PushOutcome[] = [];
+  const sends: Promise<PushOutcome>[] = [];
   if (settings.system) {
     const body = clipBytes(m.lines.slice(0, 3).join(" · "), 240);
-    try {
-      await (deps.system ?? ((t, b) => systemNotify(t, b, deps.platform ?? process.platform)))(m.title, body);
-      out.push({ channel: "系统通知", ok: true });
-    } catch (e) { out.push({ channel: "系统通知", ok: false, error: e instanceof Error ? e.message : String(e) }); }
+    sends.push((async (): Promise<PushOutcome> => {
+      try {
+        await (deps.system ?? ((t, b) => systemNotify(t, b, deps.platform ?? process.platform)))(m.title, body);
+        return { channel: "系统通知", ok: true };
+      } catch (e) { return { channel: "系统通知", ok: false, error: e instanceof Error ? e.message : String(e) }; }
+    })());
   }
   for (const h of settings.webhooks.filter((x) => x.enabled)) {
     const name = h.label || WEBHOOK_RULES[h.kind].label;
-    try { await postWebhook(h, messageText(m), deps); out.push({ channel: name, ok: true }); } catch (e) {
-      out.push({ channel: name, ok: false, error: scrubSecrets(e instanceof Error ? e.message : String(e), h) });
-    }
+    sends.push(postWebhook(h, messageText(m), deps).then(
+      (): PushOutcome => ({ channel: name, ok: true, hook: h.id }),
+      (e: unknown): PushOutcome => ({ channel: name, ok: false, error: scrubSecrets(e instanceof Error ? e.message : String(e), h), hook: h.id })));
   }
-  return out;
+  return Promise.all(sends);
+}
+
+/** 现在接着的去处:设置里的(系统通知、群机器人),和微信(接着、没停) */
+async function outbound(ctx: ServiceContext): Promise<{ settings: Settings; wechat: boolean; any: boolean }> {
+  const settings = await loadSettings(ctx.dataRoot);
+  const bound = await wechatBinding(ctx.dataRoot);
+  const wechat = bound !== null && !bound.off;
+  return { settings, wechat, any: wechat || settings.system || settings.webhooks.some((h) => h.enabled) };
+}
+
+/** 发到所有接上的去处,并记下每个群机器人这一次发到没有(微信的记在它自己的数据里) */
+async function pushEverywhere(ctx: ServiceContext, to: { settings: Settings; wechat: boolean }, m: NotifyMessage, deps: Deps, now: Date): Promise<PushOutcome[]> {
+  const [outs, r] = await Promise.all([
+    pushAll(to.settings, m, deps),
+    to.wechat ? wechatSend(ctx.dataRoot, messageText(m), { deps: { ...(deps.fetch ? { fetch: deps.fetch } : {}), now: () => now } }) : null,
+  ]);
+  // 没接(刚断开)不算一次失败
+  if (r?.ok) outs.push({ channel: "微信", ok: true });
+  else if (r && r.code !== "none") outs.push({ channel: "微信", ok: false, error: r.error });
+  const hooks = outs.filter((o) => o.hook);
+  if (hooks.length) {
+    await mutateState(ctx.dataRoot, (s) => {
+      const marks = (s.channels ??= {});
+      for (const o of hooks) {
+        const was = marks[o.hook!];
+        marks[o.hook!] = o.ok ? { ok_at: now.toISOString() } : { ...(was?.ok_at ? { ok_at: was.ok_at } : {}), error: o.error ?? "没发出去", error_at: now.toISOString() };
+      }
+    });
+  }
+  return outs;
+}
+
+// ---------------------------------------------------------------- 往外发的队列
+
+/**
+ * 随时发生的提醒往外发(微信、群机器人、系统通知)在后台排队:调用方只等收件箱写完,不等网络 ——
+ * 按节拍核对的循环不能被一个不通的去处拖住。
+ * - 一批一批来(同一批里几个去处同时发);
+ * - 积压有上限:最多排 OUT_MAX 批,再多就放下最早的那一批;
+ * - 排了太久的不再发(过了时的提醒发过去只会误导);
+ * - 放下的、不再发的,都在接着的去处上记一笔原因,页面上看得到(收件箱里那一条还在);
+ * - 进程正常退出前限时等它发完(outboundSettled)。进程被强行结束时,还排着的那些只留在收件箱里。
+ */
+interface OutJob { ctx: ServiceContext; queued: number; run: () => Promise<void> }
+const OUT_MAX = 20;
+const OUT_WAIT_MS = 10 * 60_000;
+const UNSENT_CROWDED = "排着队的提醒太多，有一条没有发过来（站内消息里有）。";
+const UNSENT_LATE = "等了太久没发出去，有一条不再发了（站内消息里有）。";
+const outQueue: OutJob[] = [];
+let outBusy = false;
+const outWaiters: (() => void)[] = [];
+
+/** 在接着的每个去处上记一笔「有一条没发过来」 */
+async function markUnsent(ctx: ServiceContext, reason: string): Promise<void> {
+  const now = new Date();
+  const to = await outbound(ctx);
+  const hooks = to.settings.webhooks.filter((h) => h.enabled);
+  if (hooks.length) {
+    await mutateState(ctx.dataRoot, (s) => {
+      const marks = (s.channels ??= {});
+      for (const h of hooks) { const was = marks[h.id]; marks[h.id] = { ...(was?.ok_at ? { ok_at: was.ok_at } : {}), error: reason, error_at: now.toISOString() }; }
+    });
+  }
+  if (to.wechat) await wechatNote(ctx.dataRoot, reason, now);
+}
+
+function drainOutbound(): void {
+  if (outBusy) return;
+  const job = outQueue.shift();
+  if (!job) { for (const done of outWaiters.splice(0)) done(); return; }
+  outBusy = true;
+  const late = performance.now() - job.queued > OUT_WAIT_MS;
+  void Promise.resolve().then(() => (late ? markUnsent(job.ctx, UNSENT_LATE) : job.run()))
+    .catch((e) => console.error(`[notify] 提醒没发出去:${scrubSecrets(e instanceof Error ? e.message : String(e))}`))
+    .finally(() => { outBusy = false; drainOutbound(); });
+}
+
+function enqueueOutbound(ctx: ServiceContext, run: () => Promise<void>): void {
+  if (outQueue.length >= OUT_MAX) void markUnsent(outQueue.shift()!.ctx, UNSENT_CROWDED).catch(() => undefined);
+  outQueue.push({ ctx, queued: performance.now(), run });
+  drainOutbound();
+}
+
+/**
+ * 排着队的外发都发完了。给了时限就最多等这么久 —— 进程正常退出前用:刚触发的提醒别只进了收件箱。
+ */
+export function outboundSettled(timeoutMs?: number): Promise<void> {
+  if (!outBusy && !outQueue.length) return Promise.resolve();
+  return new Promise((resolve) => {
+    let timer: NodeJS.Timeout | undefined;
+    const done = () => { clearTimeout(timer); resolve(); };
+    outWaiters.push(done);
+    if (timeoutMs !== undefined) { timer = setTimeout(done, timeoutMs); timer.unref(); }
+  });
+}
+
+// ---------------------------------------------------------------- 随时发生的提醒
+
+async function sendAlerts(ctx: ServiceContext, items: NoticeItem[], now: Date, deps: Deps): Promise<void> {
+  const to = await outbound(ctx);
+  if (!to.any) return;
+  const tz = currentSchedule()?.timeZone;
+  if (inQuietHours(to.settings.quiet, tz ? localClock(now, tz).hm : now.toISOString().slice(11, 16))) return;
+  for (const x of items) {
+    await pushEverywhere(ctx, to, { title: `${x.job_label} · ${x.title}`, lines: x.lines, ...(x.link ? { link: x.link } : {}), dedupeKey: x.id }, deps, now);
+  }
+}
+
+/**
+ * 随时发生的提醒:放进收件箱;这次新放进去的那几条,再发到接上的去处(微信、群机器人、系统通知)。
+ * - 同一个编号只放一次、只发一次:调用方中途断了再来一遍,不会重发;
+ * - 收件箱写完才返回;往外发在后台排队,不让调用方等(调用方多半在按节拍核对的循环里);
+ * - 静默时段只进收件箱。往外发没成不重试(收件箱里有),原因记在那个去处上。
+ * 返回这次新放进收件箱的条数。
+ */
+export async function alertNotices(ctx: ServiceContext, items: NoticeItem[], opts: { now?: Date; deps?: Deps } = {}): Promise<number> {
+  const now = opts.now ?? new Date();
+  const fresh = await addFresh(ctx.dataRoot, items, now);
+  if (fresh.length) {
+    // 什么都没接就不排队;这一眼没看成就照常排上,到发的时候再看
+    const to = await outbound(ctx).catch(() => null);
+    if (!to || to.any) enqueueOutbound(ctx, () => sendAlerts(ctx, fresh, now, opts.deps ?? {}));
+  }
+  return fresh.length;
 }
 
 // ---------------------------------------------------------------- 运行
@@ -588,7 +735,7 @@ function checkResult(r: unknown): JobResult {
 const jobAt = (s: Settings, j: ScheduledJobDef) => s.jobs[j.id]?.at ?? j.at;
 const jobEnabled = (s: Settings, j: ScheduledJobDef) => s.jobs[j.id]?.enabled ?? j.defaultEnabled;
 
-/** 投递:收件箱必写;推送按静默 / 去重 / 冷却过滤(手动运行和测试不过滤,也不记推送时间 —— 否则当天定时那次会被去重 / 冷却吞掉) */
+/** 投递:收件箱必写;推送按静默 / 去重过滤(手动运行不过滤,也不记推送时间 —— 否则当天定时那次会被去重吞掉) */
 async function deliver(ctx: ServiceContext, job: ScheduledJobDef, messages: NotifyMessage[], now: Date, hm: string, manual: boolean, deps: Deps): Promise<string> {
   if (!messages.length) return "";
   const deliveries = messages.map(m => {
@@ -599,33 +746,26 @@ async function deliver(ctx: ServiceContext, job: ScheduledJobDef, messages: Noti
   await addInbox(ctx.dataRoot, deliveries.map(({ id, message: m }) => ({
     id, at: now.toISOString(), job: job.id, job_label: job.label, title: m.title, lines: m.lines, ...(m.link ? { link: m.link } : {}), ...(m.context ? { context: m.context } : {}), read: false, kind: "message" as const,
   })));
-  const settings = await loadSettings(ctx.dataRoot);
-  const hasChannel = settings.system || settings.webhooks.some((h) => h.enabled);
-  if (!hasChannel) return "已放进收件箱(没开推送)";
-  if (!manual && inQuietHours(settings.quiet, hm)) return "已放进收件箱(静默时段不推送)";
+  const to = await outbound(ctx);
+  if (!to.any) return "已放进收件箱(没开推送)";
+  if (!manual && inQuietHours(to.settings.quiet, hm)) return "已放进收件箱(静默时段不推送)";
   const state = await loadState(ctx.dataRoot);
   const notes: string[] = [];
   const sentKeys: string[] = [];
-  let pushedAny = false;
   for (const { message: m } of deliveries) {
     if (!manual) {
       const last = Date.parse(state.sent[m.dedupeKey] ?? "");
       if (Number.isFinite(last) && now.getTime() - last < DEDUPE_MS) { notes.push(`「${m.title}」24 小时内推过,这次不重复推`); continue; }
-      const lastJob = Date.parse(state.pushed[job.id] ?? "");
-      if (pushedAny === false && Number.isFinite(lastJob) && now.getTime() - lastJob < settings.cooldown_min * 60_000) {
-        notes.push(`距上次推送不到 ${settings.cooldown_min} 分钟,这次只进收件箱`); break;
-      }
     }
-    const outs = await pushAll(settings, m, deps);
+    const outs = await pushEverywhere(ctx, to, m, deps, now);
     const ok = outs.filter((o) => o.ok).map((o) => o.channel);
     const bad = outs.filter((o) => !o.ok).map((o) => `${o.channel}:${o.error}`);
-    if (ok.length) { sentKeys.push(m.dedupeKey); pushedAny = true; }
+    if (ok.length) sentKeys.push(m.dedupeKey);
     notes.push([ok.length ? `已推送到 ${ok.join("、")}` : "", bad.length ? `没推出去 —— ${bad.join(";")}` : ""].filter(Boolean).join(";"));
   }
   if (sentKeys.length && !manual) {
     await mutateState(ctx.dataRoot, (s) => {
       for (const k of sentKeys) s.sent[k] = now.toISOString();
-      s.pushed[job.id] = now.toISOString();
       for (const [k, t] of Object.entries(s.sent)) if (now.getTime() - Date.parse(t) > 2 * DEDUPE_MS) delete s.sent[k];
     });
   }
@@ -852,20 +992,28 @@ export async function schedulerActive(dataRoot: string): Promise<boolean> {
   try { return await notifyCoord(dataRoot).held(SCHEDULER_HOLD); } catch { return false; }
 }
 
-async function jobBusy(dataRoot: string, id: string): Promise<boolean> {
-  if (running.has(`${dataRoot}\0${id}`)) return true;
-  try { return await notifyCoord(dataRoot).held(jobHold(id)); } catch { return false; }
+/** 这几个任务里正在跑的(编号);本进程里没在跑的一次问齐有没有别的进程占着,问不到当没在跑 */
+async function busyJobs(dataRoot: string, ids: readonly string[]): Promise<Set<string>> {
+  const busy = new Set(ids.filter((id) => running.has(`${dataRoot}\0${id}`)));
+  const rest = ids.filter((id) => !busy.has(id));
+  if (!rest.length) return busy;
+  try {
+    const held = await notifyCoord(dataRoot).heldAmong(rest.map(jobHold));
+    for (const id of rest) if (held.has(jobHold(id))) busy.add(id);
+  } catch { /* 问不到:当没在跑 */ }
+  return busy;
 }
 
 // ---------------------------------------------------------------- 接口
 
-export async function notifyOverview(ctx: ServiceContext, opts: { def?: ScheduleDef | null; platform?: NodeJS.Platform } = {}) {
+export async function notifyOverview(ctx: ServiceContext, opts: { def?: ScheduleDef | null; platform?: NodeJS.Platform; now?: Date } = {}) {
   const def = opts.def === undefined ? currentSchedule() : opts.def;
   const settings = await loadSettings(ctx.dataRoot);
   const state = await loadState(ctx.dataRoot);
   const inbox = await loadInbox(ctx.dataRoot);
+  const bound = await wechatBinding(ctx.dataRoot);
   const jobs = def?.jobs ?? [];
-  const busyList = await Promise.all(jobs.map((j) => jobBusy(ctx.dataRoot, j.id)));
+  const busyNow = await busyJobs(ctx.dataRoot, jobs.map((j) => j.id));
   return {
     scheduler: {
       running: await schedulerActive(ctx.dataRoot),
@@ -875,9 +1023,9 @@ export async function notifyOverview(ctx: ServiceContext, opts: { def?: Schedule
       gate: state.gate ?? null,
       ui_base: uiBase(),
     },
-    jobs: jobs.map((j, i) => {
+    jobs: jobs.map((j) => {
       const st = state.jobs[j.id] ?? {};
-      const busy = busyList[i]!;
+      const busy = busyNow.has(j.id);
       // 记着「运行中」、这个进程里却没在跑:上次跑到一半程序被关掉或重启了,别一直显示运行中
       const cut = st.status === "running" && !busy;
       return {
@@ -891,8 +1039,13 @@ export async function notifyOverview(ctx: ServiceContext, opts: { def?: Schedule
       system: settings.system,
       system_supported: systemSupported(opts.platform),
       quiet: settings.quiet,
-      cooldown_min: settings.cooldown_min,
-      webhooks: settings.webhooks.map((h) => ({ id: h.id, kind: h.kind, kind_label: WEBHOOK_RULES[h.kind].label, label: h.label, enabled: h.enabled, url: maskWebhookUrl(h.url), signed: h.kind !== "wecom" && !!h.secret })),
+      // 提醒发到哪:微信(没接是 null)和群机器人;各自带着上次发到、上次没发到的原因。不含地址原文和任何凭据
+      wechat: bound ? wechatStatusOf(bound, opts.now ?? new Date()) : null,
+      webhooks: settings.webhooks.map((h) => {
+        const mark = state.channels?.[h.id];
+        return { id: h.id, kind: h.kind, kind_label: WEBHOOK_RULES[h.kind].label, label: h.label, enabled: h.enabled, url: maskWebhookUrl(h.url), signed: h.kind !== "wecom" && !!h.secret,
+          last_ok_at: mark?.ok_at ?? null, last_error: mark?.error ?? null, last_error_at: mark?.error_at ?? null };
+      }),
     },
     inbox: { items: inbox.slice(0, 100), unread: inbox.filter((x) => !x.read).length, total: inbox.length },
   };
@@ -904,6 +1057,29 @@ const onlyKeys = (b: Record<string, unknown>, keys: string[]) => {
   if (extra.length) bad(`不认识的字段:${extra.join(" / ")}`);
 };
 
+/** 哪几个数据目录正在发测试消息 */
+const testing = new Set<string>();
+
+/** 往一个去处发一条测试消息(system = 系统通知,wechat = 微信,其余是群机器人的编号) */
+async function sendTest(ctx: ServiceContext, channel: unknown, def: ScheduleDef | null, deps: Deps, now: Date): Promise<unknown> {
+  const settings = await loadSettings(ctx.dataRoot);
+  const stamp = def ? `${localClock(now, def.timeZone).day} ${localClock(now, def.timeZone).hm}` : `${now.toISOString().slice(0, 16).replace("T", " ")}(UTC)`;
+  const msg: NotifyMessage = { title: "测试消息", lines: [`这是一条测试消息,${stamp} 发出。收到说明这个渠道能用。`], link: "/inbox", dedupeKey: `test:${now.getTime()}` };
+  if (channel === "system") {
+    if (!systemSupported(deps.platform)) bad(SYSTEM_UNSUPPORTED);
+    const outs = await pushAll({ ...settings, system: true, webhooks: [] }, msg, deps);
+    return outs[0]!;
+  }
+  if (channel === "wechat") {
+    const outs = await pushEverywhere(ctx, { settings: { ...settings, system: false, webhooks: [] }, wechat: true }, msg, deps, now);
+    return outs[0] ?? { channel: "微信", ok: false, error: "还没接微信" };
+  }
+  const hook = settings.webhooks.find((h) => h.id === channel);
+  if (!hook) throw new ServiceError("not_found", "没有这个渠道");
+  const outs = await pushEverywhere(ctx, { settings: { ...settings, system: false, webhooks: [{ ...hook, enabled: true }] }, wechat: false }, msg, deps, now);
+  return { channel: outs[0]!.channel, ok: outs[0]!.ok, ...(outs[0]!.error ? { error: outs[0]!.error } : {}) };
+}
+
 /** 所有写操作的单一入口(POST /notify/<action>) */
 export async function notifyAction(ctx: ServiceContext, action: string, body: unknown, opts: { def?: ScheduleDef | null; deps?: Deps; now?: Date } = {}): Promise<unknown> {
   const def = opts.def === undefined ? currentSchedule() : opts.def;
@@ -911,7 +1087,7 @@ export async function notifyAction(ctx: ServiceContext, action: string, body: un
   const b = isObj(body) ? body : bad("请求体必须是对象");
   switch (action) {
     case "settings": {
-      onlyKeys(b, ["system", "quiet", "cooldown_min", "jobs"]);
+      onlyKeys(b, ["system", "quiet", "jobs"]);
       await mutateSettings(ctx.dataRoot, (s) => {
         if (b.system !== undefined) { if (typeof b.system !== "boolean") bad("system 必须是 true / false"); s.system = b.system as boolean; }
         if (b.quiet !== undefined) {
@@ -920,10 +1096,6 @@ export async function notifyAction(ctx: ServiceContext, action: string, body: un
           if (q.enabled !== undefined && typeof q.enabled !== "boolean") bad("quiet.enabled 必须是 true / false");
           for (const k of ["from", "to"] as const) if (q[k] !== undefined && !(typeof q[k] === "string" && HM.test(q[k] as string))) bad(`quiet.${k} 必须是 HH:MM`);
           s.quiet = { ...s.quiet, ...(q as Partial<Settings["quiet"]>) };
-        }
-        if (b.cooldown_min !== undefined) {
-          if (!Number.isInteger(b.cooldown_min) || (b.cooldown_min as number) < 0 || (b.cooldown_min as number) > 1440) bad("cooldown_min 必须是 0–1440 的整数");
-          s.cooldown_min = b.cooldown_min as number;
         }
         if (b.jobs !== undefined) {
           const jobs = isObj(b.jobs) ? b.jobs : bad("jobs 必须是对象");
@@ -941,19 +1113,43 @@ export async function notifyAction(ctx: ServiceContext, action: string, body: un
     }
     case "webhooks/add": {
       onlyKeys(b, ["kind", "url", "secret", "label"]);
-      if (!isKind(b.kind)) bad("kind 只能是 feishu / wecom / dingtalk");
-      const kind = b.kind as WebhookKind;
-      const url = typeof b.url === "string" ? checkWebhookUrl(kind, b.url) : null;
+      if (typeof b.url !== "string" || !b.url.trim()) bad("把群机器人的地址贴进来");
+      // 是哪一家由地址认(页面只让用户贴地址);给了 kind 就按给的那家校验
+      if (b.kind !== undefined && !isKind(b.kind)) bad("群机器人只接飞书、企业微信和钉钉");
+      const kind = (b.kind as WebhookKind | undefined) ?? webhookKindOf(b.url as string)
+        ?? bad("这不像飞书、企业微信或钉钉群机器人的地址，检查一下是不是复制全了");
+      const url = checkWebhookUrl(kind, b.url as string);
       if (!url) bad(`这不是${WEBHOOK_RULES[kind].label}群机器人的地址(只接受 ${WEBHOOK_RULES[kind].hosts.join(" / ")} 的官方机器人地址)`);
       // 企业微信群机器人没有签名密钥这一项:填了也用不上,别存下来让页面显示成「已签名」
       if (kind === "wecom" && b.secret !== undefined && b.secret !== "") bad("企业微信群机器人没有签名密钥,不用填");
       const secret = b.secret === undefined || b.secret === "" ? undefined : typeof b.secret === "string" && /^[\x21-\x7e]{8,128}$/.test(b.secret.trim()) ? b.secret.trim() : bad("签名密钥格式不对");
       const label = b.label === undefined ? "" : typeof b.label === "string" ? b.label.trim().slice(0, 40) : bad("label 必须是文字");
+      const id = newId();
       await mutateSettings(ctx.dataRoot, (s) => {
         if (s.webhooks.length >= 10) bad("最多 10 个群机器人");
         if (s.webhooks.some((h) => h.url === url)) bad("这个机器人已经加过了");
-        s.webhooks.push({ id: newId(), kind, url: url!, ...(secret ? { secret } : {}), label, enabled: true });
+        s.webhooks.push({ id, kind, url: url!, ...(secret ? { secret } : {}), label, enabled: true });
       });
+      return { ...(await notifyOverview(ctx, { def })), added: id };
+    }
+    case "wechat/start": {
+      onlyKeys(b, []);
+      return wechatStart(ctx.dataRoot, { ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(opts.now ? { now: () => opts.now! } : {}) });
+    }
+    case "wechat/poll": {
+      onlyKeys(b, ["code"]);
+      if (b.code !== undefined && typeof b.code !== "string") bad("code 必须是文字");
+      return wechatPoll(ctx.dataRoot, b.code as string | undefined, { ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(opts.now ? { now: () => opts.now! } : {}) });
+    }
+    case "wechat/update": {
+      onlyKeys(b, ["enabled"]);
+      if (typeof b.enabled !== "boolean") bad("enabled 必须是 true / false");
+      await wechatEnable(ctx.dataRoot, b.enabled as boolean);
+      return notifyOverview(ctx, { def });
+    }
+    case "wechat/remove": {
+      onlyKeys(b, []);
+      await wechatRemove(ctx.dataRoot);
       return notifyOverview(ctx, { def });
     }
     case "webhooks/update":
@@ -968,23 +1164,16 @@ export async function notifyAction(ctx: ServiceContext, action: string, body: un
         if (action === "webhooks/remove") s.webhooks.splice(i, 1);
         else s.webhooks[i] = { ...s.webhooks[i]!, ...(b.enabled !== undefined ? { enabled: b.enabled as boolean } : {}), ...(b.label !== undefined ? { label: (b.label as string).trim().slice(0, 40) } : {}) };
       });
+      // 它的「上次发到没有」跟着清掉
+      if (action === "webhooks/remove") await mutateState(ctx.dataRoot, (s) => { if (s.channels) delete s.channels[b.id as string]; });
       return notifyOverview(ctx, { def });
     }
     case "test": {
       onlyKeys(b, ["channel"]);
-      const settings = await loadSettings(ctx.dataRoot);
-      const now = opts.now ?? new Date();
-      const stamp = def ? `${localClock(now, def.timeZone).day} ${localClock(now, def.timeZone).hm}` : `${now.toISOString().slice(0, 16).replace("T", " ")}(UTC)`;
-      const msg: NotifyMessage = { title: "测试消息", lines: [`这是一条测试消息,${stamp} 发出。收到说明这个渠道能用。`], link: "/inbox", dedupeKey: `test:${now.getTime()}` };
-      if (b.channel === "system") {
-        if (!systemSupported(deps.platform)) bad("系统通知目前只支持 macOS 和 Linux;Windows 请用群机器人推送");
-        const outs = await pushAll({ ...settings, system: true, webhooks: [] }, msg, deps);
-        return outs[0]!;
-      }
-      const hook = settings.webhooks.find((h) => h.id === b.channel);
-      if (!hook) throw new ServiceError("not_found", "没有这个渠道");
-      const outs = await pushAll({ ...settings, system: false, webhooks: [{ ...hook, enabled: true }] }, msg, deps);
-      return outs[0]!;
+      // 每一条测试都是往外的一次请求:同时只发一条
+      if (testing.has(ctx.dataRoot)) throw new ServiceError("rate_limited", "上一条测试还没发完，稍等一下");
+      testing.add(ctx.dataRoot);
+      try { return await sendTest(ctx, b.channel, def, deps, opts.now ?? new Date()); } finally { testing.delete(ctx.dataRoot); }
     }
     case "jobs/run": {
       onlyKeys(b, ["id"]);

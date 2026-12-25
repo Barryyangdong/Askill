@@ -1,5 +1,5 @@
 /**
- * 模式报告的展示：头部、模式配置（只读，可折叠）、统计、仓位影响、资金曲线与最大回撤、按月资金收益、各战法拆分、
+ * 模式报告的展示：头部、模式配置（只读，可折叠）、资金、资金曲线与最大回撤、统计、仓位影响、按月资金收益、各战法拆分、
  * 单笔收益分布、样本内外、样本去向、样本明细。统计格、分布、样本内外、样本去向和战法报告用同一批组件。
  * 纯展示，不取数；数字全部来自程序按模式规则逐日记的虚拟账户。样本不登记给 AI（这个目录不引用页面上下文登记）。
  */
@@ -17,7 +17,7 @@ import { Switch } from "@/components/ui/Switch";
 import { DeltaTd, DeltaText, DeltaTh } from "./Delta";
 import { EquityCurve } from "./ModeCharts";
 import { SimTag } from "./ModeBook";
-import { Distribution, Fact, Funnel, MinuteNote, Monthly, PanelBusyNote, REPORT_TD as TD, REPORT_TH as TH, Split, StatCellTd, StatsGrid, TABLES_MISSING } from "./ReportView";
+import { Distribution, Fact, Funnel, MinuteNote, Monthly, PanelBusyNote, ReadingNotes, REPORT_TD as TD, REPORT_TH as TH, Split, StatCellTd, StatsGrid, TABLES_MISSING } from "./ReportView";
 import { ModeSamples, useSampleDrill } from "./Samples";
 import { TimeNote, When } from "./When";
 import { deltaOf, prevRow, statDelta, statDeltas } from "./compare";
@@ -47,15 +47,15 @@ export function ModeReportView({ record, defaultCompare = false, samplesFirst, h
       <Head record={record} report={report} compare={on} onCompare={setCompare} cmp={cmp} tablesMissing={on && !pr} />
       <Config record={record} report={report} />
       <Capital report={report} prev={prev?.capital ?? null} prevFull={pr?.capital ?? null} />
-      <ModeAttribution key={record.run_id} report={report}
+      <Curve report={report} />
+      <ModeAttribution key={"attribution:" + record.run_id} report={report}
         onDrill={status => requestDrill(last => ({ runId: record.run_id, status, seq: (last?.seq ?? 0) + 1 }))} />
       <StatsGrid stats={report.stats} deltas={deltas} title="单笔统计" meta="每笔买卖的净收益，已扣费用和滑点；资金收益看上面一排" />
       {report.attribution && !on ? <details className="panel text-caption">
         <summary className="cursor-pointer p-3 text-2">仓位影响与风控统计</summary>
         <Impact report={report} />
       </details> : <Impact report={report} prev={pr ? pr.position_impact : undefined} />}
-      <ModeTrace key={record.run_id} id={record.run_id} report={report} drillTo={drillTo?.runId === record.run_id ? drillTo : undefined} />
-      <Curve report={report} />
+      <ModeTrace key={"trace:" + record.run_id} id={record.run_id} report={report} drillTo={drillTo?.runId === record.run_id ? drillTo : undefined} />
       {report.execution_stress && <ModeStressView stress={report.execution_stress} />}
       <div className="grid min-w-0 gap-2 lg:grid-cols-2">
         <MonthlyEquity rows={report.monthly_equity} prev={pr ? pr.monthly_equity : undefined} />
@@ -108,13 +108,13 @@ function Head({ record, report, compare, onCompare, cmp, tablesMissing }: { reco
       </dl>
       <TimeNote />
       {h.provenance ? <details className="mt-2 text-micro text-2">
-        <summary className="cursor-pointer text-accent">严格成交 · 快照 {h.provenance.snapshot.slice(0, 12)} · 核验口径</summary>
+        <summary className="cursor-pointer text-accent">严格执行 · 数据和规则的版本编号</summary>
         <dl className="num grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 break-all py-2">
-          <dt>快照</dt><dd>{h.provenance.snapshot}</dd><dt>引擎</dt><dd>{h.provenance.engine}</dd>
-          <dt>规则</dt><dd>{h.provenance.rule}</dd><dt>运行签名</dt><dd>{h.provenance.signature}</dd>
+          <dt>行情数据</dt><dd>{h.provenance.snapshot}</dd><dt>计算程序</dt><dd>{h.provenance.engine}</dd>
+          <dt>规则</dt><dd>{h.provenance.rule}</dd><dt>这次回测</dt><dd>{h.provenance.signature}</dd>
         </dl>
-        仅关联同版本、同区间、同成本和同快照的报告。
-      </details> : <p className="mt-2 text-micro text-warn">旧口径 · 仅供复核 · 缺少版本或行情快照记录</p>}
+        「对比上一次」只拿同一版规则、同一段区间、同样费用、同一份行情数据算出来的报告来比。
+      </details> : <p className="mt-2 text-micro text-warn">这份报告是早先算的，没有记下规则和行情数据的版本，只能当参考。</p>}
       {rangeClamped(h.range) && <p className="mt-2 text-caption text-2">要的是 <span className="num">{h.range.requested_start} 至 {h.range.requested_end}</span>，本机面板只有 <span className="num">{h.panel.first} 至 {h.panel.last}</span>，按能算的这一段算。</p>}
       {[...h.notes, ...record.notes].map((n) => <Notice key={n} className="mt-2 text-caption text-2">{n}</Notice>)}
       <PanelBusyNote panel={h.panel} />
@@ -159,7 +159,7 @@ function Capital({ report, prev, prevFull }: { report: ModeReport; prev: ModeRun
   const divs = report.capital.dividend_log ?? [];
   return (
     <section className="panel min-w-0" aria-label="资金">
-      <header className="flex h-8 items-center gap-2 border-b border-line px-3"><h3 className="text-body font-semibold text-1">资金</h3><span className="min-w-0 truncate text-caption text-3">总资产 = 现金 + 持仓按当日收盘价的市值</span></header>
+      <header className="flex h-8 items-center gap-2 border-b border-line px-3"><h3 className="text-body font-semibold text-1">资金</h3><ReadingNotes cells={cells} label="资金各项怎么算" /></header>
       {!report.capital.pnl_matches && <Notice tone="error" role="alert" className="px-3 pt-2 text-caption text-1">已了结盈亏加持仓浮动盈亏对不上总盈亏。这份报告的资金数不可信，请重新回测。</Notice>}
       <dl className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8">
         {cells.map((c) => (

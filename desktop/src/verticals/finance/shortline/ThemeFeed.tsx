@@ -129,12 +129,12 @@ export function ThemeChapter({ id, readout, pending, tools, children }: {
     <section id={chapterDomId(id)} tabIndex={-1} aria-labelledby={`${chapterDomId(id)}-h`} className="theme-chapter" data-chapter={id}>
       <header className="theme-chapter-head">
         <h3 id={`${chapterDomId(id)}-h`}>{meta.title}</h3>
+        <InfoTip label={`${meta.title}的口径`}>{CHAPTER_RULES[id]}</InfoTip>
         <p className={cn("theme-chapter-sentence", !readout.sentence && "text-3")}>
           {readout.sentence
             ? <span className="num">{readout.sentence}</span>
             : pending ? <span className="skeleton inline-block h-3 w-48 align-middle" aria-label="这一章的读数还在取" />
             : <span>{id === "news" ? "题材内股票在样本日的公告与资讯" : "这一章的读数没取到，下面有各自的原因"}</span>}
-          <InfoTip label={`${meta.title}的口径`}>{CHAPTER_RULES[id]}</InfoTip>
         </p>
         {tools && <div className="theme-chapter-tools">{tools}</div>}
       </header>

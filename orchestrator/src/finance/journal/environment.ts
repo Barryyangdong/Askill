@@ -1,225 +1,133 @@
 /**
- * 按入场那天的市场环境分组(移植自 VA 交易日志的「按情绪环境」「按当时板位」两组)。
+ * 按入场那天的市场环境分组:当天收盘后的情绪档位,和这只票当时的板位。
  *
- * 两样都按**入场日**取(一轮 = 第一笔买入那天,补记 = 填的日期):
- *   - 情绪强 / 中 / 弱:入场日情绪分(和涨停样本统计同一个算式:涨停家数 × (1 + 最高连板) × (1 − 炸板率)),
- *     在你交易过的这些日子之间三等分。是相对强弱:只在强势市场里做的人,也会有三分之一的日子分到「弱」。
- *     VA 用 AI 复盘写的情绪档位(没复盘的日子归「未记录」);新版没有这个字段。
- *   - 当时板位:入场那天收盘时这只票在不在东财涨停池里、几板;不在涨停池、在炸板池里 = 炸板。
- *     VA 把炸板并进「非涨停」;短线上「买进当天炸板」和「当天没碰板」是两回事,这里分开。
- * 🔴 VA 涨停池取不到时把那天的票全当「非涨停」,这里归「没取到」。
- * 🔴 入场那天还没收盘的不分组:盘中的涨停池和情绪读数收盘前还会变。
- * 东财这几张池只留约一个月,更早的日子只读本机缓存(情绪历史、涨停样本、收盘后定时任务取过的才有)。
+ * 两样都按**入场日**取(一轮 = 第一笔买入那天,补记 = 填的日期),读战法日线面板(entry_panel.ts),不联网:
+ *   - 情绪:战法同一套 0–100 分、五档(冰点 / 低迷 / 中性 / 活跃 / 高潮),和「个人报告」的前日情绪同一把尺。
+ *     不在自己交易过的日子里排名次:那样同一天在两个人手里会一个叫强、一个叫弱,做的天数少还分不出来。
+ *   - 板位:那天收盘封着板的按连板数,碰过涨停没封住 = 炸板,其余 = 没碰涨停。
+ *     短线上「买进当天炸板」和「当天没碰板」是两回事,分开算。
+ * 🔴 面板里没有的日子(起点以前、缺档)归「没取到」,不当「没碰涨停」。
+ * 🔴 入场那天的面板还没更新(每个交易日 17:30)的先不分;从期初持仓记起的不知道真实买入日,不分。
+ * 首封时间、炸板次数、行业面板里没有:那天的定稿名单存过就补上显示,没存过就不写,都不参与分组。
  * 只读,不写盘。⛔ 这些数据不进任何 AI 提示词。
  */
-import { localClock } from "../../notify.ts";
-import { fetchEndpoint, type ServiceContext } from "../../service.ts";
-import { readRawDoc } from "../candidates.ts";
-import { UNCLASSIFIED, isBse, parsePool, poolMeta, type ZtStock } from "../review_tiers.ts";
-import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
-import { consistencyFor, emPoolsSaved, fetchPastDay, noteOf, retentionFloor, thsPoolsNote, valuesOf } from "../shortline/history.ts";
-import { MIN_REGIME_DAYS, REGIMES, entryScore, regimeCuts, regimeOf, type Regime } from "../shortline/samples.ts";
+import { promises as fs } from "node:fs";
+import { safePath, type ServiceContext } from "../../service.ts";
+import { UNCLASSIFIED, parsePool, type ZtStock } from "../review_tiers.ts";
+import { dayMood, moods } from "./entry.ts";
+import { entryPanel, quote } from "./entry_panel.ts";
 import type { JournalRow } from "./rows.ts";
 import { groupBy } from "./stats.ts";
 import { computeJournal, loadJournalData } from "./view.ts";
 
 /** 只看最近这么多笔(同复查清单) */
 export const ENV_LIMIT = 500;
-const CONCURRENCY = 3;
-/** 那天 15:30(北京)以后才算收盘定稿,和最大浮盈浮亏同一条线 */
-const SETTLE_UTC = "T07:30:00.000Z";
-/** 池子快照要在那天 15:05(北京)以后取的才算收盘后的池 */
-const POOL_CLOSE_HM = "15:05";
 
-export const BOARD_GROUPS = ["首板", "2板", "3板及以上", "炸板", "没碰涨停", "非涨停(没分出炸板)", "没取到"] as const;
+export const MOOD_GROUPS = [moods.hot, moods.warm, moods.neutral, moods.cold, moods.ice, "没取到"] as const;
+export type MoodGroup = (typeof MOOD_GROUPS)[number];
+export const BOARD_GROUPS = ["首板", "2板", "3板及以上", "炸板", "没碰涨停", "没取到"] as const;
 export type BoardGroup = (typeof BOARD_GROUPS)[number];
-
-export interface DayEnv {
-  /** 入场日情绪分;null = 没取到或缺项 */
-  score: number | null;
-  money_effect: number | null;
-  emotion_note: string;
-  /** 收盘涨停池;null = 没取到 */
-  zt: ZtStock[] | null;
-  /** 炸板池;null = 没取到 */
-  zb: ZtStock[] | null;
-  pool_note: string;
-  /** 这天的池子用的同花顺(只有沪深):北交所的票板位没算 */
-  hs_only?: boolean;
-}
 
 export interface EnvRow {
   key: string; date: string;
-  /** null = 入场那天还没收盘,不分组 */
-  regime: Regime | null;
+  /** 入场那天收盘后的情绪档位;null = 不分,原因在 why */
+  mood: MoodGroup | null;
+  /** 情绪分 0–100 */
   score: number | null;
+  /** 赚钱效应:前一天涨停的票,这天涨跌幅的中位数(%) */
   money_effect: number | null;
+  /** 和 mood 一起为 null */
   board: BoardGroup | null;
   boards: number | null;
   first_seal: string | null;
   /** 炸板次数:涨停的是封住前炸开过几次,炸板的是当天炸了几次 */
   broken_times: number | null;
-  /** 东财行业;不在两张池里、或没归类的是 null */
+  /** 东财行业;那天没碰涨停、或没归类的是 null */
   industry: string | null;
+  /** 不分组的原因:pending = 入场那天的收盘数据还没更新;opening = 从期初持仓记起,不知道真实买入日 */
+  why: "pending" | "opening" | null;
 }
 
-export type BoardInfo = Pick<EnvRow, "boards" | "first_seal" | "broken_times" | "industry"> & { board: BoardGroup };
+type BoardInfo = Pick<EnvRow, "boards" | "first_seal" | "broken_times" | "industry"> & { board: BoardGroup };
 const NONE = { boards: null, first_seal: null, broken_times: null, industry: null } as const;
-const industryOf = (s: ZtStock) => (s.industry && s.industry !== UNCLASSIFIED ? s.industry : null);
 
-/** 这只票入场那天的板位。涨停池里没给连板数的按首板(VA 同)。那天的名单只有沪深(同花顺)时北交所的票算没取到,不算「没碰涨停」 */
-export function boardOf(symbol: string, zt: readonly ZtStock[] | null, zb: readonly ZtStock[] | null, hsOnly = false): BoardInfo {
-  if (!zt || (hsOnly && isBse(symbol))) return { board: "没取到", ...NONE };
-  const hit = zt.find((s) => s.symbol === symbol);
-  if (hit) {
-    const b = hit.boards ?? 1;
-    return { board: b === 1 ? "首板" : b === 2 ? "2板" : "3板及以上", boards: b, first_seal: hit.first_seal ?? null, broken_times: hit.broken_times ?? null, industry: industryOf(hit) };
-  }
-  if (!zb) return { board: "非涨停(没分出炸板)", ...NONE };
-  const broke = zb.find((s) => s.symbol === symbol);
-  return broke ? { board: "炸板", ...NONE, broken_times: broke.broken_times ?? null, industry: industryOf(broke) } : { board: "没碰涨停", ...NONE };
+/** 这只票入场那天的板位。停牌、不设涨跌幅、连板数数不全的说不清是哪一类,归「没取到」 */
+export function boardOf(q: ReturnType<typeof quote>, detail?: ZtStock): BoardInfo {
+  if (!q || q.zt === null || q.zb === null || (q.zt && !q.lb)) return { board: "没取到", ...NONE };
+  if (!q.zt && !q.zb) return { board: "没碰涨停", ...NONE };
+  const seen = { broken_times: detail?.broken_times ?? null, industry: detail?.industry && detail.industry !== UNCLASSIFIED ? detail.industry : null };
+  if (!q.zt) return { board: "炸板", boards: null, first_seal: null, ...seen };
+  return { board: q.lb === 1 ? "首板" : q.lb === 2 ? "2板" : "3板及以上", boards: q.lb, first_seal: detail?.first_seal ?? null, ...seen };
 }
 
-export const settledDay = (day: string, now: Date) => now.toISOString() >= `${day}${SETTLE_UTC}`;
-
-/**
- * 纯计算:每笔挂上入场日环境,再分两组统计。
- * @param rows VA 顺序(入场日新的在前)
- * @param days 入场日 → 那天的环境(收盘后的才给;没收盘的日子不在里面)
- */
-export function computeEnvironment(rows: readonly JournalRow[], days: ReadonlyMap<string, DayEnv>) {
-  const recent = rows.slice(0, ENV_LIMIT);
-  const scored = [...days.values()].map((d) => d.score);
-  const cuts = regimeCuts(scored);
-  const out: EnvRow[] = [];
-  const settled: { r: JournalRow; regime: Regime; board: BoardGroup }[] = [];
-  for (const r of recent) {
-    const d = days.get(r.date);
-    if (!d) {
-      out.push({ key: r.key, date: r.date, regime: null, score: null, money_effect: null, board: null, ...NONE });
-      continue;
-    }
-    const regime = regimeOf(d.score, cuts);
-    const b = boardOf(r.symbol, d.zt, d.zb, d.hs_only === true);
-    out.push({ key: r.key, date: r.date, regime, score: d.score, money_effect: d.money_effect, ...b });
-    settled.push({ r, regime, board: b.board });
-  }
-  const byRegime = new Map(settled.map((x) => [x.r, x.regime] as const));
-  const byBoard = new Map(settled.map((x) => [x.r, x.board] as const));
-  const rank = (list: readonly string[]) => (k: string) => list.indexOf(k);
-  return {
-    rows: out,
-    by_regime: groupBy(settled.map((x) => x.r), (r) => byRegime.get(r)!, rank(REGIMES)),
-    by_board: groupBy(settled.map((x) => x.r), (r) => byBoard.get(r)!, rank(BOARD_GROUPS)),
-    regime_cuts: cuts,
-    scored_days: scored.filter((s) => s !== null).length,
-    unsettled_trades: out.filter((x) => x.regime === null).length,
-    scanned: recent.length,
-  };
-}
-
-const afterClose = (fetchedAt: string, day: string) => {
-  const at = localClock(new Date(fetchedAt), SCHEDULE_TZ);
-  return at.day > day || (at.day === day && at.hm >= POOL_CLOSE_HM);
-};
-
-/** 信封里的池子全表:取失败给原因;有 raw_ref 但文件读不到算 lost */
-function readPool(ctx: ServiceContext, r: { envelope: unknown; out_dir: string }): { failed: string | null; doc: unknown; lost: boolean } {
-  const env = r.envelope as { status?: string; evidence?: { raw_ref?: unknown }[] };
-  if (env?.status === "failed") return { failed: failedNote(env), doc: null, lost: false };
-  const ref = (Array.isArray(env?.evidence) ? env.evidence : []).map((e) => (typeof e?.raw_ref === "string" ? e.raw_ref : "")).find(Boolean);
-  const doc = ref ? readRawDoc(ctx, r.out_dir, ref) : null;
-  return { failed: null, doc, lost: Boolean(ref) && doc === null };
-}
-
-async function poolOf(ctx: ServiceContext, endpoint: "em_zt_pool" | "em_zb_pool", day: string, oldest: string, signal: AbortSignal): Promise<{ stocks: ZtStock[] | null; note: string; hs?: boolean }> {
+/** 那天的定稿涨停池 / 炸板池(取数层按日存的):代码 → 首封时间、炸板次数、行业。没存过 = 空 */
+async function savedPool(ctx: ServiceContext, endpoint: "getTopicZTPool" | "getTopicZBPool", day: string): Promise<Map<string, ZtStock>> {
+  const d8 = day.replaceAll("-", "");
   try {
-    const args = { date: day.replaceAll("-", "") };
-    let r = await fetchEndpoint(ctx, { endpoint, args, consistency: consistencyFor(day, oldest, false, day < oldest && emPoolsSaved(ctx, day)), signal });
-    if (r.cached && !afterClose(r.fetched_at, day)) {
-      // 缓存的是那天收盘前的池子:保留期内重取;超出保留期取不回来,只能算没取到
-      if (day < oldest) return { stocks: null, note: "本机只存了那天盘中的池子" };
-      r = await fetchEndpoint(ctx, { endpoint, args, consistency: { mode: "fresh" }, signal });
-    }
-    let got = readPool(ctx, r);
-    if (r.cached && got.lost) {
-      // 快照还在、落盘的全表没了(数据目录搬过或清理过):保留期内重取,超出说清楚,不当成空池
-      if (day < oldest) return { stocks: null, note: "本机缓存的池子全表不见了" };
-      r = await fetchEndpoint(ctx, { endpoint, args, consistency: { mode: "fresh" }, signal });
-      got = readPool(ctx, r);
-    }
-    if (got.failed !== null) return { stocks: null, note: got.failed || "没取到" };
-    if (got.lost) return { stocks: null, note: "池子全表的文件读不到" };
-    const stocks = parsePool(got.doc);
-    // 东财超过保留期或日期不对时回空池、不报错:空池一律按没取到
-    if (!stocks?.length) return { stocks: null, note: "池是空的(超过东财保留期或不是交易日时如此)" };
-    return { stocks, note: "", hs: poolMeta(got.doc).scope === "hs" };
-  } catch (e) {
-    if (signal.aborted) throw e;
-    return { stocks: null, note: noteOf(e) };
-  }
+    const doc = JSON.parse(await fs.readFile(safePath(ctx, "shortline", "day-pools", d8.slice(0, 4), `${d8}-${endpoint}.json`), "utf8"));
+    if (doc?.endpoint !== endpoint || doc.date !== d8) return new Map();
+    return new Map((parsePool({ data: { pool: doc.pool } }) ?? []).map((s) => [s.symbol, s]));
+  } catch { return new Map(); }
 }
 
-async function emotionOf(ctx: ServiceContext, day: string, oldest: string, signal: AbortSignal, now: Date = new Date()): Promise<{ score: number | null; money_effect: number | null; note: string }> {
-  try {
-    const r = await fetchPastDay(ctx, "cn_shortline_daily", day, consistencyFor(day, oldest, false, day < oldest && emPoolsSaved(ctx, day)), signal, now);
-    // ⚠️ 端点自己的说明(settled)在 extra 里
-    const env = r.envelope as { status?: string; extra?: { settled?: unknown } };
-    if (env?.status === "failed") return { score: null, money_effect: null, note: failedNote(env) || "没取到" };
-    // 情绪分要和别的日子比高低(分档):用了同花顺名单(只有沪深)的那天不混进来
-    const ths = thsPoolsNote(env);
-    if (ths) return { score: null, money_effect: null, note: ths };
-    if (env?.extra?.settled === false) return { score: null, money_effect: null, note: "读数是那天收盘前的" };
-    const v = valuesOf(env);
-    const score = entryScore(v);
-    return { score, money_effect: v.money_effect ?? null, note: score === null ? "情绪读数缺涨停家数、最高连板、炸板率中的一项" : "" };
-  } catch (e) {
-    if (signal.aborted) throw e;
-    return { score: null, money_effect: null, note: noteOf(e) };
-  }
-}
+const daysText = (days: readonly string[]) => `${days.slice(0, 3).join("、")}${days.length > 3 ? " 等" : ""}`;
 
-/** 同一种原因的日子合成一条,最多列 3 天 */
-function gapLines(items: { day: string; note: string }[], what: string): string[] {
-  const by = new Map<string, string[]>();
-  for (const x of items) by.set(x.note, [...(by.get(x.note) ?? []), x.day]);
-  return [...by.entries()].map(([note, ds]) => `${ds.length} 天的${what}没取到(${note}):${ds.slice(0, 3).join("、")}${ds.length > 3 ? " 等" : ""}`);
-}
-
-/** `GET /view/journal_env` —— 交易日志「交易记录」页的按入场日环境分组 */
-export async function journalEnvironment(ctx: ServiceContext, _query: Record<string, string>, signal: AbortSignal, now = new Date()) {
+/** `GET /view/journal_env` —— 交易日志「交易记录」「盈亏分析」用的入场日环境 */
+export async function journalEnvironment(ctx: ServiceContext, _query: Record<string, string>, signal: AbortSignal) {
   const d = await loadJournalData(ctx);
   if (!d.settings.fees) return { available: false as const, reason: d.settings.problem ?? "交易日志设置有问题" };
-  const { rows } = computeJournal(d, d.settings.fees);
-  if (!rows.length) return { available: false as const, reason: "还没有交易记录" };
-  const recent = rows.slice(0, ENV_LIMIT);
-  const oldest = retentionFloor(now);
-  const today = localClock(now, SCHEDULE_TZ).day;
-  const dates = [...new Set(recent.map((r) => r.date))].filter((x) => x <= today && settledDay(x, now)).sort();
-  const fetched = await pool(dates, CONCURRENCY, async (day) => {
-    const emo = await emotionOf(ctx, day, oldest, signal, now);
-    const zt = await poolOf(ctx, "em_zt_pool", day, oldest, signal);
-    // 涨停池没取到,板位整天都是「没取到」,炸板池不必再取(少一次东财请求)
-    const zb = zt.stocks ? await poolOf(ctx, "em_zb_pool", day, oldest, signal) : { stocks: null, note: "" };
-    return { day, env: { score: emo.score, money_effect: emo.money_effect, emotion_note: emo.note, zt: zt.stocks, zb: zb.stocks, pool_note: zt.note,
-      ...(zt.hs || zb.hs ? { hs_only: true } : {}) } satisfies DayEnv, zbNote: zb.note };
-  });
-  const days = new Map(fetched.map((f) => [f.day, f.env] as const));
-  const c = computeEnvironment(rows, days);
+  const recent = computeJournal(d, d.settings.fees).rows.slice(0, ENV_LIMIT);
+  if (!recent.length) return { available: false as const, reason: "还没有交易记录" };
+  const panel = await entryPanel(ctx, signal);
+  if (!panel) return { available: false as const, reason: "全市场收盘数据还没准备好，情绪和板位暂时分不出来" };
+
+  const byDate = new Map<string, JournalRow[]>();
+  for (const r of recent) byDate.set(r.date, [...(byDate.get(r.date) ?? []), r]);
+  const env = new Map<JournalRow, EnvRow>();
+  const missing: string[] = [], noMood: string[] = [];
+  let pending = 0, opening = 0, early = 0;
+  for (const [date, group] of byDate) {
+    const later = date > panel.last;
+    const usable = later ? [] : group.filter((r) => !r.episode?.from_opening);
+    for (const r of group) {
+      if (usable.includes(r)) continue;
+      const why = r.episode?.from_opening ? "opening" as const : "pending" as const;
+      if (why === "opening") opening++; else pending++;
+      env.set(r, { key: r.key, date, mood: null, score: null, money_effect: null, board: null, ...NONE, why });
+    }
+    if (!usable.length) continue;
+    const day = (await panel.at(date, 1))?.day ?? null;
+    if (!day) { if (date < panel.first) early += usable.length; else missing.push(date); }
+    const { mood, index } = day ? dayMood(day.market) : { mood: null, index: null };
+    if (day && !mood) noMood.push(date);
+    const effect = day?.market.zt_premium;
+    const quotes = usable.map((r) => day && quote(day, r.symbol));
+    const sealed = quotes.some((q) => q?.zt) ? await savedPool(ctx, "getTopicZTPool", date) : null;
+    const broken = quotes.some((q) => q?.zb) ? await savedPool(ctx, "getTopicZBPool", date) : null;
+    usable.forEach((r, i) => {
+      const q = quotes[i] ?? null;
+      env.set(r, {
+        key: r.key, date, mood: mood ? moods[mood] : "没取到", score: index,
+        money_effect: typeof effect === "number" && Number.isFinite(effect) ? effect : null,
+        ...boardOf(q, (q?.zt ? sealed : broken)?.get(r.symbol)), why: null,
+      });
+    });
+  }
+
+  const grouped = recent.filter((r) => env.get(r)!.why === null);
+  const rank = (list: readonly string[]) => (k: string) => list.indexOf(k);
   const gaps: string[] = [];
-  if (c.unsettled_trades) gaps.push(`${c.unsettled_trades} 笔的入场日还没收盘,不分组`);
-  gaps.push(...gapLines(fetched.filter((f) => f.env.score === null).map((f) => ({ day: f.day, note: f.env.emotion_note })), "情绪读数"));
-  if (c.regime_cuts.low === null) gaps.push(`取到情绪读数的交易日只有 ${c.scored_days} 天,不足 ${MIN_REGIME_DAYS} 天,不分强中弱`);
-  gaps.push(...gapLines(fetched.filter((f) => !f.env.zt).map((f) => ({ day: f.day, note: f.env.pool_note })), "涨停池"));
-  gaps.push(...gapLines(fetched.filter((f) => f.env.zt && !f.env.zb).map((f) => ({ day: f.day, note: f.zbNote })), "炸板池"));
-  const hsDays = fetched.filter((f) => f.env.hs_only).map((f) => f.day);
-  if (hsDays.length) gaps.push(`${hsDays.length} 天用的同花顺名单(只有沪深),那几天北交所的票板位没算:${hsDays.slice(0, 3).join("、")}${hsDays.length > 3 ? " 等" : ""}`);
+  if (pending) gaps.push(`${pending} 笔的入场日还没有收盘数据（每个交易日 17:30 更新），更新后自动补上`);
+  if (opening) gaps.push(`${opening} 笔从期初持仓记起，不知道真实买入日，不分情绪和板位`);
+  if (early) gaps.push(`${early} 笔在 ${panel.first} 之前买入，全市场收盘数据从那天才有，更早的分不出来`);
+  if (missing.length) gaps.push(`${missing.length} 天没有收盘数据（不是交易日，或那天的数据缺了）：${daysText(missing)}`);
+  if (noMood.length) gaps.push(`${noMood.length} 天的情绪没算出来，只分了板位：${daysText(noMood)}`);
   return {
     available: true as const,
-    ...c,
-    days: dates.length,
+    rows: recent.map((r) => env.get(r)!),
+    by_mood: groupBy(grouped, (r) => env.get(r)!.mood!, rank(MOOD_GROUPS)),
+    by_board: groupBy(grouped, (r) => env.get(r)!.board!, rank(BOARD_GROUPS)),
     gaps,
-    note: "按入场那天的市场环境分组。情绪强中弱是你交易过的这些日子之间相对比较(情绪分 = 涨停家数 × (1 + 最高连板) × (1 − 炸板率),同涨停样本统计);当时板位看入场那天收盘时这只票在不在涨停池、炸板池里。这是你自己的行为统计,不是对市场的预测。",
-    source: "东财涨停池 / 炸板池(em_zt_pool / em_zb_pool)+ 每日情绪读数(cn_shortline_daily);东财只留约一个月,更早的日子只读本机缓存",
+    note: "按入场那天收盘后的情况分。情绪是 0–100 分，分冰点、低迷、中性、活跃、高潮五档，和战法、个人报告同一套算法；板位看那天收盘时这只票封着几板、炸板，还是没碰涨停。这是你自己的行为统计，不是对市场的预测。",
   };
 }

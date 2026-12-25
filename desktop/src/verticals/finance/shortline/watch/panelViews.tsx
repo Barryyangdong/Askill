@@ -48,7 +48,7 @@ function waiting(d: WatchData, title: string): ReactNode {
 }
 /** 前一个交易日：轮询里的梯队样本日，回放时用快照记下的前一日 */
 const prevDay = (d: WatchData): string | null =>
-  d.poll.data?.ladder?.sample_date ?? d.r?.auction?.prev_date ?? d.r?.slots.find(s => s.snapshot)?.snapshot?.prev_date ?? d.r?.checks.set_date ?? null;
+  d.poll.data?.ladder?.sample_date ?? d.r?.auction?.prev_date ?? d.r?.slots.find(s => s.snapshot)?.snapshot?.prev_date ?? d.r?.checks?.set_date ?? null;
 
 /** 面板 id → 画法。新面板在这里加一行 */
 export const PANEL_VIEWS: Record<string, View> = {

@@ -46,6 +46,7 @@ import { applyCoreFormats, assertKnownFormats } from "./formats.ts";
 //    模块顶层不求值,所以 ESM 能解开。自检调 complianceGate 时**显式传规则**,
 //    绝不走它的默认参数(那会去读 currentPlugin(),而此刻插件还没注册完)。
 import type { DebateStageDef } from "./debate.ts";
+import type { LedgerRecord } from "./ledger.ts";
 import { complianceGate, probeReportLine } from "./gate.ts";
 import { currentLexicon, resetLexicon, setLexicon, type Lexicon } from "./number_fidelity.ts";
 
@@ -346,6 +347,12 @@ export interface Plugin {
     readonly enumLabels?: Readonly<Record<string, string>>;
   };
   /**
+   * **台账记录读出来时的换算**(可选):存的不改,服务层的 `ledgerList` / `ledgerSnapshot` 交出来的是换算后的;不用换就原样返回同一个对象。
+   * 用于「同一样东西后来换了写法,以前记下的还是旧写法」:读的人不必各自记得换,也不会一边新写法、一边旧写法对不上。
+   * 登记簿核对、导出和备份读的是存着的原样,不经这里。
+   */
+  readonly readLedgerRecord?: (kind: string, record: LedgerRecord) => LedgerRecord;
+  /**
    * **垂类自带的工具**(可选):一段 JSON 进 / JSON 出的脚本,由界面按名字调用。
    *
    * 🔴 Core 只提供"跑一个进程、把 stdin 喂进去、把 stdout 当 JSON 读回来"这件事,
@@ -365,6 +372,12 @@ export interface Plugin {
     readonly requiresAgent?: boolean;
     /** 超时(毫秒)。不给则用 Core 默认 */
     readonly timeoutMs?: number;
+    /**
+     * 几毫秒就跑完、模块里有 `handle` 的工具:默认交给常驻取数进程,不每次起一个 Python(见 service.ts 的 runTool)。
+     * `when` = 只有入参里这个字段(字符串)对得上这个写法的才交过去,其余照旧一次一进程 ——
+     * 同一个工具里有快有慢时用:慢的那种会占住页面取数的进程,不能放进来。
+     */
+    readonly resident?: { readonly priority: "background" | "user" | "interactive"; readonly timeoutMs: number; readonly when?: { readonly field: string; readonly pattern: string } };
     /**
      * 工具要的凭据变量名(与注册表端点的 `auth_env` 同一回事):只透传这几个,值取自服务进程的环境变量
      * (垂类在 savedCredentials 里声明过的,另认设置页保存的)。没声明的一个也不给 —— 工具默认拿不到任何私密配置。
@@ -422,8 +435,27 @@ export interface Plugin {
     readonly verdictStage?: string;
     /** 结构化结论里汉字数字后面跟着这些量词,就算「把读数写成了汉字」(Core 已认亿、万、倍、元、家、只、次、名等;垂类补自己的) */
     readonly spelledUnits?: readonly string[];
-    /** 「数据截至」取哪条证据的所属期:脚本名 + 字段名。不声明 = 不写截至日 */
-    readonly asOf?: { readonly script: string; readonly field: string };
+    /**
+     * 正文里用来表示「这是个负数」的方向词(由垂类给,Core 一个都不认识)。
+     * 资料里记的是负值、正文把负号写成了字时,数字核对按相反数去对:要求数字前面紧挨着这里的某个词。
+     * 不声明 = 只认写出来的负号。
+     */
+    readonly negativeWords?: readonly string[];
+    /**
+     * 表示相反方向的词(由垂类给)。方向词和数字之间夹着这里的某个词时,这个数不按相反数去对 ——
+     * 免得一句话里先说了方向词、后面说的却是相反方向的数,也被当成负数对上。不声明 = 不设这道拦。
+     */
+    readonly positiveWords?: readonly string[];
+    /**
+     * 垂类自己的「设条件」说法(通用的「不低于、超过、以上、以下」Core 已认):数字前面紧挨着这些词,
+     * 这个数就是正文自己设的条件,不是在转述资料。数字核对把它和「资料里找不到的数」分开报。
+     */
+    readonly thresholdWords?: readonly string[];
+    /**
+     * 「数据截至」取哪条证据的所属期:脚本名 + 字段名。不声明 = 不写截至日。
+     * keep = 同一条记录、同一个所属期里还要一并记下数值的字段(存进归档,日后拿新读数和当时的对照)。
+     */
+    readonly asOf?: { readonly script: string; readonly field: string; readonly keep?: readonly string[] };
     readonly archive?: { kind: string; category: string; title: string; sourcePage?: string };
     readonly fallbackEndpoints?: Readonly<Record<string, string>>;
     readonly supplement?: { afterStages: readonly string[]; keywords: readonly string[]; expansions?: Readonly<Record<string,readonly string[]>> };
@@ -662,6 +694,11 @@ export interface PageContextDef {
    */
   readonly modes?: readonly string[];
   /**
+   * 可选:上下文解析之后、读存取和取数之前过一道(每个整屏查询都过,不解析上下文的查询 `context` 是 null)。
+   * 抛错 = 拒绝这次请求,错误原样交给调用方(比如要看的那一期还没到);不抛 = 照常继续。
+   */
+  readonly guard?: (ctx: import("./service.ts").ServiceContext, req: PageStoreRequest) => void | Promise<void>;
+  /**
    * 可选:整屏结果的存取(哪些查询、哪一期的结果可以直接读存好的、取完要不要存,全由垂类决定;Core 不解释)。
    * - `read` 在上下文解析之后、取数之前调:给出整屏就直接回它,这一次不再取数;给 undefined 照常取。
    * - `write` 在取完之后调:返回交给调用方的结果(可以原样返回,也可以加标记)。
@@ -673,9 +710,11 @@ export interface PageContextDef {
   };
 }
 
-/** 交给 `PageContextDef.store` 的这一次请求(上下文已解析) */
+/** 交给 `PageContextDef.guard` 和 `store` 的这一次请求(上下文已解析) */
 export interface PageStoreRequest {
   readonly query: string;
+  /** 调用方写明要看的那一天(原样);上下文解析时可能换成别的,要核对「问的是哪天」看这里 */
+  readonly requestedDay?: string;
   readonly mode?: string;
   readonly refresh: boolean;
   /** 解析出的上下文(这一页不解析上下文时是 null) */
@@ -781,6 +820,16 @@ const TOOLS = {
       module: { type: "string", pattern: "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$" },
       requiresAgent: { type: "boolean" },
       timeoutMs: { type: "integer", minimum: 1000, maximum: 1800000 },
+      resident: {
+        type: "object", additionalProperties: false, required: ["priority", "timeoutMs"],
+        properties: {
+          priority: { enum: ["background", "user", "interactive"] }, timeoutMs: { type: "integer", minimum: 1000, maximum: 60000 },
+          when: {
+            type: "object", additionalProperties: false, required: ["field", "pattern"],
+            properties: { field: { type: "string", pattern: "^[a-z][a-z0-9_]{0,31}$" }, pattern: { type: "string", minLength: 1, maxLength: 200 } },
+          },
+        },
+      },
       authEnv: { type: "array", maxItems: 4, uniqueItems: true, items: { type: "string", pattern: "^[A-Z][A-Z0-9_]{0,63}$" } },
       archive: { type: "object", additionalProperties: false, required: ["kind","category","sections"], properties: { kind: LEDGER_KIND_NAME, category: NONBLANK, sourcePage: {type:"string",pattern:"^/[a-z0-9-]+$"}, sections: {type:"array",minItems:4,maxItems:4,items:NONBLANK} } },
       uiArgs: {
@@ -879,7 +928,10 @@ export const PLUGIN_SCHEMA = {
         comparisonStage: NONBLANK,
         verdictStage: NONBLANK,
         spelledUnits: strArray({ maxItems: 12 }),
-        asOf: { type: "object", additionalProperties: false, required: ["script", "field"], properties: { script: NONBLANK, field: NONBLANK } },
+        negativeWords: strArray({ maxItems: 24 }),
+        positiveWords: strArray({ maxItems: 24 }),
+        thresholdWords: strArray({ maxItems: 24 }),
+        asOf: { type: "object", additionalProperties: false, required: ["script", "field"], properties: { script: NONBLANK, field: NONBLANK, keep: strArray({ maxItems: 8 }) } },
         archive: { type: "object", additionalProperties: false, required: ["kind", "category", "title"], properties: { kind: NONBLANK, category: NONBLANK, title: NONBLANK, sourcePage: {type:"string",pattern:"^/[a-z0-9-]+$"} } },
         fallbackEndpoints: { type: "object", additionalProperties: NONBLANK },
         supplement: { type: "object", additionalProperties: false, required: ["afterStages", "keywords"], properties: { afterStages: strArray({minItems:1}), keywords: strArray({minItems:1}), expansions:{type:"object",additionalProperties:strArray({minItems:1,maxItems:4})} } },
@@ -1060,7 +1112,7 @@ function checkApiMounts(mounts: unknown): void {
 const NON_SCHEMA_SLOTS = [
   "quoteDecision", "baselinePeriod", "marketRegion", "buildStagePrompt", "buildRewritePrompt",
   "apiMounts",
-  "wrapToolRequest", "assistantTools",
+  "wrapToolRequest", "assistantTools", "readLedgerRecord",
   "lexicon", "afterFetch", "beforeFetch", "transformFetch", "afterRun", "doctorChecks", "seriesFor",
   "gate", "pageContext", "reportRecall", "mcpGuide", "runNameSources", "savedCredentials", "debateDossier",
 ] as const;
@@ -1176,7 +1228,7 @@ interface Decl {
   alertObservationFields: string[];
   selfTestCalc: { fn: string; args: Record<string, unknown>; expect: number } | null;
   ledger?: { kinds: Record<string, { label: string; properties: Record<string, unknown>; required: string[] }> };
-  tools?: Record<string, { label: string; module: string; requiresAgent?: boolean; timeoutMs?: number; authEnv?: readonly string[]; uiArgs?: Record<string, string | number | boolean>; archive?: {kind:string;category:string;sections:string[];sourcePage?:string} }>;
+  tools?: Record<string, { label: string; module: string; requiresAgent?: boolean; timeoutMs?: number; resident?: { priority: "background" | "user" | "interactive"; timeoutMs: number; when?: { field: string; pattern: string } }; authEnv?: readonly string[]; uiArgs?: Record<string, string | number | boolean>; archive?: {kind:string;category:string;sections:string[];sourcePage?:string} }>;
   pageQueries?: Plugin["pageQueries"];
   pageContext?: Plugin["pageContext"];
   debate?: Plugin["debate"];
@@ -1493,6 +1545,7 @@ function register(plugin: Plugin): void {
   const apiMounts = plugin.apiMounts;
   const wrapToolRequest = plugin.wrapToolRequest;
   const assistantTools = plugin.assistantTools;
+  const readLedgerRecord = plugin.readLedgerRecord;
   // 可选函数插槽:同样**只读一次**,且不进 ajv 投影(那里 additionalProperties:false,函数过不去)
   const afterFetch = plugin.afterFetch;
   if (afterFetch !== undefined && typeof afterFetch !== "function") throw new Error("Plugin.afterFetch 必须是函数或不提供");
@@ -1558,7 +1611,8 @@ function register(plugin: Plugin): void {
   // pageContext 里有 resolve 函数,ajv 表达不了 ⇒ 与下面那批一样手查形状
   if (plugin.pageContext !== undefined) {
     const pc = plugin.pageContext;
-    assertNoExtraKeys("pageContext", pc, ["endpoint", "symbol", "resolve", "unavailable", "modes", "verifyBusinessDate", "probe", "store"]);
+    assertNoExtraKeys("pageContext", pc, ["endpoint", "symbol", "resolve", "unavailable", "modes", "verifyBusinessDate", "probe", "store", "guard"]);
+    if (pc.guard !== undefined && typeof pc.guard !== "function") throw new Error("Plugin.pageContext.guard 必须是函数");
     if (pc.store !== undefined && (typeof pc.store !== "object" || pc.store === null || typeof pc.store.read !== "function" || typeof pc.store.write !== "function"))
       throw new Error("Plugin.pageContext.store 必须有 read、write 两个函数");
     if (pc.verifyBusinessDate !== undefined && typeof pc.verifyBusinessDate !== "function") throw new Error("Plugin.pageContext.verifyBusinessDate 必须是函数");
@@ -1662,6 +1716,7 @@ function register(plugin: Plugin): void {
   if (apiMounts !== undefined) checkApiMounts(apiMounts);
   if (wrapToolRequest !== undefined && typeof wrapToolRequest !== "function") throw new Error("Plugin.wrapToolRequest 必须是函数");
   if (assistantTools !== undefined && typeof assistantTools !== "function") throw new Error("Plugin.assistantTools 必须是函数或不提供");
+  if (readLedgerRecord !== undefined && typeof readLedgerRecord !== "function") throw new Error("Plugin.readLedgerRecord 必须是函数或不提供");
   // ⓪ 原对象的键集:ajv 只看得到投影后的 `decl`,多余字段得在这里比
   // 🔴 允许的键**从 schema 派生**,不手写第二份。
   //    原来这里是一份手抄的清单 —— 加一个可选槽位要同时改两处,漏了就是
@@ -1754,6 +1809,7 @@ function register(plugin: Plugin): void {
     ...(apiMounts === undefined ? {} : { apiMounts: Object.freeze(apiMounts.map((m) => Object.freeze({ ...m, ...(m.bodyLimits && { bodyLimits: Object.freeze(m.bodyLimits.map((b) => Object.freeze({ ...b }))) }) }))) }),
     ...(wrapToolRequest === undefined ? {} : { wrapToolRequest }),
     ...(assistantTools === undefined ? {} : { assistantTools }),
+    ...(readLedgerRecord === undefined ? {} : { readLedgerRecord }),
     ...(debateDossier === undefined ? {} : { debateDossier }),
     // pageContext 含函数,没进 ajv 的 decl —— 从原插件对象直接带过来(同 quoteDecision 那批)
     ...(plugin.pageContext === undefined ? {} : { pageContext: plugin.pageContext }),

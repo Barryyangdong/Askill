@@ -21,6 +21,9 @@ import { presetResult, TacticHistory } from "./TacticHistory";
 import { readTacticSettings, rememberTacticSettings, saveTacticDraft } from "./tacticSubmission";
 import { When } from "./When";
 import { refKey } from "./modeModel";
+import { versionProblem } from "./TacticDeck";
+import { tacticVerdict } from "./runVerdict";
+import { VerdictBlock } from "./VerdictBlock";
 import { TodayPicks } from "./TodayPicks";
 import "./deckActions.css";
 
@@ -63,16 +66,21 @@ function lookup(view: TacticsView, ref: StrategyRef | null) {
 function Result({ run, latest, origin }: { run: RunSummary; latest?: boolean; origin?: string }) {
   const scope = run.forward ? "前向验证" : run.provenance?.execution ?? run.settings.execution;
   const method = scope === "explore" ? "历史探索" : scope === "strict" ? "严格执行" : scope ?? "旧版口径";
+  const report = "/modes/report/" + encodeURIComponent(run.run_id) + (origin ? "?" + origin : "");
+  // 小结只跟在最近一次后面；历史列表里一排十几条，各带一段话反而看不清
+  const verdict = latest ? tacticVerdict(run) : null;
   return <section className="deck-result" aria-label="战法回测结果">
     <header><strong>{latest ? "我的最近回测" : run.name}</strong><span>{run.owner.kind === "tactic" ? "v" + run.owner.version : "预设"} · {method}</span>
       <When iso={run.started_at} zone />
       {run.status === "done" && <a target="_blank" rel="noopener noreferrer" className="ts-link"
-        href={"/modes/report/" + encodeURIComponent(run.run_id) + (origin ? "?" + origin : "")}>完整报告 <ArrowUpRight size={14} /></a>}</header>
+        href={report}>完整报告 <ArrowUpRight size={14} /></a>}</header>
     <p>{run.range ? run.range.start + " 至 " + run.range.end : rangeLabel(run.settings.range)}</p>
     {run.status === "done" && run.stats ? <>
       <dl className="num">{detailCells(run).map(c =>
         <div key={c.label}><dt>{c.label}</dt><dd className={c.tone}>{c.value}</dd></div>)}</dl>
-      {run.stats.low_sample && <p className="text-warn">{run.stats.low_sample_reason || "平仓样本少，结果可能波动较大"}</p>}
+      {verdict ? <VerdictBlock verdict={verdict}>
+        <a target="_blank" rel="noopener noreferrer" href={report + "#tactic-samples"}>逐笔样本 <ArrowUpRight size={13} /></a>
+      </VerdictBlock> : run.stats.low_sample && <p className="text-warn">{run.stats.low_sample_reason || "平仓样本少，结果可能波动较大"}</p>}
     </> : <p role="status">{run.status === "cancelled" ? "回测已取消" : run.status === "running" ? "正在回测"
       : run.refused ? [run.refused.reason, run.refused.remedy].join(" ") : run.error || "没有可用的回测结果"}</p>}
   </section>;
@@ -117,6 +125,8 @@ function DeckSession({ action, view, onView, onSaved, onClose, hide, origin, con
   const studyBox = useRef<HTMLDetailsElement>(null);
   const [asking, confirmDelete] = useState(false);
   const [retrying, retry] = useState(false);
+  // 点了「开始回测」到本机服务回编号之间（同时最多跑两个，满了要排队）：记下点的时刻，进度区照样有字和秒数
+  const [queued, setQueued] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
@@ -132,7 +142,9 @@ function DeckSession({ action, view, onView, onSaved, onClose, hide, origin, con
 
   const job = source && view.running.find(j => j.owner.kind === source.owner.kind && j.owner.id === source.owner.id);
   const active = source && job && sameVersion(source.owner, job.owner) ? job : undefined;
-  const blocked = source?.preset?.valid === false ? "预设当前无法使用。" : runBlocker(settings, view.panel);
+  const problem = versionProblem(source?.version);
+  const blocked = source?.preset?.valid === false ? "预设当前无法使用。"
+    : problem ? "要先改规则才能回测。" + problem : runBlocker(settings, view.panel);
   const target = source ? reportTarget(source) : null;
   const checked = usePreflight(target ?? { preset: "" }, settings, JSON.stringify([view.panel?.built_at, view.panel?.last]),
     !!draft || !target || !!blocked || (page !== "run" && !(page === "inspect" && study)) || !!job);
@@ -199,14 +211,23 @@ function DeckSession({ action, view, onView, onSaved, onClose, hide, origin, con
   const fixed = source?.preset && presetResult(source.preset);
   const { mine, version, preset } = source ?? {};
   const included = !!ref && selected?.includes(refKey(ref));
-  const usable = ref && source && (mine ? mine.enabled : preset?.valid);
+  const usable = ref && source && !problem && (mine ? mine.enabled : preset?.valid);
   const affected = mine && view.modes?.filter(m => m.refs.some(t => t.kind === "tactic" && t.id === mine.id));
   const run = () => submit(async () => {
     if (!source || !target || job || blocked || !checked.data?.ready) return;
     rememberTacticSettings(settings);
-    const result = await tacticsApi.run(target, settings);
-    if (alive.current) publish(latestView.current, source.owner, result);
+    setQueued(Date.now());
+    try {
+      const result = await tacticsApi.run(target, settings);
+      if (alive.current) publish(latestView.current, source.owner, result);
+    } finally { if (alive.current) setQueued(null); }
   });
+  // 「开始回测」灰着的原因写在按钮旁边：预检在上面一大块里，按钮在最底下，离得远
+  const idle = !active && !job && queued === null;
+  const why_not = !idle ? null : problem ? "要先改规则，原因见上面" : blocked ? blocked
+    : checked.loading || (!checked.data && !checked.error) ? "正在核对数据，核对完就能开始"
+    : checked.error ? "预检没完成，点上面的「重新预检」"
+    : !checked.data?.ready ? checked.data?.blockers[0] ?? "这个区间暂时不能回测，原因见上面的预检" : null;
 
   return <dialog ref={dialog} className="deck-sheet" aria-label="战法操作"
     onCancel={e => { e.preventDefault(); close(); }} onClick={e => { if (e.target === e.currentTarget) close(); }}>
@@ -256,6 +277,7 @@ function DeckSession({ action, view, onView, onSaved, onClose, hide, origin, con
           </div>}
           <div className="grid min-w-0 gap-3" inert={asking}>
             {preset?.explore && <Notice>样本极少，仅供探索。</Notice>}
+            {problem && <Notice>要先改规则才能用。{problem}。</Notice>}
             {preset?.description && <p className="text-2">{preset.description}</p>}
             <RuleFlow ast={source.ast} screen={screen}
               onStudy={study ? (path, code) => {
@@ -282,6 +304,7 @@ function DeckSession({ action, view, onView, onSaved, onClose, hide, origin, con
         </>}
         {source && page === "run" && <>
           {active ? <Progress job={active} retrying={retrying} />
+            : queued !== null ? <Progress since={queued} />
             : job ? <Notice>v{job.owner.version} 正在回测，结束后可验证当前版本。</Notice>
             : <>
               {recent}
@@ -307,8 +330,11 @@ function DeckSession({ action, view, onView, onSaved, onClose, hide, origin, con
             const result = await tacticsApi.runCancel(active.run_id);
             if (alive.current) onView(result.view);
           })}>取消回测</Button>
-          : <Button variant="primary" icon={<Play />} loading={busy} disabled={!!job || !!blocked || !checked.data?.ready}
-              onClick={() => void run()}>开始回测</Button>}
+          : <>
+            {why_not && <span className="deck-why" role="status">{why_not}</span>}
+            <Button variant="primary" icon={<Play />} loading={busy} disabled={!!job || !!blocked || !checked.data?.ready}
+              onClick={() => void run()}>开始回测</Button>
+          </>}
       </footer>}
     </div>
   </dialog>;

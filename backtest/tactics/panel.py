@@ -4,6 +4,7 @@
 环境变量 VRA_DATA_ROOT，否则仓库下的 `.local/`（已被 git 忽略）。
 
 - 行情来自通达信盘后包（`sources.astock_ported.tdx_daily_package`，不复权价，前收是交易所的除权参考价）。
+- 代码一律是现在的代码：北交所换代码以前的日子，包里是老代码，派生时换过来（bse_codes.py）。
 - 涨跌停价、涨停 / 炸板 / 一字 / 跌停、连板数、大盘层读数都在这里由日线自算（口径见 limits.py 与 CONTRACT.md）。
 - 首封时间、封单、开板次数、换手、流通市值、涨停原因只在本机有 `cn_shortline_board_ladder` 定稿快照的日子合并，
   其余日子为 null，原因写在当日文件的 `pool.reason` 与 meta。
@@ -32,7 +33,9 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import IO, Any, Callable, Iterator, Optional
 
+from backtest.engines.cn_first_days import no_limit_first_day
 from backtest.tactics import readings
+from backtest.tactics.bse_codes import current_code
 from backtest.tactics.limits import (EPS, NameHistory, board_of, day_flags, is_stock, limit_band, limit_prices,
                                      name_is_st)
 from backtest.tactics.sources import capital as capital_src
@@ -49,12 +52,11 @@ COLS = RAW_COLS + ["board", "halt", "st", "nolimit", "up", "dn", "zt", "touch", 
                    "streak", "seen", "lb", "xr", "ld", "ld_approx",
                    "first_seal", "seal_fund", "broken_times", "turnover", "float_cap", "tags"]
 POOL_COLS = ["first_seal", "seal_fund", "broken_times", "turnover", "float_cap", "tags"]
-# 旁路数据并进来的列：流通 / 总股本（万股）、是否上龙虎榜、席位类型、游资名、逐笔推的首封时间与开板次数、竞价量（手）、
-# 近 250 个面板日的涨停天数 / 触板天数 / 实际天数
+# 旁路数据并进来的列：流通 / 总股本（万股）、是否上龙虎榜、席位类型、游资席位的叫法、逐笔推的首封时间与开板次数、竞价量（手）、
+# 这只股票自己最近 250 个面板日（停牌当天整行没有的不算，往前顺延）里的涨停天数 / 触板天数 / 实际天数
 SIDE_COLS = ["fs", "ts", "lhb", "seat", "hot", "mfs", "mot", "auc", "zt250", "touch250", "n250"]
 COLS = COLS + SIDE_COLS
-DERIVE_VERSION = 6                    # 派生口径的版本：变了就整条链重算（6：停牌缺行后连板、除权因子、上市天数接着算）
-HISTORY_DAYS = 260                    # 重算前要重放多少个面板日来恢复滚动状态
+DERIVE_VERSION = 9                    # 派生口径的版本：变了就整条链重算（9：往后加日子时，近 250 日次数也从面板第一天数起；8：进退市整理期、恢复上市的第一天不设涨跌幅；7：北交所换代码前后接成一条）
 INDEX_KEY = "sh000001"
 GAP_SHARE = 0.2                       # 前收对不上昨收的股票超过这个比例，判为中间缺了交易日
 TAIL_DAYS = 4                         # 距今这么多个自然日内的 404 不记成「非交易日」，下次还会再试
@@ -427,6 +429,14 @@ def pool_fields(item: dict) -> dict:
 
 # ── 派生 ──
 
+def _current_codes(raw: dict) -> dict:
+    """盘后包里北交所换代码以前的日子是老代码：换成现在的代码再算，同一只股票从头到尾一条线（见 bse_codes.py）。"""
+    rows = sorted(([current_code(r[0]), *r[1:]] for r in raw["rows"]), key=lambda r: r[0])
+    if len({r[0] for r in rows}) != len(rows):
+        raise PanelError(f"{raw['date']} 的行情里同一只股票有两行（北交所老代码、新代码各一行，或源站重复），分不清用哪一行，没有往下算")
+    return {**raw, "rows": rows}
+
+
 def _listing_day(code: str, name: str, day: str, listed: Optional[str], prev: Optional[dict],
                  chain_start: bool) -> tuple[int, bool]:
     """上市后第几个交易日（首日 = 1）与是否近似。"""
@@ -453,7 +463,8 @@ def derive_day(raw: dict, prev: Optional[dict], names: Optional[NameHistory] = N
 
     prev 为 None = 链的起点：除权因子未知、连板数只能从这一天起数。只读 prev，不读任何更晚的数据。
     前一个面板日里没有这只股票（停牌，盘后包里整行没有）时，接着 hist.carry 里它最近一次有行情的那天算。
-    side：这一天的旁路数据 {"capital": Capital, "lhb": {代码: …} 或 None, "minute": facts_of() 或 None, "member": 题材成分或 None}。
+    side：这一天的旁路数据 {"capital": Capital, "lhb": {代码: {seats, hot}} 或 None, "seats": 席位按第几版对照表分的或 None,
+    "minute": facts_of() 或 None, "member": 题材成分或 None}。
     hist：前面的面板日攒下的滚动状态（readings.History）；不给就当这是第一天。
     """
     side = side or {}
@@ -466,6 +477,7 @@ def derive_day(raw: dict, prev: Optional[dict], names: Optional[NameHistory] = N
     m_auc: dict = (minute_day or {}).get("auc") or {}
     xdiv: dict[str, list] = {}
     names = names or NameHistory.load()
+    raw = _current_codes(raw)
     day = raw["date"]
     idx = {c: i for i, c in enumerate(raw["cols"])}
     prev_rows = rows_as_dicts(prev) if prev is not None else {}
@@ -492,14 +504,17 @@ def derive_day(raw: dict, prev: Optional[dict], names: Optional[NameHistory] = N
         p = prev_rows.get(code)
         if p is None and not chain_start:
             # 停牌的股票盘后包里整行没有（不是成交量为 0）：复牌这天接着停牌前最后一个交易日算。
-            # 新上市的、北交所换代码的在 carry 里没有，仍按新股处理。
+            # 新上市的在 carry 里没有，按新股处理。
             p = hist.carry.get(code)
         halt = vol == 0 or o <= 0
         st = name_is_st(name)
         listed = names.listed(code)
         ld, ld_approx = _listing_day(code, name, day, listed, p, chain_start)
+        # 进退市整理期、恢复上市的第一天不设涨跌幅。上一个有行情的日子叫什么：hist 里记着，没给 hist 就看前一个面板日
+        before = None if chain_start else hist.carry.get(code, p)
+        first = not halt and no_limit_first_day(code, day, name, before["name"] if before else None)
         try:
-            band = limit_band(code, day, st, ld if ld <= 5 else None, listed or day) if pc > 0 else None
+            band = None if first or pc <= 0 else limit_band(code, day, st, ld if ld <= 5 else None, listed or day)
         except ValueError:
             band = None
         up, dn = limit_prices(pc, band, code) if band is not None else (None, None)
@@ -529,8 +544,8 @@ def derive_day(raw: dict, prev: Optional[dict], names: Optional[NameHistory] = N
                      flags["zt"], flags["touch"], flags["zb"], flags["yz"], flags["dt"], flags["touch_dt"],
                      streak, seen, lb, xr, ld, ld_approx] + [extra.get(k) for k in POOL_COLS] +
                     [fs, ts, None if lhb_day is None else on_lhb is not None,
-                     None if lhb_day is None else (on_lhb or {}).get("seats") or [],
-                     None if lhb_day is None else (on_lhb or {}).get("hot") or [],
+                     None if lhb_day is None else on_lhb["seats"] if on_lhb else [],     # 上榜但席位说不准的是 None
+                     None if lhb_day is None else on_lhb["hot"] if on_lhb else [],
                      fact.get("first_seal") if has_min else None,
                      (fact.get("open_times", 0) if flags["touch"] else 0) if has_min else None,
                      auc[1] if auc else None, zt250, touch250, n250])
@@ -540,7 +555,8 @@ def derive_day(raw: dict, prev: Optional[dict], names: Optional[NameHistory] = N
            "gap_before": gap_before, "index": raw.get("index") or {},
            "pool": {"available": bool(pool), "source": f"{POOL_SNAPSHOT} 定稿快照" if pool else None,
                     "reason": None if pool else POOL_MISSING},
-           "side": {"capital": bool(cap), "lhb": lhb_day is not None, "minute": len(m_codes) if minute_day is not None else None},
+           "side": {"capital": bool(cap), "lhb": lhb_day is not None, "seats": side.get("seats"),
+                    "minute": len(m_codes) if minute_day is not None else None},
            "xdiv": xdiv, "cols": COLS, "rows": rows}
     out["market"] = market_readings(out, None if chain_start else prev)
     readings.extend(out, None if chain_start else prev, hist, side.get("member"))
@@ -550,8 +566,9 @@ def derive_day(raw: dict, prev: Optional[dict], names: Optional[NameHistory] = N
 def load_side(day: str, root: Optional[Path] = None) -> dict:
     """这一天的旁路数据（只读本机文件）。"""
     cap = capital_src.Capital.load(root)
-    return {"capital": cap if cap else None, "lhb": lhb_src.load(day, root), "minute": minute_src.facts_of(day, root),
-            "member": themes_src.membership(day, root)}
+    return {"capital": cap if cap else None, "lhb": lhb_src.load(day, root),
+            "seats": lhb_src.seats_version() if lhb_src.has_rows(day, root) else None,
+            "minute": minute_src.facts_of(day, root), "member": themes_src.membership(day, root)}
 
 
 @lru_cache(maxsize=768)
@@ -580,9 +597,41 @@ def side_sig(day: str, root: Optional[Path] = None) -> list:
             ref, stamp(side_store.side_dir(root) / "themes" / f"{ref}.json.gz") if ref else 0]
 
 
+def outdated(day: str, known: Optional[dict], root: Optional[Path] = None, *, full: bool) -> bool:
+    """这一天算好的结果（day_info 里的 known）和现在的旁路数据对不上，要重算。
+    full（夜里整条重算）时口径换过的也算：派生口径版本，或龙虎榜席位对照表 —— 原文就在本机，按新表再分一遍即可。
+    只存了旧分类、没有席位原文的日子重算也分不出来，不算在内，等重取之后文件变了再算。"""
+    if known is None or known.get("side") != side_sig(day, root):
+        return True
+    return full and (known.get("v") != DERIVE_VERSION or
+                     bool(known.get("lhb")) and known.get("seats") != lhb_src.seats_version() and lhb_src.has_rows(day, root))
+
+
+def latest_run(days: list[str], has: Callable[[str], Any]) -> list[str]:
+    """最近连续有这类数据的那一段日子，它的第一天就是「从哪天起能用」。
+    末尾几天还没有的（当天的还没取到、取数失败）不算断：前面的历史照常能用，那几天自己的读数是空的，按缺数据算。
+    中间有洞的取洞之后。"""
+    run: list[str] = []
+    for day in reversed(days):
+        if has(day):
+            run.append(day)
+        elif run:
+            break
+    return run[::-1]
+
+
+def seat_days(info: dict[str, dict], days: list[str]) -> list[str]:
+    """哪些日子的龙虎榜席位（席位类型、游资名）能用：从最后一个「没按现在这版对照表分过」的龙虎榜日之后算起，新旧口径不混着算。
+    不存进 meta、每次现算：换了对照表、面板还没重算完的那段时间，旧版分出来的也不能用。"""
+    version = lhb_src.seats_version()
+    listed = [d for d in days if info.get(d, {}).get("lhb")]
+    old = [i for i, d in enumerate(listed) if info[d].get("seats") != version]
+    return listed[old[-1] + 1:] if old else listed
+
+
 
 def market_readings(day: dict, prev: Optional[dict]) -> dict:
-    """大盘层读数。口径沿用 scripts/build_market_history.py：涨停、炸板、连板不含 ST 与不设涨跌幅的新股；跌停含 ST。"""
+    """大盘层读数。口径沿用 scripts/build_market_history.py：涨停、炸板、连板不含 ST；跌停含 ST。当天不设涨跌幅的都不计。"""
     rows = list(rows_as_dicts(day).values())
     live = [r for r in rows if not r["halt"] and not r["nolimit"] and r["pc"] > 0]
     missing: dict[str, str] = {}
@@ -752,7 +801,7 @@ def rederive(*, root: Optional[Path] = None, meta: Optional[dict] = None, since:
     """从第一个需要重算的日子起按日期顺序重算派生列，并刷新 meta（拿写入锁）。
 
     需要重算：还没派生过、日期不早于 since、这一天的涨停池快照从无到有（或反过来）、旁路数据指纹变了、
-    或派生口径版本（DERIVE_VERSION）和当时不一样。它之后的日子全部跟着重算。
+    或派生口径版本（DERIVE_VERSION）、龙虎榜席位对照表和当时不一样（`outdated`）。它之后的日子全部跟着重算。
     incremental=True（面板更新、`backfill daily` 用）：只接着算新的日子和旁路数据变了的日子。派生口径版本变了（`rederive_due`
     不是 None）时一天都不算 —— 新日子接在旧口径的前一天上算出来就是新旧混算，回测会读到两种口径拼在一起的面板；
     这时新下载的日子留在「已下载、还没算好」里，等整条重算（21:00 夜间补齐的 `backfill rederive`，没跑成的话 02:00 的
@@ -799,7 +848,7 @@ def _rederive(*, root: Optional[Path], meta: Optional[dict], since: Optional[str
     for i, day in enumerate(days):
         known = info.get(day)
         if (known is None or (since is not None and day >= since) or bool(known.get("pool")) != (day in pools)
-                or (not incremental and known.get("v") != DERIVE_VERSION) or known.get("side") != side_sig(day, root)):
+                or outdated(day, known, root, full=not incremental)):
             start = i
             break
     if start is not None:
@@ -808,7 +857,9 @@ def _rederive(*, root: Optional[Path], meta: Optional[dict], since: Optional[str
         shutil.rmtree(tmp, ignore_errors=True)
         prev: Optional[dict] = None
         hist = readings.History()
-        for day in days[max(0, start - HISTORY_DAYS):start]:
+        # 从面板第一天重放，不截一段：近 250 日次数数的是每只股票自己有行情的日子，停牌越久要往回看得越远，截多长都有凑不满的，
+        # 往后加一天和整条重算就会算出两个数。重放一天约 9 毫秒
+        for day in days[:start]:
             prev = read_day(day, root)
             hist.push(prev)
         fresh: dict[str, dict] = {}
@@ -821,7 +872,7 @@ def _rederive(*, root: Optional[Path], meta: Optional[dict], since: Optional[str
                           "rows": len(data["rows"]), "gap": bool(data["gap_before"]), "pool": bool(data["pool"]["available"]),
                           "lb_null": data["market"].get("max_lb") is None, "prev": data["prev_date"] is not None,
                           "v": DERIVE_VERSION, "side": sig, "cap": bool(data["side"]["capital"]),
-                          "lhb": bool(data["side"]["lhb"]), "minute": data["side"]["minute"] is not None,
+                          "lhb": bool(data["side"]["lhb"]), "seats": data["side"]["seats"], "minute": data["side"]["minute"] is not None,
                           "theme": data.get("themes") is not None,
                           "theme_exact": bool(data.get("themes")) and not data["themes"]["approx"]}
             prev = data
@@ -843,50 +894,37 @@ def refresh_meta(meta: dict, root: Optional[Path] = None) -> dict:
     info: dict[str, dict] = meta.get("day_info", {})
     gaps = [d for d in days if info.get(d, {}).get("gap")]
     pool_days = [d for d in days if info.get(d, {}).get("pool")]
-    lb_bad = [d for d in days if info.get(d, {}).get("lb_null", True)]
-    later = [d for d in days if not lb_bad or d > lb_bad[-1]]
-    lb_from = later[0] if later else None
-    prev_days = [d for d in days if info.get(d, {}).get("prev")]
-    prev_from = prev_days[0] if prev_days else None
+    # 各组从哪天起能用，按算好的日子算，不按磁盘上有的文件算：派生口径升级后等整条重算的那几个小时，
+    # 新下载的一天还没算，拿它算起点会把前面的连板数整段判成没有
+    ready = ready_days(root, meta)
+    lb_days = latest_run(ready, lambda d: not info[d].get("lb_null", True))
+    pool_ready = [d for d in ready if info[d].get("pool")]
 
     def first_with(key: str) -> Optional[str]:
-        hit = [d for d in days if info.get(d, {}).get(key)]
-        return hit[0] if hit else None
-
-    def tail_from(key: str) -> Optional[str]:
-        """从哪天起到面板最后一天连续都有（中间有洞的话取洞之后）。"""
-        start: Optional[str] = None
-        for d in days:
-            start = (start or d) if info.get(d, {}).get(key) else None
-        return start
+        return next((d for d in ready if info[d].get(key)), None)
 
     last_gap = gaps[-1] if gaps else None
-    chain = [d for d in days if last_gap is None or d >= last_gap]
-    theme_days = [d for d in days if info.get(d, {}).get("theme")]
+    chain = [d for d in ready if last_gap is None or d >= last_gap]
+    theme_days = [d for d in ready if info[d].get("theme")]
     meta.update({
         "schema": SCHEMA, "source": "通达信盘后包（不复权日线）", "first": days[0] if days else None,
         "last": days[-1] if days else None, "days": len(days), "gaps": gaps, "pool_days": pool_days,
         "built_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "no_package": sorted(d for d in meta.get("no_package", []) if d not in set(days)),
         "columns": {
-            "daily": {"start": days[0] if days else None, "source": "通达信盘后包 + 自算涨跌停价",
+            "daily": {"start": ready[0] if ready else None, "source": "通达信盘后包 + 自算涨跌停价",
                       "note": "ST 按当日包内简称判；上市交易日数在面板起点之前上市的股票为估算"},
-            "prev": {"start": prev_from, "source": "自算", "note": "要用到前一交易日的读数（除权因子、昨日涨停溢价、晋级率、成交额变化）"},
-            "lb": {"start": lb_from, "source": "自算", "note": "连板数从面板起点起数；起点之前延续过来的连板数不全，记为缺数据"},
-            "pool": {"start": pool_days[0] if pool_days else None, "source": f"本机 {POOL_SNAPSHOT} 定稿快照（东财涨停池 + 同花顺涨停原因）",
-                     "days": len(pool_days), "note": POOL_MISSING + "；只有当日涨停股有值"},
+            "prev": {"start": first_with("prev"), "source": "自算", "note": "要用到前一交易日的读数（除权因子、昨日涨停溢价、晋级率、成交额变化）"},
+            "lb": {"start": lb_days[0] if lb_days else None, "source": "自算", "note": "连板数从面板起点起数；起点之前延续过来的连板数不全，记为缺数据"},
+            "pool": {"start": pool_ready[0] if pool_ready else None, "source": f"本机 {POOL_SNAPSHOT} 定稿快照（东财涨停池 + 同花顺涨停原因）",
+                     "days": len(pool_ready), "note": POOL_MISSING + "；只有当日涨停股有值"},
             "cap": {"start": first_with("cap"), "source": "通达信除权除息与股本变迁（历史流通 / 总股本）",
                     "note": "换手率、流通市值、总市值、量比里的换手口径；北交所没有股本记录"},
-            "lhb": {"start": tail_from("lhb"), "source": "东财数据中心龙虎榜", "days": sum(1 for d in days if info.get(d, {}).get("lhb")),
-                    "note": "按日回补；没回补到的日子是缺数据"},
-            "minute": {"start": tail_from("minute"), "source": "通达信历史逐笔合成 1 分钟线",
-                       "days": sum(1 for d in days if info.get(d, {}).get("minute")),
-                       "note": "只覆盖分钟池（当日或前两个交易日触及过涨停的沪深股票）；从最近的交易日往回补"},
             "theme": {"start": theme_days[1] if len(theme_days) > 1 else None, "source": "腾讯板块成分（概念 + 申万二级行业）",
                       "exact_from": first_with("theme_exact"), "days": max(len(theme_days) - 1, 0),
                       "note": "使用选股当天或此前最近一次记录的成分。首份快照之前缺成分数据，入池天数和升降等读数从第二个交易日起可用。"},
             "roll": {"start": chain[119] if len(chain) >= 120 else None, "source": "自算",
-                     "note": "近 1 年（250 个面板日）的涨停次数与封板成功率：面板不足 250 日时按已有天数算，至少 120 日"},
+                     "note": "近 1 年（这只股票自己的 250 个面板日）的涨停次数与封板成功率：不足 250 日时按已有天数算，至少 120 日"},
             "algo": {"start": chain[19] if len(chain) >= 20 else None, "source": "自算",
                      "note": "情绪周期、节奏、趋势状态、开仓打分这类要回看 10–20 个面板日的算法读数"},
         },
@@ -925,6 +963,22 @@ def update(*, root: Optional[Path] = None, today: Optional[date] = None, increme
     return build(start.isoformat(), today.isoformat(), root=root, today=today, action="update", incremental=incremental, **kwargs)
 
 
+SIDE_COLUMNS = {
+    "lhb": {"source": "东财数据中心龙虎榜", "note": "按日回补；没回补到的日子是缺数据"},
+    "seat": {"source": "东财数据中心龙虎榜的营业部席位",
+             "note": "按席位对照表分类，和复盘页龙虎榜同一张表；没按现在这版对照表分过的日子是缺数据"},
+    "minute": {"source": "通达信历史逐笔合成 1 分钟线",
+               "note": "只覆盖分钟池（当日或前两个交易日触及过涨停的沪深股票）；从最近的交易日往回补"},
+}
+
+
+def side_days(info: dict[str, dict], ready: list[str]) -> dict[str, list[str]]:
+    """按天取的三组旁路数据（上龙虎榜、席位、分钟线）各有哪几天能用。不存进 meta、每次现算：
+    数据范围写的起点和天数、预检的逐日核对、引擎用的起点都出自这一份，不会各说各的。"""
+    return {"lhb": latest_run(ready, lambda d: info[d].get("lhb")), "minute": latest_run(ready, lambda d: info[d].get("minute")),
+            "seat": seat_days(info, ready)}
+
+
 def status(root: Optional[Path] = None, *, _self_writing: bool = False) -> dict:
     """first / last / days 说的是「已算好、回测能用」的那一段（与 columns 同一口径）；磁盘上有哪些文件看 files。"""
     meta = read_meta(root)
@@ -935,6 +989,8 @@ def status(root: Optional[Path] = None, *, _self_writing: bool = False) -> dict:
     waiting = [d for d in files if d not in ready_set]
     pending: Optional[dict] = None
     due = rederive_due(root, meta)
+    info = meta.get("day_info") or {}
+    side = side_days(info, ready)
     if waiting:
         pending = {"count": len(waiting), "first": waiting[0], "last": waiting[-1],
                    "reason": ("这些日子的行情已经下载；派生口径升级了，要等整条重算（21:00 夜间补齐）后和前面的日子按新口径一起算，"
@@ -942,15 +998,16 @@ def status(root: Optional[Path] = None, *, _self_writing: bool = False) -> dict:
                               "这些日子的行情已经下载，派生数据（涨跌停、连板、除权因子等）要等这一轮回补结束后一起算，算好之前回测不用它们")}
     return {
         "snapshot": meta.get("snapshot"), "sessions": ready, "missing_sessions": missing_sessions(ready, root),
-        "coverage": {k: [d for d in ready if meta["day_info"][d].get(k)] for k in
-                     ("minute", "pool", "lhb", "cap", "theme_exact")},
+        "coverage": {**{k: [d for d in ready if info[d].get(k)] for k in ("pool", "cap", "theme_exact")}, **side},
         "empty": not files, "first": ready[0] if ready else None, "last": ready[-1] if ready else None,
         "days": len(ready), "ready": bool(ready),
         "files": {"first": files[0] if files else None, "last": files[-1] if files else None, "days": len(files)},
         "pending": pending, "updating": None if _self_writing else updating(root, pending),
         "no_package": meta.get("no_package", []), "failed": meta.get("failed", {}),
         "gaps": [d for d in meta.get("gaps", []) if d in ready_set],
-        "pool_days": [d for d in meta.get("pool_days", []) if d in ready_set], "columns": meta.get("columns", {}),
+        "pool_days": [d for d in meta.get("pool_days", []) if d in ready_set],
+        "columns": {**meta.get("columns", {}),
+                    **{k: {"start": v[0] if v else None, "days": len(v), **SIDE_COLUMNS[k]} for k, v in side.items()}},
         "built_at": meta.get("built_at"), "source_first_day": SOURCE_FIRST_DAY,
         "rederive_due": due,
         "note": "first / last / days 是已算好、回测能用的连续日期段；files 是磁盘上已下载的范围；pending 是已下载还没算好的日子；"

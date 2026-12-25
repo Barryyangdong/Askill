@@ -1,12 +1,12 @@
 import type { PageResult } from "@/lib/backend";
-import { yiText, type Dragon, type ShortTerm } from "@/lib/marketReview";
+import { yiText, type ShortTerm } from "@/lib/marketReview";
 import { MarketBadge } from "@/components/ui/MarketBadge";
-import { Num } from "@/components/ui/Num";
 import { Panel } from "@/components/ui/Panel";
 import { useFold } from "../useFold";
 import { usePanelVariant } from "../panelVariant";
-import { BlockHead, Pending, fmt } from "./common";
+import { fmt } from "./common";
 import { StockLink } from "@/components/StockLink";
+import { sectorName } from "@/shortline/sectorName";
 
 function LianbanRows({ short: S, lianban }: { short: ShortTerm; lianban: ShortTerm["stocks"] }) {
   return <>
@@ -27,7 +27,7 @@ function LianbanRows({ short: S, lianban }: { short: ShortTerm; lianban: ShortTe
               <td className="px-2 py-1.5 num" data-label="价格">{fmt(s.price)}</td>
               <td className="whitespace-nowrap px-2 py-1.5 num text-2" data-label="成交额">{yiText(s.amount)}</td>
               <td className="whitespace-nowrap px-2 py-1.5 num text-2" data-label="流通市值">{yiText(s.floatCap)}</td>
-              <td className="whitespace-nowrap px-2 py-1.5 text-caption text-2" data-label="行业">{s.industry || "—"}</td>
+              <td className="whitespace-nowrap px-2 py-1.5 text-caption text-2" data-label="行业">{sectorName(s.industry) || "—"}</td>
               <td className="min-w-[10rem] px-2 py-1.5 text-caption text-2" data-label="题材" title={s.reason ?? undefined}>{s.reason ? s.reason.split(/(?<!\+)\+(?!\+)|＋/).map(t => t.trim()).filter(Boolean).join(" · ") : "—"}</td>
             </tr>
           ))}
@@ -59,34 +59,4 @@ export function LianbanTable({ short: S, flat = false }: { short: ShortTerm | nu
       </details>
     </Panel>
   );
-}
-
-/** 龙虎榜净买卖摘要（收盘归档里有就显示） */
-export function DragonSummary({ dragon: D, page, done }: { dragon: Dragon | null; page: PageResult | null; done: boolean }) {
-  return (<>
-    <BlockHead title="龙虎榜净买卖摘要" page={page} id="dragon" date={D?.date ?? null}
-      extra={D && <span className="num text-caption text-3">{D.stocks} 只上榜</span>} />
-    {!D ? <Pending page={page} id="dragon" done={done} skeleton="table" /> : (D.buy.length + D.sell.length === 0) ? <p className="py-2 text-body text-3">这一天的榜单还没出（龙虎榜收盘后才发布）或为空。</p> : (
-      <div className="grid gap-4 md:grid-cols-2">
-        {[{ title: "净买入居前", rows: D.buy }, { title: "净卖出居前", rows: D.sell }].map((col) => (
-          <div key={col.title}>
-            <h4 className="mb-1.5 text-caption font-medium text-2">{col.title}</h4>
-            <ul>
-              {col.rows.map((x) => (
-                <li key={x.code} className="border-b border-line py-1.5 last:border-0">
-                  <div className="flex items-center gap-2 text-body">
-                    <span className="flex-1 truncate"><StockLink code={x.code} name={x.name || x.code} /> <span className="font-mono text-micro text-3">{x.code}</span></span>
-                    <Num value={x.pct} unit="%" signed colorBy="sign" className="text-caption" />
-                    <Num value={x.net == null ? null : x.net / 1e8} digits={2} unit=" 亿" signed colorBy="sign" className="w-24 text-right text-caption" />
-                  </div>
-                  <p className="truncate text-micro text-3" title={x.reason}>{x.reason}</p>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
-      </div>
-    )}
-    <p className="mt-2 text-micro text-3">同一只可能因几条上榜理由各出现一次（统计区间不同），净额不相加，每只只列一条。</p>
-  </>);
 }

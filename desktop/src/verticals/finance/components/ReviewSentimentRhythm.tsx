@@ -8,12 +8,12 @@ import { ReviewPlot, wash } from "@/components/ReviewPlot";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { usePalette } from "@/components/ui/chartPalette";
 import { backend, withSignal } from "@/lib/backend";
-import { cachedQuery, FINAL_TTL, isFinal, pastDay } from "@/lib/query/cached";
+import { cachedQuery, FINAL_TTL, isFinal, keepStale, pastDay, serverStale } from "@/lib/query/cached";
 import { queryKeys } from "@/lib/query/keys";
 import { ReviewBadge } from "./ReviewBadge";
 
 type DayPoint = { date: string; up: number | null; total: number | null; score: number | null };
-type Rhythm = { date: string; series: DayPoint[] };
+type Rhythm = { date: string; series: DayPoint[]; stale?: boolean };
 
 const emptyReason = "所选日期暂无可核验的收盘情绪节奏。";
 /** 近 15 日情绪节奏：本机服务定稿的 7 天、跨交易阶段；15 天都齐 30 分钟，否则 90 秒 */
@@ -25,9 +25,9 @@ export const rhythmQuery = cachedQuery<Rhythm, string>({
     valid: value => !!value?.date && Array.isArray(value.series) && value.series.some(p => p.up !== null || p.score !== null),
   },
   fetch: async (day, { signal, refresh }) => {
-    const result = await withSignal(signal, () => backend.shortlineView<Rhythm>("review_sentiment_rhythm", { date: day, refresh }));
+    const result = await withSignal(signal, () => backend.shortlineView<Rhythm & { stale?: boolean }>("review_sentiment_rhythm", { date: day, refresh }));
     if (result.date !== day || !Array.isArray(result.series)) throw new Error(emptyReason);
-    return { date: day, series: result.series.filter(point => point.date <= day), ...(isFinal(result) ? { archive_final: true } : {}) };
+    return keepStale(result, { date: day, series: result.series.filter(point => point.date <= day), ...(isFinal(result) ? { archive_final: true } : {}) });
   },
   acrossPeriods: pastDay,
   ttl: result => isFinal(result) ? FINAL_TTL : result.series.length === 15 && result.series.every(point => point.up !== null && point.score !== null)
@@ -46,8 +46,9 @@ const bands = ["rgba(36,169,113,.10)", "rgba(36,169,113,.10)", "rgba(205,148,43,
 export function ReviewSentimentRhythm({ day, height = 196 }: { day: string; height?: number }) {
   const query = useQuery(rhythmQuery.options(day));
   const data = query.data && hasRhythm(query.data) ? query.data : undefined;
-  const loading = query.isFetching;
-  const error = query.isError || (query.data && !data) ? emptyReason : "";
+  const filling = serverStale(query.data);
+  const loading = query.isFetching || filling;
+  const error = query.isError || (query.data && !data && !filling) ? emptyReason : "";
   const palette = usePalette();
 
   const selected = data?.date === day ? data : undefined;
@@ -115,7 +116,7 @@ export function ReviewSentimentRhythm({ day, height = 196 }: { day: string; heig
       }} /> :
       loading ? <DataState loading skeleton="chart" source="近 15 个交易日的收盘读数" /> : error ? <DataState error={error} errorTitle="情绪节奏没取到" /> : <DataState status="empty" emptyText={emptyReason} />}
     {option && (error || missing.length > 0) && <p role="status" className="text-xs text-muted-foreground">
-      {error || `${missing.map(point => point.date.slice(5)).join("、")} 部分读数缺失。`}
+      {error || `${missing.map(point => point.date.slice(5)).join("、")} ${filling ? "的读数正在补，补完就有。" : "部分读数缺失。"}`}
     </p>}
   </GlassCard>;
 }

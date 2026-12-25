@@ -1,9 +1,11 @@
 import type { WatchData } from "../shortline/watch/WatchData";
+import type { SlotState, WatchView } from "../shortline/watchTypes.ts";
 import { publicPart } from "../shortline/watchPublic.ts";
 import { nowReading } from "../shortline/todayReadings.ts";
 import { minuteOf } from "../shortline/watch/replay.ts";
 import { TODAY_PANELS } from "../shortline/todayBoard.ts";
 import { FEEDBACK_LABELS, liveFeedback } from "../shortline/liveFeedback.ts";
+import { hotFirst, reasonRows, yiText } from "../shortline/watchBoard.ts";
 import {
   arrange,
   type Lens,
@@ -19,10 +21,26 @@ import {
   type Topic,
 } from "./model.ts";
 
-/** Only market feeds. No pool, positions, plans, personal events or raw messages. */
 /** 不进总览的盯盘面板（只是设置，没有盘面读数） */
 export const ATLAS_SKIP: ReadonlySet<string> = new Set(["voice"]);
 
+/** 收盘那份时点快照走到哪一步；盘中还没到点不是出错，不写「未保存」 */
+const CLOSE_STATE: Record<SlotState, string> = { saved: "已保存", upcoming: "15:00 后存", skipped: "休市", failed: "没存上", missing: "没存上" };
+const NO_CHECKS = "昨晚没写验证条件";
+
+/**
+ * 一条盘面事件在一行里怎么写：先是哪个题材、哪个指数，再是变成什么样。原来只写标题，连着两行「题材等级升档」看不出是谁。
+ * 窗口长短、第几档这些细节在看板的事件流里有完整的一句。
+ */
+const eventLine = (msg: string) => msg.replace(/^题材(?=「)/, "").replace(/\s*[\d.]+\s*(?:秒|分钟)内/, "").replace(/（\d 档）/, "");
+
+/** 全屏「自选股」格：今天动得最大的在前（按涨跌幅的绝对值），还没取到今天行情的不列 */
+export const watchStockRows = (list: WatchView["watchlist"]): Row[] => list
+  .filter((s) => s.today && s.pct != null)
+  .sort((a, b) => Math.abs(b.pct!) - Math.abs(a.pct!))
+  .map((s) => ({ stock: stock(s), label: s.name, value: signed(s.pct), tone: tone(s.pct) }));
+
+/** 只收公开的盘面读数：自选持仓、计划和个人事件都不进来（这里的内容会登记给 AI） */
 export function watchMarket(d: WatchData): Market {
   const { frame, replay, r } = d;
   const raw = d.poll.data ? publicPart(d.poll.data) : null;
@@ -43,7 +61,7 @@ export function watchMarket(d: WatchData): Market {
   const now = nowReading(v && v.ladder?.quote_date !== day ? { ...v, ladder: null } : v, r?.date === day ? r : null);
   const live = now.live,
     snap = frame?.breadth;
-  const topics: Topic[] = (limits?.themes ?? []).map((t) => ({
+  const topics: Topic[] = reasonRows(limits, 10).map((t) => ({
     name: t.tag,
     count: t.limit_up,
     highest: t.highest,
@@ -53,10 +71,7 @@ export function watchMarket(d: WatchData): Market {
   const useTags = topics.length > 0;
   if (!useTags) {
     const themes = frame ? (frame.themes ?? []) : (current(view?.themes?.data)?.level2 ?? []);
-    for (const t of themes
-      .filter((t) => t.limit_up != null)
-      .sort((a, b) => b.limit_up! - a.limit_up!)
-      .slice(0, 30)) {
+    for (const t of hotFirst(themes.filter((t) => t.limit_up != null)).slice(0, 30)) {
       const leaders = dragon.find((l) => l.code === t.code);
       topics.push({
         name: t.name,
@@ -79,16 +94,17 @@ export function watchMarket(d: WatchData): Market {
     }));
   const alerts: Row[] = (v?.alerts ?? []).map((a) => ({
     stock: stock(a),
-    label: a.name,
-    note: a.kind + " " + a.ts.slice(-8),
+    // 小格子里只露得出名字和右边那个数：写出是急拉还是急跌、几点的（和下面题材、大盘那几行一样，右边都是时刻）
+    label: `${a.name} ${a.kind}`,
+    note: `今天 ${signed(a.pct)}`,
     time: a.ts,
-    value: signed(a.pct),
-    tone: tone(a.pct),
+    value: a.ts.slice(-8, -3),
+    tone: a.kind === "急拉" || a.kind === "封板" ? "up" : "down",
   }));
   const topicNames = new Map([...dragon, ...(frame?.themes ?? current(view?.themes?.data)?.level2 ?? [])].map(t => [t.code,t.name]));
   const movements: Row[] = (v?.events ?? [])
     .filter((e) => e.kind !== "position" && !e.personal)
-    .map((e) => ({ eventId: e.id, label: e.title, topic: e.theme ? topicNames.get(e.theme) ?? e.theme : undefined, value: e.ts, time: e.ts }));
+    .map((e) => ({ eventId: e.id, label: eventLine(e.msg || e.title), topic: e.theme ? topicNames.get(e.theme) ?? e.theme : undefined, value: e.ts.slice(0, 5), time: e.ts }));
   const flows: Row[] = [];
   if (f)
     for (let i = 0; i < Math.max(f.net_in.length, f.net_out.length); i++) {
@@ -140,16 +156,6 @@ export function watchMarket(d: WatchData): Market {
       tone: tone(s.pct),
     })),
   );
-  const fallbackRows: Row[] = ladder
-    .filter((s) => s.today && s.pct != null)
-    .sort((a, b) => Math.abs(b.pct!) - Math.abs(a.pct!))
-    .map((t) => ({
-      stock: stock(t),
-      label: t.name,
-      value: signed(t.pct),
-      tone: tone(t.pct),
-      note: t.sector,
-    }));
   const reason = replay ? "该时点没有留存这项读数" : "等待对应交易日行情";
   const auctionRows: Row[] = (auction?.rows ?? []).map((s) => ({
     label: s.name,
@@ -183,11 +189,13 @@ export function watchMarket(d: WatchData): Market {
       { label: snap ? "快照下跌" : "分档下跌", text: count(snap ? snap.down : dist?.down), tone: "down" },
       ...(snap ? [{ label: "平盘", text: count(snap.flat) }] : []),
       { label: "涨停", text: count(snap?.limit_up ?? live?.limit_up), tone: "up" },
+      // 炸板、最高板和盯盘页指标带同一份（此刻的盘中情绪）。原来这里放的是「异动」条数：名单只留最近 100 条，盘中很快就一直是 100
+      { label: "炸板", text: count(live?.broken) },
       { label: "跌停", text: count(snap?.limit_down ?? live?.limit_down), tone: "down" },
+      { label: "最高板", text: live?.highest_board != null ? live.highest_board + " 板" : "—" },
       { label: "昨涨停中位", text: signed(now.median), tone: tone(now.median) },
       { label: "昨涨停红盘率", text: ratio(now.up_rate) },
-      { label: "成交额", text: money(snap ? snap.amount_yuan : breadth?.volume.amount_yuan) },
-      { label: "异动", text: v ? count(alerts.length + movements.length) : "—" },
+      { label: "成交额", text: yiText(snap ? snap.amount_yuan : breadth?.volume.amount_yuan) },
     ],
     panels: [
       {
@@ -245,14 +253,15 @@ export function watchMarket(d: WatchData): Market {
       },
       {
         title: "情绪路径",
-        caption: path.length ? "昨涨停中位" : "无快照 · 昨涨停涨跌幅绝对值排序",
+        caption: "昨涨停中位",
         unit: "%",
         points: path,
         kind: "line",
         rows: path.length
           ? path.map((p) => ({ label: p.label, note: p.extra, value: signed(p.y), tone: tone(p.y) }))
-          : fallbackRows,
-        empty: "尚无已存的时点快照",
+          // 一个时点都还没存上（每天 09:35 之前）：摆此刻的读数
+          : now.median != null ? [{ label: "此刻", note: "涨停 " + count(live?.limit_up), value: signed(now.median), tone: tone(now.median) }] : [],
+        empty: "09:35 起每个时点存一次",
       },
       { title: "涨跌幅榜", caption: "涨幅 / 跌幅交替", rows: quotes, empty: board?.ranks.reason || reason },
     ],
@@ -267,16 +276,16 @@ export function watchMarket(d: WatchData): Market {
   const info = (label: string, value: string): Row => ({ label, value });
   const pct = (label: string, y: number | null): Row => ({ label, value: signed(y), tone: tone(y) });
   const personal = (title: string, empty: string): Lens => ({ ...table(title, [], empty), private: true });
-  const check = r?.date === day ? r.checks.items : null;
+  const check = r?.date === day ? r.checks?.items ?? null : null;
   const snapRows = path.map((p) => ({ ...pct(p.label, p.y), note: p.extra }));
-  const overview = (stats.length ? stats : (frame?.themes ?? [])).filter((t) => t.limit_up != null);
+  // 一格只放得下六个：大名单排后面，留给真正的热点
+  const overview = hotFirst((stats.length ? stats : (frame?.themes ?? [])).filter((t) => t.limit_up != null));
   const actualTopics = overview.map((t) => ({
     name: t.name,
     count: t.limit_up!,
     detail: signed(t.pct),
     members: dragon.find((d) => d.code === t.code)?.leaders.map(stock) ?? [],
   }));
-  actualTopics.sort((a, b) => b.count - a.count);
   const ranked = ladder
     .filter((t) => t.today && t.pct != null)
     .sort((a, b) => b.pct! - a.pct!)
@@ -284,8 +293,11 @@ export function watchMarket(d: WatchData): Market {
   const tiers = [...new Set(ladder.map((t) => t.boards))]
     .sort((a, b) => b - a)
     .map((n) => {
-      const group = ladder.filter((t) => t.boards === n && t.today && t.pct != null);
-      const sealed = group.some((t) => t.at_limit != null) ? group.filter((t) => t.at_limit).length : null;
+      // 强的在前：一格只放得下一两只，摆出来的应该是还封着的那几只
+      const group = ladder.filter((t) => t.boards === n && t.today && t.pct != null).sort((a, b) => b.pct! - a.pct!);
+      // 竞价、午休没有封单，按价格在不在涨停价算；老的回放帧两样都没有才写「—」
+      const sealed = group.some((t) => t.at_limit != null) ? group.filter((t) => t.at_limit).length
+        : group.some((t) => t.limit !== undefined) ? group.filter((t) => t.limit === "up").length : null;
       return { label: "昨 " + n + " 板", value: count(sealed) + " / " + group.length, members: group.map(stock) };
     })
     .filter((t) => t.members.length > 0);
@@ -347,14 +359,14 @@ export function watchMarket(d: WatchData): Market {
       day
         ? [
             info(day, frame?.t ?? stage ?? "—"),
-            info("行情", replay ? "回放" : d.poll.error ? "中断" : "轮询"),
+            info("行情", replay ? "回放" : d.poll.error ? "中断" : "正常"),
           ]
         : [],
     ),
     close: table(
       "收盘定稿",
       r?.date === day
-        ? [info("收盘快照", r.slots.find((s) => s.slot === "15:00")?.snapshot ? "已保存" : "未保存")]
+        ? [info("收盘快照", CLOSE_STATE[r.slots.find((s) => s.slot === "15:00")?.state ?? "upcoming"])]
         : [],
     ),
     pool: table(
@@ -403,12 +415,14 @@ export function watchMarket(d: WatchData): Market {
       ...table("开仓管理", gate ? [info("情绪分", count(gate.score)), info("档位", gate.band_label ?? "—")] : []),
       private: true,
     },
-    plan: personal("今日待验证", check ? "记录 " + check.length + " 项" : "未取得验证条件"),
+    plan: personal("今日待验证", check ? (check.length ? "共 " + check.length + " 条" : NO_CHECKS) : "未取得验证条件"),
     checks: personal(
       "盘中验证",
-      check ? "已记录读数 " + check.filter((c) => c.points.some((p) => p.value != null)).length + " 项" : "未取得条件",
+      check
+        ? check.length ? "已有读数 " + check.filter((c) => c.points.some((p) => p.value != null)).length + " / " + check.length + " 条" : NO_CHECKS
+        : "未取得条件",
     ),
-    planLive: personal("盘中计划对照", check?.length ? "按时点对照 " + check.length + " 项" : "未取得计划"),
+    planLive: personal("盘中计划对照", check ? (check.length ? "按时点对照 " + check.length + " 条" : NO_CHECKS) : "未取得计划"),
     positions: personal("持仓管理", replay ? "仅实时可见" : "仅本人可见"),
     watchStocks: personal("自选股", "点开查看自选"),
     watchThemes: personal("自选题材", "点开查看自选题材"),

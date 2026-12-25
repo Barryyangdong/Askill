@@ -105,7 +105,7 @@ test("今日读数：阶段、此刻结论、各章读数都取全市场和昨�
   assert.equal(stageOf("closed", true), "closed");
   assert.equal(stageOf("morning" as any, false), "closed", "休市日按收盘后看");
   const c = todayConclusion("live", WATCH, INTRADAY);
-  assert.deepEqual(c.parts, ["盘中 10:55", "涨停 48、炸板 11、跌停 1，最高 6 板", "昨涨停中位 +0.50%，红盘 67%"]);
+  assert.deepEqual(c.parts, ["盘中 10:55", "10:00 快照：涨停 48、炸板 11、跌停 1，最高 6 板", "昨涨停中位 +0.50%，红盘 67%"], "手上只有 10:00 的，就写明是 10:00 的");
   assert.equal(c.mood, "hot");
   assert.deepEqual(todayCore(WATCH, INTRADAY).map(x => `${x.label} ${x.text}`), ["涨停 48", "跌停 1", "昨涨停中位 +0.50%", "昨涨停红/绿 2/1"]);
   assert.equal(todayChapterReadout("market", WATCH, INTRADAY).sentence, "昨日涨停股取到今天行情 3/4 只：上涨 2、下跌 1、封住 1；今天记下异动 2 条。");
@@ -132,6 +132,22 @@ test("中途启动、当天一张时点快照都没有：全市场家数用此�
   const snapAt = { ...INTRADAY, slots: INTRADAY.slots.map((s: any) => s.snapshot ? { ...s, snapshot: { ...s.snapshot, captured_at: "2026-12-03T06:40:00.000Z" } } : s) };
   assert.equal(nowReading(v, snapAt).live?.limit_up, 48);
   assert.equal(nowReading(v, snapAt).label, "10:00 快照");
+  // 取不到时后端留着上一份：隔了几分钟还是它，不能再叫「此刻」；午休不算时间，下午刚开盘不误报
+  assert.equal(nowReading({ ...v, clock: "14:42:31" }, noSnap).label, "停在 14:39，没更新上");
+  assert.equal(nowReading({ ...v, clock: "13:01:10", live_now: { counts, at: "2026-12-03T03:31:05.000Z" } }, noSnap).label, "此刻 11:31");
+  // 隔一阵再打开，先摆上次的、新的正在来：不说成没取到
+  assert.equal(nowReading({ ...v, clock: "14:45:00", updating: true }, noSnap).label, "14:39 的，正在换新");
+  assert.equal(nowReading({ ...v, clock: "14:45:00", live_now: { ...v.live_now!, waiting: true } }, noSnap).label, "14:39 的，正在换新");
+  assert.equal(nowReading({ ...v, clock: "14:45:00", updating: true }, noSnap).stale, true, "写成一句话时照样带上是几点的");
+  // 收盘后还是 14:39 那份：也是停住了；14:57 起家数不再取，收盘头一两分钟手上是 14:56 的，不算停住
+  assert.equal(nowReading({ ...v, clock: "15:20:00", phase: "closed" }, noSnap).label, "停在 14:39，没更新上");
+  assert.equal(nowReading({ ...v, clock: "15:01:00", phase: "closed", live_now: { counts, at: "2026-12-03T06:56:40.000Z" } }, noSnap).label, "此刻 14:56");
+  // 停住的数写成一句话时带上是几点的；手上只有更早的时点快照也一样
+  const held = todayConclusion("live", { ...v, clock: "14:45:00" }, noSnap).parts;
+  assert.deepEqual([held[0], held[1]!.startsWith("停在 14:39，没更新上：涨停 52、炸板 9")], ["盘中 14:45", true]);
+  assert.match(todayChapterReadout("band", { ...v, clock: "14:45:00" }, noSnap).sentence, /^停在 14:39，没更新上：涨停 52/);
+  assert.match(todayConclusion("live", { ...v, live_now: null }, INTRADAY).parts[1]!, /^10:00 快照：涨停 48/);
+  assert.equal(todayConclusion("live", v, noSnap).parts[1]!.startsWith("涨停 52"), true, "就是此刻的不多写");
   // 盘前、取数还没回来：写原因，不写成 0
   assert.equal(nowReading({ ...WATCH, phase: "pre_open", ladder: null }, noSnap).label, "开盘后出数");
   assert.equal(nowReading({ ...WATCH, live_now: { counts: null, at: null, reason: "盘中情绪没取到(超时)" } }, noSnap).label, "盘中情绪没取到(超时)");
@@ -169,7 +185,7 @@ test("看板总览和信息流章节画出来的是读数本身；持仓不出�
     const sov = STATS_SCENE_DEFS[0].tiles as { key: string; render: (c: unknown) => ReactNode }[];
     assert.match(wrap(sov.find(t => t.key === "ov-hero")!.render(sctx)), /近 5 天涨停 33→69 · 1 项偏热/);
     const heat = wrap((STATS_SCENE_DEFS[1].tiles as { key: string; render: (c: unknown) => ReactNode }[]).find(t => t.key === "heat")!.render(sctx));
-    assert.match(heat, /2026-10-09/);
+    assert.match(heat, /10-09 69 9板/);
 
     const chapter = wrap(createElement(FlowChapter, { id: "samples", index: 3, title: "涨停样本", readout: sctx.readouts.samples, rule: "规则", pending: false }, "正文"));
     assert.match(chapter, /涨停样本/);

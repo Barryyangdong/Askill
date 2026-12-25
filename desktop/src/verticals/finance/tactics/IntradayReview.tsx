@@ -59,7 +59,7 @@ function Config({ settings: s, hide }: { settings: IntradaySettings; hide: boole
       {s.addTypes?.[0] !== false && " · 晋级目标 " + s.target + "%"} · 增持上限 {s.addCap}%
     </> : "关闭加仓"}</p>
     <p>{GROUPS.map((label, i) => label + " " + (s.scales[i] ? Math.round(s.scales[i]! * 100) + "%" : "关")).join("  /  ")}</p>
-    <p>盘中按下一分钟开盘价撮合，数量不超过该分钟成交量的 10%。预设竞价退出按开盘价撮合。单边滑点 {(s.slippageBps ?? 10)/100}%，佣金万分之 2.5，最低 5 元，另计印花税及过户费。</p>
+    <p>盘中按下一分钟开盘价成交，数量不超过该分钟成交量的 10%。预设竞价退出按开盘价成交。单边滑点 {(s.slippageBps ?? 10)/100}%，佣金万分之 2.5，最低 5 元，另计印花税及过户费。</p>
   </details>;
 }
 
@@ -112,7 +112,7 @@ function Daily({ report, index, hide, slots }: { report: IntradayReport; index: 
           {"evidence" in r && typeof r.evidence === "string" && r.evidence && <p>{r.evidence}</p>}
         </div>
       </li>)}
-      {skips.map((v,i) => <li key={"skip" + i}><time>—</time><b>{v.why==="等待下一分钟" ? "待撮合" : "未成交"}</b>
+      {skips.map((v,i) => <li key={"skip" + i}><time>—</time><b>{v.why==="等待下一分钟" ? "待成交" : "未成交"}</b>
         <div><strong>{names.get(v.code) || signals.find(s=>s.code===v.code)?.name || v.code}</strong>
           <p>{[v.rule, v.why].filter(Boolean).join(" · ")}</p></div>
       </li>)}

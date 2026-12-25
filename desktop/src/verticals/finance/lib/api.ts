@@ -12,6 +12,7 @@
  *  ③ 鉴权与密钥都不在浏览器:Bearer 由 Vite 代理注入(见 vite.config.ts)。
  */
 import { saveBlob } from "./download.ts";
+import { readReply, readReplyEach } from "./query/cached.ts";
 import { queryClient } from "./query/client.ts";
 import { readLedger } from "./query/personal.ts";
 import type { LedgerOverview } from "../../../../../orchestrator/src/contract/ledger.ts";
@@ -210,19 +211,29 @@ export interface GlobalIndex {
 }
 /* ==================== 映射:上游语义接口 → 我们的取数端点 ==================== */
 
-const env = async (endpoint: string, opts: { symbol?: string; args?: Record<string, unknown>; refresh?: boolean } = {}): Promise<Envelope> =>
-  (await backend.fetch(endpoint, opts)).envelope;
-
 /** 换算单位。**null 进 null 出** —— 直接写 `x * k` 会把"没有"变成 0，页面就显示成「0.00 亿」 */
 const mul = (v: number | null, k: number): number | null => (v === null ? null : v * k);
 const subtract = (a: number | null, b: number | null): number | null => (a === null || b === null ? null : a - b);
 /* ---------- 行情 / 估值 ---------- */
 
+/** 页面上的代码 → 行情查询代码(带市场前缀);认不出的丢掉 */
+const quoteQueries = (codes: string[]): string[] =>
+  [...new Set(codes.map(normalizeMarketSymbol).filter((c): c is string => c !== null))].map(quoteQueryOfSymbol).filter((c): c is string => c !== null);
+
 async function quoteMap(codes: string[], refresh = false): Promise<Record<string, Quote>> {
-  const canonical = [...new Set(codes.map(normalizeMarketSymbol).filter((c): c is string => c !== null))];
-  const queries = canonical.map(quoteQueryOfSymbol).filter((c): c is string => c !== null);
+  const queries = quoteQueries(codes);
   if (!queries.length) return {};
-  const e = await env("tx_quotes_batch", { args: { codes: queries }, refresh });
+  return readReplyEach(await backend.fetch("tx_quotes_batch", { args: { codes: queries }, refresh }), (r) => quotesOf(r.envelope));
+}
+
+/** 轮询用的逐只行情:走 live_quotes 视图(后台进程在跑时读它统一取好的那一份),不在每一拍都去问上游 */
+async function liveQuoteMap(codes: string[]): Promise<Record<string, Quote>> {
+  const queries = quoteQueries(codes);
+  if (!queries.length) return {};
+  return quotesOf(await backend.liveQuotes(queries) as Envelope);
+}
+
+function quotesOf(e: Envelope): Record<string, Quote> {
   const out: Record<string, Quote> = {};
   for (const r of rows(e)) {
     const symbol = symbolFromQuoteKey(r.key);
@@ -254,12 +265,8 @@ async function quoteMap(codes: string[], refresh = false): Promise<Record<string
 
 /* ---------- 财务 / 公告 / 研报 / 新闻 ---------- */
 
-async function announcementsOf(code: string, refresh = false): Promise<Announcement[]> {
-  let e = await env("cninfo_announcements", { symbol: code, refresh });
-  // Old snapshots contain the broken legacy detail route; replace them once.
-  if (!refresh && rows(e).some(r => /[?&]annoId=/.test(noteKV(r.note).url ?? ""))) {
-    e = await env("cninfo_announcements", { symbol: code, refresh: true });
-  }
+/** 公告证据 → 列表（单只查询和「我的票」批量视图共用） */
+export function announcementRows(e: Pick<Envelope, "evidence">): Announcement[] {
   return rows(e).map((r) => {
     const kv = noteKV(r.note);
     return {
@@ -271,8 +278,12 @@ async function announcementsOf(code: string, refresh = false): Promise<Announcem
   });
 }
 
-async function newsOf(code: string, refresh = false): Promise<NewsItem[]> {
-  const e = await env("em_stock_news", { symbol: code, refresh });
+async function announcementsOf(code: string, refresh = false): Promise<Announcement[]> {
+  return readReply(await backend.fetch("cninfo_announcements", { symbol: code, refresh }), (r) => announcementRows(r.envelope));
+}
+
+/** 个股新闻证据 → 列表 */
+export function newsRows(e: Pick<Envelope, "evidence">): NewsItem[] {
   return rows(e).map((r) => {
     const kv = noteKV(r.note);
     const ev = r.fields.news_title;
@@ -306,21 +317,26 @@ export interface RadarIndustry {
   sources_ok: number;
 }
 async function radarIndustryOf(key: string, refresh = false): Promise<RadarIndustry> {
-  const e = (await backend.fetch("rss_news", { args: { industry: key, per_source: 6 }, refresh })).envelope;
+  return readReply(await backend.fetch("rss_news", { args: { industry: key, per_source: 6 }, refresh }), (r) => radarOf(r.envelope, key));
+}
+
+function radarOf(e: Envelope, key: string): RadarIndustry {
   const list = (e.extra?.industries as { key: string; name: string }[] | undefined) ?? [];
   const i = Math.max(0, list.findIndex((x) => x.key === key));
   const name = list[i]?.name ?? key;
-  return { industry: radarIndustry(e, key, name, i), list: list.length ? list : [{ key, name }], generated_at: e.fetched_at ?? null, recent_days: 3, sources_ok: num(scalar(e, "rss_sources_ok")) ?? 0 };
+  return { industry: radarIndustry(e, key, name, i), list: list.length ? list : [{ key, name }], generated_at: e.fetched_at ?? null, recent_days: typeof e.extra?.recent_days === "number" ? e.extra.recent_days : 3, sources_ok: num(scalar(e, "rss_sources_ok")) ?? 0 };
 }
 
 function radarIndustry(e: Envelope, key: string, name: string, i: number): Industry {
-  const items: RadarItem[] = rows(e).map((r) => {
+  // 取数层按红线词标过的（博彩、加密货币这类）不摆出来
+  const items: RadarItem[] = rows(e).filter((r) => !/(?:^|;)redline=/.test(r.note ?? "")).map((r) => {
     const kv = noteKV(r.note);
     const t = r.fields.news_title;
     return {
       title: str(t),
       url: kv.link ?? kv.url ?? r.key,
-      time: t?.period ?? t?.as_of ?? "",
+      // 备注里的 time 带到分钟（北京时间）；period 只有日期，同一天内分不出先后
+      time: /(?:^|;)time=(\d{4}-\d{2}-\d{2} \d{2}:\d{2})/.exec(r.note ?? "")?.[1] ?? t?.period ?? t?.as_of ?? "",
       source: kv.source ?? "",
       ...(str(r.fields.news_summary) ? { summary: str(r.fields.news_summary) } : {}),
     };
@@ -345,7 +361,10 @@ function radarIndustry(e: Envelope, key: string, name: string, i: number): Indus
  *    界面必须与数字同屏显示 —— 只给一个百分比而不给读法，等于替上游打包票。
  */
 async function macroProbabilityOf(refresh = false): Promise<MacroProbability> {
-  const e = await env("macro_probability", { refresh });
+  return readReply(await backend.fetch("macro_probability", { refresh }), (r) => macroOf(r.envelope));
+}
+
+function macroOf(e: Envelope): MacroProbability {
   // note: `[话题] 来源 合约「标题」(腿)的市场定价概率(口径:…);结算日 YYYY-MM-DD(…);24h 成交量 N;读法:…`
   const NOTE = /^\[([^\]]+)\]\s*(\S+)\s*合约「([^」]*)」\(([^)]*)\)/;
   const VOL = /24h\s*成交量\s*([\d.]+)/;
@@ -405,7 +424,7 @@ async function assemble(view: HoldingsView, migration: MigrationResult | null, r
   let quoteError: string | null = null;
   const [quotes, fxRes, led] = await Promise.all([
     codes.length ? quoteMap(codes, refresh).catch((e: unknown) => { quoteError = `行情没取到:${e instanceof Error && e.message ? e.message : "接口没响应"}`; return {} as Record<string, Quote>; }) : Promise.resolve({} as Record<string, Quote>),
-    view.holdings.some((h) => currencyOfSymbol(h.symbol) !== "CNY") ? backend.fetch("fx_rates", { refresh }).catch(() => null) : Promise.resolve(null),
+    view.holdings.some((h) => currencyOfSymbol(h.symbol) !== "CNY") ? backend.fetch("fx_rates", { refresh }).then((reply) => readReply(reply, (r) => fxFromEnvelope(r.envelope, r.fetched_at)), () => null) : Promise.resolve(null),
     ledger ?? backend.ledger(),
   ]);
 
@@ -447,7 +466,7 @@ async function assemble(view: HoldingsView, migration: MigrationResult | null, r
       pnl_pct: costSum > 0 ? round2(((mv - costSum) / costSum) * 100)! : null,
     };
   });
-  const fx = fxRes ? fxFromEnvelope(fxRes.envelope, fxRes.fetched_at) : { USD: null, HKD: null, date: null, fetched_at: null };
+  const fx = fxRes ?? { USD: null, HKD: null, date: null, fetched_at: null };
   const cnyRaw = totals.length > 1 || totals.some((t) => t.currency !== "CNY") ? cnyTotal(totals, fx) : null;
   const cny = cnyRaw === null ? null : "missing" in cnyRaw ? cnyRaw
     : { market_value: round2(cnyRaw.market_value)!, cost: round2(cnyRaw.cost)!, pnl: round2(cnyRaw.pnl)!, pnl_pct: round2(cnyRaw.pnl_pct), fx };
@@ -592,22 +611,22 @@ function globalIndexRows(e: Envelope): GlobalIndex[] {
 
 export const api = {
   quote: (codes: string, refresh = false) => quoteMap(codes.split(",").map((c) => c.trim()).filter(Boolean), refresh),
+  /** 轮询用(约 3 秒一次):见 liveQuoteMap */
+  liveQuote: (codes: string) => liveQuoteMap(codes.split(",").map((c) => c.trim()).filter(Boolean)),
   announcements: announcementsOf,
-  news: newsOf,
 
   /** 首页顶上那一条：A 股四大指数 + 全球四个指数，**一次请求**取齐（首页要反复刷新，别拆成两次） */
   marketStrip: async (refresh = false): Promise<{ cn: (IndexQuote & { note?: string })[]; global: GlobalIndex[] }> => {
-    const e = await env("tx_quotes_batch", { args: { codes: [...CN_INDEX_CODES, ...GLOBAL_INDEX_SPECS.map(([key]) => key)] }, refresh });
-    const cn = cnIndexTiles(e);
-    const global = globalIndexRows(e);
+    const reply = await backend.fetch("tx_quotes_batch", { args: { codes: [...CN_INDEX_CODES, ...GLOBAL_INDEX_SPECS.map(([key]) => key)] }, refresh });
+    const strip = readReply(reply, (r) => ({ cn: cnIndexTiles(r.envelope), global: globalIndexRows(r.envelope) }));
     // 八个一个都没取到：报错让页面说「没取到」，而不是八格「—」看着像正常
-    if (![...cn, ...global].some((x) => x.price !== null)) throw new Error("指数未取得可用数据，请稍后刷新；不代表市场没有变化。");
-    return { cn, global };
+    if (![...strip.cn, ...strip.global].some((x) => x.price !== null)) throw new Error("指数未取得可用数据，请稍后刷新；不代表市场没有变化。");
+    return strip;
   },
 
   macroProbability: macroProbabilityOf,
   globalIndices: async (refresh = false): Promise<GlobalIndex[]> => {
-    const result = globalIndexRows(await env("tx_quotes_batch", { args: { codes: GLOBAL_INDEX_SPECS.map(([key]) => key) }, refresh }));
+    const result = readReply(await backend.fetch("tx_quotes_batch", { args: { codes: GLOBAL_INDEX_SPECS.map(([key]) => key) }, refresh }), (r) => globalIndexRows(r.envelope));
     if (!result.some((r) => r.price !== null)) throw new Error("全球指数未取得可用数据，请稍后刷新；不代表市场没有变化。");
     return result;
   },

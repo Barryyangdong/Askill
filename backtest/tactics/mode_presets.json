@@ -5,7 +5,7 @@
     "range": {
       "months": 12
     },
-    "commission_bps": 1,
+    "commission_bps": 2.5,
     "slippage_pct": 0.1,
     "oos_ratio": 0.3
   },

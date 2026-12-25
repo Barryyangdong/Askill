@@ -1,21 +1,21 @@
 /**
- * 题材页的读数规则（纯函数，有单测）：页头格局条的一句话、右栏每章开头的一句话和关键读数、沉浸式顶栏每个场景的短读数。
+ * 题材页的读数规则（纯函数，有单测）：页头格局条、题材强度、右栏每章开头的一句话和关键读数、看板顶栏每个场景的短读数。
  * 都是按固定规则拼出来的事实描述，不是判断；缺数的段不写，不把缺数写成 0。
  */
-import type { RotationTheme, ThemeNode } from "./types.ts";
+import { isFading, isMain, type LineDay, type LineFacts, type LineFollow, type LineRow } from "../../../../../orchestrator/src/finance/shortline/theme_lines.ts";
 import type { ThemeChapterId } from "./themeBoard.ts";
 
 export interface ThemeStat { label: string; text: string; tone?: "up" | "down"; title?: string }
-export interface ThemeReadout { sentence: string; short: string; stats: ThemeStat[] }
-const EMPTY: ThemeReadout = { sentence: "", short: "", stats: [] };
+export interface ThemeReadout { sentence: string; short: string }
+const EMPTY: ThemeReadout = { sentence: "", short: "" };
 
 export const LANDSCAPE_RULE =
-  "按当日涨停只数排题材（同花顺涨停原因拆标签）：第一名记主线、第二名记次线，括号里是轮动状态；「新出现」= 窗口内首次出现，「回流」= 中断后又回来，「退下」= 前一交易日有涨停、当日没有。";
+  "主线 = 当天只数最多的那条线，至少 5 只，或者至少 3 只且占当天涨停的一成以上；达不到就写「没有成规模的线」，不硬凑。「其次」列今天 2 只以上的，「退下」列昨天 2 只以上、今天没了或只剩 1 只的。收购、定增、回购、央企这类公司自己的事和属性不算方向。";
 
 export const CHAPTER_RULES: Record<ThemeChapterId, string> = {
-  trend: "涨停、首板、连板、最高板取自当日题材事件树；没进事件树的题材用轮动矩阵的只数和最高板。延续率 = 前一交易日题材内涨停股当日仍涨停的比例。",
-  members: "当日事件树、连板天梯和管理名单里归到这个题材的股票，按板位排。",
-  drivers: "来自当日涨停原因标签（源站编辑归因，不是公司确认）。",
+  trend: "只数、首板、连板、最高板、首封都按当天的连板天梯数，一只票在一条线里只数一次。「今天新添」= 昨天不在这条线里的涨停股。「昨日延续」= 前一个交易日这条线的涨停股，今天还涨停的有几只（不限今天的原因写的是什么）。「炸板」= 前一个交易日这条线的涨停股，今天又冲过板没封住的有几只。走势是当天涨停的这些票（最多前 30 只）往前 20 天的平均，它们今天都涨停了，线尾本来就往上翘：只看它们是从低位起来的还是已经涨过一大段，不能当题材指数看。",
+  members: "当天连板天梯里涨停原因带这条线任何一个标签的股票。按板位排，同板位的先封板的在前。封单、成交额、流通市值是当天收盘后的数。",
+  drivers: "当日涨停原因原文，来自同花顺涨停揭秘（编辑归因，不是公司确认）。",
   news: "题材内股票在样本日的公告和资讯，按时间排。",
   outlook: "样本日之前写下的预期，和样本日的实测对照。",
 };
@@ -25,63 +25,84 @@ export function sealClock(t: string | null | undefined): string | null {
   const digits = String(t ?? "").replace(/\D/g, "");
   return digits.length >= 4 ? `${digits.slice(0, 2)}:${digits.slice(2, 4)}` : null;
 }
+export const shortStatus = (s: string) => s.replace("窗口内首次出现", "新出现").replace(/（.*）$/, "").replace(/^窗口内前几天有缺数.*$/, "").replace(/^昨天缺数.*$/, "");
+export const percent = (v: number | null | undefined) => v == null ? null : `${Math.round(v * 100)}%`;
+const boardsOf = (n: number) => n > 1 ? `${n} 板` : "首板";
 
-const byToday = (a: RotationTheme, b: RotationTheme) => b.today - a.today || b.streak - a.streak || a.tag.localeCompare(b.tag, "zh-CN");
-const shortStatus = (s: string) => s.replace("窗口内首次出现", "新出现");
-
-/**
- * 页头格局条：rows = 轮动矩阵当日的题材（窗口最后一天是复盘日），tree = 当日题材事件树。两份都缺就什么都不写。
- */
-export function landscapeReadout(rows: readonly RotationTheme[] | null | undefined, tree: readonly ThemeNode[] | null | undefined): ThemeReadout {
-  const active = [...(rows ?? [])].filter(t => t.today > 0).sort(byToday);
-  const nodes = [...(tree ?? [])].sort((a, b) => b.limit_up - a.limit_up);
-  if (!active.length && !nodes.length) return EMPTY;
-  const [main, second] = active.length
-    ? active.map(t => ({ tag: t.tag, count: t.today, status: shortStatus(t.status) }))
-    : nodes.map(t => ({ tag: t.tag, count: t.limit_up, status: t.state }));
-  const fresh = active.filter(t => t.status.includes("首次出现")).map(t => t.tag);
-  const back = active.filter(t => t.status.includes("回流")).length;
-  const gone = (rows ?? []).filter(t => t.today === 0 && (t.series.at(-2) ?? 0) > 0).length;
-  const lasting = active.filter(t => t.streak >= 2 && !t.streak_partial).length;
-  const top = nodes.length
-    ? nodes.reduce((best, t) => (t.highest > best.highest ? t : best), nodes[0]!)
-    : active.reduce<{ tag: string; highest: number } | null>((best, t) => {
-        const h = t.highest.at(-1) ?? null;
-        return h != null && (!best || h > best.highest) ? { tag: t.tag, highest: h } : best;
-      }, null);
-  const count = active.length || nodes.length;
-  const parts = [
-    `${count} 个题材有涨停`,
-    main ? `主线 ${main.tag} ${main.count} 只${main.status ? `（${main.status}）` : ""}${second ? `，次线 ${second.tag} ${second.count} 只` : ""}` : "",
-    fresh.length ? `新出现 ${fresh.slice(0, 2).join("、")}${fresh.length > 2 ? ` 等 ${fresh.length} 个` : ""}` : "",
-    back ? `回流 ${back} 个` : "",
-    gone ? `退下 ${gone} 个` : "",
-  ].filter(Boolean);
-  const stats: ThemeStat[] = [
-    { label: "有涨停题材", text: `${count} 个` },
-    ...(main ? [{ label: "主线", text: `${main.tag} ${main.count}`, tone: "up" as const, title: main.status }] : []),
-    ...(top && top.highest > 1 ? [{ label: "最高板", text: `${top.highest} 板`, title: top.tag }] : []),
-    ...(active.length ? [{ label: "持续 ≥2 天", text: `${lasting} 个` }] : []),
-  ];
-  return { sentence: parts.join("；") + "。", short: main ? `${main.tag} ${main.count}` : `${count} 个`, stats: stats.slice(0, 4) };
+/** 梯队的形状：最高几板，往下哪一层空着。boards = 这条线每只涨停股的板数 */
+export function ladderShape(boards: readonly number[]): string {
+  if (!boards.length) return "";
+  const has = new Set(boards.map(b => Math.max(1, b))), top = Math.max(...has);
+  if (top === 1) return boards.length > 1 ? "全是首板，没有连板" : "只有 1 只首板";
+  if (has.size === 1) return `只有 ${top} 板，下面没有跟上的`;
+  const empty = Array.from({ length: top - 2 }, (_, i) => i + 2).filter(b => !has.has(b));
+  const run = empty.length > 2 && empty.at(-1)! - empty[0]! === empty.length - 1;
+  return [`最高 ${top} 板`, empty.length ? `${run ? `${empty[0]} 到 ${empty.at(-1)}` : empty.join("、")} 板空着` : top > 2 ? "往下每一层都有" : "", has.has(1) ? "" : "没有新首板"].filter(Boolean).join("，");
 }
 
-/** 题材强度：当日涨停只数前几名（事件树优先，没有就用轮动矩阵） */
+/** 主线：只数最多的、不是公司自己的事、而且真成规模的那条。行已按当天只数排好 */
+export function mainLine(rows: readonly LineRow[] | null | undefined, total: number | null | undefined): LineRow | null {
+  const top = (rows ?? []).find(r => !r.event && r.today > 0);
+  return top && isMain(top.today, total ? top.today / total : null) ? top : null;
+}
+
+export interface Landscape extends ThemeReadout {
+  stats: ThemeStat[];
+  /** 成规模的第一条线；没有为空 */
+  main: LineRow | null;
+  /** 主线之外今天 2 只以上的线（没有主线时，只数最多的也在这里） */
+  rest: LineRow[];
+  /** 昨天 2 只以上、今天没了或只剩 1 只的线（少了 2 只以上才算） */
+  gone: LineRow[];
+}
+
+/** 页头格局条。rows = 题材线排行（最后一天是复盘日），today = 复盘日的涨停名单 */
+export function landscapeReadout(rows: readonly LineRow[] | null | undefined, today: LineDay | null | undefined): Landscape {
+  if (!rows || !today?.available) return { ...EMPTY, stats: [], main: null, rest: [], gone: [] };
+  const main = mainLine(rows, today.total);
+  const real = rows.filter(r => !r.event);
+  const rest = real.filter(r => r !== main && r.today >= 2);
+  const gone = real.filter(isFading).sort((a, b) => (b.prev ?? 0) - (a.prev ?? 0));
+  const best = Math.max(0, ...today.stocks.map(s => s.boards)), tops = today.stocks.filter(s => s.boards === best);
+  const list = (items: LineRow[], n: number, text: (r: LineRow) => string) => items.slice(0, n).map(text).join("、") + (items.length > n ? ` 等 ${items.length} 条` : "");
+  const lead = main?.leaders[0];
+  const parts = [
+    main ? [`主线 ${main.tag} ${main.today} 只`, main.share != null ? `占 ${today.total} 只涨停的 ${percent(main.share)}` : "", main.prev != null ? `昨天 ${main.prev} 只` : "",
+      shortStatus(main.status), lead && lead.boards > 1 ? `最高 ${lead.boards} 板 ${lead.name}` : ""].filter(Boolean).join("，")
+      : today.total ? `${today.total} 只涨停里没有成规模的线${rest[0] ? `，最多的 ${rest[0].tag} 也只有 ${rest[0].today} 只` : ""}` : "当天没有涨停",
+    rest.length > (main ? 0 : 1) ? `其次 ${list(main ? rest : rest.slice(1), 4, r => `${r.tag} ${r.today}`)}` : "",
+    gone.length ? `退下 ${list(gone, 3, r => `${r.tag} ${r.prev}→${r.today}`)}` : "",
+  ].filter(Boolean);
+  const wide = real.filter(r => r.today >= 2).length;
+  const stats: ThemeStat[] = [
+    { label: "当天涨停", text: `${today.total} 只` },
+    { label: "主线", text: main ? `${main.tag} ${main.today}` : "没有", ...(main ? { tone: "up" as const, title: main.status } : {}) },
+    ...(best > 1 ? [{ label: "最高板", text: `${best} 板 ${tops[0]!.name}${tops.length > 1 ? ` 等 ${tops.length} 只` : ""}`, title: tops.map(s => s.name).join("、") }] : []),
+    { label: "2 只以上的线", text: `${wide} 条` },
+  ];
+  return { main, rest, gone, sentence: parts.join("；") + "。", short: main ? `${main.tag} ${main.today}` : "没有主线", stats };
+}
+
+/** 龙头几板；全是首板时写「都是首板」 */
+export function leadNote(r: Pick<LineRow, "today" | "leaders">): string {
+  const lead = r.leaders[0];
+  return !r.today || !lead ? "" : lead.boards > 1 ? `${lead.name} ${lead.boards} 板` : r.today > 1 ? "都是首板" : `${lead.name} 首板`;
+}
+/** 一行下面的小字：龙头 + 状态 */
+export const rowNote = (r: Pick<LineRow, "today" | "status" | "leaders">): string => [leadNote(r), shortStatus(r.status)].filter(Boolean).join(" · ");
+
+/** 题材强度：当日涨停只数前几条线（公司自己的事不算），旁边写龙头几板；连续几天在矩阵里看 */
 export interface StrengthRow { tag: string; count: number; note: string }
-export function strengthRows(rows: readonly RotationTheme[] | null | undefined, tree: readonly ThemeNode[] | null | undefined, limit = 10): StrengthRow[] {
-  if (tree?.length) return [...tree].sort((a, b) => b.limit_up - a.limit_up).slice(0, limit)
-    .map(t => ({ tag: t.tag, count: t.limit_up, note: `${t.state}${t.highest >= 2 ? ` · 最高 ${t.highest} 板` : ""}` }));
-  return [...(rows ?? [])].filter(t => t.today > 0).sort(byToday).slice(0, limit)
-    .map(t => ({ tag: t.tag, count: t.today, note: shortStatus(t.status) }));
+export function strengthRows(rows: readonly LineRow[] | null | undefined, limit = 10): StrengthRow[] {
+  return (rows ?? []).filter(r => r.today > 0 && !r.event).slice(0, limit).map(r => ({ tag: r.tag, count: r.today, note: leadNote(r) }));
 }
 
 export interface ThemeChapterInput {
-  /** 当日事件树里的这个题材（没进事件树为空） */
-  node: ThemeNode | null;
-  /** 轮动矩阵 / 自管题材趋势在样本日的只数和最高板 */
-  count: number | null;
-  highest: number | null;
-  status: string | null;
+  /** 样本日这条线的事实；天梯没取到为空 */
+  facts: LineFacts | null;
+  /** 昨天不在这条线里、今天新添的只数；前一天的名单没有时为空 */
+  fresh: number | null;
+  follow: LineFollow | null;
   members: { code: string; name: string; boards: number; first_seal: string | null }[];
   /** 写了涨停原因的股票数 */
   reasons: number;
@@ -90,35 +111,31 @@ export interface ThemeChapterInput {
 }
 
 export function themeChapterReadout(id: ThemeChapterId, x: ThemeChapterInput): ThemeReadout {
-  const count = x.node?.limit_up ?? x.count;
-  const highest = x.node?.highest ?? x.highest;
   if (id === "trend") {
-    if (count == null) return EMPTY;
-    const split = x.node ? `（首板 ${x.node.first_boards}、连板 ${x.node.consec_boards}）` : "";
-    const sentence = [`涨停 ${count} 只${split}`, highest && highest > 1 ? `最高 ${highest} 板` : "", x.status ?? ""].filter(Boolean).join("，");
-    const stats: ThemeStat[] = [
-      { label: "涨停", text: `${count}`, tone: count ? "up" : undefined },
-      ...(highest != null ? [{ label: "最高板", text: `${highest}` }] : []),
-      ...(x.node ? [{ label: "炸板", text: `${x.node.broken}` }] : []),
-      ...(x.node?.continuation_rate != null ? [{ label: "延续率", text: `${Math.round(x.node.continuation_rate * 100)}%`, title: `前一交易日 ${x.node.prev_members} 只，当日仍涨停 ${x.node.prev_still_up} 只` }] : []),
-    ];
-    return { sentence: sentence + "。", short: `${count} 只`, stats };
+    const f = x.facts, before = x.follow?.total ?? 0;
+    if (!f) return EMPTY;
+    // 只数、占比、延续在下面的读数条里，这一句只说读数条说不出来的：梯队断没断、是老面孔还是新面孔
+    const fresh = x.fresh == null || !before ? "" : x.fresh === f.count ? "全是今天新添的" : x.fresh ? `今天新添 ${x.fresh} 只` : "没有新添的";
+    const sentence = (f.count ? [ladderShape(x.members.map(m => m.boards)), fresh] : ["当天没有涨停", before ? `昨天 ${before} 只，${x.follow!.up ? `${x.follow!.up} 只换了别的原因接着涨停` : "一只都没接上"}` : ""])
+      .filter(Boolean).join("；") + "。";
+    return { sentence, short: `${f.count} 只` };
   }
+  // 名单有了、只是这天一只都没有：写「没有涨停」，不写「没取到」
+  if ((id === "members" || id === "drivers") && !x.members.length) return x.facts ? { sentence: "当天没有涨停。", short: id === "members" ? "0 只" : "" } : EMPTY;
   if (id === "members") {
-    if (!x.members.length) return EMPTY;
-    const lead = x.members[0]!;
-    const first = x.members.map(m => m.first_seal).filter((s): s is string => Boolean(s)).sort()[0];
-    const parts = [`${x.members.length} 只涨停样本`, lead.boards > 1 ? `最高 ${lead.boards} 板 ${lead.name}` : "", sealClock(first) ? `最早首封 ${sealClock(first)}` : ""];
-    return { sentence: parts.filter(Boolean).join("，") + "。", short: `${x.members.length} 只`, stats: [] };
+    const levels = new Map<number, number>();
+    for (const m of x.members) levels.set(Math.max(1, m.boards), (levels.get(Math.max(1, m.boards)) ?? 0) + 1);
+    const first = sealClock(x.members.map(m => m.first_seal).filter((s): s is string => Boolean(s)).sort()[0]);
+    const parts = [...levels].sort((a, b) => b[0] - a[0]).map(([boards, n]) => `${boardsOf(boards)} ${n} 只`);
+    return { sentence: `${parts.join("、")}${first ? `；最早 ${first} 封板` : ""}。`, short: `${x.members.length} 只` };
   }
   if (id === "drivers") {
-    if (!x.members.length) return EMPTY;
-    return { sentence: `${x.members.length} 只里 ${x.reasons} 只写了涨停原因。`, short: x.reasons ? `${x.reasons} 条` : "", stats: [] };
+    return { sentence: `${x.members.length} 只里 ${x.reasons} 只写了涨停原因。`, short: x.reasons ? `${x.reasons} 条` : "" };
   }
   if (id === "outlook") {
     return x.expectation
-      ? { sentence: `该日预期笔记（不计入验证）：${x.expectation.length > 40 ? x.expectation.slice(0, 40) + "…" : x.expectation}`, short: "已写", stats: [] }
-      : { sentence: "该日还没有预期笔记。", short: "未写", stats: [] };
+      ? { sentence: `该日预期笔记（不计入验证）：${x.expectation.length > 40 ? x.expectation.slice(0, 40) + "…" : x.expectation}`, short: "已写" }
+      : { sentence: "该日还没有预期笔记。", short: "未写" };
   }
   return EMPTY;
 }

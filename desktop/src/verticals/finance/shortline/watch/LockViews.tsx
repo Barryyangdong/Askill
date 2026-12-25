@@ -9,6 +9,7 @@ import { Anchored } from "./Anchored";
 import { Lock, LockOpen, Plus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Switch } from "@/components/ui/Switch";
+import { pollWhileVisible } from "@/lib/pollLoop";
 import { cn } from "@/lib/utils";
 import {
   LOCK_PAGES, LOCK_SCOPE_NOTE, LOCK_WINDOWS_MAX, RECORD_KIND_TEXT, TEMP_MINUTES_MAX, UNLOCK_SCOPE_NOTE, beijingStamp, configText, nextWindow, pageLocked, windowsIssue, windowsText,
@@ -36,10 +37,11 @@ export function useLockGuard(page: LockPage): boolean {
   const refresh = useLockStore(s => s.refresh);
   useEffect(() => {
     void hydrate();
-    const t = window.setInterval(() => { if (document.visibilityState !== "hidden") void refresh(); }, POLL_MS);
-    const onVisible = () => { if (document.visibilityState === "visible") void refresh(); };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => { window.clearInterval(t); document.removeEventListener("visibilitychange", onVisible); };
+    return pollWhileVisible(async () => {
+      const failed = await refresh();
+      if (failed) throw failed;
+      return POLL_MS;
+    }, POLL_MS, { firstMs: POLL_MS });
   }, [hydrate, refresh]);
   // 到点再问一次：这一段封盘结束、强制解锁到期、下一段时段开始（含午休的两头），不等下一轮 15 秒
   const until = useLockStore(s => s.state?.until ?? s.state?.unlocked_until ?? null);

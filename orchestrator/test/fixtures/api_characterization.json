@@ -3224,14 +3224,14 @@
     ],
     "headers": {
       "content-type": "application/json; charset=utf-8",
-      "content-length": "7364",
+      "content-length": "7461",
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
       "x-content-type-options": "nosniff",
       "connection": "close"
     },
-    "bodySha": "6763e28b72f28035",
-    "bodyBytes": 7364
+    "bodySha": "ee993cd3bfa5c66c",
+    "bodyBytes": 7461
   },
   "notify 未知动作": {
     "status": 400,
@@ -3382,14 +3382,14 @@
     ],
     "headers": {
       "content-type": "application/json; charset=utf-8",
-      "content-length": "24033",
+      "content-length": "24555",
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
       "x-content-type-options": "nosniff",
       "connection": "close"
     },
-    "bodySha": "73ce67aec00d08ca",
-    "bodyBytes": 24033
+    "bodySha": "294eae4c8f3e750a",
+    "bodyBytes": 24555
   },
   "ledger 种类": {
     "status": 200,
@@ -5245,7 +5245,7 @@
     ],
     "headers": {
       "content-type": "application/json; charset=utf-8",
-      "content-length": "37",
+      "content-length": "49",
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
       "x-content-type-options": "nosniff",
@@ -5254,6 +5254,7 @@
     "body": {
       "date": null,
       "mentors": [],
+      "mood": null,
       "table": []
     }
   },

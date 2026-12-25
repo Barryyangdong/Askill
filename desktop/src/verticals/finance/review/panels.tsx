@@ -28,7 +28,7 @@ import { BackgroundCharts, GlobalSnapshot, aboveCount, type BackgroundPart } fro
 import { BreadthCard } from "./blocks/BreadthCard";
 import { IndexQuotes } from "./blocks/IndexQuotes";
 import { LadderBoard } from "./blocks/LadderBoard";
-import { DragonSummary, LianbanTable } from "./blocks/Lianban";
+import { LianbanTable } from "./blocks/Lianban";
 import { MetricBand } from "./blocks/MetricBand";
 import { PANEL_META, type PanelMeta } from "./panelRegistry";
 import { NewsReviewPanel, newsReviewQuery } from "../news/NewsReviewPanel";
@@ -202,8 +202,7 @@ const VIEWS: Record<string, Pick<ReviewPanel, "component" | "takeaway" | "local"
   flow: { component: ({ data }) => pick(data.fundsCards, { only: "flow" }), local: ({ data }) => data.fundsDone },
   turnover: { component: ({ data }) => pick(data.fundsCards, { only: "turnover" }), local: ({ data }) => data.fundsDone },
   dragonTrend: {
-    component: p => dated(p, day => <ReviewDragon key={day} day={day} only="trend"
-      summary={p.data.R.dragon ? <DragonSummary dragon={p.data.R.dragon} page={p.data.page} done={p.data.fundsDone} /> : undefined} />),
+    component: p => dated(p, day => <ReviewDragon key={day} day={day} only="trend" />),
     local: cached(day => hasDragon(day, "trend")),
   },
   dragonSeats: { component: p => dated(p, day => <ReviewDragon key={day} day={day} only="seats" />), local: cached(day => hasDragon(day, "seats")) },
@@ -215,9 +214,11 @@ const VIEWS: Record<string, Pick<ReviewPanel, "component" | "takeaway" | "local"
     component: p => withToday(p, t => <Slot p={t.panels.facts} title="关键盘面事件">{f => <Ledger el={f.events} />}</Slot>),
     local: got("facts"),
     takeaway: ({ today }) => {
-      const el = done<{ events?: { available?: boolean; loss_events?: unknown[]; events?: unknown[] } }>(today?.panels.facts)?.events;
+      const el = done<{ events?: { available?: boolean; loss_events?: unknown[]; split_events?: unknown[]; gain_events?: unknown[] } }>(today?.panels.facts)?.events;
       if (!el || el.available === false) return null;
-      return el.loss_events ? `亏钱 ${el.loss_events.length} 起` : el.events ? `${el.events.length} 起` : null;
+      // 名单每类有名额上限，条数不是发生了几次，也不分赚亏计数
+      const n = [el.loss_events, el.split_events, el.gain_events].reduce((s, x) => s + (x?.length ?? 0), 0);
+      return n ? `${n} 条看点` : null;
     },
   },
   checks: {
@@ -238,7 +239,11 @@ const VIEWS: Record<string, Pick<ReviewPanel, "component" | "takeaway" | "local"
   amounts: {
     component: background("amount"),
     local: background_,
-    takeaway: ({ data }) => (data.R.trend?.lastAmount != null ? `成交 ${yiText(data.R.trend.lastAmount)}` : null),
+    takeaway: ({ data }) => {
+      const T = data.R.trend;
+      if (T?.lastAmount == null) return null;
+      return `${T.amountDate && data.day && T.amountDate !== data.day ? `${T.amountDate.slice(5)} ` : ""}成交 ${yiText(T.lastAmount)}`;
+    },
   },
   margin: { component: background("margin"), local: background_ },
   valuation: {
@@ -246,7 +251,7 @@ const VIEWS: Record<string, Pick<ReviewPanel, "component" | "takeaway" | "local"
     local: background_,
     takeaway: ({ data }) => (data.R.valuation?.pe != null ? `市盈率 ${data.R.valuation.pe}` : null),
   },
-  global: { component: ({ data: d }) => <GlobalSnapshot standalone={d.standalone} indices={d.global.indices} error={d.global.error} done={d.global.done} />, local: ({ data }) => data.global.done },
+  global: { component: ({ data: d }) => <GlobalSnapshot latest={d.global.latest} indices={d.global.indices} error={d.global.error} done={d.global.done} onDemand={() => d.demand("global")} />, local: ({ data }) => data.global.done },
 };
 
 /** 全部面板（顺序 = 信息流顺序）。VIEWS 里缺组件会在这里直接抛错，单测也会拦住 */

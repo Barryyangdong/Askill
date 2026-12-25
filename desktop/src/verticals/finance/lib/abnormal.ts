@@ -51,6 +51,8 @@ export interface AbnormalResult {
   generated_at: string;
   gaps: string[];
   source: string;
+  /** 先看手上的、后台还在补：过几秒再取 */
+  stale?: boolean;
 }
 
 /** 达到七成算「较近」(和收盘后提醒里附的那段同一条线) */

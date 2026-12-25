@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { Play, Loader2, Share2 } from "lucide-react";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
@@ -7,11 +8,14 @@ import { Button } from "@/components/ui/Button";
 import { InfoButton } from "@/components/ui/InfoButton";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { backend, ApiError, type RunListItem, type ResearchStatus } from "@/lib/backend";
+import { pollWhileVisible } from "@/lib/pollLoop";
+import { runsQuery } from "@/lib/query/personal";
 import { ResearchReport } from "./ResearchReport";
 import { SaveNoteButton } from "./ui/SaveNoteButton";
-import { ResearchPreview, ResearchProgress } from "./ResearchProgress";
+import { ResearchPreview, ResearchProgress, researchTimeText } from "./ResearchProgress";
 import { marketOfSymbol, normalizeMarketSymbol } from "@/lib/marketSymbol";
-import { ResearchRunItem, ResearchFailureNotice } from "./ResearchRunItem";
+import { ResearchRunItem, ResearchFailureNotice, researchTitle } from "./ResearchRunItem";
+import { readReply } from "@/lib/query/cached";
 import { ReportCompare } from "./ReportCompare";
 import { RunCompareCard } from "./RunCompareCard";
 import { WeeklyCompareButton } from "./WeeklyCompareButton";
@@ -52,6 +56,9 @@ export const STATUS_CN: Record<string, string> = {
 
 const RUNNING = ["running", "cancelling", "finalizing"];
 
+/** 归档列表最多看最近多少次 */
+const ARCHIVE_SHOWN = 30;
+
 export function StockResearch({ symbol: chartSymbol, name: stockName, picked, active, explicit = true, onSymbol, onBusy }: {
   /** 规范代码；空 = 还没选股票 */
   symbol: string;
@@ -73,8 +80,18 @@ export function StockResearch({ symbol: chartSymbol, name: stockName, picked, ac
     return next;
   }, { replace });
 
-  const [runs, setRuns] = useState<RunListItem[]>([]);
-  const [runsLoaded, setRunsLoaded] = useState(false);
+  // 归档列表和顶栏任务按钮、个股页读的是同一份（lib/query/personal.ts），这里只看最近 30 次
+  const client = useQueryClient();
+  const runsRead = useQuery(runsQuery());
+  /** 地址里点名、但不在最近 30 次里的那一次（核对过清单才放进来） */
+  const [located, setLocated] = useState<RunListItem | null>(null);
+  const runs = useMemo(() => {
+    const recent = (runsRead.data ?? []).slice(0, ARCHIVE_SHOWN);
+    return located && !recent.some((r) => r.run_id === located.run_id) ? [located, ...recent] : recent;
+  }, [runsRead.data, located]);
+  /** 🔴 没取回和真的一次都没跑过**不能混** —— 接口挂了却渲染成"还没有研究运行",就是把故障说成了事实。 */
+  const runsLoaded = runsRead.data !== undefined;
+  const runsErr = runsRead.isError ? (runsRead.error instanceof ApiError ? runsRead.error.message : String(runsRead.error)) : null;
   const openedFromQuery = useRef<string | null>(null);
   /** 每换一次股票加一：打开归档报告的途中人又换了股票，以人最后选的为准（见 openReport） */
   const pickSeq = useRef(0);
@@ -88,9 +105,6 @@ export function StockResearch({ symbol: chartSymbol, name: stockName, picked, ac
   const [activeRun, setActive] = useState<ResearchStatus | null>(null);
   /** activeRun 那次运行是哪只（规范代码）；查不到时为 null */
   const [activeCode, setActiveCode] = useState<string | null>(null);
-  /** 🔴 `null` = 还没取回；`[]` = 真的一次都没跑过。**两者不能混** ——
-   *  接口挂了却渲染成"还没有研究运行",就是把故障说成了事实。 */
-  const [runsErr, setRunsErr] = useState<string | null>(null);
   /** 归档删除:正在删的 run_id / 删除错误(不写成空,避免把故障说成"删掉了") */
   const [deleting, setDeleting] = useState<string | null>(null);
   const [delErr, setDelErr] = useState("");
@@ -100,7 +114,8 @@ export function StockResearch({ symbol: chartSymbol, name: stockName, picked, ac
   const wantRun = useRef<string | null>(null);
   const watchGeneration = useRef(0);
   const [report, setReport] = useState<Awaited<ReturnType<typeof backend.report>> | null>(null);
-  const timer = useRef<number | null>(null);
+  /** 停掉正在跟的那次进度 */
+  const stopWatch = useRef<(() => void) | null>(null);
   // 换了另一只股票：上一只的报告收起来（它的归档还在下面，点开会把股票一起切回去）；
   // 上一只的报错不留；上一只已经结束的研究也收起来，还在跑的留着、卡片上写明是哪只
   const reportSymbol = report ? normalizeMarketSymbol(runs.find((r) => r.run_id === report.run_id)?.symbol) : null;
@@ -112,16 +127,9 @@ export function StockResearch({ symbol: chartSymbol, name: stockName, picked, ac
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chartSymbol]);
 
-  const loadRuns = () =>
-    backend.runs(30)
-      .then((r) => { setRuns(r); setRunsErr(null); setRunsLoaded(true); })
-      // 🔴 不写成空数组 —— 空数组会被读成"确实一次都没跑过"
-      .catch((e) => setRunsErr(e instanceof ApiError ? e.message : String(e)));
-  useEffect(() => {
-    void loadRuns();
-    // 组件卸载要停掉轮询，否则它会在后台一直打接口
-    return () => { wantRun.current = null; watchGeneration.current += 1; if (timer.current) window.clearInterval(timer.current); };
-  }, []);
+  const loadRuns = () => client.invalidateQueries({ queryKey: runsQuery().queryKey, exact: true });
+  // 组件卸载要停掉轮询，否则它会在后台一直打接口
+  useEffect(() => () => { wantRun.current = null; watchGeneration.current += 1; stopWatch.current?.(); }, []);
 
   /** 删除一次研究运行(归档清理)。进行中的 run 由后端拒(run_in_progress),这里乐观刷新列表。
    *  🔴 删除不可逆:确认框带标的,二次确认后才调后端(后端另有 manifest/control 双防线)。 */
@@ -145,41 +153,26 @@ export function StockResearch({ symbol: chartSymbol, name: stockName, picked, ac
   const watch = (id: string) => {
     wantRun.current = id;
     const generation = ++watchGeneration.current;
-    if (timer.current) window.clearInterval(timer.current);
+    stopWatch.current?.();
     setWatchErr(null);
-    // 🔴 一次网络抖动不该让整块永久停住(页面会一直显示"进行中"、开始按钮一直禁用)。
-    //    连续失败到上限才停,并且**把原因说出来** —— 停掉却不说话是静默失败。
-    let fails = 0;
-    let pending = false;
-    const MAX_FAILS = 3;
-    timer.current = window.setInterval(() => {
-      if (pending || generation !== watchGeneration.current) return;
-      pending = true;
-      backend
-        .researchStatus(id)
-        .then((st) => {
-          if (wantRun.current !== id || generation !== watchGeneration.current) return;
-          fails = 0; setWatchErr(null);
-          setActive(st);
-          if (st.finished_at !== null) {
-            watchGeneration.current += 1;
-            if (timer.current) window.clearInterval(timer.current);
-            void loadRuns();
-          }
-        })
-        .catch((e) => {
-          if (wantRun.current !== id || generation !== watchGeneration.current) return;
-          fails += 1;
-          const msg = e instanceof ApiError ? e.message : String(e);
-          if (fails >= MAX_FAILS) {
-            watchGeneration.current += 1;
-            if (timer.current) window.clearInterval(timer.current);
-            setWatchErr(`连着 ${MAX_FAILS} 次没问到进度，已停止跟踪：${msg}。研究可能仍在后台跑，稍后从下面的归档里打开它。`);
-          } else {
-            setWatchErr(`第 ${fails} 次没问到进度（还在重试）：${msg}`);
-          }
-        }).finally(() => { pending = false; });
-    }, 4000);
+    const current = () => wantRun.current === id && generation === watchGeneration.current;
+    // 🔴 一次网络抖动不该让整块永久停住(页面会一直显示"进行中"、开始按钮一直禁用):
+    //    没问到就隔久一点再问(全站的退避规则),并且**把原因说出来**。
+    stopWatch.current = pollWhileVisible(async () => {
+      if (!current()) return null;
+      const st = await backend.researchStatus(id);
+      if (!current()) return null;
+      setWatchErr(null);
+      setActive(st);
+      if (st.finished_at === null) return 4000;
+      watchGeneration.current += 1;
+      void loadRuns();
+      return null;
+    }, 4000, { firstMs: 4000, onFail: (e, next) => {
+      if (!current()) return;
+      const msg = e instanceof ApiError ? e.message : String(e);
+      setWatchErr(next === false ? `没问到进度：${msg}。研究可能仍在后台跑，切回这个页面会再问一次。` : `这次没问到进度（稍后自动再问）：${msg}`);
+    } });
   };
 
   const start = async () => {
@@ -192,8 +185,8 @@ export function StockResearch({ symbol: chartSymbol, name: stockName, picked, ac
     const runSymbol = market === "HK" ? code.slice(0, 5) : code;
     setStarting(true);
     try {
-      const quote = await backend.fetch(market === "CN" ? "tx_quote" : "global_quote_ref", { symbol: runSymbol }).catch(() => null);
-      const companyName = quote?.envelope.evidence.find((e) => e.field === "security_name")?.value;
+      const companyName = await backend.fetch(market === "CN" ? "tx_quote" : "global_quote_ref", { symbol: runSymbol })
+        .then((reply) => readReply(reply, ({ envelope }) => envelope.evidence.find((e) => e.field === "security_name")?.value)).catch(() => null);
       // 🔴 港美股:字母既可能是代码也可能是拼音(md / ba / ms 都是真实美股代码)。查不到公司名不开跑;
       //    不是从下拉选的,先报出要研究的是哪家公司,再按一次才开始(阶段 D 审查 P2)
       if (market !== "CN") {
@@ -254,7 +247,7 @@ export function StockResearch({ symbol: chartSymbol, name: stockName, picked, ac
     if (!activeRun || cancelling) return;
     const id = activeRun.run_id;
     const generation = ++watchGeneration.current;
-    if (timer.current) window.clearInterval(timer.current);
+    stopWatch.current?.();
     setCancelling(true); setErr("");
     try {
       const st = await backend.cancelResearch(id);
@@ -272,7 +265,7 @@ export function StockResearch({ symbol: chartSymbol, name: stockName, picked, ac
     setQuery({ run: id, tab: "research" }, true);
     setErr("");
     const generation = ++watchGeneration.current;
-    if (timer.current) window.clearInterval(timer.current);
+    stopWatch.current?.();
     // 🔴 连点两个运行时,慢的那个后回来会盖掉快的 —— 报告是 A 的、变化列表是 B 的,
     //    而页面上完全看不出这是两次运行拼起来的。⇒ 只认最后一次点击。
     wantRun.current = id;
@@ -309,7 +302,7 @@ export function StockResearch({ symbol: chartSymbol, name: stockName, picked, ac
         const m=manifest as {symbol?:unknown;market?:unknown};
         const symbol=typeof m.symbol === "string" ? normalizeMarketSymbol(m.symbol) : null;
         if (!symbol || (explicit && chartSymbol && chartSymbol!==symbol)) throw new Error("原研究运行与当前股票不匹配");
-        setRuns(previous=>previous.some(r=>r.run_id===requestedRun)?previous:[{run_id:requestedRun,symbol,market:typeof m.market==='string'?m.market:null,name:null,status:null,started_at:null,finished_at:null,stages_done:null,stages_total:null,test_scenario:false},...previous]);
+        setLocated({run_id:requestedRun,symbol,market:typeof m.market==='string'?m.market:null,name:null,status:null,started_at:null,finished_at:null,stages_done:null,stages_total:null,test_scenario:false});
       }).catch(e=>{if(!ctl.signal.aborted)setErr(`${e instanceof Error?e.message:"原研究运行无法读取"}；未打开其他运行。`);});
       return () => ctl.abort();
     }
@@ -346,8 +339,7 @@ export function StockResearch({ symbol: chartSymbol, name: stockName, picked, ac
   return <div className="sp-stack">
     <Panel title="跑一次研究" meta={chartSymbol ? (stockName ? `${stockName}（${chartSymbol}）` : chartSymbol) : undefined}
       info={<InfoButton label="研究怎么跑">
-        {/* 不用固定时长承诺掩盖不同来源和校验重试的差异。 */}
-        <p>公司画像 → 财务 → 一致预期 → 估值 → 风险 → 成稿。会多轮调用你接入的模型、消耗你自己的额度，资料范围和校验重试都会影响用时。</p>
+        <p>公司画像 → 财务 → 一致预期 → 估值 → 风险 → 成稿。会多轮调用你接入的模型、消耗你自己的额度；取的资料越多、核对没过重写的次数越多，用时越长。</p>
         <p>报告里每个数字带证据编号，点开能追到来源和计算。</p>
       </InfoButton>}>
       {!activeRun && <ResearchPreview labels={STAGE_CN} scope={scope} />}
@@ -367,9 +359,7 @@ export function StockResearch({ symbol: chartSymbol, name: stockName, picked, ac
       {researchBusy && activeCode !== chartSymbol && (
         <p className="mt-2.5 text-caption text-warn">下面还在跑的是 {activeCode ?? "另一只股票"} 的研究；它结束后才能为当前这只开始。</p>
       )}
-      {activeRun && !researchBusy && <p className="mt-2.5 text-caption text-3">
-        {scope === "full" ? "下一次包含扩展数据，耗时较长。" : "下一次优先收集关键证据。"}研究可能需要数十分钟或更久。
-      </p>}
+      {activeRun && !researchBusy && <p className="mt-2.5 text-caption text-3">{researchTimeText(scope)}</p>}
       {err && <p role="alert" className="mt-2 text-caption text-1 err-icon">{err}</p>}
       {confirm && confirm.code === chartSymbol && <p role="status" className="mt-2 text-caption text-1">{confirm.text}</p>}
       {/* 🔴 轮询断了要说话:停掉却不说,页面会一直显示"进行中"、开始按钮一直禁用,
@@ -380,23 +370,22 @@ export function StockResearch({ symbol: chartSymbol, name: stockName, picked, ac
     {activeRun && (
       <Panel>
         <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h3 className="text-body font-semibold text-1">{activeCode || "个股"} · 研究进度</h3>
+          <h3 className="text-body font-semibold text-1" title={`运行标识：${activeRun.run_id}`}>{activeCode || "个股"} · 研究进度</h3>
           <span className="rounded-xs bg-layer px-1.5 py-0.5 text-micro text-2">{(activeRun.status && STATUS_CN[activeRun.status]) ?? activeRun.status}</span>
           {activeRun.evidence_count !== null && <span className="num text-caption text-3">证据 {activeRun.evidence_count} 条</span>}
           {activeRun.calculation_count !== null && <span className="num text-caption text-3">计算 {activeRun.calculation_count} 项</span>}
-          <span className="ml-auto break-all font-mono text-micro text-3">{activeRun.run_id}</span>
         </div>
         {/* 阶段逐个显示 —— 用户要知道它在哪一步，而不是看一个转圈 */}
         <ResearchProgress key={activeRun.run_id} run={activeRun} labels={STAGE_CN} statuses={STATUS_CN} />
-        {activeRun.failure && <ResearchFailureNotice failure={activeRun.failure} />}
+        {activeRun.status === "failed" && <ResearchFailureNotice failure={activeRun.failure} />}
       </Panel>
     )}
 
     {report && (
       <Panel>
         <div className="mb-2 flex flex-wrap items-center gap-2">
-          <h3 className="text-body font-semibold text-1"><span className="font-mono">{report.run_id}</span> 的报告</h3>
-          {report.availability === "ready" && report.report && <SaveNoteButton kind="研究报告" title={`研究报告 · ${report.run_id}`} content={report.report} context={{symbol: chartSymbol}} />}
+          <h3 className="text-body font-semibold text-1" title={`运行标识：${report.run_id}`}>{researchTitle(currentRun)} 研究报告</h3>
+          {report.availability === "ready" && report.report && <SaveNoteButton kind="研究报告" title={`研究报告 · ${researchTitle(currentRun) || report.run_id}`} content={report.report} context={{symbol: chartSymbol}} />}
           {/* 分享卡只给通过最终校验的报告(后端同一个判据,也会拒) */}
           {report.availability === "ready" && <Button size="sm" className="ml-auto" onClick={() => setSharing((v) => !v)} aria-expanded={sharing}
             icon={<Share2 strokeWidth={1.75} />}>{sharing ? "收起分享卡" : "分享卡"}</Button>}

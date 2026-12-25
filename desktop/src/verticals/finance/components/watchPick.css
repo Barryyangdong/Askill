@@ -1,0 +1,18 @@
+/* 当场挑自选（WatchPick.tsx）：一个搜索框，下面是能点的名字。颜色全用主题变量，深浅几套都跟着走。 */
+.wpk { display: grid; gap: 10px; width: 100%; min-width: 0; }
+.wpk-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; line-height: 20px; color: hsl(var(--text-3)); }
+.wpk-row > span { margin-right: 2px; }
+.wpk-chip { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; border-radius: 5px; background: hsl(var(--text-1) / .06); color: hsl(var(--text-1)); font-size: 13px; white-space: nowrap; transition: background .12s; }
+.wpk-chip:hover { background: hsl(var(--text-1) / .11); }
+.wpk-chip:disabled { opacity: .55; }
+.wpk-chip:focus-visible { outline: 2px solid hsl(var(--accent)); outline-offset: 2px; }
+.wpk-chip svg { flex: none; width: 12px; height: 12px; color: hsl(var(--text-3)); }
+.wpk-note { font-size: 12px; line-height: 18px; color: hsl(var(--text-2)); }
+.wpk-note:empty { display: none; }
+
+@media (max-width: 767px) {
+  /* 手指点得准；输入框 16px 字，iPhone 上点进去页面不会自己放大 */
+  .wpk .symbol-search input { height: 44px; font-size: 16px; }
+  .wpk-row { gap: 8px; }
+  .wpk-chip { height: 36px; padding-inline: 11px; font-size: 14px; }
+}

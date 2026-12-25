@@ -1,6 +1,5 @@
 // 行情轮询循环上锁(审计 3.10):请求在路上时切走再切回来,不能多出第二条循环。
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import { startPollLoop, type PollTimers } from "../src/verticals/finance/lib/pollLoop.ts";
 
@@ -97,12 +96,4 @@ test("不该取(页面切走 / 休市)只排心跳不取数;停掉之后在路�
   assert.equal(h.pending.size, 0, "卸载后旧循环不复活");
   h.poll.kick();
   assert.equal(h.calls.length, 1, "停掉后再催也不取");
-});
-
-test("自选行情的轮询用这条上了锁的循环,可见性回调不再自己起 loop", () => {
-  const hook = readFileSync(new URL("../src/verticals/finance/hooks/useLiveQuotes.ts", import.meta.url), "utf8");
-  assert.match(hook, /const poll = startPollLoop\(\{/);
-  assert.match(hook, /const onVisible = \(\) => \{\s*if \(!document\.hidden\) poll\.kick\(\);\s*\};/);
-  assert.match(hook, /return \(\) => \{\s*poll\.stop\(\);/);
-  assert.doesNotMatch(hook, /void loop\(\)/);
 });

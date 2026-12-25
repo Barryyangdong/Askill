@@ -39,6 +39,14 @@ class _AShare:
 A_SHARE = _AShare()
 MIN_GAP = 1.1  # 外部请求严格串行，间隔不少于 1 秒
 G_REFORM_END = "2006-10-09"  # 股改「G」标记统一取消的日期
+# 只看公告标题配不对、逐份看过正文的：最后这几个简称各自的第一天（公告里写的生效日，不是公告日）
+CHECKED = {
+    "600701": [("*ST工新", "2009-04-27"), ("工大高新", "2010-07-01"),   # 都写在 2010-06-30 的撤销公告里（2010-010）
+               ("*ST工新", "2016-04-25"),                                # 2016-04-22 公告（2016-016）
+               ("工大高新", "2017-02-14"),                               # 2017-02-11 公告（2017-017）
+               ("*ST工新", "2018-05-03"),                                # 2018-05-02 公告（2018-042）
+               ("退市工新", "2021-03-15")],                              # 2021-03-06 公告（2021-018），网址在 no-limit-first-days.json
+}
 OFFLINE = False
 
 
@@ -261,10 +269,24 @@ def sse_boundaries(chain: list[str], bulletins: list[dict]) -> dict[int, tuple[s
         for i in reversed(range(len(chain) - 1)):  # 同一个简称可能用过两段，取时间上放得进去的最后一段
             if i in boundary or not (title.startswith(chain[i]) or chain[i + 1] in title):
                 continue
+            if st_level(chain[i + 1]) == 3 and "退市整理" not in title:  # 换成退市简称只会在进退市整理期那天
+                continue
             if all(boundary[j][0] <= date for j in boundary if j < i) and all(boundary[j][0] >= date for j in boundary if j > i):
                 boundary[i] = (date, True)  # 公告日，生效日通常在其后几天内
                 break
     return boundary
+
+
+def checked_boundaries(code: str, chain: list[str], boundary: dict[int, tuple[str, bool]]) -> dict[int, tuple[str, bool]]:
+    """CHECKED 里的股票：看过公告正文的那几步用正文写的日期，前面的照旧。简称顺序和核对时对不上就停下，不硬套。"""
+    rows = CHECKED.get(code)
+    if not rows:
+        return boundary
+    first = len(chain) - len(rows)
+    if first < 1 or chain[first:] != [name for name, _ in rows]:
+        raise ValueError(f"{code} 的简称顺序变了：{chain}，CHECKED 里的日期要重新核对")
+    kept = {i: v for i, v in boundary.items() if i < first - 1 and v[0] < rows[0][1]}
+    return kept | {first - 1 + k: (day, False) for k, (_, day) in enumerate(rows)}
 
 
 def wanted_from_personas(index: dict[str, set[str]]) -> tuple[set[str], set[str]]:
@@ -345,8 +367,8 @@ def build(offline: bool = False, extra_codes: set[str] | None = None, all_market
             boundary = sse_boundaries(chain, sse_bulletins(code) if fetch_ok else []) if len(chain) > 1 else {}
             if fetch_ok and len({st_level(n) for n in chain} - {3}) > 1:
                 boundary = st_boundaries(chain, sse_bulletins(code, ("风险警示", "特别处理"), "sse-bulletin-st"), boundary)
-            spans = undated_spans(listed, delisted, chain, boundary)
-            source = "东财曾用名顺序 + 上交所更名公告日" if len(chain) > 1 else "东财公司资料（无更名记录）"
+            spans = undated_spans(listed, delisted, chain, checked_boundaries(code, chain, boundary))
+            source = "东财曾用名顺序 + 公告正文写的更名日" if code in CHECKED else "东财曾用名顺序 + 上交所更名公告日" if len(chain) > 1 else "东财公司资料（无更名记录）"
         table[code] = {"listed": listed, "delisted": delisted, "names": spans, "source": source}
     result = {
         "note": "代码 → 历次证券简称。from/to 为空表示只知道先后顺序、不知道确切日期；approx 表示日期取的是更名公告日。" + ("收全部 A 股：深市日期来自交易所更名报表；沪市只为人格档案与人物交割持仓涉及的代码查了更名公告。" if all_market else "只覆盖人格档案案例涉及的股票。"),

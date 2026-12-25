@@ -1,6 +1,7 @@
 /** 「望月分时」保留在同一张模式工作台。模式管账户，战法管入选与预算。 */
 import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { pollEvery } from "@/lib/query/pollRules";
 import { ChartNoAxesCombined, Check, Play, RefreshCw, Settings2, WalletCards } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
@@ -29,7 +30,7 @@ export function useIntradayState(enabled: boolean) {
   return useQuery({
     queryKey: key, enabled, staleTime: 0,
     queryFn: ({ signal }) => intradayApi.read(client.getQueryData<IntradayState>(key), signal),
-    refetchInterval: q => q.state.data?.running ? 2000 : false,
+    refetchInterval: pollEvery<IntradayState>(q => q.state.data?.running ? 2000 : false),
   });
 }
 

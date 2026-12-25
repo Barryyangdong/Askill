@@ -251,6 +251,7 @@ export function AiConsole({ open, onClose, send, configured, copy, renderReplyAc
               msgs={inSync ? chat.msgs : []}
               loading={chat.loading || !inSync}
                 progress={inSync ? chat.progress : null}
+                waitingSince={inSync ? chat.waitingSince : null}
                 recoverableQuestion={inSync ? chat.recoverableQuestion : null}
                 onRecover={question => { if (!inputText) setDraft({ thread: threadId, text: question }); }}
               err={chat.err}

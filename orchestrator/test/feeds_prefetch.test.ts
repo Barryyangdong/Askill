@@ -78,7 +78,7 @@ test("节拍:海外线索盘中不取(让出取数进程),午休、收盘后、�
 test("查询参数和页面一字不差(快照键按参数算,差一个字页面就读不到常备的那份)", () => {
   const specs = feedSpecs(REPO);
   const has = (endpoint: string, args: Record<string, unknown>) => specs.some((s) => keyOf(s) === snapshotKey(endpoint, "", args));
-  assert.ok(has("wscn_lives", { channel: "global-channel", limit: 40 }), "OutsidePanel 外围快讯");
+  assert.ok(has("wscn_lives", { channel: "us-stock-channel", limit: 40 }), "OutsidePanel 外围快讯");
   assert.ok(has("wscn_lives", { limit: 30, channel: "a-stock-channel" }), "ThemeNews 第一页");
   assert.ok(has("cctv_news", { with_content: true }), "OutsidePanel 联播");
   assert.ok(has("macro_probability", {}), "事件概率");
@@ -87,7 +87,7 @@ test("查询参数和页面一字不差(快照键按参数算,差一个字页面
   for (const k of inds) assert.ok(has("rss_news", { industry: k, per_source: 6 }), `海外线索 ${k}`);
   // 前端源码里的写法也核一下,改了一边另一边要跟着改
   const desk = fs.readFileSync(path.join(REPO, "desktop/src/verticals/finance/news/OutsidePanel.tsx"), "utf8");
-  assert.match(desk, /"wscn_lives", \{ args: \{ channel: "global-channel", limit: 40 \}/);
+  assert.match(desk, /"wscn_lives", \{ args: \{ channel: "us-stock-channel", limit: 40 \}/);
   assert.match(desk, /"cctv_news", \{ args: \{ with_content: true \}/);
   const api = fs.readFileSync(path.join(REPO, "desktop/src/verticals/finance/lib/api.ts"), "utf8");
   assert.match(api, /"rss_news", \{ args: \{ industry: key, per_source: 6 \}/);
@@ -153,7 +153,7 @@ test("重启:按快照里的取到时刻接上节拍,不一起来就把源全打
 test("请求只读快照:常备在别的进程里跑时,「要最新的」也回快照、不去源站;常备停了、快照太旧、参数不同照常取数", async () => {
   const { market, user } = ctxs();
   resetFeedsState(); resetSnapshotMemory();
-  const args = { channel: "global-channel", limit: 40 };
+  const args = { channel: "us-stock-channel", limit: 40 };
   const key = snapshotKey("wscn_lives", "", args);
   writeSnapshot(market, key, { endpoint: "wscn_lives", symbol: "" }, { ...okResult(3), envelope: { status: "ok", evidence: [{ mark: "常备" }] } }, () => true);
   // 常备没在跑:要最新的就去取(测试里 python 不存在,取数失败 = 确实发了请求)

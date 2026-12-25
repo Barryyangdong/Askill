@@ -74,6 +74,7 @@
 }
 .task-entry time { grid-column: 2 / -1; text-align: right; }
 .task-entry strong { grid-column: 1 / span 2; font-size: 14px; font-weight: 500; color: var(--ac-ink); overflow-wrap: anywhere; }
+.task-entry-note { grid-column: 1 / -1; line-height: 1.55; color: hsl(var(--text-2)); }
 .task-entry:hover { background: hsl(var(--bg-2)); }
 .task-entry[data-current] { background: var(--ac-soft); box-shadow: inset 2px 0 0 var(--ac-highlight); }
 .task-entry-status { display: inline-flex; align-items: center; gap: 5px; font-weight: 500; }
@@ -109,11 +110,16 @@
   color: var(--ac-highlight);
 }
 .task-action:hover { background: hsl(var(--accent) / .15); }
+/* 还没写出内容的那一步点不开：不给手型，悬停也不变色 */
+.ac-stages button:disabled { cursor: default; }
+.ac-stages button:disabled:hover { border-color: var(--ac-line); }
 .task-back { display: none; }
 @container account-center (max-width: 760px) {
+  /* 窄屏上列表和详情二选一，都跟着页面滚，不在小框里再套一层滚动 */
   .task-board { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .task-scroll { max-height: clamp(180px, 32dvh, 300px); }
-  .task-back { display: inline-flex; float: right; margin-left: 8px; padding-block: 6px; font-size: 12px; color: var(--ac-muted); }
+  .task-board[data-open] .task-list, .task-board:not([data-open]) .task-panel { display: none; }
+  .task-scroll { max-height: none; overflow-y: visible; }
+  .task-back { display: inline-flex; align-items: center; min-height: 40px; margin-bottom: 6px; font-size: 13px; color: var(--ac-highlight); }
   .task-action { min-height: 40px; }
   .task-sync { display: none; }
   .task-list .seg-item { min-height: 34px; padding-inline: 4px; }

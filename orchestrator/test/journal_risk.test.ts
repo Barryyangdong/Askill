@@ -189,8 +189,13 @@ test("复查清单:基准全部来自自己(中位仓位、中位持有,样本�
     ["2025-04-10", ["over_loss_limit", "oversized"]],
   ]);
   assert.deepEqual(ib.baseline, { median_capital: 10000, median_hold_days: 1, history_enough: true, min_history: 8 });
-  assert.match(ib.items[2]!.flags[1]!.text, /占用 30,000 元,是你中位仓位\(10,000\)的 3\.0 倍/);
+  assert.match(ib.items[2]!.flags[1]!.text, /占用 30,000 元，是你中位仓位（10,000）的 3\.0 倍/);
   assert.deepEqual(ib.by_flag, { no_stop: 1, held_long: 1, unplanned: 1, over_loss_limit: 1, oversized: 1 });
+  // 规矩还是初值时，不能说成「你自己写的」
+  assert.match(ib.items[2]!.flags[0]!.text, /超过单笔上限 5%（初值，还没改成你自己的）/);
+  assert.match(ib.note, /亏损上限用的是初值/);
+  const own = buildInbox(vaOrder([...base, big]), rules(), false);
+  assert.ok(own.available && /超过你自己写的单笔上限 5%/.test(own.items[0]!.flags[0]!.text) && /用的是你写下的规矩/.test(own.note));
   // 样本不够 8 笔:不做「相对自己」的判定
   const few = buildInbox(vaOrder([big, long]), rules(), true);
   assert.ok(few.available && few.baseline.median_capital === null && few.items.every((it) => !it.flags.some((f) => f.key === "oversized" || f.key === "held_long")));

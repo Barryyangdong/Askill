@@ -50,10 +50,10 @@ test("从真实路由恢复台账、用键盘收起助手、打开原日历记�
   assert.equal(reads, 1);
   await page.goto(origin + "/notes");
   await page.getByRole("button", { name: "重试台账" }).waitFor();
-  assert.equal(await page.getByRole("heading", { name: "研究记录", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("tab", { name: "研究记录", exact: true }).count(), 0);
   available = true;
   await page.getByRole("button", { name: "重试台账" }).click();
-  await page.getByRole("heading", { name: "研究记录", exact: true }).waitFor();
+  await page.getByRole("tab", { name: "研究记录", exact: true, selected: true }).waitFor();
   await page.goto(origin + "/settings");
   const viewport = page.viewportSize()!;
   await page.setViewportSize({ width: 320, height: 844 });

@@ -14,6 +14,7 @@ import type { readMentorViewFrames, ViewFrame } from "../src/finance/mentor_view
 import type { lightChatTurn } from "../src/light_chat.ts";
 import type { fetchEndpoint } from "../src/service.ts";
 import { ChatError } from "../src/chat.ts";
+import { snapshotKey, writeSnapshot } from "../src/snapshot.ts";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const persona = readMentorPersona(repoRoot, "tuixue")!;
@@ -37,10 +38,10 @@ const frames = (list: ViewFrame[]): typeof readMentorViewFrames => async (_ctx, 
 };
 const stock = (code: string, name: string, boards: number, extra: Record<string, unknown> = {}) => ({
   code, name, boards, label: boards + "板", first_seal: "092500", last_seal: "092500", broken_times: 0,
-  seal_fund: 155_000_000, amount: 833_115_296, float_cap: 4_580_000_000, turnover: 8.814, reason: "建筑装饰+机器人", ...extra,
+  seal_fund: 155_000_000, amount: 833_115_296, float_cap: 4_580_000_000, turnover: 8.814, reason: "建筑装饰+机器人", tags: ["建筑装饰", "机器人"], ...extra,
 });
-const ladderResult = {
-  ladder: { available: true, levels: [
+const ladderResult = (date: string) => ({
+  date, prev_date: PREV, ladder: { available: true, levels: [
     { boards: 5, stocks: [stock("603030", "全筑股份", 5, { label: "8天5板" })], fell: [{ code: "002771", name: "真视通", prev_label: "4板", outcome: "炸板", ret: -3.74 }] },
     { boards: 3, stocks: [stock("603960", "克来机电", 3, { first_seal: "133005", last_seal: "144010", broken_times: 2 })], fell: [] },
     { boards: 2, stocks: [
@@ -51,12 +52,16 @@ const ladderResult = {
     ], fell: [{ code: "000009", name: "一进二没成", prev_label: "1板", outcome: "没涨停", ret: 1.2 }] },
     { boards: 1, stocks: [stock("000010", "首板股", 1)], fell: [] },
   ] },
-};
+});
+/** 前一个交易日的天梯本机已经存着:题材多日演变从它接上 */
+const PREV = "2026-11-27";
+const savedPrev = (dataRoot: string) => writeSnapshot(dataRoot, snapshotKey("cn_shortline_board_ladder", "", { date: PREV }), { endpoint: "cn_shortline_board_ladder", symbol: "" },
+  { cached: true, duration_ms: 0, exit_code: 0, out_dir: "", stderr_tail: "", fetched_at: PREV + "T17:05:00+08:00", envelope: { status: "ok", evidence: [], extra: { date: PREV, settled: true, result: {
+    date: PREV, prev_date: "2026-11-26", ladder: { available: true, levels: [{ boards: 1, stocks: [stock("603030", "全筑股份", 4, { tags: ["人形机器人"] }), stock("000020", "别的票", 1, { tags: ["算力"] })] }] } } } } }, () => true);
 const sources = (date: string, calls: string[] = []): typeof fetchEndpoint => async (_ctx, request) => {
   calls.push(request.endpoint + ":" + JSON.stringify(request.consistency));
   const extra = request.endpoint === "cn_shortline_board_ladder"
-    ? { date, settled: true, result: ladderResult }
-    : { date, settled: true, text: "· 人形机器人［连续 5 天以上］12 1 2 37 38" };
+    ? { date, settled: true, result: ladderResult(date) } : { date, settled: true };
   return { envelope: { status: "ok", extra, evidence: [] }, cached: true, fetched_at: date + "T16:00:00+08:00" } as unknown as Awaited<ReturnType<typeof fetchEndpoint>>;
 };
 const series = (days: string[]): NonNullable<JournalDeps["series"]> => async (_ctx, date) => ({
@@ -77,6 +82,7 @@ const answer = (body: unknown): typeof lightChatTurn => async () => ({ reply: JS
 
 test("有档案的人物生成手记并落盘；再生成一次追加新版，旧版不动", async t => {
   const ctx = setup(t), date = "2026-11-30", calls: string[] = [];
+  savedPrev(ctx.dataRoot);
   const prompts: string[] = [];
   const run: typeof lightChatTurn = async (opts, req) => {
     prompts.push(opts.contextText!);
@@ -95,8 +101,13 @@ test("有档案的人物生成手记并落盘；再生成一次追加新版，�
   assert.equal(first.entry.reading.watch[0].stock, "全筑股份");
   for (const part of ["市场涨停 226家", "当日个股明细", "全筑股份 603030", "题材多日演变", "近期每日情绪读数", "2026-11-27：涨停家数 417家"]) assert.ok(prompts[0].includes(part), part);
   assert.doesNotMatch(prompts[0], new RegExp(date + "：涨停家数"), "所选交易日自己的读数不放进「近期」");
-  // 先读缓存，没有才现取；两份收盘资料顺着取
-  assert.deepEqual(calls, ['cn_shortline_board_ladder:{"mode":"cache_only"}', 'cn_shortline_theme_rotation:{"mode":"cache_only"}']);
+  // 题材多日演变按题材线数：和复盘、题材页同一条线，昨天写「人形机器人」的也在里面
+  assert.match(prompts[0], /题材轮动 2026-11-27～2026-11-30（2 个交易日）/);
+  assert.match(prompts[0], /· 2026-11-30 涨停 \d+ 只，前三：.*机器人 \d/);
+  assert.match(prompts[0], /· 机器人［连续 2 天以上］1 \d；2 天里 2 天有涨停/);
+  assert.match(prompts[0], /· 算力［今天没有涨停］1 0；2 天里 1 天有涨停/);
+  // 先读缓存，没有才现取；题材从同一份天梯里数，不再另取
+  assert.deepEqual(calls, ['cn_shortline_board_ladder:{"mode":"cache_only"}']);
 
   // 同一份盘面写过了就直接给那一篇，不再调模型；带 again 才重写一版
   const same = await writeMentorJournal(ctx, "tuixue", { date, llm }, { ...deps, run: async () => assert.fail("写过的不再调模型") });
@@ -144,22 +155,32 @@ test("前几个交易日的手记和预案带进提示词并要求对账；当�
   assert.equal(out.entry.reading.review, "二十七号等的高标封死兑现了。");
 });
 
-test("个股明细一只一行；3 板以上全收连同掉队的，2 板只收早盘封死的并按封单与成交之比排序", () => {
-  const { lines } = ladderStockLines(ladderResult);
+test("个股明细一只一行；3 板以上全收连同掉队的；2 板不多就全收、太多才只收早盘封死的；首板按首封早晚取前一批", () => {
+  const { lines } = ladderStockLines(ladderResult(PREV));
   assert.deepEqual(lines, [
     "全筑股份 603030｜5板（8天5板）｜首封 09:25，末封 09:25｜开板 0 次｜封单 1.55 亿｜成交 8.33 亿｜流通 45.80 亿｜换手 8.8%｜建筑装饰+机器人",
     "真视通 002771｜昨日 4板，今日炸板，涨幅 -3.74%",
     "克来机电 603960｜3板｜首封 13:30，末封 14:40｜开板 2 次｜封单 1.55 亿｜成交 8.33 亿｜流通 45.80 亿｜换手 8.8%｜建筑装饰+机器人",
-    "以下是 2 板共 4 只里的一部分：09:35 前首封且全天没开过板的，按封单与成交之比取前 2 只",
     "早封强单 000002｜2板｜首封 09:25，末封 09:25｜开板 0 次｜封单 0.90 亿｜成交 1.00 亿｜流通 45.80 亿｜换手 8.8%｜建筑装饰+机器人",
+    "开过板的 000004｜2板｜首封 09:25，末封 09:25｜开板 1 次｜封单 1.55 亿｜成交 8.33 亿｜流通 45.80 亿｜换手 8.8%｜建筑装饰+机器人",
     "早封弱单 000001｜2板｜首封 09:25，末封 09:25｜开板 0 次｜封单 0.10 亿｜成交 1.00 亿｜流通 45.80 亿｜换手 8.8%｜建筑装饰+机器人",
-  ]);
+    "午后才封 000003｜2板｜首封 13:15，末封 09:25｜开板 0 次｜封单 1.55 亿｜成交 8.33 亿｜流通 45.80 亿｜换手 8.8%｜建筑装饰+机器人",
+    "首板股 000010｜1板｜首封 09:25，末封 09:25｜开板 0 次｜封单 1.55 亿｜成交 8.33 亿｜流通 45.80 亿｜换手 8.8%｜建筑装饰+机器人",
+  ], "换手的 2 板、午后才封的 2 板和首板都在：做换手板、做首板的人有自己那一类票可盯");
+  // 首板一多只取封得早的一批，并写明是一部分
+  const firsts = { ladder: { available: true, levels: [{ boards: 1, stocks: Array.from({ length: 40 }, (_, i) => stock(String(200000 + i), "首" + i, 1, { first_seal: String(93000 + (39 - i) * 100).padStart(6, "0"), label: i === 39 ? "4天2板" : "1板" })) }] } };
+  const some = ladderStockLines(firsts).lines;
+  assert.equal(some.length, 17);
+  assert.equal(some[0], "以下是首板共 40 只里的一部分：按首封从早到晚取前 16 只");
+  assert.match(some[1]!, /^首39 200039｜1板（4天2板）｜首封 09:30/, "封得最早的排最前，几天几板照写");
+  assert.match(some[16]!, /^首24 /);
   const many = { ladder: { available: true, levels: [{ boards: 2, stocks: Array.from({ length: 30 }, (_, i) => stock(String(100000 + i), "票" + i, 2, { seal_fund: (i + 1) * 1e6 })) }] } };
   const capped = ladderStockLines(many).lines;
   assert.equal(capped.length, 21);
   assert.match(capped[0], /2 板共 30 只.*取前 20 只/);
   assert.match(capped[1], /^票29 /);
   assert.deepEqual(ladderStockLines({ ladder: { available: false, reason: "涨停池没取到" } }), { lines: [], reason: "涨停池没取到" });
+  assert.deepEqual(ladderStockLines({ ladder: { available: true, levels: [{ boards: 2, stocks: [] }] } }), { lines: [], reason: "当天的连板天梯里没有个股" });
 });
 
 test("天梯、题材轮动和近期读数取不到时不传、记缺口，提示词不要求落到个股", async t => {
@@ -171,10 +192,9 @@ test("天梯、题材轮动和近期读数取不到时不传、记缺口，提�
     { run, readFrames: frames([closeFrame(date)]), fetch: down, series: async () => { throw new Error("日 K 没取到"); }, now });
   assert.doesNotMatch(context, /当日个股明细|题材多日演变|近期每日情绪读数/);
   assert.doesNotMatch(message, /watch/);
-  assert.equal(out.entry.gaps.length, 3);
-  assert.match(out.entry.gaps[0], /连板天梯没取到（上游连不上），这篇不落到个股/);
-  assert.match(out.entry.gaps[1], /题材轮动没取到/);
-  assert.match(out.entry.gaps[2], /情绪读数没取到（日 K 没取到）/);
+  assert.equal(out.entry.gaps.length, 2);
+  assert.match(out.entry.gaps[0], /连板天梯没取到（上游连不上），这篇不落到个股，也缺题材多日演变/);
+  assert.match(out.entry.gaps[1], /情绪读数没取到（日 K 没取到）/);
   assert.deepEqual(out.entry.reading.watch, []);
 });
 
@@ -310,6 +330,7 @@ test("两个进程：别的进程在写同一篇时不重复调 AI，等它写�
       return null;
     },
     held: async (name) => mine(name) && otherBusy,
+    heldAmong: async (names) => new Set(names.filter((n) => mine(n) && otherBusy)),
     setFlag: async () => {}, setFlagIfAbsent: async () => true, getFlag: async () => null, clearFlag: async () => {},
   }));
   t.after(() => { setCoordinationBackend(null); aiOnceLimits.pollMs = savedPoll; });

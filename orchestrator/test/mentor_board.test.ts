@@ -4,8 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { attitudeOf, mentorLedger, mentorPersonaView, scriptVerdicts, type BoardDeps } from "../src/finance/mentor_board.ts";
-import { readMentorPersona } from "../src/finance/mentor_persona.ts";
+import { attitudeOf, mentorLedger, mentorPersonaView, oneStepAway, scriptVerdicts, type BoardDeps } from "../src/finance/mentor_board.ts";
+import { defendModes, readMentorPersona } from "../src/finance/mentor_persona.ts";
 import { savedDates } from "../src/finance/mentor_journal.ts";
 import { mentorRoute } from "../src/finance/mentors.ts";
 
@@ -47,6 +47,44 @@ test("态度由模式适配推出：有条件齐 → 可出手；只有差一步
   assert.equal(attitudeOf(undefined), "未看盘");
 });
 
+test("防守的打法（止损、减仓、空仓等待）条件齐不算可出手：出手的打法都用不上、用得上的只有防守的 → 在防守", () => {
+  // reading() 按顺序把适配贴到档案的打法上：第一张当防守的
+  const defend = new Set([persona.modes[0].id]);
+  assert.equal(attitudeOf(reading(["条件齐", "不适用", "不适用"]), defend), "在防守", "条件齐的只有防守打法");
+  assert.equal(attitudeOf(reading(["差一步", "不适用"]), defend), "不做", "防守的打法还没到条件齐，不算在防守");
+  assert.equal(attitudeOf(reading(["条件齐", "差一步"]), defend), "等信号", "出手的打法还差一步");
+  assert.equal(attitudeOf(reading(["条件齐", "条件齐"]), defend), "可出手");
+  assert.equal(attitudeOf(reading(["不适用", "条件齐"]), defend), "可出手", "防守打法用不上不影响");
+  assert.equal(attitudeOf(reading(["不适用", "不适用"]), defend), "不做");
+  assert.equal(attitudeOf(reading(["条件齐"])), "可出手", "没说哪些是防守打法时照旧");
+});
+
+test("「差一步」要名副其实：只差一样才算还差一步；模型标了差一步、实际差两样以上的算还对不上", () => {
+  const mode = (fit: string, lack: string[], i = 1) => ({ modeId: persona.modes[i].id, fit, have: [], lack });
+  assert.deepEqual([oneStepAway(mode("差一步", ["竞价要有量"])), oneStepAway(mode("差一步", [])), oneStepAway(mode("差一步", ["a", "b"])), oneStepAway(mode("条件齐", [])), oneStepAway(mode("不适用", ["a"]))], [true, true, false, false, false]);
+  const r = (...modes: ReturnType<typeof mode>[]) => ({ ...reading([]), modes });
+  assert.equal(attitudeOf(r(mode("差一步", ["竞价要有量"]))), "等信号");
+  assert.equal(attitudeOf(r(mode("差一步", ["竞价要有量", "主线要扩散", "高标要回封"]))), "不做", "差三样不是还差一步");
+  assert.equal(attitudeOf(r(mode("差一步", ["a", "b"]), mode("差一步", ["c"], 2))), "等信号", "有一张只差一样就算");
+  // 出手的差好几样、防守的条件齐：他在防守
+  const defend = new Set([persona.modes[0].id]);
+  assert.equal(attitudeOf(r(mode("条件齐", [], 0), mode("差一步", ["a", "b", "c"])), defend), "在防守");
+});
+
+test("档案里的防守打法：每位至少留一张出手的；对账单把防守打法的编号带给页面，两边按同一条规则算态度", async t => {
+  const defend = defendModes(persona);
+  assert.ok(defend.size > 0 && defend.size < persona.modes.length);
+  for (const id of defend) assert.equal(persona.modes.find(m => m.id === id)?.side, "defend");
+  const ctx = setup(t);
+  // 只有防守的那张条件齐，出手的都用不上
+  const fits = persona.modes.map(m => defend.has(m.id) ? "条件齐" : "不适用");
+  save(ctx, "tuixue", "2026-11-27", reading(fits));
+  const ledger = await mentorLedger(ctx, "tuixue", { now, series: series(["2026-11-26", "2026-11-27", "2026-11-30"]) });
+  assert.ok(ledger.available);
+  assert.deepEqual(ledger.persona.defend, [...defend]);
+  assert.equal(ledger.days[0].attitude, "在防守");
+});
+
 test("完整档案：没有档案返回 available:false；出处来自随仓库发布的 sources 文件，只有日期和网址", async t => {
   const ctx = setup(t);
   assert.deepEqual(await mentorPersonaView(ctx, "tgb-0"), { available: false });
@@ -69,6 +107,11 @@ test("换一个存储：手记从新存储读，原数据目录下不落文件",
 
 test("剧本判定只认点了名又有结论的分句；含糊或一句里点两条的都留待对账", () => {
   assert.deepEqual(scriptVerdicts(undefined), { better: "待对账", asExpected: "待对账", worse: "待对账" });
+  // 手记自己交代了走的是哪一套就照它：那一套应验，另两套只是没走到；三套都没对上才是落空。没有对账文字（或盘面没定稿）时不认
+  assert.deepEqual(scriptVerdicts("符合那一档兑现：高度没上去，资金换到低位。", "asExpected"), { better: "没走这套", asExpected: "应验", worse: "没走这套" });
+  assert.deepEqual(scriptVerdicts("三条都没走成。", "none"), { better: "落空", asExpected: "落空", worse: "落空" });
+  assert.deepEqual(scriptVerdicts(undefined, "worse"), { better: "待对账", asExpected: "待对账", worse: "待对账" });
+  assert.deepEqual(scriptVerdicts("符合那一档兑现：高度没上去，资金换到低位。"), { better: "待对账", asExpected: "待对账", worse: "待对账" }, "早先的手记没有这一项，说法对不上固定句式就还是待对账");
   assert.deepEqual(scriptVerdicts("昨天写的比预期强那套兑现了，证通电子开板被接回去。"), { better: "应验", asExpected: "待对账", worse: "待对账" });
   assert.deepEqual(scriptVerdicts("比预期弱的预案落空，没有成片跌停；和预期一样这条还在走。"), { better: "待对账", asExpected: "还在走", worse: "落空" });
   assert.deepEqual(scriptVerdicts("上周五等的高标封死，兑现了。"), { better: "待对账", asExpected: "待对账", worse: "待对账" });

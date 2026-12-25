@@ -9,7 +9,7 @@ import { z } from "zod";
 
 import "../src/finance/register.ts"; // 数字判定的词表由插件注册
 import type { AssistantTool } from "../src/assistant_bridge.ts";
-import { chatSend, resetChatSessions } from "../src/chat.ts";
+import { chatSend } from "../src/chat.ts";
 import type { ChatReply, ChatRequest } from "../src/engines/direct_transport.ts";
 import { FINANCE_GATE_LABELS } from "../src/finance/lexicon.ts";
 import { NUMBER_MARK, bound, gateNumbers, nearInPool, registerGateLabels, sourceNumbers } from "../src/number_gate.ts";
@@ -202,7 +202,6 @@ test("对话:工具结果和用户消息算出处;只有开了闸门才核对,�
     const run = (numberGate: boolean | undefined, steps: ChatReply[]) => chatSend(
       { repoRoot: REPO, dataRoot: root, persistent: false, tools: [lookup], apiComplete: fakeApi(steps), ...(numberGate === undefined ? {} : { numberGate }) },
       { message: "我的成本 12.8 元，查一下余额", llm: API });
-    resetChatSessions();
     const on = await run(true, [toolCall("x"), textReply(answer)]);
     assert.equal(on.numbers_masked, 1);
     assert.equal(body(on), `余额 325.27 亿元，你说的成本 12.8 元，另一个数 ${NUMBER_MARK}。`);
@@ -214,7 +213,7 @@ test("对话:工具结果和用户消息算出处;只有开了闸门才核对,�
     assert.equal(off.reply, answer);
     assert.equal(off.numbers_masked, undefined);
     assert.equal(Object.hasOwn(off, "toolTexts") || Object.hasOwn(on, "toolTexts"), false, "工具原文不进返回值");
-  } finally { resetChatSessions(); fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test("对话:本机 Agent 经桥调的工具结果同样算出处;内部任务 skipGate 时不核对", async () => {
@@ -229,24 +228,22 @@ test("对话:本机 Agent 经桥调的工具结果同样算出处;内部任务 s
       });
       return "余额 325.27 亿元，另有 88.8 亿元";
     };
-    resetChatSessions();
     const r = await chatSend({ repoRoot: REPO, dataRoot: root, persistent: false, tools: [lookup], numberGate: true, localAgentRunner: runner as never },
       { message: "查一下", llm: { provider: "cli-claude" } });
     assert.equal(body(r), `余额 325.27 亿元，另有 ${NUMBER_MARK}`);
     const skip = await chatSend({ repoRoot: REPO, dataRoot: root, persistent: false, numberGate: true, skipGate: true, localAgentRunner: async () => "另有 88.8 亿元" },
       { message: "查一下", llm: { provider: "cli-claude" } });
     assert.equal(skip.reply, "另有 88.8 亿元");
-  } finally { resetChatSessions(); fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test("对话:系统提示词里给过的数也算出处", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "vra-gate-"));
   try {
-    resetChatSessions();
     const r = await chatSend({ repoRoot: REPO, dataRoot: root, persistent: false, numberGate: true, preambleText: "本机共有 150 个端点。", apiComplete: fakeApi([textReply("一共 150 个端点、34 层")]) },
       { message: "有几个端点", llm: API });
     assert.equal(body(r), `一共 150 个端点、${NUMBER_MARK} 层`);
-  } finally { resetChatSessions(); fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test("服务层:用户对话的三条路都开闸门,提示词里先说明会核对", () => {

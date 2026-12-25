@@ -159,7 +159,8 @@ export function BoardLadderPanel({ r, firstBoard, emotion }: { r: BoardLadderRes
         )}
       </div>
       {emotion && <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
-        <span>整体晋级率 <b className="tabular-nums">{promotion?.available ? rate(promotion.overall?.rate) : "—"}</b></span>
+        <span>整体晋级率 <b className="tabular-nums">{promotion?.available ? rate(promotion.overall?.rate) : "—"}</b>
+          {promotion?.available && promotion.overall?.base != null && <span className="num text-muted-foreground"> {promotion.overall.promoted}/{promotion.overall.base}</span>}</span>
         {upper && <span className="text-muted-foreground">昨日三板及以上晋级 {upper.promoted}/{upper.base} · {rate(upper.rate)}</span>}
         {gaps?.available && gaps.gaps?.map(board => <ReviewBadge key={board} tone="gold">{board}板 缺</ReviewBadge>)}
         {gaps?.continuous && <ReviewBadge>梯队连续</ReviewBadge>}

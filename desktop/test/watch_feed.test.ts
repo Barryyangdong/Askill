@@ -1,34 +1,49 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { api, ApiError } from "../src/verticals/finance/lib/api.ts";
 import { backend, type FetchResult } from "../src/verticals/finance/lib/backend.ts";
-import { allFailedMessage, gatherWatchFeed } from "../src/verticals/finance/lib/watchFeed.ts";
+import { loadStockFeed } from "../src/verticals/finance/lib/watchFeed.ts";
+import { textOf, withRenderer } from "./helpers/render.ts";
 
-test("关注股资讯逐只取：取到空、取失败分开记（审计 C8）", async () => {
-  const g = await gatherWatchFeed(["A", "B", "C"], async (c) => {
-    if (c === "B") throw new ApiError("服务器开小差", 500);
-    return c === "A" ? [1, 2] : [];
-  });
-  assert.deepEqual(g.got, [{ code: "A", items: [1, 2] }, { code: "C", items: [] }], "C 是真没有");
-  assert.deepEqual(g.failed, ["B"]);
-  assert.equal((g.errors[0] as Error).message, "服务器开小差");
-  const all = await gatherWatchFeed(["A", "B"], async () => { throw new Error("超时"); });
-  assert.deepEqual(all.failed, ["A", "B"]);
-  assert.equal(allFailedMessage(2, "的公告", all.errors), "关注的 2 只股票的公告都没取到（超时）");
+test("我的票：一批股票只发一个请求；没取到、还在取的分开列；全部没取到当错误（审计 C8）", async () => {
+  const original = backend.stockFeed;
+  const calls: unknown[][] = [];
+  const row = (title: string, date: string) => ({ field: "announcement_title", value: title, period: date, record_key: title, note: "type=业绩; url=https://static.cninfo.com.cn/a.pdf" });
+  let reply: unknown = { kind: "filings", names: { "600000": "浦发银行" }, stale: true, pending: ["600002"], failed: [{ code: "600003", reason: "超时" }],
+    items: { "600000": { fetched_at: "", evidence: [row("浦发银行：旧公告", "2026-12-01")] }, "600001": { fetched_at: "", evidence: [row("新公告", "2026-12-08")] }, "600004": { fetched_at: "", evidence: [] } } };
+  backend.stockFeed = (async (...args: unknown[]) => { calls.push(args.slice(0, 3)); return reply; }) as typeof backend.stockFeed;
+  const codes = ["600000", "600001", "600002", "600003", "600004"];
+  try {
+    const feed = await loadStockFeed("filings", codes, false);
+    assert.deepEqual(calls, [["filings", codes, false]]);
+    assert.deepEqual(feed.rows.map((r) => [r.code, r.name, r.title, r.url]), [["600001", "600001", "新公告", "https://static.cninfo.com.cn/a.pdf"], ["600000", "浦发银行", "旧公告", "https://static.cninfo.com.cn/a.pdf"]], "新的在前、去掉公司名前缀");
+    assert.deepEqual([feed.failed, feed.pending], [["600003"], ["600002"]]);
+    assert.equal((feed as { stale?: boolean }).stale, true, "还在补的带着标记，页面过几秒再要");
+    reply = { kind: "news", names: {}, items: {}, pending: [], failed: [{ code: "600000", reason: "超时" }, { code: "600001", reason: "超时" }] };
+    await assert.rejects(loadStockFeed("news", codes.slice(0, 2), false), { message: "关注的 2 只股票的新闻都没取到（超时）" });
+  } finally { backend.stockFeed = original; }
 });
 
-test("我的票 / 海外产业线索：全部没取到当错误（有存档留存档），部分没取到列出缺口；只有真取到空才写「近期暂无」", () => {
-  const page = readFileSync(new URL("../src/verticals/finance/news/MyStocksNews.tsx", import.meta.url), "utf8");
-  const overseas = readFileSync(new URL("../src/verticals/finance/components/OverseasNewsPanel.tsx", import.meta.url), "utf8");
-  assert.equal((page.match(/if \(g\.failed\.length === cs\.length\) throw new Error\(allFailedMessage/g) ?? []).length, 2, "公告、新闻都要");
-  assert.ok(!/\.catch\(\(\) => \(\{ c, a: \[\]/.test(page), "不再把失败吞成空数组");
-  assert.match(page, /另有 \{failed\.length\} 只这次没取到\{what\}/);
-  assert.match(page, /取到的 \$\{codes\.length - failed\.length\} 只/);
-  assert.match(overseas, /cur\.error\s*\n?\s*\? <p[^>]*>这个行业这次没取到/);
-  assert.match(page, /\) : err && !data \? null : rows\.length === 0 \? \(/, "全部没取到、没有存档时不写「近期暂无」（审计第二轮 C8）");
-  assert.match(overseas, /另有 \{cur\.failedSources\} 个来源这次没取到/);
+test("我的票页面：没取到的、正在取的各写各的，只有真取到空才写「近期暂无」", async () => {
+  await withRenderer(async (r) => {
+    const { MyStocksNews } = await r.load("/src/verticals/finance/news/MyStocksNews.tsx");
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const { createElement } = await import("react");
+    const show = (data: unknown) => {
+      const client = r.queryClient();
+      client.setQueryData(["own", "my-stocks-news", "filings", "600000"], data);
+      const Page = () => createElement(MemoryRouter, null, createElement(MyStocksNews, { kind: "filings", focused: "600000", onKind: () => {} }));
+      return textOf(r.html(Page, {}, { client }));
+    };
+    assert.match(show({ rows: [], failed: [], pending: [] }), /近期暂无公告/);
+    const waiting = show({ rows: [], failed: [], pending: ["600000"], stale: true });
+    assert.match(waiting, /正在汇总公告/);
+    assert.doesNotMatch(waiting, /近期暂无/);
+    const mixed = show({ rows: [{ code: "600000", name: "浦发银行", when: "2026-12-08", title: "年度业绩预告", cat: "业绩" }], failed: ["600003"], pending: ["600002"], stale: true });
+    assert.match(mixed, /另有 1 只这次没取到公告：600003/);
+    assert.match(mixed, /还有 1 只正在取公告：600002/);
+  });
 });
 
 test("🔴 产业资讯：来源故障在**成功返回的信封**里（extra.failures）——全部挂了算没取到，部分挂了记个数（审计第二轮 C8）", async () => {

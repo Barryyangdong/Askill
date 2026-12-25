@@ -21,5 +21,8 @@ test('backtest starters show executable rules and distinguish unimplemented mode
   for(const button of buttons) { assert.match(textOf(button),/带入实验草稿/); assert.doesNotMatch(button, /\sdisabled(?:=|\s|>)/); }
   assert.equal((html.match(/<button[^>]*\sdisabled(?:=|\s|>)/g)||[]).length,buttons.length);
   assert.match(text,/龙头、首板、弱转强为什么还不能直接跑/);
+  // 这些战法在「交易模式」的战法库里能跑：说明里写明，并给一个能点过去的链接
+  assert.match(text,/按涨停、连板、题材选股的战法，在「交易模式」的战法库里用全市场历史行情回测.*去战法库/);
+  assert.match(html,/<a [^>]*href="\/modes\?workspace=tactics"[^>]*>去战法库<\/a>/);
  });
 });

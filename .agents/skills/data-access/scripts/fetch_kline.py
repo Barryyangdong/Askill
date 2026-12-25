@@ -68,15 +68,12 @@ def src_tencent(digits, market, out_dir, bars, timeout, res):
     return [[k[0], k[1], k[2], k[3], k[4], k[5]] for k in kl], raw, "tencent", EP_TX  # date,open,close,high,low,vol
 
 
-def main() -> None:
-    p = base_parser("日 K 线前复权(腾讯主源 / 东财备源)")
-    p.add_argument("--bars", type=int, default=250)
-    args = p.parse_args()
-    digits, market = parse_symbol_or_exit(args.symbol, SCRIPT, args.out_dir)
+def run(digits: str, market: str, out_dir: str | None = None, timeout: int = 15, bars: int = 250) -> dict:
+    """取一次,返回信封(不打印、不退出);命令行和常驻取数进程共用。"""
     res = result_skeleton(SCRIPT, digits, market)
     for name, fn in (("tencent", src_tencent), ("eastmoney", src_eastmoney)):
         try:
-            rows, raw, src, ep = fn(digits, market, args.out_dir, args.bars, args.timeout, res)
+            rows, raw, src, ep = fn(digits, market, out_dir, bars, timeout, res)
             good, bad = validate(rows)
             if not good or to_float(good[-1][2]) is None:
                 raise ValueError("无合格 K 线行或最新收盘不可解析")
@@ -103,7 +100,15 @@ def main() -> None:
             break
         except Exception as e:  # noqa: BLE001
             record_error(res, name, "kline", e)
-    finish(res, args.out_dir)
+    return res
+
+
+def main() -> None:
+    p = base_parser("日 K 线前复权(腾讯主源 / 东财备源)")
+    p.add_argument("--bars", type=int, default=250)
+    args = p.parse_args()
+    digits, market = parse_symbol_or_exit(args.symbol, SCRIPT, args.out_dir)
+    finish(run(digits, market, args.out_dir, args.timeout, args.bars), args.out_dir)
 
 
 if __name__ == "__main__":

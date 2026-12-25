@@ -3,7 +3,7 @@
  * 读数都来自视图 shortline_watch_themes（天梯 ladder、龙头 dragon、风向标 vane、竞价榜 auction），由程序按固定规则算出，
  * 写的是已经发生的事（谁涨停了、谁领涨、谁分歧），不是推荐。点题材名、个股名发出联动，跟着联动的题材 / 个股置顶。
  */
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { StockLink } from "@/components/StockLink";
 import { Num } from "@/components/ui/Num";
 import { Panel } from "@/components/ui/Panel";
@@ -38,10 +38,10 @@ export function ThemeLadderPanel({ themes }: { themes: WatchThemes }) {
     const sorted = [...data.rows].sort((a, b) => (b.today?.grade ?? 0) - (a.today?.grade ?? 0) || (b.today?.limit_up ?? 0) - (a.today?.limit_up ?? 0) || (b.today?.pct ?? -99) - (a.today?.pct ?? -99));
     return pinTheme(sorted, focus.stat?.code, focus.theme);
   }, [data, focus.stat?.code, focus.theme]);
-  const tip = <BoardTip label="题材天梯的规则">{`${data?.rule ?? "等级 1–5 档：主线、强势、活跃、零星、沉寂，按涨停家数和最高连板或持续天数判。"}左边是近几个交易日每天的等级（格子里写档位的头一个字：主 / 强 / 活 / 零 / 沉，悬停看涨停家数和最高板），右边是当日的等级和相对上一交易日的升降。只列近期或今日到过「活跃」的二级题材。${LADDER_HISTORY_NOTE}：历史上的成分股名单没有逐日留存，和当时实际看到的会有出入。`}</BoardTip>;
+  const tip = <BoardTip label="题材天梯的规则">{`${data?.rule ?? "等级 1–5 档：主线、强势、活跃、零星、沉寂，按涨停家数和最高连板或持续天数判。"}左边是近几个交易日每天的等级（格子里写档位的头一个字：主 / 强 / 活 / 零 / 沉，悬停看涨停家数和最高板），右边是当日的等级和相对上一交易日的升降。只列近期或今日到过「活跃」的二级题材；按地区、按政策口号圈的大名单（粤港澳自贸区、乡村振兴这类）不列，在「全部题材」里照常能查到。${LADDER_HISTORY_NOTE}：历史上的成分股名单没有逐日留存，和当时实际看到的会有出入。`}</BoardTip>;
   const actions = <span className="watch-board-actions"><SegmentedToggle value={days} options={[{ key: "5", label: "5 日" }, { key: "10", label: "10 日" }]} onChange={setDays} label="历史天数" />{tip}</span>;
   if (!data && themes.view?.themes?.data?.level2.length) {
-    const current = pinTheme([...themes.view.themes.data.level2].sort((a, b) =>
+    const current = pinTheme([...themes.view.themes.data.level2].sort((a, b) => Number(!!a.wide) - Number(!!b.wide) ||
       b.grade - a.grade || b.limit_up - a.limit_up), focus.stat?.code, focus.theme);
     return <Panel title="实时题材天梯" dense actions={tip}>
       <div className="wp-col">
@@ -111,12 +111,21 @@ function LeaderChip({ l, prev }: { l: Leader & { prev_pct?: number | null }; pre
   );
 }
 
+const SAME_NAMES = 3;
+/** 涨停的是同一批票的其他题材：名字写在这一行里，点一下照样联动 */
+function SameBatch({ names }: { names?: readonly string[] }) {
+  if (!names?.length) return null;
+  const more = names.length - SAME_NAMES;
+  return <p className="wp-sub" title={names.join("、")}>同一批票：{names.slice(0, SAME_NAMES).map((n, i) => <Fragment key={n}>{i ? "、" : ""}<ThemeTag tag={n} /></Fragment>)}{more > 0 ? ` 等 ${names.length} 个题材` : ""}</p>;
+}
+
 function TodayTheme({ t }: { t: DragonTheme }) {
   return (
     <div className="wp-block">
       <p><span className="text-body font-semibold text-1"><ThemeTag tag={t.name} /></span>
         <span className="num text-caption text-3">{t.grade_label} · 涨停 <span className="text-up">{t.limit_up}</span>{t.limit_down ? <> · 跌停 <span className="text-down">{t.limit_down}</span></> : null} · <Num value={t.pct} unit="%" signed colorBy="sign" /></span>
         {t.new_entry && <span className="wp-lite" style={{ borderColor: "hsl(var(--accent) / .6)", color: "hsl(var(--accent))" }}>盘中新进{t.entered_at ? ` ${t.entered_at}` : ""}</span>}</p>
+      <SameBatch names={t.same} />
       {t.leaders.length > 0 && <div className="wp-chips mt-1">{t.leaders.map(l => <LeaderChip key={l.code} l={l} />)}</div>}
       {t.tiers.length > 0 && <ul className="wp-tiers" aria-label={`${t.name}涨停梯队`}>
         {t.tiers.map(tier => <li key={tier.boards}><b className="num">{tier.boards >= 2 ? `${tier.boards} 板` : "首板"}</b>
@@ -130,7 +139,7 @@ export function DragonPanel({ themes }: { themes: WatchThemes }) {
   const focus = useLinkFocus(["theme", "stock"]);
   const block = themes.view?.dragon;
   const data = block?.data ?? null;
-  const tip = <BoardTip label="龙头模式的规则">左边是上一交易日的龙头池：那天的主线题材和最强题材（最多 8 个），各自的龙一、龙二、领涨，带那天的涨幅（昨）和今天此刻的涨幅（今）。右边是今日主线题材（等级到「强势」；一个都没有时取涨停家数最多的前 3 个）的龙头和按连板数排的涨停梯队；「盘中新进」是开盘后才进入涨停家数前 5 的题材。龙一 / 龙二 / 领涨按固定规则映射（涨停的按连板高、首封早排），是已经发生的事，不是推荐。</BoardTip>;
+  const tip = <BoardTip label="龙头模式的规则">左边是上一交易日的龙头池：那天的主线题材和最强题材（最多 8 个），各自的龙一、龙二、领涨，带那天的涨幅（昨）和今天此刻的涨幅（今）。右边是今日主线题材（等级到「强势」；一个都没有时取涨停家数最多的前 3 个）的龙头和按连板数排的涨停梯队；「盘中新进」是开盘后才进入涨停家数前 5 的题材。涨停股有七成以上和前面某个题材重合的，并到那一行的「同一批票」里；按地区、按政策口号圈的大名单（粤港澳自贸区、乡村振兴这类）不算主线。龙一 / 龙二 / 领涨按固定规则映射（涨停的按连板高、首封早排），是已经发生的事，不是推荐。</BoardTip>;
   if (!data) return <Panel title="龙头模式 · 实时" dense actions={tip}><ThemesPending themes={themes} block={block} what="龙头读数" /></Panel>;
   const todays = focus.kind === "stock" && focus.stock
     ? [...data.today.themes.filter(t => t.leaders.some(l => l.code === focus.stock!.code) || t.tiers.some(x => x.stocks.some(s => s.code === focus.stock!.code))), ...data.today.themes.filter(t => !t.leaders.some(l => l.code === focus.stock!.code) && !t.tiers.some(x => x.stocks.some(s => s.code === focus.stock!.code)))]
@@ -146,6 +155,7 @@ export function DragonPanel({ themes }: { themes: WatchThemes }) {
             {!data.prev ? <p className="wp-note" role="status">{data.prev_reason ?? "上一交易日的龙头池没取到"}。</p>
               : prevs.map(t => <div key={t.code} className="wp-block">
                   <p><span className="text-body font-semibold text-1"><ThemeTag tag={t.name} /></span><span className="num text-caption text-3">涨停 {t.limit_up} · 最高 {t.highest} 板</span></p>
+                  <SameBatch names={t.same} />
                   <div className="wp-chips mt-1">{t.leaders.map(l => <LeaderChip key={l.code} l={l} prev />)}</div>
                 </div>)}
           </section>
@@ -167,7 +177,7 @@ export function VaneTodayPanel({ themes }: { themes: WatchThemes }) {
   const focus = useLinkFocus(["theme", "stock"]);
   const block = themes.view?.vane;
   const data = block?.data ?? null;
-  const tip = <BoardTip label="今日风向标的规则">今日最强：二级题材按涨停家数排一个名次、按加权涨跌幅排一个名次，两个名次相加最小的前几个，带各自的龙头和领涨。今日分歧：昨日最强的那几个题材里，分歧度 = 上涨与下跌家数里少的一方 ÷ 有报价的家数，到 0.3 的前几个。都是已经发生的事，不是推荐。</BoardTip>;
+  const tip = <BoardTip label="今日风向标的规则">今日最强：有 2 只以上涨停的二级题材，按涨停家数排一个名次、按加权涨跌幅排一个名次，两个名次相加最小的前几个，带各自的龙头和领涨（一个都不到 2 只时，只有 1 只的也排）；涨停的是同一批票的并成一个。今日分歧：昨日最强的那几个题材里，分歧度 = 上涨与下跌家数里少的一方 ÷ 有报价的家数，到 0.3 的前几个。都是已经发生的事，不是推荐。</BoardTip>;
   if (!data) return <Panel title="今日风向标" dense actions={tip}><ThemesPending themes={themes} block={block} what="今日风向标" /></Panel>;
   const strongest = pinTheme(data.strongest, focus.stat?.code, focus.theme);
   return (
@@ -176,7 +186,8 @@ export function VaneTodayPanel({ themes }: { themes: WatchThemes }) {
         <p className="wp-two-head">今日最强</p>
         {!strongest.length ? <p className="wp-note">这一刻没有排得出名次的题材。</p> : strongest.map((t, i) => <div key={t.code} className="wp-block">
           <p><span className="num text-caption text-3">{i + 1}</span><span className="text-body font-semibold text-1"><ThemeTag tag={t.name} /></span>
-            <span className="num text-caption text-3"><Num value={t.pct} unit="%" signed colorBy="sign" /> · 涨停 <span className="text-up">{t.limit_up}</span>{t.limit_down ? <> · 跌停 <span className="text-down">{t.limit_down}</span></> : null}{data.lite ? "" : ` · 名次 ${t.rank_limit_up}+${t.rank_pct}`}</span></p>
+            <span className="num text-caption text-3"><Num value={t.pct} unit="%" signed colorBy="sign" /> · 涨停 <span className="text-up">{t.limit_up}</span>{t.limit_down ? <> · 跌停 <span className="text-down">{t.limit_down}</span></> : null}{data.lite ? "" : ` · 家数第 ${t.rank_limit_up}、涨幅第 ${t.rank_pct}`}</span></p>
+          <SameBatch names={t.same} />
           {t.leaders.length > 0 && <div className="wp-chips mt-1">{focusRows(t.leaders, focus, l => l.code).map(l => <LeaderChip key={l.code} l={l} />)}</div>}
         </div>)}
         <p className="wp-two-head">今日分歧{data.divergent_base_date ? <span className="num"> · 以 {data.divergent_base_date} 最强为基</span> : null}</p>
@@ -243,7 +254,7 @@ export function AuctionRankPanel({ themes }: { themes: WatchThemes }) {
         <LinkFocusBar focus={focus} what="竞价榜" />
         <div className="wp-scroll">
           <table className="wp-table" aria-label="竞价榜">
-            <thead><tr><th className="no">#</th><th className="name">名称</th><th className="r w-[72px]">竞价涨幅</th><th className="r w-[80px]">{matching ? "匹配额" : "竞价成交额"}</th><th className="r w-[80px]">{matching ? "匹配量" : "成交量"}</th></tr></thead>
+            <thead><tr><th className="no">#</th><th className="name">名称</th><th className="r w-[80px]">竞价涨幅</th><th className="r w-[80px]">{matching ? "匹配额" : "竞价成交额"}</th><th className="r w-[80px]">{matching ? "匹配量" : "成交量"}</th></tr></thead>
             <tbody>{rows.map(r => <tr key={r.code} data-picked={focus.codes?.has(r.code) && focus.kind === "stock" ? "true" : undefined}>
               <td className="no num">{r.rank}</td>
               <td className="name"><StockLink code={r.code} name={r.name} /></td>

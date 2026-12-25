@@ -197,12 +197,14 @@
 .am-panel:not([data-big]) .am-body {margin:.24em .5em .32em}
 .am-panel:not([data-big]) .am-entry {min-height:1.65em;max-height:2.5em}
 .am-panel:not([data-big]) .am-row span:first-child {flex:1 1 auto}
-.am-panel:not([data-big]) .am-chips {max-width:64%;flex-shrink:1;gap:.22em}
-.am-panel:not([data-big]) .am-chips button {padding:.12em .2em}
+/* 小格一行放不下两个名字时只留前面的，不把两个都截成「德豪…」 */
+.am-panel:not([data-big]) .am-chips {max-width:64%;flex-shrink:1;gap:.22em;flex-wrap:wrap;height:1.5em;overflow:hidden}
+.am-panel:not([data-big]) .am-chips button {padding:0 .2em;height:100%;max-width:100%}
 .am-panel:not([data-big]) .am-read {margin:0;gap:.35em}
 .am-panel:not([data-big]) .am-read b {font-size:1.2em}
 .am-panel:not([data-big]) .am-read span {font-size:1em}
-.am-panel:not([data-big]) .am-topics {grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:2px}
+/* 两列三行：三列放不下四个字的题材名 */
+.am-panel:not([data-big]) .am-topics {grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(3,minmax(0,1fr));gap:2px}
 .am-panel:not([data-big]) .am-topics button {display:flex;align-items:center;padding:.2em;gap:.12em;justify-content:space-between}
 .am-panel:not([data-big]) .am-topics b {font-size:1.1em}
 .am-panel:not([data-big]) .am-topics span {font-size:1em}
@@ -233,8 +235,6 @@
  .am-panel:not([data-big]) {height:auto;font-size:12px;grid-area:auto!important}
  .am-panel[data-big] {grid-area:1/1/span 3/3!important;height:auto}
  .am-panel:not([data-big]) .am-head {min-height:36px}
- .am-panel:not([data-big]) .am-topics {grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(3,minmax(0,1fr))}
- .am-panel[data-side] .am-topics {grid-template-rows:1fr}
 }
 .am-days {display:flex;align-items:center;gap:.36em;flex-wrap:wrap;padding:.4em 0;color:var(--quiet);font-size:.86em}
 .am-days button {border-radius:3px;background:hsl(var(--accent)/.07);color:var(--ice);padding:.25em .48em}

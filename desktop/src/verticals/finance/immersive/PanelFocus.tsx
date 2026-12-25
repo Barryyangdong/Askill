@@ -2,8 +2,9 @@
  * 面板放大：从格子的位置长到整屏（共享元素过渡，220ms），Esc / 点「收回」缩回去。
  * 放大后是这个面板的完整内容：明细全部摊开，图表吃满高度。
  */
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Minimize2 } from "lucide-react";
+import { PanelHeadSlotContext } from "@/components/ui/headSlot";
 import { SCENES } from "../review/panelRegistry";
 import { BoardChartHeightContext, BoardExpandedContext, PanelVariantContext } from "../review/panelVariant";
 import type { ReviewPanel } from "../review/panels";
@@ -32,6 +33,7 @@ export function FocusFrame({ id, title, meta, aside, chart, origin, closing, onC
 }) {
   const root = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  const [infoSlot, setInfoSlot] = useState<HTMLElement | null>(null);
   const chartHeight = useChartHeight(body, chart ? { reserve: chart.reserve, min: 240 } : undefined, 40);
   const from = () => {
     const el = root.current;
@@ -64,16 +66,17 @@ export function FocusFrame({ id, title, meta, aside, chart, origin, closing, onC
     <section ref={root} role="dialog" aria-label={`${title}（放大）`} tabIndex={-1} className="imm-focus" data-focus-panel={id}>
       <header className="imm-tile-head">
         <h2 className="imm-tile-title">{title}</h2>
+        <span ref={setInfoSlot} className="imm-tile-info" />
         {meta != null && <span className="imm-tile-meta">{meta}</span>}
         {aside != null && aside !== "" && <span className="imm-tile-aside">{aside}</span>}
         <button type="button" className="imm-focus-close" onClick={onClose}>
-          <Minimize2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />Esc 收回
+          <Minimize2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /><span className="imm-key">Esc </span>收回
         </button>
       </header>
       <div ref={body} className="imm-body imm-focus-body">
         <PanelVariantContext.Provider value="board">
           <BoardChartHeightContext.Provider value={chartHeight}>
-            <BoardExpandedContext.Provider value><div className="imm-content">{children}</div></BoardExpandedContext.Provider>
+            <BoardExpandedContext.Provider value><PanelHeadSlotContext.Provider value={infoSlot}><div className="imm-content">{children}</div></PanelHeadSlotContext.Provider></BoardExpandedContext.Provider>
           </BoardChartHeightContext.Provider>
         </PanelVariantContext.Provider>
       </div>

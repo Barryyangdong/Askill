@@ -136,7 +136,7 @@ def test_catalog_shape_and_required_indicators():
                              "source", "note", "group"}
         assert spec["layer"] in ("market", "theme", "stock", "intraday", "account", "holding")
         assert spec["type"] in ("number", "bool", "enum", "text")
-        assert spec["group"] in ("daily", "prev", "lb", "pool", "sim", "cap", "lhb", "minute", "seal", "theme", "theme_any", "roll", "algo", "live",
+        assert spec["group"] in ("daily", "prev", "lb", "pool", "sim", "cap", "lhb", "seat", "minute", "seal", "theme", "theme_any", "roll", "algo", "live",
                                  "val", "watch", "index") and spec["label"] and spec["note"]
         assert (spec["group"] == "sim") == (spec["layer"] in ("account", "holding"))
     assert cat["list_days"]["approx"] and cat["st"]["approx"] and cat["first_seal"]["group"] == "seal"
@@ -232,5 +232,5 @@ def test_render_many_rerenders_saved_tactics():
     ok = tactic(stock={"mode": "all", "items": [{"ind": "first_seal", "op": "<=", "value": 1000}]})
     out = cli.handle({"action": "render", "tactics": [ok, {"scope": "bad"}]})["result"]["items"]
     assert out[0]["valid"] and any("首封时间 ≤ 10:00" in line for line in out[0]["rules_text"])
-    assert out[1] == {"valid": False, "rules": [], "rules_text": []}
+    assert out[1] == {"valid": False, "problems": messages({"scope": "bad"}), "rules": [], "rules_text": []}     # 哪里要改一起给，页面上写出来
     assert "列表" in cli.handle({"action": "render", "tactics": "x"})["refused"]["reason"]

@@ -119,7 +119,7 @@ test("重放:数据不对的流水逐条说原因、不参与计算", () => {
   const r = replayTrades([ok, ...bad, flatSplit], "fifo");
   assert.deepEqual(r.issues.map((i) => i.id).sort(), bad.map((t) => t.id).sort());
   const why = Object.fromEntries(r.issues.map((i) => [i.id, i.why]));
-  assert.match(why[bad[0]!.id]!, /卖出 150 股,超过当时持有的 100 股/);
+  assert.match(why[bad[0]!.id]!, /卖出 150 股，超过当时持有的 100 股/);
   assert.match(why[bad[1]!.id]!, /成交价/);
   assert.match(why[bad[2]!.id]!, /成交价/);
   assert.match(why[bad[3]!.id]!, /数量/);
@@ -432,12 +432,12 @@ test("导入预览:逐行说数据对不对、和已记的是否一样、表格�
   assert.deepEqual(preview.map((r) => [r.duplicate, r.duplicate_of]), [["existing", null], [null, null], ["table", 1], [null, null], [null, null], [null, null], [null, null], [null, null]]);
   assert.deepEqual(preview.slice(0, 4).map((r) => r.problem), [null, null, null, null]);
   assert.equal(preview[6]!.skip_reason, null, "同一天:导入的排在已记的后面");
-  assert.match(preview[7]!.skip_reason!, /卖出 100 股,超过当时持有的 50 股/, "和已记重复的那行默认不算进去");
+  assert.match(preview[7]!.skip_reason!, /卖出 100 股，超过当时持有的 50 股/, "和已记重复的那行默认不算进去");
   assert.match(preview[4]!.problem!, /买入要写大于 0 的成交价/);
   assert.match(preview[5]!.problem!, /字段不合台账规则/);
   // 默认勾选 = 数据对、且不和已记的重复:第 2、3 行都买 ⇒ 卖 300 超过 200
   assert.deepEqual(preview.map((r) => r.skip_reason === null), [true, true, true, false, true, true, true, false]);
-  assert.match(preview[3]!.skip_reason!, /卖出 300 股,超过当时持有的 200 股/);
+  assert.match(preview[3]!.skip_reason!, /卖出 300 股，超过当时持有的 200 股/);
   // 界面改了勾选:只勾第 2 行和卖出那行 ⇒ 当时只持有 100
   const re = (await holdingsAct(ctx, { action: "import_preview", rows, selected: [true, true, false, true, false, false, true, true] }, sig, NOW)) as { preview: Preview };
   assert.match(re.preview[3]!.skip_reason!, /超过当时持有的 100 股/);
@@ -455,7 +455,7 @@ test("导入预览:已记的流水会因为这批新流水变成算不了的,单
   const r = (await holdingsAct(ctx, { action: "import_preview", rows }, sig, NOW)) as Full;
   assert.equal(r.preview[0]!.skip_reason, null, "表格里这笔本身能算");
   assert.deepEqual(r.existing_issues.map((x) => [x.id, x.symbol, x.date]), [[sold.id, "600519", "2025-03-03"]]);
-  assert.match(r.existing_issues[0]!.why, /卖出 100 股,超过当时持有的 50 股/);
+  assert.match(r.existing_issues[0]!.why, /卖出 100 股，超过当时持有的 50 股/);
   assert.ok(!r.existing_issues.some((x) => x.id === brokenAlready.id), "导入前就算不了的不算新问题");
   // 不勾这一行 ⇒ 没有新问题
   const none = (await holdingsAct(ctx, { action: "import_preview", rows, selected: [false] }, sig, NOW)) as Full;
@@ -490,12 +490,12 @@ test("🔴 导入有一行不对就一条不写、也不留备份;空表、超�
   const good = { symbol: "600519", type: "buy", date: "2025-02-03", shares: 1, price: 10 };
   const bad = (msg: RegExp) => (e: unknown) => e instanceof ServiceError && e.code === "bad_request" && msg.test(e.message);
   await assert.rejects(holdingsAct(ctx, { action: "import", rows: [good, { ...good, date: "2025-02-31" }, { ...good, type: "转入" }] }, sig, NOW),
-    bad(/有 2 条数据不对,这次一条都没写:第 2 条:日期「2025-02-31」不是有效日期;第 3 条:类型「转入」不认识/));
+    bad(/有 2 条数据不对，这次一条都没写：第 2 条：日期「2025-02-31」不是有效日期；第 3 条：类型「转入」不认识/));
   // 月份不存在的日期:以前 toISOString 直接抛错(500),要和别的坏日期一样逐条说
-  await assert.rejects(holdingsAct(ctx, { action: "import", rows: [{ ...good, date: "2025-13-01" }] }, sig, NOW), bad(/第 1 条:日期「2025-13-01」不是有效日期/));
+  await assert.rejects(holdingsAct(ctx, { action: "import", rows: [{ ...good, date: "2025-13-01" }] }, sig, NOW), bad(/第 1 条：日期「2025-13-01」不是有效日期/));
   await assert.rejects(holdingsAct(ctx, { action: "import", rows: [] }, sig, NOW), bad(/没有要导入的流水/));
   await assert.rejects(holdingsAct(ctx, { action: "import", rows: "600519,buy" }, sig, NOW), bad(/没有要导入的流水/));
-  await assert.rejects(holdingsAct(ctx, { action: "import", rows: Array.from({ length: 1001 }, () => good) }, sig, NOW), bad(/一次最多导入 1000 行,这次有 1001 行/));
+  await assert.rejects(holdingsAct(ctx, { action: "import", rows: Array.from({ length: 1001 }, () => good) }, sig, NOW), bad(/一次最多导入 1000 行，这次有 1001 行/));
   await assert.rejects(holdingsAct(ctx, { action: "import_preview", rows: [good, 5] }, sig, NOW), bad(/第 2 条不是一笔流水/));
   assert.equal(ledgerBytes(ctx.dataRoot, "trade"), before, "一字未动");
   assert.deepEqual(importBackups(ctx), [], "没写就不备份");

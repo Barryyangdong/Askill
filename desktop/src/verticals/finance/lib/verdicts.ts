@@ -61,6 +61,8 @@ export interface VerdictResult {
   calibration: CalibrationRow[];
   judged: JudgedItem[];
   gaps: string[];
+  /** 先看手上的、本机服务还在补：过几秒再取 */
+  stale?: boolean;
 }
 
 /** 同一个状态值,按类型读法不同:证伪条件「broken」是触发了 */

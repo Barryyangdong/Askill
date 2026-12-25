@@ -36,6 +36,7 @@ export function useMemoryCoordination(): MemoryCoordination {
         };
       },
       async held(name) { return (holds.get(key(name)) ?? 0) > 0; },
+      async heldAmong(names) { return new Set(names.filter((n) => (holds.get(key(n)) ?? 0) > 0)); },
       async setFlag(name, value = "1") { flags.set(key(name), value); },
       async setFlagIfAbsent(name, value = "1") { if (flags.has(key(name))) return false; flags.set(key(name), value); return true; },
       async getFlag(name) { return flags.get(key(name)) ?? null; },

@@ -32,6 +32,7 @@ import { spawn } from "node:child_process";
 import { safePath, ServiceError, type ServiceContext } from "../service.ts";
 import { redact } from "../service_redact.ts";
 import { fetchEnv } from "../config.ts";
+import { registerBackgroundService } from "../background_services.ts";
 import { withSpawnSlot } from "../spawn_limit.ts";
 import { type Coordination, coordination, type Release } from "../coordination.ts";
 import { registerView } from "../views.ts";
@@ -76,9 +77,14 @@ export interface RunRecord extends StoredRun {
  */
 export const RULES_REV = 2;
 // 战法详情可切换两种撮合口径，补齐严格规则文本。历史报告仍沿用报告生成时的口径。
-const VERSION_RULES_REV = 3;
+// 4 = 龙虎榜两个席位条件换了可选项：已存的版本重新校验一遍，过不了的写明要改哪里。以后条件的可选项有删改也要加一
+const VERSION_RULES_REV = 4;
 
-export interface Version { version: number; created_at: string; name: string; tactic: Ast; rules_text: string[]; strict_rules_text?: string[]; rules: RuleLine[]; rules_rev?: number }
+export interface Version {
+  version: number; created_at: string; name: string; tactic: Ast; rules_text: string[]; strict_rules_text?: string[]; rules: RuleLine[]; rules_rev?: number;
+  /** 这个版本过不了现在的规则校验（条件的可选项变了等）时要改什么；能用的版本没有这一项 */
+  problems?: string[];
+}
 export interface StoredTactic { id: string; enabled: boolean; from_preset: string | null; versions: Version[] }
 /** 回收区里的一条战法：战法本身、它的回测摘要、什么时候删的。报告文件留在原处，清理时一起删 */
 export interface TrashedTactic { tactic: StoredTactic; runs: RunSummary[]; deleted_at: string }
@@ -103,7 +109,6 @@ export interface TacticsView {
   /** 旁路数据回补的情况（最近各一趟：16:45 题材成分快照、面板更新后、21:00 夜间补齐、02:00 夜间重算） */
   side: SideView;
   presets: (Preset & { last_run: RunSummary | null; run_count: number })[];
-  presets_note: string;
   tactics: { id: string; enabled: boolean; from_preset: string | null; version: number; name: string; versions: Version[]; last_run: RunSummary | null; run_count: number }[];
   /** 旧「观察」规则 id → 迁过来的战法 id（迁移记录原样）：旧地址 `/candidates?rule=` 照它落到对应战法 */
   migrated_rules: Record<string, string>;
@@ -153,12 +158,14 @@ export const tacticsLimits = {
    * 等到取完再补面板，不靠 10 分钟后重试 —— 那样 17:45 的模式账本会被拖到 18:00 以后
    */
   preWaitMs: 600_000,
+  /** 夜里补记模拟账本时，另一趟旁路回补正在跑就等它做完：隔多久看一次、最多等多久（测试里调小） */
+  nightBooksWaitMs: 15_000, nightBooksMs: 3 * 3600_000,
   pythonOutputMiB: 64, singleTacticOutputMiB: 96,
 };
 const PANEL_UPDATE_TIMEOUT_MS = 600_000;
 /** 首次约 60 个交易日，每个盘后包约 10 秒，另留出重试、派生和列式转换时间。 */
 const PANEL_BUILD_TIMEOUT_MS = 30 * 60_000;
-/** 夜里 02:00 那一趟：每 7 天一轮的股本全量约半小时，加上 21:00 没做成的整条重算 */
+/** 夜里 02:00 那一趟：每 7 天一轮的股本全量约半小时，还缺席位原文的龙虎榜历史取到开跑后 35 分钟为止，再加上整条重算 */
 const SIDE_TIMEOUT_MS = 3_000_000;
 /** 派生口径版本变了的整条重算（21:00 夜间补齐开头）：实测 152 天约 130 秒，留足余量 */
 const REDERIVE_TIMEOUT_MS = 1_200_000;
@@ -183,7 +190,16 @@ export type PyReply =
 
 export type PyCtx = Pick<ServiceContext, "repoRoot" | "dataRoot" | "python">;
 export interface PyOpts { timeoutMs: number; signal?: AbortSignal }
-type ModuleOpts = PyOpts & { singleTactic?: boolean; onLine?: (line: string) => void };
+type ModuleOpts = PyOpts & { singleTactic?: boolean; giveBackMemory?: boolean; onLine?: (line: string) => void };
+
+/**
+ * 「大块内存用完就还给系统」的三个开关：Linux 上启动器给每个 Node 进程设了（startup.ts 的 `withMallocTuning`），
+ * 取数环境是白名单，默认不带到 Python。整条重算要逐天过手几十 MB 的数据，用完的大块留着不还，占用会随天数一路涨：
+ * 实测 325 个交易日最高 408 MB，用完就还只要 200 MB 左右。外面没设（macOS、Windows）就不带。
+ */
+export const MALLOC_ENV_KEYS = ["MALLOC_ARENA_MAX", "MALLOC_MMAP_THRESHOLD_", "MALLOC_TRIM_THRESHOLD_"] as const;
+const mallocEnv = (source: NodeJS.ProcessEnv = process.env): Record<string, string> =>
+  Object.fromEntries(MALLOC_ENV_KEYS.flatMap((key) => source[key] === undefined ? [] : [[key, source[key]!]]));
 
 /** 回复的形状不对也算出错：不把一坨认不出的东西当成功 */
 function shapeReply(raw: unknown): PyReply | null {
@@ -219,7 +235,7 @@ function runModule(ctx: PyCtx, module: string, args: string[], stdin: string | n
     const child = spawn(ctx.python, ["-m", module, ...args], {
       cwd: ctx.repoRoot,
       // 取数那套最小环境（不带任何模型密钥）；数据根显式交过去，Python 才读得到同一份面板
-      env: fetchEnv({ VRA_DATA_ROOT: path.resolve(ctx.dataRoot) }),
+      env: fetchEnv({ VRA_DATA_ROOT: path.resolve(ctx.dataRoot), ...(opts.giveBackMemory ? mallocEnv() : {}) }),
       stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
     });
     const limitMiB = opts.singleTactic ? tacticsLimits.singleTacticOutputMiB : tacticsLimits.pythonOutputMiB;
@@ -293,7 +309,7 @@ const spawnPython = (ctx: PyCtx, request: Record<string, unknown>, opts: PyOpts)
   });
 /** `python -m backtest.tactics.sources.backfill <args>`：旁路数据回补（联网，慢），不走 cli 的动作表 */
 const spawnBackfill = (ctx: PyCtx, args: string[], opts: PyOpts): Promise<PyReply> =>
-  spawnModule(ctx, "backtest.tactics.sources.backfill", args, null, opts);
+  spawnModule(ctx, "backtest.tactics.sources.backfill", args, null, { ...opts, giveBackMemory: true });
 
 /** Python 调用是可替换的依赖：测试里换成替身，不真起进程 */
 export const tacticsDeps: {
@@ -324,8 +340,9 @@ export const why = (r: Exclude<PyReply, { ok: true }>): string => ("refused" in 
  * 它们只取决于两样东西:战法程序本身(backtest/tactics 下的文件)和数据区里的面板(tactics/panel)。
  * 这里按「程序版本 + 面板版本」记住结果:内存一份,数据区 `tactics/py-cache/` 一份(全是公开的程序输出和全市场面板读数,
  * 不含谁的战法、模式);两样都没变就直接给,所有用户共用,重启后也不用再起进程。
- * - 面板正在写(Python 的进度文件还在,或本服务的面板更新锁有人拿着)时不读也不记,照旧现问 Python;
- * - 面板状态里有「已下载还没算好」「正在更新」的,不记。
+ * - 面板正在写(Python 的进度文件还在,或本服务的面板更新锁有人拿着)时不读也不记,现问 Python;
+ * - 面板状态里有「已下载还没算好」「正在更新」的,不记;
+ * - 页面只是拿来显示的,上面两种情况先回上一份(见 `servedPy`),不每个请求都起 Python。
  * 规则本身照旧由 Python 确定性计算,这里只记它算出来的结果,不改、不补。
  */
 type CachedAction = "indicators" | "presets" | "panel_status";
@@ -333,7 +350,7 @@ const PANEL_DEPENDENT: Record<CachedAction, boolean> = { indicators: true, prese
 const STAMP_TTL_MS = 5_000;
 let codeStampMemo: { repo: string; at: number; stamp: string } | null = null;
 
-/** 战法程序的版本:backtest/tactics 下 .py / .json 的名字、大小、修改时间 */
+/** 战法程序的版本:backtest/tactics 下的 .py / .json,加上它用到的几个外面的文件(席位对照表、北交所新老代码对照表、不设涨跌幅的第一天改了,用到它们的读数和账本都要重算) */
 export function tacticsCodeStamp(repoRoot: string, now = Date.now()): string {
   if (codeStampMemo && codeStampMemo.repo === repoRoot && now - codeStampMemo.at < STAMP_TTL_MS) return codeStampMemo.stamp;
   const h = crypto.createHash("sha1");
@@ -350,7 +367,7 @@ export function tacticsCodeStamp(repoRoot: string, now = Date.now()): string {
     }
   };
   walk(path.join(repoRoot, "backtest", "tactics"));
-  for (const f of ["backtest/__init__.py", "backtest/stdio_utf8.py", "datasources/cn_equity_fees.json"]) {
+  for (const f of ["backtest/__init__.py", "backtest/stdio_utf8.py", "backtest/engines/cn_first_days.py", "datasources/cn_equity_fees.json", ".agents/skills/data-access/scripts/sources/dragon_seats.py", "knowledge/market/bse-code-map.json", "knowledge/market/no-limit-first-days.json"]) {
     try { h.update(f).update(fs.readFileSync(path.join(repoRoot, f))); } catch { /* 没有就算了 */ }
   }
   const stamp = h.digest("hex").slice(0, 16);
@@ -389,6 +406,15 @@ export async function panelStamp(ctx: ServiceContext): Promise<string | null> {
 export const tacticsPyCache = { always: false };
 const memoOn = () => tacticsPyCache.always || tacticsDeps.python === spawnPython;
 const pyMemo = new Map<string, { stamp: string; reply: PyReply }>();
+/** 开仓读数按日子各记一份,翻过多少天就有多少份:内存里只留最近用的这些,其余在数据目录的文件里 */
+const PY_MEMO_MAX = 32;
+function rememberPy(key: string, stamp: string, reply: PyReply): void {
+  pyMemo.delete(key);
+  pyMemo.set(key, { stamp, reply });
+  while (pyMemo.size > PY_MEMO_MAX) pyMemo.delete(pyMemo.keys().next().value!);
+}
+/** 测试用:内存里记着几份 */
+export const pyMemoSize = (): number => pyMemo.size;
 const pyFlights = new Map<string, Promise<PyReply>>();
 const pyCacheFile = (ctx: ServiceContext, name: string) => safePath(ctx, "tactics", "py-cache", `${name}.json`);
 
@@ -408,18 +434,18 @@ async function memoPy(ctx: ServiceContext, name: string, stamp: string | null, r
   const root = ctx.dataRoot;
   const memKey = `${root}|${name}`;
   const hit = pyMemo.get(memKey);
-  if (hit && hit.stamp === stamp) return hit.reply;
+  if (hit && hit.stamp === stamp) { rememberPy(memKey, stamp, hit.reply); return hit.reply; }
   try {
     const f = JSON.parse(fs.readFileSync(pyCacheFile(ctx, name), "utf8")) as { stamp?: unknown; reply?: unknown };
     const reply = f && f.stamp === stamp ? shapeReply(f.reply) : null;
-    if (reply && reply.ok) { pyMemo.set(memKey, { stamp, reply }); return reply; }
+    if (reply && reply.ok) { rememberPy(memKey, stamp, reply); return reply; }
   } catch { /* 没记过或文件坏了:现问 */ }
   const flightKey = `${memKey}|${stamp}`;
   let flying = pyFlights.get(flightKey);
   if (!flying) {
     flying = py(ctx, request, { timeoutMs: opts.timeoutMs }).then((reply) => {
       if (cacheable(String(request.action), reply)) {
-        pyMemo.set(memKey, { stamp, reply });
+        rememberPy(memKey, stamp, reply);
         try { writeJson(pyCacheFile(ctx, name), { stamp, reply }); } catch { /* 写不了下次再问 */ }
       }
       return reply;
@@ -437,11 +463,79 @@ async function memoPy(ctx: ServiceContext, name: string, stamp: string | null, r
   });
 }
 
-/** 指标目录 / 预设 / 面板状态:按程序版本(和面板版本)记住的结果 */
-export async function cachedPy(ctx: ServiceContext, action: CachedAction, opts: PyOpts): Promise<PyReply> {
-  const code = tacticsCodeStamp(ctx.repoRoot);
+/** 这份结果此刻的版本:程序版本(和面板版本);面板正在写 = null */
+async function stampOf(ctx: ServiceContext, action: CachedAction): Promise<string | null> {
   const panel = PANEL_DEPENDENT[action] ? await panelStamp(ctx) : "";
-  return memoPy(ctx, action, panel === null ? null : `${code}|${panel}`, { action }, opts);
+  return panel === null ? null : `${tacticsCodeStamp(ctx.repoRoot)}|${panel}`;
+}
+
+/** 指标目录 / 预设 / 面板状态:按程序版本(和面板版本)记住的结果。要拿它往下算的(记账、回测前检查)用这个 */
+export async function cachedPy(ctx: ServiceContext, action: CachedAction, opts: PyOpts): Promise<PyReply> {
+  return memoPy(ctx, action, await stampOf(ctx, action), { action }, opts);
+}
+
+/** 记不住的那些(面板正在写、还有没算好的日子),页面读到的同一份最多用这么久再问 Python */
+export const LIVE_REUSE_MS = 15_000;
+interface LiveReply { at: number; stamp: string; reply: PyReply }
+const liveMemo = new Map<string, LiveReply>();
+
+/** 同一个程序版本算出来的上一份,不管那时面板是哪一版;没有是 null */
+function lastReply(ctx: ServiceContext, action: CachedAction): PyReply | null {
+  const memKey = `${ctx.dataRoot}|${action}`, code = `${tacticsCodeStamp(ctx.repoRoot)}|`;
+  const live = liveMemo.get(memKey);
+  if (live?.stamp.startsWith(code)) return live.reply;
+  const hit = pyMemo.get(memKey);
+  if (hit?.stamp.startsWith(code)) return hit.reply;
+  try {
+    const f = JSON.parse(fs.readFileSync(pyCacheFile(ctx, action), "utf8")) as { stamp?: unknown; reply?: unknown };
+    const reply = typeof f?.stamp === "string" && f.stamp.startsWith(code) ? shapeReply(f.reply) : null;
+    return reply?.ok ? reply : null;
+  } catch { return null; }
+}
+
+/** 更新前的那份面板状态:写明正在更新(进度文字等下一次问到 Python 再换上) */
+function markUpdating(r: PyReply): PyReply {
+  if (!r.ok || r.result.updating) return r;
+  return { ok: true, result: { ...r.result, updating: { active: true, inferred: false, action: "update", text: "面板正在更新，这里先显示更新前的状态" } } };
+}
+
+/**
+ * 页面读这三样用这个(只用来显示):
+ * - 能按版本记住的,同 `cachedPy`;
+ * - 面板正在写时先回上一份、注明「更新中」,面板状态在后台每 LIVE_REUSE_MS 至多问一次 Python(取进度),指标目录等写完再问;
+ *   原来这段时间里每个请求都新起一个 Python。上一份都没有(刚换程序版本)才等这一次;
+ * - 有没算好的日子的那种(可能挂好几个小时),几秒内的请求共用一次。
+ */
+export async function servedPy(ctx: ServiceContext, action: CachedAction, opts: PyOpts): Promise<PyReply> {
+  if (!memoOn()) return cachedPy(ctx, action, opts);
+  const version = await stampOf(ctx, action), memKey = `${ctx.dataRoot}|${action}`;
+  const stamp = version ?? `${tacticsCodeStamp(ctx.repoRoot)}|busy`;
+  const live = liveMemo.get(memKey);
+  if (live?.stamp === stamp && Date.now() - live.at < LIVE_REUSE_MS) return live.reply;
+  const ask = async (): Promise<PyReply> => {
+    const reply = version === null ? await askBusy(ctx, action, stamp) : await memoPy(ctx, action, version, { action }, opts);
+    if (reply.ok && !(version !== null && cacheable(action, reply))) liveMemo.set(memKey, { at: Date.now(), stamp, reply });
+    return reply;
+  };
+  if (version !== null) return ask();
+  const last = lastReply(ctx, action);
+  if (!last) return ask();
+  if (action !== "panel_status") return last;
+  const shown = markUpdating(last);
+  // 这次没问成也隔 LIVE_REUSE_MS 再问,不让后面的请求一个个去起
+  void ask().then((r) => { if (!r.ok) liveMemo.set(memKey, { at: Date.now(), stamp, reply: shown }); });
+  return shown;
+}
+
+/** 面板正在写时问一次 Python;同时来的共用这一次 */
+function askBusy(ctx: ServiceContext, action: CachedAction, stamp: string): Promise<PyReply> {
+  const key = `${ctx.dataRoot}|${action}|${stamp}`;
+  let flying = pyFlights.get(key);
+  if (!flying) {
+    flying = py(ctx, { action }, { timeoutMs: QUICK_TIMEOUT_MS }).finally(() => { pyFlights.delete(key); });
+    pyFlights.set(key, flying);
+  }
+  return flying;
 }
 
 /** 开仓读数:默认配置的结果只算一份(按日子记在数据区);自己改过配置的只在内存里记,不落盘 */
@@ -476,16 +570,49 @@ export async function emotionTierOf(ctx: ServiceContext, day: string, signal?: A
     ? { index: e.index, tier: e.tier_label } : { reason: "面板这天的读数不够,情绪指数没出分" };
 }
 
-/** 收盘后面板补完:顺手把战法页要的三样按新版本备好(后台进程里跑,页面打开不用再起 Python) */
+const CATALOG = ["presets", "indicators", "panel_status"] as const;
+
+/** 把战法页要的三样按现在的版本备好(后台进程里跑,一个接一个;已经记住的不再起 Python) */
 export async function warmTacticsCatalog(ctx: ServiceContext, signal?: AbortSignal): Promise<void> {
-  for (const action of ["presets", "indicators", "panel_status"] as const) {
+  for (const action of CATALOG) {
     if (signal?.aborted) return;
     await cachedPy(ctx, action, { timeoutMs: QUICK_TIMEOUT_MS, signal });
   }
 }
 
+/** 三样都已经按现在的版本记住了 */
+async function catalogWarm(ctx: ServiceContext): Promise<boolean> {
+  for (const action of CATALOG) {
+    const stamp = await stampOf(ctx, action);
+    if (stamp === null || pyMemo.get(`${ctx.dataRoot}|${action}`)?.stamp !== stamp) return false;
+  }
+  return true;
+}
+
+/** 起来多久后备、没备齐隔多久再来、最多来几次 */
+export const CATALOG_WARM = { delayMs: 15_000, retryMs: 120_000, tries: 5 };
+/**
+ * 后台进程起来就备一次:更新程序后版本变了,原来第一次打开战法页要等 3 个 Python。
+ * 没备齐(面板正在写、Python 一时起不来)隔一会儿再来;一直齐不了(有没算好的日子,本来就记不住)就算了,收盘后那一趟会再备。
+ */
+export function startCatalogWarm(ctx: ServiceContext, o: typeof CATALOG_WARM = CATALOG_WARM): () => void {
+  const controller = new AbortController();
+  let left = o.tries;
+  let timer: NodeJS.Timeout;
+  const arm = (ms: number) => { timer = setTimeout(() => void go(), ms); timer.unref(); };
+  const go = async () => {
+    left--;
+    let done = false;
+    try { await warmTacticsCatalog(ctx, controller.signal); done = await catalogWarm(ctx); } catch { /* 下一次再来 */ }
+    if (!done && left > 0 && !controller.signal.aborted) arm(o.retryMs);
+  };
+  arm(o.delayMs);
+  return () => { clearTimeout(timer); controller.abort(); };
+}
+registerBackgroundService("finance-tactics-warm", (ctx) => startCatalogWarm(ctx), { workerOnly: true });
+
 /** 测试用 */
-export function resetTacticsPyCache(): void { pyMemo.clear(); pyFlights.clear(); gateMemo.clear(); codeStampMemo = null; }
+export function resetTacticsPyCache(): void { pyMemo.clear(); liveMemo.clear(); pyFlights.clear(); gateMemo.clear(); codeStampMemo = null; }
 
 // ---------------------------------------------------------------- 存储
 
@@ -634,13 +761,13 @@ async function settledAll(ctx: ServiceContext, key: string, runs: RunSummary[]):
 
 // ---------------------------------------------------------------- 视图
 
-export async function loadPresets(ctx: ServiceContext, signal?: AbortSignal): Promise<{ presets: Preset[]; note: string; templates: BuyGroupTemplate[]; gateDefault: Record<string, unknown> | null } | { error: string }> {
+export async function loadPresets(ctx: ServiceContext, signal?: AbortSignal): Promise<{ presets: Preset[]; templates: BuyGroupTemplate[]; gateDefault: Record<string, unknown> | null } | { error: string }> {
   const r = await cachedPy(ctx, "presets", { timeoutMs: QUICK_TIMEOUT_MS, signal });
   if (!r.ok) return { error: why(r) };
   const list = Array.isArray(r.result.presets) ? (r.result.presets as Preset[]) : [];
   const templates = Array.isArray(r.result.buy_group_templates) ? (r.result.buy_group_templates as BuyGroupTemplate[]) : [];
   return {
-    presets: list.filter((p) => p && typeof p.id === "string" && PRESET_ID_RE.test(p.id)), note: typeof r.result.note === "string" ? r.result.note : "",
+    presets: list.filter((p) => p && typeof p.id === "string" && PRESET_ID_RE.test(p.id)),
     templates: templates.filter((t) => t && typeof t.id === "string" && PRESET_ID_RE.test(t.id) && t.group && typeof t.group === "object"),
     gateDefault: r.result.open_gate_default && typeof r.result.open_gate_default === "object" && !Array.isArray(r.result.open_gate_default) ? (r.result.open_gate_default as Record<string, unknown>) : null,
   };
@@ -724,8 +851,8 @@ export const tacticsModeHooks: {
   act: ((ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>) | null;
   trash: ((ctx: ServiceContext) => Promise<TrashItem[]>) | null;
   sweep: ((ctx: ServiceContext) => Promise<void>) | null;
-  /** 定时任务「模式账本更新」那一套（tactic_modes.ts 的 tacticModeBooksJob）：21:00 口径升级整条重算后当晚补记一次 */
-  books: ((j: Pick<JobContext, "ctx" | "signal"> & { day?: string }) => Promise<JobResult>) | null;
+  /** 夜里动过面板之后把模拟账本补记一遍（tactic_modes.ts 的 tacticBooksTonight） */
+  books: ((j: Pick<JobContext, "ctx" | "signal"> & { day?: string }) => Promise<void>) | null;
 } = { view: null, act: null, trash: null, sweep: null, books: null };
 
 /** 回收区的到期日：删除后满 TRASH_DAYS 天 */
@@ -753,12 +880,13 @@ function tacticTrashItems(store: Store): TrashItem[] {
   }).sort((a, b) => b.deleted_at.localeCompare(a.deleted_at));
 }
 
-type Rendered = { valid: boolean; rules: RuleLine[]; rules_text: string[]; strict_rules_text?: string[] };
+type Rendered = { valid: boolean; problems: string[]; rules: RuleLine[]; rules_text: string[]; strict_rules_text?: string[] };
 const renderedOf = (x: unknown): Rendered | null => {
   if (!x || typeof x !== "object") return null;
   const o = x as Record<string, unknown>;
   return {
     valid: o.valid === true,
+    problems: Array.isArray(o.problems) ? o.problems.map(String) : [],
     rules: Array.isArray(o.rules) ? (o.rules as RuleLine[]).map((l) => ({ section: String(l?.section ?? ""), text: String(l?.text ?? "") })) : [],
     strict_rules_text: Array.isArray(o.strict_rules_text) ? o.strict_rules_text.map(String) : undefined,
     rules_text: Array.isArray(o.rules_text) ? (o.rules_text as unknown[]).map(String) : [],
@@ -781,8 +909,9 @@ export async function refreshVersionRules(ctx: ServiceContext, signal?: AbortSig
       const got = items[i];
       const v = [...s.tactics, ...s.trash.map((t) => t.tactic)].find((t) => t.id === x.id)?.versions.find((y) => y.version === x.version);
       if (!got || !v || v.rules_rev === VERSION_RULES_REV) return;
-      // 没通过现在的校验（规则比引擎旧）：留着原来的文字，只记上已经看过，不反复重试
-      if (got.valid) { v.rules = got.rules; v.rules_text = got.rules_text; v.strict_rules_text = got.strict_rules_text; n += 1; }
+      // 没通过现在的校验（规则比引擎旧）：留着原来的文字，记上要改什么给页面写出来
+      if (got.valid) { v.rules = got.rules; v.rules_text = got.rules_text; v.strict_rules_text = got.strict_rules_text; delete v.problems; n += 1; }
+      else v.problems = got.problems;
       v.rules_rev = VERSION_RULES_REV;
     });
     return n;
@@ -813,7 +942,7 @@ export async function tacticsView(ctx: ServiceContext, _query: Record<string, st
   }
   try { await refreshVersionRules(ctx, signal); } catch { /* 规则文字没刷新不挡读取：下次再刷 */ }
   const [ind, pre, status] = await Promise.all([
-    cachedPy(ctx, "indicators", quick), loadPresets(ctx, signal), cachedPy(ctx, "panel_status", quick),
+    servedPy(ctx, "indicators", quick), loadPresets(ctx, signal), servedPy(ctx, "panel_status", quick),
   ]);
   const store = await readStore(ctx);
   const errors: string[] = [];
@@ -831,7 +960,6 @@ export async function tacticsView(ctx: ServiceContext, _query: Record<string, st
     open_gate_default: "error" in pre ? null : pre.gateDefault,
     side: await sideView(ctx),
     presets: "error" in pre ? [] : pre.presets.map((p) => { const runs = runsOf(`preset-${p.id}`); return { ...p, last_run: runs.at(-1) ?? null, run_count: runs.length }; }),
-    presets_note: "error" in pre ? "" : pre.note,
     tactics: store.tactics.map((t) => {
       const runs = runsOf(t.id);
       const latest = t.versions.at(-1)!;
@@ -1378,7 +1506,7 @@ async function runsOfTarget(ctx: ServiceContext, body: Record<string, unknown>):
  * - `post`：面板补到当天之后，取当天的龙虎榜、分钟线和除权除息股票的股本，面板增量重算（`backfill daily`）；
  * - `night`：21:00 夜间补齐，派生口径版本变了先整条重算（`backfill rederive`），面板没到当天再补面板，
  *   再把晚到的龙虎榜（近 10 个面板日）、缺的分钟线补上（`backfill daily`）；
- * - `heavy`：夜里 02:00，股本每周一轮全量、整条重算兜底、列式文件同步、清理（`backfill nightly`）。
+ * - `heavy`：夜里 02:00，股本每周一轮全量、龙虎榜历史里还没存席位原文的日子、整条重算兜底、列式文件同步、清理（`backfill nightly`）。
  * 全站同一时刻只有一趟（`SIDE_HOLD`）；night、heavy 再排进重活名额（heavy_slot.ts），不和复盘补数这些大活同时起子进程。
  */
 export type SidePhase = "pre" | "post" | "night" | "heavy";
@@ -1398,12 +1526,12 @@ export interface SideRun {
   notes: string[];
   /** 这一趟让面板从哪天起重算了；没有重算是 null */
   rederived_since: string | null;
-  /** 21:00 夜间补齐做过口径升级的整条重算：这一趟结束后当晚接着记一次模式账本 */
-  upgraded?: boolean;
+  /** 面板到这一趟才做到当天（口径升级刚整条重算完，或盘后包发布晚了）：17:45 那次账本没记上 */
+  caught_up?: boolean;
 }
 export type SideView = { running: boolean } & Record<SidePhase, SideRun | null>;
 type SideStateFile = Record<SidePhase, SideRun | null> & { rederived: { at: string; since: string }[] };
-type SideSummary = Pick<SideRun, "problems" | "notes" | "rederived_since" | "upgraded">;
+type SideSummary = Pick<SideRun, "problems" | "notes" | "rederived_since" | "caught_up">;
 
 /** 只认现在这几趟；旧版本的 pre 是原来 16:05 那一趟，形状一样，照样读 */
 function readSideState(ctx: ServiceContext): SideStateFile {
@@ -1463,6 +1591,7 @@ export function summarizeSide(result: Record<string, unknown>): Pick<SideRun, "p
   const lhb = objOf(result.lhb), minute = objOf(result.minute), cap = objOf(result.capital), panel = objOf(result.panel);
   const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
   if (n(lhb.fetched)) notes.push(`龙虎榜补了 ${n(lhb.fetched)} 天`);
+  if (n(lhb.left)) notes.push(`龙虎榜还差 ${n(lhb.left)} 天，下一趟接着取；取到之前，用到龙虎榜席位的条件在这些日子按缺数据算`);
   const days = (v: unknown) => (Array.isArray(v) ? v.filter((d): d is string => typeof d === "string") : []);
   const pending = days(lhb.pending);
   // 半张榜（沪市或深市还没公布）原因写在 pending_reasons；查到空榜的照旧说「还没发布」
@@ -1506,7 +1635,7 @@ async function nightWork(ctx: ServiceContext, day: string): Promise<SideSummary>
   const problems: string[] = [];
   const notes: string[] = [];
   let rederivedSince: string | null = null;
-  let upgraded = false;
+  let caughtUp = false;
   const panelStatus = () => py(ctx, { action: "panel_status" }, { timeoutMs: QUICK_TIMEOUT_MS });
   let status = await panelStatus();
   const lastOf = () => (status.ok ? strOrNull(status.result.last) : null);
@@ -1521,9 +1650,10 @@ async function nightWork(ctx: ServiceContext, day: string): Promise<SideSummary>
           const since = strOrNull(objOf(status.result.rederive_due).since);
           const full = await backfillWork(ctx, ["rederive"], REDERIVE_TIMEOUT_MS);
           if (full.problems.length) problems.push(...full.problems.map((p) => `整条重算：${p}`));
-          else { notes.push(`口径升级，面板从 ${since ?? full.rederived_since ?? "第一天"} 起整条重算过`); upgraded = true; }
+          else notes.push(`口径升级，面板从 ${since ?? full.rederived_since ?? "第一天"} 起整条重算过`);
           rederivedSince = full.rederived_since;
           status = await panelStatus();
+          caughtUp = status.ok && !dueOf() && (lastOf() ?? "") >= day;
         }
         const last = lastOf();
         if (status.ok && !dueOf() && (!last || last < day)) {
@@ -1533,6 +1663,7 @@ async function nightWork(ctx: ServiceContext, day: string): Promise<SideSummary>
           if (!out.ok) problems.push(`面板没补成：${out.refused ? [out.refused.reason, out.refused.remedy].filter(Boolean).join("；") : out.error}`);
           else {
             notes.push(out.note);
+            caughtUp = (out.last ?? "") >= day;
             if (out.last && out.last < day) notes.push(`${day} 的盘后包还没发布，面板只到 ${out.last}`);
           }
         }
@@ -1541,20 +1672,21 @@ async function nightWork(ctx: ServiceContext, day: string): Promise<SideSummary>
   }
   const side = await backfillWork(ctx, ["daily"], SIDE_LIGHT_TIMEOUT_MS);
   const since = [rederivedSince, side.rederived_since].filter((d): d is string => !!d).sort()[0] ?? null;
-  return { problems: [...problems, ...side.problems], notes: [...notes, ...side.notes], rederived_since: since, ...(upgraded ? { upgraded } : {}) };
+  return { problems: [...problems, ...side.problems], notes: [...notes, ...side.notes], rederived_since: since, ...(caughtUp ? { caught_up: true } : {}) };
 }
 
 /**
- * 口径升级那天 17:45 的模式账本记不上（面板停在前一天）。21:00 整条重算、面板补到当天之后，当晚接着跑一次「模式账本更新」
- * 那一套（它自己的规则：面板没到当天照旧不记、写明原因）。要等这一趟回补结束（旁路回补占位放掉）才跑，不然账本会当成「还在取」。
+ * 夜里两趟（21:00、02:00）动过面板就接着把模拟账本补记一遍，不等第二天 17:45。动过面板有三种：口径升级整条重算；盘后包发布晚了，
+ * 这一趟才补到当天；晚到的龙虎榜、分钟线让已经算过的日子重算。那天 17:45 的账本不是没记上，就是按不全的数据记的，
+ * 次日计划要在第二天开盘前按齐的数据算好。要等这一趟回补结束（旁路回补占位放掉）才跑，不然账本会当成「还在取」。
+ * 21:00 那趟认当天（面板没到当天就不补）；02:00 那趟的日子是次日，记到面板最后一天为止。
  */
 const sideFollowups = new Set<Promise<void>>();
-function booksAfterUpgrade(ctx: ServiceContext, job: Promise<SideRun>): void {
+function booksAfterNight(ctx: ServiceContext, phase: "night" | "heavy", job: Promise<SideRun>): void {
   const follow = job.then(async (run) => {
-    if (!run.upgraded || !tacticsModeHooks.books) return;
-    try { await tacticsModeHooks.books({ ctx, signal: new AbortController().signal, day: run.day }); }
-    catch { /* 账本自己记下没记的原因（pending）；第二天 17:45 照常再记 */ }
-  }).catch(() => undefined).finally(() => sideFollowups.delete(follow));
+    if (!tacticsModeHooks.books || (!run.caught_up && !run.rederived_since)) return;
+    await tacticsModeHooks.books({ ctx, signal: new AbortController().signal, ...(phase === "night" ? { day: run.day } : {}) });
+  }).catch(() => { /* 账本自己记下没记的原因；第二天 17:45 照常再记 */ }).finally(() => sideFollowups.delete(follow));
   sideFollowups.add(follow);
 }
 
@@ -1592,7 +1724,7 @@ export function startSideBackfill(ctx: ServiceContext, phase: SidePhase, day: st
     const release = await sharedCoord(ctx).tryHold(SIDE_HOLD);
     if (!release) return null;
     const job = sideJob(ctx, key, phase, day, release, sideWork(ctx, phase, day));
-    if (phase === "night") booksAfterUpgrade(ctx, job);
+    if (phase === "night" || phase === "heavy") booksAfterNight(ctx, phase, job);
     return { job };
   })().finally(() => sideStarting.delete(key));
   sideStarting.set(key, { phase, p });
@@ -1700,7 +1832,7 @@ export const HEAVY_DAYTIME = { from: "09:00", to: "20:30" };
 
 /**
  * 定时任务「战法数据夜间重算」（每天 02:00，不看交易日：前一天开没开市都看一眼，没活就很快结束）：
- * 股本每周一轮全量（约半小时）、21:00 没做成的整条重算（兜底）、列式文件同步，
+ * 股本每周一轮全量（约半小时）、还没存席位原文的龙虎榜历史、21:00 没做成的整条重算（兜底）、列式文件同步，
  * 再清掉回收区里过期的战法和模式、换下来的旧版列式文件。不推送消息。
  */
 export async function tacticsHeavyJob(j: Pick<JobContext, "ctx" | "signal"> & { day?: string; now?: Date; manual?: boolean }): Promise<JobResult> {

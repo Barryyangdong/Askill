@@ -1,5 +1,13 @@
+import { Link, useInRouterContext } from "react-router-dom";
 import { HoldoutTimeline } from "./BacktestHoldout";
 import { InfoButton } from "@/components/ui/InfoButton";
+
+const LIBRARY = "/modes?workspace=tactics";
+/** 去战法库：在路由里是站内跳转；单独渲染（静态、测试）时退成普通链接 */
+function LibraryLink() {
+  const style = "ml-1 text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current";
+  return useInRouterContext() ? <Link className={style} to={LIBRARY}>去战法库</Link> : <a className={style} href={LIBRARY}>去战法库</a>;
+}
 const presets=[
  {name:'留出验证',rule:'固定同一参数，分开检查开发区间与后续验证区间。',question:'我想做固定参数留出验证。先问清股票、策略参数、整体日期、holdout_start 验证起始日和假设资金，再调用正式工具。前后每段保留最低样本和预热要求，不自动挑最优参数，不拼接两段收益；若我看过验证结果再调参，请提醒该段已不是未见样本。',tag:'分段对照'},
  {name:'规则组合',rule:'区间突破优先，均线趋势补充；去重后最多 3 个名额，空缺留现金。',question:'验证 rule_combination 日线组合，capacity=3，rules 按顺序为 [{"strategy":"range_breakout","params":{"entry":20,"exit":10}},{"strategy":"ma_cross","params":{"fast":20,"slow":60}}]。先问清固定股票样本、区间与资金假设。解释按规则和代码顺序分配名额、每日再分配、次根开盘成交及选样偏差，再调用正式工具，报告成本和基准对照。这不是历史全市场龙头筛选。',tag:'组合实验'},
@@ -56,6 +64,7 @@ export function BacktestStarters({ onChoose, disabled = false, draft = "", symbo
       <details className="text-caption text-3">
         <summary className="cursor-pointer">龙头、首板、弱转强为什么还不能直接跑？</summary>
         <p className="mt-2">当时的题材身份、连板与封板状态、入选范围及成交规则尚无完整历史覆盖，不能用今天的身份回填。日线预设无法替代这些战法，也不代表盈利有效。</p>
+        <p className="mt-1">按涨停、连板、题材选股的战法，在「交易模式」的战法库里用全市场历史行情回测，那里有现成的首板、二板等预设。<LibraryLink /></p>
       </details>
     </section>
   );

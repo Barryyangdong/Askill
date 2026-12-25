@@ -78,6 +78,8 @@ export function KlineCard({ symbol, title, action, initialPeriod = "day", asOf, 
   const rawView = res?.ok ? res.view : null;
   const sourceView = rawView && asOf ? replayView(rawView, asOf) : rawView;
   const replayActive = replay && aShareCode;
+  /** 看指定的一天：固定是不复权日线，周期、复权、公告标记都用不上，不摆一排点不动的按钮 */
+  const locked = !!asOf && replayActive;
   const replayIndex = Math.max(0, Math.min(step ?? Infinity, (sourceView?.series.dates.length ?? 1) - 1));
   const view = sourceView && replayActive ? replayView(sourceView, sourceView.series.dates[replayIndex]!) : sourceView;
   const lastDay = view?.last.slice(0,10);
@@ -113,12 +115,12 @@ export function KlineCard({ symbol, title, action, initialPeriod = "day", asOf, 
         {view && <span className="text-caption text-3">{view.marketLabel} · {view.adjustLabel}</span>}
         {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" aria-label="正在取 K 线" />}
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          <SegmentedToggle label="周期" value={period} onChange={p=>{setPeriod(p);if(MINUTES.some(m=>m.key===p))setAdjust('none');}} options={aShareCode?[...PERIODS,...MINUTES]:PERIODS} disabled={replayActive} />
-          {aShare && <SegmentedToggle label="复权" value={adjust} onChange={setAdjust} options={ADJUSTS} disabled={replayActive || minute} />}
+          {!locked && <SegmentedToggle label="周期" value={period} onChange={p=>{setPeriod(p);if(MINUTES.some(m=>m.key===p))setAdjust('none');}} options={aShareCode?[...PERIODS,...MINUTES]:PERIODS} disabled={replayActive} />}
+          {aShare && !locked && <SegmentedToggle label="复权" value={adjust} onChange={setAdjust} options={ADJUSTS} disabled={replayActive || minute} />}
           <button type="button" aria-label="刷新 K 线" disabled={loading} onClick={refetch} className="grid h-7 w-7 place-items-center rounded border border-line-strong text-2 hover:bg-layer hover:text-1 disabled:opacity-50"><RefreshCw className="h-3.5 w-3.5" /></button>
           {aShareCode && !asOf && <button type="button" aria-pressed={replayActive} disabled={loading} onClick={() => { setReplaySymbol(replay ? null : symbol); setStep(null); setPeriod("day"); setAdjust("none"); }} className="h-7 rounded border border-line-strong px-2 text-caption text-1 hover:bg-layer disabled:opacity-50">{replayActive ? "退出回看" : "逐日回看"}</button>}
           {action}
-          {aShareCode&&<button type="button" aria-pressed={eventsVisible} disabled={period!=='day'||replayActive} onClick={()=>setEventsOn(on=>!on)} className="h-7 rounded border border-line-strong px-2 text-caption text-1 hover:bg-layer disabled:opacity-40">公告标记</button>}
+          {aShareCode&&!locked&&<button type="button" aria-pressed={eventsVisible} disabled={period!=='day'||replayActive} onClick={()=>setEventsOn(on=>!on)} className="h-7 rounded border border-line-strong px-2 text-caption text-1 hover:bg-layer disabled:opacity-40">公告标记</button>}
           <button type="button" aria-pressed={structure} onClick={() => setStructure(on => !on)} className="h-7 rounded border border-line-strong px-2 text-caption text-1 hover:bg-layer">形态读数</button>
           <select aria-label="指标模板" disabled={!annotations.ready} value={annotations.value.template} onChange={e=>void annotations.save({...annotations.value,template:e.target.value as 'ma'|'bands'|'plain'})} className="rounded border border-line-strong bg-selected px-2 py-1 text-xs"><option value="ma">均线模板</option><option value="bands">波动带模板</option><option value="plain">裸 K 模板</option></select>
         </div>
@@ -166,6 +168,7 @@ export function KlineCard({ symbol, title, action, initialPeriod = "day", asOf, 
             {minute&&<p>最近最多 320 根 · 北京时间 · 末根可能未结束</p>}
             {!replayActive && view.notes.length>0&&<ContextHelp label="数据口径与限制">{view.notes.map((n) => <p key={n}>{n}</p>)}</ContextHelp>}
             <DataStamp mode="history" dataAt={view.last} fetchedAt={view.fetchedAt} source={view.source} cached={view.cached} />
+            {res?.ok && res.stale && <p role="status">更新中，先摆上一次取到的。</p>}
             <p>{view.periodLabel} {view.bars} 根（{view.first} 至 {view.last}）。</p>
             <ContextHelp label="图表操作与口径">拖动下方滑条或图表看更早；Ctrl 滚轮或双指捏合缩放。均线为收盘价的简单移动平均。</ContextHelp>
           </div>

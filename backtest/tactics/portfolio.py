@@ -14,6 +14,7 @@ import copy
 import hashlib
 import json
 import math
+import re
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -27,6 +28,7 @@ from backtest.tactics.limits import fee_rates_on
 from backtest.tactics.panel import board_of
 from backtest.tactics.report import Refused, _r
 from backtest.tactics.sources import calendar as calendar_src
+from backtest.tactics.today import show
 
 STATEMENT = "历史统计不代表未来收益，不构成投资建议"
 HERE = Path(__file__).resolve().parent
@@ -39,7 +41,7 @@ STATE_SCHEMA = 3
 MIN_COMMISSION = 5.0             # 每笔佣金最低 5 元（佣金比例是 0 时不收）
 RISK_ACTIONS = ("no_new", "clear_all", "reduce_to", "sell_matched")
 ACCOUNT_INDICATORS = ("acct_holdings", "acct_position_pct", "acct_day_pnl_pct", "acct_drawdown_pct", "acct_candidates",
-                      "acct_bought_today", "acct_bought_tenths")
+                      "acct_bought_today", "acct_bought_pct")
 INTRADAY_ACCOUNT = ("acct_holdings", "acct_position_pct", "acct_day_pnl_pct", "acct_drawdown_pct")
 
 MODE_DEFAULTS: dict[str, Any] = {
@@ -104,8 +106,9 @@ def _strategy_tactic(item: dict) -> Optional[dict]:
     return _presets().get(preset) if isinstance(preset, str) else None
 
 
-def _tenths(value: Any) -> str:
-    return f"{float(value):g} 成"
+def _share(value: Any) -> str:
+    """仓位：配置里以总资产的十分之一为单位（5 = 50%），写给人看的一律是百分比。"""
+    return f"{round(float(value) * 10, 6):g}%"
 
 
 def validate_mode(mode: Any) -> list[dict]:
@@ -166,10 +169,10 @@ def validate_mode(mode: Any) -> list[dict]:
             err(f"{path}.pick_cap", f"每天最多候选必须是 1 到 {ast.MAX_TOP} 的整数，或 auto（按战法自己的「每天取前几只」）")
         lot = item.get("lot", "equal")
         if lot != "equal" and not (_is_num(lot) and 0 < lot <= 10):
-            err(f"{path}.lot", "每只几成必须大于 0、不超过 10，或 equal（按最多持有只数等分当天的仓位上限）")
+            err(f"{path}.lot", "每只仓位必须大于 0%、不超过 100%，或 equal（按最多持有只数等分当天的仓位上限）")
         reserve = item.get("reserve", 0)
         if not (_is_num(reserve) and 0 <= reserve <= 10):
-            err(f"{path}.reserve", "预留仓位必须是 0 到 10 成")
+            err(f"{path}.reserve", "预留仓位必须是 0% 到 100%")
         elif item.get("enabled", True) is True:
             reserved += float(reserve)
         gate = item.get("gate", STRATEGY_DEFAULTS["gate"])
@@ -192,7 +195,7 @@ def validate_mode(mode: Any) -> list[dict]:
     if strategies and not enabled:
         err("strategies", "至少要启用一条战法")
     if reserved > 10 + 1e-9:
-        err("strategies", f"各战法的预留仓位加起来是 {reserved:g} 成，超过了 10 成")
+        err("strategies", f"各战法的预留仓位加起来是 {_share(reserved)}，超过了 100%")
 
     max_turnover = mode.get("max_turnover_pct")
     if max_turnover is not None and (not _is_num(max_turnover) or not 0 < max_turnover <= 100):
@@ -212,17 +215,17 @@ def validate_mode(mode: Any) -> list[dict]:
             if key not in ("weight", "conditions"):
                 err(f"{path}.{key}", f"不认识的字段「{key}」")
         if not (_is_num(tier.get("weight")) and 0 <= tier["weight"] <= 10):
-            err(f"{path}.weight", "这一档的仓位必须是 0 到 10 成")
+            err(f"{path}.weight", "这一档的仓位必须是 0% 到 100%")
         _check_conditions(tier.get("conditions"), f"{path}.conditions", "market", "仓位档位", err)
     default_tier = mode.get("default_tier", MODE_DEFAULTS["default_tier"])
     if not (_is_num(default_tier) and 0 <= default_tier <= 10):
-        err("default_tier", "默认仓位必须是 0 到 10 成")
+        err("default_tier", "默认仓位必须是 0% 到 100%")
     holdings = mode.get("max_holdings", MODE_DEFAULTS["max_holdings"])
     if not (_is_int(holdings) and 1 <= holdings <= 50):
         err("max_holdings", "最多持有几只必须是 1 到 50 的整数")
     per_stock = mode.get("max_per_stock", MODE_DEFAULTS["max_per_stock"])
     if not (_is_num(per_stock) and 0 < per_stock <= 10):
-        err("max_per_stock", "单票上限必须大于 0、不超过 10 成")
+        err("max_per_stock", "单票上限必须大于 0%、不超过 100%")
     per_theme = mode.get("max_per_theme")
     if per_theme is not None and not (_is_int(per_theme) and 1 <= per_theme <= 50):
         err("max_per_theme", "同题材上限必须是 1 到 50 的整数，不限就填 null")
@@ -273,10 +276,10 @@ def validate_mode(mode: Any) -> list[dict]:
             if action == "sell_matched" and "holding" not in layers_used:
                 err(f"{path}.conditions", "sell_matched 至少要有一条持仓层条件（持有期浮盈、自峰值回撤、未创新高天数等）")
         if action not in RISK_ACTIONS:
-            err(f"{path}.action", "动作只能是 no_new（不开新仓）、clear_all（清仓）、reduce_to（减仓到几成）或 sell_matched（卖出满足持仓条件的那几只）")
+            err(f"{path}.action", "动作只能是 no_new（不开新仓）、clear_all（清仓）、reduce_to（减仓到指定仓位）或 sell_matched（卖出满足持仓条件的那几只）")
         elif action == "reduce_to":
             if not (_is_num(value) and 0 <= value <= 10):
-                err(f"{path}.value", "减仓到几成：value 必须是 0 到 10")
+                err(f"{path}.value", "减仓到的仓位必须是 0% 到 100%")
         elif action == "no_new":
             if value is not None and not (_is_int(value) and 1 <= value <= 20):
                 err(f"{path}.value", "不开新仓几个交易日：value 必须是 1 到 20 的整数（不填 = 1）")
@@ -338,7 +341,7 @@ def _risk_action_text(rule: dict) -> str:
             return "当天这一刻之后不再买" + ("" if days == 1 else f"，之后 {days - 1} 个交易日也不开新仓")
         if rule["action"] == "clear_all":
             return "按下一分钟的开盘价把能卖的持仓全部卖出（当天买的要到次日），当天不再买"
-        return f"按下一分钟的开盘价把仓位减到 {_tenths(rule['value'])}以内（从浮亏最多的整只卖起），当天之后的买入仓位上限不超过 {_tenths(rule['value'])}"
+        return f"按下一分钟的开盘价把仓位减到 {_share(rule['value'])} 以内（从浮亏最多的整只卖起），当天之后的买入仓位上限不超过 {_share(rule['value'])}"
     if rule["action"] == "sell_matched":
         return "下一个交易日开盘卖出满足条件的那几只"
     if rule["action"] == "no_new":
@@ -346,7 +349,7 @@ def _risk_action_text(rule: dict) -> str:
         return "下一个交易日不开新仓" if days == 1 else f"接下来 {days} 个交易日不开新仓"
     if rule["action"] == "clear_all":
         return "下一个交易日开盘全部卖出，当天不开新仓"
-    return f"下一个交易日开盘把仓位减到 {_tenths(rule['value'])}以内（从浮亏最多的整只卖起），当天仓位上限不超过 {_tenths(rule['value'])}"
+    return f"下一个交易日开盘把仓位减到 {_share(rule['value'])} 以内（从浮亏最多的整只卖起），当天仓位上限不超过 {_share(rule['value'])}"
 
 
 def render_mode(mode: dict) -> list[dict]:
@@ -361,21 +364,21 @@ def render_mode(mode: dict) -> list[dict]:
         t = s["tactic"]
         cap = f"每天最多 {t['rank']['top']} 只候选（按战法自己的「每天取前几只」）" if s["pick_cap"] == "auto" \
             else f"每天最多 {min(s['pick_cap'], t['rank']['top'])} 只候选"
-        lot = "每只按最多持有只数等分当天的仓位上限" if s["lot"] == "equal" else f"每只 {_tenths(s['lot'])}"
+        lot = "每只按最多持有只数等分当天的仓位上限" if s["lot"] == "equal" else f"每只 {_share(s['lot'])}"
         gate = "一直启用" if s["gate"]["mode"] == "always" else \
             ("全部满足" if s["gate"]["mode"] == "all" else "任一满足") + "才启用：" + "；".join(condition_text(c) for c in s["gate"]["items"])
-        reserve = f"预留 {_tenths(s['reserve'])}" if s["reserve"] else "不预留"
+        reserve = f"预留 {_share(s['reserve'])}" if s["reserve"] else "不预留"
         state = "" if s["enabled"] else "（已停用，不参与）"
         add(f"战法 {i + 1}", f"{_strategy_label(s)}{state}：{cap}；{lot}；{gate}；{reserve}；"
                            f"卖点和最长持有按这条战法自己的规则，持有期用它的默认档（{t['default_hold']} 日）")
     if m["tiers"]:
-        parts = [f"{'；'.join(condition_text(c) for c in t['conditions'])} → {_tenths(t['weight'])}" for t in m["tiers"]]
-        add("仓位档位", "每天收盘后从上往下判，先满足的一档生效：" + "；否则 ".join(parts) + f"；都不满足 → {_tenths(m['default_tier'])}")
+        parts = [f"{'；'.join(condition_text(c) for c in t['conditions'])} → {_share(t['weight'])}" for t in m["tiers"]]
+        add("仓位档位", "每天收盘后从上往下判，先满足的一档生效：" + "；否则 ".join(parts) + f"；都不满足 → {_share(m['default_tier'])}")
     else:
-        add("仓位档位", f"固定 {_tenths(m['default_tier'])}")
+        add("仓位档位", f"固定 {_share(m['default_tier'])}")
     theme = "同题材不限" if m["max_per_theme"] is None else \
         f"同题材最多 {m['max_per_theme']} 只（题材 = 入选当天的主题材；没有题材成分、也没有涨停原因快照的日子这一条不生效）"
-    add("名额", f"最多同时持有 {m['max_holdings']} 只；单票不超过 {_tenths(m['max_per_stock'])}；{theme}")
+    add("名额", f"最多同时持有 {m['max_holdings']} 只；单票不超过 {_share(m['max_per_stock'])}；{theme}")
     order = "按战法的排列顺序依次取完" if m["take_order"] == "by_order" else "各战法轮流各取一只"
     add("候选", f"模式每天最多 {m['pick_cap']} 只候选；{order}；几条战法选中同一只只算一次（记在先取到它的那条战法名下）")
     if m["risk"]:
@@ -402,10 +405,17 @@ def render_mode_text(mode: dict) -> list[str]:
     return [f"【{line['section']}】{line['text']}" for line in render_mode(mode)]
 
 
+def _whose(mode: dict, path: str) -> str:
+    """错在某一条战法自己的规则里：写上是哪条战法。"""
+    m = re.match(r"strategies\[(\d+)\]\.tactic\b", path)
+    name = (_strategy_tactic(mode["strategies"][int(m[1])]) or {}).get("name") if m else None
+    return f"战法「{name}」" if isinstance(name, str) and name else ""
+
+
 def checked_mode(mode: Any) -> dict:
     errors = validate_mode(mode)
     if errors:
-        raise Refused("模式没有通过校验：" + "；".join(e["message"] for e in errors[:5]), "按提示改好再跑")
+        raise Refused("模式没有通过校验：" + "；".join(_whose(mode, e["path"]) + e["message"] for e in errors[:5]), "按提示改好再跑")
     return normalize_mode(mode)
 
 
@@ -615,7 +625,7 @@ class Simulator:
             "acct_drawdown_pct": (self.peak - self.equity) / self.peak * 100 if self.peak > 0 else 0.0,
             "acct_candidates": float(len(self.pending)),
             "acct_bought_today": float(len(self.buys_today)),
-            "acct_bought_tenths": sum(b["amount"] or 0.0 for b in self.buys_today) / ref * 10 if ref > 0 else 0.0,
+            "acct_bought_pct": sum(b["amount"] or 0.0 for b in self.buys_today) / ref * 100 if ref > 0 else 0.0,
         }
         (self.tail_curve if tail else self.curve).append({
             "date": today, "equity": _r(self.equity), "cash": _r(self.cash), "market_value": _r(market_value),
@@ -992,8 +1002,7 @@ class Simulator:
                     v = engine.value(cond, None)
                     if compare(v, cond.op, cond.value) is True:
                         continue
-                    actual = "缺数据" if v is None else str(v) + str(cond.spec.get("unit") or "")
-                    checks.append(f"{cond.text}（实际 {actual}）")
+                    checks.append(f"{cond.text}（实际 {show(cond, v)}）")
                 reason = ("择时未通过" if blocked != engine.timing_blocked_days else "择时数据不足") + " · " + "，".join(checks)
             elif not is_open:
                 reason = "启用条件缺数据" if self._unknown_market else "未满足模式的战法启用条件"
@@ -1190,9 +1199,9 @@ class Simulator:
         if self.next["no_new"]:
             why = "；".join(self.next["reasons"]) or "风控规则此前触发的「不开新仓」还没到期"
         elif cap <= 0:
-            why = "仓位档位是 0 成" + ("（默认档）" if self.next["tier"] is None else f"（第 {self.next['tier'] + 1} 档）")
+            why = "仓位档位是 0%" + ("（默认档）" if self.next["tier"] is None else f"（第 {self.next['tier'] + 1} 档）")
         else:
-            why = f"仓位上限 {_tenths(cap)}" + ("（默认档）" if self.next["tier"] is None else f"（第 {self.next['tier'] + 1} 档条件满足）")
+            why = f"仓位上限 {_share(cap)}" + ("（默认档）" if self.next["tier"] is None else f"（第 {self.next['tier'] + 1} 档条件满足）")
         selling = sum(1 for p in self.positions if p.leg.pending)
         candidates = []
         for n, c in enumerate(self.pending):
@@ -1428,7 +1437,7 @@ def _attribution(samples: list[dict]) -> dict:
                          for r in wins[:5]]}
 
 
-def build_report(sim: Simulator, oos_ratio: float, event_days: list[str]) -> dict:
+def build_report(sim: Simulator, oos_ratio: float, event_days: list[str], prep: Optional[report.Prepared] = None) -> dict:
     mode = sim.mode
     total_days = len(event_days)
     funnel: dict[str, int] = {k: 0 for k in FUNNEL_ORDER}
@@ -1536,7 +1545,7 @@ def build_report(sim: Simulator, oos_ratio: float, event_days: list[str]) -> dic
             "selected": engine.funnel["selected"], "top_ranked": bucket["taken"], "bought": bucket["bought"],
             "holding": bucket["holding"], "duplicates_removed": bucket["duplicate"], "pnl": _r(bucket["pnl"]),
             "timing_blocked_days": engine.timing_blocked_days,
-            "rejected_conditions": report.rejected_conditions(engine.conditions(), event_days),
+            "rejected_conditions": report.rejected_conditions(engine.conditions(), event_days, prep),
         })
     theme_note = None
     if mode["max_per_theme"] is not None:
@@ -1733,9 +1742,9 @@ def run_mode(req: dict, *, root: Optional[Path] = None, today: Optional[date] = 
         return prep, sim, other
 
     prep, sim, other = report.with_stable_panel(once)
-    main = build_report(sim, oos_ratio, prep.in_range)
+    main = build_report(sim, oos_ratio, prep.in_range, prep)
     if other is not None:
-        alt = build_report(other, oos_ratio, prep.in_range)
+        alt = build_report(other, oos_ratio, prep.in_range, prep)
         def record_id(r: dict) -> tuple:
             return r["event_date"], r["strategy"], r["code"], r["rank_in_strategy"]
         variants = {record_id(s): s for s in alt["samples"]}
@@ -1765,6 +1774,9 @@ def run_mode(req: dict, *, root: Optional[Path] = None, today: Optional[date] = 
                             "buys": sum(bool(r["buy_date"] and r["buy_date"] <= prep.in_range[-1]) for r in alt["samples"]),
                             "base_buys": sum(bool(r["buy_date"] and r["buy_date"] <= prep.in_range[-1]) for r in main["samples"]),
                             "path": [p["equity"] for p in alt["curve"]]}
+    prep.notes += report.method_notes(
+        (x["type"] for i in sim.active for x in m["strategies"][i]["tactic"]["exits"]), main["samples"], prep.days[-1],
+        sum(s["status"] == "holding" and s["buy_date"] <= prep.end for s in main["samples"]))
     header = report.header_of(prep, _costs(commission_bps, slippage_pct, capital))
     header["audit"] = report.audit_metadata(m, prep, cfg)
     return {

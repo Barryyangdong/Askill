@@ -150,27 +150,32 @@ test("侧栏和页面用同一份查询：同时打开只请求一次，页面�
   });
 });
 
-test("复盘预取：先定默认复盘日，再取盘面那几组块，queryKey 和页面一字不差", async () => {
+test("复盘预取：先定默认复盘日，再取盘面那几组块和排题材线的前四天名单，queryKey 和页面一字不差", async () => {
   await withRenderer(async r => {
     const { backend } = await r.load("/src/verticals/finance/lib/backend.ts");
     const { queryClient } = await r.load("/src/verticals/finance/lib/query/client.ts");
     const { shortlinePageQuery } = await r.load("/src/verticals/finance/shortline/api.ts");
     const { prefetchReviewToday } = await r.load("/src/verticals/finance/lib/reviewPrefetch.ts");
     const day = "2026-12-08";
+    const { useTradingDayStore } = await r.load("/src/verticals/finance/lib/tradingDay.ts");
+    const before = ["2026-12-02", "2026-12-03", "2026-12-04", "2026-12-07"];
+    const calendar = useTradingDayStore.getState().calendar;
+    useTradingDayStore.setState({ calendar: { tradingDates: [...before, day], latest: day, verifiedFrom: before[0], phase: null } });
     const asked: string[] = [];
     const original = backend.page;
     backend.page = async (query: string, opts: { blockArgs?: Record<string, { date: string }> } = {}) => {
-      asked.push(query);
+      const asks = opts.blockArgs?.ladder?.date;
+      asked.push(asks && asks !== day ? `${query}:${asks}` : query);
       const ids = query === "shortline" ? ["emotion"] : Object.keys(opts.blockArgs ?? {});
       return { context: { review_date: day }, blocks: ids.map(id => ({ id, status: "ok", envelope: { extra: { result: { date: day } } } })) };
     };
     try {
       queryClient.clear();
       await prefetchReviewToday(queryClient);
-      assert.deepEqual(asked.sort(), ["shortline", "shortline_cycle", "shortline_facts", "shortline_ladder", "shortline_themes"]);
+      assert.deepEqual(asked.sort(), ["shortline", "shortline_cycle", "shortline_facts", "shortline_ladder", ...before.map(d => `shortline_ladder:${d}`), "shortline_themes"]);
       for (const [query, ids] of [["shortline_facts", ["facts"]], ["shortline_themes", ["themes", "firstboard"]], ["shortline_cycle", ["cycle"]], ["shortline_ladder", ["ladder"]]] as const) {
         assert.ok(queryClient.getQueryData(shortlinePageQuery.key({ query, ids: [...ids], date: day })), `${query} 进了页面会用的那个 key`);
       }
-    } finally { backend.page = original; queryClient.clear(); }
+    } finally { backend.page = original; useTradingDayStore.setState({ calendar }); queryClient.clear(); }
   });
 });

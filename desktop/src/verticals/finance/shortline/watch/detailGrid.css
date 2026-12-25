@@ -11,13 +11,18 @@
 .wd-detail .watch-grid-item[data-detail=band] {flex:none;height:auto;max-height:none}
 .wd-detail .watch-grid-item[data-detail=band] .watch-panel {height:auto}
 .wd-detail .wd-row {display:flex;gap:8px;min-width:0}
+.wd-detail .wd-lead {min-width:0}
+.wd-detail .wd-lead > :last-child {margin-bottom:0}
+.wd-detail .wd-lead:empty {display:none}
 .wd-detail [data-row=liveLadder] {--h:clamp(345px,42vh,505px)}
 .wd-detail[data-preopen] [data-row=liveLadder] {--h:clamp(224px,26vh,318px)}
+.wd-detail[data-preopen] [data-row=yesterday] {--h:clamp(300px,44vh,520px)}
+.wd-detail[data-preopen] .watch-grid-item[data-detail=yesterday] {flex-grow:.62}
+.wd-detail[data-preopen] .watch-grid-item[data-detail=ladderNames] {flex-grow:1.2}
 .wd-detail[data-preopen] [data-row=path] {--h:clamp(154px,19vh,238px)}
 @container watch-shell (max-width:839px) {
  .wd-detail[data-preopen] [data-detail=breadth] {--h:130px}
 }
-.wd-detail [data-row=themes] {--h:clamp(190px,23vh,340px)}
 .wd-detail [data-row=flow] {--h:clamp(265px,34vh,430px)}
 .wd-detail [data-row=close] {--h:120px}
 .wd-detail [data-row=unavailable] {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));--h:124px}
@@ -96,10 +101,10 @@
 .watch-grid .watch-panel tr[data-picked=true] {background:hsl(var(--accent)/.1);box-shadow:inset 2px 0 hsl(var(--accent))}
 .watch-grid .watch-panel :is(.watch-theme-col,.watch-rank-list)>header {border-bottom:1px solid hsl(var(--line)/.6);padding:5px 9px;background:linear-gradient(90deg,hsl(var(--accent)/.08),transparent)}
 .watch-grid .watch-panel .watch-theme-col>header button {color:hsl(var(--accent))}
-.watch-grid .watch-panel .watch-rank-list>ol>li,.watch-grid .watch-theme-col>ul>li,.watch-grid .wp-overview ol>li {height:var(--wd-row);border-bottom:1px solid hsl(var(--line)/.36);padding-inline:8px}
+.watch-grid .watch-panel .watch-rank-list>ol>li,.watch-grid .watch-theme-col>ul>li,.watch-grid .watch-theme-rest li,.watch-grid .wp-overview ol>li {height:var(--wd-row);border-bottom:1px solid hsl(var(--line)/.36);padding-inline:8px}
 .watch-grid .watch-rank-list li:nth-child(-n+3) .watch-rank-no {color:hsl(var(--accent))}
 .watch-grid .watch-theme-col>ul>li {padding-inline:clamp(4px,10cqi - 16px,8px)}
-.watch-grid .watch-panel :is(tr,.watch-theme-col li,.watch-rank-list li,.wp-overview li):hover {background:hsl(var(--accent)/.07)}
+.watch-grid .watch-panel :is(tr,.watch-theme-col li,.watch-theme-rest li,.watch-rank-list li,.wp-overview li):hover {background:hsl(var(--accent)/.07)}
 .watch-grid .watch-panel [data-theme-link]:hover {text-decoration:underline;text-underline-offset:3px;color:hsl(var(--accent))}
 .watch-grid .watch-breadth-dist {padding:6px 9px}
 .watch-grid .watch-breadth-bars {background:repeating-linear-gradient(0deg,hsl(var(--line)/.48) 0 1px,transparent 1px 26%);background-position:0 -18px}
@@ -135,9 +140,13 @@
 }
 @container watch-shell (max-width:839px) {
  .wd-detail .wd-row .watch-grid-item {flex-basis:100%}
+ .wd-detail[data-preopen] .watch-grid-item[data-detail=yesterday],.wd-detail[data-preopen] .watch-grid-item[data-detail=yesterday] .watch-panel {height:auto}
  .watch-detail-nav button {padding-inline:7px}
  .wd-detail .watch-grid-item[data-detail=band] .today-band {grid-template-columns:repeat(3,minmax(0,1fr))}
- .wd-detail .wd-row[data-row=themes] {--h:300px}
+ /* 七格排三列会剩两格：最后一格铺满这一行，不露一块灰底 */
+ .wd-detail .watch-grid-item[data-detail=band] .today-band > :last-child:nth-child(3n+1) {grid-column:1 / -1}
+ .wd-detail .watch-grid-item[data-detail=band] .today-band > :last-child:nth-child(3n+2) {grid-column:span 2}
+ .wd-detail .wd-row[data-row=themes] {--h:400px}
  .watch-shell .watch-grid .watch-panel-link select {max-width:48px}
  .watch-shell .watch-grid .watch-panel-head {gap:4px}
  .watch-shell .watch-grid .watch-panel-title {max-width:55%}
@@ -150,3 +159,7 @@
 .watch-grid .wd-frame {display:flex;flex-wrap:wrap;gap:5px 14px;align-items:baseline;padding:6px 9px;background:hsl(var(--accent)/.055);font-size:var(--wd-font)}
 .watch-grid .wd-frame strong {color:hsl(var(--accent));margin-right:auto}
 .watch-grid .wd-frame b {font-size:1.2em;font-variant-numeric:tabular-nums}
+/* 手机上页头工具折成两行，组与组之间的竖线会落在行首行尾，收掉 */
+@container watch-shell (max-width:560px) {
+ .watch-shell .page-header-actions .toolbar-group:not(:empty) ~ .toolbar-group:not(:empty)::before {display:none}
+}

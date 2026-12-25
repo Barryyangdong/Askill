@@ -1,114 +1,88 @@
 /**
- * 题材页的取数（题材页信息流和题材看板共用）：轮动矩阵（近 5 / 10 日）、当日题材事件树、所选样本日的事件树和连板天梯、
- * 情绪分数、预期笔记，以及所选题材的明细（成分、涨停原因、趋势）。所选题材由调用方从地址 / 点选里给进来。
+ * 题材页的取数（题材页信息流和题材看板共用）：窗口里（近 5 / 10 日）的题材线（themeLineData.ts，复盘页也用）——格局条、
+ * 矩阵、强度、目录、明细都读这一份；另取情绪分数、预期笔记。所选题材由调用方从地址 / 点选里给进来。
  */
-import { useMemo, useState } from "react";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useMemo, useState } from "react";
+import { useQueries, useQuery, type QueryClient } from "@tanstack/react-query";
 import { loadNotes } from "@/lib/notes";
 import { rhythmQuery } from "@/components/ReviewSentimentRhythm";
 import { dailyTiersQuery } from "@/lib/dailyReviewData";
 import { normalizeMarketSymbol } from "@/lib/marketSymbol";
-import { backend, withSignal } from "@/lib/backend";
-import { cachedQuery, refreshQueries, reviewTtl } from "@/lib/query/cached";
-import { queryKeys } from "@/lib/query/keys";
-import { LOADING, blocksFailed, blocksOf, panelOf, shortlinePageQuery, type BlockQuery, type Panel } from "./api";
-import { ROTATION_CALIBER, type ThemeCell } from "./ThemeRotationPanel";
-import type { BoardLadderResult, ThemeRotationResult, ThemesResult } from "./types";
-import type { useThemeHistoryMembers } from "./themeHistoryMembers";
+import { shortlinePageQuery, type Panel } from "./api";
+import type { ThemeCell } from "./ThemeRotationPanel";
+import type { BoardLadderResult, LadderStock, ThemesResult } from "./types";
+import { factsOf, factsOfCodes, followOf, lineDayOf, type LineBook, type LineDay, type LineRow } from "../../../../../orchestrator/src/finance/shortline/theme_lines.ts";
+import { LINE_DAYS, prefetchLineDays, useLineBook, useMarketPanel } from "./themeLineData";
+import { reduceThemeHistory, type ThemeHistoryResult } from "./themeHistoryMembers";
+import { mainLine } from "./themeReadings";
+import { findExpectation } from "./ThemeDayContext";
 
-const rotationIds = ["rotation"];
-const themeIds = ["themes", "firstboard"];
-const ladderIds = ["ladder"];
-/** 十日轮动：收稳的历史日 30 分钟，当天或不完整 1 分钟 */
-const extendedRotationQuery = cachedQuery<Panel<ThemeRotationResult>, string>({
-  key: day => queryKeys.market.theme("rotation-10", day),
-  id: day => day,
-  fetch: async (day, { signal, refresh }) => {
-    const { envelope, cached, fetched_at } = await withSignal(signal, () => backend.fetch("cn_shortline_theme_rotation", {args:{date:day,days:10},refresh}));
-    const status = envelope.status === "ok" || envelope.status === "partial" ? envelope.status : "failed";
-    const panel = panelOf<ThemeRotationResult>({id:"rotation",title:"题材轮动",note:ROTATION_CALIBER,status,envelope:{...envelope},cached,fetched_at});
-    if (panel.state !== "done" || panel.result?.date !== day || !panel.result.rotation?.available)
-      throw new Error("未取得该日的十日轮动");
-    return panel;
-  },
-  ttl: (panel, day) => reviewTtl(day, panel.state === "done" && panel.status === "ok"),
-});
+const themeIds = ["themes", "firstboard"], ladderIds = ["ladder"];
 
-/** 情绪复盘页的一组块（轮动 / 题材 / 天梯），按日取；日期对不上的结果作废 */
-/** 这一块手上内容的新鲜度(给面板标题行的 Freshness) */
-export type PanelFreshness = { at: number; fetching: boolean; failed: boolean };
-
-export function useMarketPanel<T extends { date: string }>(query: BlockQuery, ids: string[], date: string | undefined): Panel<T> & { retry: () => void } & PanelFreshness {
-  const client = useQueryClient();
-  const options = shortlinePageQuery.options({ query, ids, date });
-  const read = useQuery({ ...options, enabled: Boolean(date) });
-  // 「重试」：让后端也不用缓存，只重取这一块
-  const retry = () => { void refreshQueries(client, { queryKey: options.queryKey, exact: true }); };
-  const panel = useMemo((): Panel<T> => {
-    if (!date) return LOADING;
-    const got = read.data ? blocksOf(read.data, ids, date) : read.isError ? blocksFailed(read.error, ids) : null;
-    if (!got) return LOADING;
-    let one = got[ids[0]!] as Panel<T>;
-    if (one.state === "done" && one.result && one.result.date !== date) {
-      one = { ...one, result: null, status: "missing", why: "数据日期与所选交易日不一致" };
-    }
-    return one;
-    // ids 是模块级常量
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [read.data, read.isError, read.error, date]);
-  const at = read.data ? read.dataUpdatedAt : 0, fetching = read.isFetching && read.data !== undefined, failed = read.isError;
-  // 同一份内容、同一个状态时对象不变(下游按它做依赖)
-  const withFresh = useMemo(() => ({ ...panel, at, fetching, failed }), [panel, at, fetching, failed]);
-  return Object.assign(withFresh, { retry }) as Panel<T> & { retry: () => void } & PanelFreshness;
+/** 打开题材页要的公开读数，和 useThemeDesk 同一批查询、同一份缓存：近五日每天的名单、当天的天梯、情绪分数 */
+export function prefetchThemeDesk(client: QueryClient, day: string): Promise<unknown> {
+  return Promise.all([
+    client.prefetchQuery(shortlinePageQuery.options({ query: "shortline_ladder", ids: ladderIds, date: day })),
+    prefetchLineDays(client, day),
+    client.prefetchQuery(rhythmQuery.options(day)),
+  ]);
 }
 
 export type ThemeCatalogEntry = { id?: string; name: string; path?: string; description?: string; members: {code: string; name?: string; role?: string}[] };
 export type DetailProps = {
   cell: ThemeCell; themes: Panel<ThemesResult>; ladder: Panel<BoardLadderResult>; reviewDay: string;
-  managed?: ThemeCatalogEntry; linked?: boolean;
+  managed?: ThemeCatalogEntry;
+  /** 这条题材线并进来的涨停原因标签；不给就只认和题材同名的标签 */
+  tags?: string[];
 };
-export type HistoryMembers = ReturnType<typeof useThemeHistoryMembers>;
+export type HistoryMembers = ThemeHistoryResult & { loading: boolean };
+/** 一只涨停样本。天梯没取到、只能用事件树顶上时，封单、成交额这些没有 */
+export type MemberSample = Pick<LadderStock, "code" | "name" | "boards" | "broken_times"> & { label?: string; first_seal: string | null }
+  & Partial<Pick<LadderStock, "seal_fund" | "amount" | "float_cap" | "turnover">>;
 
-export function detailData({ cell, themes, ladder, managed }: DetailProps) {
+export function detailData({ cell, themes, ladder, managed, tags }: DetailProps) {
+  const own = new Set(tags ?? [cell.tag]);
   const tree = themes.state === "done" && themes.result?.date === cell.date ? themes.result.tree : null;
-  const node = !managed && tree?.available ? tree.themes?.find(t => t.tag === cell.tag) : null;
+  const nodes = !managed && tree?.available ? (tree.themes ?? []).filter(t => own.has(t.tag)) : [];
   const book = ladder.state === "done" && ladder.result?.date === cell.date ? ladder.result.ladder : null;
-  const levels = book?.available ? book.levels ?? [] : [];
-  const stocks = levels.flatMap(level => level.stocks);
+  const stocks = book?.available ? (book.levels ?? []).flatMap(level => level.stocks) : [];
   const reasons = new Map(stocks.map(stock => [stock.code, stock.reason]));
-  const byCode = new Map((node?.members ?? []).map(stock => [stock.code, stock]));
+  const byCode = new Map<string, MemberSample>();
   const custom = new Set(managed?.members.map(s => s.code));
-  for (const stock of stocks) {
-    if ((managed ? custom.has(stock.code) : stock.tags?.includes(cell.tag)) && !byCode.has(stock.code)) byCode.set(stock.code, stock);
-  }
-  const members = [...byCode.values()].sort((a, b) => b.boards - a.boards || a.code.localeCompare(b.code));
+  for (const stock of stocks) if (managed ? custom.has(stock.code) : stock.tags?.some(t => own.has(t))) byCode.set(stock.code, stock);
+  // 天梯没取到：事件树里列了名字的那几只先顶上
+  if (!book?.available) for (const node of nodes) for (const stock of node.members) if (!byCode.has(stock.code)) byCode.set(stock.code, stock);
+  const members = [...byCode.values()].sort((a, b) => b.boards - a.boards || (a.first_seal || "99").localeCompare(b.first_seal || "99") || a.code.localeCompare(b.code));
   const all = [...members.map(s => ({code:s.code, name:s.name})), ...(managed?.members ?? []).filter(s => !byCode.has(s.code))];
-  return {tree, node, reasons, byCode, members, all};
+  return {tree, reasons, byCode, members, all};
 }
 
-/** 自建题材 / 来源题材在矩阵各日的涨停家数和最高板：逐日读涨停分档（同一份查询，和复盘页共用） */
-export function useCatalogTrend(entry: ThemeCatalogEntry | undefined, dates: string[]) {
-  const memberKey = entry?.members.map(s => s.code).sort().join(",") ?? "";
-  const id = entry?.id;
-  const name = entry?.name;
-  const reads = useQueries({ queries: dates.map(date => ({ ...dailyTiersQuery.options(date), enabled: Boolean(id) })) });
-  if (!id || reads.some(r => r.isPending && r.fetchStatus !== "idle")) return undefined;
-  const codes = new Set(memberKey.split(","));
-  const points = reads.map((read, i) => {
-    const date = dates[i]!;
-    const day = read.data;
-    if (!day || read.isError || day.date !== date || day.total == null || (!day.groups.length && day.total > 0)) return null;
-    const stocks = day.groups.flatMap(group => group.stocks.filter(stock =>
-      id.startsWith("source:东财涨停行业|") ? group.industry === name :
-      id.startsWith("source:同花顺涨停题材|") ? stock.tags.includes(name || "") :
-      codes.has(normalizeMarketSymbol(stock.symbol) ?? "")));
-    const heights = stocks.flatMap(s => s.boards == null ? [] : [s.boards]);
-    if (!stocks.length && id.startsWith("source:同花顺涨停题材|") && day.gaps?.length) return null;
-    return { count: stocks.length, max: heights.length ? Math.max(...heights) : null };
-  });
-  return { key: id, series: points.map(p => p?.count ?? null), highest: points.map(p => p?.max ?? null) };
+const EASTMONEY_INDUSTRY = "source:东财涨停行业|";
+/** 自建题材 / 来源题材在窗口各日的涨停家数和最高板。行业按那天的分档认（每天的成分不同），其余用窗口里的名单直接数 */
+export function useCatalogTrend(entry: ThemeCatalogEntry | undefined, dates: string[], book: LineBook | null) {
+  const id = entry?.id, name = entry?.name;
+  const industry = Boolean(id?.startsWith(EASTMONEY_INDUSTRY));
+  const reads = useQueries({ queries: dates.map(date => ({ ...dailyTiersQuery.options(date), enabled: industry })) });
+  if (!entry || !id) return undefined;
+  if (industry) {
+    if (reads.some(r => r.isPending && r.fetchStatus !== "idle")) return undefined;
+    const points = reads.map((read, i) => {
+      const day = read.data;
+      if (!day || read.isError || day.date !== dates[i] || day.total == null || (!day.groups.length && day.total > 0)) return null;
+      const stocks = day.groups.filter(group => group.industry === name).flatMap(group => group.stocks);
+      const heights = stocks.flatMap(s => s.boards == null ? [] : [s.boards]);
+      return { count: stocks.length, max: heights.length ? Math.max(...heights) : null };
+    });
+    return { key: id, series: points.map(p => p?.count ?? null), highest: points.map(p => p?.max ?? null) };
+  }
+  if (!book) return undefined;
+  const codes = new Set(entry.members.map(s => normalizeMarketSymbol(s.code) ?? s.code));
+  const tags = id.startsWith("source:同花顺涨停题材|") ? book.tagsOf(name || "") ?? [name || ""] : null;
+  const points = book.days.map(day => tags ? factsOf(tags, day) : factsOfCodes(codes, day));
+  return { key: id, series: points.map(p => p?.count ?? null), highest: points.map(p => p?.count ? p.highest : null) };
 }
 
+const NO_ROWS: LineRow[] = [];
 
 export interface ThemeDeskInput {
   day: string;
@@ -120,45 +94,67 @@ export interface ThemeDeskInput {
 }
 
 export function useThemeDesk({ day, longWindow, selectedTheme, selectedThemeId, selectedDate, local, managedThemes }: ThemeDeskInput) {
-  const rotation = useMarketPanel<ThemeRotationResult>("shortline_rotation", rotationIds, day);
-  const extendedRead = useQuery({ ...extendedRotationQuery.options(day), enabled: longWindow });
-  // 十日轮动取完（成功或失败）才算有结果；失败时 panel 为空，矩阵退回五日
-  const extendedNow = longWindow && (extendedRead.isSuccess || extendedRead.isError)
-    ? { day, panel: extendedRead.isError ? undefined : extendedRead.data } : undefined;
-  const matrix = longWindow ? extendedNow?.panel ?? rotation : rotation;
+  const { book, dates, matrix, today, retry } = useLineBook(day, longWindow ? 10 : LINE_DAYS);
   const [notes,setNotes] = useState(() => loadNotes());
   const rhythm = useQuery(rhythmQuery.options(day));
   const scores = useMemo(() => rhythm.data?.date === day ? Object.fromEntries(rhythm.data.series.map(p => [p.date, p.score])) : {},
     [rhythm.data, day]);
-  const rot = matrix.state === "done" ? matrix.result?.rotation : null;
-  const rows = rot?.themes ?? [];
-  const dates = rot?.dates?.length ? rot.dates : [day];
-  const refThemes = useMarketPanel<ThemesResult>("shortline_themes", themeIds, day);
-  const tree = refThemes.state === "done" && refThemes.result?.tree?.available ? refThemes.result.tree.themes ?? [] : [];
-  const names = [...new Set([...rows.map(r => r.tag), ...tree.map(t => t.tag), ...(selectedTheme && !selectedThemeId ? [selectedTheme] : [])])];
-  const defaultManaged = !names.length && rotation.state === "done" && refThemes.state === "done" ? managedThemes[0] : undefined;
+  const rows = book?.rows ?? NO_ROWS;
+  const names = useMemo(() => rows.map(r => r.tag), [rows]);
+  // 没指定题材时打开的那条：主线；没有成规模的线就是只数最多的（公司自己的事排在后面）
+  const lead = mainLine(rows, book?.days.at(-1)?.total) ?? rows.find(r => !r.event) ?? rows[0];
+  const defaultManaged = book && !lead ? managedThemes[0] : undefined;
   const identity = selectedTheme ? selectedThemeId : local ? local.id : defaultManaged?.id;
   const managed = useMemo(() => identity ? managedThemes.find(t => t.id === identity) ?? {id:identity,name:selectedTheme || "",members:[]} : undefined,
     [identity,managedThemes,selectedTheme]);
-  const name = managed?.name || selectedTheme || local?.cell.tag || names[0] || "";
+  const name = managed?.name || selectedTheme || local?.cell.tag || lead?.tag || "";
   const requestedDate = selectedDate ?? (local?.cell.tag === name ? local.cell.date : undefined);
   const date = requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate) && requestedDate <= day ? requestedDate : day;
-  const previous = useMarketPanel<ThemesResult>("shortline_themes", themeIds, date === day ? undefined : date);
-  const themes = date === day ? refThemes : previous;
-  const ladder = useMarketPanel<BoardLadderResult>("shortline_ladder", ladderIds, date);
-  const busy = rotation.state === "loading" || themes.state === "loading" || ladder.state === "loading";
+  const previous = useMarketPanel<BoardLadderResult>("shortline_ladder", ladderIds, date === day ? undefined : date);
+  const ladder = date === day ? today : previous;
+  // 事件树只在这天的天梯没取到时才要：里面列了名字的几只先顶上名单
+  const themes = useMarketPanel<ThemesResult>("shortline_themes", themeIds, ladder.state === "done" && !ladder.result?.ladder?.available ? date : undefined);
+  const busy = !book || ladder.state === "loading";
+  const tags = useMemo(() => managed ? undefined : book?.tagsOf(name) ?? [name], [managed, book, name]);
   const cell = useMemo(() => ({ date, tag:name }), [date, name]);
-  const detailProps = useMemo(() => ({ cell, themes, ladder, reviewDay:day, managed }), [cell, themes, ladder, day, managed]);
+  const detailProps = useMemo((): DetailProps => ({ cell, themes, ladder, reviewDay:day, managed, tags }), [cell, themes, ladder, day, managed, tags]);
   const detail = useMemo(() => detailData(detailProps),[detailProps]);
-  const catalogTrend = useCatalogTrend(managed, dates);
-  const trend = managed ? catalogTrend : rows.find(r => r.tag === name);
+  const catalogTrend = useCatalogTrend(managed, dates, book);
+  const row = useMemo(() => managed ? undefined : book?.all.find(r => r.tag === name), [managed, book, name]);
+  const trend = managed ? catalogTrend : row;
   const index = dates.indexOf(date);
-  const status = date === day && trend && "status" in trend ? trend.status : detail.node?.state;
+  const status = managed || !book ? undefined : date === day ? row?.status : book.statusAt(name, date);
+
+  // 样本日这条线的事实、和它前一个交易日的票今天怎样
+  const reading = useMemo(() => {
+    const result = ladder.state === "done" && ladder.result?.date === date ? ladder.result : null;
+    if (!result) return { facts: null, total: null, follow: null, fresh: null };
+    const codes = new Set(managed?.members.map(s => normalizeMarketSymbol(s.code) ?? s.code));
+    const read = (d: LineDay | undefined) => managed ? factsOfCodes(codes, d) : factsOf(tags ?? [], d);
+    const line = lineDayOf(date, result.ladder), before = index > 0 ? book?.days[index - 1] : undefined;
+    const earlier = before && before.date === result.prev_date ? read(before) : null;
+    const facts = read(line), held = new Set(earlier?.codes);
+    return { facts, total: line.available ? line.total : null, follow: earlier ? followOf(earlier.codes, before!.date, result.ladder) : null,
+      fresh: facts && earlier ? facts.codes.filter(code => !held.has(code)).length : null };
+  }, [ladder, date, managed, tags, index, book]);
+  const branches = useMemo(() => managed ? [] : book?.branches(name, date) ?? [], [managed, book, name, date]);
+  /** 这个名字并在哪条线里（「人形机器人」在「机器人」里；「减速器」当天的票全在「机器人」里） */
+  const within = managed ? null : book?.parentOf(name) ?? row?.inside ?? null;
+  /** 排行里亮哪一条：选中的是并进别的线的写法时，亮它所在的那条线 */
+  const marked = identity ? undefined : within && !rows.some(r => r.tag === name) ? within : name;
+  /** 窗口里没有这个叫法时，相近的线 */
+  const near = useMemo(() => !managed && book && name && !book.tagsOf(name) ? { names: book.near(name) } : null, [managed, book, name]);
+  const history = useMemo((): HistoryMembers => book && !managed
+    ? { ...reduceThemeHistory(tags ?? [], book.days.filter(d => d.date <= date)), loading: false }
+    : { members: [], missingDays: [], availableDays: [], loading: !managed }, [book, managed, tags, date]);
+  /** 某条线某天写过的预期（并进来的标签名下写的也算） */
+  const expectationOf = useCallback((tag: string, d: string, id?: string) => findExpectation(notes, tag, d, id, book?.tagsOf(tag) ?? undefined)?.content, [notes, book]);
   return {
-    rotation, matrix, extendedNow, rot, rows, dates, refThemes, tree, names, identity, managed, name, date, themes, ladder, busy,
+    matrix, book, rows, dates, names, identity, managed, name, date, themes, ladder, busy,
     cell, detailProps, detail, trend, index, status, notes, setNotes, scores,
-    /** 矩阵没取到时的「重试」：只重取轮动这一块 */
-    retryRotation: rotation.retry,
+    ...reading, branches, within, marked, near, history, tags, expectationOf,
+    /** 矩阵没取到时的「重试」 */
+    retryRotation: retry,
   };
 }
 export type ThemeDesk = ReturnType<typeof useThemeDesk>;

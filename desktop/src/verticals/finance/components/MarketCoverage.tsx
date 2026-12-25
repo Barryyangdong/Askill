@@ -1,5 +1,6 @@
 import {useState} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
+import { pollEvery } from '@/lib/query/pollRules';
 import {queryKeys} from '@/lib/query/keys';
 import {Link} from 'react-router-dom';
 import {MarketHealth} from './MarketHealth';
@@ -11,7 +12,7 @@ export const marketScanKey=(q:string)=>queryKeys.market.panel('market-scan',q);
 export function MarketCoverage(){
  const client=useQueryClient();
  const [busy,setBusy]=useState(false),[q,setQ]=useState(''),[refreshError,setRefreshError]=useState('');
- const read=useQuery({queryKey:marketScanKey(q),queryFn:()=>backend.marketScan(q),refetchInterval:5000,staleTime:4000,placeholderData:prev=>prev});
+ const read=useQuery({queryKey:marketScanKey(q),queryFn:()=>backend.marketScan(q),refetchInterval:pollEvery(5000),staleTime:4000,placeholderData:prev=>prev});
  const data:MarketScanView|null=read.data??null;
  const error=refreshError||(read.isError?'覆盖状态读取失败，已有数据可能过期':'');
  const refresh=async()=>{setBusy(true);setRefreshError('');try{client.setQueryData(marketScanKey(q),await backend.marketScanRefresh());}catch{setRefreshError('补采未完成，请查看覆盖状态');}finally{setBusy(false);}};

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from datetime import date
 from typing import Any
 
@@ -75,7 +76,13 @@ def test_validate_mode_reports_paths_and_renders_rules():
                risk=[{"when": "open", "conditions": [{"ind": "acct_drawdown_pct", "op": ">=", "value": 5, "offset": -1}],
                       "action": "reduce_to"},
                      {"conditions": [{"ind": "hold_days", "op": ">=", "value": 3}], "action": "sell_half"}])
-    paths = {e["path"] for e in validate_mode(bad)}
+    errors = validate_mode(bad)
+    paths = {e["path"] for e in errors}
+    # 校验提示里的仓位一律写百分比（配置里存的是总资产的十分之一）
+    said = {e["path"]: e["message"] for e in errors}
+    assert said["strategies[0].lot"].startswith("每只仓位必须大于 0%、不超过 100%")
+    assert said["tiers[0].weight"] == "这一档的仓位必须是 0% 到 100%" and said["risk[0].value"] == "减仓到的仓位必须是 0% 到 100%"
+    assert said["strategies"] == "各战法的预留仓位加起来是 120%，超过了 100%"
     assert {"strategies[0].tactic.name", "strategies[0].lot", "strategies[0].pick_cap", "strategies[0].gate.items[0].ind",
             "strategies[1].preset", "strategies", "tiers[0].weight", "tiers[0].conditions", "max_holdings", "max_per_theme",
             "take_order", "risk[0].when", "risk[0].value", "risk[0].conditions[0].offset", "risk[1].action"} <= paths
@@ -96,9 +103,23 @@ def test_validate_mode_reports_paths_and_renders_rules():
     assert n["strategies"][0]["id"] == "preset:first_board" and n["strategies"][0]["tactic"]["name"] == "首板"
     assert normalize_mode(n) == n
     text = "\n".join(render_mode_text(full))
-    for piece in ("【战法 1】首板（v3）", "每只 2 成", "涨停家数 ≥ 50 家 → 8 成", "都不满足 → 5 成", "最多同时持有 5 只",
+    for piece in ("【战法 1】首板（v3）", "每只 20%", "预留 10%", "涨停家数 ≥ 50 家 → 80%", "都不满足 → 50%", "最多同时持有 5 只",
                   "同题材最多 2 只", "各战法轮流各取一只", "账户自峰值回撤 ≥ 10%", "开盘全部卖出", "（已停用，不参与）"):
         assert piece in text, piece
+    # 减仓规则、固定仓位、小数仓位也是百分比；整段规则文字里不再有「几成」
+    cut = mode({"tactic": hold(), "lot": 2.5}, default_tier=4.5, max_per_stock=2.5, risk=[
+        {"when": "close", "conditions": [{"ind": "acct_bought_pct", "op": ">=", "value": 30}], "action": "reduce_to", "value": 3},
+        {"when": "intraday", "at": 1000, "conditions": [{"ind": "acct_day_pnl_pct", "op": "<=", "value": -2}], "action": "reduce_to", "value": 0.5}])
+    assert validate_mode(cut) == []
+    said = "\n".join(render_mode_text(cut))
+    for piece in ("每只 25%", "固定 45%", "单票不超过 25%", "今天买进的仓位 ≥ 30%", "把仓位减到 30% 以内", "当天仓位上限不超过 30%",
+                  "把仓位减到 5% 以内", "买入仓位上限不超过 5%"):
+        assert piece in said, piece
+    for said_text in (text, said):
+        assert not re.search(r"\d ?成(?!交|本)|几成|成数", said_text), said_text
+    # 旧的账户读数「今天买成的成数」已经换成百分比的「今天买进的仓位」：引擎不再认旧名字（服务端读模式库时换成新写法）
+    old = mode({"tactic": hold()}, risk=[{"when": "close", "conditions": [{"ind": "acct_bought_tenths", "op": ">=", "value": 3}], "action": "no_new"}])
+    assert any(e["path"] == "risk[0].conditions[0].ind" for e in validate_mode(old))
 
 
 def test_account_and_holding_indicators_are_in_the_catalog():
@@ -125,7 +146,7 @@ def test_slots_per_stock_cap_crowded_and_slot_full():
     assert (f["crowded"], f["slot_full"], f["counted"]) == (2, 1, 2)
     assert report["position_impact"]["slot_full"] == 1 and report["position_impact"]["crowded"] == 2
     a = by_code(report, "600001")
-    # 每只想买 5 成，单票上限 2 成 = 20000 元；买入价 11，整手
+    # 每只想买 50%，单票上限 20% = 20000 元；买入价 11，整手
     assert a["shares"] == 1800 and a["amount"] == pytest.approx(1800 * 11 * 1.00001, rel=1e-4)
     assert a["position_pct"] <= 20.0 and (a["buy_date"], a["sell_date"]) == (D[2], D[5])
     assert a["strategy_name"] == "测试战法" and a["exit_reason"] == "到期卖出"
@@ -150,7 +171,7 @@ def test_theme_cap_only_on_days_with_reason_snapshot():
 # ── 仓位档位 ──
 
 def test_position_tier_switches_by_market_condition():
-    # 第 1 天 3 家涨停 → 次日 0 成（空仓未买）；第 4 天 1 家涨停 → 次日 4 成，每只按 2 只等分 = 2 成
+    # 第 1 天 3 家涨停 → 次日 0%（空仓未买）；第 4 天 1 家涨停 → 次日 40%，每只按 2 只等分 = 20%
     stocks = {"600001": {1: "zt", 4: "zt"}, "600002": {1: "zt"}, "600003": {1: "zt"}}
     days = days_of(9, stocks)
     m = mode({"tactic": hold(1), "lot": "equal"}, max_holdings=2, default_tier=4,
@@ -160,7 +181,7 @@ def test_position_tier_switches_by_market_condition():
     assert [st[f"60000{i}@{D[1][-5:]}#0"] for i in (1, 2, 3)] == ["no_open"] * 3
     assert st[f"600001@{D[4][-5:]}#0"] == "counted"
     bought = next(s for s in report["samples"] if s["status"] == "counted")
-    assert bought["shares"] == 1600 and bought["position_pct"] == pytest.approx(19.36, abs=0.1)   # 4 成 ÷ 2 只 = 2 成，买入价 12.1
+    assert bought["shares"] == 1600 and bought["position_pct"] == pytest.approx(19.36, abs=0.1)   # 40% ÷ 2 只 = 20%，买入价 12.1
     caps = {p["date"]: p["cap"] for p in report["curve"]}
     assert caps[D[2]] == 0 and caps[D[5]] == 4 and caps[D[1]] == 4
     assert funnel(report)["no_open"] == 3 and report["position_impact"]["no_open"] == 3
@@ -169,7 +190,7 @@ def test_position_tier_switches_by_market_condition():
 # ── 预留 ──
 
 def test_reserve_keeps_room_for_the_other_strategy():
-    # 甲（涨停）每只 3 成，乙（炸板）预留 5 成：甲最多只能用到 5 成 —— 第一只 3 成，第二只只剩 2 成，第三只额度不足
+    # 甲（涨停）每只 30%，乙（炸板）预留 50%：甲最多只能用到 50% —— 第一只 30%，第二只只剩 20%，第三只额度不足
     stocks = {"600001": {1: "zt"}, "600002": {1: "zt"}, "600003": {1: "zt"}, "600004": {3: "zb"}}
     days = days_of(9, stocks, amounts={"600001": 3e8, "600002": 2e8, "600003": 1e8})
     a = {"tactic": hold(5, name="甲"), "lot": 3}
@@ -223,7 +244,7 @@ def test_risk_clear_all_sells_everything_next_open():
 
 
 def test_risk_reduce_to_sells_worst_first_and_caps_position():
-    # 三只各 3 成；第 3 天 600002 跌 4.5%，账户当日亏 1% 以上 → 次日开盘减到 6.1 成以内：只卖浮亏最多的 600002
+    # 三只各 30%；第 3 天 600002 跌 4.5%，账户当日亏 1% 以上 → 次日开盘减到 61% 以内：只卖浮亏最多的 600002
     stocks = {"600001": {1: "zt"}, "600002": {1: "zt", 3: (11.0, 11.0, 10.4, 10.5)}, "600003": {1: "zt"},
               "600004": {3: "zt"}}
     days = days_of(10, stocks, amounts={"600001": 3e8, "600002": 2e8, "600003": 1e8})
@@ -237,7 +258,7 @@ def test_risk_reduce_to_sells_worst_first_and_caps_position():
     curve = {p["date"]: p for p in report["curve"]}
     assert curve[D[4]]["cap"] == 6.1 and curve[D[4]]["position_pct"] <= 61 and curve[D[4]]["holdings"] == 2
     assert curve[D[3]]["cap"] == 10 and curve[D[5]]["cap"] == 10
-    # 减仓当天仓位上限 6.1 成、已占约 6 成：新信号额度不足
+    # 减仓当天仓位上限 61%、已占约 60%：新信号额度不足
     assert by_code(report, "600004")["status"] == "no_quota"
 
 
@@ -311,12 +332,12 @@ def test_no_quota_when_one_lot_does_not_fit_and_market_blocks_come_first():
     days = days_of(6, stocks, start_price=10.0)
     small = run(days, mode({"tactic": hold(1), "lot": 2}), capital=10_000)
     st = {s["code"]: s["status"] for s in small["samples"]}
-    # 1 万元的 2 成 = 2000 元：主板 11 元买得起 100 股；科创板 12 元最少 200 股要 2400 元，额度不足
+    # 1 万元的 20% = 2000 元：主板 11 元买得起 100 股；科创板 12 元最少 200 股要 2400 元，额度不足
     assert st == {"600001": "counted", "688001": "no_quota", "600003": "halted", "600004": "limit_open"}
     assert by_code(small, "600001")["shares"] == 100
     f = funnel(small)
     assert (f["no_quota"], f["halted"], f["limit_open"]) == (1, 1, 1)
-    # 现金不够也是额度不足：每只 6 成，第二只只剩 4 成现金，仍然买得进 4 成；第三只没钱了
+    # 现金不够也是额度不足：每只 60%，第二只只剩 40% 现金，仍然买得进 40%；第三只没钱了
     three = days_of(6, {"600001": {1: "zt"}, "600002": {1: "zt"}, "600003": {1: "zt"}},
                     amounts={"600001": 3e8, "600002": 2e8, "600003": 1e8})
     cash = run(three, mode({"tactic": hold(1), "lot": 6}))
@@ -541,7 +562,9 @@ def test_plan_says_why_not_opening_and_marks_forced_sells():
     assert [(s["code"], s["status"]) for s in after["skipped_today"]] == [("600002", "no_open")]
     assert after["holdings"] == [] and after["plan"]["open"]
     zero = book_days(mode(default_tier=0), days[:3], D[0], config=FREE, capital=100_000)["sim"]["plan"]
-    assert not zero["open"] and "0 成" in zero["open_reason"]
+    assert not zero["open"] and zero["open_reason"] == "仓位档位是 0%（默认档）"
+    # 正常开仓的原因、流水里的风控说明都写百分比
+    assert after["plan"]["open_reason"] == "仓位上限 100%（默认档）"
 
 
 # ── 落盘的面板 + CLI ──
@@ -766,4 +789,14 @@ def test_recent_plan_snapshots_are_as_of_that_day_and_explain_empty_signals():
         if i == 3:
             assert row["taken"] == 1 and not row["reason"]
         else:
-            assert "择时未通过" in row["reason"] and "实际 0" in row["reason"] and row["taken"] == 0
+            assert "择时未通过" in row["reason"] and "（实际 0 家）" in row["reason"] and row["taken"] == 0
+
+
+def test_screening_reason_writes_readings_in_plain_words():
+    """择时没过的「实际多少」和今日入选同一种写法：档位写中文名，比例两位小数带 %，家数带单位，缺数据写明缺数据。"""
+    timing = {"mode": "all", "items": [{"ind": "day_type", "op": "is", "value": "broad_up"}, {"ind": "zb_rate", "op": "<", "value": 0},
+                                       {"ind": "zt_count", "op": ">=", "value": 9}, {"ind": "prev_top_dt", "op": "is", "value": True}]}
+    days = days_of(6, {"600011": {4: "zt"}, "600012": {5: "zb"}, "600013": {5: "zb"}, "600014": {5: "zt"}})
+    row = book_days(mode({"tactic": hold(timing=timing)}), days, D[0])["sim"]["plan"]["screening"][0]
+    assert row["reason"] == ("择时未通过 · 当日行情 为 普涨（实际 普跌），炸板率 < 0%（实际 66.67%），涨停家数 ≥ 9 家（实际 1 家），"
+                             "昨日最高板是否跌停：是（实际 缺数据）")

@@ -4,33 +4,44 @@ import assert from "node:assert/strict";
 import { createElement } from "react";
 import { withRenderer, textOf } from "./helpers/render.ts";
 
-async function page(r: any, path: string, file: string, name: string, routePath?: string) {
+async function pageHtml(r: any, path: string, file: string, name: string, routePath?: string) {
   const { MemoryRouter, Routes, Route } = await r.load("react-router-dom");
   const { AiPageProvider } = await r.load("/src/core/ai/pageContext.tsx");
   const mod = await r.load(file);
   const el = routePath
     ? createElement(Routes, null, createElement(Route, { path: routePath, element: createElement(mod[name]) }))
     : createElement(mod[name]);
-  return textOf(r.html(() => createElement(MemoryRouter, { initialEntries: [path] }, createElement(AiPageProvider, null, el)), {}));
+  return r.html(() => createElement(MemoryRouter, { initialEntries: [path] }, createElement(AiPageProvider, null, el)), {});
 }
+const page = async (...a: Parameters<typeof pageHtml>) => textOf(await pageHtml(...a));
 
-test("产业链：板块页左侧列全部板块，右侧是研究步骤；AI 算力写明 GPU 租金信号已撤", async () => {
+test("产业链：板块页左侧列全部板块，右侧默认是盘面；研究提示词是第三个页签；旧的信号链接写明 GPU 租金已撤", async () => {
   await withRenderer(async (r) => {
-    const steps = await page(r, "/sectors/hbm", "/src/verticals/finance/pages/SectorDetail.tsx", "SectorDetail", "/sectors/:key");
-    assert.match(steps, /产业链/);
-    assert.match(steps, /人形机器人.*AI 算力.*HBM/, "左侧列出全部板块");
-    assert.match(steps, /研究步骤.*读研报.*技术代际.*周期温度计/);
+    const file = "/src/verticals/finance/pages/SectorDetail.tsx";
+    const board = await page(r, "/sectors/hbm", file, "SectorDetail", "/sectors/:key");
+    assert.match(board, /产业链/);
+    assert.match(board, /人形机器人.*AI 算力.*HBM/, "左侧列出全部板块");
+    assert.match(board, /盘面 海外产业线索 研究提示词/, "三个页签，盘面在最前");
+    assert.match(board, /正在读取HBM的盘面/, "读数没到先说在读，不摆 0");
+    assert.doesNotMatch(board, /查看完整提示词/, "默认不是提示词");
+    assert.doesNotMatch(board, /热门|已核实环节|产业信号/, "写死的热门、重复的环节行、撤掉的信号都不常驻");
+
+    const steps = await page(r, "/sectors/hbm?view=steps", file, "SectorDetail", "/sectors/:key");
+    // 每条链都是真链接（能新窗口打开）；换一条链时留在当前页签
+    assert.match(await pageHtml(r, "/sectors/hbm", file, "SectorDetail", "/sectors/:key"), /href="\/sectors\/pcb"/);
+    assert.match(await pageHtml(r, "/sectors/hbm?view=steps", file, "SectorDetail", "/sectors/:key"), /href="\/sectors\/pcb\?view=steps"/);
+    assert.match(steps, /读研报.*技术代际.*周期温度计/);
     assert.equal(steps.match(/查看完整提示词/g)?.length, 1, "只有当前步骤展开提示词");
     assert.equal(steps.match(/复制/g)?.length, 1, "所有步骤共享一组操作");
-    assert.doesNotMatch(steps, /产业信号/, "别的板块不提撤掉的信号");
+    assert.doesNotMatch(steps, /正在读取HBM的盘面/);
 
-    // 旧链接 ?view=signal 落回研究步骤，并写明 GPU 租金为什么撤掉
-    const signal = await page(r, "/sectors/ai-computing?view=signal", "/src/verticals/finance/pages/SectorDetail.tsx", "SectorDetail", "/sectors/:key");
-    assert.match(signal, /查看完整提示词/);
+    // 旧链接 ?view=signal 落到盘面，并写明 GPU 租金为什么撤掉；平时不提
+    const signal = await page(r, "/sectors/ai-computing?view=signal", file, "SectorDetail", "/sectors/:key");
+    assert.match(signal, /正在读取AI 算力的盘面/);
     assert.match(signal, /「产业信号 · GPU 租金」已撤.*500\.farm.*Kalshi/);
-    assert.doesNotMatch(signal, /正在取数据/, "不再去取 GPU 租金");
+    assert.doesNotMatch(await page(r, "/sectors/ai-computing", file, "SectorDetail", "/sectors/:key"), /产业信号/);
 
-    const missing = await page(r, "/sectors/nope", "/src/verticals/finance/pages/SectorDetail.tsx", "SectorDetail", "/sectors/:key");
+    const missing = await page(r, "/sectors/nope", file, "SectorDetail", "/sectors/:key");
     assert.match(missing, /没有这个板块/);
   });
 });
@@ -62,28 +73,24 @@ test("模式一级：交易模式与战法共用一页，页头一句话说明�
   });
 });
 
-test("资料库：研报资料和研究记录挂同一排子导航；研报页首屏是列表读取状态，上传收进顶栏按钮", async () => {
+test("资料库：研报页首屏是列表读取状态，上传收进顶栏按钮；研究记录是任务中心里的一个页签", async () => {
   await withRenderer(async (r) => {
     const { MemoryRouter } = await r.load("react-router-dom");
     const { WorkspaceNavigation } = await r.load("/src/verticals/finance/components/WorkspaceNavigation.tsx");
-    for (const path of ["/notes", "/my-reports"]) {
-      const nav = textOf(r.html(() => createElement(MemoryRouter, { initialEntries: [path] }, createElement(WorkspaceNavigation)), {}));
-      assert.match(nav, /研报资料.*研究记录/);
-    }
-    for (const path of ["/modes", "/modes/tactics", "/backtest", "/observations"]) {
+    for (const path of ["/notes", "/my-reports", "/modes", "/modes/tactics", "/backtest", "/observations"]) {
       const none = textOf(r.html(() => createElement(MemoryRouter, { initialEntries: [path] }, createElement(WorkspaceNavigation)), {}));
-      assert.equal(none, "", `${path}：模式那排子导航删了，侧栏「模式」一级已经列全`);
+      assert.equal(none, "", `${path} 不挂子导航`);
     }
 
     const reports = await page(r, "/my-reports", "/src/verticals/finance/pages/MyReports.tsx", "MyReports");
-    assert.match(reports, /研报资料/);
+    assert.match(reports, /^资料库/);
     assert.match(reports, /上传研报/);
     assert.match(reports, /材料任务/);
     assert.doesNotMatch(reports, /开始任务/, "没勾选资料时材料任务只占一行");
     assert.match(reports, /正在读取本地资料库/);
 
     const notes = await page(r, "/notes", "/src/verticals/finance/pages/Notes.tsx", "Notes");
-    assert.match(notes, /研究记录/);
+    assert.match(notes, /^任务中心 .*任务 研究记录/, "和任务共用一个页头");
     assert.match(notes, /正在同步研究记录/);
   });
 });

@@ -1,11 +1,12 @@
-// 他看完一只票的样子：一句话、K 线上圈出来的地方、按他的顺序一步步看、对上哪张打法、等什么和什么时候划掉。
+// 他看完一只票的样子：这票对不对他的路和它在他眼里的身份、一句话、他这会儿对大盘的态度、看完之后这票怎么走的、
+// K 线上圈出来的地方、按他的顺序一步步看（只看票自己的那几步）、对上哪张打法、等什么和什么时候划掉。
 import { useEffect, useRef, useState } from 'react';
 import { StockLink } from '@/components/StockLink';
 import { signClass } from '@/components/ui/numFormat';
 import { Prose } from '@/components/mentorParts';
 import { shortModeTitle } from '@/lib/mentorJournal';
 import type { StockTakeEntry, TakeBar } from '@/lib/mentorWorld';
-import { AppetiteMark, Spoken, when } from './parts';
+import { AfterNote, AppetiteMark, Footnotes, Spoken, StanceNote, when } from './parts';
 
 export function MarkedChart({ bars, marks }: { bars: TakeBar[]; marks: { date: string; note: string }[] }) {
   const box = useRef<HTMLDivElement>(null), [width, setWidth] = useState(760), [on, setOn] = useState<number | null>(null);
@@ -41,7 +42,7 @@ export function MarkedChart({ bars, marks }: { bars: TakeBar[]; marks: { date: s
 }
 
 const yi = (n: number) => `${n > 0 ? '+' : ''}${(n / 1e8).toFixed(2)} 亿`;
-export function StockTakeView({ entry, modes }: { entry: StockTakeEntry; modes?: { id: string; title: string }[] }) {
+export function StockTakeView({ entry, modes, name = '他' }: { entry: StockTakeEntry; modes?: { id: string; title: string; side?: 'attack' | 'defend' }[]; name?: string }) {
   const t = entry.take, ctx = { flagged: new Set(entry.unverified), date: entry.date };
   const last = entry.bars.at(-1), prev = entry.bars.at(-2), change = last && prev ? (last.close / prev.close - 1) * 100 : null;
   const title = (id: string) => shortModeTitle(modes?.find(m => m.id === id)?.title ?? '');
@@ -50,18 +51,19 @@ export function StockTakeView({ entry, modes }: { entry: StockTakeEntry; modes?:
       <div><StockLink code={entry.symbol} name={entry.name} meta={{ name: entry.name, date: entry.date }}/><span className="num mx-dim">{entry.symbol}</span>
         {last && <b className={'num ' + signClass(change ?? 0)}>{last.close.toFixed(2)}{change != null && ` ${change > 0 ? '+' : ''}${change.toFixed(2)}%`}</b>}
         <span className="mx-dim">{when(entry)}</span></div>
-      <AppetiteMark value={entry.appetite} big/>
+      <div className="mx-take-verdict">{t.role && <span>{t.role}</span>}<AppetiteMark value={entry.appetite} big/></div>
     </header>
     {entry.question && <p className="mx-asked">你问：{entry.question}</p>}
     <p className="mx-take-line"><Spoken text={t.line}/></p>
+    {(entry.stance || entry.after) && <div className="mx-take-side">{entry.stance && <StanceNote name={name} stance={entry.stance}/>}{entry.after && <AfterNote after={entry.after} label="看完之后"/>}</div>}
     <p className="mx-take-talk"><Prose text={t.talk} ctx={ctx}/></p>
     <MarkedChart bars={entry.bars} marks={t.marks}/>
     <ol className="mx-eyes" aria-label="他按自己的顺序看">{t.eyes.map((e, i) => <li key={i} data-ok={e.ok} style={{ animationDelay: .2 + i * .22 + 's' }}>
       <span className="mx-eye-ok">{e.ok}</span><h4>{e.step}</h4><p className="mx-eye-see"><Prose text={e.see} ctx={ctx}/></p><p className="mx-eye-say">{e.say}</p></li>)}</ol>
     <div className="mx-two"><div data-v="want"><h4>他要看到</h4><p><Prose text={t.want} ctx={ctx}/></p></div><div data-v="drop"><h4>看到就划掉</h4><p><Prose text={t.drop} ctx={ctx}/></p></div></div>
-    {t.modes.length > 0 && <ul className="mx-fits">{t.modes.map(m => title(m.modeId) && <li key={m.modeId} data-fit={m.fit}><b>{title(m.modeId)}</b><span>{m.fit}</span><p>{m.why}</p></li>)}</ul>}
+    {t.modes.length > 0 && <ul className="mx-fits">{t.modes.map(m => title(m.modeId) && <li key={m.modeId} data-fit={m.fit}><b>{title(m.modeId)}{modes?.find(x => x.id === m.modeId)?.side === 'defend' && <i>防守</i>}</b><span>{m.fit}</span><p>{m.why}</p></li>)}</ul>}
     {t.like && <p className="mx-like"><b>想起以前一笔</b><span className="num">{t.like.date}</span> {t.like.stock}：{t.like.why}</p>}
     {!!entry.ownSeats?.length && <p className="mx-like"><b>市场公认的他的席位上过这只票</b>{entry.ownSeats.slice(0, 3).map(s => `${s.date.slice(5)} ${s.net == null ? '净额没披露' : '净额 ' + yi(s.net)}`).join('；')}。席位归属是市场说法，交易所没有披露。</p>}
-    {(entry.unverified.length > 0 || entry.gaps.length > 0) && <p className="mx-dim mx-small">{entry.unverified.length > 0 && `画虚线的数字没在当天资料里对上：${entry.unverified.join('、')}。`}{entry.gaps.length > 0 && `这次没取到：${entry.gaps.join('；')}`}</p>}
+    <Footnotes unverified={entry.unverified} gaps={entry.gaps}/>
   </article>;
 }

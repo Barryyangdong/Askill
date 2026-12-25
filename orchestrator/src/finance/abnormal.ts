@@ -21,9 +21,10 @@
  *   - 基金、债券、B 股、港股、美股:不适用这套股票标准,或基准不同。
  */
 import { localClock } from "../notify.ts";
-import { fetchEndpoint, ledgerList, ServiceError, type ServiceContext } from "../service.ts";
+import { ledgerList, ServiceError, type ServiceContext } from "../service.ts";
 import { readRawDoc } from "./candidates.ts";
 import { isCnFundOrBond, quoteNames } from "./events.ts";
+import { agedNote, handFetch, STILL_FETCHING } from "./hand_fetch.ts";
 import { SCHEDULE_TZ, failedNote, pool, quoteCodeOf } from "./schedule.ts";
 
 export type Board = "sh_main" | "star" | "sz_main" | "chinext" | "bse";
@@ -119,10 +120,10 @@ export function proximity(stock: Bar[], index: Bar[], rule: BoardRule, opts: { l
     const resumed = idxDates[p - 1] !== prev.date;
     rows.push({ date: cur.date, close: cur.close, prev: prev.close, idx: index[p]!.close, idxPrev: index[p - 1]!.close, resumed });
   }
-  if (idxMissing) notes.push(`${rule.index.label}缺 ${idxMissing} 个交易日的数据,缺的那几天和紧接着的一天不算`);
+  if (idxMissing) notes.push(`${rule.index.label}缺 ${idxMissing} 个交易日的数据，缺的那几天和紧接着的一天不算`);
   // rows[k] 对应 stock[k+1];上市前 noLimitDays 个交易日(stock[0..n-1])不纳入 ⇒ 区间最早从 stock[n] 开始
   const firstStart = opts.listedInRange ? Math.max(0, rule.noLimitDays - 1) : 0;
-  if (opts.listedInRange) notes.push(`上市不久,上市后前 ${rule.noLimitDays} 个交易日没有涨跌幅限制,不算`);
+  if (opts.listedInRange) notes.push(`上市不久，上市后前 ${rule.noLimitDays} 个交易日没有涨跌幅限制，不算`);
 
   const cum = (a: number, t: number) => {
     const s = rows[a]!;
@@ -182,22 +183,22 @@ export function proximity(stock: Bar[], index: Bar[], rule: BoardRule, opts: { l
 
     if (abnDir) {
       const v = abnDir === "up" ? a3.up! : a3.down!;
-      triggers.push({ t, date: row.date, kind: "abnormal", dir: abnDir, why: `3 个交易日内累计偏离 ${sign(v)}%(标准 ±${rule.abn}%)` });
+      triggers.push({ t, date: row.date, kind: "abnormal", dir: abnDir, why: `3 个交易日内累计偏离 ${sign(v)}%（标准 ±${rule.abn}%）` });
       abnHits.push({ t, dir: abnDir });
       abnStart = t + 1;
     }
     const sevWhy: string[] = [];
     if (countDir) sevWhy.push(`10 个交易日内第 ${rule.count} 次${countDir === "up" ? "向上" : "向下"}异常波动`);
-    if (s10Dir) sevWhy.push(`10 个交易日内累计偏离 ${sign(s10Dir === "up" ? s10.up! : s10.down!)}%(标准 ${sign(rule.sev10[0])}% / ${rule.sev10[1]}%)`);
-    if (s30Dir) sevWhy.push(`30 个交易日内累计偏离 ${sign(s30Dir === "up" ? s30.up! : s30.down!)}%(标准 ${sign(rule.sev30[0])}% / ${rule.sev30[1]}%)`);
+    if (s10Dir) sevWhy.push(`10 个交易日内累计偏离 ${sign(s10Dir === "up" ? s10.up! : s10.down!)}%（标准 ${sign(rule.sev10[0])}% / ${rule.sev10[1]}%）`);
+    if (s30Dir) sevWhy.push(`30 个交易日内累计偏离 ${sign(s30Dir === "up" ? s30.up! : s30.down!)}%（标准 ${sign(rule.sev30[0])}% / ${rule.sev30[1]}%）`);
     if (sevWhy.length) {
-      triggers.push({ t, date: row.date, kind: "severe", dir: (countDir ?? s10Dir ?? s30Dir)!, why: sevWhy.join(";") });
+      triggers.push({ t, date: row.date, kind: "severe", dir: (countDir ?? s10Dir ?? s30Dir)!, why: sevWhy.join("；") });
       sevStart = t + 1;
     }
   }
   if (!last) return { error: opts.listedInRange && rows.length <= firstStart ? `上市后前 ${rule.noLimitDays} 个交易日不纳入计算` : "能算的交易日不够" };
   const firstUsable = rows.findIndex((r, k) => r && k >= firstStart);
-  if (rows.length - firstUsable < 30) notes.push(`能算的只有 ${rows.length - firstUsable} 个交易日,30 日那条按已有的天数算`);
+  if (rows.length - firstUsable < 30) notes.push(`能算的只有 ${rows.length - firstUsable} 个交易日，30 日那条按已有的天数算`);
   const recentFrom = last.t - 29;
   return {
     as_of: rows[last.t]!.date,
@@ -247,7 +248,7 @@ const INDEX_COUNT = 100;
 const CONCURRENCY = 4;
 /** 盘中 K 线会变:缓存最多用 10 分钟 */
 const MAX_AGE_MS = 10 * 60 * 1000;
-export const RULE_SOURCE = "上交所 / 深交所 / 北交所《交易规则》(2026 年修订,2026-07-06 起施行)";
+export const RULE_SOURCE = "上交所 / 深交所 / 北交所《交易规则》（2026 年修订，2026-07-06 起施行）";
 
 interface Env { status?: string; evidence?: { raw_ref?: unknown }[]; reason?: string }
 
@@ -284,22 +285,24 @@ export async function abnormalWatch(ctx: ServiceContext, query: Record<string, s
   const funds = list.filter((m) => /^\d{6}$/.test(m.symbol) && isCnFundOrBond(m.symbol));
   const bShares = list.filter((m) => /^\d{6}$/.test(m.symbol) && !isCnFundOrBond(m.symbol) && boardOf(m.symbol) === null);
   let stocks = list.filter((m) => /^\d{6}$/.test(m.symbol) && boardOf(m.symbol) !== null);
-  if (other.length) gaps.push(`港股 / 美股 ${other.slice(0, 8).map(label).join("、")}${other.length > 8 ? ` 等 ${other.length} 只` : ""}:不适用 A 股的异常波动标准`);
-  if (funds.length) gaps.push(`基金 / 债券 ${funds.slice(0, 8).map(label).join("、")}${funds.length > 8 ? ` 等 ${funds.length} 只` : ""}:不适用股票的异常波动标准,没算`);
-  if (bShares.length) gaps.push(`${bShares.map(label).join("、")}:B 股或无法识别的代码,没算`);
-  if (stocks.length > ABN_MAX) { gaps.push(`只算了前 ${ABN_MAX} 只 A 股,另有 ${stocks.length - ABN_MAX} 只没算`); stocks = stocks.slice(0, ABN_MAX); }
+  if (other.length) gaps.push(`港股 / 美股 ${other.slice(0, 8).map(label).join("、")}${other.length > 8 ? ` 等 ${other.length} 只` : ""}：不适用 A 股的异常波动标准`);
+  if (funds.length) gaps.push(`基金 / 债券 ${funds.slice(0, 8).map(label).join("、")}${funds.length > 8 ? ` 等 ${funds.length} 只` : ""}：不适用股票的异常波动标准，没算`);
+  if (bShares.length) gaps.push(`${bShares.map(label).join("、")}：B 股或无法识别的代码，没算`);
+  if (stocks.length > ABN_MAX) { gaps.push(`只算了前 ${ABN_MAX} 只 A 股，另有 ${stocks.length - ABN_MAX} 只没算`); stocks = stocks.slice(0, ABN_MAX); }
   if (stocks.some((m) => { const b = boardOf(m.symbol); return b === "sh_main" || b === "sz_main"; })) {
-    gaps.push("沪深主板「换手率放大 30 倍且累计换手 20%」这一条没算:日 K 里没有换手率");
+    gaps.push("沪深主板「换手率放大 30 倍且累计换手 20%」这一条没算：日 K 里没有换手率");
   }
 
-  const fetchedAt: string[] = [];
+  const fetchedAt: string[] = [], late: string[] = [];
   let cached = false;
   const kline = async (code: string): Promise<{ bars: Bar[]; note: string }> => {
     try {
-      const r = await fetchEndpoint(ctx, { endpoint: "tx_kline", symbol: code, args: { count: code.length > 6 ? INDEX_COUNT : KLINE_COUNT }, consistency, signal });
+      // 页面请求里手上有就先用,旧了、没有的后台取(定时提醒、「重新取」照旧等取完)
+      const r = await handFetch(ctx, { endpoint: "tx_kline", symbol: code, args: { count: code.length > 6 ? INDEX_COUNT : KLINE_COUNT }, consistency, signal });
       const env = r.envelope as Env;
       if (env?.status === "failed") return { bars: [], note: failedNote(env) };
       fetchedAt.push(r.fetched_at);
+      if (r.late !== undefined) late.push(agedNote(r));
       cached ||= r.cached;
       return { bars: klineBars(ctx, env, r.out_dir), note: "" };
     } catch (e) {
@@ -316,24 +319,30 @@ export async function abnormalWatch(ctx: ServiceContext, query: Record<string, s
     if (!got.bars.length) gaps.push(`${BOARD_RULES[b].index.label}没取到${got.note ? `(${got.note})` : ""},${BOARD_RULES[b].label}的都没算`);
   }
 
-  // 台账里没写名字的用一次批量行情补
+  // 台账里没写名字的先查名字表,查不到的用一次批量行情补
+  if (stocks.some((m) => !m.name)) {
+    const known = (await import("./symbol_index.ts")).knownNames(ctx);
+    for (const m of stocks) m.name ||= known(m.symbol);
+  }
   const nameless = stocks.filter((m) => !m.name);
   if (nameless.length) {
-    const r = await fetchEndpoint(ctx, { endpoint: "tx_quotes_batch", args: { codes: nameless.slice(0, 50).map((m) => quoteCodeOf(m.symbol)) }, signal }).catch(() => undefined);
+    const r = await handFetch(ctx, { endpoint: "tx_quotes_batch", args: { codes: nameless.slice(0, 50).map((m) => quoteCodeOf(m.symbol)) }, signal }).catch(() => undefined);
     const names = r ? quoteNames(r.envelope) : new Map<string, string>();
     for (const m of nameless) m.name = names.get(m.symbol) ?? "";
   }
 
   const failed: string[] = [];
+  let fetching = 0;
   const reasons = new Set<string>();
   const rows = await pool(stocks, CONCURRENCY, async (m): Promise<AbnormalRow> => {
     const board = boardOf(m.symbol)!;
     const rule = BOARD_RULES[board];
     const base = { symbol: m.symbol, name: m.name, board, board_label: rule.label, index_label: rule.index.label };
     const idx = indexBars.get(board)!;
-    if (!idx.bars.length) return { ...base, result: null, skipped: `${rule.index.label}没取到` };
+    if (!idx.bars.length) return { ...base, result: null, skipped: idx.note === STILL_FETCHING ? `${rule.index.label}正在取,取到就算出来` : `${rule.index.label}没取到` };
     if (/退$|^退市/.test(m.name.replace(/\s/g, ""))) return { ...base, result: null, skipped: "退市整理期不纳入计算" };
     const got = await kline(m.symbol);
+    if (!got.bars.length && got.note === STILL_FETCHING) { fetching++; return { ...base, result: null, skipped: "日 K 正在取,取到就算出来" }; }
     if (!got.bars.length) { failed.push(m.symbol); if (got.note) reasons.add(got.note); return { ...base, result: null, skipped: "日 K 没取到" }; }
     // 拿到的根数比要的少、又晚于指数开头 ⇒ 第一根是上市首日(也可能是长期停牌后复牌,一并按上市处理并写明)
     const listedInRange = got.bars.length < KLINE_COUNT && got.bars[0]!.date > (idx.bars[0]?.date ?? "");
@@ -342,13 +351,15 @@ export async function abnormalWatch(ctx: ServiceContext, query: Record<string, s
     return { ...base, result: res, skipped: null };
   });
   if (signal.aborted) throw signal.reason ?? new Error("aborted");
+  if (fetching) gaps.push(`${fetching} 只的日 K 正在取,取到就算出来`);
+  if (late.length) gaps.push(`${late.length} 份日 K ${late.sort()[0]}`);
   if (failed.length) gaps.push(`日 K 没取到 ${failed.length} 只${reasons.size ? `(${[...reasons].join(";")})` : ""}`);
 
   const asOf = rows.map((r) => r.result?.as_of ?? "").filter(Boolean).sort().pop() ?? null;
   const clock = localClock(now, SCHEDULE_TZ);
   const intraday = asOf === clock.day && clock.hm < "15:00";
   const stale = rows.filter((r) => r.result && asOf && r.result.as_of < asOf);
-  if (stale.length) gaps.push(`${stale.map((r) => label(r)).slice(0, 8).join("、")}的最新日 K 早于 ${asOf}(可能停牌),按它自己的最后一个交易日算`);
+  if (stale.length) gaps.push(`${stale.map((r) => label(r)).slice(0, 8).join("、")}的最新日 K 早于 ${asOf}（可能停牌），按它自己的最后一个交易日算`);
   fetchedAt.sort();
   return {
     rows,
@@ -369,7 +380,7 @@ export async function abnormalWatch(ctx: ServiceContext, query: Record<string, s
 export function abnormalLines(res: AbnormalResult): string[] {
   const near = res.rows.filter((r) => r.result && r.result.level >= 0.7);
   if (!near.length) return [];
-  const lines = [`离交易所异常波动标准较近的(按规则推算,以交易所公告为准${res.intraday ? ";盘中按最新价估算" : ""}):`];
+  const lines = [`离交易所异常波动标准较近的（按规则推算，以交易所公告为准${res.intraday ? "；盘中按最新价估算" : ""}）：`];
   for (const r of near.slice(0, 8)) {
     const p = r.result!;
     const crits = [p.abnormal, p.severe10, p.severe30];
@@ -379,11 +390,11 @@ export function abnormalLines(res: AbnormalResult): string[] {
     // 只有盘中、且是最新那天才说「今天」;停牌的按它自己的最后一个交易日写日期
     const when = p.as_of === res.as_of && res.intraday ? "今天" : `${p.as_of} `;
     const what = hit.length
-      ? `${when}已达到:${hit.map((c) => `${c.days} 日 ${sign(c.reached === "up" ? c.up! : c.down!)}%`).join("、")}`
-      : `${near1.days} 日 ${showPair(near1)}(标准 ${limitText(near1)})`;
+      ? `${when}已达到：${hit.map((c) => `${c.days} 日 ${sign(c.reached === "up" ? c.up! : c.down!)}%`).join("、")}`
+      : `${near1.days} 日 ${showPair(near1)}（标准 ${limitText(near1)}）`;
     lines.push(`${r.name ? `${r.name} ` : ""}${r.symbol} ${what}`);
   }
-  if (near.length > 8) lines.push(`另有 ${near.length - 8} 只,见自选页`);
+  if (near.length > 8) lines.push(`另有 ${near.length - 8} 只，见自选页`);
   return lines;
 }
 

@@ -1,0 +1,43 @@
+/* 提醒发到哪：接入的几步、设置里的那张表、各页上的那一小句。扁平，只用线和留白。 */
+.nc-step { display: flex; align-items: baseline; gap: 8px; font-size: 12px; color: hsl(var(--text-3)); }
+.nc-step .num { color: hsl(var(--text-1)); font-weight: 600; }
+.nc-qr { display: grid; place-items: center; padding: 14px; border: 1px solid hsl(var(--line)); border-radius: 8px; background: #fff; transition: opacity var(--dur) var(--ease); }
+.nc-qr[data-dim] { opacity: .35; }
+/* 要能长按存图、识别：不受别处「不可选中、不弹菜单」的影响 */
+.nc-qr-img { display: block; -webkit-touch-callout: default; -webkit-user-select: auto; user-select: auto; }
+.nc-qr-wait { display: grid; place-items: center; width: 196px; height: 196px; color: #9aa0a6; }
+.nc-qr-wait svg { width: 20px; height: 20px; }
+.nc-status { display: flex; align-items: center; justify-content: center; gap: 6px; text-align: center; color: hsl(var(--text-1)); }
+.nc-status svg { width: 14px; height: 14px; flex: none; color: hsl(var(--text-3)); }
+.nc-guide { display: grid; gap: 10px; }
+.nc-guide li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; line-height: 21px; color: hsl(var(--text-1)); }
+.nc-guide li .num { display: grid; place-items: center; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%; background: hsl(var(--text-1) / .07); font-size: 11px; font-weight: 600; color: hsl(var(--text-2)); }
+.nc-why { display: grid; gap: 6px; padding-left: 16px; list-style: disc; font-size: 12px; line-height: 19px; color: hsl(var(--text-2)); }
+
+/* 设置里的「提醒发到哪」 */
+.nc-list { display: grid; }
+.nc-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 12px 0; border-top: 1px solid hsl(var(--line)); }
+.nc-row:first-child { border-top: 0; }
+.nc-row > div:first-child { min-width: 0; display: grid; gap: 2px; }
+.nc-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 14px; font-weight: 600; color: hsl(var(--text-1)); }
+.nc-name span { font-size: 12px; font-weight: 400; color: hsl(var(--text-3)); }
+.nc-line { font-size: 12px; line-height: 19px; color: hsl(var(--text-2)); }
+.nc-line[data-tone=warn] { color: hsl(var(--warn)); }
+.nc-line[data-tone=muted] { color: hsl(var(--text-3)); }
+.nc-acts { display: flex; align-items: center; gap: 4px; }
+.nc-note { grid-column: 1 / -1; font-size: 12px; line-height: 19px; color: hsl(var(--text-1)); }
+.nc-more { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 10px 0 2px; border-top: 1px solid hsl(var(--line)); font-size: 12px; color: hsl(var(--text-3)); }
+@media (max-width: 560px) {
+  .nc-row { grid-template-columns: minmax(0, 1fr); }
+  .nc-acts { justify-content: flex-start; flex-wrap: wrap; }
+}
+
+/* 各页上的那一小句 */
+.nc-chip { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 4px 9px; border: 1px solid transparent; border-radius: 6px; font-size: 12px; color: hsl(var(--text-2)); white-space: nowrap; transition: background-color var(--dur) var(--ease); }
+.nc-chip:hover { background: hsl(var(--text-1) / .06); }
+.nc-chip svg { width: 14px; height: 14px; flex: none; }
+.nc-chip[data-state=ok] { color: hsl(var(--accent)); background: hsl(var(--accent) / .08); }
+.nc-chip[data-state=attention] { color: hsl(var(--warn)); background: hsl(var(--warn) / .09); }
+/* 接在一句话后面的半句：行内的一个链接，不随所在页面给按钮定的最小高度变大 */
+button.nc-hint { display: inline; min-height: 0; padding: 0; font: inherit; color: hsl(var(--accent)); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: hsl(var(--accent) / .45); }
+button.nc-hint:hover { text-decoration-color: currentColor; }

@@ -36,7 +36,7 @@ export interface ThemePanelMeta {
 
 export interface ThemeChapterMeta { id: ThemeChapterId; title: string; short: string }
 export const THEME_CHAPTERS: ThemeChapterMeta[] = [
-  { id: "trend", title: "读数与走势", short: "走势" },
+  { id: "trend", title: "梯队与走势", short: "梯队" },
   { id: "members", title: "成分股", short: "成分" },
   { id: "drivers", title: "驱动线索", short: "驱动" },
   { id: "news", title: "题材消息", short: "消息" },
@@ -63,9 +63,10 @@ export const THEME_PANELS: ThemePanelMeta[] = [
   { id: "directory", title: "题材目录", scene: 1, grid: g(11, 2, 2, 1), priority: 3, feed: { at: "rail" }, flush: true },
   // 2 题材详情（所选题材）
   { id: "readings", title: "题材读数", scene: 2, grid: g(1, 1, 12, 1), priority: 1, feed: { at: "chapter", chapter: "trend" }, bare: true, flush: true, perTheme: true },
+  { id: "tiers", title: "梯队", scene: 2, grid: g(1, 3, 4, 1), priority: 1, feed: { at: "chapter", chapter: "trend" }, perTheme: true },
   { id: "chart", title: "走势对照", scene: 2, grid: g(1, 2, 7, 1), priority: 1, feed: { at: "chapter", chapter: "trend" }, perTheme: true },
   { id: "members", title: "成分股", scene: 2, grid: g(8, 2, 5, 2), priority: 1, feed: { at: "chapter", chapter: "members" }, flush: true, perTheme: true },
-  { id: "drivers", title: "驱动线索", scene: 2, grid: g(1, 3, 7, 1), priority: 2, feed: { at: "chapter", chapter: "drivers" }, perTheme: true },
+  { id: "drivers", title: "驱动线索", scene: 2, grid: g(5, 3, 3, 1), priority: 2, feed: { at: "chapter", chapter: "drivers" }, perTheme: true },
   // 3 消息与预期（所选题材）
   { id: "news", title: "题材消息", scene: 3, grid: g(1, 1, 7, 1), priority: 2, feed: { at: "chapter", chapter: "news" }, perTheme: true },
   { id: "outlook", title: "预期与实测", scene: 3, grid: g(8, 1, 5, 1), priority: 2, feed: { at: "chapter", chapter: "outlook" }, perTheme: true },
@@ -80,7 +81,7 @@ export interface ThemeOverviewTile { key: string; panel: string; column: string;
 export const THEME_OVERVIEW: ThemeOverviewTile[] = [
   { key: "ov-landscape", panel: "landscape", column: "1 / -1", row: "1", bare: true, flush: true },
   { key: "ov-rotation", panel: "rotation", column: "1 / span 5", row: "2 / span 2", flush: true },
-  { key: "ov-chart", panel: "chart", column: "6 / span 4", row: "2" },
+  { key: "ov-tiers", panel: "tiers", column: "6 / span 4", row: "2" },
   { key: "ov-strength", panel: "strength", column: "10 / span 3", row: "2", flush: true },
   { key: "ov-members", panel: "members", column: "6 / span 7", row: "3", flush: true },
 ];

@@ -91,7 +91,8 @@
 .mc-search { display:flex; gap:7px; align-items:center; min-width:0; padding:6px 10px; border-radius:9px; border:1px solid var(--mw-line); background:var(--mw-surface); color:var(--mw-muted) }
 .mc-search:focus-within { border-color:var(--mw-brand) }
 .mc-search input { width:150px; min-width:0; border:0; box-shadow:none; background:none; outline:none; color:var(--mw-ink); font-size:13px }
-.mc-pickgrid { gap:8px; max-height:max(13rem,min(42dvh,25rem)); overflow-y:auto; padding:2px; scrollbar-width:thin }
+/* 行高按内容定：盒子有高度上限时，自动行会被压回卡片的最小高度，卡片里多出来的那行读数就叠到下一行上 */
+.mc-pickgrid { gap:8px; grid-auto-rows:max-content; max-height:max(13rem,min(48dvh,29rem)); overflow-y:auto; padding:2px; scrollbar-width:thin }
 .mc-pickgrid button { display:flex; align-items:center; gap:7px; min-height:48px; min-width:0; padding:8px 10px; background:var(--mw-surface);
   border-radius:9px; border:1px solid var(--mw-line); text-align:left; font-weight:500; color:var(--mw-ink) }
 .mc-pickgrid button > span:nth-child(2) { flex:1; min-width:0 }
@@ -99,7 +100,7 @@
 .mc-pickgrid button[aria-pressed=true] > svg { color:inherit }
 .mc-pickgrid button:is([aria-pressed=true],:enabled:hover) { color:var(--mw-brand); border-color:color-mix(in srgb,var(--mw-brand) 70%,var(--mw-line)); background:var(--mw-soft) }
 .mc-pickgrid .mc-mark { width:24px; height:24px; border-radius:6px }
-.mc-pickgrid small { display:block; margin-top:1px; font-size:11px }
+.mc-pickgrid small { margin-left:6px; font-size:11px }
 .mc-picker .mc-action { color:var(--mw-surface); background:var(--mw-brand); border-color:var(--mw-brand) }
 .mc-picker .mc-action:hover:enabled { background:color-mix(in srgb,var(--mw-brand) 91%,black); color:var(--mw-surface) }
 @container modepane (min-width:790px) {
@@ -127,8 +128,5 @@
   .mc-search,.mc-search input { width:100% }
   .mc-rules > div { grid-template-columns:minmax(0,1fr); gap:3px }
   .mc-rules > div p { grid-column:1 }
-  .mc-pickgrid .mc-mark { display:none }
-}
-@container modepane (max-width:340px) {
   .mc-pickgrid { grid-template-columns:minmax(0,1fr) }
 }

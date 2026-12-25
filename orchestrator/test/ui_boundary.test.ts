@@ -106,9 +106,12 @@ test("导航与路由双向对得上 —— 有导航没路由=点了白屏,有�
   assert.match(shortlineSrc, /<ImmersiveEntry\b[^>]*\broute=\{STATS_ROUTE\}/, "历史与统计看板的入口要指向统计路由");
   const watchSrc = fs.readFileSync(path.join(FINANCE, "pages", "Watch.tsx"), "utf8");
   assert.match(watchSrc, /<ImmersiveEntry\b[^>]*\broute=\{TODAY_ROUTE\}/, "盯盘要挂今日看板入口");
-  // 并进别的页的地址（个股页的研究/多空栏目、资料库里的研究记录等）挂在所属导航项的 activePaths 上，点导航项就能到
+  // 并进别的页的地址（个股页的研究/多空栏目等）挂在所属导航项的 activePaths 上，点导航项就能到
   const merged = NAV_SECTIONS.flatMap((s) => sectionPages(s).flatMap((p) => p.activePaths ?? []));
-  const orphan = staticRoutes.filter((p) => p !== "/" && !navTos.includes(p) && !merged.includes(p) && !["/tasks", "/inbox", ...boards].includes(p) && !redirects.includes(p));
+  // 任务中心从顶栏「任务」进,研究记录是它的第二个页签;页签真的挂在页面上才算点得到
+  const taskCenter = ["/tasks", "/notes"];
+  for (const page of ["Tasks.tsx", "Notes.tsx"]) assert.match(fs.readFileSync(path.join(FINANCE, "pages", page), "utf8"), /<TaskCenterHeader\b/, `${page} 要挂任务中心的页签`);
+  const orphan = staticRoutes.filter((p) => p !== "/" && !navTos.includes(p) && !merged.includes(p) && !["/inbox", ...taskCenter, ...boards].includes(p) && !redirects.includes(p));
   assert.deepEqual(orphan, [], "有路由不在导航里(永远点不到)");
   // 旧地址要跳到导航里还在的页面,不能跳到另一个旧地址或白屏
   const targets = [...routerSrc.matchAll(/element:\s*<(?:Navigate replace|Moved) to="([^"]+)"/g)].map((m) => m[1]!);
@@ -177,7 +180,8 @@ test("AI 侧栏是可发送的真实对话区,不是装饰输入框(首页对话
   assert.match(hasLlmBlock, /readAiRuntime\(\)/, "全局对话必须识别浏览器里保存的 AI 来源");
   assert.doesNotMatch(hasLlmBlock, /cached|optimistic|backendProvider/,
     "首次接入必须由用户明确选择，不能暗中回落到后端环境变量");
-  assert.match(layoutSrc, /pathname !== "\/" && <Suspense[^>]*><FinanceAiDock/);
+  // 侧栏的代码用到才取(AiDockGate:打开过或有页面放了文字进来才挂),挂上的仍是这同一个真实对话区
+  assert.match(layoutSrc, /pathname !== "\/" && <AiDockGate><FinanceAiDock/);
   assert.doesNotMatch(layoutSrc, /FinanceAiConsole|vr-ai-console|toggleConsole/,
     "首页与右上角是聊天入口，不恢复左下角旧卡片");
 });

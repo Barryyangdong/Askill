@@ -7,6 +7,12 @@ export const STATUS: Record<string, string> = {
   running: "进行中", cancelled: "已取消", cancelling: "正在取消", finalizing: "归档收尾中", pending: "待跑",
 };
 
+/** 一份研究叫什么：哪只票、几点开始的。运行编号是给查问题用的，收在悬停提示里 */
+export function researchTitle(run: Pick<RunListItem, "name" | "symbol" | "started_at"> | null): string {
+  const who = run?.name && run.symbol ? `${run.name}（${run.symbol}）` : run?.name ?? run?.symbol ?? "";
+  return [who, beijingText(run?.started_at, "datetime")].filter(Boolean).join(" ");
+}
+
 export function ResearchRunItem({ run, onOpen, onDelete, deleting }: {
   run: RunListItem; onOpen: (id: string) => void;
   onDelete?: (id: string) => void; deleting?: boolean;
@@ -41,11 +47,15 @@ export function ResearchRunItem({ run, onOpen, onDelete, deleting }: {
   );
 }
 
-export function ResearchFailureNotice({ failure }: { failure: NonNullable<ResearchStatus["failure"]> }) {
+/**
+ * 研究没做完时说清三件事：为什么、接下来怎么办、已经查到的还在不在。
+ * 没分出原因的（服务重启、产物没过核对）也要说，不能只剩一个「失败」。
+ */
+export function ResearchFailureNotice({ failure }: { failure?: ResearchStatus["failure"] }) {
   return <div role="status" className="mt-3 text-body alert-warn">
-    <p className="font-medium text-1">{failure.message}</p>
-    <p className="mt-1 text-2">{failure.action}</p>
+    <p className="font-medium text-1">{failure?.message ?? "这次研究中途停了，没有写出报告。"}</p>
+    <p className="mt-1 text-2">{failure?.action ?? "可以重新发起研究。"}</p>
     <p className="mt-1 text-caption text-3">已落盘资料保留在本次运行中；重新发起会建立新运行，不是从断点续跑。</p>
-    <a href="/settings" className="mt-2 inline-block text-caption text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">检查 AI 接入设置</a>
+    {failure && <a href="/settings" className="mt-2 inline-block text-caption text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">检查 AI 接入设置</a>}
   </div>;
 }

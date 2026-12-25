@@ -13,15 +13,19 @@ import "../src/finance/register.ts";
 import "../src/finance/register_tasks.ts";
 import { detectPython } from "../src/init.ts";
 import { snapshotFileOf, type ServiceContext } from "../src/service.ts";
-import { resetSnapshotMemory, snapshotKey, writeSnapshot } from "../src/snapshot.ts";
+import { resetSnapshotMemory, servingStale, snapshotKey, writeSnapshot } from "../src/snapshot.ts";
 import { readTodayFile, TODAY_VERSION } from "../src/finance/review_today.ts";
 import { TRACED_VIEWS, warmTodayRound } from "../src/finance/review_today_warm.ts";
 import { inTodayRound, probesHold, rowsFile, settledRow, traceBlock } from "../src/finance/shortline/day_inputs.ts";
 import { BACKFILL_ENDPOINT, shortlineHistory, shortlineLimitTrend } from "../src/finance/shortline/history.ts";
 import { rowsOf, shortlineSamples } from "../src/finance/shortline/samples.ts";
-import { reviewDragon, reviewDragonTrend } from "../src/finance/shortline/dragon_review.ts";
+import { LABELS_VERSION, reviewDragon, reviewDragonTrend } from "../src/finance/shortline/dragon_review.ts";
+import { stockShortline } from "../src/finance/shortline/stock_dossier.ts";
+import { refreshing } from "../src/finance/shortline/stale_refresh.ts";
 import { reviewTiers } from "../src/finance/review_tiers.ts";
 import { newsReview } from "../src/finance/news/review.ts";
+import { rememberCalendar, resetCalendarCache } from "../src/finance/shortline/calendar_cache.ts";
+import { clockOf } from "../src/finance/shortline/intraday.ts";
 import { readArchive } from "../src/finance/review_archive.ts";
 import { structureMarket } from "../src/finance/shortline/structure.ts";
 import { verifyMarket } from "../src/finance/shortline/verification.ts";
@@ -81,7 +85,7 @@ if ep=='cn_review_dragon':
   v=cfg.get('dragon',{}).get(dd)
   if v is None: done({'status':'failed','reason':'龙虎榜没取到','evidence':[]},3)
   st=v.get('status','ok')
-  done({'status':st,'extra':{'date':dd,'rows':v['rows'],'gaps':v.get('gaps',[]),'seat_labels_version':v.get('labels',3),**({'via':v['via']} if v.get('via') else {})},'evidence':[{'field':'dragon_tiger_market_stocks','value':len(v['rows'])}]},0 if st=='ok' else 2)
+  done({'status':st,'extra':{'date':dd,'rows':v['rows'],'gaps':v.get('gaps',[]),'seat_labels_version':v.get('labels',4),**({'via':v['via']} if v.get('via') else {}),**({'seats_missing':True} if v.get('seats_missing') else {})},'evidence':[{'field':'dragon_tiger_market_stocks','value':len(v['rows'])}]},0 if st=='ok' else 2)
 def raw(name,doc):
   ref='raw/%s_%d.json'%(name,n)
   json.dump(doc,open(os.path.join(out,ref),'w'),ensure_ascii=False)
@@ -90,6 +94,12 @@ if ep=='em_zt_pool':
   pool=cfg.get('pools',{}).get(d)
   ref=raw('em_zt_pool',{'data':None if pool is None else {'pool':pool}})
   done({'status':'ok','evidence':[{'field':'zt_count','value':len(pool or []),'raw_ref':ref}]})
+if ep=='cn_shortline_board_ladder':
+  pool=cfg.get('pools',{}).get(d.replace('-',''))
+  if pool is None: done({'status':'failed','reason':'涨停池没取到','evidence':[]},3)
+  why={r['code']:r['reason'].split('+') for r in cfg.get('reasons',{}).get(d,[])}
+  st=[{'code':p['c'],'name':p['n'],'boards':1,'label':'首板','first_seal':'093000','broken_times':0,'tags':why.get(p['c'],[])} for p in pool]
+  done({'status':'ok','extra':{'result':{'date':d,'ladder':{'available':True,'prev_available':True,'reason_available':True,'reason_missing':[],'total_limit_up':len(st),'levels':[{'boards':1,'stocks':st,'fell':[]}]}}},'evidence':[{'field':'ladder_total','value':len(st),'raw_ref':raw('board_ladder',{'pool':[p['c'] for p in pool]})}]})
 if ep=='ths_hot_reason':
   ref=raw('ths_hot_reason',{'data':cfg.get('reasons',{}).get(d,[])})
   done({'status':'ok','evidence':[{'field':'hot_count','value':1,'raw_ref':ref}]})
@@ -208,7 +218,7 @@ test("往日读存档:和原来逐日经 fetchPastDay 读快照算出的逐字�
     assert.equal(h20.series.find((s) => s.date === "2026-09-22")?.origin, "tdx");
     assert.equal(h20.series.find((s) => s.date === "2026-09-24")?.status, "missing");
     assert.equal(h20.series.find((s) => s.date === TODAY)?.status, "partial");
-    assert.ok(h20.series.filter((s) => OLD.includes(s.date)).every((s) => s.status === "missing" && /源站已不提供/.test(s.note)));
+    assert.ok(h20.series.filter((s) => OLD.includes(s.date)).every((s) => s.status === "missing" && /已经取不到了/.test(s.note)));
     const s20 = (before as unknown[])[3] as { missing_days: string[]; unsettled_days: string[] };
     assert.deepEqual([s20.missing_days.includes("2026-09-16"), s20.unsettled_days], [true, [TODAY]]);
   } finally { cleanup(old, neu); fs.rmSync(dataRoot, { recursive: true, force: true }); }
@@ -282,7 +292,7 @@ test("定稿前今天的输入没变就不重算:往日看文件动没动、今�
   try {
     setCfg([ctx], cfgOf());
     await warmTodayRound(ctx, TODAY, signal, deps);
-    assert.equal(ranOf("shortline_history"), 5);
+    assert.equal(ranOf("shortline_history"), 4);
     const first = readTodayFile(ctx, "shortline_history", { date: TODAY, days: "20" });
     assert.ok(first && first.version === TODAY_VERSION && Array.isArray(first.probes) && first.probes.length > 0);
     // 第二轮:什么都没变 → 五块一个都不重算;常备区那份续上时间,内容不变
@@ -301,7 +311,7 @@ test("定稿前今天的输入没变就不重算:往日看文件动没动、今�
     clock = new Date(NOW.getTime() + 120_000);
     setCfg([ctx], cfgOf(95));
     await warmTodayRound(ctx, TODAY, signal, deps);
-    assert.deepEqual([ranOf("shortline_history"), ranOf("shortline_samples"), ranOf("shortline_weekly"), ranOf("shortline_verify_market"), ranOf("shortline_structure_market")], [5, 4, 1, 1, 0]);
+    assert.deepEqual([ranOf("shortline_history"), ranOf("shortline_samples"), ranOf("shortline_weekly"), ranOf("shortline_verify_market"), ranOf("shortline_structure_market")], [4, 4, 1, 1, 0]);
     const h = readTodayFile(ctx, "shortline_history", { date: TODAY, days: "20" })?.result as { series: { date: string; values: { limit_up: number } }[] };
     assert.equal(h.series.at(-1)?.values.limit_up, 95);
     // 第四轮:往日某天的样本快照换了(有人刷新了那天)→ 只有样本重算
@@ -315,7 +325,7 @@ test("定稿前今天的输入没变就不重算:往日看文件动没动、今�
     ran.length = 0;
     clock = new Date("2026-10-09T17:05:00+08:00");
     await warmTodayRound(ctx, TODAY, signal, deps);
-    assert.equal(ranOf("shortline_history"), 5);
+    assert.equal(ranOf("shortline_history"), 4);
     assert.ok([...TRACED_VIEWS].includes("shortline_history"));
   } finally { cleanup(ctx); fs.rmSync(dataRoot, { recursive: true, force: true }); }
 });
@@ -338,8 +348,10 @@ test("按时刻分支的也记下:收盘后几分钟以前今天的涨跌停数�
 
 // ── 龙虎榜:往日读存档逐字段一致;半张榜照样写缺口;定稿(18:30)以前输入没变不重算,18:30 起照常每轮算 ──
 const amt = (net: number | null) => ({ buy: null, sell: null, net, turnover: net === null ? null : Math.abs(net) * 3 });
-const drow = (symbol: string, board: string, net: number | null, seats: string[], span = 1) => ({ symbol, name: `股${symbol}`, board, pct: 10, span, seat_complete: true,
-  total: amt(net), hot: { ...amt(net), seats: seats.map((n) => ({ name: n, seat: `${n}营业部`, ...amt(net) })) }, institution: { ...amt(null), seats: [] } });
+const noSeats = { buy: 0, sell: 0, net: 0, turnover: 0, seats: [] };
+const drow = (symbol: string, board: string, net: number | null, seats: string[], span = 1) => ({ symbol, name: `股${symbol}`, board, pct: 10, span, seat_complete: true, seat_state: "ok",
+  total: amt(net), hot: { ...amt(net), seats: seats.map((n) => ({ name: n, seat: `${n}营业部`, ...amt(net) })) }, institution: { ...amt(null), seats: [] },
+  northbound: noSeats, quant: noSeats, retail: noSeats, other: noSeats });
 function dragonCfg(todayBoth = false) {
   const days: Record<string, unknown> = {};
   inRetention.forEach((d, i) => {
@@ -390,10 +402,60 @@ test("龙虎榜往日读存档:和原来逐日取快照算出的逐字段一致(
     });
     const today = before[0] as { gaps: string[]; rows: unknown[] };
     assert.deepEqual(today.gaps, [`${TODAY} 上交所龙虎榜还没公布`], "半张榜照样写明缺口");
-    const trend = before[1] as { gaps: string[]; series: { date: string; hot: { net: number | null } }[]; estimates: unknown[] };
+    const trend = before[1] as { gaps: string[]; series: { date: string; uncounted: number; total: { net: number | null }; hot: { net: number | null }; northbound: { net: number | null } }[]; estimates: { path: { date: string; status: string }[] }[] };
     assert.deepEqual([trend.series.length, trend.series.filter((x) => x.hot.net !== null).length > 5, trend.estimates.length > 0], [15, true, true]);
-    assert.ok(trend.gaps.includes("2026-09-15 暂未核验龙虎榜披露") && trend.gaps.includes("2026-09-23 暂时使用上次的游资标签。") && trend.gaps.includes(`${TODAY} 上交所龙虎榜还没公布`));
+    // 旧分类的那天:总榜照算,按席位分的几项不算(旧的「游资」里混着量化和拉萨),席位路径也不用那天的旧标签
+    const stale = trend.series.find((x) => x.date === "2026-09-23")!;
+    assert.deepEqual([stale.total.net !== null, stale.hot.net, stale.northbound.net, stale.uncounted], [true, null, null, 0]);
+    assert.ok(trend.estimates.every((e) => e.path.find((d) => d.date === "2026-09-23")!.status === "未采集"));
+    assert.ok(trend.gaps.includes("2026-09-15 暂未核验龙虎榜披露") && trend.gaps.includes("2026-09-23 的席位还没按现在的对照表重新取到，这一天只有总榜。") && trend.gaps.includes(`${TODAY} 上交所龙虎榜还没公布`));
   } finally { cleanup(old, neu); fs.rmSync(dataRoot, { recursive: true, force: true }); }
+});
+
+test("龙虎榜:席位不能用的那天(旧对照表分的、席位表没取全的),页面在等就先给总榜、后台补席位,补好了再要一次就有;补不到的不叫页面一直来问,个股档案也不当定稿存", async () => {
+  const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "va-dayin-data-"));
+  const ctx = fakeRepo(dataRoot, true);
+  type Page = { stale_labels?: true; seats_missing?: true; rows: { total: { net: number }; hot: { net: number | null; seats: unknown[] } }[] };
+  const open = (date: string) => servingStale(() => reviewDragon(ctx, { date }, signal) as Promise<Page>);
+  const brief = ({ value, stale }: { value: Page; stale: boolean }) => [stale, value.stale_labels ?? false, value.rows[0]!.total.net, value.rows[0]!.hot.seats.length];
+  const filled = (date: string) => refreshing(`dragon-seats|${dataRoot}|${date}`);
+  const asked = () => ctx.calls().filter((c) => c.ep === "cn_review_dragon").length;
+  const good = "2026-09-29", bad = "2026-09-24", half = "2026-09-25", END = TODAY;
+  /** 取数层两张席位表缺一张就都不用:行里没有席位 */
+  const missing = (i: number) => ({ status: "partial", seats_missing: true, gaps: ["买入席位表暂未取得"], rows: [{ ...drow("600001", "SH", 100 + i, []), seat_complete: false, seat_state: "none", hot: { ...amt(null), seats: [] } }] });
+  const serve = (over: (day: string, i: number) => object | null) => setCfg([ctx], { ...cfgOf(), dragon: Object.fromEntries(inRetention.flatMap((d, i) => {
+    const o = over(d, i);
+    return o ? [[d, { rows: [drow("600001", "SH", 100 + i, ["甲"])], ...o }]] : [];
+  })) });
+  try {
+    serve(() => ({ labels: 1 }));
+    await reviewDragonTrend(ctx, { date: END }, signal);                       // 存下的都是旧对照表分的
+    serve((d, i) => (d === bad ? null : d === half ? missing(i) : {}));        // 现在按新表取得到;bad 那天取不到,half 那天席位表缺一张
+    // 正看着的那天:马上给总榜,标 stale;后台换好以后就是带席位的
+    const first = brief(await open(good));
+    assert.deepEqual([first[0], first[1], first[3]], [true, true, 0]);
+    await filled(good);
+    assert.deepEqual(brief(await open(good)), [false, false, first[2], 1]);
+    // 15 日趋势:十几天一起换,先给总榜
+    const trend = () => servingStale(() => reviewDragonTrend(ctx, { date: END }, signal) as Promise<{ gaps: string[]; series: { date: string; total: { net: number | null }; hot: { net: number | null } }[] }>);
+    const before = await trend();
+    assert.equal(before.stale, true);
+    assert.ok(before.value.series.every((x) => x.total.net !== null) && before.value.series.filter((x) => x.hot.net !== null).map((x) => x.date).join() === good);
+    for (const x of before.value.series) await filled(x.date);
+    // 取不到的那天:试过一次就不再叫页面来问,也不再去问源站;写明只有总榜
+    const n = asked(), after = await trend();
+    assert.deepEqual([after.stale, asked()], [false, n]);
+    assert.deepEqual(after.value.series.filter((x) => x.hot.net === null).map((x) => [x.date, x.total.net !== null]), [[bad, true], [half, true]]);
+    assert.ok(after.value.gaps.includes(`${bad} 的席位还没按现在的对照表重新取到，这一天只有总榜。`) && after.value.gaps.includes("买入席位表暂未取得"));
+    assert.deepEqual(brief(await open(bad)).slice(0, 2), [false, true]);
+    const { value: short, stale: again } = await open(half);
+    assert.deepEqual([again, short.seats_missing, short.stale_labels, asked()], [false, true, undefined, n]);
+    // 个股档案:只有总榜的那天照列,但不当定稿存(过半小时再取);带席位的那天存成定稿
+    const dossier = await stockShortline(ctx, { symbol: "600001", date: END }, signal, new Date("2026-10-10T10:00:00+08:00"), { wait: true });
+    assert.deepEqual(dossier.dragon.filter((d) => [good, half, bad].includes(d.date)).map((d) => [d.date, d.hot.length]), [[good, 1], [half, 0], [bad, 0]]);
+    const kept = (d: string) => (JSON.parse(fs.readFileSync(path.join(dataRoot, "shortline", "dossier-days", `dragon-seats${LABELS_VERSION}-${d}.json`), "utf8")) as { good: boolean }).good;
+    assert.deepEqual([kept(good), kept(half), kept(bad)], [true, false, false]);
+  } finally { cleanup(ctx); fs.rmSync(dataRoot, { recursive: true, force: true }); }
 });
 
 test("龙虎榜:东财没取到、用交易所原文顶上的那天,来源写明用的交易所,席位缺的照样列出上榜;东财取到的照旧", async () => {
@@ -510,6 +572,9 @@ test("收盘消息复盘:窗口里的快讯、涨停池、题材名单没变就�
   const holds = (probes: unknown) => inTodayRound(TODAY, () => probesHold(ctx, probes, "16:30", signal));
   try {
     setCfg([ctx], tiersCfg());
+    // 日历没取到的那次窗口是估的,不能当「没变」一直续着;取到以后才核对输入
+    assert.equal(await holds((await traced()).probes), false);
+    rememberCalendar(dataRoot, clockOf(new Date()).day, { is_today_trading_day: true } as never, ["2026-10-08", TODAY]);
     archive("2026-10-08", [flash("a", "2026-10-08 19:00:00", "芯片产业迎来新政策")]);
     archive(TODAY, [flash("b", `${TODAY} 09:10:00`, "存储芯片价格上调")]);
     const a = await traced();
@@ -520,15 +585,22 @@ test("收盘消息复盘:窗口里的快讯、涨停池、题材名单没变就�
     // 15:00 以后的快讯进了同一个存档文件:窗口里的没变
     archive(TODAY, [flash("b", `${TODAY} 09:10:00`, "存储芯片价格上调"), flash("c", `${TODAY} 16:00:00`, "芯片收评")]);
     assert.equal(await holds(a.probes), true);
-    // 窗口里补进一条
-    archive(TODAY, [flash("b", `${TODAY} 09:10:00`, "存储芯片价格上调"), flash("d", `${TODAY} 13:00:00`, "芯片设备订单"), flash("c", `${TODAY} 16:00:00`, "芯片收评")]);
+    // 窗口里补进一条(封板之前的:有封板之前的就不用之后的)
+    archive(TODAY, [flash("b", `${TODAY} 09:10:00`, "存储芯片价格上调"), flash("d", `${TODAY} 09:15:00`, "芯片设备订单"), flash("c", `${TODAY} 16:00:00`, "芯片收评")]);
     assert.equal(await holds(a.probes), false);
     const b = await traced();
     assert.deepEqual(chip(b.value), ["a", "b", "d"]);
     assert.equal(await holds(b.probes), true);
+    // 当天的涨停名单变了(缓存过了期,再取是新的):题材的涨停只数跟着变,要重算
+    setCfg([ctx], { ...tiersCfg(), reasons: { [TODAY]: [{ code: "600001", reason: "芯片" }, { code: "600002", reason: "芯片" }, { code: "600003", reason: "芯片" }] } });
+    dropSnap(ctx, "cn_shortline_board_ladder", { date: TODAY });
+    assert.equal(await holds(b.probes), false);
+    const c = await traced();
+    assert.deepEqual([b, c].map((x) => x.value.themes.find((t) => t.name === "芯片")?.limit_up), [2, 3]);
+    assert.equal(await holds(c.probes), true);
     // 打标签用的题材名单来了新的一份
     fs.mkdirSync(path.join(dataRoot, "snapshots"), { recursive: true });
     fs.writeFileSync(path.join(dataRoot, "snapshots", "theme_universe-2026-10-08.json"), JSON.stringify({ schema: 1, themes: [], stocks: {} }));
-    assert.equal(await holds(b.probes), false);
-  } finally { cleanup(ctx); fs.rmSync(dataRoot, { recursive: true, force: true }); }
+    assert.equal(await holds(c.probes), false);
+  } finally { resetCalendarCache(); cleanup(ctx); fs.rmSync(dataRoot, { recursive: true, force: true }); }
 });

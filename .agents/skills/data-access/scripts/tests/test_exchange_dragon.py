@@ -97,6 +97,7 @@ def test_exchange_rows_pick_one_event_and_leave_seats_missing():
     assert first["pct"] is None and first["seat_complete"] is False
     assert first["total"] == {"buy": None, "sell": None, "net": None, "turnover": None}
     assert first["hot"]["seats"] == [] and first["hot"]["net"] is None and first["institution"]["net"] is None
+    assert first["seat_state"] == "none" and all(first[group] == first["hot"] for group in ("quant", "retail", "northbound", "other"))
 
 
 def test_eastmoney_failure_switches_to_exchange_and_says_so(monkeypatch, tmp_path):
@@ -114,7 +115,7 @@ def test_eastmoney_failure_switches_to_exchange_and_says_so(monkeypatch, tmp_pat
         ("em_datacenter", "dragon", "broken"), ("szse", "dragon", "ok"), ("sse", "dragon", "ok")]
     mapped = RD.review_dragon_map(got, CTX)
     assert mapped["status"] == "partial" and mapped["extra"]["via"] == "exchange"
-    assert mapped["extra"]["seat_labels_version"] == RD.LABELS_VERSION == 3
+    assert mapped["extra"]["seat_labels_version"] == RD.LABELS_VERSION == 4
     assert {e["field"] for e in mapped["evidence"]} == {"dragon_amount"}, "候补没有净额证据"
     assert {e["source"] for e in mapped["evidence"]} == {"szse", "sse"}
     # 页面「用了候补」那一句：和涨停池等候补同一处（信封 extra.fallback_notes）

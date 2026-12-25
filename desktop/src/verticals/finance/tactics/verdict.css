@@ -1,0 +1,10 @@
+/* 回测小结：一句结论、几处提醒、下一步的链接。只用线框，不铺色 */
+.vd { margin-top:.75rem; padding:.7rem .85rem; border:1px solid hsl(var(--line)); border-radius:var(--radius-panel); font-size:var(--fs-body); line-height:1.7; color:hsl(var(--text-2)); text-align:left; }
+.vd strong { color:hsl(var(--text-1)); font-weight:600; }
+.vd ul { margin-top:.35rem; font-size:var(--fs-caption); line-height:1.65; }
+.vd li { position:relative; padding-left:.85rem; }
+.vd li::before { content:""; position:absolute; left:.1rem; top:.72em; width:4px; height:4px; border-radius:50%; background:hsl(var(--warn)); }
+.vd-foot { display:flex; flex-wrap:wrap; align-items:center; gap:.3rem 1rem; margin-top:.5rem; font-size:var(--fs-caption); }
+.vd-foot small { margin-right:auto; font-size:var(--fs-micro); color:hsl(var(--text-3)); }
+.vd-foot :is(a,button) { display:inline-flex; align-items:center; gap:.2rem; color:hsl(var(--text-1)); text-decoration:underline; text-decoration-color:hsl(var(--line-strong)); text-underline-offset:3px; }
+.vd-foot :is(a,button):hover { text-decoration-color:currentColor; }

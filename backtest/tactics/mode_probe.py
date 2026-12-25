@@ -66,8 +66,7 @@ def probe(through: Optional[str] = None, *, write_history: bool = False) -> list
     periods = [("default", settings, end),
                ("24m", {**settings, "range": {"months": 24}}, end),
                ("3m", {**settings, "range": {"months": 3}}, end),
-               ("fee", {**settings, "commission_bps": 2.5}, end),
-               ("stress", {**settings, "commission_bps": 2.5, "slippage_pct": 0.2}, end)]
+               ("stress", {**settings, "slippage_pct": settings["slippage_pct"] * 2}, end)]
     for year in (end.year - 1, end.year):
         stop = min(end, date(year, 12, 31))
         if prep.days[0] <= stop.isoformat():

@@ -117,13 +117,14 @@ RENDER_MAX = 500
 
 def render_many(tactics: Any) -> dict:
     """按现在的写法重新渲染一批已存战法的规则文字（规则文字的写法改了以后，服务端拿它刷新已存版本和旧报告）。
-    每条各自校验；没通过的给 valid: false 和空规则，不挡其余几条。"""
+    每条各自校验；没通过的给 valid: false、哪里要改（problems）和空规则，不挡其余几条。"""
     if not isinstance(tactics, list) or len(tactics) > RENDER_MAX:
         raise Refused(f"tactics 要是一个列表，最多 {RENDER_MAX} 条", "分批再传")
     items = []
     for t in tactics:
-        if validate(t):
-            items.append({"valid": False, "rules": [], "rules_text": []})
+        errors = validate(t)
+        if errors:
+            items.append({"valid": False, "problems": [e["message"] for e in errors], "rules": [], "rules_text": []})
         else:
             items.append({"valid": True, "rules": render(t), "rules_text": render_text(t),
                           "strict_rules_text": render_text(t, strict=True)})

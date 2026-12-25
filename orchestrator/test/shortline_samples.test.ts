@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import "../src/finance/register.ts";
 import "../src/finance/register_tasks.ts";
-import { SEAL_UNKNOWN, STRATEGIES, dayContext, entryScore, regimeCuts, regimeOf, rowsOf, sealCurve, shortlineSamples, stats, type SampleRow } from "../src/finance/shortline/samples.ts";
+import { SEAL_UNKNOWN, STRATEGIES, dayContext, entryScore, regimeCuts, regimeOf, rowsOf, runStrategy, sealCurve, shortlineSamples, stats, type SampleRow } from "../src/finance/shortline/samples.ts";
 import { detectPython } from "../src/init.ts";
 import { ServiceError, type ServiceContext } from "../src/service.ts";
 import { listViews } from "../src/views.ts";
@@ -177,6 +177,18 @@ const dayRows = (d: string): Partial<SampleRow>[] => {
   ];
 };
 
+test("那天停牌的不算样本:旧快照里带着 -100% 的那只去掉,样本数、均值、最差都跟着对;真跌停照算", () => {
+  const ev = (code: string, ret: number, boards = 2) => [
+    { field: "settled_name", record_key: code, value: code }, { field: "settled_ret", record_key: code, value: ret },
+    { field: "settled_prev_boards", record_key: code, value: boards }, { field: "settled_limit_up", record_key: code, value: "否" },
+  ];
+  // 2026-12-22:603360 停牌,东财给 -100
+  const rows = rowsOf({ evidence: [...ev("603360", -100), ...ev("600001", 4), ...ev("920001", -30, 1)] });
+  assert.deepEqual(rows.map((r) => [r.code, r.ret]), [["600001", 4], ["920001", -30]]);
+  const all = runStrategy(strat("全体涨停"), new Map([["2026-12-22", rows]]), new Map());
+  assert.deepEqual([all.overall.sample, all.overall.avg, all.overall.worst], [2, -13, -30]);
+});
+
 test("视图已登记;参数不对什么都不取", async () => {
   assert.ok(listViews().some((v) => v.id === "shortline_samples" && v.label === "涨停样本统计"));
   const ctx = fakeCtx();
@@ -236,7 +248,7 @@ test("链路:取不到的日子剔除并说明;没收盘的那天不进统计;�
     assert.ok(r.available);
     assert.deepEqual([r.days_used, r.date_from, r.date_to, r.missing_days, r.unsettled_days], [8, "2026-09-22", "2026-10-08", ["2026-09-21"], ["2026-10-09"]]);
     assert.deepEqual(r.gaps, [
-      "1 个交易日的涨停样本没取到(东财只留最近 20 多天,更早又没缓存过的日子取不到),已剔除",
+      "1 个交易日的涨停样本没取到(东财只留最近 20 多天,当时没存下的补不回来),不算在内",
       "2026-10-09 还没收盘,不进统计",
       "1 天的入场日情绪读数没取到,归「环境未覆盖」",
     ]);

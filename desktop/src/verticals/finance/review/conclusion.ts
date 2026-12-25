@@ -1,6 +1,6 @@
 /**
- * 盘面顶部的一行结论：程序按固定规则拼出来，不做判断、不预测。
- * 例：「普涨 · 涨停 146 · 最高 5 板 · 1进2 32% ↑ · 炸板率 14% ↓」
+ * 沉浸式总览的「今日结论」：程序按固定规则拼出来，不做判断、不预测。（信息流首屏那一句话在 dayLine.ts）
+ * 例：「普涨 · 涨停 146 · 最高 5 板 · 1进2 32% ↑ · 炸板率 14.0% ↓」
  *
  * 规则（界面 ⓘ 里原样展示 CONCLUSION_RULES）：
  * 1. 涨跌面标签：沿用盘面的规则（上涨 ÷（上涨 + 下跌）：<30% 冰点 · <45% 偏弱 · <55% 中性 · <70% 偏强 · 其余普涨）。
@@ -8,6 +8,7 @@
  * 3. 1进2、炸板率：当日读数；有前一交易日读数时，变化超过阈值才加箭头（1进2 / 炸板率阈值 5 个百分点，涨停家数阈值 8 家），
  *    箭头只表示数值方向（↑ 变高、↓ 变低）；颜色按「转热红、转冷绿」：炸板率变低算转热。
  * 4. 缺数的段落整段省略，不用 0 顶上；全缺时返回空数组，由界面显示「还没有结论」。
+ * 5. 炸板率写一位小数，和指标带同一个写法。
  */
 
 export interface ConclusionInput {
@@ -83,7 +84,8 @@ export function conclusionParts(input: ConclusionInput): ConclusionPart[] {
   const br = finite(input.brokenRate);
   if (br != null) {
     const trend = trendOf(br, input.brokenRatePrev, CONCLUSION_EPS.brokenRate);
-    parts.push({ key: "brokenRate", text: `炸板率 ${pct(br)}`, trend, hotter: trend == null ? null : trend === "down" });
+    // 一位小数，和指标带同一个写法
+    parts.push({ key: "brokenRate", text: `炸板率 ${(br * 100).toFixed(1)}%`, trend, hotter: trend == null ? null : trend === "down" });
   }
   return parts;
 }

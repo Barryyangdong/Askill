@@ -1,11 +1,11 @@
 import { RefreshCw, Loader2, ExternalLink } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { backend, withSignal, type Envelope } from "@/lib/backend";
-import { cachedQuery, refreshQueries, type CachedQuery } from "@/lib/query/cached";
+import { cachedQuery, readReply, refreshQueries, type CachedQuery } from "@/lib/query/cached";
 import { queryKeys } from "@/lib/query/keys";
 import { api, type MacroProbability } from "@/lib/api";
 import { Button } from "@/components/ui/Button";
-import { shortlineEvents, plainGuide, SHORTLINE_EVENT_TOPICS } from "@/lib/newsDesk/events";
+import { contractText, shortlineEvents, plainGuide, SHORTLINE_EVENT_TOPICS } from "@/lib/newsDesk/events";
 import { cn } from "@/lib/utils";
 
 interface Line { time: string; title: string; url: string; important: boolean }
@@ -16,7 +16,7 @@ export function cctvLines(e: Envelope): { day: string; lines: Line[] } {
   const rows = e.evidence.filter((x) => x.field === "cctv_news_title" && typeof x.value === "string");
   return { day: rows[0]?.period ?? "", lines: rows.map((x) => ({ time: "", title: String(x.value), url: kv(x.note).url ?? "", important: false })) };
 }
-/** 华尔街见闻要闻频道（隔夜美股、大宗、海外宏观） */
+/** 华尔街见闻美股频道（隔夜美股、美联储、关税、大宗、海外科技）；要闻频道一到盘中大半是 A 股盘面，不当外围用 */
 export function wscnLines(e: Envelope): Line[] {
   return e.evidence.filter((x) => x.field === "market_news_title" && typeof x.value === "string").map((x) => {
     const k = kv(x.note);
@@ -38,13 +38,16 @@ function Status({ refreshing, loading, staleNote, refresh, label }: { refreshing
   );
 }
 
-function Lines({ lines, empty }: { lines: Line[]; empty: string }) {
+/** 当天的只写几点几分，前一天的才带日子 */
+const shortTime = (time: string, today: string) => (time.startsWith(today) ? time.slice(11, 16) : time.slice(5, 16));
+
+function Lines({ lines, empty, today = "" }: { lines: Line[]; empty: string; today?: string }) {
   if (!lines.length) return <p className="py-4 text-caption text-3">{empty}</p>;
   return (
     <ul className="divide-y divide-line">
       {lines.map((l, i) => (
         <li key={`${l.url}-${i}`} className="flex items-baseline gap-3 py-2 text-body">
-          {l.time && <span className="num w-[84px] shrink-0 text-caption text-3">{l.time.slice(5, 16)}</span>}
+          {l.time && <span className="num w-[84px] shrink-0 text-caption text-3">{shortTime(l.time, today)}</span>}
           {l.url
             ? <a href={l.url} target="_blank" rel="noreferrer" className={cn("group flex min-w-0 flex-1 items-baseline gap-1 text-1 hover:underline", l.important && "font-semibold")}>{l.title}<ExternalLink className="h-3 w-3 shrink-0 text-transparent group-hover:text-2" /></a>
             : <span className={cn("flex-1 text-1", l.important && "font-semibold")}>{l.title}</span>}
@@ -62,7 +65,7 @@ export function EventsSection({ ev, today }: { ev: EventsState; today: string })
   const byTopic = new Map<string, MacroProbability["items"]>();
   for (const it of events?.kept ?? []) byTopic.set(it.topic, [...(byTopic.get(it.topic) ?? []), it]);
   return (
-    <section aria-label="事件概率" className="lg:col-span-2">
+    <section aria-label="事件概率">
       <Status label="事件概率" refreshing={ev.refreshing} loading={ev.loading} staleNote={ev.staleNote} refresh={ev.refresh} />
       {ev.err && <p className="mb-2 text-caption text-warn">{ev.err}</p>}
       {events && (
@@ -87,14 +90,17 @@ export function EventsSection({ ev, today }: { ev: EventsState; today: string })
                 </tr>
               </thead>
               <tbody>
-                {items.map((it, i) => (
-                  <tr key={`${it.title}-${i}`} className="border-t border-line">
-                    <td className="py-1.5 pr-2">{it.title}{it.leg && <span className="ml-1 text-micro text-3">（{it.leg}）</span>}</td>
-                    <td className="num py-1.5 pr-2 text-right font-semibold">{it.prob === null ? "—" : `${(it.prob * 100).toFixed(1)}%`}</td>
-                    <td className="num whitespace-nowrap py-1.5 pr-2 text-caption text-2">{it.settle || "—"}</td>
-                    <td className="num py-1.5 text-right text-caption text-2">{it.volume === null ? "—" : it.volume.toLocaleString("en-US")}</td>
-                  </tr>
-                ))}
+                {items.map((it, i) => {
+                  const zh = contractText(it.title);
+                  return (
+                    <tr key={`${it.title}-${i}`} className="border-t border-line">
+                      <td className="py-1.5 pr-2" title={zh ? it.title : undefined}>{zh ?? <span lang="en">{it.title}</span>}{it.leg && !(zh && it.leg === "Yes") && <span className="ml-1 text-micro text-3">（{it.leg}）</span>}</td>
+                      <td className="num py-1.5 pr-2 text-right font-semibold">{it.prob === null ? "—" : `${(it.prob * 100).toFixed(1)}%`}</td>
+                      <td className="num whitespace-nowrap py-1.5 pr-2 text-caption text-2">{it.settle || "—"}</td>
+                      <td className="num py-1.5 text-right text-caption text-2">{it.volume === null ? "—" : it.volume.toLocaleString("en-US")}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -119,16 +125,16 @@ const minute = 60_000;
 export const cctvQuery = cachedQuery<{ day: string; lines: Line[] }, void>({
   key: () => queryKeys.market.panel("cctv-news"),
   id: () => "cctv",
-  fetch: (_, { signal, refresh }) => withSignal(signal, () => backend.fetch("cctv_news", { args: { with_content: true }, refresh })).then((x) => cctvLines(x.envelope)),
+  fetch: (_, { signal, refresh }) => withSignal(signal, () => backend.fetch("cctv_news", { args: { with_content: true }, refresh })).then((reply) => readReply(reply, (x) => cctvLines(x.envelope))),
   remember: () => true,
   rememberValue: (v) => v.lines.length > 0,
   acrossPeriods: true,
   ttl: (v) => (v.lines.length ? 10 * minute : minute),
 });
 export const wscnQuery = cachedQuery<Line[], void>({
-  key: () => queryKeys.market.panel("wscn-global"),
+  key: () => queryKeys.market.panel("wscn-overseas"),
   id: () => "wscn",
-  fetch: (_, { signal, refresh }) => withSignal(signal, () => backend.fetch("wscn_lives", { args: { channel: "global-channel", limit: 40 }, refresh })).then((x) => wscnLines(x.envelope)),
+  fetch: (_, { signal, refresh }) => withSignal(signal, () => backend.fetch("wscn_lives", { args: { channel: "us-stock-channel", limit: 40 }, refresh })).then((reply) => readReply(reply, (x) => wscnLines(x.envelope))),
   remember: () => true,
   rememberValue: (v) => v.length > 0,
   acrossPeriods: true,
@@ -137,13 +143,13 @@ export const wscnQuery = cachedQuery<Line[], void>({
 export const macroQuery = cachedQuery<MacroProbability, void>({
   key: () => queryKeys.market.panel("macro-probability"),
   id: () => "macro",
-  fetch: (_, { refresh }) => api.macroProbability(refresh),
+  fetch: (_, { signal, refresh }) => withSignal(signal, () => api.macroProbability(refresh)),
   remember: () => true,
   acrossPeriods: true,
   ttl: () => 10 * minute,
 });
 
-/** 查询 → 栏目要的几样（和原来 useArchiveThenRefresh 的形状一样）：已有内容时重取失败只另记一句，内容留着 */
+/** 查询 → 栏目要的几样：已有内容时重取失败只另记一句，内容留着 */
 function useOutside<T>(query: CachedQuery<T, void>): Omit<EventsState, "data"> & { data: T | null } {
   const client = useQueryClient();
   const read = useQuery(query.options());
@@ -170,19 +176,21 @@ export function OutsidePanel({ today }: { today: string }) {
 
   return (
     <div className="grid gap-6 lg:grid-cols-2">
-      <section aria-label="新闻联播">
-        <Status label={`新闻联播${cctv.data?.day ? ` · ${cctv.data.day}` : ""}`} refreshing={cctv.refreshing} loading={cctv.loading} staleNote={cctv.staleNote} refresh={cctv.refresh} />
-        {cctv.err && <p className="mb-2 text-caption text-warn">{cctv.err}</p>}
-        <Lines lines={cctv.data?.lines ?? []} empty={cctv.loading ? "正在取…" : "没有取到文字稿（每天 19:30 播出，20 点后才有当天的）"} />
-        <p className="mt-2 text-caption text-3">只列原文标题，不做政策解读。</p>
-      </section>
+      <div className="min-w-0 space-y-6">
+        <section aria-label="新闻联播">
+          <Status label={`新闻联播${cctv.data?.day ? ` · ${cctv.data.day}` : ""}`} refreshing={cctv.refreshing} loading={cctv.loading} staleNote={cctv.staleNote} refresh={cctv.refresh} />
+          {cctv.err && <p className="mb-2 text-caption text-warn">{cctv.err}</p>}
+          <Lines lines={cctv.data?.lines ?? []} empty={cctv.loading ? "正在取…" : "没有取到文字稿（每天 19:30 播出，20 点后才有当天的）"} />
+          <p className="mt-2 text-caption text-3">只列原文标题，不做政策解读。</p>
+        </section>
+        <EventsSection ev={ev} today={today} />
+      </div>
       <section aria-label="外围快讯">
         <Status label="外围快讯" refreshing={wscn.refreshing} loading={wscn.loading} staleNote={wscn.staleNote} refresh={wscn.refresh} />
         {wscn.err && <p className="mb-2 text-caption text-warn">{wscn.err}</p>}
-        <Lines lines={(wscn.data ?? []).slice(0, 30)} empty={wscn.loading ? "正在取…" : "没有取到"} />
-        <p className="mt-2 text-caption text-3">华尔街见闻要闻频道；加粗的是源站标的头条。</p>
+        <Lines lines={(wscn.data ?? []).slice(0, 30)} today={today} empty={wscn.loading ? "正在取…" : "没有取到"} />
+        <p className="mt-2 text-caption text-3">华尔街见闻美股频道：美股、美联储、关税、大宗和海外科技；加粗的是源站标的头条。</p>
       </section>
-      <EventsSection ev={ev} today={today} />
     </div>
   );
 }

@@ -13,12 +13,13 @@
  * | 综合排名 | 全市场扫描 market-scan.json（腾讯报价，30 秒一轮） | 跟着扫描 |
  * | 昨日风向标 | 昨日的 cn_shortline_board_ladder（已定稿）+ tx_quotes_batch + tx_kline | 报价 15 秒，其余每天一次 |
  *
- * 午休 5 分钟、其余时段 10 分钟取一次。取不到的写明原因，不写成 0；全是已经发生的读数，不排序打分、不给买卖倾向。
+ * 午休 5 分钟、收盘后头几分钟约 1 分钟、其余时段 10 分钟取一次。取不到的写明原因，不写成 0；全是已经发生的读数，不排序打分、不给买卖倾向。
  */
 import { boardOf, klineBars, type Bar } from "../abnormal.ts";
 import { ServiceError, fetchEndpoint, type FetchResult, type ServiceContext } from "../../service.ts";
 import type { CalendarFacts } from "../session.ts";
 import { failedNote, pool, rowsOf } from "../schedule.ts";
+import { cnQuoteCode } from "../market_symbol.ts";
 import { roundTo } from "./history.ts";
 import { clockOf, fetchTodayCalendar } from "./intraday.ts";
 import { marketQuotes, marketScanMeta, tickMarket, type MarketQuote } from "./market_scan.ts";
@@ -30,6 +31,12 @@ export const THEMES_EVERY_MS = 20_000;
 export const VANE_EVERY_MS = 15_000;
 export const LUNCH_EVERY_MS = 5 * 60_000;
 export const IDLE_EVERY_MS = 10 * 60_000;
+/**
+ * 收盘后头几分钟:收盘价要等 15:00 撮合,各源站再过一两分钟才写齐,所以接着约一分钟取一次、不用存着的旧报价,15:08 起才放慢。
+ * 原来一收盘就 10 分钟一次:12-25 15:06 页面写着「已收盘」,上证还是撮合前的 3561.19(收盘 3557.74),涨跌家数差三十几家、跌停少 4 家。
+ */
+export const CLOSE_EVERY_MS = 45_000;
+export const closingDown = (open: boolean, phase: Phase, hm: string): boolean => open && phase === "closed" && hm < "15:08";
 export const BOARD_POLL_MS = 15_000;
 export const RANK_TOP = 20;
 export const THEME_TOP = 10;
@@ -81,10 +88,20 @@ export interface BreadthData { date: string; dist: Distribution | null; dist_rea
 /** broken_times:开板次数;候补来源(同花顺)没有这一列时是 null,写缺,不当 0 */
 export interface ThemeStock { code: string; name: string; boards: number; label: string; first_seal: string | null; broken_times: number | null; pct: number | null; board: string }
 export interface ThemeColumn { tag: string; limit_up: number; limit_down: number | null; highest: number; stocks: ThemeStock[] }
+/** 没归进两只以上题材的涨停股：原因只有它自己一只（几个原因用「、」连），或者还没写原因（空串） */
+export interface SoloStock extends ThemeStock { reason: string }
 export interface ThemeLimitsData {
   date: string; prev_date: string | null; settled: boolean;
   total_limit_up: number; reason_covered: number; reason_note: string;
   themes: ThemeColumn[];
+  /** 有两只以上涨停的题材一共几个：themes 最多给前 10 个 */
+  groups?: number;
+  /** themes 里凑成两只以上的那些栏列不到的涨停股：弱市里大半是这种（2026-12-25 午后 24 只涨停，两只以上同一个原因的只有 8 只） */
+  solo?: SoloStock[];
+  /** 有涨停、但一条涨停原因都没有时:写给用户的一句话(还没写 / 没取到) */
+  no_reason?: string;
+  /** 一条涨停原因都没有时先按板数分栏(tag 是「4 板」「首板」),高的在前 */
+  by_boards?: ThemeColumn[];
   /** 涨停股里取到此刻涨幅的只数 */
   priced: number;
 }
@@ -208,6 +225,7 @@ export interface LadderStockIn { code: string; name: string; board?: string; boa
 export interface LadderLevelIn { boards: number; stocks: LadderStockIn[]; fell?: { code: string; outcome: string }[] }
 
 const sealKey = (t: string | null) => t ?? "999999";
+const themeStock = (s: LadderStockIn, pct: ReadonlyMap<string, number>): ThemeStock => ({ code: s.code, name: s.name, boards: s.boards, label: s.label, first_seal: s.first_seal, broken_times: s.broken_times ?? null, pct: pct.get(s.code) ?? null, board: s.board ?? "" });
 
 /**
  * 按涨停原因里的题材标签分栏：一只票有几个标签就在几栏里各算一次。
@@ -220,7 +238,7 @@ export function themeColumns(levels: readonly LadderLevelIn[], prevTags: Readonl
     const g = groups.get(tag) ?? { tag, limit_up: 0, limit_down: prevTags ? 0 : null, highest: 0, stocks: [] };
     g.limit_up += 1;
     g.highest = Math.max(g.highest, s.boards);
-    g.stocks.push({ code: s.code, name: s.name, boards: s.boards, label: s.label, first_seal: s.first_seal, broken_times: s.broken_times ?? null, pct: pct.get(s.code) ?? null, board: s.board ?? "" });
+    g.stocks.push(themeStock(s, pct));
     groups.set(tag, g);
   }
   if (prevTags) {
@@ -234,6 +252,24 @@ export function themeColumns(levels: readonly LadderLevelIn[], prevTags: Readonl
   return [...groups.values()]
     .sort((a, b) => b.limit_up - a.limit_up || b.highest - a.highest || first(a).localeCompare(first(b)) || a.tag.localeCompare(b.tag))
     .slice(0, top);
+}
+
+/** 题材栏，加上栏里列不到的涨停股：板数高的在前，同板数按首封时间 */
+export function themeLists(levels: readonly LadderLevelIn[], prevTags: ReadonlyMap<string, string[]> | null, pct: ReadonlyMap<string, number>): Required<Pick<ThemeLimitsData, "themes" | "groups" | "solo">> {
+  const all = themeColumns(levels, prevTags, pct, Infinity), themes = all.slice(0, THEME_TOP);
+  const listed = new Set(themes.filter((c) => c.limit_up >= 2).flatMap((c) => c.stocks.map((s) => s.code)));
+  const solo = levels.flatMap((lv) => lv.stocks).filter((s) => !listed.has(s.code)).map((s) => ({ ...themeStock(s, pct), reason: s.tags.join("、") }))
+    .sort((a, b) => b.boards - a.boards || sealKey(a.first_seal).localeCompare(sealKey(b.first_seal)) || a.code.localeCompare(b.code));
+  return { themes, groups: all.filter((c) => c.limit_up >= 2).length, solo };
+}
+
+/** 还没有涨停原因时先按板数分栏:高的在前,栏内按首封时间排 */
+export function boardColumns(levels: readonly LadderLevelIn[], pct: ReadonlyMap<string, number>): ThemeColumn[] {
+  return [...levels].filter((lv) => lv.stocks.length).sort((a, b) => b.boards - a.boards).map((lv) => ({
+    tag: lv.boards > 1 ? `${lv.boards} 板` : "首板", limit_up: lv.stocks.length, limit_down: null, highest: lv.boards,
+    stocks: lv.stocks.map((s) => themeStock(s, pct))
+      .sort((a, b) => sealKey(a.first_seal).localeCompare(sealKey(b.first_seal)) || a.code.localeCompare(b.code)),
+  }));
 }
 
 // ---------------------------------------------------------------- 纯计算：综合排名
@@ -358,14 +394,17 @@ type Fetch = (ctx: ServiceContext, req: Parameters<typeof fetchEndpoint>[1]) => 
 export interface BoardDeps {
   fetch?: Fetch; clock?: () => Date;
   /** 全市场扫描的结果与元信息（测试里换成固定的） */
-  scan?: (ctx: ServiceContext) => { quotes: MarketQuote[]; day: string; completed_at: string | null; expected: number | null };
+  /** completed_from:这一轮是几点开扫的(收盘记录只认定稿时刻以后开扫的;不给就当没有) */
+  scan?: (ctx: ServiceContext) => { quotes: MarketQuote[]; day: string; completed_at: string | null; completed_from?: string | null; expected: number | null };
   /** 让全市场扫描跑一轮（它自己按 30 秒节拍去重）；测试里换成记数的 */
   tick?: (ctx: ServiceContext) => void;
   /** 日线信封 → 收盘序列 */
   bars?: (ctx: ServiceContext, r: FetchOut) => Bar[];
 }
 
-export interface Slot<T> { key: string; data: T | null; reason: string | null; at: number; okAt: number | null; inflight: Promise<void> | null }
+export interface Slot<T> { key: string; data: T | null; reason: string | null; at: number; okAt: number | null; inflight: Promise<void> | null;
+  /** 连着几次没取到(取到就清零) */
+  misses?: number }
 export const slot = <T>(): Slot<T> => ({ key: "", data: null, reason: null, at: 0, okAt: null, inflight: null });
 
 interface RawBreadth { date: string; dist: Distribution | null; distReason: string | null; amount: number | null; bj: number | null; notes: string[] }
@@ -382,6 +421,8 @@ interface State {
   /** 已定稿的那些天的连板天梯（昨日的题材与板位），一天取一次 */
   ladders: Map<string, LadderDay>;
   ladderFlights: Map<string, Promise<LadderDay | string>>;
+  /** 每一天最近一次去取是什么时候、有没有回来过(只为板数去取时,不跟着每一轮重取) */
+  ladderAsked: Map<string, { at: number; back: boolean }>;
   bars: Map<string, Bar[]>;
   frames: SpeedFrame[];
   ranks: { stamp: string; data: RanksData } | null;
@@ -392,7 +433,7 @@ const stateOf = (ctx: ServiceContext): State => {
   let st = states.get(ctx.dataRoot);
   if (!st) {
     st = { cal: { facts: null, at: 0, ok: false, day: "" }, breadth: slot(), trend: slot(), minutes: slot(), themes: slot(), vane: slot(),
-      ladders: new Map(), ladderFlights: new Map(), bars: new Map(), frames: [], ranks: null, scanAskedAt: 0 };
+      ladders: new Map(), ladderFlights: new Map(), ladderAsked: new Map(), bars: new Map(), frames: [], ranks: null, scanAskedAt: 0 };
     states.set(ctx.dataRoot, st);
   }
   return st;
@@ -419,19 +460,22 @@ const extraOf = (env: unknown): Record<string, unknown> => {
 };
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^[A-Za-z_][\w.]*(Error|Exception|NotAvailable|Timeout)?:\s*/, "").slice(0, 120);
 
+/** 没取到时先隔这么久再试,每多一次加一倍,最多到这一块平常的间隔:午休 5 分钟、收盘后 10 分钟一次的块,断一下不用等满 */
+export const RETRY_FIRST_MS = 30_000;
 /**
- * 到点了就在后台取一次。取到 → 换成新的；loader 说「现在没有」→ 清掉旧的、留原因；出错 → 旧的留着、标原因。
+ * 到点了就在后台取一次。取到 → 换成新的（again：取到了但缺一部分，照样换上、早点再取）；loader 说「现在没有」→ 清掉旧的、留原因；出错 → 旧的留着、标原因。
  * key 变了（换日）旧数据立刻作废。
  */
-export function drive<T>(s: Slot<T>, key: string, ttl: number, now: () => number, load: () => Promise<{ data: T } | { none: string }>): void {
-  if (s.key !== key) { s.key = key; s.data = null; s.reason = null; s.at = 0; s.okAt = null; }
-  if (s.inflight || now() - s.at < ttl) return;
+export function drive<T>(s: Slot<T>, key: string, ttl: number, now: () => number, load: () => Promise<{ data: T; again?: boolean } | { none: string }>): void {
+  if (s.key !== key) { s.key = key; s.data = null; s.reason = null; s.at = 0; s.okAt = null; s.misses = 0; }
+  const wait = s.misses ? Math.min(ttl, RETRY_FIRST_MS * 2 ** (s.misses - 1)) : ttl;
+  if (s.inflight || now() - s.at < wait) return;
   s.inflight = load()
     .then((r) => {
       if (s.key !== key) return;
-      if ("data" in r) { s.data = r.data; s.reason = null; s.okAt = now(); } else { s.data = null; s.reason = r.none; s.okAt = null; }
+      if ("data" in r) { s.data = r.data; s.reason = null; s.okAt = now(); s.misses = r.again ? (s.misses ?? 0) + 1 : 0; } else { s.data = null; s.reason = r.none; s.okAt = null; s.misses = (s.misses ?? 0) + 1; }
     })
-    .catch((e) => { if (s.key === key) s.reason = `这次没取到：${why(e) || "原因不明"}`; })
+    .catch((e) => { if (s.key === key) { s.reason = `这次没取到：${why(e) || "原因不明"}`; s.misses = (s.misses ?? 0) + 1; } })
     .finally(() => { s.at = now(); s.inflight = null; });
 }
 export const block = <T>(s: Slot<unknown>, data: T | null, idle: string | null): BoardBlock<T> => ({
@@ -519,7 +563,7 @@ function ladderOf(env: unknown): LadderDay | string {
 /** 已定稿那天的连板天梯（昨日的板位、首封时间、涨停原因）。当天取过就不再取 */
 function settledLadder(ctx: ServiceContext, st: State, date: string, fetch: Fetch, signal: AbortSignal): Promise<LadderDay | string> {
   const hit = st.ladders.get(date);
-  if (hit) return Promise.resolve(hit);
+  if (hit?.reasonOk) return Promise.resolve(hit);
   // 题材涨停和风向标会同时要同一天：只取一次
   const flying = st.ladderFlights.get(date);
   if (flying) return flying;
@@ -528,28 +572,45 @@ function settledLadder(ctx: ServiceContext, st: State, date: string, fetch: Fetc
     if (failed(r.envelope)) return failedNote(r.envelope) || `${date} 的涨停池没取到`;
     const day = ladderOf(r.envelope);
     if (typeof day === "string") return day;
-    if (!day.reasonOk) return `${date} 的涨停原因没取到${day.note ? `（${day.note}）` : ""}`;
+    // 板数、首封时间不靠涨停原因(两家源站):没有原因也先留着,龙头池、梯队照样用;要按原因分题材的下次再取
     if (day.settled) { st.ladders.set(date, day); if (st.ladders.size > 4) st.ladders.delete(st.ladders.keys().next().value!); }
+    if (!day.reasonOk) return `${date} 的涨停原因没取到${day.note ? `（${day.note}）` : ""}`;
     return day;
-  })().finally(() => { st.ladderFlights.delete(date); });
+  })().finally(() => { st.ladderFlights.delete(date); st.ladderAsked.set(date, { at: Date.now(), back: true }); if (st.ladderAsked.size > 8) st.ladderAsked.delete(st.ladderAsked.keys().next().value!); });
+  if (!st.ladderAsked.has(date)) st.ladderAsked.set(date, { at: Date.now(), back: false });
   st.ladderFlights.set(date, run);
   return run;
 }
 const tagsBy = (day: LadderDay) => new Map(day.levels.flatMap((lv) => lv.stocks.map((s) => [s.code, s.tags] as const)));
 
-async function loadThemes(ctx: ServiceContext, st: State, date: string, fetch: Fetch, signal: AbortSignal): Promise<{ data: { day: LadderDay; prevTags: Map<string, string[]> | null } } | { none: string }> {
+/** 这一次一条涨停原因都没有、同一天之前取到过:先用之前的,新涨停的票等下一次 */
+function withKnownTags(day: LadderDay, was: LadderDay | null): LadderDay {
+  if (day.reasonOk || was?.date !== day.date) return day;
+  const known = new Map(was.levels.flatMap((lv) => lv.stocks.flatMap((s) => (s.tags.length ? [[s.code, s.tags] as const] : []))));
+  const levels = day.levels.map((lv) => ({ ...lv, stocks: lv.stocks.map((s) => ({ ...s, tags: s.tags.length ? s.tags : known.get(s.code) ?? [] })) }));
+  const covered = levels.reduce((n, lv) => n + lv.stocks.filter((s) => s.tags.length).length, 0);
+  return covered ? { ...day, levels, covered, reasonOk: true, note: "涨停原因这次没取到，先用之前取到的" } : day;
+}
+/** 同花顺列出了涨停、一条原因都还没写(取数层的说明里写着「原因覆盖 0/14 只」);别的都是没取到 */
+const REASON_UNWRITTEN = /原因覆盖 0\/\d+ 只/;
+const noReasonText = (day: LadderDay): string => (REASON_UNWRITTEN.test(day.note)
+  ? "同花顺还没写今天的涨停原因，一般 9:40 前后有第一批，写出来自动补上。" : "涨停原因这次没取到，过一会儿自动再取。");
+
+/** 涨停原因是另一家源站(同花顺)写的:开盘后约十分钟才有第一批,偶尔也取不到。只影响按原因分的题材,板数和首封时间照给 */
+async function loadThemes(ctx: ServiceContext, st: State, date: string, fetch: Fetch, signal: AbortSignal): Promise<{ data: { day: LadderDay; prevTags: Map<string, string[]> | null }; again: boolean } | { none: string }> {
   const r = await fetch(ctx, { endpoint: "cn_shortline_board_ladder", args: { date }, signal });
   if (failed(r.envelope)) throw new Error(failedNote(r.envelope) || `${date} 的涨停池没取到`);
-  const day = ladderOf(r.envelope);
-  if (typeof day === "string") throw new Error(day);
-  if (day.date !== date) return { none: `源站给的是 ${day.date || "别的日子"} 的涨停池，不是 ${date} 的，先不用` };
-  if (!day.reasonOk) return { none: `涨停原因没取到${day.note ? `（${day.note}）` : ""}。不用行业分类顶替题材` };
+  const got = ladderOf(r.envelope);
+  if (typeof got === "string") throw new Error(got);
+  if (got.date !== date) return { none: `源站给的是 ${got.date || "别的日子"} 的涨停池，不是 ${date} 的，先不用` };
+  const day = withKnownTags(got, st.themes.key === date ? st.themes.data?.day ?? null : null);
   let prevTags: Map<string, string[]> | null = null;
   if (day.prev_date) {
     const prev = await settledLadder(ctx, st, day.prev_date, fetch, signal).catch(() => "");
     if (typeof prev !== "string") prevTags = tagsBy(prev);
   }
-  return { data: { day, prevTags } };
+  // 板数有了、今天或昨天的涨停原因还缺:先用着,午休、收盘后也半分钟就再取一次
+  return { data: { day, prevTags }, again: (!got.reasonOk && got.total > 0) || (!!day.prev_date && !prevTags) };
 }
 
 async function quotesFor(ctx: ServiceContext, codes: string[], fresh: boolean, fetch: Fetch, signal: AbortSignal): Promise<{ quotes: Map<string, WQuote>; failedBatches: number }> {
@@ -557,7 +618,7 @@ async function quotesFor(ctx: ServiceContext, codes: string[], fresh: boolean, f
   for (let i = 0; i < codes.length; i += 50) batches.push(codes.slice(i, i + 50));
   const envs = await pool(batches, 3, async (b) => {
     try {
-      const r = await fetch(ctx, { endpoint: "tx_quotes_batch", args: { codes: b }, ...(fresh ? { consistency: { mode: "fresh" as const } } : {}), signal });
+      const r = await fetch(ctx, { endpoint: "tx_quotes_batch", args: { codes: b.map(cnQuoteCode) }, ...(fresh ? { consistency: { mode: "fresh" as const } } : {}), signal });
       return failed(r.envelope) ? undefined : r.envelope;
     } catch (e) {
       if (signal.aborted) throw e;
@@ -673,7 +734,8 @@ export async function shortlineWatchBoard(ctx: ServiceContext, driveFetch: boole
   const continuous = open && (phase === "morning" || phase === "afternoon");
   /** 这一天的盘还没收完（开盘前也算：数字还会变） */
   const unsettled = open && phase !== "closed";
-  const every = (base: number) => (session ? base : open && phase === "lunch" ? LUNCH_EVERY_MS : IDLE_EVERY_MS);
+  const settling = closingDown(open, phase, hm);
+  const every = (base: number) => (session ? base : settling ? CLOSE_EVERY_MS : open && phase === "lunch" ? LUNCH_EVERY_MS : IDLE_EVERY_MS);
   const bg = new AbortController().signal;   // 后台取数和发起它的请求解耦
   const t = () => clock().getTime();
 
@@ -721,10 +783,9 @@ export async function shortlineWatchBoard(ctx: ServiceContext, driveFetch: boole
     const ymd = rawT.day.date.replaceAll("-", "");
     const pct = new Map<string, number>();
     for (const q of scan(ctx).quotes) if (q.pct !== null && q.quote_time.startsWith(ymd)) pct.set(q.symbol.slice(2), roundTo(q.pct, 2));
-    const columns = themeColumns(rawT.day.levels, rawT.prevTags, pct);
     themes = {
       date: rawT.day.date, prev_date: rawT.day.prev_date, settled: rawT.day.settled, total_limit_up: rawT.day.total, reason_covered: rawT.day.covered,
-      reason_note: rawT.day.note, themes: columns, priced: rawT.day.levels.reduce((n, lv) => n + lv.stocks.filter((s) => pct.has(s.code)).length, 0),
+      reason_note: rawT.day.reasonOk ? rawT.day.note : "", ...themeLists(rawT.day.levels, rawT.prevTags, pct), ...(!rawT.day.reasonOk && rawT.day.total ? { no_reason: noReasonText(rawT.day), by_boards: boardColumns(rawT.day.levels, pct) } : {}), priced: rawT.day.levels.reduce((n, lv) => n + lv.stocks.filter((s) => pct.has(s.code)).length, 0),
     };
   }
 
@@ -732,7 +793,7 @@ export async function shortlineWatchBoard(ctx: ServiceContext, driveFetch: boole
   const sample = open ? cal?.previous_trading_day ?? null : rawT?.day.prev_date ?? null;
   let vaneIdle: string | null = null;
   if (!quoteDay || !sample) vaneIdle = !quoteDay ? "交易日历没取到，不知道昨日是哪天" : "还不知道上一个交易日是哪天（等题材涨停那一块取到）";
-  else if (pull) drive(st.vane, `${sample}>${quoteDay}`, every(VANE_EVERY_MS), t, () => loadVane(ctx, st, sample, quoteDay, session, { fetch, bars }, bg));
+  else if (pull) drive(st.vane, `${sample}>${quoteDay}`, every(VANE_EVERY_MS), t, () => loadVane(ctx, st, sample, quoteDay, session || settling, { fetch, bars }, bg));
   const rawV = sample && quoteDay && st.vane.key === `${sample}>${quoteDay}` ? st.vane.data : null;
   const vane: VaneData | null = rawV ? {
     sample_date: rawV.sample, quote_date: rawV.quoteDay,
@@ -744,7 +805,7 @@ export async function shortlineWatchBoard(ctx: ServiceContext, driveFetch: boole
   const updating = first(st.breadth, !!rawB) || first(st.themes, !!rawT) || first(st.vane, !!rawV);
   return {
     date: day, clock: hms, phase, trading_day: tradingDay, quote_day: quoteDay, session,
-    poll_ms: updating ? 2_000 : session ? BOARD_POLL_MS : open && phase === "lunch" ? 60_000 : 120_000, updating,
+    poll_ms: updating ? 2_000 : session ? BOARD_POLL_MS : settling || (open && phase === "lunch") ? 60_000 : 120_000, updating,
     breadth: block(st.breadth, breadth, breadthIdle),
     themes: block(st.themes, themes, themesIdle),
     ranks,
@@ -761,14 +822,27 @@ export async function shortlineWatchBoardAct(ctx: ServiceContext, body: Record<s
 // ---------------------------------------------------------------- 给盯盘其余面板（watch_themes.ts）读的
 
 /** 手上的连板天梯：今天这一场的（题材涨停那一块取的，未定稿时每 20 秒换一次）和已定稿的那几天的 */
-export function boardLadders(ctx: ServiceContext): { today: LadderDay | null; get(date: string): LadderDay | null } {
+export function boardLadders(ctx: ServiceContext): BoardLadders {
   const st = states.get(ctx.dataRoot);
   const today = st?.themes.data?.day ?? null;
-  return { today, get: (date) => (today?.date === date ? today : st?.ladders.get(date) ?? null) };
+  return {
+    today, get: (date) => (today?.date === date ? today : st?.ladders.get(date) ?? null),
+    waiting: (date) => !!st && (st.themes.key === date ? !st.themes.data && !st.themes.at && !!st.themes.inflight
+      : !st.ladders.has(date) && st.ladderFlights.has(date) && !st.ladderAsked.get(date)?.back),
+  };
 }
-/** 在后台取一次某个已定稿交易日的连板天梯（取过、正在取都不重复） */
+export interface BoardLadders {
+  today: LadderDay | null; get(date: string): LadderDay | null;
+  /** 刚起来、第一次去取还没回来(不是取不到):那天的板数几秒后就有 */
+  waiting?(date: string): boolean;
+}
+/** 只为板数再去取一次往日梯队,至少隔这么久(盘中每 5 秒算一轮,源站断着时不跟着每轮都打) */
+const LADDER_RETRY_MS = 60_000;
+/** 在后台取一次某个已定稿交易日的连板天梯（只要板数和首封时间:取过、正在取都不重复） */
 export function wantSettledLadder(ctx: ServiceContext, date: string, fetch: Fetch = fetchEndpoint): void {
-  void settledLadder(ctx, stateOf(ctx), date, fetch, new AbortController().signal).catch(() => {});
+  const st = stateOf(ctx);
+  if (st.ladders.has(date) || st.ladderFlights.has(date) || Date.now() - (st.ladderAsked.get(date)?.at ?? 0) < LADDER_RETRY_MS) return;
+  void settledLadder(ctx, st, date, fetch, new AbortController().signal).catch(() => {});
 }
 /** 某个交易日的连板天梯（已定稿的缓存住；取过、正在取都不重复）。取不到时给原因 */
 export function settledLadderFor(ctx: ServiceContext, date: string, fetch: Fetch = fetchEndpoint): Promise<LadderDay | string> {

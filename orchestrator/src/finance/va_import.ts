@@ -833,10 +833,12 @@ function notImported(dir: string): ImportPlan["not_imported"] {
 
 /* ---------------- 预览 / 导入 ---------------- */
 
-type LedgerSnap = Awaited<ReturnType<typeof ledgerSnapshot>>;
+/** 预演要对照的台账种类 */
+const PLAN_KINDS = ["trade", "journal_tag", "journal_settings", MODE_KIND, "shortline_review", "verification", "note"] as const;
+type LedgerSnap = Awaited<ReturnType<typeof ledgerSnapshot<(typeof PLAN_KINDS)[number]>>>;
 
 export async function planImport(ctx: ServiceContext, dir: string, now = new Date()): Promise<ImportPlan> {
-  const snap = await ledgerSnapshot(ctx);
+  const snap = await ledgerSnapshot(ctx, PLAN_KINDS);
   // 读完台账后整段同步:scanRoot 是模块级的,中间不能让出
   scanRoot = path.resolve(dir);
   try { return planImportIn(ctx, dir, snap, now); } finally { scanRoot = ""; }

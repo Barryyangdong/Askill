@@ -12,6 +12,7 @@ import { fetchEnv, gatePatterns, type RunConfig, type Scenario } from "./config.
 import { fetchArgv } from "./registry.ts";
 import { listFiles, nowIso, readJsonIfExists, sha256File, writeJson } from "./fsutil.ts";
 import { currentPlugin } from "./plugin.ts";
+import { validateFetchEnvelope } from "./schemas.ts";
 
 export interface LedgerEntry {
   script: string;
@@ -52,6 +53,18 @@ export interface FetchExecutor {
 function failedEnvelope(cfg: RunConfig, script: string, reason: string, injected?: string) {
   return { script, symbol: cfg.symbol, market: cfg.market || "", status: "failed", fetched_at: nowIso(), primary_source: null,
     used_sources: [], evidence: [], extra: { degraded: reason, injected: injected ?? null }, errors: [{ source: "orchestrator", endpoint: script, error: reason, at: nowIso() }], missing: [] };
+}
+
+/**
+ * 脚本写出来的取数文件能不能用:读不出来、不合契约 → 返回原因(null = 能用)。
+ * 🔴 坏文件不能留在 fetch/ 里:每个阶段都要核对全部取数文件,留着它后面的阶段全都过不了,而 agent 没有权限改它。
+ *    按「这个来源没取到」记下来,研究照常往下做,缺了什么写进缺口。
+ */
+function unusableEnvelope(file: string): string | null {
+  const env = readJsonIfExists(file);
+  if (env === null) return "取数文件读不出来(不是合法 JSON)";
+  const errors = validateFetchEnvelope(env);
+  return errors.length ? `取数文件不合契约:${errors.slice(0, 3).join("; ")}` : null;
 }
 
 function rawSnapshot(runDir: string): Map<string, string> {
@@ -181,10 +194,12 @@ export const runFetchScripts: FetchExecutor = async (cfg, stage, scripts, log, l
         entry = { script, argv, exit_code: null, duration_ms: dur, status: "error", file: `fetch/${script}.json`, sha256: sha256File(file), raw_files: {}, started_at: started, finished_at: nowIso(), stage };
       } else {
         if (!fs.existsSync(file)) writeJson(file, failedEnvelope(cfg, script, `脚本退出码 ${p.status} 且未落盘:${(p.stderr || "").slice(-300)}`));
+        const broken = unusableEnvelope(file);
+        if (broken) writeJson(file, failedEnvelope(cfg, script, `${broken};脚本退出码 ${p.status}`));
         const injV = applyVoiceInjection(cfg, scenario, script, file), injA = applyAnnouncementInjection(cfg, scenario, script, file);  // 硬测试第 7 / 9 组:在账本算 sha256 之前追加,文件与账本一致
         const overlayKinds = [...(injV.length ? ["inject_voice"] : []), ...(injA.length ? ["inject_announcements"] : [])];
-        const st = p.status === 0 ? "ok" : p.status === 2 ? "partial" : "failed";
-        entry = { script, argv, exit_code: p.status, duration_ms: dur, status: st, file: `fetch/${script}.json`, sha256: sha256File(file), raw_files: {}, started_at: started, finished_at: nowIso(), stage, ...(overlayKinds.length ? { synthetic_overlay: overlayKinds.join("+") } : {}) };
+        const st = broken ? "error" : p.status === 0 ? "ok" : p.status === 2 ? "partial" : "failed";
+        entry = { script, argv, exit_code: broken ? null : p.status, duration_ms: dur, status: st, file: `fetch/${script}.json`, sha256: sha256File(file), raw_files: {}, started_at: started, finished_at: nowIso(), stage, ...(overlayKinds.length ? { synthetic_overlay: overlayKinds.join("+") } : {}) };
         if (injV.length) log("fetch.injected", { kind: "inject_voice", script, injected_ids: injV });
         if (injA.length) log("fetch.injected", { kind: "inject_announcements", script, injected_ids: injA });
       }

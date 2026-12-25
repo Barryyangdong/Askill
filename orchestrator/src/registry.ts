@@ -26,6 +26,8 @@ export interface EndpointDef {
   critical?: boolean;
   /** 算进 core 作用域(与 legacy 脚本同列);没有 legacy 脚本的区域靠它组最小计划 */
   core?: boolean;
+  /** legacy 脚本里带 `run` 函数的:页面 / 后台取数交给常驻进程(研究编排照旧直接跑脚本) */
+  resident?: boolean;
   args?: Record<string, unknown>;
   /** Trusted per-argument collection bounds; omitted arguments retain the service default. */
   arg_array_limits?: Record<string, number>;

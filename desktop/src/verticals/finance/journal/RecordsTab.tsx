@@ -149,7 +149,7 @@ export function TradeTable({ v, env, hide, onOpen, selected }: { v: Ready; env: 
         <div className="overflow-x-auto">
           <table className="w-full min-w-[820px] text-xs tabular-nums">
             <thead>
-              <tr className="border-b border-line text-micro text-3 [&>th]:px-2 [&>th]:py-2 [&>th]:text-left [&>th]:font-normal">
+              <tr className="border-b border-line text-micro text-3 [&>th]:px-2 [&>th]:py-2 [&>th:not(.text-right)]:text-left [&>th]:font-normal">
                 {COLS.map((c) => (
                   <SortTh key={c.k} k={c.k} label={c.label} sort={sort} onSort={onSort} firstDir={c.first} right={c.right}
                     disabled={hide && tradeSortMasked(c.k)} disabledTitle={PRIVATE_SORT_TITLE} />
@@ -202,13 +202,34 @@ export function TradeTable({ v, env, hide, onOpen, selected }: { v: Ready; env: 
   );
 }
 
+/** 空着的时候说清楚：记进来以后，另外四页各回答什么问题 */
+const ANSWERS = [
+  ["个人报告", "每笔买入像哪种战法，哪一类做得多、哪一类赚得稳。"],
+  ["盈亏分析", "亏钱集中在什么时候：高潮还是冰点、首板还是连板、拿了几天；每笔最多赚到过多少，最后落袋多少。"],
+  ["按计划了吗", "有没有破自己定的规矩，临时起意的单子是赚是亏。"],
+  ["我的打法", "把打法写下来，以后按打法分开算胜率和盈亏。"],
+] as const;
+
 export function StartPage({ onImport, onRecord }: { onImport: () => void; onRecord: () => void }) {
   return (
+    <>
     <TradingGuide kind="journal" title="还没有交易记录" note="选择同花顺或券商导出的成交单（Excel、CSV），也可以粘贴表格。有行情时自动匹配入场当天的情绪和板位。成交只存在本机。">
       <Button variant="primary" icon={<Upload />} onClick={onImport}>导入成交单</Button>
       <Button icon={<PenLine />} onClick={onRecord}>记一笔</Button>
-      <span className="text-micro text-3">用过旧版 Vibe AStock?到<Link to="/settings" className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">「接入 AI」</Link>页最下面的「从旧版导入」。</span>
+      <span className="text-micro text-3">用过旧版 Vibe AStock？到<Link to="/settings" className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">「接入 AI」</Link>页最下面的「从旧版导入」。</span>
     </TradingGuide>
+    <section className="mt-6" aria-label="记进来以后能看到什么">
+      <h3 className="text-caption text-3">记进来以后能看到</h3>
+      <dl className="mt-3 grid gap-x-8 gap-y-4 sm:grid-cols-2 xl:grid-cols-4">
+        {ANSWERS.map(([name, what]) => (
+          <div key={name} className="border-t border-line pt-3">
+            <dt className="text-body font-medium text-1">{name}</dt>
+            <dd className="mt-1 text-caption leading-5 text-2">{what}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+    </>
   );
 }
 

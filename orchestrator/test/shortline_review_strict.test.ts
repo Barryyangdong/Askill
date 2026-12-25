@@ -7,6 +7,7 @@ import { test } from "node:test";
 
 import "../src/finance/register.ts";
 import { auditText, renderDossier, SOURCES, shortlineClaims } from "../src/finance/shortline/review.ts";
+import { auditClaims, scaledOfEvidence } from "../src/finance/shortline/review_numbers.ts";
 import { numberBound } from "../src/number_fidelity.ts";
 
 const DATE = "2026-10-09";
@@ -131,4 +132,58 @@ test("计数:方向词不改家数的符号;数字前的负号照严格规则核
 test("研究报告等其他调用方的 numberBound 行为不变", () => {
   assert.ok(numberBound(12345, [1.2345e12]), "numberBound 仍试七种倍率");
   assert.ok(numberBound(62, [0.62]));
+});
+
+test("🔴 标了证据编号的数只和那一条比:数在资料别处有、但不在标的那条里,记依据对不上(评审第 2 条)", () => {
+  const up = ev("limit_up_count", 69, "只"), br = ev("broken_pool_count", 26, "只"), rate = ev("broken_rate", 0.274, "小数");
+  const d = dossier([up, br, rate]);
+  const run = (t: string) => auditText(t, d.scaled, d.byId);
+  assert.ok(ok(run(`涨停 69 只[${up.id}],炸板 26 只[${br.id}]`)));
+  const wrong = run(`涨停 26 只[${up.id}]。炸板率 27.4%[${rate.id}]`);
+  assert.deepEqual([wrong.bound, wrong.loose], [1, 1]);
+  assert.deepEqual(wrong.loose_items, [{ raw: "26只", near: "涨停 26 只", miscited: true }]);
+  assert.equal(run("涨停 69 只[ev-deadbeef0000]").loose_items![0]!.miscited, true, "编出来的编号里当然没有这个数");
+  // 几条依据写在一起:两种写法都认,最近的几个数里每个对得上其中一条就行
+  assert.ok(ok(run(`涨停 69 只、炸板 26 只[${up.id}][${br.id}]`)));
+  assert.ok(ok(run(`涨停 69 只、炸板 26 只[${up.id}, ${br.id}]`)));
+  // 编号只管紧挨着的那个数;同一句里前面没标编号的数,照旧和整份资料比
+  assert.ok(ok(run(`涨停 69 只里炸过 26 只[${br.id}]`)));
+  assert.equal(auditText(`涨停 26 只[${up.id}]`, d.scaled).loose, 0, "不给每条证据的数时照旧");
+});
+
+test("🔴 算式的运算数也要有来源:凭空写的两个数相减,等号对也不算;自己算出来的结果后面可以接着用", () => {
+  const a = ev("limit_up_count", 62, "只"), b = ev("limit_up_count", 32, "只"), amt = ev("market_amount_total", 1.93e12, "元"), amt2 = ev("market_amount_ma20", 1.59e12, "元");
+  const d = dossier([a, b, amt, amt2]);
+  const fake = auditText("封板多了 88-51=37 只", d.scaled, d.byId);
+  assert.equal(fake.derived, 0); assert.equal(fake.loose, fake.total); assert.equal(fake.bad_math.length, 0);
+  assert.equal(auditText("多了 62-51=11 只", d.scaled, d.byId).derived, 0, "一个运算数没来源也不行");
+  const good = auditText(`比昨天多 62[${a.id}]-32[${b.id}]=30 只`, d.scaled, d.byId);
+  assert.deepEqual([good.derived, good.loose], [1, 0], JSON.stringify(good));
+  assert.equal(auditText("多了 62-32=30 只。\n这 30 只里大多是首板", d.scaled, d.byId).loose, 0);
+  assert.equal(auditText("成交额比均值多 1.93-1.59=0.34 万亿元", d.scaled, d.byId).loose, 0, "单位只写在结果后面");
+  assert.equal(auditText("占比 32÷62=51.61%", d.scaled, d.byId).loose, 0);
+  assert.equal(auditText("62-32=29 只", d.scaled, d.byId).bad_math.length, 1);
+});
+
+test("验证建议的理由:写门槛、写没来源的数都挑出来;读数名字里自带的数不算", async () => {
+  const { reasonProblem } = await import("../src/finance/shortline/review_numbers.ts");
+  const pool = [{ v: 20, scale: "pct" as const }, { v: 9, scale: 1 }];
+  for (const t of ["如果 1进2 回到 20% 以上,说明修复", "涨停超过 60 家", "最高板升到 5 板", "炸板率 30% 以下"]) assert.equal(reasonProblem(t, pool), "threshold", t);
+  for (const t of ["从 88% 继续上升", "比今天的 12 只继续减少"]) assert.equal(reasonProblem(t, pool), "unsourced", t);
+  for (const t of ["如果 1 进 2 比今天继续上升,说明接力回来了", "跌超 5% 的只数比今天的 9 只减少", "晋级率高于今天,说明修复确认", "2 板以上的票继续增加"]) assert.equal(reasonProblem(t, pool), null, t);
+});
+
+test("「净卖 3.43 亿」对的是 -3.43 亿:写反方向照样算没来源", () => {
+  const pool = [scaledOfEvidence(-343_000_000, "元")];
+  assert.equal(auditClaims("斯菱智驱净卖 3.43 亿元,主力净流出3.43亿元。", pool).audit.loose, 0);
+  assert.equal(auditClaims("斯菱智驱净买 3.43 亿元。", pool).audit.loose, 1);
+});
+
+test("「晋级 0 只」标着「晋级率 0%」算对得上;没标依据、或标的那条不是 0,照样挑出来", () => {
+  const byId = new Map([["ev-aaaaaaaaaaaa", [scaledOfEvidence(0, "%")]], ["ev-bbbbbbbbbbbb", [scaledOfEvidence(25, "%")]]]);
+  const pool = [...byId.values()].flat();
+  assert.equal(auditClaims("高位晋级 0 只[ev-aaaaaaaaaaaa]。", pool, byId).audit.bound, 1);
+  assert.equal(auditClaims("首板晋级 0 只[ev-bbbbbbbbbbbb]。", pool, byId).audit.loose, 1);
+  assert.equal(auditClaims("跌停 0 家。", pool, byId).audit.loose, 1, "别处的 0% 不能拿来凑");
+  assert.equal(auditClaims("首板晋级 1 只[ev-bbbbbbbbbbbb]。", pool, byId).audit.loose, 1);
 });

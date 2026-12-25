@@ -107,6 +107,24 @@ test("一轮结算:VA 口径逐项(均价、净额、按卖出日记盈亏、% �
   close(rep.realized.reduce((s, x) => s + x.pnl, 0), 972);
 });
 
+test("持有天数按交易日数:周五买、下周一卖是隔日;记成休市日或日历没核到的年份不估", () => {
+  const held = (buy: string, sell: string) => {
+    const e = buildEpisodes([
+      tr({ type: "buy", date: buy, shares: 100, price: 10, fee: 5 }),
+      tr({ type: "sell", date: sell, shares: 100, price: 11, fee: 5 }),
+    ], DEFAULT_FEES).episodes[0]!;
+    const r = buildRows([e], [], new Map(), new Set(e.trade_ids)).rows;
+    return [e.hold_days, journalStats(r).by_hold.map((g) => g.key)];
+  };
+  assert.deepEqual(held("2026-09-04", "2026-09-07"), [1, ["隔日"]]);
+  assert.deepEqual(held("2026-09-30", "2026-10-08"), [1, ["隔日"]]); // 跨国庆
+  assert.deepEqual(held("2026-09-03", "2026-09-07"), [2, ["2–3 天"]]);
+  assert.deepEqual(held("2026-09-04", "2026-09-10"), [4, ["4 天及以上"]]);
+  // 卖出日记成了周六:和买入日之间没有交易日,不能当成同日买卖
+  assert.deepEqual(held("2026-09-04", "2026-09-05"), [null, ["天数未知"]]);
+  assert.deepEqual(held("2009-12-30", "2010-01-05"), [null, ["天数未知"]]);
+});
+
 test("同日买卖没有隔夜底仓:标出来;没填费用按费率估并标「估」", () => {
   const ts = [
     tr({ type: "buy", date: "2025-03-10", shares: 100, price: 10 }),
@@ -320,7 +338,7 @@ test("分组统计:胜率不算持平、全持平给 null;补记只进 %;持有�
     row({ hold_days: 0, pnl_pct: 1, playbook: "打板", as_planned: true }), row({ hold_days: 1, pnl_pct: -1, playbook: "打板", as_planned: false }),
     row({ hold_days: 12, pnl_pct: 2 }), row({ hold_days: 3, pnl_pct: 2 }), row({}), row({ kind: "manual", pnl_pct: 4, playbook: "低吸" }),
   ]);
-  assert.deepEqual(s.by_hold.map((g) => [g.key, g.count]), [["同日买卖(底仓待核)", 1], ["隔日", 1], ["持有3天", 1], ["持有12天", 1], ["还没卖", 1], ["未填明细", 1]]);
+  assert.deepEqual(s.by_hold.map((g) => [g.key, g.count]), [["同日买卖（底仓待核）", 1], ["隔日", 1], ["2–3 天", 1], ["4 天及以上", 1], ["还没卖", 1], ["未填明细", 1]]);
   assert.deepEqual(s.by_playbook.map((g) => [g.key, g.count]), [["打板", 2], ["低吸", 1], ["未标注", 3]]);
   assert.deepEqual(s.by_planned.map((g) => [g.key, g.count]), [["按计划", 1], ["计划外", 1], ["未标注", 4]]);
   assert.equal(s.by_playbook[0]!.win_rate, 0.5);
@@ -433,7 +451,7 @@ test("记一笔:成交整批写进交易流水并写标注;算不了的一条都
   assert.ok(v.at_risk.available);
   if (v.at_risk.available) assert.deepEqual([v.at_risk.positions[0]!.shares, v.at_risk.positions[0]!.at_risk, v.at_risk.total_at_risk], [600, 300, 300]);
   assert.ok(v.risk.equity.available && v.risk.equity.trades === 1);
-  assert.equal(v.risk.violations.available && v.risk.violations.rule_status.max_loss_per_day_pct, "unavailable:没填账户规模,单日亏损占比没有分母");
+  assert.equal(v.risk.violations.available && v.risk.violations.rule_status.max_loss_per_day_pct, "unavailable:没填账户规模，单日亏损占比没有分母");
   assert.ok(v.inbox.available && v.inbox.count === 0);
 
   // 卖超:一条都不写

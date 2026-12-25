@@ -6,6 +6,10 @@ const scenes: Record<string, ResearchScene> = {
   profile: "profile", financials: "financials", estimates: "estimates", valuation: "valuation", risk: "risk", report: "report",
 };
 
+/** 要等多久：核心取数接模型 API 实测 6 到 13 分钟，本机 Agent、限流的模型会更久；完整取数还没有样本，只说更久 */
+export const researchTimeText = (scope: "core" | "full") =>
+  `${scope === "full" ? "完整取数多取一批扩展数据，比核心取数更久。" : "核心取数只取关键数据，一般十分钟左右，快慢也看接入的 AI。"}离开页面也会在后台做完。`;
+
 export function ResearchPreview({ labels, scope }: { labels: Record<string, string>; scope: "core" | "full" }) {
   const details: Record<string, string> = {
     profile: "梳理主营", financials: "核对报表", estimates: "查看预期", valuation: "比较估值", risk: "检查反证", report: "追溯出处",
@@ -14,7 +18,7 @@ export function ResearchPreview({ labels, scope }: { labels: Record<string, stri
     <ResearchPath label="六阶段研究流程" steps={Object.entries(labels).map(([stage, title]) => ({
       scene: scenes[stage] ?? "report", title, detail: details[stage],
     }))} />
-    <p className="mt-2 text-caption text-2">{scope === "full" ? "完整取数包含扩展数据，耗时较长。" : "核心取数优先收集关键证据。"}研究可能需要数十分钟或更久。</p>
+    <p className="mt-2 text-caption text-2">{researchTimeText(scope)}</p>
   </div>;
 }
 

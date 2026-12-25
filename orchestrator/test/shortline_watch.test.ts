@@ -25,6 +25,7 @@ function tmpCtx(): ServiceContext {
 const clean = (ctx: ServiceContext) => { fs.rmSync(ctx.dataRoot, { recursive: true, force: true }); resetWatchState(); };
 
 const key = (c: string) => `${/^6/.test(c) ? "sh" : "sz"}${c}`;
+const bare = (c: string) => c.replace(/^(?:sh|sz|bj)(?=\d{6}$)/, "");   // 盯盘取报价带市场前缀问;测试里的价格表按六位代码记
 type Q = { price: number; pct?: number; limit_up?: number; time?: string; name?: string; amount_wan?: number };
 const quoteEnv = (rows: Record<string, Q>) => ({
   status: "ok",
@@ -60,7 +61,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     if (req.endpoint === "cn_shortline_turnover_top") return { envelope: { status: "ok", evidence: [], extra: { result: { date: req.args!.date, stocks: [{ code: "300750", name: "宁德时代", amount: 1e10, rank: 1 }] } } } };
     if (req.endpoint === "cn_shortline_bigcaps") return { envelope: { status: "ok", evidence: [], extra: { result: { date: DAY, count: BIG.length, stocks: BIG } } } };
     if (req.endpoint === "tx_quotes_batch") {
-      const codes = req.args!.codes as string[];
+      const codes = (req.args!.codes as string[]).map(bare);
       return { envelope: quoteEnv(Object.fromEntries(codes.filter((c) => prices[c]).map((c) => [c, prices[c]!]))) };
     }
     throw new Error(`没料到的端点 ${req.endpoint}`);
@@ -74,7 +75,7 @@ function dial(hms: string) {
 }
 const poll = (ctx: ServiceContext, w: ReturnType<typeof world>, c: ReturnType<typeof dial>) =>
   shortlineWatchAct(ctx, { action: "poll" }, signal, { fetch: w.fetch, clock: c.clock });
-const quotesAsked = (w: ReturnType<typeof world>) => w.calls.filter((c) => c.endpoint === "tx_quotes_batch").flatMap((c) => c.args!.codes as string[]);
+const quotesAsked = (w: ReturnType<typeof world>) => w.calls.filter((c) => c.endpoint === "tx_quotes_batch").flatMap((c) => (c.args!.codes as string[]).map(bare));
 
 test("时段按北京时间分;请求间隔:连续竞价 3 秒、竞价午休 15 秒、其余和休市日 60 秒", () => {
   assert.deepEqual(["09:14", "09:15", "09:29:59", "09:30", "11:29:59", "11:30", "12:59", "13:00", "14:56:59", "14:57", "14:59:59", "15:00"].map((h) => phaseOf(sh(h))),
@@ -606,6 +607,81 @@ test("此刻盘中情绪:中途启动也有全市场家数;另起一路取,20 �
     await poll(pre, w, dial("09:05:00"));
     assert.equal(w.calls.filter((x) => x.endpoint === "cn_shortline_live").length, 0, "开盘前没有当天的涨停池");
   } finally { clean(pre); }
+});
+
+test("此刻盘中情绪:隔一阵没人看、重新去取还没回来时标 waiting;一直取、一直没取到的不标", async () => {
+  const ctx = tmpCtx();
+  try {
+    let gate: Promise<void> = Promise.resolve(), ok = true;
+    const w = world({ cn_shortline_live: () => (ok ? { status: "ok", evidence: [], extra: { result: { date: DAY, live: { limit_up: 52, broken: 9, limit_down: 3, highest_board: 7, consec_count: 12, seal_rate: 0.85, broken_rate: 0.15, promotion_1to2: 0.31, promotion_all: 0.3 } } } } : { status: "error", evidence: [], error: { message: "超时" } }) });
+    const slow = { ...w, fetch: (async (x, req) => { if (req.endpoint === "cn_shortline_live") await gate; return w.fetch(x, req); }) as typeof w.fetch };
+    const c = dial("10:00:00");
+    const at = async (hms: string) => { c.set(hms); const v = await poll(ctx, slow, c); await new Promise((r) => setTimeout(r, 5)); return [v.live_now?.counts?.limit_up, v.live_now?.at?.slice(11, 16), v.live_now?.waiting]; };
+    await at("10:00:00");
+    assert.deepEqual(await at("10:00:04"), [52, "02:00", undefined]);
+    let release!: () => void;
+    gate = new Promise((r) => { release = r; }); ok = false;
+    assert.deepEqual(await at("10:12:00"), [52, "02:00", true], "先摆十二分钟前的,写明新的正在来");
+    release(); await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(await at("10:12:04"), [52, "02:00", undefined], "这一次没取到:不再说正在换新");
+    assert.deepEqual(await at("10:12:24"), [52, "02:00", undefined], "接着每 20 秒再取");
+  } finally { clean(ctx); }
+});
+
+test("此刻盘中情绪带着名单:炸板、跌停、连板是哪几只,和家数同一份;读后台那份、重启后接上次那份都不丢,坏条目不要", async () => {
+  const ctx = tmpCtx();
+  const row = (code: unknown, name: string, boards: number | null) => ({ code, name, ret: -10.01, sector: "电池", boards, times: 1 });
+  const live = { limit_up: 52, broken: 9, limit_down: 41, highest_board: 7, consec_count: 12, seal_rate: 0.85, broken_rate: 0.15, promotion_1to2: 0.31, promotion_all: 0.4 };
+  let names: unknown = {
+    broken: null, consec: { total: 0, prev_limit: null, sectors: [], rows: [] },
+    limit_down: { total: 41, prev_limit: 1, sectors: [{ name: "电池", count: 9 }, { name: "", count: 3 }], rows: [row("600020", "中原高速", 3), row("坏代码", "甲", null), row("600021", "", null)] },
+  };
+  const w = world({ cn_shortline_live: () => ({ status: "ok", evidence: [], extra: { result: { date: DAY, live, names } } }) });
+  const c = dial("10:00:00");
+  /** 后台那一轮:取数、发布 */
+  const feed = { publish: true, skipDetect: true };
+  const act = async (hms: string, deps: { publish?: boolean; skipDetect?: boolean; served?: boolean }) => {
+    c.set(hms);
+    const v = await shortlineWatchAct(ctx, { action: "poll" }, signal, { fetch: w.fetch, clock: c.clock, ...deps });
+    await new Promise((r) => setTimeout(r, 5));
+    return v.live_now?.names;
+  };
+  const want = {
+    broken: null, consec: { total: 0, prev_limit: null, sectors: [], rows: [] },
+    limit_down: {
+      total: 41, prev_limit: 1, sectors: [{ name: "电池", count: 9 }],
+      rows: [{ code: "600020", name: "中原高速", ret: -10.01, sector: "电池", boards: 3, times: 1 }, { code: "600021", name: "600021", ret: -10.01, sector: "电池", boards: null, times: 1 }],
+    },
+  };
+  try {
+    await act("10:00:00", feed);
+    assert.deepEqual(await act("10:00:04", feed), want);
+    resetWatchState();
+    assert.deepEqual(await act("10:00:08", { served: true }), want, "API 进程读的是后台那份");
+    resetWatchState();
+    assert.deepEqual(await act("10:00:10", feed), want, "后台重启后接上次那份");
+    // 旧的取数进程不带名单:照样出家数
+    names = undefined;
+    await act("10:00:40", feed);
+    assert.equal(await act("10:00:44", feed), undefined);
+  } finally { clean(ctx); }
+});
+
+test("此刻盘中情绪:后台重启后头一次没取到,接着推重启前那份(写它自己的时刻),不拿空的盖掉", async () => {
+  const ctx = tmpCtx();
+  try {
+    let ok = true;
+    const w = world({ cn_shortline_live: () => (ok ? { status: "ok", evidence: [], extra: { result: { date: DAY, live: { limit_up: 52, broken: 9, limit_down: 3, highest_board: 7, consec_count: 12, seal_rate: 0.85, broken_rate: 0.15, promotion_1to2: 0.31, promotion_all: 0.3 } } } } : { status: "error", evidence: [], error: { message: "超时" } }) });
+    const c = dial("10:00:00");
+    const go = async (hms: string) => { c.set(hms); const v = await shortlineWatchAct(ctx, { action: "poll" }, signal, { fetch: w.fetch, clock: c.clock, publish: true, skipDetect: true }); await new Promise((r) => setTimeout(r, 5)); return [v.live_now?.counts?.limit_up, v.live_now?.at?.slice(11, 16)]; };
+    await go("10:00:00");
+    assert.deepEqual(await go("10:00:04"), [52, "02:00"]);
+    resetWatchState(); ok = false;
+    assert.deepEqual(await go("10:01:10"), [52, "02:00"], "刚起来:先接重启前的");
+    assert.deepEqual(await go("10:01:14"), [52, "02:00"], "没取到:还是那一份");
+    ok = true; await go("10:01:40");
+    assert.deepEqual(await go("10:01:44"), [52, "02:01"], "取到了就换新的");
+  } finally { clean(ctx); }
 });
 
 test("此刻盘中情绪收盘后给够时间:收盘后各池取三次合并、东财请求排队,一次要 20 秒上下,15 秒就掐会一直取不到", async () => {

@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useRef, useState, type CSSProperties } from "react";
 import { ChevronDown, ChevronUp, FileUp, Loader2, Table2 } from "lucide-react";
 
+import { CodeThen } from "./CodeThen";
 import { ImportSteps } from "./ImportSteps";
 import { ThsExportGuide } from "./ThsExportGuide";
 import { Button } from "@/components/ui/Button";
@@ -43,6 +44,35 @@ function destination(row: CsvRow, preview: ImportPreviewRow) {
   return isJournalSymbol(String(row.record?.symbol)) ? "持仓与日志" : "仅持仓";
 }
 
+/** 不导入的行按原因合起来:先看清楚哪几行、为什么,不用在几十行里一行行找 */
+export function heldBack(rows: readonly { line: string; why: string | null }[]): { why: string; lines: string[] }[] {
+  const by = new Map<string, string[]>();
+  for (const r of rows) if (r.why) by.set(r.why, [...(by.get(r.why) ?? []), r.line]);
+  return [...by].map(([why, lines]) => ({ why, lines }));
+}
+const LINES_SHOWN = 8;
+const GROUPS_SHOWN = 8;
+
+/** 核对结果的第一句话:共几行、几行默认不导入、各是什么原因 */
+export function HeldRows({ total, held, state, show }: {
+  total: number; held: ReturnType<typeof heldBack>; state: "checking" | "done" | "failed"; show: (text: string) => string;
+}) {
+  const n = held.reduce((sum, g) => sum + g.lines.length, 0);
+  return (
+    <div className="space-y-1.5 text-caption text-2">
+      <p>共 {total} 行{n > 0 ? <>，其中 <b className="font-medium text-1">{n} 行默认不导入</b>：</> : state === "done" ? "，都能导入。" : state === "checking" ? "，正在核对…" : "。"}</p>
+      {n > 0 && (
+        <ul className="space-y-1 border-l-2 border-line-strong pl-2.5">
+          {held.slice(0, GROUPS_SHOWN).map((g) => (
+            <li key={g.why}>{show(g.why)}<span className="ml-1.5 whitespace-nowrap text-3">第 {g.lines.slice(0, LINES_SHOWN).join("、")}{g.lines.length > LINES_SHOWN && ` 等 ${g.lines.length}`} 行</span></li>
+          ))}
+          {held.length > GROUPS_SHOWN && <li className="text-3">另有 {held.length - GROUPS_SHOWN} 种原因，见下表。</li>}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** 只把已核对且勾选的行计入去向。持仓重放会跳过的行只留流水。 */
 export function ImportRoutes({ checked, hasInput = false }: {
   hasInput?: boolean;
@@ -76,7 +106,7 @@ export function ImportRoutes({ checked, hasInput = false }: {
 }
 
 /** 从表格导入多笔流水:本机解析 → 后端预览(不写)→ 勾选 → 一次写进去(先备份) */
-export function TradeCsvImport({ method, hide, onDone, onInputChange, inline = false }: { method: CostMethod; hide: boolean; inline?: boolean; onInputChange?: () => void; onDone: (data: PortfolioData, r: TradeImportDone) => void }) {
+export function TradeCsvImport({ method, hide, onDone, inline = false }: { method: CostMethod; hide: boolean; inline?: boolean; onDone: (data: PortfolioData, r: TradeImportDone) => void }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [parsed, setParsed] = useState<TradeBatch | null>(null);
@@ -156,7 +186,6 @@ export function TradeCsvImport({ method, hide, onDone, onInputChange, inline = f
   };
 
   const changeInput = (value: string) => {
-    onInputChange?.();
     reset();
     setText(value);
   };
@@ -213,17 +242,18 @@ export function TradeCsvImport({ method, hide, onDone, onInputChange, inline = f
     }
   };
 
-  const status = (r: CsvRow, i: number): { text: string; tone: "bad" | "warn" | "ok" } => {
+  /** 这一行要提醒什么。能正常导入的不说话:每行都写「可以导入」，真有问题的反而找不着 */
+  const status = (r: CsvRow, i: number): { text: string; tone: "bad" | "warn" | "info" } | null => {
     if (r.error) return { text: r.error, tone: "bad" };
     const v = preview?.[i];
-    if (!v) return { text: "", tone: "ok" };
-    if (rechecking) return { text: error ? "待重新核对" : "核对中…", tone: "warn" };
+    if (!v) return null;
     if (v.problem) return { text: v.problem, tone: "bad" };
-    if (v.duplicate === "existing") return { text: "和已记的一笔完全一样，默认不导入（确实是另一笔就勾上）", tone: "warn" };
-    if (selected[i] && v.skip_reason) return { text: `写进去后这笔不参与计算：${v.skip_reason}`, tone: "warn" };
-    if (r.sameFillLine) return { text: `成交编号和明细与原表第 ${r.sameFillLine} 行相同，默认不选，请核对。`, tone: "warn" };
+    if (v.duplicate === "existing") return { text: "和已记的一笔一样", tone: "warn" };
+    if (!rechecking && selected[i] && v.skip_reason) return { text: `写进去后这笔不参与计算：${v.skip_reason}`, tone: "warn" };
+    if (r.sameFillLine) return { text: `成交编号和明细与第 ${r.sameFillLine} 行相同`, tone: "warn" };
     if (v.duplicate === "table") return { text: `和第 ${lineLabel(valid[v.duplicate_of ?? 0]!)} 行一样（是两笔就都勾上）`, tone: "warn" };
-    return { text: selected[i] ? "可以导入" : "不导入", tone: "ok" };
+    if (!isJournalSymbol(String(r.record?.symbol))) return { text: "不是 A 股股票：只进持仓，交易日志不统计", tone: "info" };
+    return null;
   };
 
   // 隐私模式下输入框里的原文(股数、价格)也遮掉
@@ -233,10 +263,13 @@ export function TradeCsvImport({ method, hide, onDone, onInputChange, inline = f
   const missingPosition = preview?.some((row, i) => selected[i] && row.skip_reason && valid[i]?.record?.type === "sell");
   const hasFileCheck = parsed?.ok && fileCount > 0;
   const indexOf = new Map(valid.map((r, i) => [r, i]));
-  const bad = allRows.filter((r) => r.error).length + (preview ?? []).filter((x) => x.problem).length;
-  const dupExisting = (preview ?? []).filter((x) => x.duplicate === "existing").length;
+  const held = heldBack(allRows.map((r) => {
+    const v = preview?.[indexOf.get(r) ?? -1];
+    return { line: lineLabel(r), why: r.error ?? v?.problem ?? (v?.duplicate === "existing" ? "和已记的一笔一样；确实是另一笔就勾上" : r.sameFillLine ? "成交编号和明细与前面一行相同" : null) };
+  }));
+  // 能记的每一行都和已记的一样:多半是同一份又选了一遍
+  const imported = !!preview?.some((x) => x.problem === null) && preview.every((x) => x.problem !== null || x.duplicate === "existing") && !chosen.length;
   const checked = preview && !rechecking ? chosen.map(row => ({ row, preview: preview[indexOf.get(row)!]! })) : null;
-  const targets = new Map(checked?.map(({ row, preview: match }) => [row, destination(row, match)]));
 
   return (
     <GlassCard className={cn("mb-4 min-w-0", inline && "!border-0 !shadow-none")}>
@@ -297,11 +330,17 @@ export function TradeCsvImport({ method, hide, onDone, onInputChange, inline = f
           {parsed && !parsed.ok && <p role="alert" className="text-xs text-destructive err-icon">{show(parsed.error)}</p>}
           {parsed?.ok && (
             <>
-              <p className="text-xs text-muted-foreground">
-                {parsed.source === "broker" && "已识别券商成交明细 · "}共 {allRows.length} 行{bad > 0 && ` · ${bad} 行已跳过，请核对原因`}{dupExisting > 0 && ` · ${dupExisting} 行与已记流水重复，默认不选`}。
-                {parsed.unused.length > 0 && <>以下列不写入流水：{hide ? "••••" : parsed.unused.join("、")}。</>}
-              </p>
-              {parsed.warnings?.map(w => <p key={w} className="text-caption text-2">{w}</p>)}
+              {imported && <p role="status" className="text-body text-1">这份里的成交都已经记过，没有新的要导入。</p>}
+              <HeldRows total={allRows.length} held={held} state={preview ? "done" : busy ? "checking" : "failed"} show={show} />
+              {(parsed.unused.length > 0 || !!parsed.warnings?.length) && (
+                <details className="text-caption text-2">
+                  <summary className="cursor-pointer text-3">这份表格怎么读的</summary>
+                  <ul className="mt-1 list-disc space-y-1 pl-5">
+                    {parsed.warnings?.map(w => <li key={w}>{w}</li>)}
+                    {parsed.unused.length > 0 && <li>以下列不写入流水：{hide ? "••••" : parsed.unused.join("、")}。</li>}
+                  </ul>
+                </details>
+              )}
               {missingFee && <p className="text-caption text-2">部分 A 股成交未填费用，交易日志将按费率估算。</p>}
               {!rechecking && missingPosition && <p className="alert-warn text-caption">有卖出记录无法匹配持仓。请核对勾选，补齐更早的买入、送转或期初持仓，再检查盈亏。</p>}
               <div className="max-h-80 overflow-auto rounded-lg border border-border/50">
@@ -314,7 +353,6 @@ export function TradeCsvImport({ method, hide, onDone, onInputChange, inline = f
                       <th className="px-2 py-1.5 font-normal">类型</th>
                       <th className="px-2 py-1.5 font-normal">代码</th>
                       <th className="px-2 py-1.5 font-normal">数量与价格</th>
-                      <th className="px-2 py-1.5 font-normal">检查结果</th>
                     </tr>
                   </thead>
                   <tbody className="max-sm:block">
@@ -322,19 +360,25 @@ export function TradeCsvImport({ method, hide, onDone, onInputChange, inline = f
                       const i = indexOf.get(r) ?? -1;
                       const s = status(r, i);
                       const can = i >= 0 && preview?.[i]?.problem === null;
-                      const target = targets.get(r);
                       return (
-                        <tr key={lineLabel(r)} className="border-t border-border/30 align-top max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:py-1.5">
-                          <td className="px-2 py-1.5">
-                            {can && <input type="checkbox" className="max-sm:size-4" disabled={busy} checked={!!selected[i]} onChange={() => toggle(i)} aria-label={`导入第 ${lineLabel(r)} 行`} />}
-                          </td>
-                          <td className="px-2 py-1.5 whitespace-nowrap font-mono text-muted-foreground"><span className="sm:hidden">{fileCount > 1 ? "文件·行 " : "行 "}</span>{lineLabel(r)}</td>
-                          <td className="whitespace-nowrap px-2 py-1.5 font-mono">{(r.record?.date as string | undefined) ?? r.cells.date}</td>
-                          <td className="whitespace-nowrap px-2 py-1.5">{r.record ? TRADE_TYPE_LABELS[r.record.type as TradeType] : r.cells.type}</td>
-                          <td className="whitespace-nowrap px-2 py-1.5"><span className="font-mono">{(r.record?.symbol as string | undefined) ?? r.cells.symbol}</span>{r.cells.name && <span className="ml-1 text-muted-foreground">{r.cells.name}</span>}</td>
-                          <td className="whitespace-nowrap px-2 py-1.5 font-mono">{r.record ? p(detailOf(r.record)) : ""}</td>
-                          <td className={cn("px-2 py-1.5 max-sm:w-full", s.tone === "bad" ? "text-destructive" : s.tone === "warn" ? "text-warning" : "text-muted-foreground")}>{target && <strong className="block whitespace-nowrap text-2 max-sm:mr-2 max-sm:inline">{target}</strong>}{show(s.text)}</td>
-                        </tr>
+                        <Fragment key={lineLabel(r)}>
+                          <tr className="border-t border-border/30 align-top max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:pt-1.5">
+                            <td className="px-2 py-1.5">
+                              {can && <input type="checkbox" className="max-sm:size-4" disabled={busy} checked={!!selected[i]} onChange={() => toggle(i)} aria-label={`导入第 ${lineLabel(r)} 行`} />}
+                            </td>
+                            <td className="px-2 py-1.5 whitespace-nowrap font-mono text-muted-foreground"><span className="sm:hidden">{fileCount > 1 ? "文件·行 " : "行 "}</span>{lineLabel(r)}</td>
+                            <td className="whitespace-nowrap px-2 py-1.5 font-mono">{(r.record?.date as string | undefined) ?? r.cells.date}</td>
+                            <td className="whitespace-nowrap px-2 py-1.5">{r.record ? TRADE_TYPE_LABELS[r.record.type as TradeType] : r.cells.type}</td>
+                            <td className="whitespace-nowrap px-2 py-1.5"><span className="font-mono">{(r.record?.symbol as string | undefined) ?? r.cells.symbol}</span>{r.cells.name && <span className="ml-1 text-muted-foreground">{r.cells.name}</span>}{r.record && <CodeThen code={String(r.record.symbol)} day={String(r.record.date)} />}</td>
+                            <td className="whitespace-nowrap px-2 py-1.5 font-mono">{r.record ? p(detailOf(r.record)) : ""}</td>
+                          </tr>
+                          {s && (
+                            <tr className="max-sm:block">
+                              <td colSpan={2} className="max-sm:hidden" />
+                              <td colSpan={4} className={cn("px-2 pb-2 max-sm:block", s.tone === "bad" ? "text-destructive" : s.tone === "warn" ? "text-warning" : "text-3")}>{show(s.text)}</td>
+                            </tr>
+                          )}
+                        </Fragment>
                       );
                     })}
                   </tbody>

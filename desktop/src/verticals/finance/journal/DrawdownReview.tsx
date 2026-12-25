@@ -10,7 +10,7 @@ type Points=Extract<Equity,{available:true}>["points"];
 type Trade={row:JournalRow;point:Points[number];seq:number;env?:EnvRow;reviews:LedgerRecord[];execution:string};
 const fields={
   执行:(t:Trade)=>t.execution,打法:(t:Trade)=>t.row.playbook,股票:(t:Trade)=>t.row.name+" "+t.row.symbol,
-  入场环境:(t:Trade)=>t.env?.regime,板位:(t:Trade)=>t.env?.board,自评:(t:Trade)=>t.row.as_planned===null?null:t.row.as_planned?"按计划":"计划外",
+  当时情绪:(t:Trade)=>t.env?.mood,板位:(t:Trade)=>t.env?.board,自评:(t:Trade)=>t.row.as_planned===null?null:t.row.as_planned?"按计划":"计划外",
 };
 type Field=keyof typeof fields;
 export function deepest(points:Points):[number,number]{
@@ -110,7 +110,7 @@ export function ContributionPanel({points,trades,error=false}:{points:Points;tra
     <div className="min-w-0">{chosen&&<button onClick={()=>setFocus("")}>清除筛选 · {chosen.label} ×</button>}
     {details.slice(0,limit).map(({point,row:r,seq,reviews,execution,env})=><details key={r.key}><summary>
       <small>#{seq}　{point.date}</small>　<b>{r.name} {r.symbol}</b>　<span className={tone(point.pnl)}>{moneySigned(point.pnl)}　{pctSigned(r.pnl_pct)}</span></summary>
-      <p>入场 {r.date} · {r.playbook||"未标打法"} · {env?.regime??"环境未知"} · {boardText(env)} · {execution}</p>
+      <p>入场 {r.date} · {r.playbook||"未标打法"} · {env?.mood??"情绪未知"} · {boardText(env)} · {execution}</p>
       <p>计划止损 {r.planned_stop??"—"} · 目标 {r.planned_target??"—"} {r.plan_late?"· 事后补记":""}{r.plan_before_split?"· 送转前":""}</p>
       {reviews.map(r=><p key={r.id} className="break-words">复核原文 · {String((r.snapshot as {criterion?:{statement?:string}})?.criterion?.statement??"条件未留存")} · {String(r.reason??"")}</p>)}
       <div className="scroll-x"><table><thead><tr><th>分批记录</th><th>方向</th><th>价格</th><th>股数</th><th>费用</th></tr></thead>

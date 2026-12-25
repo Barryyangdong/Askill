@@ -7,6 +7,7 @@ import {
   type AbnormalResult, type AbnormalRow, type Crit,
 } from "@/lib/abnormal";
 import { shortTime } from "@/lib/chatSources";
+import { useStaleRetry } from "@/lib/useStaleRetry";
 import { cn } from "@/lib/utils";
 
 const BTN = "inline-flex h-7 items-center gap-1.5 rounded border border-line-strong px-2 text-caption text-1 hover:bg-layer disabled:opacity-50";
@@ -74,6 +75,8 @@ export function AbnormalCard({ codes, onData }: { codes: string[]; onData: (r: A
     return () => clearTimeout(t);
   }, [cnKey, load, onData]);
 
+  useStaleRetry(data, () => { if (!loading) void load(false); });
+
   if (!cnKey) return null;
   const parts = data ? splitRows(data.rows) : null;
   const recent = data ? data.rows.flatMap((r) => (r.result?.recent ?? []).map((t) => ({ r, t }))).sort((a, b) => b.t.date.localeCompare(a.t.date)) : [];
@@ -82,7 +85,7 @@ export function AbnormalCard({ codes, onData }: { codes: string[]; onData: (r: A
     <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
       <h3 className="flex items-center gap-1.5 text-body font-semibold text-1"><Gauge className="h-4 w-4 text-3" /> 异动接近度</h3>
       <button type="button" onClick={() => void load(true)} disabled={loading} className={BTN} title="不用缓存，重新取日 K">
-        <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} /> 重新取
+        <RefreshCw className={cn("h-3.5 w-3.5", (loading || data?.stale) && "animate-spin")} /> 重新取
       </button>
     </div>
     <p className="mb-3 text-xs leading-5 text-muted-foreground">

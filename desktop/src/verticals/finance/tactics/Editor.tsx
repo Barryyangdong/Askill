@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { isImeComposing } from "../../../core/lib/hotkeys";
 import { DraftImpact } from "./ConditionStudy";
 import { CreationRun, runBlocker } from "./CreationRun";
-import { DEFAULT_RUN_SETTINGS, type Condition, type PanelStatus, type PresetTactic, type RunSettings, type BuyGroupTemplate, type Indicator, type TacticAst, type TacticError, type TacticOp } from "@/lib/tactics";
+import { DEFAULT_RUN_SETTINGS, TACTIC_FOOTNOTE, type Condition, type PanelStatus, type PresetTactic, type RunSettings, type BuyGroupTemplate, type Indicator, type TacticAst, type TacticError, type TacticOp } from "@/lib/tactics";
 import { Button } from "@/components/ui/Button";
 import { Input, Select } from "@/components/ui/Field";
 import { Notice } from "@/components/ui/Notice";
@@ -23,7 +23,9 @@ import {
   type BuyGroupForm, type Catalog, type CondForm, type ExitForm, type LayerKey, type PickLayers, type TacticForm,
 } from "./editorModel";
 import { dailyAllowance } from "./allocation";
-import { alignedSettings, canCompare, comparisonSettings, comparisonRows, comparisonPeriod, historyCaution, HistorySpark } from "./TacticHistory";
+import { LeaveGuard } from "./LeaveGuard";
+import { alignedSettings, canCompare, comparisonSettings, comparisonRows, historyCaution, HistorySpark } from "./TacticHistory";
+import { ReadingBasis } from "./TacticReading";
 import "./tactics.css";
 import "./tacticControls.css";
 
@@ -141,6 +143,8 @@ export function ConditionRow({ c, indicators, catalog, layer, errors, only, ops,
   const name = ind?.label ?? c.ind;
   const num = "num w-20";
   const time = isTimeIndicator(ind);
+  // 存着的值已经不在可选项里（可选项后来改过）：照样列出来，看得见才去得掉
+  const gone = ind?.values ? c.picks.filter((x) => !ind.values!.some((v) => v.value === x)) : [];
   return (
     <div className="tc-cond-wrap">
       <div className="tc-cond">
@@ -171,11 +175,17 @@ export function ConditionRow({ c, indicators, catalog, layer, errors, only, ops,
         {kind === "enum_one" && (
           <Select size="sm" aria-label={`${name} 的值`} value={c.picks[0] ?? ""} onChange={(e) => onChange({ ...c, picks: e.target.value ? [e.target.value] : [] })}>
             <option value="">选一个</option>
+            {gone.map((v) => <option key={v} value={v}>{v}（不能选了）</option>)}
             {(ind?.values ?? []).map((v) => <option key={v.value} value={v.value}>{v.label}</option>)}
           </Select>
         )}
         {kind === "enum_many" && (
           <span role="group" aria-label={`${name} 的值（可多选）`} className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+            {gone.map((v) => (
+              <label key={v} className="inline-flex items-center gap-1 text-caption text-warn">
+                <input type="checkbox" checked onChange={() => onChange({ ...c, picks: c.picks.filter((x) => x !== v) })} />{v}（不能选了）
+              </label>
+            ))}
             {(ind?.values ?? []).map((v) => (
               <label key={v.value} className="inline-flex items-center gap-1 text-caption text-1">
                 <input type="checkbox" checked={c.picks.includes(v.value)} onChange={(e) => onChange({ ...c, picks: e.target.checked ? [...c.picks, v.value] : c.picks.filter((x) => x !== v.value) })} />{v.label}
@@ -746,7 +756,7 @@ export function StarterCards({ choices, selectedId, expanded, onToggle, onChoose
     </div>
     <div id={groupId} className="tc-seeds" role="group" aria-label={title}>
       {visible.map(({ preset, result }) => {
-        const caution = result ? historyCaution(result) : preset.explore ? "样本少" : "";
+        const caution = [!preset.experimental && result && "原始规则", result ? historyCaution(result) : preset.explore && "样本少"].filter(Boolean).join(" · ");
         return <button type="button" key={preset.id}
           aria-pressed={selectedId === preset.id} onClick={() => onChoose(preset)}>
           <b>{preset.tactic.name}</b>
@@ -803,11 +813,11 @@ function QuickCreate({ form, onForm, presets, source, catalog, settings, onSetti
           onToggle={() => setExpanded(v => !v)} onChoose={choose}/>
         {choices.some(c => c.result) && <>
           <div className="tc-benchmark">
-            <span>{comparisonPeriod} · 严格回测</span>
+            <ReadingBasis rows={choices}/>
             {canCompare(panel?.first, panel?.last) && <button type="button" className="ts-link" disabled={alignedSettings(settings)}
               onClick={() => onSettings(comparisonSettings)}>{alignedSettings(settings) ? "已沿用系统设置" : "沿用系统回测设置"}</button>}
           </div>
-          <p className="tc-compact text-3">模板经过历史筛选。历史统计不代表未来收益，不构成投资建议。</p>
+          <p className="tc-compact text-3">{TACTIC_FOOTNOTE}。</p>
         </>}
       </>}
       <div className="tc-quick-fields">
@@ -1002,6 +1012,7 @@ export function TacticEditor({ panel, settings = DEFAULT_RUN_SETTINGS, title, ve
   };
   return (
     <>
+      <LeaveGuard when={unsaved && !busy} what="这条战法的改动" />
       <div className="tc-scrim" onClick={tryClose} />
       <aside className="tc-drawer tc-tactic-editor" data-compact={drawer && mode === "quick"} role="dialog" aria-modal="true" aria-label={title}>
         <div className="tc-drawer-head">

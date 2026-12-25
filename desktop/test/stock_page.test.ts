@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
 import { withRenderer, textOf } from "./helpers/render.ts";
-import { landingSymbol, landingTab, latestRunOf, readLastStock, tabFromParam } from "../src/verticals/finance/lib/stockPage.ts";
+import { landingSymbol, landingTab, latestRunOf, quoteSessionDay, readLastStock, tabFromParam } from "../src/verticals/finance/lib/stockPage.ts";
+import { fallbackCalendar } from "../src/verticals/finance/lib/tradingDay.ts";
 
 test("个股页进门落到哪只、哪个栏目：地址优先，其次上次看的，再其次最近访问和自选", () => {
   assert.equal(landingSymbol("600519", "000001", [{ kind: "stock", id: "300750" }], ["002594"]), "600519");
@@ -81,9 +82,45 @@ test("个股页：没选股票时是起步页，主操作是搜一只", async ()
 test("个股页：回看日不显示最新报价，图表截到那天", async () => {
   const text = textOf(await renderPage("/workbench?symbol=600519&date=2026-11-16", "workbench"));
   assert.match(text, /回看日/);
+  assert.match(text, /形态读数/);
+  assert.doesNotMatch(text, /周线|前复权|公告标记/, "回看指定的一天：固定是不复权日线，用不上的按钮不摆出来");
   assert.match(text, /回到最新/);
   assert.doesNotMatch(text, /最新价/, "回看时不把复盘日之后的报价混进来");
   assert.match(textOf(await renderPage("/workbench?symbol=600519&date=2026-02-30", "workbench")), /回看日无效/);
+});
+
+test("个股页：回看日的读数是那天的收盘、涨跌和涨停，不是只剩一个日期", async () => {
+  const day = (date: string, extra: object = {}) => ({ date, limit_up: false, boards: null, label: null, first_seal: null, last_seal: null, broken_times: null, seal_fund: null, reason: null, tags: [], missing: null, ...extra });
+  const text = await withRenderer(async r => {
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const { AiPageProvider } = await r.load("/src/core/ai/pageContext.tsx");
+    const { StockPage } = await r.load("/src/verticals/finance/components/StockPage.tsx");
+    const { dossierQuery, klineQuery } = await r.load("/src/verticals/finance/lib/stockQueries.ts");
+    const client = r.queryClient();
+    const none = [null, null, null];
+    client.setQueryData(klineQuery.key({ symbol: "002017", period: "day", adjust: "none" }), { ok: true, view: {
+      symbol: "002017", market: "CN", marketLabel: "A 股", period: "day", periodLabel: "日线", adjust: "none", adjustLabel: "不复权", source: "腾讯", fetchedAt: null, volumeUnit: "股", bars: 3,
+      first: "2026-11-12", last: "2026-11-16", notes: [], series: { dates: ["2026-11-12", "2026-11-13", "2026-11-16"], open: [17, 18, 20], high: [18, 19, 21], low: [16, 17, 19], close: [17.26, 18.98, 20.88], volume: [1, 1, 1], change: none, ma: {} } } });
+    client.setQueryData(dossierQuery.key({ symbol: "002017", date: "2026-11-16" }), {
+      symbol: "002017", name: "东信和平", date: "2026-11-16", window: ["2026-11-13", "2026-11-16"], days: [day("2026-11-13", { limit_up: true, boards: 1, label: "1板" }), day("2026-11-16", { limit_up: true, boards: 2, label: "12天6板", first_seal: "09:58:00", broken_times: 3 })],
+      limit_up_count: 2, last_limit_up: null, streak: 2, theme_date: null, themes: [], dragon: [], alerts: [], sentence: "", gaps: [], generated_at: "" });
+    const html = r.html(() => createElement(MemoryRouter, { initialEntries: ["/workbench?symbol=002017&date=2026-11-16"] }, createElement(AiPageProvider, null, createElement(StockPage, { route: "workbench" }))), {}, { client });
+    client.clear(); // 放进去的数据带着过期计时器，不清掉这个文件要等它到点才退出
+    return textOf(html);
+  });
+  assert.match(text, /11-16 收盘 20\.88 \+10\.01% \+1\.90/);
+  assert.match(text, /涨停 2板 12天6板， ?首封 09:58 ，开板 3 次/);
+  assert.match(text, /回看日 (2026-)?11-16 回到最新/, "今年的日子只写月日，手机上不折行");
+  assert.doesNotMatch(text, /最新价/);
+});
+
+test("个股页：地址带的就是此刻这个交易日（⌘ 点盯盘、当天题材里的股票名）不进回看，照常有现价、能做研究和辩论", async () => {
+  const today = quoteSessionDay(fallbackCalendar());
+  const text = textOf(await renderPage(`/workbench?symbol=600519&date=${today}`, "workbench"));
+  assert.match(text, /最新价/);
+  // K 线工具条上的「逐日回看」不算（收盘后默认就是 K 线）
+  assert.doesNotMatch(text, /回看日|回到最新/);
+  assert.match(textOf(await renderPage(`/research?symbol=600519&date=${today}`, "research")), /跑一次研究/);
 });
 
 test("辩论数字复核：资料里找不到的数字逐个列出，算式重算不对的单独标", async () => {
@@ -114,7 +151,7 @@ test("任务中心打开的历史辩论：用结果页的样子，没完成写�
     assert.match(text, /多方正文/);
     assert.match(text, /空方立论\s*没完成/);
     assert.doesNotMatch(text, /· (done|failed)|provider_timeout/);
-    assert.match(text, /没完成的原因：模型超时/);
+    assert.match(text, /没完成的原因：模型那边超时了/);
     assert.match(text, /8\.8% · 出现在「多方立论」/);
   });
 });

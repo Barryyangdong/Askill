@@ -9,15 +9,20 @@ from requests import RequestException
 from common import UA
 from sources._http import http_post_json, last_raw_ref
 from sources.cninfo import announcement_row
+from sources.day_closes import closing_returns
 from sources.eastmoney import ANOMALY_RULES, _anomaly_get, _anomaly_market, em_stock_monitor
 from sources.mappers import ev, out
 from sources.shortline import now_sh, review_day
-from sources.tencent import tencent_quotes
 from sources.ths import ths_hot_reason
 
 _LIMITS = {4: 100, 5: -50, 6: 200, 7: -70, 40: 150, 50: -60, 60: 300, 70: -75}
 _MARKETS = {"SH": r"(?:60\d|68[89])\d{3}", "SZ": r"(?:00[0-3]|30[0-2])\d{3}", "BJ": r"(?:92\d|43\d|83\d|87\d|88\d)\d{3}"}
 _FAILURES = (RequestException, RuntimeError, ValueError, KeyError)
+_NO_READING = {"near": "接近度名单这次没取到", "disclosures": "巨潮资讯当日公告这次没取到", "monitor": "东财重点监控名单这次没取到"}
+
+
+class _NotKept(RuntimeError):
+    """源站只给最近的,这一天的已经没有了:再取也补不回来,和「这次没取到」分开写。"""
 
 
 def _stock(code, market=""):
@@ -35,6 +40,8 @@ def _number(value):
 
 def _near(day):
     data = _anomaly_get("list", 200, 1)
+    if str(data.get("date")).isdigit() and str(data["date"]) > day.replace("-", ""):
+        raise _NotKept("这一天的接近度名单没有存下，东财只给最近一个交易日的")
     if str(data.get("date")) != day.replace("-", "") or data.get("open") != 0:
         raise RuntimeError("未取得该复盘日的收盘异动快照")
     if not isinstance(data.get("data"), list) or data.get("pages") not in (0, 1) or len(data["data"]) != data.get("count"):
@@ -113,7 +120,7 @@ def _monitor(day, local_day):
         if start <= day <= end and (code not in rows or start > rows[code]["start"]):
             rows[code] = {"code": code, "name": item["name"] or code, "market": market, "start": start, "end": end, "raw": ref}
     if day != local_day and not rows:
-        raise RuntimeError("当前名单未保留该复盘日的监控记录")
+        raise _NotKept("东财的重点监控名单里已经没有这一天的记录")
     return sorted(rows.values(), key=lambda row: row["start"], reverse=True)
 
 
@@ -131,25 +138,22 @@ def review_abnormal(day: str | None = None):
         try:
             blocks[key] = load()
             refs[key] = last_raw_ref()
-        except _FAILURES:
+        except _FAILURES as exc:
             blocks[key] = None
-            gaps[key] = {"near": "暂无该复盘日的异动接近度快照",
-                         "disclosures": "巨潮资讯当日公告暂未取得",
-                         "monitor": "暂无对应日期的东财重点监控名单记录"}[key]
+            gaps[key] = str(exc) if isinstance(exc, _NotKept) else _NO_READING[key]
 
     names = {row["market"].lower() + row["code"]: row["code"] for group in blocks.values() if group for row in group}
-    if names and day == local_day:
-        try:
-            quotes = tencent_quotes(list(names))
-            by_code = {names[key]: _number(quote.get("change_pct")) for key, quote in quotes.items()
-                       if key in names and str(quote.get("quote_time", ""))[:12] >= day.replace("-", "") + "1500"
-                       and str(quote.get("quote_time", "")).startswith(day.replace("-", ""))}
-        except _FAILURES:
-            by_code = {}
+    if names:
+        returns, halted = closing_returns(day, set(names.values()))
         for group in blocks.values():
             for row in group or []:
-                if "pct" not in row:
-                    row["pct"] = by_code.get(row["code"])
+                if row["code"] in halted:
+                    row.update(pct=None, suspended=True)
+                elif row.get("pct") is None:
+                    pct = returns.get(row["code"])
+                    row["pct"] = None if pct is None else round(pct, 2)
+        if not returns and not halted:
+            gaps["pct"] = "这一天的收盘涨跌幅这次没取到"
     if names:
         try:
             topics = {str(row["code"]): row["reason"] for row in ths_hot_reason(day)

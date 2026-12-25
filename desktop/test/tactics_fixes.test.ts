@@ -15,10 +15,10 @@ const at = (timeZone: string) => ({ timeZone, now: NOW });
 
 test("事件时刻按电脑时区显示：同一时刻在东八区、东九区、纽约、印度各是几点；跨日、跨年、半小时时区、夏令时都对", async () => {
   await withRenderer(async (r) => {
-  const { EXCHANGE_TIME_NOTE, fmtWhen, fmtWhenZone, localZone, whenParts, zoneLabel, zoneOffsetMinutes } = await r.load("/src/verticals/finance/lib/tactics.ts");
+  const { EXCHANGE_TIME_NOTE, fmtWhenZone, localZone, whenParts, zoneLabel, zoneOffsetMinutes } = await r.load("/src/verticals/finance/lib/tactics.ts");
   // 北京时间 12-03 21:08:31 = UTC 13:08:31
   const iso = "2026-12-03T21:08:31+08:00";
-  assert.equal(fmtWhen(iso, at("Asia/Shanghai")), "12-03 21:08");
+  assert.equal(whenParts(iso, at("Asia/Shanghai"))!.text, "12-03 21:08");
   assert.equal(fmtWhenZone(iso, at("Asia/Shanghai")), "12-03 21:08（UTC+8）");
   assert.equal(fmtWhenZone(iso, at("Asia/Tokyo")), "12-03 22:08（UTC+9）");
   assert.equal(fmtWhenZone(iso, at("America/New_York")), "12-03 08:08（UTC-5）");
@@ -30,15 +30,15 @@ test("事件时刻按电脑时区显示：同一时刻在东八区、东九区�
 
   // 跨日：北京时间 23:30 在东京已经是第二天，在纽约还是当天上午；日期跟着时区走
   const late = "2026-12-03T23:30:00+08:00";
-  assert.equal(fmtWhen(late, at("Asia/Tokyo")), "12-04 00:30");
+  assert.equal(whenParts(late, at("Asia/Tokyo"))!.text, "12-04 00:30");
   assert.equal(whenParts(late, at("Asia/Tokyo"))!.date, "2026-12-04");
-  assert.equal(fmtWhen(late, at("America/New_York")), "12-03 10:30");
+  assert.equal(whenParts(late, at("America/New_York"))!.text, "12-03 10:30");
   // 北京时间凌晨在纽约是前一天
   assert.equal(fmtWhenZone("2026-12-03T02:15:00+08:00", at("America/New_York")), "12-02 13:15（UTC-5）");
   // 跨年：不是今年的带上年份；「今年」也按那个时区算
-  assert.equal(fmtWhen("2025-12-31T23:30:00+08:00", at("Asia/Shanghai")), "2025-12-31 23:30");
-  assert.equal(fmtWhen("2025-12-31T23:30:00+08:00", { timeZone: "Asia/Tokyo", now: new Date("2026-01-01T00:10:00+09:00") }), "01-01 00:30");
-  assert.equal(fmtWhen("2026-01-01T00:30:00+09:00", { timeZone: "America/New_York", now: new Date("2026-01-01T00:40:00+09:00") }), "12-31 10:30", "纽约还在 2025 年：同年，不带年份");
+  assert.equal(whenParts("2025-12-31T23:30:00+08:00", at("Asia/Shanghai"))!.text, "2025-12-31 23:30");
+  assert.equal(whenParts("2025-12-31T23:30:00+08:00", { timeZone: "Asia/Tokyo", now: new Date("2026-01-01T00:10:00+09:00") })!.text, "01-01 00:30");
+  assert.equal(whenParts("2026-01-01T00:30:00+09:00", { timeZone: "America/New_York", now: new Date("2026-01-01T00:40:00+09:00") })!.text, "12-31 10:30", "纽约还在 2025 年：同年，不带年份");
   // 夏令时：纽约 7 月是 UTC-4，12 月是 UTC-5，按那个时刻算，不按现在算
   assert.equal(fmtWhenZone("2026-07-01T21:00:00+08:00", at("America/New_York")), "07-01 09:00（UTC-4）");
   assert.equal(zoneOffsetMinutes(new Date("2026-07-01T00:00:00Z"), "America/New_York"), -240);
@@ -51,9 +51,9 @@ test("事件时刻按电脑时区显示：同一时刻在东八区、东九区�
   assert.equal(localZone(at("Asia/Tokyo")), "UTC+9");
   assert.match(localZone(), /^UTC([+-]\d{1,2}(:\d\d)?)?$/, "不给时区就是这台电脑现在的时区");
   // 没有时间、不是时间：不编一个出来
-  assert.equal(fmtWhen(null), "—");
+  assert.equal(whenParts(null), null);
   assert.equal(fmtWhenZone(undefined), "—");
-  assert.equal(fmtWhen("不是时间"), "不是时间");
+  assert.equal(fmtWhenZone("不是时间"), "不是时间");
   assert.equal(whenParts("不是时间"), null);
   assert.equal(EXCHANGE_TIME_NOTE, "交易日，北京时间");
   });
@@ -109,10 +109,10 @@ test("资金曲线的配置：最大回撤用区域标注铺出峰到谷，峰�
 
 test("资金曲线真的画得出回撤区间：用页面那份按需注册的 ECharts 渲染，区域、峰谷标注和虚线都在图里", async () => {
   await withRenderer(async (r) => {
-    // 先加载 EChart.tsx：标注组件是它登记的；没登记的标注 ECharts 不报错、只是不画
-    await r.load("/src/verticals/finance/components/ui/EChart.tsx");
+    // 先加载 echartsCore.ts：标注组件是它登记的；没登记的标注 ECharts 不报错、只是不画
+    await r.load("/src/verticals/finance/components/ui/echartsCore.ts");
     const { equityOption } = await r.load("/src/verticals/finance/tactics/ModeCharts.tsx");
-    // 页面服务把 echarts 当外部依赖直接交给 Node 加载，这里原生 import 拿到的就是 EChart.tsx 登记过组件的那一份
+    // 页面服务把 echarts 当外部依赖直接交给 Node 加载，这里原生 import 拿到的就是 echartsCore.ts 登记过组件的那一份
     const echarts: any = await import("echarts/core");
     const { SVGRenderer } = await import("echarts/renderers");
     echarts.use([SVGRenderer]);
@@ -261,62 +261,31 @@ const PANEL: PanelStatus = {
   empty: false, first: "2026-04-03", last: "2026-12-03", days: 164, no_package: [], failed: {}, gaps: [], pool_days: [],
   columns: {}, built_at: null, source_first_day: "2022-01-04", note: "", updating: null, update_error: null, update_last_at: null,
 };
-const view = (over: Partial<TacticsView> = {}): TacticsView => ({ indicators: [], not_in_phase1: [], presets_note: "", errors: [], running: [], panel: PANEL, presets: [], tactics: [mine()], ...over });
+const view = (over: Partial<TacticsView> = {}): TacticsView => ({ indicators: [], not_in_phase1: [], errors: [], running: [], panel: PANEL, presets: [], tactics: [mine()], ...over });
 const noop = () => undefined;
 const router = async (r: any, el: any) => { const { MemoryRouter } = await r.load("react-router-dom"); return r.html(() => createElement(MemoryRouter, { initialEntries: ["/modes"] }, el), {}); };
 
-test("战法库里的回收区：在「我的」下面；我的战法删光了回收区也还在；预设那一段不放", async () => {
+test("战法库里的回收区：在「我的」下面；我的战法删光了回收区也还在；系统那一段不放；没有删过的不画", async () => {
   await withRenderer(async (r) => {
-    const { TacticLibrary } = await r.load("/src/verticals/finance/tactics/Library.tsx");
+    const { TacticWorkspace } = await r.load("/src/verticals/finance/tactics/TacticWorkspace.tsx");
     const trash = { days: 30, tactics: [trashItem()], modes: [] };
-    const props = { selected: null, onTab: noop, onSelect: noop, onNew: noop, onMove: noop, onToggle: noop, onDelete: noop, onRestore: noop, onPurge: noop };
-    const withTrash = textOf(r.html(TacticLibrary, { ...props, view: view({ trash }), tab: "mine" }));
-    assert.match(withTrash, /我的首板 v1 .* 回收区 1 删掉的战法留 30 天，到期连回测记录一起清理/);
-    assert.match(textOf(r.html(TacticLibrary, { ...props, view: view({ trash, tactics: [] }), tab: "mine" })), /还没有自己的战法。.*回收区 1/);
-    assert.doesNotMatch(textOf(r.html(TacticLibrary, { ...props, view: view({ trash }), tab: "preset" })), /回收区/);
-    assert.doesNotMatch(textOf(r.html(TacticLibrary, { ...props, view: view({ trash: { days: 30, tactics: [], modes: [] } }), tab: "mine" })), /回收区/);
+    const draw = (filter: string, over: Partial<TacticsView>) => textOf(r.html(TacticWorkspace, { view: view(over), refs: [], search: { filter, text: "" }, selected: null, hide: false, full: false, busy: false }));
+    assert.match(draw("mine", { trash }), /回收区 1 删掉的战法留 30 天，到期连回测记录一起清理.*我的首板/);
+    assert.match(draw("mine", { trash, tactics: [] }), /回收区 1.*还没有自建战法/);
+    assert.doesNotMatch(draw("preset", { trash }), /回收区/);
+    assert.doesNotMatch(draw("mine", { trash: { days: 30, tactics: [], modes: [] } }), /回收区/);
     // 老服务端没有回收区字段：不画，也不报错
-    assert.doesNotMatch(textOf(r.html(TacticLibrary, { ...props, view: view(), tab: "mine" })), /回收区/);
-    // 删除按钮写明是移进回收区
-    assert.match(r.html(TacticLibrary, { ...props, view: view({ trash }), tab: "mine" }), /title="删除（移进回收区，可恢复）"/);
+    assert.doesNotMatch(draw("mine", {}), /回收区/);
   });
 });
 
 // ------------------------------------------------------------------ 第 9 项：取消回测
 
-test("战法详情：回测中旁边有「取消」，不在跑就没有；已取消的写「已取消」，不写成没跑成；历史回测的时间列写明时区", async () => {
+test("已取消的战法回测写「已取消」，不写成没跑成", async () => {
   await withRenderer(async (r) => {
-    const { TacticDetail, detailCells } = await r.load("/src/verticals/finance/tactics/Detail.tsx");
-    const { runBrief } = await r.load("/src/verticals/finance/lib/tactics.ts");
-    const settings = { range: { months: 3 as const }, commission_bps: 2.5, slippage_pct: 0.1, oos_ratio: 0.3 };
-    const base = { view: view(), settings, onSettings: noop, onRun: noop, onEdit: noop, onClone: noop, onToggle: noop, onHistory: noop, onPanelUpdate: noop, onCancel: noop };
-    const running = await router(r, createElement(TacticDetail, { ...base, running: true, target: { kind: "mine", tactic: mine({ last_run: run({ status: "running", stats: null, finished_at: null }) }) } }));
-    assert.match(textOf(running), /回测中 取消/);
-    assert.match(running, /<button[^>]*title="停掉这次回测；不留半截的统计"[^>]*>/);
-    assert.doesNotMatch(textOf(running), /笔数 回测中|胜率 回测中/);
-    const idle = await router(r, createElement(TacticDetail, { ...base, target: { kind: "mine", tactic: mine() } }));
-    assert.doesNotMatch(idle, /停掉这次回测/);
-    // 正在取消：按钮不能再点
-    const cancelling = await router(r, createElement(TacticDetail, { ...base, running: true, cancelling: true, target: { kind: "mine", tactic: mine({ last_run: run({ status: "running", stats: null }) }) } }));
-    assert.match(cancelling, /<button[^>]*disabled=""[^>]*title="停掉这次回测；不留半截的统计"|<button[^>]*title="停掉这次回测；不留半截的统计"[^>]*disabled=""/);
-
+    const { detailCells } = await r.load("/src/verticals/finance/tactics/Detail.tsx");
     const cancelledRun = run({ status: "cancelled", stats: null });
     assert.ok(detailCells(cancelledRun).every((c: any) => c.value === "已取消" && c.muted));
-    const cancelled = textOf(await router(r, createElement(TacticDetail, { ...base, target: { kind: "mine", tactic: mine({ last_run: cancelledRun }) } })));
-    assert.doesNotMatch(cancelled, /笔数 已取消|胜率 已取消/);
-    assert.match(cancelled, /上次回测已取消，没有统计。/);
-    assert.doesNotMatch(cancelled, /没跑成|出错/);
-    assert.deepEqual([runBrief(cancelledRun).text, runBrief(cancelledRun).tone], ["上次已取消", "none"]);
-
-    // 历史回测：时间列的表头带这台电脑的时区；区间写明是交易日；已取消的一行照实写
-    const hist = await router(r, createElement(TacticDetail, { ...base, target: { kind: "mine", tactic: mine() }, history: [run(), cancelledRun] }));
-    const ht = textOf(hist);
-    assert.match(ht, /时间（ UTC[+-]?[\d:]* ） 版本 区间（交易日） 累计收益率 笔数 胜率 单笔均值/);
-    assert.match(ht, /已取消，没有统计 报告/);
-    assert.match(hist, /<time dateTime="2026-12-03T10:02:11\.000Z" title="2026-12-0\d \d\d:02:11（UTC[^，]*，这台电脑的时区）"/);
-    // 最近一次回测和规则保存时间旁边带时区
-    assert.match(ht, /（UTC[+-]?[\d:]*） 回测 · v1 · 2026-09-03 至 2026-12-03/);
-    assert.match(ht, /v1 · \d\d-\d\d \d\d:\d\d （UTC[+-]?[\d:]*） 保存/);
   });
 });
 

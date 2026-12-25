@@ -33,18 +33,25 @@ export interface EarningsBriefResult {
   cached: boolean;
   generated_at: string;
   gaps: string[];
+  /** 空 = 还没取到任何一份 */
   sources: string[];
+  /** 先看手上的、本机服务还在补：过几秒再取 */
+  stale?: boolean;
 }
 
 /** 和后端同名同义(后端测试逐项核对) */
 export const TIMING_LABEL: Record<Timing, string> = { before_open: "开盘前发布", during: "盘中发布", after_close: "收盘后发布" };
-export const MOVE_RULE = "涨跌 = 财报后第一个交易日收盘 ÷ 前一交易日收盘 − 1,用复权价,含当天大盘涨跌";
-export const PAST_ONLY = "只描述过去几次财报后的表现,不预测下一次,不构成投资建议";
+export const MOVE_RULE = "涨跌 = 财报后第一个交易日收盘 ÷ 前一交易日收盘 − 1，用复权价，含当天大盘涨跌";
+export const PAST_ONLY = "只描述过去几次财报后的表现，不预测下一次，不构成投资建议";
 
-/** calc 的 display 照抄;算出来的正数补「+」;没算出来返回 null(界面写「—」,不写 0) */
+/** 小于 1 的数 calc 会给四位有效数字（-0.3810%、0.4049 倍），和旁边两位小数的摆在一起不好比：给人看的一律两位 */
+const twoDecimals = (display: string) => display.replace(/\d+\.\d{3,}/, (x) => Number(x).toFixed(2));
+
+/** 照 calc 的 display 写,小数留两位;算出来的正数补「+」;没算出来返回 null(界面写「—」,不写 0) */
 export function signed(n: Num | null | undefined): string | null {
   if (!n || n.status !== "ok" || !n.display) return null;
-  return n.value !== null && n.value > 0 && !n.display.startsWith("+") ? `+${n.display}` : n.display;
+  const text = twoDecimals(n.display);
+  return n.value !== null && n.value > 0 && !text.startsWith("+") ? `+${text}` : text;
 }
 
 export const daysText = (days: number | null) =>
@@ -93,7 +100,7 @@ export function consensusRange(c: NonNullable<EarningsBriefResult["consensus"]>)
 export function reactionLine(r: NonNullable<EarningsBriefResult["reaction"]>): string {
   const mean = signed(r.mean_abs);
   if (!mean) return r.mean_abs.reason || "此前的次数不够,没算平均";
-  const ratio = r.latest_vs_mean.status === "ok" && r.latest_vs_mean.display ? r.latest_vs_mean.display : null;
+  const ratio = r.latest_vs_mean.status === "ok" && r.latest_vs_mean.display ? twoDecimals(r.latest_vs_mean.display) : null;
   return `此前 ${r.prior_n} 次财报后当天涨跌的绝对值平均 ${mean.replace(/^\+/, "")}`
     + (ratio ? `;最近一次(${r.latest_id})是平均的 ${ratio}` : r.latest_vs_mean.reason ? `;最近一次(${r.latest_id})没比:${r.latest_vs_mean.reason}` : "");
 }

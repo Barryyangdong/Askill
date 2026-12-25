@@ -81,8 +81,28 @@ test("说过的对不对：每天的三种剧本和下一交易日实际读数�
     const { html, text } = await mount(r, "/src/verticals/finance/components/MentorLedger.tsx", "MentorLedgerView");
     const props = { ledger, aiReady: true, onGenerate() {}, results: { "2026-11-30": { 证通电子: { code: "002197", pct: -3.21 } } } };
     const view = text(props);
-    assert.match(view, /对账 3 天 模拟视角 .*有剧本应验 1 剧本落空 0 还在走 0 待对账 2/);
+    assert.match(view, /对账 3 天 模拟视角 .*第二天实际走的是他写的哪一套 （ 2 天待对账） 和预期一样 0 比预期强 1 比预期弱 0 三套都没对上 0/);
+    assert.match(view, /第二天的手记里他自己交代实际走的是哪一套（AI 自评，不是程序判的）/);
     assert.match(view, /只认他第二天手记的对账里点了名的那条剧本/);
+    // 新写的手记直接交代走的是哪一套：走到的那套应验，另两套只是没走到；三套都没对上才算没对上；只判了一条落空的仍是待对账
+    const next = (verdicts: Record<string, string>) => ({ ...ledger.days[1]!.next!, verdicts });
+    const told = { ...ledger, days: [
+      { ...ledger.days[1]!, date: "2026-11-30", next: next({ better: "没走这套", asExpected: "应验", worse: "没走这套" }) },
+      { ...ledger.days[1]!, date: "2026-11-27", next: next({ better: "落空", asExpected: "落空", worse: "落空" }) },
+      { ...ledger.days[1]!, date: "2026-11-26", next: next({ better: "落空", asExpected: "待对账", worse: "待对账" }) },
+      { ...ledger.days[1]!, date: "2026-11-25", next: next({ better: "没走这套", asExpected: "没走这套", worse: "应验" }) },
+    ] };
+    const toldView = text({ ...props, ledger: told });
+    assert.match(toldView, /第二天实际走的是他写的哪一套 （ 1 天待对账） 和预期一样 1 比预期强 0 比预期弱 1 三套都没对上 1/);
+    assert.match(toldView, /比预期强 没走这套 5 板走到 6 板。 和预期一样 应验 涨停家数继续缩。 比预期弱 没走这套 高位带头开板。/, "没走到的那两套不标落空");
+    const lib = await r.load("/src/verticals/finance/lib/mentorHall.ts");
+    assert.deepEqual(lib.ledgerTally(told.days), { asExpected: 1, better: 0, worse: 1, none: 1, pending: 1 });
+    assert.equal(lib.hitText("worse"), "走的是「比预期弱」那套");
+    assert.equal(lib.hitText("none"), "三套预案都没对上");
+    assert.equal(lib.hitText(undefined), "");
+    const blank = text({ ...props, ledger: { ...ledger, days: [ledger.days[0]!, ledger.days[2]!] } });
+    assert.match(blank, /这 2 天都还待对账：手记里没直接交代第二天走的是哪一套。下面逐天看他自己的对账原话和程序算的实际读数。/, "一天都判不出时不摆四个 0");
+    assert.doesNotMatch(blank, /三套都没对上 0/);
     const day = view.slice(view.indexOf("2026-11-30 周一"), view.indexOf("2026-11-27 周五"));
     assert.match(day, /2026-11-30 周一 强者恒强 还差一步 算力是主线。 当天写的三种剧本 比预期强 应验 5 板走到 6 板。 和预期一样 待对账 涨停家数继续缩。 比预期弱 待对账 高位带头开板。/);
     assert.match(day, /下一交易日 2026-12-01 周二 实际 涨停家数 188家 较前一日 -38家 最高板 6板 较前一日 \+1板 炸板率 21\.5% 较前一日 \+8\.4点 昨日涨停溢价 没取到 缺 赚钱效应中位数/);

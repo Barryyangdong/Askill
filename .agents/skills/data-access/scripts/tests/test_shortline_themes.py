@@ -258,6 +258,7 @@ class TestThemeTree:
         assert g["储能"]["broken_members"] == []
         assert g["储能"]["state"] == "今日新出现"
         assert tree["concentration"] == round(2 / 3, 3)
+        assert (tree["tag_count"], tree["theme_count_today"]) == (2, 2)
 
     def test_missing_yesterday_pool_does_not_claim_new_theme(self, monkeypatch):
         tree = _tree(monkeypatch, {"zt": [_zt("600000")], "zb": [], "dt": []}, None, {"600000": "银行"}, {"600000": "银行"})
@@ -285,6 +286,11 @@ class TestThemeTree:
         assert [m["code"] for m in old["broken_members"]] == ["600002"], "今天没涨停原因的炸板票按昨日原因归组,名单也照这个口径"
         assert old["state"] == "昨日题材未再涨停"
 
+    def test_theme_count_today_leaves_out_yesterday_only_themes(self, monkeypatch):
+        prev = {"zt": [_zt("600002", 1), _zt("600003", 1)], "zb": [], "dt": []}
+        tree = _tree(monkeypatch, {"zt": [_zt("600001", 1)], "zb": [], "dt": []}, prev, {"600001": "固态电池"}, {"600002": "储能", "600003": "算力"}, top=1)
+        assert (tree["tag_count"], tree["theme_count_today"]) == (3, 1)
+
     def test_partial_yesterday_reasons_cannot_claim_brand_new_theme(self, monkeypatch):
         today = {"zt": [_zt("600001")], "zb": [], "dt": []}
         prev = {"zt": [_zt("600002"), _zt("600003")], "zb": [], "dt": []}
@@ -305,6 +311,14 @@ class TestThemeTree:
         (dict(limit_up=1, prev_members=4, continuation_rate=0.1), "接力断档"),
         (dict(limit_up=2, broken=2, broken_rate=0.5, prev_members=2, continuation_rate=0.5), "分歧加大"),
         (dict(limit_up=5, first_boards=3, prev_members=2, continuation_rate=0.3), "扩散中"),
+        # 比昨天少的不叫扩散:2026-12-22 人形机器人昨天 10 家、当天 5 家(3 只首板),延续率 20%
+        (dict(limit_up=6, first_boards=3, prev_members=10, continuation_rate=0.2), "维持"),
+        # 掉了一半以上写降温:2026-12-25 机器人昨天 36 家、当天 4 家;昨天就两三家的不算
+        (dict(limit_up=5, first_boards=3, prev_members=10, continuation_rate=0.2), "降温"),
+        (dict(limit_up=4, highest=4, prev_members=36, continuation_rate=0.056), "降温"),
+        (dict(limit_up=2, prev_members=4, continuation_rate=0.5), "降温"),
+        (dict(limit_up=1, prev_members=3, continuation_rate=0.333), "维持"),
+        (dict(limit_up=5, first_boards=3, prev_members=5, continuation_rate=0.6), "延续"),
         (dict(limit_up=2, highest=4, prev_members=2, continuation_rate=0.5), "高标独活"),
         (dict(limit_up=3, prev_members=2, continuation_rate=0.5), "延续"),
         (dict(limit_up=3, prev_members=4, continuation_rate=0.25), "维持"),
@@ -457,3 +471,12 @@ class TestFirstBoard:
     def test_pool_missing_fails(self, monkeypatch):
         d = M.shortline_firstboard_map(_fb(monkeypatch, None, {}), _mctx("cn_shortline_firstboard"))
         assert d["status"] == "failed" and "涨停池没取到" in d["reason"]
+
+
+def test_theme_count_today_sits_beside_topic_count():
+    """题材数含昨日有涨停的;当天有涨停的另给一条,原来那条含义不变。"""
+    tree = {"available": True, "tag_count": 225, "theme_count_today": 164, "themes": [], "has_prev": True,
+            "source_note": "来源：测试", "covered": 60, "total_limit_up": 62, "coverage_rate": 0.968, "concentration": None}
+    r = M.shortline_themes_map({"date": "2026-12-24", "prev_date": "2026-12-23", "settled": True, "tree": tree}, _mctx("cn_shortline_themes"))
+    got = {e["field"]: (e["value"], e["unit"]) for e in r["evidence"]}
+    assert got["topic_count"] == (225, "个") and got["theme_count_today"] == (164, "个")

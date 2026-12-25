@@ -4,11 +4,11 @@
  * 四块,都按这只票、按资料日(不晚于最近一个交易日)取,每条带证据编号、资料日期,数字是数值、能被数字复核核到:
  *   - shortline_stock   这只票:近 20 个交易日涨停记录与连板、最近一次涨停的封板细节、当日换手 / 成交额 / 量比 / 振幅 / 板型、
  *                       按日 K 推算的跌停与冲板回落、按交易所规则推算的异常波动接近度、异动存档、监管类公告标题
- *   - shortline_theme   位置:所属题材当天的涨停家数、排名、最高板、状态,它在题材里按板数 / 首封时间排第几,题材近 5 日轮动
+ *   - shortline_theme   位置:它所在的题材线当天的涨停家数、排名、最高板、状态,它在线里按板数 / 首封时间排第几,这条线近 5 日轮动
  *   - shortline_dragon  资金:近 20 个交易日龙虎榜(上榜理由、买卖合计净额、机构 / 游资净额、认得出的游资席位)
  *   - shortline_market  大环境:涨停 / 炸板 / 跌停家数、晋级率、最高板、昨日涨停今日表现、情绪指数与档位,以及近 5 日走向
  *
- * 数据全部复用已有的视图和端点(个股短线档案 stock_shortline 的公共部分、情绪历史、情绪四项、题材树、题材轮动、
+ * 数据全部复用已有的视图和端点(个股短线档案 stock_shortline 的公共部分、情绪历史、情绪四项、题材线、
  * 战法页的开仓读数面板、异动接近度的规则推算),不另写一套计算。取不到的写原因进缺口,不写成 0。
  *
  * 🔴 个人数据边界:只用全市场公开读数。档案只取公共部分(全市场扫描的异动),不并入任何人自己的盯盘异动;
@@ -25,7 +25,10 @@ import { readRawDoc } from "./candidates.ts";
 import { SCHEDULE_TZ, failedNote } from "./schedule.ts";
 import { gateRead } from "./shortline/open_gate.ts";
 import { DEFAULT_WATCH_CONFIG } from "./shortline/watch_config.ts";
-import type { DossierTheme, StockDossier } from "./contract/stock.ts";
+import { dayLines, type DayLines } from "./shortline/theme_line_day.ts";
+import { stockLines } from "./shortline/theme_line_stock.ts";
+import { lineNode, type LineNode } from "./shortline/theme_line_tree.ts";
+import type { StockDossier } from "./contract/stock.ts";
 
 /** 短线档案四块的名字(资料包里的小标题、页面「可信度」的来源名) */
 export const SHORTLINE_BLOCKS = ["shortline_stock", "shortline_theme", "shortline_dragon", "shortline_market"] as const;
@@ -179,7 +182,7 @@ export function stockBlock(inp: StockBlockInput): { block: Block; gaps: string[]
       }
     }
     for (const a of d.alerts.slice(0, 6)) add("盘中异动记录", `${a.kind}：${a.msg}`.slice(0, 90), a.date, { key: `${mmdd(a.date)} ${a.ts.slice(0, 5)}`, source: "全市场盯盘扫描存档" });
-    for (const g of d.gaps) if (/涨停池|题材树/.test(g)) gaps.push(`短线档案：${g}`);
+    for (const g of d.gaps) if (/涨停池|涨停原因/.test(g)) gaps.push(`短线档案：${g}`);
   }
   // 当日行情
   if (!q) gaps.push("短线档案：当日行情没取到，换手、量比、振幅、板型都没有");
@@ -240,46 +243,8 @@ export function stockBlock(inp: StockBlockInput): { block: Block; gaps: string[]
   return { block, gaps };
 }
 
-/** 题材事件树原始成员(带首封时间):`cn_shortline_themes` 信封 → tag → 成员 */
-export interface RawThemeMember { code: string; boards: number; label: string | null; first_seal: string | null; broken_times: number | null }
-export interface RawTheme { tag: string; limit_up: number; highest: number; broken: number | null; limit_down: number | null; prev_members: number | null; prev_still_up: number | null;
-  continuation_rate: number | null; state: string | null; members: RawThemeMember[] }
-export function rawThemes(env: unknown, day: string): Map<string, RawTheme> | null {
-  const res = (env as { status?: unknown; extra?: { result?: { date?: unknown; tree?: { available?: unknown; themes?: unknown } } } } | undefined);
-  const r = res?.extra?.result;
-  if (!res || res.status === "failed" || !r?.tree || r.tree.available === false || (typeof r.date === "string" && r.date !== day)) return null;
-  const out = new Map<string, RawTheme>();
-  for (const t of Array.isArray(r.tree.themes) ? r.tree.themes as Record<string, unknown>[] : []) {
-    const tag = str(t?.tag);
-    if (!tag) continue;
-    const members = (Array.isArray(t.members) ? t.members as Record<string, unknown>[] : []).flatMap((m) => {
-      const code = /(\d{6})/.exec(str(m?.code))?.[1];
-      return code ? [{ code, boards: num(m.boards) ?? 1, label: str(m.label) || str(m.zt_stat) || null, first_seal: str(m.first_seal) || null, broken_times: num(m.broken_times) }] : [];
-    });
-    out.set(tag, { tag, limit_up: num(t.limit_up) ?? members.length, highest: num(t.highest) ?? 0, broken: num(t.broken), limit_down: num(t.limit_down),
-      prev_members: num(t.prev_members), prev_still_up: num(t.prev_still_up), continuation_rate: num(t.continuation_rate), state: str(t.state) || null, members });
-  }
-  return out;
-}
-
-export interface RotationTheme { tag: string; series: (number | null)[]; ranks: (number | null)[]; streak: number | null; top3_days: number | null; status: string | null }
-export function rotationOf(env: unknown, day: string): { dates: string[]; themes: Map<string, RotationTheme> } | null {
-  const res = env as { status?: unknown; extra?: { result?: { date?: unknown; rotation?: { available?: unknown; dates?: unknown; themes?: unknown } } } } | undefined;
-  const r = res?.extra?.result;
-  if (!res || res.status === "failed" || !r?.rotation || r.rotation.available === false || (typeof r.date === "string" && r.date !== day)) return null;
-  const dates = (Array.isArray(r.rotation.dates) ? r.rotation.dates : []).filter((x): x is string => typeof x === "string" && DAY_RE.test(x));
-  const themes = new Map<string, RotationTheme>();
-  for (const t of Array.isArray(r.rotation.themes) ? r.rotation.themes as Record<string, unknown>[] : []) {
-    const tag = str(t?.tag);
-    if (!tag) continue;
-    const arr = (v: unknown) => (Array.isArray(v) ? v.map((x) => num(x)) : []);
-    themes.set(tag, { tag, series: arr(t.series), ranks: arr(t.ranks), streak: num(t.streak), top3_days: num(t.top3_days), status: str(t.status) || null });
-  }
-  return { dates, themes };
-}
-
 /** 一只在题材成员里按板数、按首封时间各排第几(1 起;并列按板数时写并列几只) */
-export function memberRank(members: RawThemeMember[], symbol: string): { by_boards: number; tied: number; by_seal: number | null; of: number } | null {
+export function memberRank(members: LineNode["members"], symbol: string): { by_boards: number; tied: number; by_seal: number | null; of: number } | null {
   const me = members.find((m) => m.code === symbol);
   if (!me) return null;
   const higher = members.filter((m) => m.boards > me.boards).length;
@@ -291,100 +256,64 @@ export function memberRank(members: RawThemeMember[], symbol: string): { by_boar
 
 const sealText = (s: string | null) => (s && /^\d{5,6}$/.test(s) ? `${s.padStart(6, "0").slice(0, 2)}:${s.padStart(6, "0").slice(2, 4)}:${s.padStart(6, "0").slice(4, 6)}` : s);
 
-/**
- * 个股档案只看题材树的前十来个题材,冷门题材里的票在那里找不到位置。这里用列全的题材树补:
- * 它是成员的题材,或者它最近一次涨停原因里的题材;排名按涨停家数(并列按最高板、树里顺序)
- */
-export function positionsFromRaw(raw: Map<string, RawTheme>, symbol: string, tags: readonly string[]): DossierTheme[] {
-  const all = [...raw.values()];
-  const order = all.map((t, i) => ({ t, i })).sort((a, b) => b.t.limit_up - a.t.limit_up || b.t.highest - a.t.highest || a.i - b.i);
-  const rankOf = new Map(order.map((x, r) => [x.t.tag, r + 1]));
-  const wanted = new Set(tags);
-  const out: DossierTheme[] = [];
-  for (const t of all) {
-    const m = t.members.find((x) => x.code === symbol);
-    if (!m && !wanted.has(t.tag)) continue;
-    out.push({ tag: t.tag, limit_up: t.limit_up, rank: rankOf.get(t.tag)!, of: all.length, highest: t.highest, state: t.state,
-      member: m ? { boards: m.boards, label: m.label ?? `${m.boards}板` } : null, is_top: !!m && m.boards >= t.highest });
-  }
-  return out.sort((a, b) => Number(!!b.member) - Number(!!a.member) || a.rank - b.rank);
-}
-
 /** 最近一次涨停原因里的题材标签(源站给的标签,没有就按「+」拆原因串) */
 const lastTagsOf = (d: StockDossier) => {
   const l = d.last_limit_up;
   return l ? (l.tags.length ? l.tags : (l.reason ?? "").split("+").map((t) => t.trim()).filter(Boolean)) : [];
 };
 
-/**
- * 档案里没找到位置时,从列全的题材树里挑:先找它是涨停成员的那天(资料日优先,其次最近一次涨停那天),
- * 都不是成员再按涨停原因里的题材在资料日找。返回用的那天和最多两个题材
- */
-export function fallbackPositions(d: StockDossier, rawByDay: Map<string, Map<string, RawTheme>>, symbol: string): { day: string; themes: DossierTheme[] } | null {
-  if (!d.last_limit_up) return null;
-  const days = [...new Set([d.date, d.last_limit_up.date])];
-  const at = days.map((day) => ({ day, themes: rawByDay.get(day) ? positionsFromRaw(rawByDay.get(day)!, symbol, lastTagsOf(d)).slice(0, 2) : [] }));
-  return at.find((x) => x.themes.some((t) => t.member)) ?? at.find((x) => x.themes.length) ?? null;
-}
+const LINE_SRC = "题材线（按涨停原因归组，同一条线的几种写法并在一起数）", SERIES_SRC = "近 5 日题材轮动（按题材线）";
 
-export function themeBlock(symbol: string, d: StockDossier | null, rawByDay: Map<string, Map<string, RawTheme>> | null, rotation: ReturnType<typeof rotationOf>, why: { themes?: string; rotation?: string } = {}): { block: Block; gaps: string[] } {
+/**
+ * lines = 那天的题材线,要有档案里题材那天(theme_date)和资料日的(断板那天题材还在不在也要看得到)。
+ * 位置、名次、题材里的地位都从同一份线里数,不混用档案存下的数:盘中两份名单差几分钟,只数会对不上。
+ */
+export function themeBlock(symbol: string, d: StockDossier | null, lines: ReadonlyMap<string, DayLines>, why = ""): { block: Block; gaps: string[] } {
   const { block, add } = blockOf("shortline_theme", symbol);
   const gaps: string[] = [];
   if (!d) { gaps.push("短线档案：题材位置没取到（个股档案没取到）"); return { block, gaps }; }
-  let themes: DossierTheme[] = d.themes.slice(0, 2);
-  let day = d.theme_date;
-  // 档案里没找到:用列全的题材树补,先看资料日,再看最近一次涨停那天
-  if (!themes.length && rawByDay) {
-    const got = fallbackPositions(d, rawByDay, symbol);
-    if (got) ({ themes, day } = got);
-  }
+  const day = d.theme_date, at = lines.get(day), now = lines.get(d.date), last = d.last_limit_up;
+  if (why) gaps.push(`短线档案：题材线没排全（${why}），题材的位置和近 5 日轮动缺一部分`);
+  const themes = at ? stockLines(at, symbol, lastTagsOf(d)).slice(0, 2) : [];
   if (!themes.length) {
-    gaps.push(d.last_limit_up ? `短线档案：${d.date} 和最近一次涨停那天（${d.last_limit_up.date}）的题材事件树里都找不到它所属的题材${why.themes ? `（列全的题材树没取到：${why.themes}）` : ""}` : "短线档案：近 20 个交易日没涨停，题材事件树里没有它的位置");
+    if (at || !why) gaps.push(last ? `短线档案：它最近一次涨停（${last.date}）的原因${last.reason ? `「${last.reason.slice(0, 60)}」` : "没取到，"}不属于哪条题材线（公司自己的事不算题材），题材位置没有` : "短线档案：近 20 个交易日没有涨停，题材位置没有");
     return { block, gaps };
   }
-  if (day !== d.date) gaps.push(`短线档案：${d.date} 的题材树里已经没有它的题材，题材位置用的是它最近一次涨停那天（${day}）的`);
-  const raw = rawByDay?.get(day) ?? null;
-  const SRC = "题材事件树（按涨停原因归组）";
+  if (day !== d.date) gaps.push(`短线档案：${d.date} 没有和它同题材的涨停，题材位置用的是它最近一次涨停那天（${day}）的`);
   for (const t of themes) {
-    const k = t.tag;
-    add("题材当日涨停家数", t.limit_up, day, { unit: "家", key: k, source: SRC });
-    // 当天一只涨停都没有的题材,排名没有意义,不写
-    if (t.limit_up > 0) add("题材按涨停家数的排名", t.rank, day, { unit: "名", key: k, source: SRC, note: `当天共 ${t.of} 个题材` });
-    add("题材最高板", t.highest, day, { unit: "板", key: k, source: SRC });
-    add("题材状态", t.state, day, { key: k, source: SRC });
-    add("它在题材里", t.member ? `${t.member.label}${t.is_top ? "，是题材最高板（并列也算）" : ""}` : "当天不在这个题材的涨停成员里", day, { key: k, source: SRC });
-    const r = raw?.get(t.tag);
-    if (r) {
-      const rank = memberRank(r.members, symbol);
-      if (rank) {
-        add("题材内按板数排第几", rank.by_boards, day, { unit: "名", key: k, source: SRC, note: `同板数 ${rank.tied} 只，题材涨停 ${rank.of} 只` });
-        if (rank.by_seal !== null) add("题材内按首次封板时间排第几", rank.by_seal, day, { unit: "名", key: k, source: SRC, note: "1 = 题材里最先封板" });
-      }
-      add("题材内开板过的涨停股", r.broken, day, { unit: "只", key: k, source: SRC });
-      add("题材内跌停家数", r.limit_down, day, { unit: "家", key: k, source: SRC });
-      if (r.prev_members) {
-        add("前一交易日该题材涨停家数", r.prev_members, day, { unit: "家", key: k, source: SRC });
-        add("前一交易日该题材涨停股今日仍涨停", r.prev_still_up, day, { unit: "家", key: k, source: SRC });
-        if (r.continuation_rate !== null) add("题材延续率（前一日涨停股今日仍涨停的比例）", pct2(r.continuation_rate), day, { unit: "%", key: k, source: SRC });
-      }
-      const first = [...r.members].filter((m) => m.first_seal).sort((a, b) => (a.first_seal! < b.first_seal! ? -1 : 1))[0];
-      if (first) add("题材最早封板时间", sealText(first.first_seal), day, { key: k, source: SRC });
-    } else if (why.themes !== undefined) gaps.push(`短线档案：${day} 题材树明细没取到（${why.themes}），题材内排名没有`);
-    const rt = rotation?.themes.get(t.tag);
-    if (rotation && rt) {
-      const dates = rotation.dates;
-      dates.forEach((dd, i) => {
-        const n = rt.series[i];
-        if (n === null || n === undefined) return;
-        add("题材日涨停家数", n, dd, { unit: "家", key: `${k} ${mmdd(dd)}`, source: "题材轮动", ...(rt.ranks[i] ? { note: `当天第 ${rt.ranks[i]} 名` } : {}) });
-      });
+    const k = t.tag, node = lineNode(at!.book.all.find((r) => r.tag === k)!, at!.book, at!.ladder);
+    const parts = at!.book.facts(k, day)?.parts ?? [];
+    add("题材当日涨停家数", t.limit_up, day, { unit: "家", key: k, source: LINE_SRC });
+    if (parts.length > 1) add("这条题材线并了哪些涨停原因写法", parts.slice(0, 6).map((p) => `${p.tag} ${p.count} 家`).join("、") + (parts.length > 6 ? ` 等 ${parts.length} 种` : ""), day, { key: k, source: LINE_SRC, note: "一只票可以同时带几种写法，在线里只数一次" });
+    if (t.via) add("它的涨停原因里写的是", t.via.join("、"), day, { key: k, source: "同花顺涨停揭秘 / 问财" });
+    // 当天的票全在另一条线里的不排名
+    if (t.rank !== null) add("题材按涨停家数的排名", t.rank, day, { unit: "名", key: k, source: LINE_SRC, note: `当天共 ${t.of} 条题材线有涨停，家数一样的并列` });
+    else if (t.inside) add("这条题材线当天的票全都同时在", t.inside, day, { key: k, source: LINE_SRC });
+    add("题材最高板", t.highest, day, { unit: "板", key: k, source: LINE_SRC });
+    add("题材状态", t.state, day, { key: k, source: LINE_SRC });
+    add("它在题材里", t.member ? `${t.member.label}${t.is_top ? "，是题材最高板（并列也算）" : ""}` : "当天不在这个题材的涨停成员里", day, { key: k, source: LINE_SRC });
+    const rank = memberRank(node.members, symbol);
+    if (rank) {
+      add("题材内按板数排第几", rank.by_boards, day, { unit: "名", key: k, source: LINE_SRC, note: `同板数 ${rank.tied} 只，题材涨停 ${rank.of} 只` });
+      if (rank.by_seal !== null) add("题材内按首次封板时间排第几", rank.by_seal, day, { unit: "名", key: k, source: LINE_SRC, note: "1 = 题材里最先封板" });
+    }
+    if (node.prev_members) {
+      add("前一交易日该题材涨停家数", node.prev_members, day, { unit: "家", key: k, source: LINE_SRC });
+      add("前一交易日该题材涨停股今日仍涨停", node.prev_still_up, day, { unit: "家", key: k, source: LINE_SRC });
+      if (node.continuation_rate !== null) add("题材延续率（前一日涨停股今日仍涨停的比例）", pct2(node.continuation_rate), day, { unit: "%", key: k, source: LINE_SRC });
+      add("前一交易日该题材涨停股今日炸板", node.broken, day, { unit: "只", key: k, source: LINE_SRC });
+      add("前一交易日该题材涨停股今日跌停", node.limit_down, day, { unit: "家", key: k, source: LINE_SRC });
+    }
+    add("题材最早封板时间", sealText(node.first_seal), day, { key: k, source: LINE_SRC });
+    const row = now?.book.all.find((r) => r.tag === k), dates = now?.book.dates ?? [];
+    if (now && row) {
+      dates.forEach((dd, i) => add("题材日涨停家数", row.series[i], dd, { unit: "家", key: `${k} ${mmdd(dd)}`, source: SERIES_SRC, ...(row.ranks[i] ? { note: `当天第 ${row.ranks[i]} 名` } : {}) }));
       const end = dates[dates.length - 1] ?? day;
-      add("题材连续有涨停的天数", rt.streak, end, { unit: "天", key: k, source: "题材轮动" });
-      add("近5日题材进前三的天数", rt.top3_days, end, { unit: "天", key: k, source: "题材轮动" });
-      add("题材轮动状态", rt.status, end, { key: k, source: "题材轮动" });
-    } else if (rotation) gaps.push(`短线档案：题材轮动里没有「${k}」（同义不同名的题材分开算）`);
+      add("题材连续有涨停的天数", row.streak, end, { unit: "天", key: k, source: SERIES_SRC });
+      add("近5日题材进前三的天数", row.top3_days, end, { unit: "天", key: k, source: SERIES_SRC });
+      add("题材轮动状态", row.status, end, { key: k, source: SERIES_SRC });
+    } else if (now) gaps.push(`短线档案：截至 ${d.date} 的近 5 个交易日里没有「${k}」这条题材线的涨停`);
   }
-  if (!rotation && why.rotation !== undefined) gaps.push(`短线档案：题材轮动没取到（${why.rotation}）`);
   return { block, gaps };
 }
 
@@ -657,28 +586,12 @@ export async function shortlineDebateDossier(args: DebateDossierArgs): Promise<D
       return proximity(s.map(toBar), i.map(toBar), BOARD_RULES[board], { listedInRange });
     })
     : Promise.resolve({ error: board === "bse" ? "北交所的基准指数取不到，没算" : "认不出板块" } as { error: string });
-  // 列全的题材树(top 200):档案里的题材日,以及资料日和最近一次涨停那天(档案没找到位置时补)
-  const rawThemesP = dossierP.then(async (d) => {
-    const days = [...new Set([d.theme_date, d.date, ...(d.last_limit_up ? [d.last_limit_up.date] : [])])];
-    const got = await Promise.all(days.map(async (day) => {
-      const r = await fetchEndpoint(ctx, { endpoint: "cn_shortline_themes", args: { date: day, top: 200 }, consistency: { mode: "prefer_cache" }, signal: limit });
-      const m = rawThemes(r.envelope, day);
-      if (!m) throw new Error(failedNote(r.envelope) || "没算出来");
-      return [day, m] as const;
-    }));
-    return new Map(got);
-  });
-  // 题材轮动一律截至资料日(断板那天题材还在不在也要看得到),并点名它所属的题材:冷门题材不在前几名里也列出
-  const rotationArgsP = Promise.all([dossierP, rawThemesP.catch(() => null)]).then(([d, rawByDay]) => {
-    let tags = d.themes.map((t) => t.tag);
-    if (!tags.length && rawByDay) tags = fallbackPositions(d, rawByDay, symbol)?.themes.map((t) => t.tag) ?? [];
-    return { day: d.date, tags: [...new Set(tags)].slice(0, 2) };
-  });
-  const rotationP = rotationArgsP.then(async ({ day, tags }) => {
-    const r = await fetchEndpoint(ctx, { endpoint: "cn_shortline_theme_rotation", args: { date: day, days: 5, ...(tags.length ? { tags } : {}) }, consistency: { mode: "prefer_cache" }, signal: limit });
-    const x = rotationOf(r.envelope, day);
-    if (!x) throw new Error(failedNote(r.envelope) || "没算出来");
-    return x;
+  // 题材线:档案里题材那天的(它的位置),和资料日的(断板那天题材还在不在、近 5 日怎么走)
+  const linesP = dossierP.then(async (d) => {
+    const got = await Promise.all([...new Set([d.theme_date, d.date])].map(async (day) => [day, await dayLines(ctx, day, limit)] as const));
+    const byDay = new Map<string, DayLines>(), miss: string[] = [];
+    for (const [day, x] of got) if ("why" in x) miss.push(`${day} ${x.why}`); else byDay.set(day, x);
+    return { byDay, why: miss.join("；") };
   });
   const dateP = winP.then((w) => w.date);
   const countsP = dateP.then(async (day) => {
@@ -695,7 +608,7 @@ export async function shortlineDebateDossier(args: DebateDossierArgs): Promise<D
   });
   const seriesP = dateP.then(async (day) => (await dailySeries(ctx, day, 5, false, limit, now)).series.map((s) => ({ date: s.date, values: s.values, status: s.status })));
   // 情绪指数:面板里有的日子用面板(和战法页同一份),一天一天来、不同时起几个 Python;
-  // 资料日面板里没有(网站上面板还没建好、或当天还没补到)就用本块的当日读数按同一公式现算
+  // 资料日面板里没有(面板还没建好、或当天还没补到)就用本块的当日读数按同一公式现算
   const tiersP = Promise.all([seriesP.catch(() => [] as MarketDay[]), dateP]).then(async ([rows, day]) => {
     const out: Tier[] = [];
     const days = [...new Set([...rows.map((r) => r.date), day])].sort();
@@ -719,8 +632,8 @@ export async function shortlineDebateDossier(args: DebateDossierArgs): Promise<D
     return b;
   });
 
-  const [win, dossier, bars, abnormal, raw, rotation, counts, emotion, series, tiers, breadth] = await Promise.all([
-    settle(winP, limit), settle(dossierP, limit), settle(barsP, limit), settle(abnormalP, limit), settle(rawThemesP, limit), settle(rotationP, limit),
+  const [win, dossier, bars, abnormal, lines, counts, emotion, series, tiers, breadth] = await Promise.all([
+    settle(winP, limit), settle(dossierP, limit), settle(barsP, limit), settle(abnormalP, limit), settle(linesP, limit),
     settle(countsP, limit), settle(emotionP, limit), settle(seriesP, limit), settle(tiersP, limit), settle(breadthP, limit),
   ]);
   const base = await args.base;
@@ -731,7 +644,7 @@ export async function shortlineDebateDossier(args: DebateDossierArgs): Promise<D
 
   const stock = stockBlock({ symbol, dossier: d, ...(dossier.ok ? {} : { dossierWhy: dossier.why }), quote, bars: bars.ok ? bars.value : [], ...(bars.ok ? {} : { barsWhy: bars.why }),
     abnormal: abnormal.ok ? abnormal.value : { error: abnormal.why }, notices: regulatoryNotices(env("cninfo_announcements"), date) });
-  const theme = themeBlock(symbol, d, raw.ok ? raw.value : null, rotation.ok ? rotation.value : null, { ...(raw.ok ? {} : { themes: raw.why }), ...(rotation.ok ? {} : { rotation: rotation.why }) });
+  const theme = lines.ok ? themeBlock(symbol, d, lines.value.byDay, lines.value.why) : themeBlock(symbol, d, new Map(), lines.why);
   const dragon = dragonBlock(symbol, d);
   const market = marketBlock(symbol, {
     date, intraday: date === today && clock.hm < "15:00",
@@ -743,7 +656,6 @@ export async function shortlineDebateDossier(args: DebateDossierArgs): Promise<D
   });
   const parts = [stock, theme, dragon, market];
   const blocks = parts.map((p) => p.block).filter((b) => b.evidence.length);
-  // 网站上:括号里的原因带着进程、源站、本机这类实现细节的,换成给用户看的说法(本机版原样)
   const shortGaps = [...new Set(parts.flatMap((p) => p.gaps))];
   args.progress?.("shortline", blocks.length > 0);
 

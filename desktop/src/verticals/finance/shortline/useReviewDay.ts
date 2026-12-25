@@ -3,6 +3,7 @@
  * 复盘日先用本机核对过的交易日历估（tradingDay.ts 的 reviewDayGuess，和后端同一口径），不等页头那一次往返；
  * 日历没核对过（第一次打开、取不到）才等页头定日子。后端定下的日子和估的不一样时以后端为准。
  * 盘面页（pages/Shortline.tsx）和沉浸式看板共用，同 key 的请求全站只发一次。
+ * 「当日题材」按题材线数（themeLineData.ts 的 useLineThemes），和题材页同一份排行：两页说的主线是同一条。
  * 页面右上角「刷新」是 ReviewRefreshButton：屏上所有行情查询带 refresh=1 重取，有没有在取只在按钮里订阅。
  */
 import { useMemo, useSyncExternalStore } from "react";
@@ -13,6 +14,7 @@ import {
   type BlockQuery, type DayHead, type Panel,
 } from "./api";
 import type { TodayPanels } from "./TodayTab";
+import { useLineThemes } from "./themeLineData";
 import type { EmotionResult } from "./types";
 
 const noop = () => () => {};
@@ -44,7 +46,7 @@ export function useReviewDay({ date, blocks }: { date: string | undefined; block
   const day = head ? head.day : guess;
   // 这天不能复盘(不是交易日 / 还没到)或没拿到复盘日:整页一句话,其余分页也不去取
   const bad = date && defaultDay && date > defaultDay
-    ? `所选日期晚于最近已收盘交易日 ${defaultDay}`
+    ? `${date} 还没收盘（最近收盘的是 ${defaultDay}）`
     : headBusy ? null : badDayReason(emotion);
   const noDay = head && !headBusy && !bad && !day ? head.contextError ?? "没拿到复盘日" : null;
   const blocked = bad ?? noDay;
@@ -54,7 +56,7 @@ export function useReviewDay({ date, blocks }: { date: string | undefined; block
     queries: BLOCKS.map(({ query, ids }) => ({ ...shortlinePageQuery.options({ query, ids, date: day ?? undefined }), enabled: ready })),
   });
   const settled = reads.flatMap(read => [read.data, read.isError ? read.error : null]);
-  const panels = useMemo(() => {
+  const read = useMemo(() => {
     const out: TodayPanels = { emotion, facts: LOADING, themes: LOADING, firstboard: LOADING, cycle: LOADING, ladder: LOADING };
     if (blocks && head && !headBusy && (blocked || !day)) {
       const none = { state: "done", status: "missing", result: null, why: blocked ?? "没拿到复盘日", settled: null, cached: false, fetched_at: null } as const;
@@ -71,5 +73,7 @@ export function useReviewDay({ date, blocks }: { date: string | undefined; block
     // settled 按内容展开进依赖：查询结果没变就是同一份面板
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [emotion, blocks, head, headBusy, blocked, day, ready, ...settled]);
+  const themes = useLineThemes(ready ? day : null, read.themes, read.ladder);
+  const panels = useMemo(() => themes === read.themes ? read : { ...read, themes }, [read, themes]);
   return { head, defaultDay, day, panels, headBusy, bad, noDay, blocked };
 }

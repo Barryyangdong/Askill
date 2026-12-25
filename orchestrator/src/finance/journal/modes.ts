@@ -87,7 +87,7 @@ export function modeStats(pnls: readonly number[]): ModeStats {
  * @param rows VA 顺序(入场日新的在前);只取最近 MODES_LIMIT 笔,超出时整个暂停比较(样本被截断了)
  */
 export function modesPerformance(cards: readonly ModeCard[], rows: readonly JournalRow[]) {
-  if (!cards.length) return { available: false as const, reason: "还没有打法 —— 先把「我这套打法」写下来,统计才有分段依据" };
+  if (!cards.length) return { available: false as const, reason: "还没有写过打法。写下来以后，每种打法各自的胜率和盈亏才分得开" };
   const truncated = rows.length > MODES_LIMIT;
   const scored = rows.slice(0, MODES_LIMIT).filter((r) => r.pnl_pct !== null);
   const out = cards.map((c) => {

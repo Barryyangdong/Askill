@@ -4,6 +4,7 @@
  */
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { pollEvery } from "@/lib/query/pollRules";
 
 import { backend } from "../lib/backend";
 import { queryKeys } from "../lib/query/keys";
@@ -15,7 +16,7 @@ export const sourceOverviewKey = queryKeys.app.any("source-overview");
 
 export function SourcePanel() {
   const client = useQueryClient();
-  const read = useQuery({ queryKey: sourceOverviewKey, queryFn: ({ signal }) => backend.sourceOverview(signal), refetchInterval: 30_000, staleTime: 20_000 });
+  const read = useQuery({ queryKey: sourceOverviewKey, queryFn: ({ signal }) => backend.sourceOverview(signal), refetchInterval: pollEvery(30_000), staleTime: 20_000 });
   const [busy, setBusy] = useState(false);
   const [runError, setRunError] = useState("");
   const run = async () => {

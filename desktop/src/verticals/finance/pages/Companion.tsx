@@ -9,8 +9,9 @@ import { PersonalStrip } from "@/shortline/personal/PersonalStrip";
  * 读数全是盯盘、复盘、提醒、消息台已经算好的那几份，这里只挑出来排；不经过模型，不荐股。
  * 🔴 持仓只在本机比对：不登记进页面上下文；隐私模式下只因持仓才出现的条目不列。
  */
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { pollEvery } from "@/lib/query/pollRules";
 import { Link } from "react-router-dom";
 import { ChevronRight, ExternalLink } from "lucide-react";
 import type { DeskItem, NewsReview } from "../../../../../orchestrator/src/finance/contract/news.ts";
@@ -22,7 +23,7 @@ import { StockLink } from "@/components/StockLink";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { backend } from "@/lib/backend";
 import { KIND_META, type CalendarEvent, type CalendarResult } from "@/lib/calendar";
-import { GLANCE_STAGE_TEXT, dayAgenda, isTask, glanceHero, glanceStage, mineStream, nextWeekday, type GlanceHero, type GlanceStage, type MineFiling, type MineRow } from "@/lib/glance";
+import { GLANCE_STAGE_TEXT, dayAgenda, isTask, glanceHero, glanceStage, mineStream, nextWeekday, type GlanceHero, type GlanceStage, type HeroCell, type MineFiling, type MineRow } from "@/lib/glance";
 import { formatInboxTime, type InboxItem, type NotifyOverview } from "@/lib/notify";
 import { beijingText, beijingToday } from "../../../core/lib/beijingTime.ts";
 import { notifyKey, publishNotify } from "@/hooks/useNotifyUnread";
@@ -40,6 +41,8 @@ import { shortlineViewQuery, useShortlineView } from "@/shortline/useView";
 import { useWatchThemes } from "@/shortline/watch/themesData";
 import { LIVE_FEEDBACK_TITLE, LiveFeedbackBody } from "@/shortline/LiveFeedbackPanel";
 import { liveFeedback } from "@/shortline/liveFeedback";
+import { NamesTitle } from "@/shortline/LiveNames";
+import { SinceAway } from "@/shortline/watch/SinceAway";
 import type { CheckItem, IntradayResult, WatchView } from "@/shortline/watchTypes";
 import type { VerifyResult, WeeklyResult } from "@/shortline/viewTypes";
 
@@ -63,24 +66,29 @@ function Card({ title, meta, to, toLabel, children }: { title: string; meta?: Re
 }
 const Quiet = ({ children }: { children: ReactNode }) => <p className="py-1 text-caption text-3">{children}</p>;
 
-export function HeroView({ hero, stage, clock }: { hero: GlanceHero; stage: GlanceStage; clock: string | null }) {
+function HeroNumber({ c }: { c: HeroCell }) {
+  const cell = useRef<HTMLDivElement>(null);
+  return (
+    <div ref={cell} className="min-w-0" data-names={c.names ? "" : undefined}>
+      <p className="truncate text-micro text-3">{c.names ? <NamesTitle label={c.label} kind={c.names.kind} names={c.names.list} at={c.names.at} anchor={cell} /> : c.label}</p>
+      <p className={cn("num text-metric font-semibold", c.tone === "up" && c.text !== "—" ? "text-up" : c.tone === "down" && c.text !== "—" ? "text-down" : "text-1")}>{c.text}</p>
+    </div>
+  );
+}
+
+export function HeroView({ hero, stage, clock, lunch }: { hero: GlanceHero; stage: GlanceStage; clock: string | null; lunch?: boolean }) {
   return (
     <section aria-label="此刻" className="panel mb-3">
       <header className="flex h-9 items-center gap-2 border-b border-line px-3 text-caption">
-        <span className={cn("status-dot", stage === "live" || stage === "auction" ? "bg-live" : "bg-flat")} aria-hidden="true" />
-        <span className="text-1">{GLANCE_STAGE_TEXT[stage]}</span>
+        <span className={cn("status-dot", !lunch && (stage === "live" || stage === "auction") ? "bg-live" : "bg-flat")} aria-hidden="true" />
+        <span className="text-1">{lunch ? "午间休市" : GLANCE_STAGE_TEXT[stage]}</span>
         {clock && <span className="num text-3">北京时间 {clock}</span>}
         <Link to="/watch" className="ml-auto inline-flex items-center text-2 hover:text-1">进盯盘<ChevronRight className="h-3.5 w-3.5" strokeWidth={1.75} /></Link>
       </header>
       <p className="px-3 pt-2.5 text-body font-semibold leading-snug text-1">{hero.sentence}</p>
       {hero.dateNote && <p className="px-3 pt-1 text-micro text-3">下面的读数是 {hero.dateNote} 的</p>}
       <div className="grid grid-cols-2 gap-x-3 gap-y-2 px-3 py-2.5 sm:grid-cols-3">
-        {hero.cells.map((c) => (
-          <div key={c.label} className="min-w-0">
-            <p className="truncate text-micro text-3">{c.label}</p>
-            <p className={cn("num text-metric font-semibold", c.tone === "up" && c.text !== "—" ? "text-up" : c.tone === "down" && c.text !== "—" ? "text-down" : "text-1")}>{c.text}</p>
-          </div>
-        ))}
+        {hero.cells.map((c) => <HeroNumber key={c.label} c={c} />)}
       </div>
     </section>
   );
@@ -105,13 +113,13 @@ export function ReminderCard({ item, onRead, hide = false }: { item: InboxItem; 
 const DIR_DONE = (p: CheckItem["points"][number] | undefined) => p && p.verified !== null;
 /** 昨晚写的验证条件：盘前列出来，盘中写最新一个时点满足了没有（标「暂」，收盘为准） */
 export function ChecksCard({ r, stage }: { r: IntradayResult | null; stage: GlanceStage }) {
-  const items = r?.checks.items ?? [];
+  const items = r?.checks?.items ?? [];
   const latest = items.map((it) => [...it.points].reverse().find(DIR_DONE));
   const met = latest.filter((p) => p?.verified === true).length;
   const known = latest.filter(Boolean).length;
   return (
-    <Card title="今天要验证" meta={r?.checks.set_date ? `${r.checks.set_date} 晚上写的` : undefined} to="/shortline/verify" toLabel="明日验证">
-      {!r ? <Quiet>正在读取验证条件…</Quiet> : !items.length ? <Quiet>昨晚没写验证条件。</Quiet> : (
+    <Card title="今天要验证" meta={r?.checks?.set_date ? `${r.checks.set_date} 晚上写的` : undefined} to="/shortline/verify" toLabel="明日验证">
+      {!r?.checks ? <Quiet>正在读取验证条件…</Quiet> : !items.length ? <Quiet>昨晚没写验证条件。</Quiet> : (
         <>
           {stage === "live" && <p className="mb-1 text-caption text-2">{known ? `${items.length} 条里此刻 ${met} 条满足（暂，以收盘为准）` : "还没到第一个时点，没有读数"}</p>}
           <ul className="divide-y divide-line">{items.map((it, i) => (
@@ -183,7 +191,7 @@ export function MoversCard({ v, title }: { v: WatchView; title: string }) {
         <ul className="divide-y divide-line">{rows.map((r) => (
           <li key={r.code} className="flex h-9 items-center justify-between gap-2 text-body">
             <StockLink code={r.code} name={r.name} className="stock-name" />
-            <span className="flex items-baseline gap-1"><Num value={r.pct} unit="%" signed colorBy="sign" />{!r.today && <span className="text-micro text-3">非今日</span>}</span>
+            <span className="flex items-baseline gap-1"><Num value={r.pct} unit="%" signed colorBy="sign" />{r.pct != null && !r.today && <span className="text-micro text-3">非今日</span>}</span>
           </li>
         ))}</ul>
       )}
@@ -287,7 +295,8 @@ export function GlanceView(p: GlanceProps) {
     : [<WeekCard key="week" weekly={p.weekly} />, next, ...reminders, mine];
   return (
     <>
-      <HeroView hero={p.hero} stage={p.stage} clock={p.v.clock} />
+      <HeroView hero={p.hero} stage={p.stage} clock={p.v.clock} lunch={p.stage === "live" && p.v.phase === "lunch"} />
+      <SinceAway v={p.v} r={p.r} hide={p.hide} />
       {cards}
     </>
   );
@@ -326,7 +335,7 @@ function useMine(v: WatchView | null, stage: GlanceStage | null, lastDay: string
   const days = overnight && lastDay && lastDay !== day ? [lastDay, day] : [day];
   const live = stage === "live" || stage === "auction";
   // 快讯和公告同时取，都不等盘面：自选的公告一进来就取，持仓的等盘面带来代码再补（逐只一份查询，已取的不重取）
-  const desks = useQueries({ queries: days.map((d) => ({ ...deskQuery.options(d), retry: false, refetchInterval: live ? 60_000 : (false as const), refetchIntervalInBackground: false })) });
+  const desks = useQueries({ queries: days.map((d) => ({ ...deskQuery.options(d), retry: false, refetchInterval: pollEvery(live ? 60_000 : false), refetchIntervalInBackground: false })) });
   const codes = [...new Set([...watch, ...held])].sort().slice(0, MAX_FILING_CODES);
   const filingReads = useQueries({ queries: codes.map((code) => ({ ...filingsQuery.options(code), retry: false })) });
   const news: DeskItem[] = desks.flatMap((q) => q.data?.items ?? []);
@@ -351,7 +360,7 @@ export function Companion() {
   const gate = themes.view?.gate?.data ?? null;
   const gateDay = themes.view?.quote_day ?? null;
   const today = v?.date ?? null;
-  const lastDay = stage === "pre" || stage === "auction" || stage === "rest" ? (gateDay && gateDay !== today ? gateDay : r?.checks.set_date ?? null) : today;
+  const lastDay = stage === "pre" || stage === "auction" || stage === "rest" ? (gateDay && gateDay !== today ? gateDay : r?.checks?.set_date ?? null) : today;
 
   const notify = useNotify();
   const calRead = useQuery(calendarQuery(10));
@@ -360,7 +369,9 @@ export function Companion() {
   const verifyDay = stage === "closed" ? today : stage === "rest" ? gateDay : null;
   const [verifySt] = useShortlineView<VerifyResult>("shortline_verify", verifyDay, undefined);
   const verify = verifySt.state === "done" ? verifySt.data : null;
-  const [weeklySt] = useShortlineView<WeeklyResult>("shortline_weekly", stage === "rest" || stage === "pre" ? gateDay : stage === "closed" ? today : null, undefined);
+  // 交易日开盘前，题材读数带来的行情日就是今天：上一个交易日按本机记住的交易日历定（日历还没到时用写验证条件的那天）
+  const prevDay = stage === "pre" ? (gateDay && gateDay !== today ? gateDay : latestClosedDay(tradingDayActions.state().calendar) ?? r?.checks?.set_date ?? null) : null;
+  const [weeklySt] = useShortlineView<WeeklyResult>("shortline_weekly", stage === "rest" ? gateDay : stage === "pre" ? prevDay : stage === "closed" ? today : null, undefined);
   const weekly = weeklySt.state === "done" ? weeklySt.data : null;
   const newsReviewRead = useQuery({ ...newsReviewQuery.options(today ?? ""), enabled: stage === "closed" && !!today, retry: false });
   const newsReview: NewsReview | null = stage === "closed" ? newsReviewRead.data ?? null : null;
@@ -387,7 +398,11 @@ export function Companion() {
   const heldOnly = new Set((cal?.symbols ?? []).filter((s) => !s.origin.includes("自选")).map((s) => s.symbol));
   const nextDay = (verify?.plan.next ?? null) || nextWeekday(stage === "rest" ? (gateDay ?? v.date) : v.date);
   // 逾期没处理的观察、条件、待办跟着第一张日历卡走（盘前、盘中是「今天」，收盘后、休市是「下一个交易日」）
-  const agendaOf = (day: string, title: string): AgendaProps => ({ title, day, loading: !cal && !calError, error: calError, ...dayAgenda(cal?.events ?? [], cal?.overdue ?? [], day, heldOnly, hide) });
+  const agendaOf = (day: string, title: string): AgendaProps => {
+    const items = dayAgenda(cal?.events ?? [], cal?.overdue ?? [], day, heldOnly, hide);
+    // 有的来源还在取：这天还没有条目时不说「没有」
+    return { title, day, loading: cal ? cal.stale === true && !items.company.length && !items.tasks.length : !calError, error: calError, ...items };
+  };
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -395,7 +410,7 @@ export function Companion() {
       <PersonalStrip/>
       <GlanceView
         stage={stage} v={v} r={r} hide={hide}
-        hero={glanceHero({ stage, v, r, gate, gateDay, settled: weekly?.days.at(-1) ?? null })}
+        hero={glanceHero({ stage, v, r, gate, gateDay, settled: weekly?.days.at(-1) ?? null, prevDay })}
         reminders={pickReminders(notify.items, stage, v.date)} onRead={notify.read}
         mine={mine}
         agenda={agendaOf(v.date, "今天")}

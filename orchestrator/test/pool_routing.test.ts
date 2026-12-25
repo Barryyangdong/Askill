@@ -8,8 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { consistencyFor, emPoolsSaved, thsPoolsNote } from "../src/finance/shortline/history.ts";
-import { boardOf } from "../src/finance/journal/environment.ts";
-import { isBse, poolMeta, type ZtStock } from "../src/finance/review_tiers.ts";
+import { isBse, poolMeta } from "../src/finance/review_tiers.ts";
 
 const thsPool = { kind: "zt", date: "2026-12-09", source: "ths", complete: false, final: false, scope: "hs", missing_fields: ["hybk", "zbc"],
   notes: ["东财没取到:连接超时,用的同花顺", "连板数按前几个交易日的涨停名单往下数"], label: "涨停池" };
@@ -48,11 +47,4 @@ test("名单原文的来源说明:没有就是东财全市场;同花顺的只有
   assert.deepEqual(poolMeta({ data: { pool: [] } }), { source: "em_push2ex", scope: "all", missing_fields: [], notes: [], complete: true });
   assert.deepEqual(poolMeta({ data: { pool: [] }, pool_meta: thsPool }), { source: "ths", scope: "hs", missing_fields: ["hybk", "zbc"], notes: thsPool.notes, complete: false });
   assert.deepEqual(["920001", "430001", "830001", "600001", "300001", "688001"].map(isBse), [true, true, true, false, false, false]);
-});
-
-test("交易环境:那天的名单只有沪深时北交所的票算没取到,沪深的照常判", () => {
-  const zt: ZtStock[] = [{ symbol: "600001", name: "甲", industry: "未分类", boards: 2, first_seal: "09:31:00", broken_times: null }];
-  assert.equal(boardOf("920001", zt, [], true).board, "没取到");
-  assert.equal(boardOf("920001", zt, []).board, "没碰涨停");
-  assert.deepEqual(boardOf("600001", zt, [], true), { board: "2板", boards: 2, first_seal: "09:31:00", broken_times: null, industry: null });
 });

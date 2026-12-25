@@ -1,8 +1,10 @@
-import "../components/trace.css";
 import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearchParams, Link } from "react-router-dom";
-import { Check, Copy, Send, Flame } from "lucide-react";
+import { Check, Copy, Send } from "lucide-react";
 import { ResearchPath } from "@/components/ResearchPath";
+import { SectorChainBoard } from "@/components/SectorChainBoard";
+import { chainAiContext, readingLabel, sectorChainQuery, type ChainBrief } from "@/lib/sectorChain";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useAiDraft, useAiPage } from "../../../core/ai/pageContext";
 import { Panel } from "@/components/ui/Panel";
@@ -11,7 +13,7 @@ import { InfoButton } from "@/components/ui/InfoButton";
 import { StatusChip } from "@/components/ui/StatusChip";
 import { Tabs } from "@/components/ui/Tabs";
 import { Disclaimer } from "@/components/ui/Disclaimer";
-import { OverseasNewsPanel, SECTOR_OVERSEAS_INDUSTRY } from "@/components/OverseasNewsPanel";
+import { OverseasNewsPanel } from "@/components/OverseasNewsPanel";
 import sectorsData from "@/data/sectors.json";
 import { sectorSteps, sectorTabs, type SectorStep } from "@/lib/sectorPrompts";
 import { storageGet, storageSet } from "@/lib/storage";
@@ -21,8 +23,8 @@ export const LAST_SECTOR_KEY = "research-last-sector";
 const stepKey = (sector: string) => `research-sector-step:${sector}`;
 
 /**
- * 撤掉的产业信号：原来挂在板块下的「产业信号」视图，来源都没了就整路撤掉，在原板块写一句交代。
- * 旧链接（?view=signal、/signals）落回研究步骤。
+ * 撤掉的产业信号：原来挂在板块下的「产业信号」视图，来源都没了就整路撤掉。
+ * 从旧链接（?view=signal）进来的落到盘面，并写一句交代；平时不常驻这句话。
  */
 export const RETIRED_SIGNALS: Record<string, string> = {
   "ai-computing": "原「产业信号 · GPU 租金」已撤（2026-12-17）：500.farm 不再开放匿名读取，Kalshi 的 GPU 算力合约已全部结算，找不到合法、免费、口径对得上的来源。",
@@ -119,11 +121,20 @@ function ResearchSteps({ steps, last, onSend, onUsed }: {
   </div>;
 }
 
+type SectorView = "board" | "overseas" | "steps";
+
+/** 涨停最多的几条链（并列按名单顺序），给页头那一行用 */
+export function busiestChains(chains: readonly ChainBrief[], top = 5): ChainBrief[] {
+  return chains.map((c, i) => ({ c, i })).filter(({ c }) => c.limit_up > 0).sort((a, b) => b.c.limit_up - a.c.limit_up || a.i - b.i).slice(0, top).map(({ c }) => c);
+}
+
 /**
- * 产业链：左边是全部板块，右边是选中板块的研究步骤（和挂在它下面的产业信号）。
- * 原来的「板块卡片墙 → 点进板块页」两层并成一页；进门落到上次看的板块。
+ * 产业链：左边是全部板块，右边是选中板块的三个页签。
+ * - 盘面（默认）：这条链分几个环节、每个环节当天涨停几只、谁在前排。读数由程序统计（lib/sectorChain.ts），成分股是题材名单。
+ * - 海外产业线索：境外媒体近几天和这条链有关的消息。
+ * - 研究提示词：分步研究这条链的提问模板。
  *
- * 🔴 板块里的内容不由我们填：填了就等于在给投资结论。我们给方法（先读研报、再按栏目逐页梳理），
+ * 🔴 研究结论不由我们填：填了就等于在给投资结论。盘面只摆已经发生的事实；研究给方法（先读研报、再按栏目逐页梳理），
  *    用户把提示词发给自己的 AI，结论由它当场查资料得出。
  */
 export function SectorDesk({ sectorKey }: { sectorKey: string }) {
@@ -132,9 +143,12 @@ export function SectorDesk({ sectorKey }: { sectorKey: string }) {
   const send = useAiDraft();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const retired = sector ? RETIRED_SIGNALS[sector.key] : undefined;
-  // 海外产业线索（原「市场资讯 · 赛道资讯」）每个板块都有
-  const view: "steps" | "overseas" = params.get("view") === "overseas" ? "overseas" : "steps";
+  const asked = params.get("view");
+  const retired = sector && asked === "signal" ? RETIRED_SIGNALS[sector.key] : undefined;
+  const view: SectorView = asked === "steps" ? "steps" : asked === "overseas" ? "overseas" : "board";
+  // 盘面读数：左侧每条链的涨停数、页头那一行也用它，所以不管在哪个页签都取
+  const board = useQuery({ ...sectorChainQuery(sector?.key ?? ""), enabled: Boolean(sector) });
+  const body = board.data;
   const [lastUsed, setLastUsed] = useState<{key:string; n:number} | null>(null);
   useEffect(() => {
     if (!sector) return;
@@ -152,8 +166,9 @@ export function SectorDesk({ sectorKey }: { sectorKey: string }) {
     context:
       `板块：${sector.label}\n定位：${sector.tagline}\n` +
       (sector.verified && sector.nodes.length ? `已核实的产业链环节：${sector.nodes.join("、")}\n` : "") +
+      (body ? `${chainAiContext(sector.label, body)}\n` : "") +
       `研究栏目（分步提示词，用户会逐步发来）：${sectorTabs(sector).join("、")}`,
-    suggestions: ["第 1 步该先读哪些资料", "这个板块的产业链大致分几段", "哪个环节最可能卡脖子"],
+    suggestions: ["这条链上涨停集中在哪个环节", "这个板块的产业链大致分几段", "哪个环节最可能卡脖子"],
   } : null);
 
   if (!sector) {
@@ -165,26 +180,45 @@ export function SectorDesk({ sectorKey }: { sectorKey: string }) {
   }
 
   const steps = sectorSteps(sector);
-  const hotCount = sectors.filter((s) => s.hot).length;
+  const briefs = new Map((body?.available ? body.chains : []).map((c) => [c.key, c]));
+  const labelOf = (key: string) => sectors.find((s) => s.key === key)?.label ?? key;
+  const busiest = busiestChains(body?.available ? body.chains : []);
+  const reading = body?.available ? readingLabel(body) : "";
+  // 换一条链时留在当前页签；页头「涨停最多」那几条说的是盘面，一律回到盘面
+  const chainHref = (key: string) => `/sectors/${key}${view === "board" ? "" : `?view=${view}`}`;
 
   return (
     <div>
       <PageHeader title="产业链"
-        info={<InfoButton label="产业链怎么用">
-          选择步骤可先查看提示词，再复制或填入 AI 对话。只有确认发送后才会生成研究内容。
+        info={<InfoButton label="产业链怎么看">
+          「盘面」把一条链拆成环节，数出每个环节当天的涨停和成分股；「海外产业线索」是境外媒体近几天和这条链有关的消息；「研究提示词」是分步研究的提问模板，复制或填入 AI 对话，确认发送后才会生成内容。
+          环节的成分股取自腾讯、东财的概念板块和申万行业名单，每个交易日收盘后更新，是板块名单，不是推荐；涨停、炸板不含 ST，和复盘、盯盘同一口径；涨停原因是数据源归纳的，不是公司公告。
+          {body?.universe && <> 现在用的名单是 <span className="num">{body.universe.date}</span> 的。</>}
         </InfoButton>}
-        status={<StatusChip text={`${sectors.length} 个板块`} meta={`热门 ${hotCount}`} />} />
+        status={!reading ? <StatusChip text={`${sectors.length} 条链`} />
+          : (
+            <StatusChip tone={body!.live ? "live" : "idle"} text={reading} detailLabel="这份读数">
+              <p>{body!.live ? "这是此刻的全市场报价，约一分钟更新一次；涨停原因和定稿的连板数要等收盘读数（交易日 17:30 之后）。" : `这是 ${body!.date} 收盘定稿的读数。`}</p>
+              <p className="mt-1.5">{body!.source}。</p>
+            </StatusChip>
+          )} />
 
-      <div className="dx-trace row-controls flex flex-wrap gap-2">
-        <Link className="pick" to={`/intel/flash?q=${encodeURIComponent(sector.label)}`}>{sector.label} · 查最新依据</Link>
-        {sector.nodes.slice(0,5).map(n=><Link key={n} className="pick" to={`/intel/flash?q=${encodeURIComponent(n)}`}>{n}</Link>)}
-      </div>
+      {busiest.length > 0 && (
+        <p className="mb-3 flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-caption text-3" aria-label="涨停最多的几条链">
+          <span>涨停最多</span>
+          {busiest.map((s) => (
+            <Link key={s.key} to={`/sectors/${s.key}`} className={`whitespace-nowrap hover:text-1 ${s.key === sector.key ? "text-1" : "text-2"}`}>
+              {labelOf(s.key)} <span className="num text-up">{s.limit_up}</span>
+            </Link>
+          ))}
+        </p>
+      )}
       {/* 窄屏：板块用下拉切换 */}
       <label className="mb-2 flex items-center gap-2 text-caption text-2 lg:hidden">
         板块
-        <select aria-label="切换板块" value={sector.key} onChange={(e) => navigate(`/sectors/${e.target.value}`)}
+        <select aria-label="切换板块" value={sector.key} onChange={(e) => navigate(chainHref(e.target.value))}
           className="h-11 min-w-0 flex-1 rounded border border-line-strong bg-selected px-2 text-body text-1">
-          {sectors.map((s) => <option key={s.key} value={s.key}>{s.label}{s.hot ? " · 热门" : ""}</option>)}
+          {sectors.map((s) => { const b = briefs.get(s.key); return <option key={s.key} value={s.key}>{s.label}{b ? ` · 涨停 ${b.limit_up}` : ""}</option>; })}
         </select>
       </label>
 
@@ -193,48 +227,53 @@ export function SectorDesk({ sectorKey }: { sectorKey: string }) {
           <nav aria-label="板块" className="grid gap-0.5">
             {sectors.map((s) => {
               const active = s.key === sector.key;
+              const b = briefs.get(s.key);
               return (
-                <Link key={s.key} to={`/sectors/${s.key}`} aria-current={active ? "page" : undefined}
+                <Link key={s.key} to={chainHref(s.key)} aria-current={active ? "page" : undefined}
                   className={`relative flex min-h-9 items-center justify-between gap-2 rounded px-3 text-body transition-colors ${active
                     ? "bg-accent/10 font-medium text-accent"
                     : "text-2 hover:bg-layer hover:text-1"}`}>
                   <span className="truncate">{s.label}</span>
-                  {s.hot && <Flame aria-label="热门" size={14} strokeWidth={1.6} className="shrink-0 text-3" />}
+                  {b && <span className={`num shrink-0 text-caption ${b.limit_up > 0 ? "text-up" : "text-3"}`} title={`${reading}：涨停 ${b.limit_up} 只`}>{b.limit_up}</span>}
                 </Link>
               );
             })}
           </nav>
+          {briefs.size > 0 && <p className="mt-2 px-3 text-micro text-3">右边的数：各链涨停只数（{reading}）</p>}
         </aside>
 
         <div className="min-w-0 space-y-5">
           <section className="min-w-0">
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <h2 className="text-page font-semibold text-1">{sector.label}</h2>
+              {/* 窄屏上面的下拉已经写着板块名，不再重复一遍 */}
+              <h2 className="sr-only text-page font-semibold text-1 lg:not-sr-only">{sector.label}</h2>
               <p className="text-body text-2">{sector.tagline}</p>
+              <Link to={`/intel/flash?q=${encodeURIComponent(sector.label)}`} className="text-caption text-2 underline decoration-line-strong underline-offset-2 hover:text-1 hover:decoration-current">查这条链的资讯</Link>
             </div>
-            {sector.verified && sector.nodes.length > 0 && (
-              <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                <span className="mr-1 text-caption text-3">已核实环节 <span className="num">{sector.nodes.length}</span></span>
-                {sector.nodes.map((n) => <span key={n} className="rounded border border-line px-2.5 py-1 text-caption text-2">{n}</span>)}
-              </div>
-            )}
-            <Tabs variant="nav" label="板块视图" className="mt-6" value={view}
-              options={[{ key: "steps" as const, label: "研究步骤" }, { key: "overseas" as const, label: "海外产业线索" }]}
+            <Tabs variant="nav" label="板块视图" className="mt-4" value={view}
+              options={[{ key: "board" as const, label: "盘面" }, { key: "overseas" as const, label: "海外产业线索" }, { key: "steps" as const, label: "研究提示词" }]}
               onChange={(key) => setParams((previous) => {
                 const next = new URLSearchParams(previous);
-                if (key === "steps") next.delete("view"); else next.set("view", key);
+                if (key === "board") next.delete("view"); else next.set("view", key);
                 return next;
               }, { replace: true })} />
             {retired && <p className="mt-2 text-caption text-3">{retired}</p>}
           </section>
 
           {view === "overseas" ? (
-            <Panel title="海外产业线索" info={<InfoButton label="海外产业线索的来源">106 个境外 / 科技媒体 RSS 源 × 12 个行业，近几天的公开资讯；做产业研究的线索，不是盘中消息。</InfoButton>}>
-              <OverseasNewsPanel key={sector.key} industry={SECTOR_OVERSEAS_INDUSTRY[sector.key]} />
+            <Panel title="海外产业线索" info={<InfoButton label="海外产业线索怎么来的">
+              取自 106 个境外媒体和科技媒体的公开订阅源，近几天的报道，时间都是北京时间。
+              「只看这条链」按标题里有没有提到这条链的公司、产品和环节来挑，是字面匹配，不经过模型，会有漏的和不准的；全部报道在「按行业全看」里。
+              小标是它提到的环节，后面的数是这个环节涨停几只，点了去看那张环节卡。放在一起只是方便对照，不代表股价因它而动。
+            </InfoButton>}>
+              <OverseasNewsPanel key={sector.key} sectorKey={sector.key} body={body} />
             </Panel>
-          ) : (
+          ) : view === "steps" ? (
             <ResearchSteps key={sector.key} steps={steps} last={lastUsed?.key === sector.key ? lastUsed.n : null}
               onSend={send} onUsed={used}/>
+          ) : (
+            <SectorChainBoard key={sector.key} sectorKey={sector.key} label={sector.label} body={body}
+              failed={board.isError ? (board.error instanceof Error ? board.error.message : "请稍后再试") : null} onRetry={() => void board.refetch()} />
           )}
         </div>
       </div>

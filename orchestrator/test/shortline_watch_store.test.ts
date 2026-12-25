@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { BACKGROUND_PROCESS_ENV } from "../src/background_services.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import zlib from "node:zlib";
@@ -12,12 +13,12 @@ import { ServiceError, type ServiceContext } from "../src/service.ts";
 import type { MarketQuote } from "../src/finance/shortline/market_scan.ts";
 import { auctionCandidates, auctionFixed, auctionMatching, auctionRebuilt, readAuction, saveAuction, type AuctionData } from "../src/finance/shortline/watch_auction.ts";
 import { DEFAULT_WATCH_CONFIG as CFG, watchConfig, watchConfigAct, watchConfigView } from "../src/finance/shortline/watch_config.ts";
-import { PERSONAL_KIND, appendEvents, detectEvents, eventsFile, loadEvents, newEventState, pushPersonalEvents, resetWatchEvents, updatePersonal, watchEvents, type EventSnap, type WatchEvent } from "../src/finance/shortline/watch_events.ts";
+import { PERSONAL_KIND, appendEvents, detectEvents, eventStateFile, eventsFile, loadEvents, loadEventState, newEventState, pushPersonalEvents, resetWatchEvents, saveEventState, updatePersonal, watchEvents, type EventSnap, type WatchEvent } from "../src/finance/shortline/watch_events.ts";
 import { docKind, setUserStoreBackend, userStore } from "../src/user_store.ts";
 import { REPLAY_PANELS, appendFrame, frameAt, framesOf, framesOfAsync, replayCacheStats, replayDays, replayFile, resetReplay, watchReplay, type ReplayFrame } from "../src/finance/shortline/watch_replay.ts";
 import { ByteLru } from "../src/finance/shortline/byte_lru.ts";
 import {
-  BUILTIN_ID, BUILTIN_LAYOUT, LAYOUTS_MAX, LOCK_RECORDS_KEEP, UNLOCK_PHRASE, CALENDAR_UNKNOWN_NOTE, PICKS_MAX, lockStateOf, normalizeDoc, resetLockCalendar, scheduleAt, segmentEnd, watchLayout, watchLayouts, watchLayoutsAct, watchLock, watchLockAct, watchPicks, watchPicksAct,
+  BUILTIN_ID, BUILTIN_LAYOUT, LAYOUTS_MAX, LOCK_RECORDS_KEEP, UNLOCK_PHRASE, CALENDAR_UNKNOWN_NOTE, PICKS_MAX, lockStateOf, normalizeDoc, scheduleAt, segmentEnd, watchLayout, watchLayouts, watchLayoutsAct, watchLock, watchLockAct, watchPicks, watchPicksAct,
 } from "../src/finance/shortline/watch_store.ts";
 import { listViews, runView, runViewAction } from "../src/views.ts";
 
@@ -301,7 +302,6 @@ test("盯盘模版：只校验基本形状和大小——面板要有面板名�
 test("封盘的交易日判定：没有日历缓存就去取官方交易日历——工作日的法定节假日不算交易日、不封；取不到才按星期几估，并写明节假日可能被误封", async () => {
   const ctx = tmpCtx();
   try {
-    resetLockCalendar();
     const config = { enabled: true, windows: [{ start: "09:00", end: "15:00" }] };
     await watchLockAct(ctx, { action: "config", config }, signal, sh("08:00"), TD);
     let calls = 0;
@@ -321,19 +321,20 @@ test("封盘的交易日判定：没有日历缓存就去取官方交易日历�
     const open = await watchLock(ctx, {}, signal, sh("10:00", "2026-10-12"), undefined, calendar(true, "2026-10-12", "2026-10-12"));
     assert.deepEqual([open.state.trading_day, open.state.trading_day_basis, open.state.locked, open.state.reason], [true, "calendar", true, "封盘中，到 15:00"]);
 
-    // 日历取不到：按星期几估，如实标明；1 分钟内不重复去取
-    resetLockCalendar();
+    // 日历取不到：按星期几估，如实标明
     calls = 0;
     const down = (async () => { calls++; throw new Error("源站挂了"); }) as unknown as NonNullable<Parameters<typeof watchLock>[5]>;
     const guess = await watchLock(ctx, {}, signal, sh("10:00", "2026-10-01"), undefined, down);
     assert.deepEqual([guess.state.trading_day, guess.state.trading_day_basis, guess.state.trading_day_note, guess.state.locked], [true, "weekday", CALENDAR_UNKNOWN_NOTE, true]);
     assert.equal(guess.state.reason, `封盘中，到 15:00；${CALENDAR_UNKNOWN_NOTE}`, "按星期几估出来的封盘，理由里写明节假日可能被误封");
-    await watchLock(ctx, {}, signal, sh("10:00", "2026-10-01"), undefined, down);
-    assert.equal(calls, 1, "刚失败过，1 分钟内不再问");
-    await watchLock(ctx, {}, signal, new Date(sh("10:00", "2026-10-01").getTime() + 61_000), undefined, down);
-    assert.equal(calls, 2, "过了 1 分钟再试");
+    // 后台在别的进程里取日历：这里只读共用的那份，还没有就先按星期几估，不等也不去取
+    calls = 0;
+    process.env[BACKGROUND_PROCESS_ENV] = "separate";
+    try {
+      const reader = await watchLock(ctx, {}, signal, sh("10:00", "2026-10-01"), undefined, down);
+      assert.deepEqual([reader.state.trading_day_basis, reader.state.trading_day_note, calls], ["weekday", CALENDAR_UNKNOWN_NOTE, 0]);
+    } finally { delete process.env[BACKGROUND_PROCESS_ENV]; }
     // 日期对不上的日历（源站回的是别的日子）不拿来用
-    resetLockCalendar();
     const stale = await watchLock(ctx, {}, signal, sh("10:00", "2026-10-01"), undefined, calendar(true, "2026-09-30", "2026-09-30"));
     assert.equal(stale.state.trading_day_basis, "weekday");
 
@@ -341,7 +342,7 @@ test("封盘的交易日判定：没有日历缓存就去取官方交易日历�
     calls = 0;
     const sat = await watchLock(ctx, {}, signal, sh("10:00", "2026-10-10"), undefined, down);
     assert.deepEqual([sat.state.trading_day, sat.state.locked, sat.state.reason, sat.state.trading_day_note, calls], [false, false, "周末不封盘", null, 0]);
-  } finally { clean(ctx); resetLockCalendar(); }
+  } finally { clean(ctx); }
 });
 
 // ---------------------------------------------------------------- 规则配置
@@ -496,6 +497,19 @@ const snap = (sec: number, o: Partial<EventSnap> = {}): EventSnap => {
     top: [{ code: "ptA", name: "甲", limit_up: 4 }], vane: [{ code: "000001", name: "票一", theme: "甲", limit: null }], ...o };
 };
 
+test("涨跌停家数突变：按读数自己的时刻算隔了多久；同一份读数不重复比；换了数法重新起算，不把两种数法的差当成突变", () => {
+  const st = newEventState();
+  const go = (sec: number, up: number, down: number, at = sec, from = "东财池") => detectEvents(st, snap(sec, { limit_up: up, limit_down: down, limit_at: T0 + at * 1000, limit_from: from }), CFG).map((e) => e.msg);
+  assert.deepEqual(go(0, 30, 20, -10), []);
+  assert.deepEqual(go(5, 30, 20, -10), [], "还是同一份");
+  assert.deepEqual(go(60, 30, 25, 50), ["跌停家数 1 分钟内增加 5 家，现在 25 家"]);
+  assert.deepEqual(go(400, 30, 25, 390), []);
+  assert.deepEqual(go(430, 41, 32, 430, "扫描"), [], "东财那份断了、改成自己数，多出来的几只不是突变");
+  assert.deepEqual(go(460, 41, 32, 460, "扫描"), []);
+  assert.deepEqual(go(490, 30, 25, 485), [], "换回来也一样");
+  assert.deepEqual(go(550, 40, 25, 545), ["涨停家数 1 分钟内增加 10 家，现在 40 家"]);
+});
+
 test("事件源：第一轮只记状态不出事件；指数急拉急跌、涨跌停家数突变、等级升降、新题材、风向标涨跌停各出一条，写的是已经发生的事", () => {
   const st = newEventState();
   assert.deepEqual(detectEvents(st, snap(0, { vane: [{ code: "000001", name: "票一", theme: "甲", limit: "up" }], grades: [{ code: "ptA", name: "甲", grade: 5, label: "主线" }] }), CFG), [], "刚启动时看到的涨停、主线不是此刻发生的");
@@ -508,10 +522,10 @@ test("事件源：第一轮只记状态不出事件；指数急拉急跌、涨�
     vane: [{ code: "000001", name: "票一", theme: "甲", limit: "up" }],
   }), CFG);
   assert.deepEqual(ev.map((e) => [e.kind, e.title, e.msg]), [
-    ["market", "上证指数急拉", "上证指数 90 秒内急拉 +0.50%"],
-    ["market", "涨停家数增加", "涨停家数 90 秒内增加 12 家，现在 42 家"],
-    ["market", "跌停家数增加", "跌停家数 90 秒内增加 6 家，现在 11 家"],
-    ["grade", "题材等级升档", "题材「甲」等级 2 档 → 4 档（强势）"],
+    ["market", "上证指数急拉", "上证指数 2 分钟内急拉 +0.50%"],
+    ["market", "涨停家数增加", "涨停家数 2 分钟内增加 12 家，现在 42 家"],
+    ["market", "跌停家数增加", "跌停家数 2 分钟内增加 6 家，现在 11 家"],
+    ["grade", "题材等级升档", "题材「甲」升到强势（4 档）"],
     ["new_theme", "新题材", "题材「乙」进入涨停家数前 5（第 1，涨停 6 只）"],
     ["vane_limit", "风向标涨停", "风向标 票一（甲）到了涨停价"],
   ]);
@@ -520,7 +534,17 @@ test("事件源：第一轮只记状态不出事件；指数急拉急跌、涨�
 
   const down = detectEvents(st2, snap(240, { indices: [{ symbol: "sh000001", name: "上证指数", price: 2990 }], limit_up: 42, limit_down: 11, grades: [{ code: "ptA", name: "甲", grade: 2, label: "零星" }],
     vane: [{ code: "000001", name: "票一", theme: "甲", limit: "down" }] }), CFG);
-  assert.deepEqual(down.map((e) => e.title), ["上证指数急跌", "题材等级降档", "风向标跌停"]);
+  assert.deepEqual(down.map((e) => e.title), ["上证指数急跌", "风向标跌停"], "题材刚掉档、还没稳住：先不记");
+  const held = detectEvents(st2, snap(365, { limit_up: 42, limit_down: 11, grades: [{ code: "ptA", name: "甲", grade: 2, label: "零星" }], vane: [{ code: "000001", name: "票一", theme: "甲", limit: "down" }] }), CFG);
+  assert.deepEqual(held.map((e) => [e.title, e.msg, e.id]), [["题材等级降档", "题材「甲」掉出强势，现在 2 档（零星）", "grade|ptA|down2|10:06"]], "连续 2 分钟都在低档才记");
+});
+
+test("指数急拉急跌的线按各指数平常的波动分开：上证动 0.2% 就记，科创 50 动 0.45% 还算平常", () => {
+  const idx = (over: Record<string, number>) => ({ indices: Object.entries({ sh000001: 3000, sz399006: 2000, sh000688: 1000, ...over }).map(([symbol, price]) => ({ symbol, name: { sh000001: "上证指数", sz399006: "创业板指", sh000688: "科创50" }[symbol]!, price })) });
+  const after = (over: Record<string, number>) => { const st = newEventState(); detectEvents(st, snap(0, idx({})), CFG); return detectEvents(st, snap(90, idx(over)), CFG).map((e) => e.msg); };
+  assert.deepEqual(after({ sh000001: 2993.7 }), ["上证指数 2 分钟内急跌 -0.21%"]);
+  assert.deepEqual(after({ sh000688: 1004.5, sz399006: 2009 }), [], "都是 +0.45%：对这两个指数不算急");
+  assert.deepEqual(after({ sh000688: 1006.1, sz399006: 2010.2 }), ["创业板指 2 分钟内急拉 +0.51%", "科创50 2 分钟内急拉 +0.61%"]);
 });
 
 test("事件源：冷却时间内同一件事不重复记；等级在低档之间变不记；09:35 前进前列的题材不算新题材；涨跌停家数取不到时不比", () => {
@@ -534,7 +558,7 @@ test("事件源：冷却时间内同一件事不重复记；等级在低档之�
 
   const low = newEventState();
   detectEvents(low, snap(0, { grades: [{ code: "ptA", name: "甲", grade: 1, label: "沉寂" }] }), CFG);
-  assert.deepEqual(detectEvents(low, snap(60), CFG), [], "1 档 → 2 档：两边都没到 3 档");
+  assert.deepEqual(detectEvents(low, snap(60), CFG), [], "1 档 → 2 档：两边都没到 4 档");
 
   const early = newEventState();
   const at = (hm: string, top: EventSnap["top"]) => detectEvents(early, { ...snap(0, { top }), t: sh(hm).getTime(), hms: `${hm}:00` }, CFG).map((e) => e.msg);
@@ -547,6 +571,33 @@ test("事件源：冷却时间内同一件事不重复记；等级在低档之�
   detectEvents(gap, snap(0), CFG);
   assert.deepEqual(detectEvents(gap, snap(60, { limit_up: null, limit_down: null }), CFG), []);
   assert.deepEqual(detectEvents(gap, snap(120, { limit_up: 45, limit_down: 5 }), CFG).map((e) => e.title), ["涨停家数增加"]);
+});
+
+test("后台中途重启：接着重启前记到的往下判——报过的「新题材」不重报、到过的档不当第一次、重启那会儿才涨停的照记；换了日子或读不懂就从头认", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "vra-wstate-")), day = "2026-10-12";
+  const grade = (g: number, label: string) => ({ grades: [{ code: "ptA", name: "甲", grade: g, label }] });
+  const both = { top: [{ code: "ptA", name: "甲", limit_up: 8 }, { code: "ptB", name: "乙", limit_up: 5 }] };
+  const up = { vane: [{ code: "000001", name: "票一", theme: "甲", limit: "up" as const }] };
+  try {
+    const st = newEventState();
+    detectEvents(st, snap(0), CFG);
+    assert.deepEqual(detectEvents(st, snap(60, { ...grade(5, "主线"), ...both }), CFG).map((e) => e.title), ["题材等级升档", "新题材"]);
+    saveEventState(root, day, st);
+    assert.equal(fs.statSync(eventStateFile(root)).mode & 0o777, 0o600);
+    fs.rmSync(eventStateFile(root)); saveEventState(root, day, st);
+    assert.ok(!fs.existsSync(eventStateFile(root)), "没有新记的就不重写");
+    st.topSeen.add("ptZ"); saveEventState(root, day, st);
+
+    const back = loadEventState(root, day);
+    assert.deepEqual(detectEvents(back, snap(120, { ...grade(4, "强势"), ...up }), CFG).map((e) => e.msg), ["风向标 票一（甲）到了涨停价"], "乙这会儿不在前几名、甲刚掉一档；风向标是重启那会儿涨停的");
+    assert.deepEqual(detectEvents(back, snap(150, { ...grade(5, "主线"), ...both, ...up }), CFG), [], "乙回到前几名、甲回到主线：都不是第一次");
+    assert.deepEqual(detectEvents(back, snap(200, { ...grade(4, "强势"), ...both, ...up }), CFG), []);
+    assert.deepEqual(detectEvents(back, snap(321, { ...grade(4, "强势"), ...both, ...up }), CFG).map((e) => e.msg), ["题材「甲」从主线降到强势（4 档）"], "记得重启前已经报过「升到主线」");
+
+    assert.equal(loadEventState(root, "2026-10-13").primed, false, "昨天的不用");
+    fs.writeFileSync(eventStateFile(root), "{坏的");
+    assert.deepEqual(loadEventState(root, day), newEventState());
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test("事件流：公共事件落盘去重；持仓事件存进使用者自己的不外传文档、带 personal，不写进公共事件文件；过了当天即清；新的在前", async () => {
@@ -591,6 +642,29 @@ test("持仓那一类换一个存储也一样：数据目录下不落文件", as
     assert.ok(!fs.existsSync(path.join(ctx.dataRoot, "shortline", "watch-personal")), "原数据目录下不落文件");
     assert.ok(fs.existsSync(path.join(other, "shortline", "watch-personal", "2026-10-12.json")));
   } finally { setUserStoreBackend(null); clean(ctx); fs.rmSync(other, { recursive: true, force: true }); }
+});
+
+test("持仓状态没变：只读一遍，不进读-改-写；变了才写", async () => {
+  const ctx = tmpCtx();
+  const real = userStore(ctx.dataRoot);
+  let updates = 0;
+  setUserStoreBackend((root) => (root === ctx.dataRoot ? { ...real, docs: { ...real.docs, update: (k, id, fn) => { updates++; return real.docs.update(k, id, fn); } } } : null));
+  try {
+    const poll = (tags: string[]) => updatePersonal(ctx.dataRoot, "2026-10-12", (doc) => ({
+      events: doc.tags ? tags.filter((t) => !doc.tags!["600000"]?.includes(t)).map((t) => ({ id: `position|600000|${t}`, ts: "10:00:00", at: "2026-10-12T02:00:00.000Z", kind: "position" as const, title: "持仓状态变化", msg: t })) : [],
+      tags: { "600000": tags },
+    }));
+    const version = async () => (await real.docs.get(PERSONAL_KIND, "2026-10-12"))!.version;
+    assert.deepEqual(await poll(["x"]), []);
+    assert.equal(updates, 1, "当天第一轮记下状态");
+    const v = await version();
+    for (let i = 0; i < 3; i++) assert.deepEqual(await poll(["x"]), []);
+    assert.deepEqual([updates, await version()], [1, v], "没变：不写");
+    assert.deepEqual((await poll(["x", "y"])).map((e) => e.msg), ["y"]);
+    assert.equal(updates, 2);
+    assert.deepEqual(await poll(["x"]), [], "标签少了不算事件，但要记下");
+    assert.equal(updates, 3);
+  } finally { setUserStoreBackend(null); clean(ctx); }
 });
 
 function personalInChild(root: string, days: string[], tag: string): ChildProcess & { out: Promise<string> } {

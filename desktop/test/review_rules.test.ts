@@ -9,15 +9,16 @@ test("结论行：按规则拼，箭头只在变化超过阈值时出现，炸�
     breadthLabel: "普涨", limitUp: 146, limitUpPrev: 28, highest: 5,
     promotion12: 0.32, promotion12Prev: 0.21, brokenRate: 0.14, brokenRatePrev: 0.31,
   };
-  assert.equal(conclusionText(input), "普涨 · 涨停 146 ↑ · 最高 5 板 · 1进2 32% ↑ · 炸板率 14% ↓");
+  assert.equal(conclusionText(input), "普涨 · 涨停 146 ↑ · 最高 5 板 · 1进2 32% ↑ · 炸板率 14.0% ↓");
   const parts = conclusionParts(input);
   assert.deepEqual(parts.map(p => p.hotter), [null, true, null, true, true], "炸板率下降 = 转热");
   // 变化不到阈值：不标箭头
   assert.equal(conclusionText({ ...input, limitUpPrev: 140, promotion12Prev: 0.3, brokenRatePrev: 0.16 }),
-    "普涨 · 涨停 146 · 最高 5 板 · 1进2 32% · 炸板率 14%");
+    "普涨 · 涨停 146 · 最高 5 板 · 1进2 32% · 炸板率 14.0%");
   // 炸板率上升 = 转冷
   const worse = conclusionParts({ brokenRate: 0.4, brokenRatePrev: 0.2 });
   assert.deepEqual(worse.map(p => [p.trend, p.hotter]), [["up", false]]);
+  assert.equal(conclusionText({ brokenRate: 0.271 }), "炸板率 27.1%", "一位小数，和指标带同一个写法");
 });
 
 test("结论行：缺数整段省略，不用 0 顶上；没有标签时按上涨占比现算", () => {

@@ -18,12 +18,14 @@ import { ReviewBrokenPool } from "@/components/ReviewBrokenPool";
 import { ReviewSentimentRhythm } from "@/components/ReviewSentimentRhythm";
 import { ReviewAbnormalAlerts } from "@/components/ReviewAbnormalAlerts";
 import { ReviewDragon } from "@/components/ReviewDragon";
+import { partialReason } from "@/lib/dailyReviewData";
+import { publishesLater } from "@/lib/marketReview";
 import { DataState } from "@/components/ui/DataState";
 import { Notice } from "@/components/ui/Notice";
 import type { ReviewData } from "../pages/DailyReview";
 import { IndexQuotes } from "./blocks/IndexQuotes";
 import { BackgroundCharts } from "./blocks/Background";
-import { DragonSummary, LianbanTable } from "./blocks/Lianban";
+import { LianbanTable } from "./blocks/Lianban";
 import { blockWhy } from "./blocks/common";
 import { FEED_UNITS, REVIEW_SECTION_META, feedUnitsOf, type ReviewSectionId } from "./panelRegistry";
 import { PanelVariantContext } from "./panelVariant";
@@ -45,7 +47,7 @@ export interface SectionSlots {
   themes?: ReactNode;
   /** 题材段：首封时段分布 */
   timing?: ReactNode;
-  /** 风险段末尾：关键盘面事件、次日验证入口 */
+  /** 风险段末尾：关键盘面事件、明日验证入口 */
   risk?: ReactNode;
 }
 
@@ -55,17 +57,17 @@ export interface SectionDef { id: ReviewSectionId; title: string; icon: LucideIc
 export type SectionRenderer = (section: SectionDef, content: ReactNode) => ReactNode;
 type FeedRender = BlockDef["render"];
 
-/** 整屏取数出了问题：一条状态（没取到给原因和重试；缺了几块只列名字，原因在悬停里） */
+/** 整屏取数出了问题：一条状态（没取到给原因和重试；缺了几块只列名字，原因在悬停里；只取到一部分的写后端给的原因）。两融、估值晚一步公布是正常情况，不进这里 */
 function DataNotices({ d }: { d: ReviewData }) {
   const page = d.page;
   if (d.pageErr && !page) return <DataState error={d.pageErr} errorTitle="这一屏没取到" onRetry={d.onRetry} className="mb-2" />;
   const missing = page?.blocks.filter(b => b.status === "failed" || b.status === "missing") ?? [];
-  const partial = page?.blocks.filter(b => b.status === "partial") ?? [];
+  const partial = page?.blocks.filter(b => b.status === "partial" && !publishesLater(b, page.context.review_date)) ?? [];
   const fallback = page?.blocks.filter(b => b.via_fallback) ?? [];
   if (!d.pageErr && !missing.length && !partial.length && !fallback.length) return null;
   const parts = [
     missing.length ? `缺 ${missing.map(b => b.title).join("、")}` : "",
-    partial.length ? `${partial.map(b => b.title).join("、")} 只取到一部分` : "",
+    ...partial.map(b => `${b.title}：${(partialReason(b) ?? "只取到一部分").replace(/。$/, "")}`),
     fallback.length ? `${fallback.map(b => b.title).join("、")} 换了备用来源` : "",
   ].filter(Boolean);
   const detail = [d.pageErr ?? "", ...missing.map(b => `${b.title}:${blockWhy(b)}`), ...fallback.map(b => `${b.title}:${b.via_fallback!.note}`)].filter(Boolean).join("\n");
@@ -98,8 +100,7 @@ const FEED_RENDER: Record<string, FeedRender> = {
   "themes.tiers": d => d.tiersCard,
   "themes.timing": (_d, s) => s.timing,
   "themes.funds": d => d.fundsCards,
-  "themes.dragon": d => dated(d, day => <ReviewDragon key={day} day={day}
-    summary={d.R.dragon ? <DragonSummary dragon={d.R.dragon} page={d.page} done={d.fundsDone} /> : undefined} />),
+  "themes.dragon": d => dated(d, day => <ReviewDragon key={day} day={day} />),
   "risk.alerts": d => dated(d, day => <ReviewAbnormalAlerts key={day} day={day} />),
   "risk.events": (_d, s) => s.risk,
   "background.charts": d => d.variant === "historical"

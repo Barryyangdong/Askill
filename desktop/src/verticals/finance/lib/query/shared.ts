@@ -8,15 +8,17 @@
  */
 import { api } from "../api";
 import { backend } from "../backend";
-import { worldApi } from "../mentorWorld";
+import { worldApi, type Hall } from "../mentorWorld";
 import { tacticsApi } from "../tactics";
 import { tacticsViewQuery as sharedTacticsView } from "../../tactics/tacticsViewQuery";
 import { queryKeys } from "./keys";
+import { remembered } from "./lastSeen";
+import { useRead } from "./useRead";
 import { calendarQuery, ledgerQuery as personalLedger } from "./personal";
 
 const MIN5 = 5 * 60_000;
 
-/** 市场资讯消息台：不给日子 = 服务器默认那天（侧栏「快讯」） */
+/** 市场资讯消息台：不给日子 = 本机服务默认那天（侧栏「快讯」） */
 export const newsDeskQuery = (day?: string) => ({
   queryKey: queryKeys.market.panel("news-desk", day || "latest"),
   queryFn: ({ signal }: { signal: AbortSignal }) => backend.newsDesk(day ? { day } : {}, signal),
@@ -33,12 +35,22 @@ export const myReportsQuery = () => ({
   staleTime: MIN5,
 });
 
-/** 游资大厅：游资页、侧栏「游资」和命令面板是同一份 */
+/**
+ * 游资大厅：游资页、侧栏「游资」和命令面板是同一份。里面只有公开人物和写好的看法，所以放 mkt、浏览器记着，打开先摆出来；
+ * 自己加的人是另一份（`mentorApi.list`，kb 前缀，只在内存）。看法随时会多出来，摆出来的一律当场再取一次，不按几分钟内算新鲜。
+ */
+const HALL_KEY = queryKeys.market.panel("mentor-hall");
+const hallSeen = () => remembered<Hall>(HALL_KEY, undefined, h => Array.isArray(h.mentors) && h.mentors.length > 0);
+const hallInitial = { initialData: () => hallSeen().initial().initialData(), initialDataUpdatedAt: () => 0 };
 export const mentorHallQuery = {
-  queryKey: queryKeys.kb.any("mentor-hall"),
-  queryFn: ({ signal }: { signal: AbortSignal }) => worldApi.hall(signal),
+  queryKey: HALL_KEY,
+  queryFn: async ({ signal }: { signal: AbortSignal }) => { const h = await worldApi.hall(signal); hallSeen().save(h); return h; },
+  ...hallInitial,
   staleTime: MIN5,
 };
+/** 大厅读数（组件里用这个） */
+export const useMentorHall = (options: { enabled?: boolean; fallbackError?: string } = {}) =>
+  useRead<Hall>(HALL_KEY, signal => mentorHallQuery.queryFn({ signal }), { ...options, staleTime: MIN5, initial: hallInitial });
 
 /**
  * 个人台账、事件日历:定义在 personal.ts(只在内存、写后标旧),侧栏和页面用同一份——同一个键只能有一个取法。

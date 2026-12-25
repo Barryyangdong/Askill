@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createElement, type ReactNode } from "react";
 import { withRenderer, textOf } from "./helpers/render.ts";
-import { boardFoot, boardReadout, breadthBars, breadthShares, clockText, parseThemeCols, rankValue, sealText, themeView, vaneRoleText, volumeCells, yiText } from "../src/verticals/finance/shortline/watchBoard.ts";
+import { boardFoot, boardReadout, breadthBars, breadthShares, clockText, parseThemeCols, rankValue, reasonRows, restStocks, sealText, themeView, vaneRoleText, volumeCells, yiText } from "../src/verticals/finance/shortline/watchBoard.ts";
 import { TODAY_PANELS, todayBoardIssues } from "../src/verticals/finance/shortline/todayBoard.ts";
 import type { BoardBlock, BreadthData, Distribution, RankBoard, RankLists, RankRow, RanksData, ThemeColumn, ThemeLimitsData, ThemeStock, VaneData, VolumeRead, WatchBoardView } from "../src/verticals/finance/shortline/watchTypes.ts";
 
@@ -166,6 +166,35 @@ test("「题材与排名」一章开头的一句话：涨停家数最多的三�
   assert.deepEqual(boardReadout(null), { sentence: "", short: "", stats: [] });
 });
 
+test("题材涨停：弱市里凑不成两只的票都在「其余」，写着各自的原因；写着涨停几只，就列得到几只", async () => {
+  const own = (code: string, name: string, boards: number, seal: string, reason: string) => ({ ...stock(code, name, boards, seal, 10.01), reason });
+  const solo = [own("002101", "广东鸿图", 4, "092500", "低空经济、创新基金、机器人关节模组壳体"), own("002104", "恒宝股份", 3, "092500", "eSIM"), own("600868", "梅雁吉祥", 1, "093002", "")];
+  const weak: ThemeLimitsData = { ...THEMES, total_limit_up: 5, reason_covered: 4, groups: 1, solo,
+    themes: [{ tag: "AI安全", limit_up: 2, limit_down: 0, highest: 2, stocks: [stock("002212", "天融信", 2, "093000", 10), stock("002439", "启明星辰", 1, "095100", 9.98)] },
+      { tag: "低空经济", limit_up: 1, limit_down: 0, highest: 4, stocks: [stock("002101", "广东鸿图", 4, "092500", 10.01)] }, { tag: "eSIM", limit_up: 1, limit_down: 0, highest: 3, stocks: [stock("002104", "恒宝股份", 3, "092500", 9.99)] }] };
+  assert.deepEqual(restStocks(weak, weak.themes.slice(0, 1)).map(s => [s.name, s.reason]), [["广东鸿图", "低空经济、创新基金、机器人关节模组壳体"], ["恒宝股份", "eSIM"], ["梅雁吉祥", ""]], "一只写一次，原因写全");
+  assert.deepEqual(reasonRows(weak, 6).map(t => [t.tag, t.limit_up, t.highest]), [["AI安全", 2, 2], ["低空经济", 1, 4], ["eSIM", 1, 3]], "「涨停归因」一只票只占一行，没写原因的不占");
+  assert.deepEqual(reasonRows({ themes: weak.themes }, 2).map(t => t.tag), ["AI安全", "低空经济"], "回放的老时刻没有这一份：按题材排");
+  assert.deepEqual(reasonRows(null, 6), []);
+  assert.deepEqual(restStocks(weak, weak.themes.slice(0, 1), new Set(["600868"])).map(s => s.name), ["梅雁吉祥", "广东鸿图", "恒宝股份"], "联动选中的排最前");
+  await panels(async ({ text, html, load }) => {
+    const { ThemeLimitsPanel } = await load("/src/verticals/finance/shortline/ThemeLimitsPanel.tsx");
+    const board = { view: boardView({ themes: block(weak) }), error: null };
+    const t = text(createElement(ThemeLimitsPanel, { board, initialCols: 5 }));
+    assert.match(t, /AI安全\s*涨停 2/);
+    assert.match(t, /其余 3 只\s*涨停原因各不相同\s*广东鸿图\s*4板\s*低空经济、创新基金、机器人关节模组壳体\s*\+10\.01%\s*09:25/);
+    assert.match(t, /梅雁吉祥\s*没写原因/);
+    for (const name of ["天融信", "启明星辰", "广东鸿图", "恒宝股份", "梅雁吉祥"]) assert.ok(t.includes(name), name);
+    assert.doesNotMatch(t, /没列出|没单独成栏/);
+    const cols = (p: object) => (html(createElement(ThemeLimitsPanel, { board, initialCols: 5, ...p })).match(/class="watch-theme-col"/g) ?? []).length;
+    assert.deepEqual([cols({}), cols({ picked: "eSIM" })], [1, 2], "只有一只票的原因不占一栏；在别的面板点了它才给");
+    // 一个凑成两只的都没有：只列「其余」
+    const lone = text(createElement(ThemeLimitsPanel, { board: { view: boardView({ themes: block({ ...weak, groups: 0, total_limit_up: 3, themes: weak.themes.slice(1) }) }), error: null } }));
+    assert.match(lone, /其余 3 只/);
+    assert.doesNotMatch(lone, /分不了题材/);
+  });
+});
+
 test("题材涨停面板：每栏题材名、涨停家数、跌停家数，栏内个股带连板标记、涨幅、首封时间；跌停没法算时写「—」", async () => {
   await panels(async ({ text, html, load }) => {
     const { ThemeLimitsPanel } = await load("/src/verticals/finance/shortline/ThemeLimitsPanel.tsx");
@@ -177,7 +206,8 @@ test("题材涨停面板：每栏题材名、涨停家数、跌停家数，栏�
     assert.match(five, /机器人1号\s*4板\s*\+10\.01%\s*09:30/, "名称、连板标记、涨幅、首封时间");
     assert.match(five, /另有 4 只/);
     assert.doesNotMatch(five, /机器人9号/, "收起来的不画");
-    assert.match(five, /另有 4 个题材没列出：消费电子 3、军工 3、稀土 2、短剧 2/);
+    assert.match(five, /其余 10 只\s*还有 4 个题材没单独成栏：消费电子 3、军工 3、稀土 2、短剧 2/);
+    assert.match(five, /军工1号\s*2板\s*军工/, "没单独成栏的题材，票也列得到，写着原因");
     assert.match(five, /多原因|有几个原因就在几个题材里各算一次/, "口径在 ⓘ 里");
     assert.match(five, /约每 20 秒刷新/);
     assert.equal((html(createElement(ThemeLimitsPanel, { board, initialCols: 5 })).match(/class="watch-theme-col"/g) ?? []).length, 5);
@@ -188,9 +218,16 @@ test("题材涨停面板：每栏题材名、涨停家数、跌停家数，栏�
 
     const none = text(createElement(ThemeLimitsPanel, { board: { view: boardView({ themes: block({ ...THEMES, themes: [], total_limit_up: 0, reason_covered: 0 }) }), error: null } }));
     assert.match(none, /这一刻还没有涨停的票/);
+    // 开盘头十分钟同花顺还没写原因：涨停家数照写，说清为什么还分不了题材、什么时候有
+    const waiting = text(createElement(ThemeLimitsPanel, { board: { view: boardView({ themes: block({ ...THEMES, themes: [], total_limit_up: 14, reason_covered: 0, reason_note: "", no_reason: "同花顺还没写今天的涨停原因，一般 9:40 前后有第一批，写出来自动补上。",
+      by_boards: [{ tag: "4 板", limit_up: 1, limit_down: null, highest: 4, stocks: [stock("002101", "广东鸿图", 4, "092500", 10.01)] }, { tag: "首板", limit_up: 1, limit_down: null, highest: 1, stocks: [stock("600868", "梅雁吉祥", 1, "093002", 10.04)] }] }) }), error: null } }));
+    assert.match(waiting, /涨停 14 只/);
+    assert.match(waiting, /还没写今天的涨停原因，一般 9:40 前后有第一批，写出来自动补上。先按板数排。/);
+    assert.match(waiting, /4 板\s*涨停 1\s*广东鸿图\s*\+10\.01%\s*09:25/, "按板数分栏：不写跌停、不重复写板数");
+    assert.match(waiting, /首板\s*涨停 1\s*梅雁吉祥/);
     const early = text(createElement(ThemeLimitsPanel, { board: { view: boardView({ themes: idle("09:25 集合竞价撮合后才有今天的涨停池") }), error: null } }));
     assert.match(early, /09:25 集合竞价撮合后才有今天的涨停池/);
-    const noPct = text(createElement(ThemeLimitsPanel, { board: { view: boardView({ themes: block({ ...THEMES, themes: [{ ...col("机器人", 1, 0), stocks: [stock("600101", "缺价股份", 1, "093100", null)] }] }) }), error: null } }));
+    const noPct = text(createElement(ThemeLimitsPanel, { board: { view: boardView({ themes: block({ ...THEMES, themes: [{ ...col("机器人", 2, 0), stocks: [stock("600101", "缺价股份", 1, "093100", null)] }] }) }), error: null } }));
     assert.match(noPct, /缺价股份\s*—\s*09:31/, "没扫到涨幅写「—」");
   });
 });

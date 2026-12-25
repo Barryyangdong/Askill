@@ -84,7 +84,7 @@ export function rssIndustries(repoRoot: string): string[] {
 
 export function feedSpecs(repoRoot: string): FeedSpec[] {
   return [
-    { id: "外围快讯", endpoint: "wscn_lives", args: { channel: "global-channel", limit: 40 }, every: wscnEvery, maxAgeMs: 30 * MIN },
+    { id: "外围快讯", endpoint: "wscn_lives", args: { channel: "us-stock-channel", limit: 40 }, every: wscnEvery, maxAgeMs: 30 * MIN },
     { id: "A股快讯", endpoint: "wscn_lives", args: { channel: "a-stock-channel", limit: 30 }, every: wscnEvery, maxAgeMs: 30 * MIN },
     { id: "新闻联播", endpoint: "cctv_news", args: { with_content: true }, every: cctvEvery, maxAgeMs: 4 * HOUR },
     { id: "事件概率", endpoint: "macro_probability", args: {}, every: probabilityEvery, maxAgeMs: 2 * HOUR },

@@ -59,7 +59,7 @@ export const NAV_SECTIONS: NavSection[] = [
   { label: '研究', icon: 'Network', pages: [
     { ...page('/sectors','产业链','Network'), activePaths: ['/signals'] },
     page('/backtest','AI 回测','FlaskConical'),
-    { ...page('/my-reports','资料库','Database'), activePaths: ['/notes'] },
+    page('/my-reports','资料库','Database'),
   ] },
   { label: '游资', icon: 'UsersRound', pages: [
     page('/distillation','游资','BookOpenCheck'), page('/player-analysis','选手','UsersRound'),

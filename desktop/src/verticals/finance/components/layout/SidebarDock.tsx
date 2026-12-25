@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { ATTITUDE_WORD } from "@/lib/mentorHall";
 import { roomHref } from "@/lib/mentorWorld";
 import { calendarQuery, ledgerQuery, mentorHallQuery, modeBookQuery, myReportsQuery, newsDeskQuery, tacticsViewQuery } from "@/lib/query/shared";
+import { defaultMode } from "@/lib/tactics";
 import { useAiRuntime } from "@/hooks/useAiRuntime";
 import { aiConnectionLabel } from "@/lib/aiConnection";
 import { useLiveQuotes } from "@/hooks/useLiveQuotes";
@@ -154,7 +155,7 @@ function ReviewDock({ onPick }: { onPick: () => void }) {
     </Block>
     <Block title="涨停最多的题材" more={<Link to="/shortline/themes" onClick={onPick}>题材</Link>}>
       {topThemes.length
-        ? topThemes.map(t => <Link key={t.tag} to="/shortline/themes" onClick={onPick} className="sbd-row sbd-two">
+        ? topThemes.map(t => <Link key={t.tag} to={`/shortline/themes?theme=${encodeURIComponent(t.tag)}`} onClick={onPick} className="sbd-row sbd-two">
             <span className="flex justify-between gap-2"><span className="n">{t.tag}</span><span className="num text-up">{t.limit_up} 家</span></span>
             <span className="sbd-bar"><i style={{ width: `${Math.max(6, t.limit_up / maxTheme * 100)}%`, background: "hsl(var(--up) / .55)" }} /></span>
           </Link>)
@@ -187,7 +188,8 @@ function ModeDock({ onPick }: { onPick: () => void }) {
   const requested = new URLSearchParams(location.search).get("m");
   const all = [...examples, ...modes];
   const minute = requested === INTRADAY_ID;
-  const active = minute ? undefined : all.find(m => m.id === requested) ?? all[0];
+  // 没指名时和模式页同一套：先自己的（正在记账的优先），没有才是系统示例
+  const active = minute ? undefined : all.find(m => m.id === requested) ?? defaultMode(examples, modes) ?? undefined;
   const booked = location.pathname === "/modes" && active?.book?.enabled ? active : null;
   const plan = useQuery({ ...modeBookQuery(booked?.id ?? ""), enabled: !!booked });
   const p = plan.data?.sim?.plan ?? null;
@@ -359,6 +361,7 @@ function MineDock({ onPick }: { onPick: () => void }) {
           ? events.map((e, i) => <Link key={`${e.date}-${e.symbol}-${i}`} to="/calendar" onClick={onPick} className="sbd-row">
               <span className="t num">{e.date.slice(5)}</span><span className="n">{e.symbol ? `${e.name} · ${e.title}` : `${e.themes?.map(t => t.name).slice(0, 2).join("、")} · ${e.title}`}</span>
             </Link>)
+          : cal.data.stale ? <Empty>正在取近期事件…</Empty>
           : <Empty>未来 10 天自选没有公司事件，也没有对得上题材的催化</Empty>}
     </Block>
   </>;

@@ -10,9 +10,10 @@
  * 去重、加仓和删除都会得到不同答案。
  */
 
-import { normalizeMarketSymbol } from "../../../../../orchestrator/src/finance/market_symbol.ts";
+import { cnQuoteCode, normalizeMarketSymbol } from "../../../../../orchestrator/src/finance/market_symbol.ts";
 export { normalizeMarketSymbol };
 export { isJournalSymbol } from "../../../../../orchestrator/src/finance/market_symbol.ts";
+export { codeBackThen, currentCode } from "../../../../../orchestrator/src/finance/bse_codes.ts";
 
 export type MarketCode = "CN" | "HK" | "US";
 export type CurrencyCode = "CNY" | "HKD" | "USD";
@@ -41,7 +42,7 @@ export function quoteQueryOfSymbol(value: unknown): string | null {
   const market = marketOfSymbol(symbol);
   if (market === "HK") return `hk${symbol.slice(0, 5)}`;
   if (market === "US") return `us${symbol}`;
-  return symbol;
+  return cnQuoteCode(symbol);
 }
 
 /** 腾讯返回的 record_key → 台账规范形。 */

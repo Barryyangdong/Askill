@@ -134,6 +134,8 @@ export interface FactsResult {
 // ---------- 题材事件树(cn_shortline_themes)----------
 export interface ThemeNode {
   tag: string; state: string;
+  /** 这条题材线并了哪些涨停原因标签（复盘页按题材线数，orchestrator 的 theme_line_tree.ts）；取数层给的单个标签没有这一项 */
+  tags?: string[];
   limit_up: number; first_boards: number; consec_boards: number; highest: number;
   broken: number; limit_down: number; broken_rate: number | null;
   first_seal: string | null; last_seal: string | null;
@@ -145,7 +147,8 @@ export interface ThemeNode {
 }
 export interface ThemeTree extends Base {
   source_note?: string;
-  tag_count?: number;
+  /** 全部题材数（含昨天有、今天一只没有的）；theme_count_today = 其中今天有涨停的 */
+  tag_count?: number; theme_count_today?: number | null;
   themes?: ThemeNode[]; concentration?: number | null;
   covered?: number; total_limit_up?: number; coverage_rate?: number | null;
   has_prev?: boolean; prev_covered?: number; prev_total?: number;

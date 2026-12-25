@@ -15,7 +15,7 @@
 .mo-level {flex:1}
 .mo-level > div {align-items:center;gap:3px 9px}
 .mo-grid .mo-level strong {font-size:1.22em}
-.mo-grid .mo-level .mo-tier {width:fit-content;border-radius:4px;background:hsl(var(--ms-blue)/.15);color:hsl(var(--ms-blue));font-weight:600;padding:2px 6px}
+.mo-grid .mo-level .mo-tier {width:fit-content;white-space:nowrap;border-radius:4px;background:hsl(var(--ms-blue)/.15);color:hsl(var(--ms-blue));font-weight:600;padding:2px 6px}
 .mo-grid .mo-level:first-child .mo-tier {color:hsl(var(--up));background:hsl(var(--up)/.13)}
 .mo-grid .mo-level:nth-child(2) .mo-tier {color:hsl(var(--warn));background:hsl(var(--warn)/.12)}
 .mo-grid .mo-row {padding-inline:4px;grid-template-columns:minmax(0,1.7fr) 1.25fr .74fr .85fr 1.12fr}
@@ -139,8 +139,6 @@
 }
 .market-heading {min-width:0}
 .market-heading .feed-hero-top {gap:4px 15px;font-size:12px}
-.market-heading .feed-hero-top summary {min-height:24px}
-.market-heading .feed-hero-line {line-height:1.8}
 .market-header .page-header-title {flex-wrap:wrap;column-gap:18px}
 .market-header .page-description {margin:0}
 @container site-frame (min-width:1040px) {
@@ -199,7 +197,7 @@
   .workspace-shell[data-site] .market-header {row-gap:5px;margin-bottom:9px}
   .workspace-shell[data-site] .market-header .page-header-title {gap:5px}
   .market-heading .feed-hero-top {gap:4px 8px}
-  .market-heading .feed-hero-meta,.market-heading .feed-hero-top summary {font-size:11px}
+  .market-heading .feed-hero-meta {font-size:11px}
   .market-heading .feed-hero-meta>.feed-sep {margin-inline:4px}
   .market-header .page-description {font-size:11px}
 }

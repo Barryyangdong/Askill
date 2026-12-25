@@ -17,45 +17,52 @@ import { usePalette } from "@/components/ui/chartPalette";
 import { cn } from "@/lib/utils";
 import { historyReading, useReviewHistory } from "../review/useReviewExtras";
 import { weekdayOf } from "./ReviewBoard";
-import { ladderStats } from "./LiveTab";
+import { ladderStats, sealedText } from "./LiveTab";
+import { BandCell } from "./LiveNames";
+import { topBoardText } from "./nameLists";
+import { sectorName } from "./sectorName";
 import { reading } from "./format";
-import type { IntradayResult, LadderWatchRow, ReplayFrame, WatchView } from "./watchTypes";
+import type { IntradayResult, LadderWatchRow, LiveNameKind, ReplayFrame, WatchView } from "./watchTypes";
 import type { TodayStage } from "./todayBoard";
 import { nowReading, stageOf } from "./todayReadings";
 
 export type { TodayStage };
 export { stageOf };
 
-/** 盘中指标带：此刻（或最新一张时点快照）的全市场读数 + 昨日涨停股此刻的强弱（3 秒一刷，数值变化闪一下） */
+interface BandItem { label: string; value: ReactNode; sub?: ReactNode; kind?: LiveNameKind }
+
+/** 盘中指标带：此刻（或最新一张时点快照）的全市场读数 + 昨日涨停股此刻的强弱（3 秒一刷，数值变化闪一下）。炸板、跌停、最高板点开看是哪几只 */
 export function LiveBand({ v, r, replayFrame }: { v: WatchView | null; r: IntradayResult | null; replayFrame?: ReplayFrame }) {
   if (!replayFrame && v?.trading_day && v.phase === "pre_open") {
     return <p className="p-3 text-caption text-2" role="status">等待今日行情。09:15 起采集竞价报价，09:30 起更新盘中情绪指标。</p>;
   }
-  const { live, label, median, up_rate } = nowReading(v, r);
+  const { live, label, median, up_rate, names, at } = nowReading(v, r);
   const ls = v?.ladder ? ladderStats(v.ladder.rows) : null;
   // 部分历史日只保留分钟帧，没有当日定时快照。上方已显示全市场家数，这里补充同帧指数，保留昨涨停股反馈。
   const indices = !live && replayFrame?.breadth ? replayFrame.indices?.slice(0, 5) : null;
-  const cells: { label: string; value: ReactNode; sub?: ReactNode }[] = [
-    ...(indices?.length ? indices.map(index => ({
-      label: index.name, value: <Num value={index.price} />, sub: <Num value={index.pct} unit="%" signed colorBy="sign" />,
-    })) : [
+  const top = topBoardText(names?.consec, live?.highest_board);
+  // 收盘后涨停池还会变，17:00 才定稿；休市日看的是上一交易日，早定稿了
+  const settling = v?.trading_day !== false && v?.phase === "closed" && v.clock < "17:00";
+  const p12Note = replayFrame || !v || stageOf(v.phase, v.trading_day) !== "closed" ? "盘中暂算" : settling ? "17:00 才定稿" : "收盘";
+  const market: BandItem[] = indices?.length ? indices.map(index => ({
+    label: index.name, value: <Num value={index.price} />, sub: <Num value={index.pct} unit="%" signed colorBy="sign" />,
+  })) : [
     { label: "涨停", value: <Num value={live?.limit_up} digits={0} colorBy="up" flash />, sub: label },
-    { label: "炸板", value: <Num value={live?.broken} digits={0} flash />, sub: live?.broken_rate != null ? <>炸板率 <Num value={live.broken_rate * 100} digits={0} unit="%" /></> : undefined },
-    { label: "跌停", value: <Num value={live?.limit_down} digits={0} colorBy="down" flash /> },
-    { label: "最高板", value: <Num value={live?.highest_board} digits={0} unit=" 板" flash />, sub: live?.consec_count != null ? `连板 ${live.consec_count} 只` : undefined },
-    { label: "1进2", value: <Num value={live?.promotion_1to2 == null ? null : live.promotion_1to2 * 100} digits={0} unit="%" flash />, sub: "盘中暂算" },
-    ]),
+    { label: "炸板", kind: "broken", value: <Num value={live?.broken} digits={0} flash />, sub: live?.broken_rate != null ? <>炸板率 <Num value={live.broken_rate * 100} digits={0} unit="%" /></> : undefined },
+    { label: "跌停", kind: "limit_down", value: <Num value={live?.limit_down} digits={0} colorBy="down" flash />, sub: names?.limit_down?.prev_limit != null ? `昨涨停 ${names.limit_down.prev_limit} 只` : undefined },
+    { label: "最高板", kind: "consec", value: <Num value={live?.highest_board} digits={0} unit=" 板" flash />,
+      sub: live?.consec_count != null ? `${top && `${top} · `}连板 ${live.consec_count} 只` : top || undefined },
+    { label: "1进2", value: <Num value={live?.promotion_1to2 == null ? null : live.promotion_1to2 * 100} digits={0} unit="%" flash />, sub: p12Note },
+  ];
+  const cells: BandItem[] = [
+    ...market,
     { label: "昨涨停 · 中位", value: <Num value={median} unit="%" signed colorBy="sign" flash />, sub: up_rate != null ? `红盘 ${Math.round(up_rate * 100)}%` : undefined },
     { label: "昨涨停 · 此刻", value: ls && ls.sample ? <><Num value={ls.up} digits={0} colorBy="up" flash /><span className="mx-0.5 text-3">/</span><Num value={ls.down} digits={0} colorBy="down" flash /></> : "—",
-      sub: ls ? `封住 ${ls.sealed ?? "—"} · 取到 ${ls.sample}/${ls.total}` : v ? undefined : "没有逐只报价" },
+      sub: ls ? `${sealedText(ls)} · 取到 ${ls.sample}/${ls.total}` : v ? undefined : "没有逐只报价" },
   ];
   return (
     <div className="panel metric-strip today-band" role="group" aria-label="盘中指标带">
-      {cells.map(c => <div key={c.label} className="metric-strip-cell">
-        <p className="truncate text-micro text-2">{c.label}</p>
-        <p className="mt-1 truncate text-metric font-semibold leading-tight text-1">{c.value}</p>
-        {c.sub && <p className="mt-0.5 truncate text-caption text-3">{c.sub}</p>}
-      </div>)}
+      {cells.map(c => <BandCell key={c.label} label={c.label} value={c.value} sub={c.sub} kind={c.kind} names={c.kind && names?.[c.kind]} at={at} />)}
     </div>
   );
 }
@@ -122,11 +129,11 @@ export function YesterdaySummary({ day }: { day: string | null }) {
 
 /** 盘前：昨晚写的验证条件（只列条件，盘中才有读数） */
 export function PlanList({ r }: { r: IntradayResult | null }) {
-  const items = r?.checks.items ?? [];
+  const items = r?.checks?.items ?? [];
   return (
-    <Panel title="今日待验证" meta={r?.checks.set_date ? `${r.checks.set_date} 晚上写的` : undefined}
+    <Panel title="今日待验证" meta={r?.checks?.set_date ? `${r.checks.set_date} 晚上写的` : undefined}
       actions={<JourneyLink to="/shortline/verify" className="text-caption text-2 underline-offset-2 hover:text-1 hover:underline">写 / 改条件</JourneyLink>}>
-      {!r ? <DataState loading rows={3} />
+      {!r?.checks ? <DataState loading rows={3} />
         : !items.length ? <DataState status="empty" emptyText="昨晚没写验证条件。"
             emptyAction={<JourneyLink to="/shortline/verify" className="inline-flex h-7 items-center rounded border border-line-strong px-2.5 text-caption text-1 hover:bg-layer">去写</JourneyLink>} />
         : <ul className="divide-y divide-line">{items.map(it => <li key={it.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2 text-body">
@@ -154,7 +161,7 @@ export function LadderNames({ v, sortByPct }: { v: WatchView | null; sortByPct?:
           const list = sortByPct ? [...rows].sort((a, b) => (b.pct ?? -99) - (a.pct ?? -99)) : rows;
           return <div key={boards} className="today-ladder-row">
             <span className="flex items-center gap-1.5"><MarketBadge kind="board" n={boards} /><span className="num text-caption text-3">{rows.length}</span></span>
-            <ul className="flex flex-wrap gap-1">{list.map(r => <li key={r.code} className="ladder-chip" title={`${r.name} ${r.code} · ${r.sector}`}>
+            <ul className="flex flex-wrap gap-1">{list.map(r => <li key={r.code} className="ladder-chip" title={`${r.name} ${r.code} · ${sectorName(r.sector)}`}>
               <StockLink code={r.code} name={r.name} meta={{ boards: r.boards }} className="stock-name truncate" />
               {r.pct != null && r.today && <Num value={r.pct} unit="%" signed colorBy="sign" className="text-micro" />}
             </li>)}</ul>
@@ -175,7 +182,7 @@ export function AuctionTop({ v }: { v: WatchView | null }) {
           <span className="num w-4 text-caption text-3">{i + 1}</span>
           <MarketBadge kind="board" n={r.boards} />
           <span className="min-w-0 flex-1 truncate"><StockLink code={r.code} name={r.name} meta={{ boards: r.boards }} className="stock-name" /></span>
-          <span className="text-caption text-3">{r.sector}</span>
+          <span className="text-caption text-3">{sectorName(r.sector)}</span>
           <Num value={r.pct} unit="%" signed colorBy="sign" flash className="w-16 text-right" />
         </li>)}</ol>
       )}
@@ -194,7 +201,7 @@ export function closeSteps(v: WatchView | null, r: IntradayResult | null): Step[
     { label: "15:00 收盘快照", state: close?.state === "saved" ? "done" : close?.state === "upcoming" ? "waiting" : "pending",
       note: close?.state === "saved" ? `${close.snapshot?.clock ?? ""} 存好` : close?.reason ?? "等收盘后自动存" },
     // 和后端涨停池定稿时刻同值（orchestrator settle_clock.ts 的 POOL_FINAL_HM）：之前上游还在改池子，各页读数可能差一两只
-    { label: "涨停池与情绪四项", state: after("17:00") ? "done" : "pending", note: after("17:00") ? "已定稿，各页读同一份名单" : "收盘后池子还在变，17:00 定稿" },
+    { label: "涨停池与情绪四项", state: after("17:00") ? "done" : after("15:00") ? "pending" : "waiting", note: after("17:00") ? "已定稿，各页读同一份名单" : after("15:00") ? "收盘后池子还在变，17:00 定稿" : "收盘后 17:00 定稿" },
     { label: "龙虎榜、两融", state: after("18:00") ? "done" : "waiting", note: after("18:00") ? "已发布" : "通常 18:00 后齐，复盘里会标「还没出」" },
   ];
 }

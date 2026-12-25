@@ -47,6 +47,13 @@ function ratioCell(stats: TacticStats, c: StatCell): StatCell {
   return c.missing && stats.n > 0 && stats.profit_loss_ratio_reason ? { ...c, text: stats.profit_loss_ratio_reason } : c;
 }
 
+/** 平均超额要每一笔都有同一时点的指数价才算；盘中买入或盘中卖出的样本没有，这时写明缺的是基准，不写成「没算出来」 */
+export const NO_BENCHMARK = "无可比基准";
+const NO_BENCHMARK_HINT = "有样本是盘中买入或盘中卖出，没有同一时点的上证指数价，平均超额不硬算。其余读数不受影响";
+function excessCell(stats: TacticStats, c: StatCell): StatCell {
+  return c.missing && stats.n >= LOW_SAMPLE_N && !stats.low_sample ? { ...c, text: NO_BENCHMARK, sub: "盘中成交的样本没有同一时点的指数价", hint: NO_BENCHMARK_HINT } : c;
+}
+
 export function statCells(stats: TacticStats, clustered = false): StatCell[] {
   const cell = (key: StatKey, label: string, v: number | null, fmt: (v: number) => string, o: { signed?: boolean; meanLike?: boolean; sub?: string; hint?: string } = {}): StatCell => {
     const ok = v !== null && v !== undefined && Number.isFinite(v);
@@ -62,14 +69,14 @@ export function statCells(stats: TacticStats, clustered = false): StatCell[] {
       signed: true, meanLike: true, hint: "每笔等权，已扣佣金、印花税、过户费和滑点",
       sub: ci ? `90% 区间 ${pct(ci[0], true)} ~ ${pct(ci[1], true)}${clustered ? "（按信号日分块）" : "（正态近似，偏窄）"}` : undefined,
     }),
-    cell("median_return", "中位收益", stats.median_return, (v) => pct(v, true), { signed: true }),
-    cell("avg_excess", "平均超额", stats.avg_excess, (v) => pct(v, true), { signed: true, meanLike: true, sub: "相对同期上证指数", hint: "每笔净收益减去同期上证指数涨跌幅。盘中成交使用日线近似，非逐分钟对照" }),
-    cell("max_gain", "最大单笔盈利", stats.max_gain, (v) => pct(v, true), { signed: true }),
-    cell("max_loss", "最大单笔亏损", stats.max_loss, (v) => pct(v, true), { signed: true }),
-    cell("max_consecutive_losses", "最长连亏", stats.max_consecutive_losses, (v) => `${v} 笔`),
+    cell("median_return", "中位收益", stats.median_return, (v) => pct(v, true), { signed: true, hint: "把每笔净收益从小到大排，正中间的那一笔；不受个别大赚大亏的影响" }),
+    excessCell(stats, cell("avg_excess", "平均超额", stats.avg_excess, (v) => pct(v, true), { signed: true, meanLike: true, sub: "相对同期上证指数", hint: "每笔净收益减去同期上证指数涨跌幅。盘中成交使用日线近似，非逐分钟对照" })),
+    cell("max_gain", "最大单笔盈利", stats.max_gain, (v) => pct(v, true), { signed: true, hint: "净收益最高的那一笔" }),
+    cell("max_loss", "最大单笔亏损", stats.max_loss, (v) => pct(v, true), { signed: true, hint: "净收益最低的那一笔" }),
+    cell("max_consecutive_losses", "最长连亏", stats.max_consecutive_losses, (v) => `${v} 笔`, { hint: "按买入日先后排，连续亏损的最多笔数" }),
     covered
       ? { key: "covered_days", label: "覆盖交易日", value: stats.covered_days, text: `${stats.covered_days} / ${stats.total_days}`, signed: false, missing: false, hint: "有样本计入的交易日 ÷ 区间交易日" }
-      : { key: "covered_days", label: "覆盖交易日", value: null, text: missingText(stats, false), signed: false, missing: true },
+      : { key: "covered_days", label: "覆盖交易日", value: null, text: missingText(stats, false), signed: false, missing: true, hint: "有样本计入的交易日 ÷ 区间交易日" },
   ];
 }
 
@@ -143,7 +150,7 @@ export function reportOrigin(search: string, modeId?: string) {
   const date = query.get("date");
   if (id && /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,199}$/.test(id)) origin.set("m", id);
   if (query.get("workspace") === "tactics") origin.set("workspace", "tactics");
-  if (pane === "daily" || pane === "rules" || pane === "history" || pane === "solo" || pane === "live") origin.set("pane", pane);
+  if (pane === "daily" || pane === "rules" || pane === "history" || pane === "combination" || pane === "solo" || pane === "live") origin.set("pane", pane);
   if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) origin.set("date", date);
   return origin;
 }

@@ -1,6 +1,6 @@
-// 人物开口前后的共同工序：拼「怎么开口」的规矩；成稿后用程序查三件事——套话、越线的话、找不到出处的数字。
+// 人物开口前后的共同工序：拼「怎么开口」的规矩；成稿后用程序查几件事——套话、越线的话、说反了的数字、整理稿里的编号、找不到出处的数字。
 // 程序能安全去掉的套话（句首的「综上，」、单独一句的「仅供参考。」）直接去掉，不为它重写；
-// 越线、结构不对、去不掉的套话才退回重写一次，理由写具体；数字只标出来给读者看，不因此作废整稿。
+// 越线、结构不对、去不掉的套话、说反了的数字才退回重写一次，理由写具体；找不到出处的数字只标出来给读者看，不因此作废整稿。
 // 每一稿写了几次、为什么重写、程序修了什么，都打一行结构化日志（event: mentor_voice），用来统计重写率。
 import { z } from "zod";
 import { renderPrompt } from "../prompt_catalog.ts";
@@ -57,22 +57,66 @@ export function tidyReply(reply: string): string {
   try { return JSON.stringify(tidyDeep(parseJson(reply))); } catch { return tidyCliches(reply); }
 }
 
+/**
+ * 数字说反了：两个数都在资料里，句子却把大小、涨跌说反（出过「封单2.34亿比成交4.20亿还大」「1进2从7.5%掉到11.7%」），
+ * 逐个数到资料里找是查不出来的。只查一句之内、单位相同的两个数：
+ * 「A 比 B 还大 / 多 / 高」而 A 比 B 小（反过来同理）；「从 X 掉到 Y」而 Y 比 X 大；「从 X 升到 Y」而 Y 比 X 小。
+ */
+const NUM = "([-+]?\\d+(?:\\.\\d+)?)", UNIT = "\\s*(万亿|亿|万|%|家|只|板|倍|个点|手)?", GAP = "[^，。；！？、,;!?\\n\\d]";
+const MORE = "大|多|高|强", LESS = "小|少|低|弱";
+const THAN_RE = new RegExp(`(?<![\\d.])${NUM}${UNIT}${GAP}{0,8}?比${GAP}{0,8}?${NUM}${UNIT}${GAP}{0,3}?还?(${MORE}|${LESS})`, "g");
+const DOWN = "掉到|降到|跌到|回落到|缩到|缩水到|萎缩到|减到|减少到|下降到|滑到|下滑到|降至|跌至|回落至", UP = "升到|涨到|扩到|扩大到|增到|增加到|加到|放大到|提高到|跳到|飙到|回升到|反弹到|升至|涨至|增至";
+const MOVE_RE = new RegExp(`从\\s*${NUM}${UNIT}${GAP}{0,4}?(${DOWN}|${UP})\\s*${NUM}${UNIT}`, "g");
+const SCALE: Record<string, number> = { 万亿: 1e12, 亿: 1e8, 万: 1e4 };
+/** 两个数能不能比：单位相同直接比，「亿」「万」换算了比，别的单位对不上就不比 */
+function comparable(a: string, ua: string | undefined, b: string, ub: string | undefined): [number, number] | null {
+  const x = Number(a), y = Number(b);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  if ((ua ?? "") === (ub ?? "")) return [x, y];
+  return ua && ub && SCALE[ua] && SCALE[ub] ? [x * SCALE[ua], y * SCALE[ub]] : null;
+}
+export interface NumberSlip { phrase: string; numbers: string[]; why: string }
+export function numberSlips(text: string): NumberSlip[] {
+  const out: NumberSlip[] = [];
+  for (const m of text.matchAll(THAN_RE)) {
+    const pair = comparable(m[1]!, m[2], m[3]!, m[4]);
+    if (!pair) continue;
+    const more = MORE.includes(m[5]!);
+    if (more ? pair[0] < pair[1] : pair[0] > pair[1]) out.push({ phrase: m[0], numbers: [m[1]!, m[3]!], why: `「${m[0]}」说反了：${m[1]}${m[2] ?? ""} 比 ${m[3]}${m[4] ?? ""} ${more ? "小" : "大"}` });
+  }
+  for (const m of text.matchAll(MOVE_RE)) {
+    const pair = comparable(m[1]!, m[2], m[4]!, m[5]);
+    if (!pair) continue;
+    const down = DOWN.split("|").includes(m[3]!);
+    if (down ? pair[1] > pair[0] : pair[1] < pair[0]) out.push({ phrase: m[0], numbers: [m[1]!, m[4]!], why: `「${m[0]}」说反了：${m[4]}${m[5] ?? ""} 比 ${m[1]}${m[2] ?? ""} ${down ? "大" : "小"}，不是「${m[3]}」` });
+  }
+  return out;
+}
+/**
+ * 整理档案时留下的编号（「图 151」「〔287〕」），不是给读者看的。「图」前面是别的汉字时多半是个词或股票名
+ * （广东鸿图 3 板、持仓截图 868 个交易日），不算；只认句首、标点后面和「见图、如图、像图」这种引法。
+ */
+const INTERNAL_REF = /(?:^|[^\u4e00-\u9fff]|[见如像据按])(图\s?\d{1,4})(?!\d)|(〔\d{1,4}〕)/;
+
 /** 成稿里的毛病，一条一句；空数组 = 没毛病 */
 export function voiceFaults(text: string): string[] {
   const out: string[] = [];
   const hit = CLICHES.filter(c => text.includes(c));
   if (hit.length) out.push("有套话：" + hit.slice(0, 4).join("、"));
   out.push(...overLine(text));
+  out.push(...numberSlips(text).slice(0, 2).map(s => "数字" + s.why + "，照资料改对"));
+  const ref = INTERNAL_REF.exec(text);
+  if (ref) out.push(`带了读者看不懂的编号（「${ref[1] ?? ref[2]}」），去掉编号，直接说是哪天、哪只票`);
   if ((text.match(/不是[^。！？]{1,24}而是/g) ?? []).length > 1) out.push("「不是……而是……」用了不止一次");
   return out;
 }
 /** 只有越线的话才不能放行；套话重写一次还在就照存 */
 export const crossedLine = overLine;
 
-/** 成稿里的数字逐个到资料里找；找不到的列出来给读者看，不删稿。日期、序号这类不算 */
+/** 成稿里的数字逐个到资料里找；找不到的、重写后还说反了的列出来给读者看，不删稿。日期、序号这类不算 */
 export function unverifiedNumbers(text: string, source: string): string[] {
   const known = new Set((source.match(/\d+(?:\.\d+)?/g) ?? []).map(n => String(Number(n))));
-  const out = new Set<string>();
+  const out = new Set<string>(numberSlips(text).flatMap(s => s.numbers.map(n => n.replace(/^[-+]/, ""))));
   for (const m of text.matchAll(/(?<![\d.A-Za-z])\d+(?:\.\d+)?(?![\dA-Za-z])/g)) {
     const n = String(Number(m[0]));
     if (Number(n) <= 3 && !m[0].includes(".")) continue; // 一两个、三种这类口语数量

@@ -100,3 +100,46 @@ def tactic(**over: Any) -> dict:
     }
     base.update(over)
     return base
+
+
+def lhb_parts(stocks: dict[str, Any]) -> dict[str, list[dict]]:
+    """东财龙虎榜三张报表的替身，列名和取值习惯照真实报表。stocks：代码 → 一条披露，或几条披露的列表。
+    一条披露：{"seats": [(营业部编号, 全称, 买入, 卖出), …], "reason": 上榜原因, "short": 汇总比席位多出来的买入额（对不上账）}。
+    上交所的买方榜只给买入额、卖方榜只给卖出额；深交所、北交所两张榜给的是同一组数。"""
+    out: dict[str, list[dict]] = {"total": [], "buy": [], "sell": []}
+    trade = 1000
+    for code, events in stocks.items():
+        board = "SH" if code[0] in "61" else "BJ" if code[0] == "9" else "SZ"
+        for event in events if isinstance(events, list) else [events]:
+            trade += 1
+            seats = event["seats"]
+            buy, sell = sum(s[2] for s in seats), sum(s[3] for s in seats)
+            out["total"].append({
+                "SECUCODE": f"{code}.{board}", "SECURITY_CODE": code, "TRADE_ID": trade,
+                "EXPLANATION": event.get("reason", "日涨幅偏离值达到7%的前5只证券"), "SECURITY_NAME_ABBR": f"股票{code[-3:]}",
+                "CHANGE_RATE": 10.0, "ACCUM_AMOUNT": 1e8, "BILLBOARD_DEAL_AMT": buy + sell,
+                "BILLBOARD_BUY_AMT": buy + event.get("short", 0), "BILLBOARD_SELL_AMT": sell, "BILLBOARD_NET_AMT": buy - sell})
+            for side, at in (("buy", 2), ("sell", 3)):
+                for seat in seats:
+                    if not seat[at]:
+                        continue
+                    bought = None if board == "SH" and side == "sell" else seat[2]
+                    sold = None if board == "SH" and side == "buy" else seat[3]
+                    out[side].append({"SECUCODE": f"{code}.{board}", "TRADE_ID": str(trade), "OPERATEDEPT_CODE": seat[0],
+                                      "OPERATEDEPT_NAME": seat[1], "BUY": bought, "SELL": sold, "NET": (bought or 0) - (sold or 0)})
+    return out
+
+
+def lhb_get(boards: dict[str, dict[str, Any]], asked: Optional[list[str]] = None) -> Any:
+    """`lhb.backfill` 的联网替身：boards 是日期 → `lhb_parts` 的参数，没写的日子查到空榜；只回请求要的那几列。asked 记下取过哪些日子。"""
+    kinds = {"RPT_DAILYBILLBOARD_DETAILSNEW": "total", "RPT_BILLBOARD_DAILYDETAILSBUY": "buy", "RPT_BILLBOARD_DAILYDETAILSSELL": "sell"}
+
+    def get(_url: str, params: dict) -> dict:
+        day, kind = params["filter"].split("'")[1], kinds[params["reportName"]]
+        if asked is not None and kind == "total":
+            asked.append(day)
+        if day not in boards:
+            return {"code": 9201, "success": False, "result": None}
+        rows = [{col: row[col] for col in params["columns"].split(",")} for row in lhb_parts(boards[day])[kind]]
+        return {"code": 0, "success": True, "result": {"pages": 1, "count": len(rows), "data": rows}}
+    return get

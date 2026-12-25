@@ -150,17 +150,20 @@ export function canGoBack(entry: { from: string } | null, search: string | URLSe
  * 排布档位：按 1920×1080 设计，1440×900 同一套栅格（grid）；再小就每个场景分两屏（paged）。
  * short = 够宽但矮（1280×720、1280×800 这类）：大多数场景照栅格排；上面有两条以上通栏、下面还要分两行的场景，
  * 每格只剩一百多像素高，图和表都被截掉，这种场景改成分两屏（见 SceneGrid.tsx 的 sceneMode）。
+ * phone = 手机：不分屏（没有方向键可翻），一个场景的格子排成一列往下滚。
  */
-export type LayoutMode = "grid" | "short" | "paged";
+export type LayoutMode = "grid" | "short" | "paged" | "phone";
 export const SHORT_BELOW = 900;
+export const PHONE_BELOW = 760;
 export function layoutMode(width: number, height: number): LayoutMode {
+  if (width < PHONE_BELOW) return "phone";
   return width >= 1280 && height >= 720 ? (height < SHORT_BELOW ? "short" : "grid") : "paged";
 }
 /**
  * 这个场景实际怎么排。矮屏（short）上：行模板里按内容高的行（auto）有两条以上、等分的行也有两条以上时，
  * 等分行里的格子只剩一百多像素高（图表、表格被截掉），改成分两屏；其余场景照栅格排。
  */
-export function sceneMode(scene: { rows: string }, mode: LayoutMode): "grid" | "paged" {
+export function sceneMode(scene: { rows: string }, mode: LayoutMode): Exclude<LayoutMode, "short"> {
   if (mode !== "short") return mode;
   const tracks = scene.rows.match(/minmax\([^)]*\)|\S+/g) ?? [];
   const auto = tracks.filter(t => t === "auto").length;

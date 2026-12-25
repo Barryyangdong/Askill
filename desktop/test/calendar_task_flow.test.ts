@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import ts from 'typescript';
+import {startPollLoop} from '../src/verticals/finance/lib/pollLoop.ts';
 import {reminderTarget} from '../src/verticals/finance/lib/reminderTarget.ts';
 import {reviewNavigation} from '../src/verticals/finance/lib/reviewNavigation.ts';
 import {withRenderer,textOf} from './helpers/render.ts';
@@ -21,6 +22,11 @@ function harness(path:string, dependencies:Record<string,any>) {
     },
     '@/shortline/customize/FeedStudio': {useFeedStudio: () => ({button: null, dialog: null})},
     '../review/useFold': {useFold: (_key: string, initial: unknown) => [initial, () => {}]},
+    // 真的轮询循环，定时器拿在手里：h.poll() = 到点了
+    '@/lib/pollLoop': {pollWhileVisible: (tick:any, every:number) => {
+      const loop=startPollLoop({shouldRun:()=>true,tick:()=>tick(new AbortController().signal),idleMs:every,timers:{set:fn=>{interval=fn;return 1;},clear(){interval=null;}}});
+      return Object.assign(()=>loop.stop(),{kick:loop.kick});
+    }},
     ...dependencies,
   };
   let interval:any; let slots:any[]=[], i=0, effects:any[]=[], pending:any[]=[];
@@ -36,10 +42,10 @@ function harness(path:string, dependencies:Record<string,any>) {
   const js=ts.transpileModule(text,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
   const exports:any={};
   const req=(name:string)=> name==='react'?react:name==='react/jsx-runtime'?jsx:dependencies[name]??new Proxy({}, {get:(_t,k)=>k==='__esModule'?true:()=>null});
-  runInNewContext(js,{exports,require:req,AbortController,URLSearchParams,setTimeout:(fn:any,ms:number)=>{const timer={fn,ms,cleared:false};dependencies.__timers?.push(timer);return timer;},clearTimeout:(timer:any)=>{if(timer)timer.cleared=true;},setInterval:(fn:any)=>{interval=fn;return 1;},clearInterval(){},Event:class {},window:{setInterval:(fn:any)=>{interval=fn;return 1;},clearInterval(){},dispatchEvent(){},addEventListener(){},removeEventListener(){}},Date,document:{getElementById(){return null;},hidden:false,addEventListener(){},removeEventListener(){},...dependencies.__document}});
+  runInNewContext(js,{exports,require:req,AbortController,URLSearchParams,setTimeout:(fn:any,ms:number)=>{const timer={fn,ms,cleared:false};dependencies.__timers?.push(timer);return timer;},clearTimeout:(timer:any)=>{if(timer)timer.cleared=true;},Event:class {},window:{dispatchEvent(){},addEventListener(){},removeEventListener(){}},Date,document:{getElementById(){return null;},hidden:false,addEventListener(){},removeEventListener(){},...dependencies.__document}});
   return {exports,remount(){slots=[];effects=[];},poll(){interval?.();},dispose(){effects.forEach(e=>e?.cleanup?.());},render(fn:any,...args:any[]){i=0;pending=[];const out=fn(...args);const work=pending;pending=[];work.forEach(f=>f());return out;}};
 }
-const tick=async()=>{for(let i=0;i<5;i++)await Promise.resolve();};
+const tick=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
 
 // 页头的取数状态（status）收在状态标的弹层里，也算页面上看得到的内容
 function nodes(x:any):any[]{if(!x)return [];if(Array.isArray(x))return x.flatMap(nodes);if(typeof x!=='object')return [];return [x,...nodes(x.props?.children),...nodes(x.props?.actions),...nodes(x.props?.status)];}
@@ -53,7 +59,7 @@ test('收件箱标题和原消息正文跟随屏幕隐私设置',async()=>{
      '@/hooks/usePrivacyMode':{usePrivacyMode:()=>({on})},
      'react-router-dom':{useLocation:()=>({key:'inbox'}),useNavigationType:()=>'POP'},
      '@/lib/backend':{backend:{notify:async()=>data}},
-     '../lib/reminderTarget':{reminderTarget},'@/lib/notify':{formatInboxTime:()=>'',WEBHOOK_KINDS:[]},
+     '../lib/reminderTarget':{reminderTarget},'@/lib/notify':{formatInboxTime:()=>''},
    });
    h.render(h.exports.Inbox);await tick();const text=words(h.render(h.exports.Inbox));
    if(on) { assert.doesNotMatch(text,/23\.45|300 股/);assert.match(text,/••••/); }
@@ -161,7 +167,7 @@ test('短消息入口枚举全部 201 项并按 200 分批；清空不回退别�
 });
 test('实际收件箱：重试、驻留刷新、补读迟到不覆盖已读、刷新失败保留快照',async()=>{
  const reads:any[]=[],writes:any[]=[];
- const h=harness('../src/verticals/finance/pages/Inbox.tsx',{'react-router-dom':{useLocation:()=>({key:'inbox'}),useNavigationType:()=>'POP'},'@/lib/backend':{ApiError:Error,backend:{notify:()=>{const d=deferred();reads.push(d);return d.promise;},notifyAction:()=>{const d=deferred();writes.push(d);return d.promise;}}},'../lib/reminderTarget':{reminderTarget},'@/lib/notify':{formatInboxTime:()=>'',WEBHOOK_KINDS:[]}});
+ const h=harness('../src/verticals/finance/pages/Inbox.tsx',{'react-router-dom':{useLocation:()=>({key:'inbox'}),useNavigationType:()=>'POP'},'@/lib/backend':{ApiError:Error,backend:{notify:()=>{const d=deferred();reads.push(d);return d.promise;},notifyAction:()=>{const d=deferred();writes.push(d);return d.promise;}}},'../lib/reminderTarget':{reminderTarget},'@/lib/notify':{formatInboxTime:()=>''}});
  const render=()=>h.render(h.exports.Inbox);const button=(tree:any,label:string)=>nodes(tree).find(n=>n.type==='button'&&words(n)===label);let tree=render();reads[0].reject(Error('offline'));await tick();tree=render();assert.match(words(tree),/offline/);
  button(tree,'刷新消息 / 重试读取').props.onClick();reads[1].resolve(overview(1));await tick();tree=render();assert.match(words(tree),/合成提醒/);
  h.poll();reads[2].resolve(overview(1,'新增消息'));await tick();tree=render();assert.match(words(tree),/新增消息/);
@@ -171,7 +177,7 @@ test('实际收件箱：重试、驻留刷新、补读迟到不覆盖已读、�
 });
 test('慢 GET 跨三个轮询周期仍可落地；写入失效旧读后新读不被旧 finally 解锁',async()=>{
  const reads:any[]=[],writes:any[]=[];
- const h=harness('../src/verticals/finance/pages/Inbox.tsx',{'react-router-dom':{useLocation:()=>({key:'inbox'}),useNavigationType:()=>'POP'},'@/lib/backend':{ApiError:Error,backend:{notify:()=>{const d=deferred();reads.push(d);return d.promise;},notifyAction:()=>{const d=deferred();writes.push(d);return d.promise;}}},'../lib/reminderTarget':{reminderTarget},'@/lib/notify':{formatInboxTime:()=>'',WEBHOOK_KINDS:[]}});
+ const h=harness('../src/verticals/finance/pages/Inbox.tsx',{'react-router-dom':{useLocation:()=>({key:'inbox'}),useNavigationType:()=>'POP'},'@/lib/backend':{ApiError:Error,backend:{notify:()=>{const d=deferred();reads.push(d);return d.promise;},notifyAction:()=>{const d=deferred();writes.push(d);return d.promise;}}},'../lib/reminderTarget':{reminderTarget},'@/lib/notify':{formatInboxTime:()=>''}});
  const render=()=>h.render(h.exports.Inbox);render();h.poll();h.poll();h.poll();assert.equal(reads.length,1);
  reads[0].resolve(overview(1,'慢首屏成功'));await tick();let tree=render();assert.match(words(tree),/慢首屏成功/);
  h.poll();h.poll();h.poll();assert.equal(reads.length,2);
@@ -181,7 +187,7 @@ test('慢 GET 跨三个轮询周期仍可落地；写入失效旧读后新读不
 });
 test('首个 GET 永不返回时显式重试取消并替换；作废请求不阻止后续读取',async()=>{
  const reads:any[]=[],signals:AbortSignal[]=[];
- const h=harness('../src/verticals/finance/pages/Inbox.tsx',{'react-router-dom':{useLocation:()=>({key:'inbox'}),useNavigationType:()=>'POP'},'@/lib/backend':{ApiError:Error,backend:{notify:(signal:AbortSignal)=>{signals.push(signal);const d=deferred();reads.push(d);return d.promise;}}},'../lib/reminderTarget':{reminderTarget},'@/lib/notify':{formatInboxTime:()=>'',WEBHOOK_KINDS:[]}});
+ const h=harness('../src/verticals/finance/pages/Inbox.tsx',{'react-router-dom':{useLocation:()=>({key:'inbox'}),useNavigationType:()=>'POP'},'@/lib/backend':{ApiError:Error,backend:{notify:(signal:AbortSignal)=>{signals.push(signal);const d=deferred();reads.push(d);return d.promise;}}},'../lib/reminderTarget':{reminderTarget},'@/lib/notify':{formatInboxTime:()=>''}});
  const render=()=>h.render(h.exports.Inbox);let tree=render();h.poll();h.poll();h.poll();assert.equal(reads.length,1);
  nodes(tree).find(n=>n.type==='button'&&words(n)==='刷新消息 / 重试读取')!.props.onClick();assert.equal(reads.length,2);assert.equal(signals[0].aborted,true);
  // The first fake deliberately ignores cancellation and never resolves.
@@ -193,50 +199,63 @@ test('读取超过一分钟截止后显示超时，可在下一轮重新读取',
  const h=harness('../src/verticals/finance/pages/Inbox.tsx',{
   __timers:timers,'react-router-dom':{useLocation:()=>({key:'inbox'}),useNavigationType:()=>'POP'},
   '@/lib/backend':{ApiError:Error,backend:{notify:(signal:AbortSignal)=>{const d=deferred();signal.addEventListener('abort',()=>d.reject(signal.reason));reads.push(d);return d.promise;}}},
-  '../lib/reminderTarget':{reminderTarget},'@/lib/notify':{formatInboxTime:()=>'',WEBHOOK_KINDS:[]},
+  '../lib/reminderTarget':{reminderTarget},'@/lib/notify':{formatInboxTime:()=>''},
  });
  const render=()=>h.render(h.exports.Inbox);render();const deadline=timers.find(t=>t.ms===60000);assert.ok(deadline);deadline.fn();await tick();let tree=render();assert.match(words(tree),/消息读取超时/);assert.equal(deadline.cleared,true);
  h.poll();reads[1].resolve(overview(0,'截止后恢复'));await tick();tree=render();assert.match(words(tree),/截止后恢复/);assert.doesNotMatch(words(tree),/消息读取超时/);h.dispose();
 });
 test('指定辩论只查询 A；拒绝 B，不启动也不查同股列表',async()=>{
  const calls:string[]=[];const jobs:any[]=[];
- const h=harness('../src/verticals/finance/pages/HistoricalDebate.tsx',{'../lib/pollLoop':{pollWhileVisible:(tick:any)=>{const ctrl=new AbortController();void tick(ctrl.signal);return ()=>ctrl.abort();}},'../lib/backend':{backend:{backgroundJob:(id:string)=>{calls.push(id);const d=deferred();jobs.push(d);return d.promise;}}}});
- const props={id:'A',symbol:'600000'};h.render(h.exports.HistoricalDebate,props);jobs[0].resolve({id:'B',key:'debate:600000'});await tick();const tree=h.render(h.exports.HistoricalDebate,props);assert.match(words(tree),/不匹配/);assert.deepEqual(calls,['A']);h.dispose();
+ const h=harness('../src/verticals/finance/pages/HistoricalDebate.tsx',{'../lib/pollLoop':{pollWhileVisible:(tick:any,_every:number,o:any)=>{const ctrl=new AbortController();tick(ctrl.signal).catch(o.onFail);return ()=>ctrl.abort();}},'../lib/backend':{backend:{backgroundJob:(id:string)=>{calls.push(id);const d=deferred();jobs.push(d);return d.promise;}}}});
+ const props={id:'A',symbol:'600000'};h.render(h.exports.HistoricalDebate,props);jobs[0].resolve({id:'B',key:'debate:600000'});await tick();const tree=h.render(h.exports.HistoricalDebate,props);assert.match(words(tree),/和股票对不上，没有打开别的场次/);assert.deepEqual(calls,['A']);h.dispose();
 });
 test('提醒返回焦点绑定原历史项且只消费一次；成功补读保留操作错误',async()=>{
  const reads:any[]=[],writes:any[]=[],focused:string[]=[];let key='inbox',navigation='POP';
- const h=harness('../src/verticals/finance/pages/Inbox.tsx',{'react-router-dom':{Link:'a',useLocation:()=>({key}),useNavigationType:()=>navigation},__document:{getElementById:(id:string)=>({focus:()=>focused.push(id)})},'@/lib/backend':{ApiError:Error,backend:{notify:()=>{const d=deferred();reads.push(d);return d.promise;},notifyAction:()=>{const d=deferred();writes.push(d);return d.promise;}}},'../lib/reminderTarget':{reminderTarget},'@/lib/notify':{formatInboxTime:()=>'',WEBHOOK_KINDS:[]}});
+ const h=harness('../src/verticals/finance/pages/Inbox.tsx',{'react-router-dom':{Link:'a',useLocation:()=>({key}),useNavigationType:()=>navigation},__document:{getElementById:(id:string)=>({focus:()=>focused.push(id)})},'@/lib/backend':{ApiError:Error,backend:{notify:()=>{const d=deferred();reads.push(d);return d.promise;},notifyAction:()=>{const d=deferred();writes.push(d);return d.promise;}}},'../lib/reminderTarget':{reminderTarget},'@/lib/notify':{formatInboxTime:()=>''}});
  const data=overview(1);Object.assign(data.inbox.items[0],{link:'/shortline?date=2026-11-16&reminder=close'});const render=()=>h.render(h.exports.Inbox);render();reads[0].resolve(data);await tick();let tree=render();nodes(tree).find(n=>n.type==='button'&&words(n)==='标为已读').props.onClick();writes[0].reject(Error('operation failed'));await tick();reads[1].resolve(data);await tick();tree=render();assert.match(words(tree),/operation failed/);
  const messageLink=nodes(tree).find(n=>n.type==='a'&&n.props['aria-label']==='打开：合成提醒');messageLink.props.onClick();
  const returns:any[]=[];const shortline=harness('../src/verticals/finance/pages/Shortline.tsx',{'react-router-dom':{useLocation:()=>({state:messageLink.props.state}),useSearchParams:()=>[new URLSearchParams(messageLink.props.to.split('?')[1])],useNavigate:()=>((target:any)=>returns.push(target))}});
  const destination=shortline.render(shortline.exports.Shortline);nodes(destination).find(n=>n.type==='button'&&words(n)==='返回提醒')!.props.onClick();assert.deepEqual(returns,[-1]);shortline.dispose();
  h.dispose();h.remount();render();reads[2].resolve(data);await tick();render();assert.deepEqual(focused,['message-m']);h.dispose();h.remount();key='other';navigation='PUSH';render();reads[3].resolve(data);await tick();render();assert.deepEqual(focused,['message-m']);h.dispose();
 });
-test('日历事件失败不遮挡到期提示；换范围失败不显示旧时间轴；旧响应不覆盖',async()=>{
- const events:any[]=[],verdicts:any[]=[];
- const h=harness('../src/verticals/finance/pages/Calendar.tsx',{'@/lib/backend':{ApiError:Error,backend:{calendar:()=>{const d=deferred();events.push(d);return d.promise;},verdicts:()=>{const d=deferred();verdicts.push(d);return d.promise;}}},'@/lib/calendar':calendar,'@/lib/storage':{storageGet:()=>null,storageSet(){}}});
- const render=()=>h.render(h.exports.Calendar);render();const verdict={generated_at:'now',today:'2026-11-17',due:[{id:'c1'}],judged:[],calibration:[],gaps:[]};verdicts[0].resolve(verdict);events[0].reject(Error('company offline'));await tick();let tree=render();assert.match(words(tree),/1\s*条观察条件到期/);assert.ok(nodes(tree).find(n=>n.props?.to==='/observations?due=1'),'到期的观察条件去观察条件页判定');assert.match(words(tree),/company offline/);
- const toggle=nodes(tree).find(n=>n.props?.label==='看多少天');toggle.props.onChange('7');render();events[1].resolve({window:{days:7,from:'2026-11-17',to:'2026-11-24'},symbols:[],events:[],overdue:[],gaps:[]});await tick();tree=render();assert.match(words(tree),/2026-11-24/);
- nodes(tree).find(n=>n.props?.label==='看多少天').props.onChange('90');render();events[2].reject(Error('90 failed'));await tick();tree=render();assert.doesNotMatch(words(tree),/2026-11-24/);assert.match(words(tree),/1\s*条观察条件到期/);
- nodes(tree).find(n=>n.props?.label==='看多少天').props.onChange('7');tree=render();nodes(tree).find(n=>n.props?.label==='看多少天').props.onChange('30');render();
- events[4].resolve({window:{days:30,from:'2026-11-17',to:'2026-12-17'},symbols:[],events:[],overdue:[],gaps:[]});await tick();events[3].resolve({window:{days:7,from:'2026-11-17',to:'2026-11-24'},symbols:[],events:[],overdue:[],gaps:[]});await tick();tree=render();assert.match(words(tree),/2026-12-17/);assert.doesNotMatch(words(tree),/2026-11-24/);h.dispose();
+// 日历走统一查询层：天数不同就是不同的查询，旧响应落在自己的键下；这里按天数摆各自的查询状态
+const calendarHarness=(reads:Record<number,any>)=>{
+ const asked:number[]=[],verdicts:any[]=[],forced:number[]=[];
+ const h=harness('../src/verticals/finance/pages/Calendar.tsx',{
+  '@tanstack/react-query':{useQueryClient:()=>({}),useQuery:(q:any)=>{if(asked.at(-1)!==q.days)asked.push(q.days);return {data:undefined,isError:false,isFetching:false,error:null,...reads[q.days]};}},
+  '@/lib/query/personal':{calendarQuery:(days:number)=>({days})},
+  '@/lib/query/cached':{forceFetch:async(_client:any,q:any)=>{forced.push(q.days);}},
+  '@/lib/backend':{backend:{verdicts:()=>{const d=deferred();verdicts.push(d);return d.promise;}}},'@/lib/calendar':calendar,'@/lib/storage':{storageGet:()=>null,storageSet(){}}});
+ const render=()=>h.render(h.exports.Calendar);
+ const pick=(days:string)=>{nodes(render()).find(n=>n.props?.label==='看多少天')!.props.onChange(days);return render();};
+ return {h,render,pick,asked,verdicts,forced};
+};
+const range=(days:number,to:string)=>({data:{window:{days,from:'2026-11-17',to},generated_at:'2026-11-17T02:00:00Z',symbols:[],events:[],overdue:[],gaps:[]}});
+test('日历事件失败不遮挡到期提示；换范围失败不显示旧时间轴',async()=>{
+ const reads:Record<number,any>={30:{isError:true,error:Error('company offline')},7:range(7,'2026-11-24'),90:{isError:true,error:Error('90 failed')}};
+ const {h,render,pick,verdicts}=calendarHarness(reads);
+ render();verdicts[0].resolve({generated_at:'now',today:'2026-11-17',due:[{id:'c1'}],judged:[],calibration:[],gaps:[]});await tick();
+ let tree=render();assert.match(words(tree),/1\s*条观察条件到期/);assert.ok(nodes(tree).find(n=>n.props?.to==='/observations?due=1'),'到期的观察条件去观察条件页判定');assert.match(words(tree),/company offline/);
+ tree=pick('7');assert.match(words(tree),/2026-11-24/);
+ tree=pick('90');assert.match(words(tree),/90 failed/);assert.doesNotMatch(words(tree),/2026-11-24/);assert.match(words(tree),/1\s*条观察条件到期/);
+ h.dispose();
 });
-test('日历里不再判定：没有判定按钮，换范围只重取日历、不重取到期条件；倒序旧响应不废掉当前日历',async()=>{
- const calls:any[]=[],verdictReads:any[]=[];
- const h=harness('../src/verticals/finance/pages/Calendar.tsx',{'@/lib/backend':{ApiError:Error,backend:{calendar:(opts:any)=>{const d=deferred();calls.push({days:opts.days,...d});return d.promise;},verdicts:()=>{const d=deferred();verdictReads.push(d);return d.promise;}}},'@/lib/calendar':calendar,'@/lib/storage':{storageGet:()=>null,storageSet(){}}});
- const render=()=>h.render(h.exports.Calendar);let tree=render();
+test('日历里不再判定：没有判定按钮，换范围只重取日历、不重取到期条件；重新取数两样都重取',async()=>{
+ const {h,render,pick,asked,verdicts,forced}=calendarHarness({30:{isFetching:true},7:range(7,'2026-11-24')});
+ let tree=render();
  assert.equal(nodes(tree).filter(n=>typeof n.props?.onChanged==='function').length,0,'判定在观察条件页');
- nodes(tree).find(n=>n.props?.label==='看多少天')!.props.onChange('7');render();
- assert.deepEqual(calls.map(c=>c.days),[30,7]);assert.equal(verdictReads.length,1);
- const result=(days:number,to:string)=>({window:{days,from:'2026-11-17',to},symbols:[],events:[],overdue:[],gaps:[]});
- calls[1].resolve(result(7,'2026-11-24'));await tick();calls[0].resolve(result(30,'2026-12-17'));await tick();tree=render();
- assert.match(words(tree),/2026-11-24/);assert.doesNotMatch(words(tree),/2026-12-17|正在取数/);
+ assert.match(words(tree),/正在取数/);
+ tree=pick('7');
+ assert.deepEqual(asked,[30,7]);assert.equal(verdicts.length,1);
+ assert.match(words(tree),/2026-11-24/);assert.doesNotMatch(words(tree),/正在取数/);
+ nodes(tree).find(n=>n.props?.label==='重新取数')!.props.onClick();
+ assert.deepEqual(forced,[7]);assert.equal(verdicts.length,2);
  h.dispose();
 });
 test('真实渲染：历史 A 成果；判据刷新失败保留快照且禁写',async()=>withRenderer(async r=>{
  const {HistoricalDebateResult}=await r.load('/src/verticals/finance/pages/HistoricalDebate.tsx');const {VerdictPanel}=await r.load('/src/verticals/finance/components/ui/VerdictPanel.tsx');const {MemoryRouter}=await r.load('react-router-dom');
  const render=(component:any,props:any)=>r.html(()=>createElement(MemoryRouter,null,createElement(component,props)),{});
- const html=render(HistoricalDebateResult,{job:{id:'A',key:'debate:600000',title:'旧轮 A',status:'completed',events:[{event:{type:'done',state:{stages:[{id:'bull',label:'多方',text:'仅 A 的成果',status:'done'}]}}}]}});assert.match(textOf(html),/仅 A 的成果/);assert.match(textOf(html),/无法可靠关联/);
+ const html=render(HistoricalDebateResult,{job:{id:'A',key:'debate:600000',title:'旧轮 A',status:'completed',events:[{event:{type:'done',state:{stages:[{id:'bull',label:'多方',text:'仅 A 的成果',status:'done'}]}}}]}});assert.match(textOf(html),/仅 A 的成果/);assert.match(textOf(html),/研究记录里没找到这一场，下面是后台跑出来的内容/);assert.doesNotMatch(textOf(html),/任务 ID|归档/);
  const data={generated_at:'2026-11-17T00:00:00Z',today:'2026-11-17',due:[],judged:[],calibration:[],gaps:[]};const stale=render(VerdictPanel,{data,error:'offline',onChanged(){}});assert.match(stale,/<fieldset disabled/);assert.match(textOf(stale),/判据快照 11-1[67] \d{2}:\d{2}/);assert.match(stale,/title="2026-11-17T00:00:00Z"/);assert.match(textOf(stale),/未更新/);
 }));
 

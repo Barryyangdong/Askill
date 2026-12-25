@@ -40,6 +40,8 @@ export type LimitState = "up" | "down" | null;
 /** 此刻在不在涨停价 / 跌停价上 */
 export function limitStateOf(q: Pick<MarketQuote, "symbol" | "name" | "price" | "last_close" | "limit_up" | "limit_down">): LimitState {
   if (q.price === null || !(q.price > 0)) return null;
+  // 注册制新股上市头几天没有涨跌幅限制，源站把涨跌停价给成 -1：没有涨停、跌停这回事
+  if ((q.limit_up ?? 1) <= 0 || (q.limit_down ?? 1) <= 0) return null;
   const code = q.symbol.slice(2);
   const prev = q.last_close;
   const up = q.limit_up ?? (prev !== null && prev > 0 ? round2(prev * (1 + limitRate(code, q.name))) : null);
@@ -229,7 +231,14 @@ export function themeHistory(u: Universe, days: readonly PanelDay[], cfg: WatchC
   return out;
 }
 
-export interface ThemeStat extends ThemeAgg { persist: number; grade: number; grade_label: string; prev_grade: number | null; grade_change: number | null }
+export interface ThemeStat extends ThemeAgg { persist: number; grade: number; grade_label: string; prev_grade: number | null; grade_change: number | null; /** 按地区、按政策口号圈的大名单，见 isWideTheme */ wide?: true }
+
+/**
+ * 按地区、按政策口号圈出来的大名单（粤港澳自贸区 481 只、乡村振兴 411 只）：里面的票互不相干，涨停多只是因为名单大，
+ * 全市场 24 只涨停的上午它也能到「强势」（2026-12-25）。不拿它当主线。
+ */
+export const isWideTheme = (name: string, cfg: Pick<WatchConfig["grades"], "wide_names">): boolean => cfg.wide_names.some((w) => name.includes(w));
+export const notWide = <T extends { wide?: boolean }>(stats: readonly T[]): T[] => stats.filter((s) => !s.wide);
 
 /** 今日实时等级：持续天数接着昨日的往下数（昨日没有历史时从今天数起） */
 export function withGrades(aggs: readonly ThemeAgg[], prev: ReadonlyMap<string, ThemeDay> | null, cfg: WatchConfig["grades"]): ThemeStat[] {
@@ -237,7 +246,7 @@ export function withGrades(aggs: readonly ThemeAgg[], prev: ReadonlyMap<string, 
     const p = prev?.get(a.code) ?? null;
     const persist = a.limit_up >= cfg.persist_min_limit_up ? (p?.persist ?? 0) + 1 : 0;
     const g = gradeOf(a.limit_up, a.highest, persist, cfg);
-    return { ...a, persist, grade: g.grade, grade_label: g.label, prev_grade: p?.grade ?? null, grade_change: p ? g.grade - p.grade : null };
+    return { ...a, persist, grade: g.grade, grade_label: g.label, prev_grade: p?.grade ?? null, grade_change: p ? g.grade - p.grade : null, ...(isWideTheme(a.name, cfg) ? { wide: true as const } : {}) };
   });
 }
 
@@ -246,6 +255,24 @@ export function mainlineOf<T extends { level: number; grade: number; limit_up: n
   const order = (a: T, b: T) => b.grade - a.grade || b.limit_up - a.limit_up || (b.pct ?? -99) - (a.pct ?? -99) || a.code.localeCompare(b.code);
   const main = l2.filter((s) => s.grade >= cfg.mainline_min_grade).sort(order);
   return main.length ? main : l2.filter((s) => s.limit_up > 0).sort(order).slice(0, cfg.mainline_fallback_top);
+}
+
+/** 涨停股有这么多已经在前面某个题材里，就算同一批 */
+const SAME_BATCH = 0.7;
+export interface SameBatch<T> { theme: T; /** 并到它名下的题材 */ same: string[] }
+/**
+ * 一小撮涨停股常常同时挂在好几个题材下面（2026-12-24 的汽车零部件概念、汽车零部件、低空经济，龙一都是同一只）：
+ * 按给的先后挑 top 个，涨停股大半已经在前面某个题材里的只把名字并过去，不再单占一行。
+ */
+export function mergeSameBatch<T extends { name: string }>(ordered: readonly T[], limitUps: (theme: T) => readonly string[], top: number): SameBatch<T>[] {
+  const out: (SameBatch<T> & { stocks: ReadonlySet<string> })[] = [];
+  for (const theme of ordered) {
+    const mine = limitUps(theme);
+    const host = mine.length ? out.find((o) => mine.filter((x) => o.stocks.has(x)).length >= mine.length * SAME_BATCH) : undefined;
+    if (host) host.same.push(theme.name);
+    else if (out.length < top) out.push({ theme, same: [], stocks: new Set(mine) });
+  }
+  return out.map(({ theme, same }) => ({ theme, same }));
 }
 
 // ---------------------------------------------------------------- 成分股与地位
@@ -328,8 +355,11 @@ const denseRank = <T>(xs: readonly T[], key: (x: T) => number): Map<T, number> =
   const pos = new Map(sorted.map((v, i) => [v, i + 1]));
   return new Map(xs.map((x) => [x, pos.get(key(x))!]));
 };
-export function strongestThemes<T extends { level: number; priced: number; limit_up: number; pct: number | null; code: string }>(stats: readonly T[], top: number): StrongTheme<T>[] {
-  const xs = stats.filter((s) => s.level === 2 && s.priced >= 4 && s.pct !== null && s.limit_up > 0);
+/** 给人看的「最强」至少要有 2 只涨停：只有一只涨停的题材，涨幅排得再靠前也只是个股行情（2026-12-25 午间「保险概念」1 只涨停排到第三） */
+export const STRONG_MIN_LIMIT_UPS = 2;
+/** min：涨停不到这么多只的先不排；一个都不够时（刚开盘）照旧全排。开仓打分和回测用的那一份不传 */
+export function strongestThemes<T extends { level: number; priced: number; limit_up: number; pct: number | null; code: string }>(stats: readonly T[], top: number, min = 1): StrongTheme<T>[] {
+  const all = stats.filter((s) => s.level === 2 && s.priced >= 4 && s.pct !== null && s.limit_up > 0), enough = all.filter((s) => s.limit_up >= min), xs = enough.length ? enough : all;
   const rz = denseRank(xs, (x) => x.limit_up), rp = denseRank(xs, (x) => x.pct!);
   return xs.map((theme) => ({ theme, rank_limit_up: rz.get(theme)!, rank_pct: rp.get(theme)!, score: rz.get(theme)! + rp.get(theme)! }))
     .sort((a, b) => a.score - b.score || b.theme.limit_up - a.theme.limit_up || b.theme.pct! - a.theme.pct! || a.theme.code.localeCompare(b.theme.code))
@@ -347,10 +377,10 @@ export function divergentThemes<T extends { code: string; up: number; down: numb
 
 // ---------------------------------------------------------------- 一只票的所属题材
 
-/** 一只票所在的题材里挑一个当「所属题材」：二级题材里等级最高的（并列取涨停家数多的、再取加权涨幅高的）；没有二级题材时用一级 */
+/** 一只票所在的题材里挑一个当「所属题材」：二级题材里等级最高的（并列取涨停家数多的、再取加权涨幅高的），按地区、政策圈的大名单排最后；没有二级题材时用一级 */
 export function mainThemeOf(codes: readonly string[], by: ReadonlyMap<string, ThemeStat>): { main: ThemeStat | null; others: ThemeStat[] } {
   const xs = codes.flatMap((c) => { const s = by.get(c); return s ? [s] : []; });
-  const order = (a: ThemeStat, b: ThemeStat) => b.grade - a.grade || b.limit_up - a.limit_up || (b.pct ?? -99) - (a.pct ?? -99) || a.code.localeCompare(b.code);
+  const order = (a: ThemeStat, b: ThemeStat) => Number(!!a.wide) - Number(!!b.wide) || b.grade - a.grade || b.limit_up - a.limit_up || (b.pct ?? -99) - (a.pct ?? -99) || a.code.localeCompare(b.code);
   const l2 = xs.filter((s) => s.level === 2).sort(order), l1 = xs.filter((s) => s.level === 1).sort(order);
   const main = l2[0] ?? l1[0] ?? null;
   return { main, others: [...l2, ...l1].filter((s) => s !== main) };

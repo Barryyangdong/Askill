@@ -44,9 +44,9 @@ export function DebateObservation({symbol,session,point,watch,open,initial}:{sym
   const automatic=mode!=="text" && rule;
   return <div className="text-caption text-2">
     {linked.length>0 && <div className="flex flex-wrap gap-3 py-1">{linked.map((r,i)=><Link className="underline underline-offset-2" key={r.id} to={`/observations?id=${encodeURIComponent(r.id)}`}>
-      v{linked.length-i} · {r.status==="pending"&&r.first_hit?"已触达待复核":verdictLabel(r.type,r.status)} · {String(r.judged_at||r.due||"未设日期")} ↗
+      {linked.length>1?`第 ${linked.length-i} 版 · `:"已加进观察条件 · "}{r.status==="pending"&&r.first_hit?"已触达待复核":verdictLabel(r.type,r.status)} · {String(r.judged_at||r.due||"未设日期")}
     </Link>)}</div>}
-    {open && (saved ? <Link to={`/observations?id=${encodeURIComponent(saved)}`} className="underline">观察已保存 · 查看核验记录 →</Link> :
+    {open && (saved ? <Link to={`/observations?id=${encodeURIComponent(saved)}`} className="underline">已加进观察条件，去看看</Link> :
       <form className="mt-2 grid gap-2 rounded-lg bg-layer p-3 sm:grid-cols-2" onSubmit={async event=>{
         event.preventDefault();
         if(writing.current||!statement.trim()||!due||!source||ledger.isError||ledger.data?.issues?.criterion?.length)return;
@@ -60,19 +60,19 @@ export function DebateObservation({symbol,session,point,watch,open,initial}:{sym
         }catch(e){setError(e instanceof Error?e.message:"保存失败，请重试");}
         finally{writing.current=false;setBusy(false);}
       }}>
-        <p className="sm:col-span-2">核对本轮观察点 · {watch.ev.length} 条引用 · {symbol}</p>
+        <p className="sm:col-span-2">这一条是辩论写的，保存前可以改成自己的话 · {symbol}</p>
         <textarea aria-label="观察点" required maxLength={1000} className={`${control} sm:col-span-2`} value={statement} onChange={e=>setStatement(e.target.value)}/>
         <label>指标<input maxLength={80} value={metric} className={control} onChange={e=>setMetric(e.target.value)}/></label>
         <label>判定标准<input maxLength={120} value={threshold} className={control} onChange={e=>setThreshold(e.target.value)}/></label>
         <label>条件满足时<select className={control} value={side} onChange={e=>setSide(e.target.value as VerdictWatch["favors"])}>
           {["neutral","pro","con"].map(s=><option key={s} value={s}>{favorLabel(s)}</option>)}
         </select></label>
-        <label>复核日 · 默认下一工作日<input required type="date" min={beijingDay()} value={due} className={control} onChange={e=>setDue(e.target.value)}/></label>
-        {rule?<label>可核对 {ruleText(rule)}<select className={control} value={mode} onChange={e=>setMode(e.target.value as ObsMode|"text")}>
-          <option value="text">仅人工记录</option>{Object.entries(OBS_MODES).map(([v,l])=><option key={v} value={v}>{l}</option>)}
-        </select></label>:<p>当前指标或阈值无法逐笔核对，保留原文供人工复核。</p>}
+        <label>复核日 · 默认下一个工作日<input required type="date" min={beijingDay()} value={due} className={control} onChange={e=>setDue(e.target.value)}/></label>
+        {rule?<label>盘中帮你盯 · {ruleText(rule)}<select className={control} value={mode} onChange={e=>setMode(e.target.value as ObsMode|"text")}>
+          <option value="text">不用，只记下来</option>{Object.entries(OBS_MODES).map(([v,l])=><option key={v} value={v}>{l}</option>)}
+        </select></label>:<p>这一条盘中没法自动盯，先记下来，到日子自己回来看。</p>}
         <Button type="submit" size="sm" variant="primary" disabled={busy||!statement.trim()||!source||ledger.isError||!!ledger.data?.issues?.criterion?.length}>{busy?"保存中…":prior?"保存新版本，保留旧条件":"确认建立观察条件"}</Button>
-        {(!source||ledger.isError||!!ledger.data?.issues?.criterion?.length)&&<p role="status" className="sm:col-span-2">尚未核实本场归档或观察记录。<button type="button" className="underline" onClick={()=>void ledger.refetch()}>重新核对</button></p>}
+        {(!source||ledger.isError||!!ledger.data?.issues?.criterion?.length)&&<p role="status" className="sm:col-span-2">还没读到这一场的记录，暂时存不了。<button type="button" className="underline" onClick={()=>void ledger.refetch()}>再读一次</button></p>}
         {error&&<p className="sm:col-span-2 text-warn" role="alert">{error}</p>}
       </form>)}
   </div>;

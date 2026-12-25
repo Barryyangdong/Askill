@@ -17,6 +17,7 @@ import { ReviewTab } from "@/shortline/ReviewTab";
 import { WeeklyReviewTab } from "@/shortline/WeeklyReviewTab";
 import { StatsFeed, prefetchStats } from "@/shortline/StatsFeed";
 import { shortlinePageQuery } from "@/shortline/api";
+import { prefetchLineDays } from "@/shortline/themeLineData";
 import { PageActionSlotContext } from "@/shortline/pageActionSlot";
 import { rhythmQuery } from "@/components/ReviewSentimentRhythm";
 import { dailyMarketQuery } from "@/lib/dailyReviewData";
@@ -33,13 +34,13 @@ type Section = "today" | "themes" | "review" | "weekly" | "verify";
 type Tab = Section | "weekreview" | "market-report" | "history" | "samples" | "structure";
 
 const REPORTS: PageTab<Tab>[] = [
-  { key: "review", label: "日报" }, { key: "weekreview", label: "周报" },
+  { key: "review", label: "日报" }, { key: "weekreview", label: "周报" }, { key: "verify", label: "明日验证" },
 ];
 /** 历史与统计：四个旧分页合成一条信息流（StatsFeed），旧地址各自滚到那一章 */
 const STATISTICS: Tab[] = ["weekly", "history", "samples", "structure"];
 /** 已删掉的分页：旧链接换到现在承接它的分页（市场解读 → 日报） */
 const MOVED: Record<string, Tab> = { "market-report": "review" };
-const isTab = (v: string | undefined): v is Tab => v === "today" || v === "themes" || v === "verify"
+const isTab = (v: string | undefined): v is Tab => v === "today" || v === "themes"
   || REPORTS.some(option => option.key === v) || STATISTICS.includes(v as Tab);
 
 /**
@@ -57,6 +58,7 @@ export function prefetchReview(client: QueryClient) {
   for (const [query, ids] of [["shortline_facts", ["facts"]], ["shortline_themes", ["themes", "firstboard"]], ["shortline_cycle", ["cycle"]], ["shortline_ladder", ["ladder"]]] as const) {
     void client.prefetchQuery(shortlinePageQuery.options({ query, ids: [...ids], date: day }));
   }
+  void prefetchLineDays(client, day);
   void client.prefetchQuery(rhythmQuery.options(day));
 }
 
@@ -167,8 +169,8 @@ function ReviewWorkspace() {
       <ImmersiveEntry primary route={STATS_ROUTE} group="历史与统计" description="历史与统计看板（全屏）"
         title="全屏看板：总览 / 近 5 天 / 情绪历史 / 涨停样本 / 结构变化 5 个场景，←/→ 切换，空格自动巡航" />
     </ToolbarGroup>}
-    {/* AI 解读（日报 / 周报 / 次日验证）的主操作「让 AI 复盘」「写周报」画到这里（shortline/pageActionSlot.tsx） */}
-    {(reports || tab === "verify") && <div ref={setActionSlot} className="toolbar-group review-run-slot" style={{ gap: 10 }} />}
+    {/* AI 解读（日报 / 周报 / 明日验证）的主操作「让 AI 复盘」「写周报」画到这里（shortline/pageActionSlot.tsx） */}
+    {reports && <div ref={setActionSlot} className="toolbar-group review-run-slot" style={{ gap: 10 }} />}
   </>;
 
   return (
@@ -204,18 +206,18 @@ function ReviewWorkspace() {
         </div>
       )}
 
-      <PageActionSlotContext.Provider value={reports || tab === "verify" ? actionSlot : null}>
+      <PageActionSlotContext.Provider value={reports ? actionSlot : null}>
       {bad ? <BadDay why={bad} onReset={date ? resetDay : null} />
         : noDay ? <p role="status" className="panel p-6 text-body text-2">没拿到复盘日（{noDay}），先不取数。在顶栏交易日条上选一个日期再看，或点右上角刷新重试。</p>
         : tab === "today" && marketReady ? <ReviewBoard actions={stickyCustomize} panelLayout={studio.layout} heading={reviewSlot}
             context={ctx} day={day} date={date} recentDay={defaultDay ?? (date ? td.latest : day)} mode={live ? "live" : "close"} panels={panels}
-            onThemes={tag => pickTab("themes", false, tag)} onVerify={() => pickTab("verify", true)} comparisonSlot={comparisonSlot} />
+            onThemes={tag => pickTab("themes", false, tag)} onVerify={() => pickTab("verify", true)} onTab={stop => pickTab(stop)} comparisonSlot={comparisonSlot} />
         : !viewProps ? <p role="status" className="panel p-6 text-body text-3">正在确定复盘日…</p>
         : tab === "themes" ? <ThemeWorkspace panelLayout={studio.layout} key={day} {...viewProps} />
         : tab === "review" ? <ReviewTab key={day} {...viewProps} />
         : tab === "weekreview" ? <WeeklyReviewTab key={day} {...viewProps} />
         : statistics ? <StatsFeed actions={stickyCustomize} panelLayout={studio.layout} key={day} {...viewProps} chapter={tab as StatsChapterId} onChapter={pickChapter} />
-        : tab === "verify" ? <ReviewTab key={day} {...viewProps} jumpToPlan focusPlan={Boolean(location.state?.focusVerifyPlan)} />
+        : tab === "verify" ? <ReviewTab key={day} {...viewProps} verifyFirst focusPlan={Boolean(location.state?.focusVerifyPlan)} />
         : null}
       </PageActionSlotContext.Provider>
 

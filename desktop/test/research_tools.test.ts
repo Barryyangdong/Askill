@@ -53,7 +53,7 @@ test("AI 工具同时说明两类回测，区分当前页面和选中个股，�
       createElement(AiPageProvider, null, createElement(Toolbox, {source: "header", close: () => {}}))), {});
     const html = render("/workbench?symbol=600241");
     const t = textOf(html);
-    for (const word of ["多空辩论", "深度研究", "换一只", "战法回测", "程序计算", "AI 回测", "带入 600241", "问问游资", "AI 复盘", "任务进度", "研究记录"]) {
+    for (const word of ["多空辩论", "深度研究", "换一只", "战法回测", "程序计算", "AI 回测", "带入 600241", "问问游资", "AI 复盘", "任务中心", "研究记录"]) {
       assert.ok(t.includes(word), word);
     }
     assert.match(html, /aria-labelledby="tb-title"/);

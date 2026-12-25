@@ -1,9 +1,10 @@
 import { fetchEndpoint, ledgerList, ledgerReplace, ledgerUpsert, ServiceError, type ServiceContext } from "../service.ts";
-import { localNotice } from "../notify.ts";
+import { alertNotices } from "../notify.ts";
 import { wquotesOf, type WQuote } from "./shortline/watch.ts";
 import { registerView } from "../views.ts";
 import { coordination } from "../coordination.ts";
 import { dateFormat } from "../intl_cache.ts";
+import { cnQuoteCode } from "./market_symbol.ts";
 import { declareDocKind, declareStreamKind, userStore } from "../user_store.ts";
 
 // 都在数据目录本身:observation-checks.json、observation-notices.json、observation-events.jsonl
@@ -74,18 +75,24 @@ async function deliverPending(ctx:ServiceContext,pending:PendingNotice[]) {
     const record=records.find(r=>r.id===item.id);
     if(record && (item.touch ? record.status==="pending" && record.statement===item.statement && (record.first_hit as FirstHit|undefined)?.quote_time===item.touch :
         record.verdict_note===item.reason&&["met","broken"].includes(String(record.status)))) {
-      await localNotice(ctx.dataRoot,{id:`criterion-${item.id}${item.touch?`-${item.touch}`:item.close?"-close":""}`,job:"observation",job_label:"观察条件",title:`${item.symbol} · ${item.touch?"首次触达":item.close?"收盘核验":"条件命中"}`,lines:[item.statement,item.reason],link:`/observations?id=${encodeURIComponent(item.id)}`});
+      // 进收件箱,并发到自己接上的去处(微信、群机器人、系统通知);同一个编号只发一次
+      await alertNotices(ctx,[{id:`criterion-${item.id}${item.touch?`-${item.touch}`:item.close?"-close":""}`,job:"observation",job_label:"观察条件",title:`${item.symbol} · ${item.touch?"首次触达":item.close?"收盘核验":"条件命中"}`,lines:[item.statement,item.reason],link:`/observations?id=${encodeURIComponent(item.id)}`}]);
     }
     // An unapplied or edited verdict must not produce a stale notification.
     pending.splice(pending.indexOf(item),1);await writeDoc(ctx.dataRoot,NOTICES,pending);
   }
+}
+async function fetchQuotes(ctx:ServiceContext,codes:string[],signal:AbortSignal):Promise<Map<string,WQuote>> {
+  const envs:unknown[]=[];
+  for(let i=0;i<codes.length;i+=50){const r=await fetchEndpoint(ctx,{endpoint:"tx_quotes_batch",args:{codes:codes.slice(i,i+50).map(cnQuoteCode)},consistency:{mode:"fresh"},signal});envs.push(r.envelope);}
+  return wquotesOf(envs);
 }
 /**
  * 同一数据目录同时只评估一轮:待投递提醒(observation-notices)和核验结果(observation-checks)在整轮(跨多次取数 await)
  * 里按内存副本读改写,两个进程(或同进程两次调用)交错就会互相覆盖。用占位 observation-eval(范围是这个数据目录)标记谁在跑,
  * 拿不到 = 别处正在评估,这一轮跳过。这两份只有评估这一处写,所以占着时整份写回。
  */
-export async function evaluateObservations(ctx:ServiceContext,signal:AbortSignal) {
+export async function evaluateObservations(ctx:ServiceContext,signal:AbortSignal,fetch:typeof fetchQuotes=fetchQuotes) {
   const release=await coordination(ctx.dataRoot).tryHold("observation-eval");
   if(!release)return;
   try {
@@ -93,10 +100,7 @@ export async function evaluateObservations(ctx:ServiceContext,signal:AbortSignal
     await deliverPending(ctx,pending);
     const records=((await ledgerList(ctx,"criterion")).criterion??[]).filter(r=>r.status==="pending"&&r.rule&&/^\d{6}$/.test(String(r.symbol??"")));
     if(!records.length)return;
-    const codes=[...new Set(records.map(r=>String(r.symbol)))];
-    const envs:unknown[]=[];
-    for(let i=0;i<codes.length;i+=50){const r=await fetchEndpoint(ctx,{endpoint:"tx_quotes_batch",args:{codes:codes.slice(i,i+50)},consistency:{mode:"fresh"},signal});envs.push(r.envelope);}
-    const quotes=wquotesOf(envs);const now=new Date();const date=dateFormat("en-CA",{timeZone:"Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
+    const quotes=await fetch(ctx,[...new Set(records.map(r=>String(r.symbol)))],signal);const now=new Date();const date=dateFormat("en-CA",{timeZone:"Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
     const checks=await readDoc<Record<string,unknown>>(ctx.dataRoot,CHECKS,{});
     for(const record of records){
       const result:ReturnType<typeof evaluateRule>=record.due&&String(record.due)<date?{status:"expired",reason:"观察期已结束，请复核"}:evaluateRule(record.rule as ObservationRule,quotes.get(String(record.symbol)),now,record.created_at);

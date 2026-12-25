@@ -13,6 +13,9 @@ import type { AssistantTool } from "../assistant_bridge.ts";
 import type { ToolCite } from "../contract/chat.ts";
 import type { ServiceContext } from "../service.ts";
 import { kinTheme } from "./news/kin.ts";
+import { lineNode, type LineNode } from "./shortline/theme_line_tree.ts";
+import type { LineRow } from "./shortline/theme_lines.ts";
+import type { DayLines, NoLines } from "./shortline/theme_line_day.ts";
 
 // ---------------------------------------------------------------- 取数接口(测试换成假的)
 
@@ -32,6 +35,8 @@ export interface LookupDeps {
   todayTrading(signal: AbortSignal): Promise<boolean | null>;
   /** 取一个读数。day 只用来定缓存能用多久(没点名日期时是今天) */
   fetch(endpoint: string, args: Record<string, unknown>, day: string, signal: AbortSignal): Promise<LookupGot>;
+  /** 那天的题材线(近 5 个交易日的涨停名单并出来的,和复盘页、题材页同一份)。ladder = 已经取到的当天连板天梯 */
+  lines(day: string, ladder: LookupEnvelope, signal: AbortSignal): Promise<DayLines | NoLines>;
   /** 炸板池 / 跌停池;没取到 = null */
   pool(kind: "zb" | "dt", day: string, signal: AbortSignal): Promise<PoolStock[] | null>;
   /** 当天全市场报价(6 位代码 → 名称、涨跌幅);往日没有,给空 */
@@ -54,17 +59,20 @@ export const LOOKUP_SCHEMA = z.object({
 export type LookupArgs = z.output<typeof LOOKUP_SCHEMA>;
 
 export const LOOKUP_DESCRIPTION = "盘面速查：按需取某个交易日已经整理好的盘面读数，只回相关的几行短文字（约 4 千字以内）。"
-  + "want 可选 overview（情绪读数 + 涨停最多的前 10 个题材）、themes（点名的题材：涨停家数、首封、涨停股及原因、炸板的票、近几日轮动；不点名给前列题材）、"
+  + "want 可选 overview（情绪读数 + 涨停最多的前 10 条题材线）、themes（点名的题材：涨停家数、首封、涨停股及原因、炸板的票、近几日轮动；不点名给前列的线）、"
   + "stocks（点名的股票：涨停 / 炸板 / 跌停、几板、首封、涨停原因、所属题材、涨跌幅）、ladder（连板天梯）、rotation（近几日题材轮动）。"
+  + "题材按题材线数：同一条线的几种涨停原因写法（「人形机器人」「机器人零部件」）并在一起，一只票只数一次，和复盘页、题材页说的是同一条。"
   + "themes / stocks 填名称或代码；day 不填 = 最近一个交易日。问盘面、题材、个股当天表现时先用它，不够再去取数据源明细。";
 
 /** 整个返回的字数上限,和各块的份额 */
 export const LOOKUP_MAX_CHARS = 4_000;
 const BLOCK_BUDGET: Record<Want, number> = { overview: 1_500, themes: 2_400, stocks: 1_600, ladder: 900, rotation: 1_100 };
-/** 一个题材最多列几只涨停股 */
+/** 一条线最多详列几只涨停股(板数、首封、涨停原因);其余只列名字和代码,字数用完了写「还有 N 只没列」 */
 const MEMBERS_MAX = 12;
-/** 一个名字最多对上几个题材 */
+/** 一个名字最多对上几条线 */
 const KIN_MAX = 3;
+/** 概览、轮动里列几条线;轮动另列几条昨天有、今天退下来的 */
+const LINES_MAX = 10, FADED_MAX = 4;
 
 // ---------------------------------------------------------------- 小工具
 
@@ -177,19 +185,23 @@ export async function marketLookup(args: LookupArgs, deps: LookupDeps, signal: A
     }
     return p;
   };
-  const tree = () => get("cn_shortline_themes", { top: 200 });
   const ladder = () => get("cn_shortline_board_ladder");
-  const rotation = () => get("cn_shortline_theme_rotation");
-
   const blocks: Block[] = [];
   let dataDay: string | null = asked;
-  const note = (got: LookupGot | null) => { if (got && !failed(got.envelope)) { const s = stamp(got); if (s.date && !dataDay) dataDay = s.date; return s; } return null; };
+  const note: Note = (got) => { if (got && !failed(got.envelope)) { const s = stamp(got); if (s.date && !dataDay) dataDay = s.date; return s; } return null; };
+  let lined: Promise<Themes> | null = null;
+  const themes = () => lined ??= (async (): Promise<Themes> => {
+    const got = await ladder(), s = note(got);
+    if (!got || !s) return { lines: null, why: missReason(got?.envelope ?? null, "题材涨停归因", asked), date: null, when: "" };
+    const r = s.date ? await deps.lines(s.date, got.envelope, signal) : { why: "不知道是哪天的" };
+    return "why" in r ? { lines: null, why: `题材涨停归因这次没排出来（${r.why}）。`, date: s.date, when: s.when } : { lines: r, why: "", date: s.date, when: s.when };
+  })();
 
-  if (want.has("overview")) blocks.push(await overviewBlock({ get, tree, note, asked, clock }));
-  if (want.has("themes")) blocks.push(await themesBlock(args.themes ?? [], { tree, ladder, rotation, note, deps, keyDayOf: () => dataDay ?? keyDay, live: () => (dataDay ?? keyDay) === clock.day }));
+  if (want.has("overview")) blocks.push(await overviewBlock({ get, themes, note, asked, clock }));
+  if (want.has("themes")) blocks.push(await themesBlock(args.themes ?? [], { themes, ladder, deps, keyDayOf: () => dataDay ?? keyDay, live: () => (dataDay ?? keyDay) === clock.day }));
   if (want.has("stocks")) blocks.push(await stocksBlock(args.stocks ?? [], { ladder, note, deps, signal, dayOf: () => dataDay ?? keyDay, live: () => (dataDay ?? keyDay) === clock.day }));
   if (want.has("ladder")) blocks.push(textBlock("ladder", "连板天梯", await ladder(), note, asked, "连板天梯"));
-  if (want.has("rotation")) blocks.push(textBlock("rotation", "近几日题材轮动", await rotation(), note, asked, "题材轮动"));
+  if (want.has("rotation")) blocks.push(rotationBlock(await themes()));
 
   const head = dataDay && dataDay !== clock.day && !asked && clock.hm < "09:25"
     ? [`盘面速查 · ${dataDay}（今天还没开盘，下面是最近一个交易日的）`]
@@ -212,32 +224,33 @@ function textBlock(want: Want, title: string, got: LookupGot | null, note: Note,
   return { want, title: `${title}（${s.date || day || ""} ${s.when}）`, lines: text.split("\n").filter(Boolean), ok: true };
 }
 
-/** 题材事件树里的一个题材 */
-interface TreeTheme { broken_members: { code: string; name: string; broken_times: number | null }[]; tag: string; limit_up: number; first_boards: number | null; consec_boards: number | null; highest: number | null; broken: number | null; first_seal: string; last_seal: string; state: string; prev_members: number | null; prev_still_up: number | null; members: { code: string; name: string; label: string; first_seal: string; broken_times: number | null }[] }
-function treeThemes(got: LookupGot | null): TreeTheme[] | null {
-  if (!got || failed(got.envelope)) return null;
-  const t = obj(obj(obj(got.envelope.extra).result).tree);
-  if (t.available === false || !Array.isArray(t.themes)) return null;
-  return arr(t.themes).map(obj).filter((x) => str(x.tag)).map((x) => ({
-    tag: str(x.tag), limit_up: num(x.limit_up) ?? 0, first_boards: num(x.first_boards), consec_boards: num(x.consec_boards),
-    highest: num(x.highest), broken: num(x.broken), first_seal: hhmm(x.first_seal), last_seal: hhmm(x.last_seal), state: str(x.state),
-    prev_members: num(x.prev_members), prev_still_up: num(x.prev_still_up),
-    members: arr(x.members).map(obj).map((m) => ({ code: str(m.code), name: str(m.name), label: str(m.label), first_seal: hhmm(m.first_seal), broken_times: num(m.broken_times) })),
-    broken_members: arr(x.broken_members).map(obj).filter((m) => str(m.code)).map((m) => ({ code: str(m.code), name: str(m.name) || str(m.code), broken_times: num(m.broken_times) })),
-  }));
+/** 那天的题材线;排不出来时 lines = null,why 是给人看的原因 */
+interface Themes { lines: DayLines | null; why: string; date: string | null; when: string }
+
+function themeLine(t: LineNode, parts: LineRow["parts"] = []): string {
+  const bits = [t.limit_up ? `${t.tag} 涨停${t.limit_up}（首板${t.first_boards}/连板${t.consec_boards}）最高${t.highest}板` : `${t.tag} 今天没有涨停`];
+  const first = hhmm(t.first_seal), last = hhmm(t.last_seal);
+  if (first) bits.push(`首封${first}${last && last !== first ? `→末封${last}` : ""}`);
+  if (t.broken) bits.push(`炸${t.broken}`);
+  if (t.prev_members) bits.push(`昨日这条线${t.prev_members}只涨停、今日仍涨停${t.prev_still_up}只`);
+  if (parts.length > 1) bits.push(`含${parts.slice(0, 4).map((p) => `「${p.tag}」${p.count}`).join("、")}${parts.length > 4 ? ` 等 ${parts.length} 种写法` : ""}`);
+  return `· ${bits.join("，")}${t.limit_up && t.state ? `［${t.state}］` : ""}`;
 }
-function themeLine(t: TreeTheme): string {
-  const parts = [`${t.tag} 涨停${t.limit_up}`];
-  if (t.first_boards !== null && t.consec_boards !== null) parts[0] += `（首板${t.first_boards}/连板${t.consec_boards}）`;
-  if (t.highest !== null) parts[0] += `最高${t.highest}板`;
-  if (t.first_seal) parts.push(`首封${t.first_seal}${t.last_seal && t.last_seal !== t.first_seal ? `→末封${t.last_seal}` : ""}`);
-  if (t.broken) parts.push(`炸${t.broken}`);
-  if (t.prev_members) parts.push(`昨日该题材${t.prev_members}只涨停、今日仍涨停${t.prev_still_up ?? 0}只`);
-  return `· ${parts.join("，")}${t.state ? `［${t.state}］` : ""}`;
+const seriesText = (r: LineRow) => `${r.series.map((n) => n ?? "?").join(" ")}，${r.status}${r.series.includes(null) ? "（? = 那天没取到）" : ""}`;
+const spanText = (lines: DayLines) => `${lines.book.dates[0]!.slice(5)}～${lines.book.dates.at(-1)!.slice(5)}`;
+const upNodes = (lines: DayLines) => lines.tree.themes.filter((t) => t.limit_up > 0);
+
+/** 近几日轮动:每条线每天几只 */
+function rotationBlock(t: Themes): Block {
+  if (!t.lines) return { want: "rotation", title: "近几日题材轮动", lines: [t.why], ok: false };
+  const rows = t.lines.book.rows.filter((r) => !r.event), up = rows.filter((r) => r.today > 0 && !r.inside), gone = rows.filter((r) => !up.includes(r));
+  const line = (r: LineRow) => `· ${r.tag}：${seriesText(r)}`;
+  return { want: "rotation", title: `近几日题材轮动（${spanText(t.lines)} 每条线每天的涨停只数，${t.when}）`, ok: true,
+    lines: [...up.slice(0, LINES_MAX).map(line), ...(gone.length ? ["昨天有、今天退下来的：", ...gone.slice(0, FADED_MAX).map(line)] : [])] };
 }
 
-async function overviewBlock(c: { get: (e: string, a?: Record<string, unknown>) => Promise<LookupGot | null>; tree: () => Promise<LookupGot | null>; note: Note; asked: string | null; clock: { day: string } }): Promise<Block> {
-  const [emotion, treeGot] = await Promise.all([c.get("cn_shortline_emotion"), c.tree()]);
+async function overviewBlock(c: { get: (e: string, a?: Record<string, unknown>) => Promise<LookupGot | null>; themes: () => Promise<Themes>; note: Note; asked: string | null; clock: { day: string } }): Promise<Block> {
+  const [emotion, t] = await Promise.all([c.get("cn_shortline_emotion"), c.themes()]);
   const es = c.note(emotion);
   const lines: string[] = [];
   let ok = false;
@@ -256,12 +269,11 @@ async function overviewBlock(c: { get: (e: string, a?: Record<string, unknown>) 
   const etext = emotion && es ? str(emotion.envelope.extra?.text) : "";
   if (etext) { lines.push(...etext.split("\n").filter(Boolean)); ok = true; }
   if (!ok) lines.push(missReason(emotion?.envelope ?? null, "情绪读数", c.asked));
-  const themes = treeThemes(treeGot);
-  const ts = c.note(treeGot);
-  if (themes) {
-    const hot = themes.filter((t) => t.limit_up > 0);
-    lines.push(`涨停最多的题材（前 ${Math.min(10, hot.length)} 个，共 ${hot.length} 个题材有涨停${ts ? `，${ts.when}` : ""}）：`, ...hot.slice(0, 10).map(themeLine));
-  } else lines.push(missReason(treeGot?.envelope ?? null, "题材涨停归因", c.asked));
+  if (t.lines) {
+    const hot = upNodes(t.lines);
+    lines.push(`涨停最多的题材线（前 ${Math.min(LINES_MAX, hot.length)} 条，共 ${t.lines.tree.theme_count_today} 条有涨停，${t.when}；一只票可以在几条线里）：`,
+      ...hot.slice(0, LINES_MAX).map((x) => themeLine(x, t.lines!.book.facts(x.tag, t.lines!.date)?.parts)));
+  } else lines.push(t.why);
   return { want: "overview", title: `情绪与题材概览${es ? `（${es.date} ${es.when}）` : ""}`, lines, ok };
 }
 
@@ -280,17 +292,6 @@ function ladderOf(got: LookupGot | null): { up: LadderStock[]; fell: LadderFell[
   return { up, fell };
 }
 
-interface RotationTheme { tag: string; series: number[]; status: string }
-function rotationOf(got: LookupGot | null): { dates: string[]; themes: RotationTheme[] } | null {
-  if (!got || failed(got.envelope)) return null;
-  const r = obj(obj(obj(got.envelope.extra).result).rotation);
-  if (r.available === false || !Array.isArray(r.themes)) return null;
-  return {
-    dates: arr(r.dates).filter((x): x is string => typeof x === "string"),
-    themes: arr(r.themes).map(obj).map((t) => ({ tag: str(t.tag), series: arr(t.series).map((n) => num(n) ?? 0), status: str(t.status) })),
-  };
-}
-
 /** 题材名单里对上名字的题材,算成分股平均涨跌(只有当天有报价时;少于 5 只不算) */
 function memberPct(name: string, deps: LookupDeps, day: string): string | null {
   const quotes = deps.quotes(day);
@@ -304,57 +305,62 @@ function memberPct(name: string, deps: LookupDeps, day: string): string | null {
   return `板块「${hit.name}」成分股 ${pcts.length} 只平均涨跌 ${signed(avg)}`;
 }
 
-/** 一个题材最多列几只炸板的票 */
+/** 一条线最多列几只炸板的票 */
 const BROKEN_MAX = 10;
 
-async function themesBlock(names: string[], c: { tree: () => Promise<LookupGot | null>; ladder: () => Promise<LookupGot | null>; rotation: () => Promise<LookupGot | null>; note: Note; deps: LookupDeps; keyDayOf: () => string; live: () => boolean }): Promise<Block> {
-  const treeGot = await c.tree();
-  const s = c.note(treeGot);
-  const themes = treeThemes(treeGot);
-  if (!themes) return { want: "themes", title: "题材", lines: [missReason(treeGot?.envelope ?? null, "题材涨停归因", null)], ok: false };
-  const title = `题材（${s?.date ?? ""} ${s?.when ?? ""}，按涨停原因归组）`;
+/** 涨停股:先详列(板数、首封、涨停原因),再只列名字,字数用完为止。🔴 没列全必须写明少了几只,不然列出来的会被当成全部 */
+function membersLine(all: LineNode["members"], reasons: ReadonlyMap<string, string>, room: number): string {
+  const full = all.slice(0, MEMBERS_MAX).map((m) => `${m.name}(${m.code}) ${m.label || `${m.boards}板`} 首封${hhmm(m.first_seal) || "?"}${reasons.get(m.code) ? ` ${reasons.get(m.code)}` : ""}`);
+  const shown: string[] = [], names: string[] = [];
+  let used = 0;
+  for (const x of full) { if (shown.length && used + x.length > room) break; shown.push(x); used += x.length + 1; }
+  for (const m of all.slice(shown.length)) { const x = `${m.name}(${m.code})`; if (used + x.length > room) break; names.push(x); used += x.length + 1; }
+  const left = all.length - shown.length - names.length;
+  return `  涨停股：${shown.join("；")}${names.length ? `；其余只列名字：${names.join("、")}` : ""}${left > 0 ? `；还有 ${left} 只没列` : ""}`;
+}
+
+async function themesBlock(names: string[], c: { themes: () => Promise<Themes>; ladder: () => Promise<LookupGot | null>; deps: LookupDeps; keyDayOf: () => string; live: () => boolean }): Promise<Block> {
+  const t = await c.themes();
+  if (!t.lines) return { want: "themes", title: "题材", lines: [t.why], ok: false };
+  const got = t.lines, { book, date } = got;
+  const title = `题材（${date} ${t.when}，按涨停原因归成题材线）`;
+  const partsOf = (tag: string) => book.facts(tag, date)?.parts;
   if (!names.length) {
-    const hot = themes.filter((t) => t.limit_up > 0);
-    return { want: "themes", title, lines: [`共 ${hot.length} 个题材有涨停，前 ${Math.min(15, hot.length)} 个：`, ...hot.slice(0, 15).map(themeLine)], ok: true };
+    const hot = upNodes(got);
+    return { want: "themes", title, lines: [`共 ${got.tree.theme_count_today} 条线有涨停，前 ${hot.length} 条：`, ...hot.map((x) => themeLine(x, partsOf(x.tag)))], ok: true };
   }
-  const [ladderGot, rotGot] = await Promise.all([c.ladder(), c.rotation()]);
-  c.note(ladderGot); c.note(rotGot);
-  const reasons = new Map((ladderOf(ladderGot)?.up ?? []).map((x) => [x.code, x.reason]));
-  const rot = rotationOf(rotGot);
+  const reasons = new Map((ladderOf(await c.ladder())?.up ?? []).map((x) => [x.code, x.reason]));
+  const rowOf = new Map(book.all.map((r) => [r.tag, r]));
   const per = Math.floor(BLOCK_BUDGET.themes / names.length);
-  const lines: string[] = [];
+  const lines: string[] = [], shown = new Set<string>();
   for (const name of names) {
-    const exact = themes.filter((t) => t.tag === name);
-    const kin = themes.filter((t) => t.tag !== name && kinTheme(name, t.tag)).sort((a, b) => b.limit_up - a.limit_up);
-    const hits = [...exact, ...kin].slice(0, KIN_MAX);
     const part: string[] = [];
-    const rotLine = (tag: string) => {
-      const r = rot?.themes.find((x) => x.tag === tag);
-      return r && rot ? `  近${r.series.length}个交易日涨停只数（${rot.dates[0]?.slice(5) ?? ""}～${rot.dates.at(-1)?.slice(5) ?? ""}）：${r.series.join(" ")}，${r.status}` : null;
-    };
-    if (!hits.length) {
-      const past = rot?.themes.filter((x) => x.tag === name || kinTheme(name, x.tag)).slice(0, KIN_MAX) ?? [];
-      part.push(`「${name}」：当天没有涨停股的涨停原因归到这个题材。`);
-      for (const r of past) part.push(`  对上近几日的「${r.tag}」：${rot!.dates[0]?.slice(5) ?? ""}～${rot!.dates.at(-1)?.slice(5) ?? ""} 涨停只数 ${r.series.join(" ")}，${r.status}`);
-      const pct = c.live() ? memberPct(name, c.deps, c.keyDayOf()) : null;
-      if (pct) part.push(`  ${pct}`);
-    } else {
-      if (hits.length > 1 || hits[0]!.tag !== name) part.push(`「${name}」对上的题材：${hits.map((h) => `「${h.tag}」`).join("、")}${exact.length + kin.length > hits.length ? `（另有 ${exact.length + kin.length - hits.length} 个相近的没列）` : ""}`);
-      const pct = c.live() ? memberPct(name, c.deps, c.keyDayOf()) : null;
-      if (pct) part.push(pct);
-      for (const h of hits) {
-        part.push(themeLine(h));
-        const shown = h.members.slice(0, MEMBERS_MAX).map((m) => `${m.name}(${m.code}) ${m.label || "1板"} 首封${m.first_seal || "?"}${reasons.get(m.code) ? ` ${reasons.get(m.code)}` : ""}`);
-        if (shown.length) part.push(`  涨停股：${shown.join("；")}${h.members.length > MEMBERS_MAX ? `；还有 ${h.members.length - MEMBERS_MAX} 只没列` : ""}`);
-        const broke = h.broken_members.slice(0, BROKEN_MAX).map((m) => `${m.name}(${m.code})${m.broken_times ? ` 开板${m.broken_times}次` : ""}`);
-        if (broke.length) part.push(`  炸板股：${broke.join("；")}${h.broken_members.length > BROKEN_MAX ? `；还有 ${h.broken_members.length - BROKEN_MAX} 只没列` : ""}`);
-        const r = rotLine(h.tag);
-        if (r) part.push(r);
+    // 点名的是线里的一种写法:说清它自己几只,再给整条线的
+    const own = rowOf.get(name), parent = own ? book.parentOf(name) : null;
+    const hits = own ? [parent ?? name] : book.near(name).slice(0, KIN_MAX).map((x) => book.parentOf(x) ?? x).filter((x, i, all) => all.indexOf(x) === i);
+    // 点名的几个在同一条线里(「数据安全」「网络安全」):整条线只写一遍
+    const fresh = hits.filter((h) => !shown.has(h)), again = hits.filter((h) => shown.has(h));
+    if (!hits.length) part.push(`「${name}」：近 ${book.dates.length} 个交易日没有涨停股的涨停原因归到这个题材。`);
+    else if (parent) part.push(`「${name}」${again.length ? "也" : ""}是「${parent}」这条线里的一种写法，${own!.today ? `它自己 ${own!.today} 只` : "它自己今天没有涨停"}，${again.length ? "整条线的上面写过了。" : "下面是整条线的："}`);
+    else if (own && again.length) part.push(`「${name}」这条线上面写过了。`);
+    else if (own?.inside) part.push(`「${name}」这几只今天同时都在「${own.inside}」这条线里。`);
+    else if (!own) part.push(`「${name}」对上的题材：${hits.map((h) => `「${h}」`).join("、")}${again.length ? `，其中${again.map((h) => `「${h}」`).join("、")}上面写过了` : ""}`);
+    const pct = c.live() ? memberPct(name, c.deps, c.keyDayOf()) : null;
+    if (pct) part.push(pct);
+    for (const tag of fresh) {
+      shown.add(tag);
+      const row = rowOf.get(tag)!, node = lineNode(row, book, got.ladder);
+      if (!node.limit_up && !node.prev_members) part.push(`· ${tag}：今天没有涨停`);
+      else {
+        part.push(themeLine(node, partsOf(tag)));
+        if (node.members.length) part.push(membersLine(node.members, reasons, Math.floor(per * 0.7 / fresh.length)));
+        const broke = node.broken_members.slice(0, BROKEN_MAX).map((m) => `${m.name}(${m.code})`);
+        if (broke.length) part.push(`  昨天涨停、今天炸板的：${broke.join("、")}${node.broken > broke.length ? `，还有 ${node.broken - broke.length} 只没列` : ""}`);
       }
+      part.push(`  近${row.series.length}个交易日涨停只数（${spanText(got)}）：${seriesText(row)}`);
     }
     lines.push(...fitLines(part, per, (n) => `  ……「${name}」还有 ${n} 行没列出`));
   }
-  if (!rot) lines.push("近几日轮动这次没取到，只给了当天的。");
   return { want: "themes", title, lines, ok: true };
 }
 

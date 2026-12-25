@@ -72,6 +72,22 @@ class TestBoardLadder:
         assert [f["code"] for f in lv[2]["fell"]] == ["600014", "600012", "600013", "600015"], "涨跌幅高的在前,没取到的垫底"
         assert lv[1]["base"] is None and lv[1]["fell"] == [], "首板这一档没有「晋级」可言"
 
+    def test_no_limit_up_yet_is_not_a_failure(self, monkeypatch):
+        """开盘头一阵还一只涨停都没有:写「还没有涨停」,来源健康不算故障;真没取到的照算。"""
+        _ladder(monkeypatch, {"zt": [_zt("600001")], "zb": [], "dt": []}, [], reasons={}, settled=False)
+        monkeypatch.setattr(S, "pools", lambda d: None)
+        monkeypatch.setattr(T, "_opening_hour", lambda d: True)
+        monkeypatch.setattr(T, "_no_limit_up_yet", lambda d: True)
+        r = B.build_board_ladder(DAY)
+        assert r["ladder"]["not_yet"] is True and "还没有涨停" in r["ladder"]["reason"]
+        d = M.shortline_board_ladder_map(r, _mctx("cn_shortline_board_ladder"))
+        assert d["status"] == "failed" and d["extra"]["not_yet_published"] is True
+        monkeypatch.setattr(T, "_no_limit_up_yet", lambda d: False)
+        r = B.build_board_ladder(DAY)
+        assert "not_yet" not in r["ladder"] and "没取到" in r["ladder"]["reason"]
+        d = M.shortline_board_ladder_map(r, _mctx("cn_shortline_board_ladder"))
+        assert d["status"] == "failed" and "not_yet_published" not in (d.get("extra") or {})
+
     def test_known_outcome_without_ret_is_a_gap(self, monkeypatch):
         today = {"zt": [_zt("600001", 2)], "zb": [{"code": "600002", "name": "股600002", "ret": None}], "dt": []}
         r = _ladder(monkeypatch, today, [_zt("600001"), _zt("600002")], reasons={"600001": "机器人"}, settled_rows=None)

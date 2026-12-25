@@ -107,5 +107,8 @@ export function median(vals: readonly number[]): number {
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 /** 真实存在的日历日。先判 NaN:`2025-13-01` 的 Invalid Date 调 toISOString 会抛错 */
 export const realDay = (s: string) => DAY.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s;
-/** 两个日历日之间隔几天(b − a) */
-export const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
+
+/** 持有周期的三档(天数按交易日):导入回执、盈亏分析、个人报告都用这一套,不各分各的 */
+export const HOLD_BUCKETS = ["隔日", "2–3 天", "4 天及以上"] as const;
+/** @param days 持有了几个交易日(≥ 1;同日买卖由调用方另归一组) */
+export const holdBucket = (days: number): (typeof HOLD_BUCKETS)[number] => (days === 1 ? "隔日" : days <= 3 ? "2–3 天" : "4 天及以上");

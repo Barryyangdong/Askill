@@ -4,9 +4,9 @@
  * 每段只看自己的资料包、用新会话写,写完程序核对数字和证据编号,后台跑完存台账 `shortline_weekly_review`,每次一版。
  *
  * 资料包:
- * - 情绪走势:本周和上周每个交易日的 `cn_shortline_daily`(和情绪历史、明日验证同一份缓存);
- * - 题材轮动:本周每天 `cn_shortline_themes` 的前几个和后几个题材(只留涨停数、最高板、延续率、状态),
- *   加 `cn_shortline_structure` 的最高标;
+ * - 情绪走势:本周和上周每个交易日的 `cn_shortline_daily`(和情绪历史、明日验证同一份缓存),两周各自的平均、最高最低由程序先算好;
+ * - 题材轮动:按题材线数(./review_lines.ts 的 weekByLine),和复盘页、题材页、日复盘说的是同一条主线。
+ *   题材线排不出来时才用 `cn_shortline_themes` 每天的前几个和后几个标签,加 `cn_shortline_structure` 的最高标;
  * - 验证回看:本周每天的明日验证对账(./verification.ts 算好的结果),由程序写成带编号的证据行。
  * 情绪走势、题材轮动两段用到的数据和日复盘一样记数据指纹(./review_fingerprint.ts),数据后来补全、更新过,打开这一版时提示。
  * 🔴 只放市场数据。个人交易(交易日志)不进 AI,周报页上「本周我的交易」只在本机算、只在页面上显示。
@@ -19,11 +19,13 @@ import { ServiceError, ledgerList, type ServiceContext } from "../../service.ts"
 import { SCHEDULE_TZ, pool } from "../schedule.ts";
 import { tradeWindow, validDate } from "./history.ts";
 import {
-  agentOf, aiName, ensureCapacity, fetchSource, launchRun, renderDossier, runsOf, safeNote, savedOf, cancelRun, summaryInputs, sectionFrame, summaryFrame,
-  type AgentInput, type Capacity, type Dossier, type Evidence, type Fetched, type ReviewRun, type RunSpec, type SavedReview, type Session, type SourceDef, type StageState,
+  SERIES_FIELDS, agentOf, aiName, ensureCapacity, fetchSource, launchRun, renderDossier, runsOf, safeNote, savedOf, cancelRun, summaryInputs, sectionFrame, summaryFrame, synthEvidence, valueText,
+  type AgentInput, type Capacity, type Dossier, type Evidence, type Fetched, type ReviewRun, type RunSpec, type SavedReview, type Session, type SourceDef, type StageShape, type StageState,
 } from "./review.ts";
-import { WEEKLY_SECTIONS, type WeeklySectionId } from "./review_defs.ts";
+import { FIELD_LABELS, WEEKLY_SECTIONS, type WeeklySectionId } from "./review_defs.ts";
 import { dataChanges, type ChangeMemo } from "./review_fingerprint.ts";
+import { weekByLine } from "./review_lines.ts";
+import { dayLines } from "./theme_line_day.ts";
 import { shortlineVerify, type ItemResult } from "./verification.ts";
 
 export const LEDGER_KIND = "shortline_weekly_review";
@@ -120,12 +122,44 @@ function tallyEvidence(ws: string, end: string, t: ReturnType<typeof weekTally>)
   ];
 }
 
+// ---------------------------------------------------------------- 情绪走势:两周比高低
+/**
+ * 六项读数本周、上周各自的平均和最高最低在哪天,由程序算好,放在逐天的数前面。
+ * 「哪天高、哪天低」「和上周比高了还是低了」是这一段必写的两句,原来只给十天的数让模型自己比;日复盘这样写反过(1.78% 写成高于中位 1.86%)。
+ */
+export function weekCompare(rows: readonly Evidence[], week: readonly string[], lastWeek: readonly string[]): Evidence[] {
+  const last = week.at(-1)!;
+  return SERIES_FIELDS.flatMap((field) => {
+    const all = rows.filter((e) => e.field === field && typeof e.value === "number" && Number.isFinite(e.value));
+    const of = (days: readonly string[]) => days.flatMap((d) => { const e = all.find((x) => x.period === d); return e ? [{ date: d, n: Number(e.value) }] : []; });
+    const now = of(week), before = of(lastWeek), sample = all[0];
+    if (!now.length || !sample) return [];
+    const show = (n: number) => valueText({ ...sample, value: n });
+    // 按显示的位数取整再比:正文照抄的和拿来比高低的是同一个数
+    const k = 10 ** (sample.unit === "小数" ? 3 : sample.unit === "%" ? 2 : 1);
+    // 加一点再取整:0.2775 存出来是 0.27749999,直接取整会少一位
+    const avg = (xs: { n: number }[]) => { const v = xs.reduce((a, x) => a + x.n, 0) / xs.length; return Math.sign(v) * Math.round(Math.abs(v) * k + 1e-6) / k; };
+    const say = (name: string, xs: { date: string; n: number }[]) => {
+      if (xs.length === 1) return `${name}只有 ${xs[0]!.date} 一天,${show(xs[0]!.n)}`;
+      const hi = Math.max(...xs.map((x) => x.n)), lo = Math.min(...xs.map((x) => x.n)), on = (n: number) => xs.filter((x) => x.n === n).map((x) => x.date).join("、");
+      return hi === lo ? `${name} ${xs.length} 天都是 ${show(hi)}` : `${name} ${xs.length} 天平均 ${show(avg(xs))},最高是 ${on(hi)} 的 ${show(hi)},最低是 ${on(lo)} 的 ${show(lo)}`;
+    };
+    const side = now.length > 1 && before.length > 1 ? `;本周平均${avg(now) > avg(before) ? "比上周高" : avg(now) < avg(before) ? "比上周低" : "和上周一样"}` : "";
+    const name = [sample.record_key, FIELD_LABELS[field] ?? field].filter(Boolean).join(" ");
+    return [synthEvidence(last, "week_compare", name, `${say("本周", now)}${before.length ? `;${say("上周", before)}` : ""}${side}`, "text", "程序按下面逐天的读数算的", `${week[0]}..${last}`)];
+  });
+}
+
 // ---------------------------------------------------------------- 各段写什么
 // 提示词在 prompts/finance/weekly/;资料框、缺口、角色标题和交付格式与日复盘共用(prompts/finance/review/)
 /** 各段共用的写法与读法边界;汇总段的篇幅要求不同 */
 const rules = (summary: boolean) => renderPrompt("finance.weekly.rules", {
   length_rule: renderPrompt(summary ? "finance.weekly.length-summary" : "finance.weekly.length-section"),
 });
+
+/** 各段该有的样子(见 ./review.ts 的 shapeProblems);周报分项要求 250 字、汇总 300 字,上限放宽一倍 */
+const SECTION_SHAPE: StageShape = { tags: ["结论"], max: 550 };
+const SUMMARY_SHAPE: StageShape = { tags: ["定性", "要点", "存疑", "看点"], max: 650 };
 
 interface SectionDef { id: WeeklySectionId; desc: string; prompt: () => string }
 const SECTIONS: SectionDef[] = [
@@ -134,7 +168,7 @@ const SECTIONS: SectionDef[] = [
     prompt: () => renderPrompt("finance.weekly.section-trend"),
   },
   {
-    id: "themes", desc: "每天的头部题材、题材状态、集中度、最高标换没换人",
+    id: "themes", desc: "有没有走了几天的主线、每天的头部题材、集中度、最高标换没换人",
     prompt: () => renderPrompt("finance.weekly.section-themes"),
   },
   {
@@ -174,7 +208,7 @@ export function messageFor(week: WeekInfo) {
 /** 周报用到的提示词(存台账时记下 promptRef):周报自己的 + 和日复盘共用的资料框几份 */
 export const WEEKLY_PROMPT_REFS = (): string[] => [
   ...promptRefsWithPrefix("finance.weekly."),
-  ...promptRefs(["finance.review.delivery", "finance.review.dossier", "finance.review.gaps", "finance.review.role",
+  ...promptRefs(["finance.review.delivery", "finance.review.dossier", "finance.review.format-retry", "finance.review.gaps", "finance.review.role",
     "finance.review.summary-failed", "finance.review.summary-seen", "finance.review.summary-skipped"]),
 ];
 
@@ -219,14 +253,15 @@ export async function startWeeklyReview(ctx: ServiceContext, body: Record<string
 }
 
 async function prepareWeekly(ctx: ServiceContext, body: Record<string, unknown>, end: string, ws: string, today: string, signal: AbortSignal, now: Date, cap: Capacity, turn?: AgentInput): Promise<ReviewRun> {
-  const agent = await agentOf(ctx, body, turn);
+  const preamble = renderPrompt("finance.weekly.preamble");
+  const agent = await agentOf(ctx, body, preamble, turn);
   const ai = aiName(body);
 
   const { window, gap } = await tradeWindow(ctx, end, WINDOW_DAYS, signal);
   const { thisWeek, lastWeek } = splitWeeks(window, end);
   if (!thisWeek.length) throw new ServiceError("no_data", `${ws} 起这一周到 ${end} 为止还没有交易日`);
 
-  const trendSrc = [...lastWeek, ...thisWeek].map((d) => daySource("trend", "cn_shortline_daily", "每日情绪读数", d));
+  const trendSrc = [...lastWeek, ...thisWeek].map((d) => daySource("trend", "cn_shortline_daily", "每日情绪读数", d, { keep: SERIES_FIELDS }));
   const themeSrc = thisWeek.flatMap((d) => [
     daySource("themes", "cn_shortline_themes", "题材", d, { keep: THEME_FIELDS, cap: { head: THEME_HEAD, tail: THEME_TAIL }, items: "个题材" }),
     daySource("leader", "cn_shortline_structure", "最高标", d, { keep: ["ladder_highest", ...LEADER_FIELDS], cap: { fields: LEADER_FIELDS, head: 3 } }),
@@ -253,9 +288,24 @@ async function prepareWeekly(ctx: ServiceContext, body: Record<string, unknown>,
     ? [synth(`本周合计(${ws} 到 ${last})`, tallyEvidence(ws, last, weekTally(checks))),
       ...checks.map((c) => synth(`${c.set_date} 的条件,${c.date} 对账${c.provisional ? "(暂定)" : ""}`, verifyEvidence(c)))]
     : [];
+  const trendParts = [...lastWeek, ...days].map(trendOf);
+  const compare = weekCompare(trendParts.flatMap((f) => f.evidence), days, lastWeek);
+  // 题材按题材线说,和复盘页、题材页、日复盘是同一条主线;排不出来才用单个标签的那几份,并说明一句
+  const byTag = days.flatMap((d) => [fetched.get(`themes|${d}`)!, fetched.get(`leader|${d}`)!]);
+  const lines = await dayLines(ctx, last, signal);
+  let themeParts = byTag, themeGaps: string[] = [];
+  if ("why" in lines) themeGaps = [`题材线:没排出来(${lines.why}),下面的题材按单个涨停原因标签数,同一条线可能被拆成几个`];
+  else {
+    const got = weekByLine(lines, days, synthEvidence);
+    // 数据指纹照旧记每天那两份:名单后来补全、更新过,打开这一版时能说出是哪天
+    themeParts = [
+      { ...synth(`本周的题材线(${ws} 到 ${last})`, got.lines), gaps: got.gaps, listed: got.listed, prints: byTag.flatMap((f) => (f.prints ?? []).filter((p) => p.status !== "failed")) },
+      synth("本周的最高标", got.leaders),
+    ];
+  }
   const parts: Record<Exclude<WeeklySectionId, "summary">, Fetched[]> = {
-    trend: [...lastWeek, ...days].map(trendOf),
-    themes: days.flatMap((d) => [fetched.get(`themes|${d}`)!, fetched.get(`leader|${d}`)!]),
+    trend: compare.length ? [synth("本周和上周比", compare), ...trendParts] : trendParts,
+    themes: themeParts,
     verify: verifyParts,
   };
 
@@ -266,6 +316,7 @@ async function prepareWeekly(ctx: ServiceContext, body: Record<string, unknown>,
     // 每条证据都标日期(不省略哪一天):一周的数混在一起,省了就分不清是哪天的
     const d = renderDossier(parts[def.id], "");
     if (def.id === "verify") d.gaps.push(...verifyGaps);
+    if (def.id === "themes") d.gaps.unshift(...themeGaps);
     dossiers.set(def.id, d);
     if (d.count) return { id: def.id, label, desc: def.desc, status: "pending", text: "", evidence_count: d.count };
     const why = def.id === "verify" && !verifyGaps.length ? "本周没有要对账的明日验证条件" : `资料都没取到:${d.gaps.join(";") || "原因不明"}`;
@@ -276,7 +327,7 @@ async function prepareWeekly(ctx: ServiceContext, body: Record<string, unknown>,
   const prints = [...parts.trend, ...parts.themes].flatMap((f) => f.prints ?? []);
 
   const spec: RunSpec = {
-    kind: LEDGER_KIND, group: ws, noun: "周报", message: messageFor(week), conditions: false,
+    kind: LEDGER_KIND, group: ws, noun: "周报", message: messageFor(week), preamble, shape: (id) => (id === "summary" ? SUMMARY_SHAPE : SECTION_SHAPE), conditions: false,
     summarySkip: "前面三段都没写成,不汇总", extra: { week_start: ws, days }, promptRefs: WEEKLY_PROMPT_REFS(),
     // 情绪走势、题材轮动只用公开数据,同一份资料包再写一版时直接用上一次写好的;验证回看带自己的明日验证,每次重写
     share: { root: ctx.dataRoot, kind: LEDGER_KIND, model: agent.brain, sections: WEEKLY_SHARED },

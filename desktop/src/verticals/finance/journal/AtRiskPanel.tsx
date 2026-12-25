@@ -22,7 +22,7 @@ export function AtRiskPanel({ a, settings, hide, act }: { a: AtRisk; settings: J
   return (
     <Panel title="按计划止损估算的在险资金" hint={hint}>
       <Tiles>
-        <Tile k="有止损的合计在险（元）" v={minus(a.total_at_risk, hide)} cls={a.total_at_risk > 0 ? "text-success" : undefined} sub={pctOf(a.at_risk_of_equity_pct)} />
+        <Tile k="在险合计（元）" v={minus(a.total_at_risk, hide)} cls={a.total_at_risk > 0 ? "text-success" : undefined} sub={pctOf(a.at_risk_of_equity_pct) ?? "只算写了止损的"} />
         <Tile k="在场" v={`${a.position_count} 笔`} sub={`你的上限 ${a.rules.max_positions} 只${a.rules.is_default ? "（初值）" : ""}`} />
         <Tile k="占用本金（元）" v={hideIf(hide, money(a.total_capital))} sub={pctOf(a.capital_of_equity_pct)} />
         <Tile k="没写止损" v={`${a.unbounded_count} 笔`} cls={a.unbounded_count > 0 ? "text-warning" : undefined} />

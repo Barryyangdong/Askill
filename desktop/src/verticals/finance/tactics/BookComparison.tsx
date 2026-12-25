@@ -1,11 +1,12 @@
 /** 多模式持续验证：两套个人模式各记一本模拟账，按共同交易日逐日对照，找出从哪一天、哪一笔开始不同。只读，不改原账。 */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowRight, ChevronDown, Columns2, Copy } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
 import { storageGet, storageSet } from "@/lib/storage";
 import { fmtPct, tacticsApi, type BookComparedRow, type ModeBooksComparison, type ModeVersion, type ModeView } from "@/lib/tactics";
 import { MODE_FOOTNOTE } from "./modeModel";
+import { percentage } from "./allocation";
 import { splitRuleText } from "./RuleFlow";
 import "./bookComparison.css";
 
@@ -46,7 +47,7 @@ function bookRules(version: ModeVersion, structured: boolean) {
   if (structured) {
     params.set("持股名额", "最多 " + spec.max_holdings + " 只");
     params.set("同题材上限", spec.max_per_theme == null ? "不限" : "最多 " + spec.max_per_theme + " 只");
-    params.set("单只仓位上限", spec.max_per_stock + " 成");
+    params.set("单只仓位上限", percentage(spec.max_per_stock));
     params.set("单次买入上限", spec.max_turnover_pct == null ? "不限制成交额占比" : "前日成交额的 " + spec.max_turnover_pct + "%");
     params.set("每天候选上限", spec.pick_cap + " 只");
     params.set("取票顺序", spec.take_order === "by_order" ? "按战法顺序" : "战法间轮流取票");
@@ -57,7 +58,7 @@ function bookRules(version: ModeVersion, structured: boolean) {
     const key = section || "其他规则";
     params.set(key, [params.get(key), text].filter(Boolean).join("、"));
   }
-  if (structured && !spec.tiers?.length && !params.has("仓位档位")) params.set("仓位档位", "固定 " + spec.default_tier + " 成");
+  if (structured && !spec.tiers?.length && !params.has("仓位档位")) params.set("仓位档位", "固定 " + percentage(spec.default_tier));
   return params;
 }
 
@@ -170,7 +171,7 @@ export function BookResult({ data, modes, onDate, onOpen }: {
       <summary>对照口径与数据来源</summary>
       <p>两边各自从 {data.left.start} 和 {data.right.start} 开始记账。区间收益以首日开始前的模拟权益为基准，最大回撤按区间内的逐日权益重新计算。</p>
       <p>按股票代码合并同日记录。先查当日模拟流水，再查收盘后候选，依次找出买卖、成交数量和价格、未成交原因、候选顺序、计划金额或战法等记录的首个不同点。当天收盘后出现的候选不解释当天成交。</p>
-      <p>使用现行模拟账。调整规则、补齐行情后可能重算，首份计划可在原账中核对。候选包含顺延记录，具体执行仍受模式规则限制。</p>
+      <p>使用现行模拟账。调整规则、补齐行情后可能重算，当时留存的计划可在原账中核对。候选包含顺延记录，具体执行仍受模式规则限制。</p>
     </details>
     <small>程序按个人规则模拟，不涉及真实下单。{MODE_FOOTNOTE}。</small>
   </>;
@@ -246,7 +247,11 @@ export function BookComparison({ current, modes, open, toggle, hide, onOpen, cop
   const books = modes.filter(m => m.book && !m.example).sort((a, b) => Number(b.book?.enabled) - Number(a.book?.enabled));
   const active = books.find(m => m.book?.enabled);
   const source = active ?? modes[0] ?? current;
-  return <section className="bc-box" aria-label="多模式持续验证">
+  // 这一块排在自己的账本和次日计划后面。从别处的入口直接来看对照（地址里已经点开）时滚到它；在页面上点开不动
+  const box = useRef<HTMLElement>(null);
+  const arrivedOpen = useRef(open);
+  useEffect(() => { if (arrivedOpen.current) box.current?.scrollIntoView?.({ block: "start" }); }, []);
+  return <section className="bc-box" aria-label="多模式持续验证" ref={box}>
     <button type="button" className="bc-toggle" aria-expanded={open} onClick={toggle}>
       <Columns2 size={17} aria-hidden="true" /><span><strong>多模式持续验证</strong>
         <small>两套规则每天分开记账，差异从哪一笔开始？</small></span>

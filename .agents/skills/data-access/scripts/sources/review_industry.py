@@ -14,7 +14,9 @@ def parse_industry_close(text: str, day: str) -> dict:
     heading = doc.xpath("normalize-space(//h1)")
     body = " ".join(doc.xpath("//body//text()[not(ancestor::script) and not(ancestor::style)]"))
     generated = re.search(r"页面生成于\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2})", body)
-    if (heading != f"{day} 主力资金流向" or not re.search(rf"数据日\s*{re.escape(day)}\s*（收盘后统计）", body)
+    # 标题只认「这一天」开头、「主力资金流向」结尾:2026-12-22 以后它在中间加了「A股」,写死整句时哪一天都过不了核验。
+    # 是不是这一天的收盘数,由下面的「数据日 …（收盘后统计）」和生成时刻核对
+    if (not (heading.startswith(f"{day} ") and heading.endswith("主力资金流向")) or not re.search(rf"数据日\s*{re.escape(day)}\s*（收盘后统计）", body)
             or not generated or datetime.fromisoformat(generated[1]) < datetime.fromisoformat(day + " 15:00")):
         raise DataNotAvailable(f"{day} 的申万一级收盘统计未核验")
     sections = doc.xpath("//h2[normalize-space(.)='行业资金流向（申万一级）']")

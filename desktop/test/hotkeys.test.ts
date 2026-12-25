@@ -223,6 +223,6 @@ test("命令面板旁边写的键位就是真登记的键位（同一份 GLOBAL_
   const hint = (c: string) => COMMANDS.find((x) => x.command === c)?.hint;
   assert.deepEqual([hint("day-prev"), hint("day-next"), hint("mode-toggle"), hint("privacy"), hint("help"), hint("ai-toggle")],
     [GLOBAL_KEYS.dayPrev, GLOBAL_KEYS.dayNext, GLOBAL_KEYS.mode, GLOBAL_KEYS.privacy, GLOBAL_KEYS.help, GLOBAL_KEYS.ai]);
-  const dock = fs.readFileSync(path.join(SRC, "core/ai/AiDock.tsx"), "utf8");
+  const dock = fs.readFileSync(path.join(SRC, "core/ai/AiDockEntry.tsx"), "utf8");
   assert.ok(dock.includes(`useHotkey("${GLOBAL_KEYS.ai}"`), "AI 侧栏登记的键和命令面板写的一致");
 });

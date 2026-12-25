@@ -242,6 +242,14 @@ test("链路:前一晚的条件用这一天对账;基准只用写条件那晚及
     assert.equal(r.plan.items[0]!.baseline_reason, null);
     assert.deepEqual(r.plan.items[0]!.baseline_samples, 14, "计划的基准包含今天");
 
+    // 八个读数今天各是多少、三个方向历史上多常见:还没保存的新条件也看得到
+    assert.deepEqual(r.readings.map((x) => x.metric), VERIFY_METRIC_KEYS);
+    const now = Object.fromEntries(r.readings.map((x) => [x.metric, x]));
+    assert.deepEqual([now.limit_up_count!.base_value, now.broken_rate!.base_value, now.theme_concentration!.base_value], [60, 0.4, 0.35]);
+    assert.deepEqual([now.limit_up_count!.baselines.up.baseline, now.limit_up_count!.baselines.down.baseline, now.limit_up_count!.baselines.flat.baseline], [0.929, 0.071, 0]);
+    assert.equal(now.deep_loss_count!.baselines.down.baseline, r.plan.items[0]!.baseline, "和保存后显示的是同一个数");
+    assert.match(now.theme_concentration!.baselines.up.baseline_reason!, /没有历史序列/);
+
     // 战绩:09-29 那晚(判下降,实际 +10 上升,判错)+ 10-08 三条(事后那条不计)
     assert.deepEqual(r.track.days.map((d) => [d.set_date, d.date, d.total, d.decided, d.hit, d.excluded]),
       [["2026-09-29", "2026-09-30", 1, 1, 0, 0], ["2026-10-08", "2026-10-09", 4, 3, 2, 1]]);
@@ -498,6 +506,10 @@ test("拆两半:60 天全市场序列进复盘数据仓(不含自己写的条件
     assert.equal(ctx.calls().filter((c) => c.ep === "cn_shortline_daily").length, 0, "60 天的逐日读数一个都没再取");
     assert.equal(r2.check.available && r2.check.results[0]!.verified, false, "换了条件,比对按新的条件算");
     assert.deepEqual(r2.track.from, r1.track.from);
+    // 没人写跌停、集中度的条件:不为了摆读数多取一次事实表,没取的是 null 不是 0
+    assert.equal(ctx.calls().filter((c) => c.ep === "cn_shortline_facts").length, 0);
+    assert.equal(r2.readings.find((x) => x.metric === "market_limit_down")!.base_value, null);
+    assert.equal(r2.readings.find((x) => x.metric === "limit_up_count")!.base_value, 170 + 10);
   } finally { cleanup(ctx); }
 });
 

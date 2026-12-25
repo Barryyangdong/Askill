@@ -10,68 +10,11 @@ const FX = JSON.parse(readFileSync(new URL("./fixtures/shortline-views-2026-10-0
 const DIR = "/src/verticals/finance/shortline";
 const noop = () => {};
 
-const DAY = JSON.parse(readFileSync(new URL("./fixtures/shortline-2026-10-09.json", import.meta.url), "utf8"));
-
-test("近 5 天 · 题材轮动:题材 × 日期的只数和名次,状态写连续 / 回流 / 首次出现;某天没取到画「—」不画 0", async () => {
-  await withRenderer(async (r) => {
-    const { WeeklyView } = await r.load(`${DIR}/WeeklyTab.tsx`);
-    const { ThemeRotationSection, rotationSummary } = await r.load(`${DIR}/ThemeRotationPanel.tsx`);
-    const done = (result: unknown, why = "") => ({ state: "done", status: result ? "ok" : "failed", result, why, settled: true, cached: false, fetched_at: null });
-    const rot = DAY.rotation;
-    const t = textOf(r.html(ThemeRotationSection, { p: done(rot) }));
-    assert.match(t, /题材 09-28 \d+ 09-29 \d+ 09-30 \d+ 10-08 \d+ 10-09 69 状态/);
-    // 固态电池 [0,7,4,5,4],名次 [-,1,2,1,1]:连续 4 天,4 天进前三(名次在悬停提示里)
-    assert.match(t, /固态电池 · 7 4 5 4 连续 4 天 4 4 紫竹高科、雄韬股份、丰元股份/);
-    assert.match(r.html(ThemeRotationSection, { p: done(rot) }), /title="09-29 固态电池：涨停 7 只 · 当日第 1 名/);
-    assert.match(t, /AI漫剧 · 1 2 · 4 隔 1 天回流/);
-    assert.match(t, /微短剧 · · · · 3 窗口内首次出现/);
-    assert.match(t, /这几天一共 502 个题材标签，表里只列今天前 12 个。客观公开榜单，非推荐 \/ 非预测/);
-    assert.doesNotMatch(t, /今天退下去了|昨天还有 2 只以上/, "那天没有退下去的题材,不出这一段");
-
-    // 10-08 没取到:那一列「—」、表头写没取到、上面明说按缺数处理;后端会把跨过它的状态改成「说不准」
-    const gap = structuredClone(rot);
-    const i = gap.rotation.dates.indexOf("2026-10-08");
-    gap.rotation.days[i] = { date: "2026-10-08", available: false, reason: "2026-10-08 东财涨停池没取到" };
-    gap.rotation.missing_days = ["2026-10-08"];
-    for (const th of gap.rotation.themes) { th.series[i] = null; th.ranks[i] = null; }
-    // 退下去的一行:昨天(10-09 前一天)有、今天 0
-    gap.rotation.themes.push({ ...gap.rotation.themes[0], tag: "锂矿", series: [0, 0, 3, null, 0], ranks: [null, null, 2, null, null], today: 0, status: "今天没有涨停", members: [] });
-    const t2 = textOf(r.html(ThemeRotationSection, { p: done(gap) }));
-    assert.match(t2, /10-08 没取到/);
-    assert.match(t2, /2026-10-08 没取到：那几列画「—」，按缺数处理（不是 0）/);
-    assert.match(t2, /固态电池 · 7 4 — 4/);
-    assert.match(t2, /昨天还有 2 只以上、今天一只都没有的： 锂矿 · · 3 — · 今天退下去了/);
-    const s = rotationSummary(done(gap));
-    assert.match(s, /固态电池:0\/7\/4\/缺\/4/);
-    assert.match(s, /「缺」= 那天没取到或说不准,不是 0/);
-    assert.match(s, /没取到的日子:2026-10-08/);
-
-    // 今天有 2 只沪深涨停股没有原因:表头标「缺原因 2」,上面说清楚没出现的画「—」、出现的是下限
-    const part = structuredClone(rot);
-    part.rotation.days.at(-1).unknown = 2;
-    part.rotation.partial_days = ["2026-10-09"];
-    const t3 = textOf(r.html(ThemeRotationSection, { p: done(part) }));
-    assert.match(t3, /10-09 69 缺原因 2/);
-    assert.match(t3, /2026-10-09 有沪深涨停股没有涨停原因：那几天没出现的题材画「—」（可能有），出现的只数是下限/);
-    assert.doesNotMatch(t, /缺原因|有沪深涨停股没有涨停原因/, "都有原因时不出这两处");
-    assert.match(rotationSummary(done(part)), /有沪深涨停股缺原因的日子\(那天没出现的题材写「缺」,出现的只数是下限\):2026-10-09/);
-
-    // 还在取 / 没取到 / 整块没算出来
-    assert.match(textOf(r.html(ThemeRotationSection, { p: { state: "loading" } })), /加载中/);
-    assert.match(textOf(r.html(ThemeRotationSection, { p: done(null, "同花顺超时") })), /题材轮动没取到 数据源响应超时 (重试 )?不代表没有。 详情 同花顺超时/);
-    assert.match(textOf(r.html(ThemeRotationSection, { p: done({ ...rot, rotation: { available: false, reason: "2026-10-09 涨停原因没取到" } }) })), /题材轮动没算出来：2026-10-09 涨停原因没取到/);
-    assert.equal(rotationSummary({ state: "loading" }), "题材轮动:还在取,先别据此下结论");
-
-    const w = textOf(r.html(WeeklyView, { r: FX.weekly }));
-    assert.match(w, /近 5 天情绪热度.*龙头谱系/);
-    assert.doesNotMatch(w, /题材轮动 · 近 5 天哪些题材在前排/, "题材工作区独立承载轮动矩阵");
-  });
-});
-
 test("近 5 天：五个交易日、并列最高标、龙头谱系在高点；取不到的写「没取到」不写 0", async () => {
   await withRenderer(async (r) => {
     const { WeeklyView, weeklySummary } = await r.load(`${DIR}/WeeklyTab.tsx`);
     const t = textOf(r.html(WeeklyView, { r: FX.weekly }));
+    assert.doesNotMatch(t, /题材轮动/, "轮动矩阵只在题材页");
     for (const d of ["2026-09-28", "2026-09-29", "2026-09-30", "2026-10-08", "2026-10-09"]) assert.match(t, new RegExp(d));
     assert.match(t, /2026-10-08 43 8板 43% 新华传媒 8板 · 出版/);
     assert.match(t, /新华传媒 600825 当前最高标 在收盘价区间高点/);
@@ -140,7 +83,7 @@ test("情绪历史:推算补上的日子标「推算」、写明口径;源站已
   await withRenderer(async (r) => {
     const { HistoryView, historySummary } = await r.load(`${DIR}/HistoryTab.tsx`);
     const { MemoryRouter } = await r.load("react-router-dom");
-    const since = "9 月 14 日以前的数据源站已不提供,本机当时也没存下";
+    const since = "9 月 14 日以前的数据已经取不到了,当时也没存下";
     const note = "标「推算」的 1 个交易日东财已不提供,用通达信每日盘后包按收盘价推算:涨停 = 收盘价等于涨停价";
     const rows = FX.history.series as any[];
     const series = [
@@ -149,7 +92,7 @@ test("情绪历史:推算补上的日子标「推算」、写明口径;源站已
       { ...rows.find((x) => x.status === "ok"), date: "2026-09-14", origin: "tdx", note: "通达信盘后包推算" },
       ...rows.filter((x) => x.status !== "missing").slice(1),
     ];
-    const res = { ...FX.history, series, estimated_note: note, gaps: [`${since}:窗口里最早的 2 个交易日没有读数,不进统计`] };
+    const res = { ...FX.history, series, estimated_note: note, gaps: [`${since}:窗口里最早的 2 个交易日不算在内`] };
     const t = textOf(r.html(() => createElement(MemoryRouter, {initialEntries:['/shortline/history?date=2026-10-09']}, createElement(HistoryView, { r: res })), {}));
     assert.match(t, /2026-09-14 推算 55家/);
     assert.ok(t.includes(note), "口径说明在逐日表下面");
@@ -176,25 +119,56 @@ const SUMMARY = { total: 3, decided: 2, hit: 1, rate: 0.5, undecidable: 1, basel
 const PLAN = [{ id: "p", ...view("highest_board"), direction: "down", direction_label: "下降", reason: "9 板已经很高", base_value: 9,
   baseline: 0.231, baseline_samples: 13, baseline_reason: null, baseline_note: "少见方向,判对一次含量高", written_at: "2026-10-09T12:00:00.000Z" }];
 
+const chance = (baseline: number, baseline_note = "") => ({ baseline, baseline_samples: 13, baseline_reason: null, baseline_note });
+const READINGS = [
+  { metric: "highest_board", base_value: 9, baselines: { up: chance(0.4), down: chance(0.231, "少见方向,判对一次含量高"), flat: chance(0.369) } },
+  { metric: "theme_concentration", base_value: null, baselines: { up: chance(0.4), down: chance(0.3), flat: chance(0.3) } },
+];
+
+test("没保存的条件不被后台刷新冲掉:自己动过的留自己的,没动过的跟着后台;换页回来草稿还在,没保存就看得到今天的读数和历史上多常见", async () => {
+  await withRenderer(async (r) => {
+    const { VerifyView, mergeDrafts } = await r.load(`${DIR}/VerifyTab.tsx`);
+    const { writeDraft, resetDraftsForTest } = await r.load("/src/core/lib/draftStore.ts");
+    const d = (metric: string, direction = "up", reason = "") => ({ metric, direction, reason });
+    const base = [d("a"), d("b"), d("c")];
+    assert.deepEqual(mergeDrafts(base, base, [d("a", "down")]), [d("a", "down")], "没在改:以后台为准");
+    // 改了 a、删了 b、加了 x;后台同时改了 a 和 c、加进 AI 建议 y
+    assert.deepEqual(mergeDrafts([d("a", "flat", "我改的"), d("c"), d("x")], base, [d("a", "down"), d("b"), d("c", "down"), d("y")]),
+      [d("a", "flat", "我改的"), d("c", "down"), d("x"), d("y")]);
+    // 改到一半离开过:回来还是改到一半的样子,标着没保存
+    const empty = { ...FX.verify, readings: READINGS };
+    const show = () => r.html(VerifyView, { r: empty, onSaved: noop });
+    assert.doesNotMatch(textOf(show()), /有改动还没保存/);
+    writeDraft("verify-plan:2026-10-09", JSON.stringify({ base: [], items: [d("highest_board", "down", "写到一半")] }));
+    const back = show();
+    assert.match(back, /value="写到一半"/);
+    assert.match(textOf(back), /今天 9板 · 差 1板就算升降 这个方向历史上出现过 23%（13 对可比日） · 少见方向/);
+    assert.match(textOf(back), /有改动还没保存/);
+    writeDraft("verify-plan:2026-10-09", "坏的");
+    assert.doesNotMatch(textOf(show()), /有改动还没保存/);
+    resetDraftsForTest();
+  });
+});
+
 test("明日验证：对账写成立 / 不成立 / 判不了，事后写的标出来；今晚的条件带今天的值和阈值", async () => {
   await withRenderer(async (r) => {
     const { VerifyView, verifySummary, summaryText, moveRule, epsText } = await r.load(`${DIR}/VerifyTab.tsx`);
     const empty = textOf(r.html(VerifyView, { r: FX.verify, onSaved: noop }));
-    assert.match(empty, /2026-10-08 晚写的条件 → 2026-10-09 对账/);
+    assert.match(empty, /昨天写的验证：10-08 → 10-09/);
     assert.match(empty, /2026-10-08 那晚没写条件。/);
     assert.match(empty, /这晚还没写条件。/);
     assert.match(empty, /这段时间还没有对过账的条件。/);
     assert.match(empty, /46 个交易日没取到读数/);
 
-    const filled = { ...FX.verify, check: { ...FX.verify.check, results: RESULTS, summary: SUMMARY }, plan: { date: "2026-10-09", items: PLAN } };
+    const filled = { ...FX.verify, check: { ...FX.verify.check, results: RESULTS, summary: SUMMARY }, plan: { date: "2026-10-09", items: PLAN }, readings: READINGS };
     const t = textOf(r.html(VerifyView, { r: filled, onSaved: noop }));
-    assert.match(t, /涨停家数 写的：上升 实际：上升 成立 2026-10-08 43家 → 2026-10-09 69家 · 变动超过 5家 才算升降 理由：情绪回暖 这个方向历史上出现过 39%\(13 对可比日\)/);
+    assert.match(t, /涨停家数 写的：上升 实际：上升 成立 2026-10-08 43家 → 2026-10-09 69家 · 变动超过 5家 才算升降 理由：情绪回暖 这个方向历史上出现过 39%（13 对可比日）/);
     assert.match(t, /炸板率 写的：上升 实际：下降 不成立 事后，不计入 2026-10-08 43% → 2026-10-09 17% · 变动超过 5 个百分点 才算升降/);
     assert.match(t, /头部题材集中度 写的：持平 实际：读数没取到 判不了 2026-10-08 — → 2026-10-09 20%/);
     assert.match(t, /基准发生率算不出：头部题材集中度 没有历史序列/);
-    assert.match(t, /3 条里判得了 2 条,成立 1 条\(命中率 50%\);1 条读数没取到、判不了;有历史基准的 2 条:照历史常态随口猜能对 34%,实际多对 16 个百分点/);
+    assert.match(t, /3 条里判得了 2 条，成立 1 条（命中率 50%）；1 条读数没取到、判不了；有历史基准的 2 条：照历史常态随口猜能对 34%，实际多对 16 个百分点/);
     // 今晚的条件:今天的值、阈值、基准
-    assert.match(t, /情绪的天花板，压缩=周期见顶 · 今天 9板 · 差 1板就算升降 这个方向历史上出现过 23%\(13 对可比日\) · 少见方向,判对一次含量高/);
+    assert.match(t, /情绪的天花板，压缩=周期见顶 · 今天 9板 · 差 1板就算升降 这个方向历史上出现过 23%（13 对可比日） · 少见方向，判对一次含量高/);
 
     // 下一场已开盘竞价:这晚的条件只读,没有编辑框和保存
     const lockedHtml = r.html(VerifyView, { r: { ...filled, plan: { ...filled.plan, locked: true, next: "2026-10-12" } }, onSaved: noop });

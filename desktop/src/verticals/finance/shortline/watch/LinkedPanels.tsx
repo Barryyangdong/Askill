@@ -69,7 +69,7 @@ export function LinkedAlerts({ poll }: { poll: WatchPoll }) {
 }
 export function LinkedThemeLimits({ board }: { board: WatchBoard }) {
   const focus = useLinkFocus(["stock", "theme"]);
-  return <Follow focus={focus} what="题材涨停" pin><ThemeLimitsPanel board={withBoard(board, focus, "themes")} /></Follow>;
+  return <Follow focus={focus} what="题材涨停" pin><ThemeLimitsPanel board={withBoard(board, focus, "themes")} picked={focus.theme} first={focus.active ? focus.codes : null} /></Follow>;
 }
 export function LinkedVane({ board }: { board: WatchBoard }) {
   const focus = useLinkFocus(["stock", "theme"]);

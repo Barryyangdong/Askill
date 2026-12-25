@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { MarketQuote } from "../src/finance/shortline/market_scan.ts";
 import { bandOf, gateRead, healthRead, scaleScore, type GateReadings } from "../src/finance/shortline/open_gate.ts";
 import {
-  aggregateThemes, divergenceOf, divergentThemes, gradeOf, limitRate, limitStateOf, mainThemeOf, mainlineOf, marketBreadth, quoteMap, rolesOf, strongestThemes,
+  aggregateThemes, divergenceOf, divergentThemes, gradeOf, limitRate, limitStateOf, mainThemeOf, mainlineOf, marketBreadth, mergeSameBatch, quoteMap, rolesOf, strongestThemes,
   themeDayCount, themeHistory, themeMembers, todays, vwapOf, withGrades, type DayRow, type LadderInfo, type PanelDay, type ThemeStat,
 } from "../src/finance/shortline/theme_calc.ts";
 import { assembleUniverse, assignParent, conceptExcluded, type RankBoardRow, type Universe } from "../src/finance/shortline/theme_universe.ts";
@@ -58,6 +58,7 @@ test("单只票：涨跌停按报价里的涨跌停价，没给就按板块涨�
   assert.equal(limitStateOf(q("sz000001", 10)), "up");
   assert.equal(limitStateOf(q("sz000001", -10)), "down");
   assert.equal(limitStateOf(q("sz000001", 9.9)), null);
+  for (const pct of [186, -35]) assert.equal(limitStateOf(q("sh688001", pct, { limit_up: -1, limit_down: -1 })), null, "上市头几天没有涨跌幅限制（源站给 -1）：怎么涨跌都不算涨停、跌停");
   assert.equal(limitStateOf(q("sz300001", 20, { limit_up: null, limit_down: null })), "up", "创业板按 20% 推");
   assert.equal(limitStateOf(q("sz300001", 10, { limit_up: null, limit_down: null })), null);
   assert.equal(limitStateOf({ ...q("sz000001", 10), price: null }), null);
@@ -150,6 +151,10 @@ test("最强题材按涨停家数名次 + 涨跌幅名次；分歧题材只在�
   const s = (code: string, limit_up: number, pct: number | null, o = {}) => ({ code, level: 2, priced: 10, limit_up, pct, up: 5, down: 5, ...o });
   const top = strongestThemes([s("a", 5, 1), s("b", 3, 6), s("c", 5, 6), s("d", 0, 9), s("e", 9, 9, { priced: 3 }), s("f", 9, 9, { level: 1 }), s("g", 2, null)], 3);
   assert.deepEqual(top.map((x) => [x.theme.code, x.rank_limit_up, x.rank_pct, x.score]), [["c", 1, 1, 2], ["a", 1, 2, 3], ["b", 2, 1, 3]], "没涨停、太小、一级、没涨跌幅的不参加");
+  const few = [s("a", 5, 1), s("one", 1, 9), s("two", 2, 3)];
+  assert.deepEqual(strongestThemes(few, 3, 2).map((x) => [x.theme.code, x.rank_limit_up, x.rank_pct]), [["a", 1, 2], ["two", 2, 1]], "给人看的：只有一只涨停的不排，涨幅再高也不算最强");
+  assert.deepEqual(strongestThemes(few, 3).map((x) => x.theme.code), ["a", "two", "one"], "开仓打分和回测那一份不传 min，照旧");
+  assert.deepEqual(strongestThemes([s("one", 1, 9), s("uno", 1, 3)], 3, 2).map((x) => x.theme.code), ["one", "uno"], "刚开盘一个都不到 2 只：照旧全排");
   assert.equal(divergenceOf({ up: 6, down: 3, priced: 10 }), 0.3);
   assert.equal(divergenceOf({ up: 0, down: 0, priced: 0 }), null);
   const stats = [{ code: "a", up: 5, down: 5, priced: 10 }, { code: "b", up: 9, down: 1, priced: 10 }, { code: "c", up: 4, down: 6, priced: 10 }, { code: "z", up: 5, down: 5, priced: 10 }];
@@ -238,4 +243,15 @@ test("一只票的所属题材：二级题材里等级最高的，并列看涨�
   assert.deepEqual(pick(["L1"]), ["L1", []]);
   assert.deepEqual(pick([]), [null, []]);
   assert.deepEqual(pick(["没有"]), [null, []]);
+  const area = { ...st("AREA", 2, 5, 9, 3), wide: true } as ThemeStat;
+  const withArea = new Map([...by, ["AREA", area] as const]);
+  assert.equal(mainThemeOf(["AREA", "A"], withArea).main?.code, "A", "按地区、政策圈的大名单等级再高也排最后");
+  assert.equal(mainThemeOf(["AREA", "L1"], withArea).main?.code, "AREA", "二级题材里只剩它时还是用它");
+});
+
+test("同一批涨停股挂在几个题材下面：按先后并成一个，名字留着；大半不重合的各算各的；一只涨停都没有的不并", () => {
+  const up: Record<string, string[]> = { 甲: ["1", "2", "3", "4"], 乙: ["1", "2", "3"], 丙: ["1", "5", "6"], 丁: ["5", "6"], 戊: ["7"], 己: [] };
+  const merge = (top: number) => mergeSameBatch(Object.keys(up).map((name) => ({ name })), (t) => up[t.name]!, top).map((x) => [x.theme.name, x.same]);
+  assert.deepEqual(merge(5), [["甲", ["乙"]], ["丙", ["丁"]], ["戊", []], ["己", []]]);
+  assert.deepEqual(merge(2), [["甲", ["乙"]], ["丙", ["丁"]]], "名额满了，后面同一批的照样并进来");
 });

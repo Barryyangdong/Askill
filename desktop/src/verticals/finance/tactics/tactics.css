@@ -10,7 +10,7 @@
 @keyframes tc-in { from { transform: translateX(16px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .tc-drawer { animation: none; } }
 
-/* 两个创建入口共用步骤、字段和核对区，切换完整设置时保留抽屉宽度和底部操作。 */
+/* 战法编辑器的步骤、字段和核对区，切换完整设置时保留抽屉宽度和底部操作。 */
 .tc-create-switch { display:flex; align-items:center; flex-wrap:wrap; gap:.5rem .875rem; padding:.75rem 1rem; border-bottom:1px solid hsl(var(--line)); }
 .tc-quick { counter-reset:create-step; font-size:var(--fs-body); line-height:1.6; color:hsl(var(--text-2)); }
 .tc-quick > section { counter-increment:create-step; display:grid; grid-template-columns:minmax(0,1fr); gap:.75rem; padding:1.15rem .25rem; }
@@ -20,7 +20,6 @@
 .tc-quick h3 + p { margin-top:-.375rem; font-size:var(--fs-caption); }
 .tc-quick-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.8rem 1rem; }
 .tc-quick-fields > label { display:grid; gap:.375rem; min-width:0; align-content:start; font-size:var(--fs-caption); }
-.tc-quick-fields > .tc-wide { grid-column:1/-1; }
 .tc-quick :is(input:not([type=checkbox],[type=radio]),select) { min-width:0; max-width:100%; width:100%; min-height:2.375rem; padding-inline:.75rem; color:hsl(var(--text-1)); font-size:var(--fs-body); }
 .tc-quick-summary { padding:.5rem 1rem; border-radius:var(--radius-panel); background:hsl(var(--bg-2)/.72); }
 .tc-quick-summary > div { display:grid; grid-template-columns:6em minmax(0,1fr); gap:.5rem; align-items:baseline; padding:.44rem 0; }
@@ -56,20 +55,20 @@
 .tc-pop-item:hover, .tc-pop-item[aria-selected="true"] { background: hsl(var(--bg-3)); }
 .tc-pop-item:disabled { color: hsl(var(--text-4)); }
 
-/* 战法库的一行 */
-.tc-row { display: flex; align-items: center; gap: .5rem; padding: .5rem .75rem; border-left: 2px solid transparent; }
-.tc-row + .tc-row { border-top: 1px solid hsl(var(--line)); }
-.tc-row:hover { background: hsl(var(--bg-2)); }
-.tc-row[data-active="true"] { background: hsl(var(--bg-3)); border-left-color: hsl(var(--accent)); }
 /* 规则面板（RuleFlow）、当日筛选面板的头部在窄宽度下换行 */
 .tc-rules > header, .tc-screen-panel > header { flex-wrap:wrap; height:auto; min-height:2rem; row-gap:.25rem; padding-block:.25rem; }
 .tc-rules dl { padding:0 .35rem; }
-.tc-row[data-drag-over="true"] { box-shadow: inset 0 2px 0 hsl(var(--accent)); }
-.tc-grip { display: inline-flex; flex: none; margin-left: -.375rem; padding: .125rem; color: hsl(var(--text-4)); cursor: grab; }
-.tc-grip:hover { color: hsl(var(--text-2)); }
-.tc-grip:active { cursor: grabbing; }
 
-/* 模式编辑器顶上的规则索引：点一格跳到对应小节 */
+/* ---------- 2026-12 质感统一：面板里的工具栏、表格 ---------- */
+/* 面板头右侧的一条操作：同高（28px）、不描边；主按钮实心 */
+.tc-toolbar { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; row-gap: 4px; }
+.tc-toolbar .icon-btn[data-primary] { padding: 0 12px 0 10px; }
+.tc-toolbar a.icon-btn[aria-disabled="true"] { pointer-events: none; color: hsl(var(--text-4)); }
+/* 历史回测、各战法这类小表：列头小而淡、字距略松，行线极淡 */
+.tc-table th { font-size: var(--fs-micro); font-weight: 400; letter-spacing: .04em; color: hsl(var(--text-3)); white-space: nowrap; }
+.tc-table tbody tr { border-color: hsl(var(--line) / .7); }
+.tc-table tbody tr:hover { background: hsl(var(--text-1) / .03); }
+
 .tc-rule-index {
   display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .4rem;
   padding: .6rem 0; border-bottom: 1px solid hsl(var(--line)); background: hsl(var(--bg-1));

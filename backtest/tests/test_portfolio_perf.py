@@ -479,7 +479,7 @@ def test_bad_trades_are_skipped_and_reported(monkeypatch, tmp_path):
     days = ["2026-03-02", "2026-03-03"]
     trades = [tr("600519", "buy", days[0], shares=100, price=10), tr("600519", "sell", days[1], shares=500, price=11)]
     res = run(monkeypatch, tmp_path, trades, {"600519.SH": dict(zip(days, [10, 11]))}, days[-1])
-    assert [s["why"] for s in res["skipped"]] == ["卖出 500 股,超过当时持有的 100 股(之前的买入或送转可能没录)"]
+    assert [s["why"] for s in res["skipped"]] == ["卖出 500 股，超过当时持有的 100 股（之前的买入或送转可能没录）"]
     assert only(res)["end_value"] == 1100
 
 

@@ -1,13 +1,13 @@
-// 看盘：他当天开口第一句、整段话、周期走到哪、盯的票、明天三种走法、手上的打法对上几张。
+// 看盘：他当天开口第一句、一行要点（态度、对上哪张或还差哪一样、盯着哪几只）、整段话、周期走到哪、盯的票、明天三种走法、手上的打法对上几张。
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Prose } from '@/components/mentorParts';
 import { StockLink } from '@/components/StockLink';
-import { SCRIPTS, sentences } from '@/lib/mentorHall';
+import { attitudeOf, fitLabel, hitText, oneStepAway, SCRIPTS, sentences } from '@/lib/mentorHall';
 import { shortModeTitle, type JournalEntry } from '@/lib/mentorJournal';
-import { tableHref, worldApi, type Room } from '@/lib/mentorWorld';
+import { bare, roomHref, tableHref, worldApi, type Room } from '@/lib/mentorWorld';
 import { Link } from 'react-router-dom';
-import { Looking, problem, Section, Spoken, when } from './parts';
+import { AttitudeMark, Footnotes, Looking, problem, Section, Spoken, when } from './parts';
 
 /** 一段话按两三句一拍断开，读起来像人在说 */
 export function beats(text: string): string[] {
@@ -18,6 +18,9 @@ export function beats(text: string): string[] {
 
 /** 几条短句接成一句：去掉各自的句尾标点再用分号连 */
 const clauses = (list: string[]) => list.map(x => x.replace(/[。；;，,]+$/, '')).join('；') + '。';
+/** 一张打法下面那句：条件齐的写齐了哪些（模型常在条件齐的卡上再写几条「明天要看的」，那不是差，照实叫「还要看」）；没齐的写差什么 */
+const fitNote = (m: JournalEntry['reading']['modes'][number]) =>
+  m.fit !== '条件齐' ? (m.lack.length ? '差：' + clauses(m.lack) : clauses(m.have)) : m.have.length ? clauses(m.have) : m.lack.length ? '还要看：' + clauses(m.lack) : '';
 /** 预案有时自带「比预期强：」这样的抬头，和小标题重复就去掉 */
 const body = (text: string, label: string) => text.startsWith(label) ? text.slice(label.length).replace(/^[：:，,]\s*/, '') : text;
 
@@ -29,23 +32,34 @@ export function Cycle({ room, at }: { room: Room; at: string }) {
 
 export function TodayView({ room, entry }: { room: Room; entry: JournalEntry }) {
   const r = entry.reading, codes = entry.watchCodes ?? {}, ctx = { flagged: new Set(entry.unverified), codes, stocks: r.watch.map(w => w.stock), date: entry.date };
-  const title = (id: string) => shortModeTitle(room.persona.modes.find(m => m.id === id)?.title ?? '');
+  const p = room.persona, title = (id: string) => shortModeTitle(p.modes.find(m => m.id === id)?.title ?? '');
+  // 止损、减仓、空仓等待这类防守的打法单列：它们条件齐了不算「打法对上了」
+  const defend = new Set(p.modes.filter(m => m.side === 'defend').map(m => m.id)), attack = r.modes.filter(m => !defend.has(m.modeId));
+  // 「差一步」只认真的只差一样的；差两样以上的照实写差几样，要点里说离得最近的那张
+  const ready = attack.filter(m => m.fit === '条件齐'), near = attack.find(m => oneStepAway(m) && m.lack.length);
+  const far = attack.filter(m => m.fit === '差一步' && !oneStepAway(m)).sort((a, b) => a.lack.length - b.lack.length)[0];
+  const live = r.modes.filter(m => m.fit !== '不适用'), idle = r.modes.filter(m => m.fit === '不适用');
   return <>
     <article className="mx-today">
       <p className="mx-open"><Spoken text={r.line ?? r.core}/></p>
+      <div className="mx-gist" aria-label="一行要点"><AttitudeMark value={attitudeOf(r, defend)}/>
+        {ready.length > 0 ? <span><b>对上</b>{ready.map(m => title(m.modeId)).join('、')}</span> : near ? <span><b>在等</b>{bare(near.lack[0]!)}</span>
+          : far ? <span><b>最近的</b>{title(far.modeId)}还差 {far.lack.length} 样</span> : null}
+        {r.watch.length > 0 && <span><b>盯着</b>{r.watch.map(w => codes[w.stock] ? <Link key={w.stock} to={roomHref(p.id, 'stock', { symbol: codes[w.stock]! })} title={`请${p.name}细看这只票`}>{w.stock}</Link> : <i key={w.stock}>{w.stock}</i>)}</span>}</div>
       <div className="mx-today-cols">
-        <div className="mx-today-main"><div className="mx-prose">{beats(r.journal).map((b, i) => <p key={i}><Prose text={b} ctx={ctx}/></p>)}{r.review && <p className="mx-review"><b>昨天说的</b><Prose text={r.review} ctx={ctx}/></p>}</div>
+        <div className="mx-today-main"><div className="mx-prose">{beats(r.journal).map((b, i) => <p key={i}><Prose text={b} ctx={ctx}/></p>)}{r.review && <p className="mx-review"><b>昨天说的</b>{r.reviewHit && <i data-hit={r.reviewHit}>{hitText(r.reviewHit)}</i>}<Prose text={r.review} ctx={ctx}/></p>}</div>
     {r.watch.length > 0 && <Section title="他盯着的票"><div className="mx-watch">{r.watch.map(w => <article key={w.stock}>
       <header>{codes[w.stock] ? <StockLink code={codes[w.stock]!} name={w.stock} meta={{ name: w.stock, date: entry.date }}/> : <b>{w.stock}</b>}
-        {codes[w.stock] && <Link to={tableHref(codes[w.stock]!)} className="mx-more">大家怎么看</Link>}</header>
+        {codes[w.stock] && <span><Link to={roomHref(p.id, 'stock', { symbol: codes[w.stock]! })} className="mx-more">请他细看</Link><Link to={tableHref(codes[w.stock]!)} className="mx-more">大家怎么看</Link></span>}</header>
       <p>{w.why}</p><dl><dt>要看到</dt><dd>{w.need}</dd><dt>就划掉</dt><dd>{w.drop}</dd></dl></article>)}</div></Section>}</div>
         <aside><Cycle room={room} at={r.stageId}/><p className="mx-why"><Prose text={r.stageWhy} ctx={ctx}/></p>
-          <ul className="mx-fits">{r.modes.map(m => <li key={m.modeId} data-fit={m.fit}><b>{title(m.modeId)}</b><span>{m.fit}</span>{m.fit !== '不适用' && <p>{m.lack.length ? '差：' + clauses(m.lack) : clauses(m.have)}</p>}</li>)}</ul></aside>
+          <ul className="mx-fits">{live.map(m => <li key={m.modeId} data-fit={m.fit === '差一步' && !oneStepAway(m) ? '差几样' : m.fit}><b>{title(m.modeId)}{defend.has(m.modeId) && <i>防守</i>}</b><span>{fitLabel(m)}</span><p>{fitNote(m)}</p></li>)}
+            {idle.length > 0 && <li data-fit="不适用"><b>今天用不上</b><span>{idle.length} 张</span><p>{idle.map(m => title(m.modeId)).filter(Boolean).join('、')}</p></li>}</ul></aside>
       </div>
     </article>
     <Section title="明天三种走法"><div className="mx-scripts">{SCRIPTS.map(s => <div key={s.key} data-tone={s.tone}><h3>{s.label}</h3><p><Prose text={body(r.plan[s.key], s.label)} ctx={ctx}/></p></div>)}</div>
       <p className="mx-avoid"><b>不碰</b><Prose text={r.avoid} ctx={ctx}/></p></Section>
-    {(entry.unverified.length > 0 || entry.gaps.length > 0) && <p className="mx-dim mx-small">{entry.unverified.length > 0 && `画虚线的数字没在当天资料里对上：${entry.unverified.join('、')}。`}{entry.gaps.length > 0 && `这次没取到：${entry.gaps.join('；')}`}</p>}
+    <Footnotes unverified={entry.unverified} gaps={entry.gaps}/>
   </>;
 }
 

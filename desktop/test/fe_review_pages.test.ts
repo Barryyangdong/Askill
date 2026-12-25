@@ -36,7 +36,7 @@ test("复盘日的本机估计：日历核对过才给；跟着最新 = 最近�
   });
 });
 
-test("复盘不等页头：日历核对过时，页头和今日情绪四块在同一次渲染里一起发出（同一天）", async () => {
+test("复盘不等页头：日历核对过时，页头、今日情绪四块和排题材线的前四天名单在同一次渲染里一起发出", async () => {
   await withRenderer(async r => {
     const { useTradingDayStore } = await r.load(`${F}/lib/tradingDay.ts`);
     const { useReviewDay } = await r.load(`${F}/shortline/useReviewDay.ts`);
@@ -47,11 +47,14 @@ test("复盘不等页头：日历核对过时，页头和今日情绪四块在�
     const pages = client.getQueryCache().findAll({ queryKey: ["mkt", "shortline-page"] });
     const live = pages.filter(q => q.options.enabled !== false).map(q => `${q.queryKey[2]}:${q.queryKey[4] ?? "默认"}`).sort();
     assert.deepEqual(live, ["shortline:默认", "shortline_cycle:2026-11-20", "shortline_facts:2026-11-20", "shortline_ladder:2026-11-20", "shortline_themes:2026-11-20"]);
+    const lineDays = (c: Client) => c.getQueryCache().findAll({ queryKey: ["mkt", "theme", "line-day"] }).map(q => q.queryKey[3]).sort();
+    assert.deepEqual(lineDays(client), ["2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19"], "主线按题材线数，要看近五日的名单");
     // 日历没核对：只发页头，其余等页头定日子
     useTradingDayStore.setState({ calendarState: "failed" });
     const cold = r.queryClient() as Client;
     assert.equal(textOf(r.html(View, {}, { client: cold })), "复盘日 未定");
     assert.deepEqual(cold.getQueryCache().findAll({ queryKey: ["mkt", "shortline-page"] }).filter(q => q.options.enabled !== false).map(q => q.queryKey[2]), ["shortline"]);
+    assert.deepEqual(lineDays(cold), []);
   });
 });
 
@@ -81,11 +84,17 @@ test("预取：进复盘时空闲里取统计、题材的公开读数；复盘�
     assert.deepEqual(keys(c => prefetchStats(c, "2026-11-20")), ["view:shortline_history:2026-11-20", "view:shortline_samples:2026-11-20", "view:shortline_weekly:2026-11-20"],
       "结构变化带着自己登记的事件，不预取");
     assert.deepEqual(keys(c => prefetchStats(c)), keys(c => prefetchStats(c, "2026-11-20")), "不给日子就用本机日历估的复盘日");
-    assert.deepEqual(keys(c => prefetchThemes(c, "2026-11-20")), ["panel:sentiment-rhythm:2026-11-20", "shortline-page:shortline_ladder:ladder", "shortline-page:shortline_rotation:rotation", "shortline-page:shortline_themes:themes,firstboard"]);
+    const ready = ["panel:sentiment-rhythm:2026-11-20", "shortline-page:shortline_ladder:ladder"];
+    const lineDays = ["theme:line-day:2026-11-16", "theme:line-day:2026-11-17", "theme:line-day:2026-11-18", "theme:line-day:2026-11-19"];
+    assert.deepEqual(keys(c => prefetchThemes(c, "2026-11-20")), [...ready, ...lineDays].sort(), "近五日每天的名单都备好");
+    assert.deepEqual(keys(c => prefetchThemes(c, "2026-11-18")), ["panel:sentiment-rhythm:2026-11-18", "shortline-page:shortline_ladder:ladder", "shortline-page:shortline_rotation:rotation",
+      "theme:line-day:2026-11-12", "theme:line-day:2026-11-13", "theme:line-day:2026-11-16", "theme:line-day:2026-11-17"], "更早的日子日历数不准：问后端这几天是哪几天，同时先按工作日把名单要上，不多等一趟");
+    const { weekdayWindow } = await r.load(`${F}/shortline/themeLineData.ts`);
+    assert.deepEqual(weekdayWindow("2026-12-22", 5), ["2026-12-16", "2026-12-17", "2026-12-18", "2026-12-21", "2026-12-22"]);
     const review = keys(c => prefetchReview(c));
-    for (const k of ["shortline-page:shortline:emotion", "shortline-page:shortline_facts:facts", "page:review_limits:close", "panel:sentiment-rhythm:2026-11-20"]) assert.ok(review.includes(k), k);
+    for (const k of ["shortline-page:shortline:emotion", "shortline-page:shortline_facts:facts", "page:review_limits:close", "panel:sentiment-rhythm:2026-11-20", ...lineDays]) assert.ok(review.includes(k), k);
     const intel = keys(c => prefetchIntel(c));
-    assert.ok(intel.some(k => k.startsWith("panel:news-desk:")) && intel.includes("panel:cctv-news") && intel.includes("panel:wscn-global") && intel.includes("panel:macro-probability"));
+    assert.ok(intel.some(k => k.startsWith("panel:news-desk:")) && intel.includes("panel:cctv-news") && intel.includes("panel:wscn-overseas") && intel.includes("panel:macro-probability"));
     // 日历没核对：只预取不带日子的
     useTradingDayStore.setState({ calendarState: "failed" });
     assert.deepEqual(keys(c => prefetchStats(c)), []);
@@ -131,13 +140,16 @@ test("市场复盘页头只说明一次复盘日，盘前不挂盘中条，异�
       const html = r.html(() => createElement(MemoryRouter, { initialEntries: [url] },
         createElement(AiPageProvider, null, createElement(Shortline))), {}, { client });
       const text = textOf(html);
-      const heading = textOf(html.match(/<div class="feed-hero-top">([\s\S]*?)<details>/)?.[1] ?? "");
+      // 页头那一条到「当日一句话」为止
+      const heading = textOf(html.match(/<div class="feed-hero-top">([\s\S]*?)<p class="day-line"/)?.[1] ?? "");
       return { text, heading, pulse: client.getQueryCache().findAll({ queryKey: livePulseQuery.key() }).length };
     };
     const first = render(pre);
     assert.match(first.heading, /2026-11-20.*收盘定稿.*盘前.*上一交易日/);
     assert.equal(first.pulse, 0);
-    assert.match(first.text, /收盘摘要/);
+    // 标题下面常显一句话的位置（这里没喂读数，写的是空态），不再有要点开的「收盘摘要」
+    assert.match(first.text, /正在取数…|这一天还没有可以连成一句话的读数/);
+    assert.doesNotMatch(first.text, /收盘摘要/);
     assert.doesNotMatch(first.text, /今天还没收盘|未在交易时段|盘面按收盘口径复盘|没有盘中读数/);
     const live = render({ ...pre, session_phase: "trading", intraday: true });
     assert.equal(live.pulse, 1);
@@ -211,7 +223,8 @@ test("政策与外围：三份公开读数有缓存时首帧就有，不出「�
     client.setQueryData(macroQuery.key(), { items: [], how_to_read: [], updated: "", partial: false });
     const text = await routed(r, OutsidePanel, { today: "2026-12-09" }, client);
     assert.match(text, /联播头条一则/);
-    assert.match(text, /隔夜美股收涨/);
+    assert.match(text, /07:00\s*隔夜美股收涨/, "当天的只写几点几分");
+    assert.doesNotMatch(text, /12-09 07:00/);
     assert.doesNotMatch(text, /正在取…/);
   });
 });
@@ -225,6 +238,23 @@ test("我的票：自选和持仓的公告缓存在 own 键下（只在内存）
     const text = await routed(r, MyStocksNews, { kind: "filings", focused: "600000", onKind: () => {} }, client);
     assert.match(text, /年度业绩预告/);
     assert.doesNotMatch(text, /正在汇总/);
+  });
+});
+
+test("我的票：自选和持仓都空着时当场就能加自选；持仓还没读到时不先说一只都没有", async () => {
+  await withRenderer(async r => {
+    const { MyStocksNews } = await r.load(`${F}/news/MyStocksNews.tsx`);
+    const { holdingCodesQuery } = await r.load(`${F}/news/queries.ts`);
+    const props = { kind: "filings", onKind: () => {} };
+    const waiting = await routed(r, MyStocksNews, props);
+    assert.match(waiting, /正在汇总公告/);
+    assert.doesNotMatch(waiting, /加几只你在看的票/);
+    const client = r.queryClient() as Client;
+    client.setQueryData(holdingCodesQuery.queryKey, []);
+    assert.match(await routed(r, MyStocksNews, props, client), /加几只你在看的票，它们最近的公告和新闻会按时间排在这里。/);
+    const html = await htmlOf(r, MyStocksNews, props, client);
+    assert.match(html, /aria-label="搜一只加进自选"/);
+    assert.doesNotMatch(html, /正在汇总|合并后 0 只/, "一只都没有时不摆空的列表");
   });
 });
 

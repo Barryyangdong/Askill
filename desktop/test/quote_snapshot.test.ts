@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import { api } from "../src/verticals/finance/lib/api.ts";
 import { backend, type FetchResult } from "../src/verticals/finance/lib/backend.ts";
@@ -10,9 +9,6 @@ test("轮询合并：这一轮问了却没返回的股票不留上一轮的旧�
   assert.deepEqual(mergePolledQuotes(full, { A: { price: 11 } }, ["A", "B"]), { A: { price: 11 }, HK1: { price: 300 } }, "B 这轮没回来：显示「—」");
   assert.deepEqual(mergePolledQuotes(full, { A: { price: 11 }, B: { price: 21 } }, ["A", "B"]), { A: { price: 11 }, B: { price: 21 }, HK1: { price: 300 } });
   assert.deepEqual(mergePolledQuotes(full, { A: { price: 11 } }), { A: { price: 11 } }, "首次 / 手动刷新整体替换");
-  const hook = readFileSync(new URL("../src/verticals/finance/hooks/useLiveQuotes.ts", import.meta.url), "utf8");
-  assert.ok(hook.includes("setQuotes((prev) => mergePolledQuotes(prev, data, onlyCodes));"));
-  assert.ok(!hook.includes("{ ...prev, ...data }"), "不再直接叠在旧快照上");
 });
 
 test("自动取数要求 fresh，时间跟随价格证据，不把缓存收到时间冒充源时间", async () => {
@@ -35,10 +31,31 @@ test("自动取数要求 fresh，时间跟随价格证据，不把缓存收到�
     assert.equal(quotes["600519"]?.quote_time, "20260904093000", "成交时间原样带下去，首页当日盈亏靠它认节假日");
     assert.equal(quoteSnapshotTime(quotes), Date.parse(stamp));
     assert.deepEqual(seen, [{ endpoint: "tx_quotes_batch", opts: { args: { codes: ["600519"] }, refresh: true } }]);
-    const hook = readFileSync(new URL("../src/verticals/finance/hooks/useLiveQuotes.ts", import.meta.url), "utf8");
-    assert.match(hook, /api\.quote\(requested, true\)/);
-    assert.doesNotMatch(hook, /setUpdatedAt\(Date\.now\(\)\)/);
   } finally { backend.fetch = original; }
+});
+
+test("轮询用的逐只行情走 live_quotes 视图，不经现取接口；解析和现取的一样", async () => {
+  const fetchWas = backend.fetch, liveWas = backend.liveQuotes;
+  const stamp = "2026-09-04T01:30:00Z";
+  const asked: string[][] = [];
+  backend.fetch = async () => { throw new Error("轮询不该走现取接口"); };
+  backend.liveQuotes = async (codes) => {
+    asked.push(codes);
+    return { evidence: [
+      { record_key: "sh600519", field: "price", value: 100, period: "2026-09-04", fetched_at: stamp },
+      { record_key: "sh600519", field: "turnover_amount", value: 2.5, period: "2026-09-04", fetched_at: stamp },
+      { record_key: "sh600519", field: "quote_time", value: "20260904093000", period: "2026-09-04", fetched_at: stamp },
+      { record_key: "hk00700", field: "price", value: 300, period: "2026-09-04", fetched_at: stamp },
+    ] } as never;
+  };
+  try {
+    const quotes = await api.liveQuote("600519, 00700.HK");
+    assert.deepEqual(asked, [["600519", "hk00700"]]);
+    assert.deepEqual([quotes["600519"]?.price, quotes["600519"]?.amount_yuan, quotes["600519"]?.fetched_at, quotes["600519"]?.quote_time], [100, 25000, stamp, "20260904093000"]);
+    assert.deepEqual([quotes["00700.HK"]?.price, quotes["00700.HK"]?.market, quotes["00700.HK"]?.amount_yuan], [300, "HK", null]);
+    assert.deepEqual(await api.liveQuote(""), {});
+    assert.equal(asked.length, 1, "没有代码不发请求");
+  } finally { backend.fetch = fetchWas; backend.liveQuotes = liveWas; }
 });
 
 test("混合市场显示最早快照；空值与缺时间不伪造新时间", () => {
@@ -61,6 +78,4 @@ test("取数失败不把旧价留着当现价：手动刷新失败马上撤价�
   const polled = quoteFailure(2, ["A", "B"]);
   assert.ok(polled);
   assert.deepEqual(polled.drop(prev), { HK1: { price: 300 } }, "只撤这一轮问了的，休市市场的快照保留");
-  const hook = readFileSync(new URL("../src/verticals/finance/hooks/useLiveQuotes.ts", import.meta.url), "utf8");
-  assert.match(hook, /const failed = quoteFailure\(failuresRef\.current, onlyCodes\);\s*if \(failed\) \{ setQuotes\(failed\.drop\); setError\(failed\.error\); \}/);
 });

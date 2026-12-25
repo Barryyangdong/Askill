@@ -55,19 +55,63 @@ test("首帧：查询层里有这只票的财报前瞻就直接画出来，不�
   });
 });
 
-test("首帧：日历页先摆内存里那份日历（侧栏、今日速览取过的），日历只存在 own 键下", async () => {
+const calendarValue = (extra: object = {}) => ({ window: { days: 30, from: "2026-12-09", to: "2027-01-08" }, generated_at: "2026-12-09T02:00:00.000Z", symbols: [], events: [], overdue: [], gaps: [], ...extra });
+const calendarPage = async (r: any) => {
+  const { Calendar } = await r.load("/src/verticals/finance/pages/Calendar.tsx");
+  const { calendarQuery } = await r.load("/src/verticals/finance/lib/query/personal.ts");
+  const { AiPageProvider } = await r.load("/src/core/ai/pageContext.tsx");
+  const { MemoryRouter } = await r.load("react-router-dom");
+  return { calendarQuery, page: () => createElement(MemoryRouter, null, createElement(AiPageProvider, null, createElement(Calendar))) };
+};
+
+test("首帧：日历页和侧栏、今日速览同一个查询，取过的直接摆；日历只存在 own 键下", async () => {
   await withRenderer(async r => {
-    const { Calendar } = await r.load("/src/verticals/finance/pages/Calendar.tsx");
-    const { queryClient } = await r.load("/src/verticals/finance/lib/query/client.ts");
-    const { calendarQuery } = await r.load("/src/verticals/finance/lib/query/personal.ts");
-    const { AiPageProvider } = await r.load("/src/core/ai/pageContext.tsx");
-    const { MemoryRouter } = await r.load("react-router-dom");
-    const page = () => createElement(MemoryRouter, null, createElement(AiPageProvider, null, createElement(Calendar)));
+    const { page, calendarQuery } = await calendarPage(r);
     assert.equal(calendarQuery(30).queryKey[0], "own", "日历带着持仓公司的事件，归个人数据");
-    queryClient.setQueryData(calendarQuery(30).queryKey, { window: { days: 30, from: "2026-12-09", to: "2027-01-08" }, symbols: [], events: [], overdue: [], gaps: [] });
+    const client = r.queryClient();
+    client.setQueryData(calendarQuery(30).queryKey, calendarValue());
+    const text = textOf(r.html(page, {}, { client }));
+    assert.match(text, /12-09 至 01-08/); // 页头状态标上的日期范围（完整日期在点开的详情里）
+    assert.doesNotMatch(text, /更新中|正在取数/);
+  });
+});
+
+test("日历有的来源还在后台取：标「更新中」，照样列出哪些正在取", async () => {
+  await withRenderer(async r => {
+    const { page, calendarQuery } = await calendarPage(r);
+    const client = r.queryClient();
+    client.setQueryData(calendarQuery(30).queryKey, calendarValue({ stale: true, gaps: ["还有 2 只股票的预约披露、解禁、分红正在取,取到就补上"] }));
+    const text = textOf(r.html(page, {}, { client }));
+    assert.match(text, /更新中/);
+    assert.match(text, /还有 2 只股票的预约披露、解禁、分红正在取/);
+    assert.match(text, /这些来源正在取、没取到或没有来源/);
+  });
+});
+
+test("日历的取法：没补齐就过几秒再取；重新取数以后只认那一刻之后的，补齐就停", async () => {
+  await withRenderer(async r => {
+    const { calendarQuery } = await r.load("/src/verticals/finance/lib/query/personal.ts");
+    const { forceFetch } = await r.load("/src/verticals/finance/lib/query/cached.ts");
+    const client = r.queryClient() as any;
+    const urls: string[] = [];
+    const replies = [calendarValue(), calendarValue({ stale: true, generated_at: "T1" }), calendarValue({ stale: true, generated_at: "T2" }), calendarValue(), calendarValue()];
+    const old = globalThis.fetch;
+    globalThis.fetch = (async (url: unknown) => { urls.push(String(url).replace(/^.*\/view/, "")); return new Response(JSON.stringify(replies.shift()), { headers: { "content-type": "application/json" } }); }) as typeof fetch;
     try {
-      assert.match(textOf(r.html(page, {})), /12-09 至 01-08/);
-    } finally { queryClient.clear(); }
+      const q = () => calendarQuery(30);
+      const wait = () => q().refetchInterval(client.getQueryCache().find({ queryKey: q().queryKey }));
+      const again = () => client.fetchQuery({ ...q(), staleTime: 0 });
+      await again();
+      assert.equal(wait(), false);
+      await forceFetch(client, q());
+      assert.equal(wait(), 3_000);
+      await again();
+      assert.equal(wait(), 6_000);
+      await again();
+      assert.equal(wait(), false);
+      await again();
+      assert.deepEqual(urls, ["/calendar?days=30", "/calendar?days=30&refresh=1", "/calendar?days=30&since=T1", "/calendar?days=30&since=T1", "/calendar?days=30"]);
+    } finally { globalThis.fetch = old; client.clear(); }
   });
 });
 

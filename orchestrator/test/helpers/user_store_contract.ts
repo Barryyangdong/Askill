@@ -25,7 +25,7 @@ export async function userStoreContract(make: () => Promise<UserStore>, other?: 
   const v2 = await s.docs.put("contract-doc", "a", "{\"n\":2}", { ifVersion: v1 });
   assert.notEqual(v2, v1);
   assert.equal(await s.docs.put("contract-doc", "新 的".replace(" ", "_"), "中文编号", { ifVersion: 0 }) > 0, true);
-  assert.deepEqual((await s.docs.list("contract-doc")).map((d) => [d.id, d.size]).sort(), [["a", 7], ["新_的", 12]]);
+  assert.deepEqual((await s.docs.list("contract-doc")).map((d) => d.id), ["a", "新_的"]);
 
   // 文档:原子的读-改-写,并发不丢;返回 undefined 不改、null 删除
   await s.docs.put("contract-doc", "count", "0");
@@ -47,7 +47,34 @@ export async function userStoreContract(make: () => Promise<UserStore>, other?: 
   assert.equal((await s.docs.get("contract-doc", "甲/2026-01-02"))!.body, "j2");
   assert.deepEqual((await s.docs.list("contract-doc", "甲")).map((d) => d.id), ["甲/2026-01-01", "甲/2026-01-02"]);
   assert.deepEqual((await s.docs.list("contract-doc", "没有")).length, 0);
+  // 一次取好几份:没有的不在结果里,内容和版本同单取
+  const many = await s.docs.getMany("contract-doc", ["甲/2026-01-01", "a", "没有/没有"]);
+  assert.deepEqual([...many.keys()].sort(), ["a", "甲/2026-01-01"].sort());
+  assert.deepEqual(many.get("甲/2026-01-01"), await s.docs.get("contract-doc", "甲/2026-01-01"));
+  assert.equal((await s.docs.getMany("contract-doc", [])).size, 0);
+  await assert.rejects(s.docs.getMany("contract-doc", ["../x"]), code("bad_name"));
   assert.ok((await s.docs.list("contract-doc")).every((d) => !d.id.includes("/")), "不给前缀只列不带层级的");
+  // 整层连正文一次读:和「列出来再逐份取」一样
+  for (const prefix of [undefined, "甲", "没有"]) {
+    const metas = await s.docs.list("contract-doc", prefix);
+    const onebyone = [];
+    for (const m of metas) onebyone.push({ id: m.id, ...(await s.docs.get("contract-doc", m.id))! });
+    const all = await s.docs.readAll("contract-doc", prefix);
+    assert.deepEqual(all, onebyone);
+    assert.deepEqual(all.map(({ id, version, updatedAt }) => ({ id, version, updatedAt })), metas);
+  }
+  // 一次列几个种类的编号:和逐种类列一样,没存过的是空
+  const ids = await s.docs.ids(["contract-doc", "contract-small"]);
+  assert.deepEqual([...ids], [["contract-doc", (await s.docs.list("contract-doc")).map((d) => d.id)], ["contract-small", []]]);
+  assert.equal((await s.docs.ids([])).size, 0);
+  await assert.rejects(s.docs.ids(["contract-doc", "never-declared"]), code("bad_name"));
+  // 一次删几份:只删点到的,返回实际删了几份;有一个名字不合法就一份都不删
+  for (const id of ["批/1", "批/2", "批/3"]) await s.docs.put("contract-doc", id, id);
+  await assert.rejects(s.docs.removeMany("contract-doc", ["批/1", "../x"]), code("bad_name"));
+  assert.equal(await s.docs.removeMany("contract-doc", ["批/1", "批/3", "批/3", "批/没有"]), 2);
+  assert.equal(await s.docs.removeMany("contract-doc", []), 0);
+  assert.deepEqual((await s.docs.list("contract-doc", "批")).map((d) => d.id), ["批/2"]);
+  await s.docs.remove("contract-doc", "批/2");
   assert.equal(await s.docs.update("contract-doc", "甲/2026-01-01", (cur) => ({ body: `${cur}!`, result: cur })), "j1");
   for (const id of ["甲/2026-01-01", "甲/2026-01-02", "乙/2026-01-01"]) assert.equal(await s.docs.remove("contract-doc", id), true);
   for (const bad of ["a/b/c/d/e", "a//b", "a/../b", "/a"]) await assert.rejects(s.docs.get("contract-doc", bad), code("bad_name"));
@@ -65,6 +92,13 @@ export async function userStoreContract(make: () => Promise<UserStore>, other?: 
   await Promise.all(Array.from({ length: 10 }, (_, i) => s.streams.append("contract-log", "2026-01-03", [`{"p":${i}}`])));
   assert.deepEqual((await s.streams.read("contract-log", "2026-01-01")).map((r) => r.body), ["{\"i\":1}", "{\"i\":2}"]);
   assert.equal((await s.streams.read("contract-log", "2026-01-03")).length, 10);
+  // 一次读几段:和逐段读一样,没有记录的段是空的,别的段不混进来
+  const days = ["2026-01-03", "2026-01-01", "2026-01-09"];
+  const segments = await s.streams.readMany("contract-log", days);
+  assert.deepEqual([...segments.keys()].sort(), [...days].sort());
+  for (const d of days) assert.deepEqual(segments.get(d), await s.streams.read("contract-log", d));
+  assert.equal((await s.streams.readMany("contract-log", [])).size, 0);
+  await assert.rejects(s.streams.readMany("contract-log", ["../x"]), code("bad_name"));
   const last = await s.streams.read("contract-log", "2026-01-03", { last: 3 });
   assert.equal(last.length, 3);
   assert.ok(last[0]!.seq < last[1]!.seq && last[1]!.seq < last[2]!.seq);

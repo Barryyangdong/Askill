@@ -21,7 +21,7 @@ import { localClock } from "../notify.ts";
 import { exportLedgerKindText, type LedgerIssue, type LedgerRecord } from "../ledger.ts";
 import { ServiceError, ledgerCheck, ledgerInsertMany, ledgerList, ledgerRemove, ledgerSnapshot, ledgerUpsert, runTool, safePath, type ServiceContext } from "../service.ts";
 import { SCHEDULE_TZ } from "./schedule.ts";
-import { COST_METHODS, replayOrder, replayTrades, tradeOf, tradeProblem, type CostMethod, type ReplayResult, type Trade } from "./holdings.ts";
+import { COST_METHODS, HELD_KINDS, replayOrder, replayTrades, tradeOf, tradeProblem, type CostMethod, type ReplayResult, type Trade } from "./holdings.ts";
 import { PRODUCT_NAME } from "../brand.ts";
 import { dateFormat } from "../intl_cache.ts";
 import { serialized } from "../serial.ts";
@@ -134,13 +134,13 @@ export async function holdingsView(ctx: ServiceContext, query: Record<string, st
 }
 
 async function buildView(ctx: ServiceContext, method: CostMethod, now: Date): Promise<HoldingsView> {
-  const snap = await ledgerSnapshot(ctx);
+  const snap = await ledgerSnapshot(ctx, HELD_KINDS);
   const tradeRecs = snap.records.trade ?? [];
   const bad = new Map((snap.issues.trade ?? []).map((i) => [i.id, i.why]));
   const all = tradeRecs.map(tradeOf);
   const result = replayTrades(all.filter((t) => !bad.has(t.id)), method);
   // 字段不合台账规则的流水(手改了文件)同样逐条说原因、不参与计算
-  for (const t of all) if (bad.has(t.id)) result.issues.push({ id: t.id, symbol: t.symbol, date: t.date, type: t.type, why: `字段不合台账规则:${bad.get(t.id)}` });
+  for (const t of all) if (bad.has(t.id)) result.issues.push({ id: t.id, symbol: t.symbol, date: t.date, type: t.type, why: `字段不合台账规则：${bad.get(t.id)}` });
   const legacy = classifyLegacy(snap.records.position ?? [], snap.issues.position ?? [], tradeRecs);
   return {
     ...result,
@@ -160,7 +160,7 @@ async function buildView(ctx: ServiceContext, method: CostMethod, now: Date): Pr
  * 🔴 字段不合台账规则的流水不送去算(持仓明细里已经逐条列了原因);还没迁移的旧持有记录没有交易日期,也不算。
  */
 export async function holdingsPerf(ctx: ServiceContext, _query: Record<string, string>, signal?: AbortSignal): Promise<unknown> {
-  const snap = await ledgerSnapshot(ctx);
+  const snap = await ledgerSnapshot(ctx, ["trade"]);
   const bad = new Set((snap.issues.trade ?? []).map((i) => i.id));
   const trades = (snap.records.trade ?? []).filter((r) => !bad.has(r.id)).map(tradeOf)
     .map(({ id, symbol, name, type, date, shares, price, fee, amount, ratio, created_at }) => ({ id, symbol, name, type, date, shares, price, fee, amount, ratio, created_at }));
@@ -258,7 +258,7 @@ export function migrateLegacy(ctx: ServiceContext, now = new Date()): Promise<Mi
 const lockKey = (ctx: ServiceContext) => `holdings:${path.resolve(ctx.dataRoot)}`;
 
 async function migrateNow(ctx: ServiceContext, now: Date): Promise<MigrationResult> {
-  const snap = await ledgerSnapshot(ctx);
+  const snap = await ledgerSnapshot(ctx, HELD_KINDS);
   const positions = snap.records.position ?? [];
   const legacy = classifyLegacy(positions, snap.issues.position ?? [], snap.records.trade ?? []);
   const todo = legacy.filter((l) => l.state === "pending" || l.state === "stale");
@@ -282,7 +282,7 @@ async function migrateNow(ctx: ServiceContext, now: Date): Promise<MigrationResu
 
 async function findLegacy(ctx: ServiceContext, id: unknown): Promise<{ pos: LedgerRecord; info: LegacyPosition; issue: string | null }> {
   if (typeof id !== "string" || !id) throw new ServiceError("bad_request", "要给出旧持有记录的 id");
-  const snap = await ledgerSnapshot(ctx);
+  const snap = await ledgerSnapshot(ctx, HELD_KINDS);
   const pos = (snap.records.position ?? []).find((p) => p.id === id);
   if (!pos) throw new ServiceError("not_found", "没有这条旧持有记录(可能已经迁移或删除)");
   const info = classifyLegacy([pos], snap.issues.position ?? [], snap.records.trade ?? [])[0]!;
@@ -334,7 +334,7 @@ async function discardNow(ctx: ServiceContext, id: unknown, now: Date): Promise<
 /** 传进来的行 → 只留导入字段的记录。不是对象、行数不对直接拒 */
 function importRows(raw: unknown): Record<string, unknown>[] {
   if (!Array.isArray(raw) || raw.length === 0) throw new ServiceError("bad_request", "没有要导入的流水");
-  if (raw.length > IMPORT_MAX) throw new ServiceError("bad_request", `一次最多导入 ${IMPORT_MAX} 行,这次有 ${raw.length} 行:请分成几份`);
+  if (raw.length > IMPORT_MAX) throw new ServiceError("bad_request", `一次最多导入 ${IMPORT_MAX} 行，这次有 ${raw.length} 行：请分成几份`);
   return raw.map((r, i) => {
     if (!r || typeof r !== "object" || Array.isArray(r)) throw new ServiceError("bad_request", `第 ${i + 1} 条不是一笔流水`);
     const out: Record<string, unknown> = {};
@@ -345,7 +345,7 @@ function importRows(raw: unknown): Record<string, unknown>[] {
 
 /** 这一行能不能存:台账字段规则 + 重放要的字段(和手动记一笔同一套检查) */
 function rowProblem(ctx: ServiceContext, rec: Record<string, unknown>, t: Trade): string | null {
-  return tradeProblem(t) ?? (ledgerCheck(ctx, "trade", rec) === null ? null : `字段不合台账规则:${ledgerCheck(ctx, "trade", rec)}`);
+  return tradeProblem(t) ?? (ledgerCheck(ctx, "trade", rec) === null ? null : `字段不合台账规则：${ledgerCheck(ctx, "trade", rec)}`);
 }
 
 /** 判断「同一笔」:代码、类型、日期,加这一类要的数(没写费用和费用 0 算一样) */
@@ -364,7 +364,7 @@ const importTrade = (rec: Record<string, unknown>, i: number): Trade =>
 
 export async function previewImport(ctx: ServiceContext, rawRows: unknown, rawSelected?: unknown): Promise<ImportPreview> {
   const rows = importRows(rawRows);
-  const snap = await ledgerSnapshot(ctx);
+  const snap = await ledgerSnapshot(ctx, ["trade"]);
   const bad = new Set((snap.issues.trade ?? []).map((i) => i.id));
   const existing = (snap.records.trade ?? []).map(tradeOf);
   const existingKeys = new Set(existing.map(sameTradeKey));
@@ -401,9 +401,9 @@ export async function previewImport(ctx: ServiceContext, rawRows: unknown, rawSe
 /** 把这些行一次写进台账(先备份)。有一行不对就整批不写,报出第几条 */
 export async function importTrades(ctx: ServiceContext, rawRows: unknown, now = new Date()): Promise<ImportResult> {
   const rows = importRows(rawRows);
-  const problems = rows.map((rec, i) => rowProblem(ctx, rec, importTrade(rec, i))).map((p, i) => (p ? `第 ${i + 1} 条:${p}` : "")).filter(Boolean);
+  const problems = rows.map((rec, i) => rowProblem(ctx, rec, importTrade(rec, i))).map((p, i) => (p ? `第 ${i + 1} 条：${p}` : "")).filter(Boolean);
   if (problems.length) {
-    throw new ServiceError("bad_request", `有 ${problems.length} 条数据不对,这次一条都没写:${problems.slice(0, 5).join(";")}${problems.length > 5 ? " …" : ""}`);
+    throw new ServiceError("bad_request", `有 ${problems.length} 条数据不对，这次一条都没写：${problems.slice(0, 5).join("；")}${problems.length > 5 ? " …" : ""}`);
   }
   return serialized(lockKey(ctx), async () => {
     const dir = await backup(ctx, now, `从表格导入 ${rows.length} 笔交易流水`, IMPORT_BACKUP_PREFIX);

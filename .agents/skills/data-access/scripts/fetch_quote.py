@@ -110,13 +110,12 @@ def fetch_eastmoney(digits, market, out_dir, timeout, res):
     return stale
 
 
-def main() -> None:
-    args = base_parser("实时行情 / 估值快照(腾讯主源,东财备源)").parse_args()
-    digits, market = parse_symbol_or_exit(args.symbol, SCRIPT, args.out_dir)
+def run(digits: str, market: str, out_dir: str | None = None, timeout: int = 15) -> dict:
+    """取一次,返回信封(不打印、不退出);命令行和常驻取数进程共用。"""
     res = result_skeleton(SCRIPT, digits, market)
     for name, fn in ((SRC_TX, fetch_tencent), (SRC_EM, fetch_eastmoney)):
         try:
-            stale = fn(digits, market, args.out_dir, args.timeout, res)
+            stale = fn(digits, market, out_dir, timeout, res)
             res["primary_source"] = name
             res["used_sources"].append(name)
             degraded = []
@@ -134,7 +133,13 @@ def main() -> None:
             break
         except Exception as e:  # noqa: BLE001 — 记录后尝试备源
             record_error(res, name, EP_TX if name == SRC_TX else EP_EM, e)
-    finish(res, args.out_dir)
+    return res
+
+
+def main() -> None:
+    args = base_parser("实时行情 / 估值快照(腾讯主源,东财备源)").parse_args()
+    digits, market = parse_symbol_or_exit(args.symbol, SCRIPT, args.out_dir)
+    finish(run(digits, market, args.out_dir, args.timeout), args.out_dir)
 
 
 if __name__ == "__main__":

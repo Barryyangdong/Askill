@@ -1,9 +1,10 @@
 import {beginProgress} from "./guided_progress.ts";
 import { backgroundInSeparateProcess } from "./background_services.ts";
 import { envelopeOutcome, faultOf, noteFetched, noteSourceAttempts, recordSource, recordSourceHour, type SourceExtra } from "./source_health.ts";
+import { coordination } from "./coordination.ts";
 import { collectFallbackNotes, noteFallbacks } from "./fallback_notes.ts";
 import { cachedRunRow, forgetRun } from "./run_index.ts";
-import { PyWorkerError, PyWorkerPool, type PyWorkerReply, type PyWorkerStats } from "./pyworker.ts";
+import { CANCELLED_RUN_MS, PyWorkerError, PyWorkerPool, type PyWorkerPriority, type PyWorkerReply, type PyWorkerStats } from "./pyworker.ts";
 import { withSpawnSlot } from "./spawn_limit.ts";
 import { pruneRawRing, rawRingPolicy } from "./raw_retention.ts";
 import { documentDossier } from "./debate_documents.ts";
@@ -38,13 +39,13 @@ import { REQUEST_LLM_META_VAR, RUNTIME_KEY_VAR, assertExecutionMode, defaultLlm,
 import { promptRef, renderPrompt } from "./prompt_catalog.ts";
 import { DebateError, MAX_DEBATE_MESSAGE, DEBATE_TURN_TIMEOUT_MS, debatePreamble, debateStagePromptRefs, advanceDebate, startDebate, supplementDebate, getDebate, type DebateState, type DebateEvent } from "./debate.ts";
 import { IngestError, MAX_TOTAL_BYTES, ingestFiles as ingestFilesCore, type IngestFileInput, type IngestResult } from "./ingest.ts";
-import { LedgerError, checkRecord as checkLedgerRecord, insertRecords as insertLedgerRecords, receiptOf, cancelReceipt, kinds as ledgerKindDefs, labels as ledgerLabelDefs, listRecordsChecked, listRecords as listRecordsOf, removeRecord as removeLedgerRecord, replaceRecords as replaceLedgerRecords, upsertRecord as upsertLedgerRecord, type GroupInputs, type LedgerIssue, type LedgerRecord } from "./ledger.ts";
+import { LedgerError, checkRecord as checkLedgerRecord, insertRecords as insertLedgerRecords, receiptOf, cancelReceipt, kinds as ledgerKindDefs, labels as ledgerLabelDefs, listKindsChecked, listRecords as listRecordsOf, removeRecord as removeLedgerRecord, replaceRecords as replaceLedgerRecords, upsertRecord as upsertLedgerRecord, type GroupInputs, type LedgerIssue, type LedgerRecord } from "./ledger.ts";
 import { recallKnowledge, type KnowledgeRecall } from "./knowledge.ts";
 import { detectPython, loadProductConfig } from "./productConfig.ts";
 import { apiCapabilityOf, apiVerificationOf, loadProviderProfile, withOutputSchema } from "./providers.ts";
 import { REGISTRY_REL, buildStagePlan, fetchArgv, loadRegistry, type EndpointDef } from "./registry.ts";
 import { productVersion } from "./version.ts";
-import { DEFAULT_CONSISTENCY, noteStaleServed, outsideReadScope, preSettleSnapshot, readSnapshot, servedFromSnapshot, servedRuleMatches, settledSnapshot, snapshotFile, snapshotKey, snapshotUsable, staleAllowed, staleServable, writeSnapshot, type Consistency } from "./snapshot.ts";
+import { DEFAULT_CONSISTENCY, noteStaleServed, outsideReadScope, preSettleSnapshot, readSnapshot, servedFromSnapshot, servedRuleMatches, settledPartialSnapshot, settledSnapshot, snapshotFile, snapshotKey, snapshotUsable, staleAllowed, staleServable, writeSnapshot, type Consistency } from "./snapshot.ts";
 import { currentFetchPriority, fetchPriorityRank, withFetchPriority, type FetchPriority } from "./fetch_priority.ts";
 import { currentPlugin, type PageStoreRequest } from "./plugin.ts";
 import { ReportLibraryError, addReport, listReports as listStoredReports, removeReport, reportCitationErrors, reportCitations, reportContextAsync, reportFile, reportRecallPlan, reportText, type ReportRecord } from "./report_library.ts";
@@ -357,6 +358,8 @@ async function fetchEndpointCore(
      * 只在「要最新的」时生效;后台按节拍备着的查询(registerServedFromSnapshot)照旧只回快照。
      */
     transient?: boolean;
+    /** 真去取由后台备好的端点(见 registerPublishedEndpoint);只给负责取它的那一处用 */
+    upstream?: boolean;
   },
 ): Promise<FetchResult> {
   if (req.signal?.aborted) throw new ServiceError("cancelled", "取数已取消");
@@ -411,9 +414,10 @@ async function fetchEndpointCore(
   // 先回旧、后台补:页面在等的一次读(HTTP 视图 / 页面查询 / /fetch),公共端点的快照只是过了有效期 ——
   // 立即回这份(标 stale、带它取到的时刻),后台补一份新的。同一份查询同时只补一份,补的期间别的请求也回旧的。
   // 不走这条路的:要最新的(刷新)、调用方自己给了时效上限、要用户自己凭据的端点、从不缓存的端点、
-  // 定稿时刻前取的那份(过了定稿时刻必须现取,不能拿盘中版本顶)、垂类规则不认的(跨时段、跨日)。
+  // 定稿时刻前取的那份(过了定稿时刻必须现取,不能拿盘中版本顶)、垂类规则不认的(跨时段、跨日;那天定稿以后取的、只是没取全的不受这条限制)。
   if (hit && !preSettle && consistency.mode === "prefer_cache" && consistency.max_age_ms === undefined && !ep.auth_env
-    && epMaxAge !== null && epMaxAge > 0 && priority !== "background" && staleAllowed() && staleServable(hit, epMaxAge)) {
+    && epMaxAge !== null && epMaxAge > 0 && priority !== "background" && staleAllowed()
+    && (staleServable(hit, epMaxAge) || settledPartialSnapshot(hit, dated, ep.cache_settles_at))) {
     if (!inFlight.has(flightKey)) revalidate(ctx, flightKey, epMaxAge, { endpoint: ep.id, ...(needSymbol ? { symbol } : {}), args, session, ...(req.timeout_ms !== undefined ? { timeout_ms: req.timeout_ms } : {}) });
     noteStaleServed();
     return { ...hit.payload, cached: true, fetched_at: hit.fetched_at, stale: true };
@@ -429,6 +433,8 @@ async function fetchEndpointCore(
   }
   const controller = new AbortController();
   const lane = { value: priority };
+  /** 常驻进程开始执行的时刻;还在排队、或走一次一进程的是 null */
+  const started = { at: null as number | null };
   const run = (async (): Promise<FetchResult> => {
     let envelope: Record<string, unknown>;
     let p: FetchOutcome;
@@ -452,8 +458,8 @@ async function fetchEndpointCore(
       //    某个自报 132ms 的请求实际等了 1.83s(全在排队)。看板一屏要打五六个端点,这是致命的。
       //    并发安全性已核实:取数器把信封原子写到 fetch/<script>.json,raw 文件名带时间戳+pid+随机,
       //    且调用方拿的是 stdout 不是文件 —— 同端点并发不会互相污染。
-      //    页面 / 后台 / MCP 这条路径优先交给常驻进程池(见 runPagedFetch);legacy 脚本与池起不来时仍是一次一进程。
-      p = await runPagedFetch(ctx, ep, scriptsDir, { symbol, args, outDir, extra, timeout, signal: controller.signal, lane },
+      //    页面 / 后台 / MCP 这条路径优先交给常驻进程池(见 runPagedFetch);没标 resident 的 legacy 脚本与池起不来时仍是一次一进程。
+      p = await runPagedFetch(ctx, ep, scriptsDir, { symbol, args, outDir, extra, timeout, signal: controller.signal, lane, started, abandoned: () => inFlight.get(flightKey)?.leaveTimer != null },
         () => runFetchProcess(ctx.python, argv, { cwd: ctx.repoRoot, env: fetchEnv(extra), timeout, signal: controller.signal }));
       dur = Date.now() - t0;
       if (p.envelope) envelope = p.envelope;
@@ -490,7 +496,8 @@ async function fetchEndpointCore(
     });
     return snap ? { ...result, fetched_at: snap.fetched_at } : result;
   })();
-  const flight: FetchFlight = { promise: run, controller, subscribers: 0, lane, remove: () => {
+  const flight: FetchFlight = { promise: run, controller, subscribers: 0, lane, started, leaveTimer: null, remove: () => {
+    if (flight.leaveTimer) { clearTimeout(flight.leaveTimer); flight.leaveTimer = null; }
     if (inFlight.get(flightKey) === flight) inFlight.delete(flightKey);
   } };
   inFlight.set(flightKey, flight);
@@ -505,7 +512,10 @@ async function fetchEndpointCore(
  */
 interface FetchFlight { promise: Promise<FetchResult>; controller: AbortController; subscribers: number; remove: () => void;
   /** 这次取数在进程池里排哪一档;页面请求合并进来时改成 user */
-  lane: { value: FetchPriority } }
+  lane: { value: FetchPriority };
+  started: { at: number | null };
+  /** 人都走了、让它跑完时的最晚期限 */
+  leaveTimer: NodeJS.Timeout | null }
 const inFlight = new Map<string, FetchFlight>();
 
 /**
@@ -532,9 +542,22 @@ export function resetRevalidation(): void {
   revalidatedAt.clear();
 }
 
-/** 每个等待者独立取消;最后一个离开才停共享子进程,并立即允许新请求。 */
+/**
+ * 最后一个等待者走了。还在排队的(和一次一进程的)直接停掉,并立即允许新请求;
+ * 常驻进程已经在跑的让它跑完、照常进快照:杀掉它,下一个请求要等 Python 冷启动,已经问到一半的上游也白问。
+ * 跑的期间同一份查询又有人来就并进来接着等;从开始跑算起满 CANCELLED_RUN_MS 还没人要、也没跑完才停。
+ */
+function abandonFlight(flight: FetchFlight): void {
+  const stop = () => { flight.remove(); flight.controller.abort(); };
+  if (flight.started.at === null) return stop();
+  flight.leaveTimer = setTimeout(stop, Math.max(0, flight.started.at + CANCELLED_RUN_MS - Date.now()));
+  flight.leaveTimer.unref();
+}
+
+/** 每个等待者独立取消;最后一个离开见 abandonFlight。 */
 function subscribeFlight(flight: FetchFlight, signal?: AbortSignal): Promise<FetchResult> {
   flight.subscribers++;
+  if (flight.leaveTimer) { clearTimeout(flight.leaveTimer); flight.leaveTimer = null; }
   return new Promise((resolve, reject) => {
     let done = false;
     const finish = (error: unknown, result?: FetchResult) => {
@@ -546,7 +569,7 @@ function subscribeFlight(flight: FetchFlight, signal?: AbortSignal): Promise<Fet
     };
     const abort = () => {
       finish(new ServiceError("cancelled", "取数已取消"));
-      if (flight.subscribers === 0) { flight.remove(); flight.controller.abort(); }
+      if (flight.subscribers === 0) abandonFlight(flight);
     };
     flight.promise.then(result => finish(null, result), error => finish(error));
     signal?.addEventListener("abort", abort, { once: true });
@@ -653,7 +676,7 @@ function spawnFetchProcess(
  * 持续采集一天上万次(后端审查 §4.1)。现在交给 2–4 个常驻进程(`fetch_endpoint.py --serve`)依次处理。
  *
  * - **研究编排不走这里**:编排器用 registry.fetchArgv 一次一进程,每个阶段独立账本、raw 差集按进程算。
- * - legacy 脚本(各自独立的老脚本)没有常驻模式,照旧一次一进程。
+ * - legacy 脚本(各自独立的老脚本)只有注册表里标了 resident 的走这里;其余照旧一次一进程。
  * - 池起不来(解释器缺依赖、脚本不支持 --serve 等)或常驻进程崩溃时,这一次退回一次一进程,结果相同。
  * - 节流:数据源的串行锁、最小请求间隔、入口冷却表都放在进程外的共享状态文件里
  *   (取数脚本的 common.py / shared_throttle.py),所以池里几个进程之间、以及和研究子进程之间都成立;池本身不增加对外并发
@@ -662,6 +685,8 @@ function spawnFetchProcess(
  */
 const fetchPools = new Map<string, PyWorkerPool>();
 const POOL_FALLBACK = new Set(["unavailable", "crashed", "protocol"]);
+/** 「谁在等」对应进程池里的哪一档 */
+const POOL_LANE: Record<FetchPriority, PyWorkerPriority> = { background: "low", user: "high", interactive: "now" };
 
 function fetchPool(ctx: ServiceContext, scriptsDir: string): PyWorkerPool | null {
   const mode = String(process.env.VRA_PYWORKER ?? "").trim().toLowerCase();
@@ -703,21 +728,27 @@ type FetchOutcome = { status: number | null; stdout: string; stderr: string; env
 
 async function runPagedFetch(
   ctx: ServiceContext, ep: EndpointDef, scriptsDir: string,
-  req: { symbol: string; args: Record<string, unknown>; outDir: string; extra: Record<string, string>; timeout: number; signal: AbortSignal; lane: { value: FetchPriority } },
+  req: { symbol: string; args: Record<string, unknown>; outDir: string; extra: Record<string, string>; timeout: number; signal: AbortSignal; lane: { value: FetchPriority }; started: { at: number | null }; abandoned: () => boolean },
   argvMode: () => Promise<FetchOutcome>,
 ): Promise<FetchOutcome> {
-  const pool = ep.module === "legacy" ? null : fetchPool(ctx, scriptsDir);
+  const pool = ep.module === "legacy" && !ep.resident ? null : fetchPool(ctx, scriptsDir);
   if (!pool) return argvMode();
   let reply: PyWorkerReply;
   try {
     reply = await pool.call(
       { endpoint: ep.id, ...(ep.symbol_kind !== "none" ? { symbol: req.symbol } : {}), args: req.args, out_dir: req.outDir },
       // 档位在派活那一刻才看:后台发起、排着队时有页面请求合并进来,就按页面档派
-      { timeoutMs: req.timeout, signal: req.signal, env: fetchEnv(req.extra), priority: () => (req.lane.value === "background" ? "low" : req.lane.value === "interactive" ? "now" : "high") },
+      { timeoutMs: req.timeout, signal: req.signal, env: fetchEnv(req.extra), priority: () => POOL_LANE[req.lane.value],
+        onStart: () => { req.started.at = Date.now(); } },
     );
   } catch (e) {
     if (!(e instanceof PyWorkerError)) throw e;
-    if (POOL_FALLBACK.has(e.code)) return argvMode();
+    if (POOL_FALLBACK.has(e.code)) {
+      // 常驻进程崩了、起不来:人都走了就不再另起一个进程重做
+      req.started.at = null;
+      if (req.abandoned()) throw new ServiceError("cancelled", "取数已取消");
+      return argvMode();
+    }
     if (e.code === "cancelled") throw new ServiceError("cancelled", "取数已取消");
     if (e.code === "timeout") throw new ServiceError("spawn_failed", `取数进程超时(${Math.round(req.timeout / 1000)} 秒)已终止`);
     if (e.code === "overflow") throw new ServiceError("spawn_failed", `取数进程输出超过 ${FETCH_MAX_BUFFER / 1024 / 1024} MB 已终止`);
@@ -1342,9 +1373,11 @@ export async function pageQuery(
   // 垂类的整屏存取:存好的能直接用就不取数(上下文没解析出来时不碰,照常如实失败)
   const store = ctxUnavailable ? undefined : ctxDef?.store;
   const storeReq: PageStoreRequest = {
-    query: name, ...(mode !== undefined ? { mode } : {}), refresh: Boolean(req.refresh), context, inject: injected,
+    query: name, ...(day !== undefined ? { requestedDay: day } : {}), ...(mode !== undefined ? { mode } : {}), refresh: Boolean(req.refresh), context, inject: injected,
     blockArgs: Object.fromEntries(def.blocks.map((b) => [b.id, pickUserArgs(b, req.blockArgs?.[b.id])])),
   };
+  // 垂类在取数前过一道:不该看的(比如还没到的那一天)抛错拒绝,原样交给调用方
+  await ctxDef?.guard?.(ctx, storeReq);
   if (store) {
     try { const hit = store.read(ctx, storeReq); if (hit) return hit; } catch { /* 存取出错:照常取数 */ }
   }
@@ -1657,13 +1690,37 @@ export async function debateDossier(ctx: ServiceContext, symbol: string, id: str
  */
 export const debateFetchLimits = { budgetMs: 75_000, timeoutMs: 25_000, minRetryMs: 6_000 };
 /**
- * 主来源连续没取到几次之后,备用来源先上(本进程里记;过了 preferMs 再让主来源先试,好了就换回来)。
+ * 主来源连续没取到几次之后,备用来源先上(过了 preferMs 再让主来源先试,好了就换回来)。
  * 主来源在某台机器上一直取不到时(比如源站对这台机器的出口返回的不是预期格式),每一场都先白等它一次没有意义。
+ *
+ * 连续失败记在本进程里,同时在数据根上留一个标记;进程刚起来时没有记录,第一场开场前从标记接上。
+ * 不接的话每次重启后的头两场都要再白等一遍主来源:实测连不上主来源的机器上,这一步每场多等 8–15 秒。
  */
 export const debateFallbackPolicy = { afterFails: 2, preferMs: 6 * 3600_000 };
 const primaryFails = new Map<string, { fails: number; at: number }>();
-/** 测试用:忘掉各主来源的连续失败记录 */
-export function resetDebateFallbacks(): void { primaryFails.clear(); }
+let fallbacksSeeded = false;
+const fallbackFlag = (endpoint: string) => `debate-fallback/${endpoint}`;
+/** 测试用:忘掉各主来源的连续失败记录。`reseed` = 像进程刚起来那样,下一场再从标记接一次 */
+export function resetDebateFallbacks(opts: { reseed?: boolean } = {}): void { primaryFails.clear(); fallbacksSeeded = !opts.reseed; }
+async function seedDebateFallbacks(ctx: ServiceContext, endpoints: readonly string[]): Promise<void> {
+  if (fallbacksSeeded) return;
+  fallbacksSeeded = true;
+  const c = coordination(ctx.dataRoot);
+  await Promise.all(endpoints.map(async (ep) => {
+    try {
+      const raw = await c.getFlag(fallbackFlag(ep));
+      const v = raw ? JSON.parse(raw) as { fails?: unknown; at?: unknown } : null;
+      // 记下的时刻比现在还晚(标记写坏了,或时钟往回拨过)就不认:认了的话「备用来源先上」会一直持续到那个时刻之后
+      if (v && typeof v.fails === "number" && typeof v.at === "number" && v.at <= Date.now() + 60_000 && !primaryFails.has(ep)) primaryFails.set(ep, { fails: v.fails, at: v.at });
+    } catch { /* 标记读不了,就按没有记录:主来源先试 */ }
+  }));
+}
+/** 把本进程记的连续失败写到数据根的标记上(主来源取到了就清掉);写不上只是重启后要重新数,不影响这一场 */
+function saveDebateFallback(ctx: ServiceContext, endpoint: string): void {
+  const c = coordination(ctx.dataRoot);
+  const cur = primaryFails.get(endpoint);
+  void (cur ? c.setFlag(fallbackFlag(endpoint), JSON.stringify(cur), debateFallbackPolicy.preferMs * 4) : c.clearFlag(fallbackFlag(endpoint))).catch(() => undefined);
+}
 
 async function debateEndpointDossier(ctx: ServiceContext, def: NonNullable<ReturnType<typeof currentPlugin>["debate"]>, symbol: string, id: string, signal: AbortSignal | undefined, step: (title: string, ok: boolean) => void) {
   const envelopes: { script?: string; evidence?: unknown[] }[] = [];
@@ -1693,6 +1750,12 @@ async function debateEndpointDossier(ctx: ServiceContext, def: NonNullable<Retur
     return once(endpoint, Math.min(debateFetchLimits.timeoutMs, left));
   };
   const hasRows = (g: Got) => !failedOf(g) && Array.isArray(g.env!.evidence) && g.env!.evidence.length > 0;
+  /** 主来源没取到之后,预算还够就再取它一次 */
+  const retry = async (endpoint: string, first: Got): Promise<Got> => {
+    const left = debateFetchLimits.budgetMs - (Date.now() - began);
+    return left < debateFetchLimits.minRetryMs ? first : once(endpoint, Math.min(debateFetchLimits.timeoutMs, left));
+  };
+  await seedDebateFallbacks(ctx, Object.keys(def.fallbackEndpoints ?? {}));
   await Promise.all(def.dossierEndpoints.map(async (ep) => {
     if (signal?.aborted) throw cancelled();
     const alternate = def.fallbackEndpoints?.[ep];
@@ -1701,6 +1764,7 @@ async function debateEndpointDossier(ctx: ServiceContext, def: NonNullable<Retur
     const notePrimary = (ok: boolean) => {
       if (ok) primaryFails.delete(ep);
       else primaryFails.set(ep, { fails: (primaryFails.get(ep)?.fails ?? 0) + 1, at: Date.now() });
+      if (alternate) saveDebateFallback(ctx, ep);
     };
     let used: Got | null = null;
     let viaAlternate = false;
@@ -1710,12 +1774,21 @@ async function debateEndpointDossier(ctx: ServiceContext, def: NonNullable<Retur
       if (hasRows(alt)) { used = alt; viaAlternate = true; }
     }
     if (!used) {
-      const main = await withRetry(ep);
-      notePrimary(!failedOf(main));
-      used = main;
-      if (failedOf(main) && alternate && !preferAlternate) {
-        const alt = await once(alternate, debateFetchLimits.timeoutMs);
-        if (hasRows(alt)) { used = alt; viaAlternate = true; }
+      if (!alternate || preferAlternate) {
+        // 没有备用来源,或备用来源刚试过也没有:主来源取一次,没取到且预算还够再取一次
+        const main = await withRetry(ep);
+        notePrimary(!failedOf(main));
+        used = main;
+      } else {
+        // 有备用来源:主来源一次没取到就换备用来源,不先把主来源再等一遍;备用来源也没有,才回头重试主来源
+        const main = await once(ep, debateFetchLimits.timeoutMs);
+        used = main;
+        if (failedOf(main)) {
+          const alt = await once(alternate, debateFetchLimits.timeoutMs);
+          if (hasRows(alt)) { used = alt; viaAlternate = true; }
+          else used = await retry(ep, main);
+        }
+        notePrimary(!failedOf(viaAlternate ? main : used));
       }
     }
     let status: "ok" | "partial" | "failed";
@@ -1751,7 +1824,9 @@ async function debateEndpointDossier(ctx: ServiceContext, def: NonNullable<Retur
  */
 export function debateArchiveData(state: DebateState): string {
   const timing = state.stages.filter(s => s.started_at && s.finished_at).map(s => ({ id: s.id, started_at: s.started_at, finished_at: s.finished_at }));
-  const data = { version: 1, outcome: state.outcome, ...(state.as_of ? { as_of: state.as_of } : {}), ...(state.sources ? { sources: state.sources } : {}),
+  const data = { version: 1, outcome: state.outcome, ...(state.as_of ? { as_of: state.as_of } : {}), ...(state.as_of_value !== undefined ? { as_of_value: state.as_of_value } : {}),
+    ...(state.as_of_also ? { as_of_also: state.as_of_also } : {}),
+    ...(state.sources ? { sources: state.sources } : {}),
     ...(state.verdict !== undefined ? { verdict: state.verdict, verdict_notes: state.verdict_notes ?? [] } : {}),
     ...(state.evidence ? { evidence: state.evidence } : {}), stages: timing };
   return `<!-- debate-data:${JSON.stringify(data).replace(/>/g, "\\u003e")} -->`;
@@ -1829,6 +1904,27 @@ export async function debateAdvance(ctx: ServiceContext, req: { id: string; llm?
   }
 }
 
+/**
+ * 整场第一批并行的环节,第二个起晚这么久再发。
+ * 第一批开始时那份共同资料模型接口还没读过:同时发出的两个请求各按全价读一遍(占一场花费的三成多)。
+ * 错开一点,后发的那个就能按相同前缀命中缓存 —— 实测,前一个请求发出 1.5 秒后,后一个的资料包部分 92% 命中。
+ * 后面几批的共同资料早就读过,同时发、不错开。测试可调成 0。
+ */
+export const debateStagger = { firstBatchMs: 1500 };
+const waitOrAbort = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) => {
+  if (ms <= 0 || signal.aborted) { resolve(); return; }
+  const done = () => { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); };
+  const timer = setTimeout(done, ms);
+  signal.addEventListener("abort", done, { once: true });
+});
+/** 一批互不依赖的环节一起跑;`cold`(整场第一批)时第二个起错开 debateStagger.firstBatchMs 再开始。取消了就不再等 */
+export function runStageBatch<T, R>(items: readonly T[], cold: boolean, signal: AbortSignal, run: (item: T) => Promise<R>): Promise<PromiseSettledResult<R>[]> {
+  return Promise.allSettled(items.map(async (item, i) => {
+    if (cold && i > 0) await waitOrAbort(debateStagger.firstBatchMs, signal);
+    return run(item);
+  }));
+}
+
 /** Execute independent stages together, then wait for their declared dependencies. */
 export async function debateRunStream(ctx: ServiceContext, req: Parameters<typeof debateStart>[1], signal: AbortSignal, emit: (event: DebateEvent) => void): Promise<void> {
   let state = await debateStart(ctx, req, signal, emit);
@@ -1865,11 +1961,13 @@ export async function debateRunStream(ctx: ServiceContext, req: Parameters<typeo
     const abort = () => batch.abort();
     signal.addEventListener("abort", abort, { once: true });
     if (signal.aborted) batch.abort();
+    // 整场第一批(还没有任何环节跑过):第二个起错开一点再发,见 debateStagger
+    const cold = state.stages.every(stage => stage.status === "pending");
     try {
-      const results = await Promise.allSettled(ready.map(async stage => {
+      const results = await runStageBatch(ready, cold, batch.signal, async stage => {
         try { return await debateAdvance(ctx, { id: state.id, stageId: stage.id, executionMode: req.executionMode, llm: req.llm }, batch.signal, emit); }
         catch (error) { batch.abort(); throw error; }
-      }));
+      });
       const failed = results.find(result => result.status === "rejected");
       if (failed?.status === "rejected") throw failed.reason;
     } finally { signal.removeEventListener("abort", abort); }
@@ -1893,9 +1991,12 @@ export async function debateBackground(ctx: ServiceContext, req: Parameters<type
       const statusLabel = {running:"未完成",completed:"已完成",completed_with_errors:"部分完成",failed:"未完成",cancelled:"已中止"}[outcome];
       const body = [`# ${policy.title} · ${latest.symbol}`, "", `状态：${statusLabel}`, `共同资料：${latest.evidence_count}`, ...latest.gaps, "",
         ...latest.stages.filter(s => s.status === "done").sort((a,b) => Number(b.id === currentPlugin().debate?.comparisonStage) - Number(a.id === currentPlugin().debate?.comparisonStage)).flatMap(s => [
-          `## ${s.label}`, "", s.text, "", "### 数字复核", s.audit ? `数字 ${s.audit.total} 个 · 来源吻合 ${s.audit.bound} · 自算通过 ${s.audit.derived} · 待核对 ${s.audit.loose}` : "未提供复核结果",
+          `## ${s.label}`, "", s.text, "", "### 数字复核", s.audit ? `数字 ${s.audit.total} 个 · 来源吻合 ${s.audit.bound} · 自算通过 ${s.audit.derived} · 待核对 ${s.audit.loose}${s.audit.conditions ? `（其中 ${s.audit.conditions} 个是正文自己设的条件）` : ""}` : "未提供复核结果",
           ...(s.audit?.badMath ?? []).map(b=>`- 算式：${b.raw}；重算结果：${b.recomputed}${b.percent?"%":""}`),
-          ...(s.audit?.unsourced?.length ? [`- 待核对的数字：${s.audit.unsourced.join("、")}`] : []), "", "---", "",
+          ...(s.audit?.unsourced?.length ? [`- 待核对的数字：${s.audit.unsourced.join("、")}`] : []),
+          ...(s.audit?.thresholds?.length ? [`- 自己设的条件里的数字：${s.audit.thresholds.join("、")}`] : []),
+          // 证据编号程序动过的也留痕:改回真编号几处、去掉并标「出处未核实」几处
+          ...(s.citations ? [`- 证据编号：改正 ${s.citations.repaired} 处，去掉 ${s.citations.dropped} 处`] : []), "", "---", "",
         ]),
         // 没完成的环节照实写进归档：哪一段、为什么没成
         ...latest.stages.filter(s => s.status === "failed" || s.status === "cancelled").flatMap(s => [`- 未完成：${s.label}${s.error ? `（${s.error}）` : ""}`]),
@@ -1928,15 +2029,18 @@ export async function debateBackground(ctx: ServiceContext, req: Parameters<type
   if (latest?.outcome === "failed") throw new Error("Execution did not complete");
 }
 
+/** 单独一轮的思考档位和输出上限:一份稿里有的段要多想一步时给,不给就用开工时定的。档位只对模型 API 生效(apiDefaults),本机 Agent 按各自的设置 */
+export type TurnControls = Pick<ChatSendOptions, "apiDefaults" | "maxTokens">;
+
 /**
  * 垂类视图里要调 AI(一轮、全新会话、不留记忆)时用:来源检查、来源指纹、单条上限和超时都和多空辩论同一套。
  * 在取数之前调 —— 没接 AI 就别白取一遍数。
  */
-export async function agentTurnFor(ctx: ServiceContext, req: { llm?: unknown; executionMode?: unknown }, controls: Pick<ChatSendOptions, "apiDefaults" | "maxTokens"> = {}): Promise<{
+export async function agentTurnFor(ctx: ServiceContext, req: { llm?: unknown; executionMode?: unknown }, controls: Pick<ChatSendOptions, "apiDefaults" | "maxTokens" | "preambleText" | "skipGate"> = {}): Promise<{
   fingerprint: string;
   /** 落盘时记的大脑标识(runtimeBrainLabel):不含地址和 key */
   brain: string;
-  turn: (message: string, session: string, signal?: AbortSignal) => Promise<string>;
+  turn: (message: string, session: string, signal?: AbortSignal, own?: TurnControls) => Promise<string>;
 }> {
   let mode: "agent" | "direct";
   try { mode = assertExecutionMode(req.executionMode); }
@@ -1948,14 +2052,14 @@ export async function agentTurnFor(ctx: ServiceContext, req: { llm?: unknown; ex
   return {
     fingerprint,
     brain: await brainLabelOf(ctx, llm),
-    turn: async (message, session, signal) => {
+    turn: async (message, session, signal, own) => {
       // 🔴 每一轮都会按 llm 重新解析来源:没指定 llm 时用的是「后台默认」,多段任务进行中默认被改成别家,
       //    后面几段就换了模型写(模型 API 还会另行计费)。和开工时记下的来源对不上就停,不混着写
       if (await sourceFingerprintOf(ctx, llm) !== fingerprint) {
         throw new ServiceError("ai_source_changed", "开工以后 AI 来源改了(后台默认换了别家,或换了模型 / key);这次就停在这里,没写完的请重新开始");
       }
       return (await chatSendCore(
-        { repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot, python: ctx.python, persistent: false, maxMessage: MAX_DEBATE_MESSAGE, timeoutMs: DEBATE_TURN_TIMEOUT_MS, signal, ...controls },
+        { repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot, python: ctx.python, persistent: false, maxMessage: MAX_DEBATE_MESSAGE, timeoutMs: DEBATE_TURN_TIMEOUT_MS, signal, ...controls, ...own },
         { message, session, llm },
       )).reply;
     },
@@ -1984,8 +2088,14 @@ export async function ledgerList(ctx: ServiceContext, kind?: string): Promise<Re
       return (await ledgerSnapshot(ctx)).records;
     }
     const k = ledgerGuard(ctx, kind);
-    return { [k]: await listRecordsOf(ctx.dataRoot, k) };
+    return { [k]: readable(k, await listRecordsOf(ctx.dataRoot, k)) };
   } catch (e) { asServiceError(e); }
+}
+
+/** 存着的原样 → 读的人拿到的:过一遍垂类的换算(Plugin.readLedgerRecord),没有就原样 */
+function readable(kind: string, records: LedgerRecord[]): LedgerRecord[] {
+  const read = currentPlugin().readLedgerRecord;
+  return read ? records.map((r) => read(kind, r)) : records;
 }
 
 /**
@@ -2034,16 +2144,28 @@ export async function assistantLedgerSnapshot(ctx: ServiceContext): Promise<Awai
   return { records: keep(snap.records), issues: keep(snap.issues), withheld };
 }
 
-export async function ledgerSnapshot(ctx: ServiceContext): Promise<{
-  records: Record<string, LedgerRecord[]>;
+/**
+ * 一次读出台账的记录和问题清单(两半来自同一次读取)。
+ * `only` = 只读这几种:用不到的种类不读、不解密,也不会因为它们坏了而失败;不给 = 全部种类(界面主入口)。
+ * 返回的 `records` 只有读了的种类,类型上也只认这几种 —— 漏写一种编译不过,不会悄悄当成「没有记录」。
+ */
+export async function ledgerSnapshot<K extends string = string>(ctx: ServiceContext, only?: readonly K[]): Promise<{
+  records: Record<K, LedgerRecord[]>;
   issues: Record<string, LedgerIssue[]>;
 }> {
+  const snap = await storedSnapshot(ctx, only);
+  for (const k of Object.keys(snap.records)) snap.records[k as K] = readable(k, snap.records[k as K]);
+  return snap;
+}
+
+/** 同上,但给的是存着的原样:登记簿按存着的内容算指纹,换算过的对不上 */
+async function storedSnapshot<K extends string = string>(ctx: ServiceContext, only?: readonly K[]): ReturnType<typeof ledgerSnapshot<K>> {
   try {
     const records: Record<string, LedgerRecord[]> = Object.create(null);
     const issues: Record<string, LedgerIssue[]> = Object.create(null);
-    for (const k of Object.keys(ledgerKindDefs())) {
-      ledgerGuard(ctx, k); // 每个种类都过第二道 safePath(与单查同口径)
-      const r = await listRecordsChecked(ctx.dataRoot, k);
+    // 每个种类都过第二道 safePath(与单查同口径)
+    const names = (only ?? Object.keys(ledgerKindDefs())).map((k) => ledgerGuard(ctx, k));
+    for (const [k, r] of await listKindsChecked(ctx.dataRoot, names)) {
       records[k] = r.records;
       if (r.issues.length) issues[k] = r.issues;
     }
@@ -2051,10 +2173,19 @@ export async function ledgerSnapshot(ctx: ServiceContext): Promise<{
   } catch (e) { asServiceError(e); }
 }
 
+/**
+ * 垂类给某一种台账记录登记的**写前把关**:新增或更新一条之前调,抛错 = 拒绝这次写入(错误原样交给调用方)。
+ * `existing` 用到才读;`ctx` 给要按代码提前备数之类的用。Core 不解释它。
+ */
+export type LedgerAdmit = (record: Record<string, unknown>, existing: () => Promise<LedgerRecord[]>, ctx: ServiceContext) => void | Promise<void>;
+const ledgerAdmits = new Map<string, LedgerAdmit>();
+export function registerLedgerAdmit(kind: string, admit: LedgerAdmit): void { ledgerAdmits.set(kind, admit); }
+
 export async function ledgerUpsert(ctx: ServiceContext, req: { kind: string; record: Record<string, unknown> }): Promise<LedgerRecord> {
   const k = ledgerGuard(ctx, req.kind);
   const rec = req.record;
   if (!rec || typeof rec !== "object" || Array.isArray(rec)) throw new ServiceError("bad_record", "record 必须是对象");
+  await ledgerAdmits.get(k)?.(rec as Record<string, unknown>, () => listRecordsOf(ctx.dataRoot, k), ctx);
   let saved: LedgerRecord;
   try { saved = await upsertLedgerRecord(ctx.dataRoot, k, rec as Record<string, unknown>); } catch (e) { asServiceError(e); }
   await auditQuietly(ctx, [ledgerSeal(k, saved)]);
@@ -2080,6 +2211,16 @@ export async function ledgerCancelReceipt(ctx: ServiceContext, kind: string, key
 export async function ledgerInsertMany(ctx: ServiceContext, req: { kind: string; records: readonly Record<string, unknown>[]; receipt?: { key: string; digest: string } }): Promise<LedgerRecord[]> {
   const k = ledgerGuard(ctx, req.kind);
   if (!Array.isArray(req.records)) throw new ServiceError("bad_record", "records 必须是数组");
+  const admit = ledgerAdmits.get(k);
+  if (admit) {
+    // 一批里前面几条也算已有的,免得一次塞进去绕过数量限制
+    const batch: LedgerRecord[] = [];
+    for (const r of req.records) {
+      if (!r || typeof r !== "object" || Array.isArray(r)) continue;
+      await admit(r, async () => [...(await listRecordsOf(ctx.dataRoot, k)), ...batch], ctx);
+      batch.push(r as LedgerRecord);
+    }
+  }
   let added: LedgerRecord[];
   try { added = await insertLedgerRecords(ctx.dataRoot, k, req.records, req.receipt); } catch (e) { asServiceError(e); }
   await auditQuietly(ctx, added.map((r) => ledgerSeal(k, r)));
@@ -2152,7 +2293,7 @@ async function auditSnapshotOf(ctx: ServiceContext): Promise<AuditSnapshot> {
     }
   }
   const ledger = new Map<string, Record<string, unknown>>();
-  for (const [k, rs] of Object.entries((await ledgerSnapshot(ctx)).records)) for (const r of rs) ledger.set(`${k}/${r.id}`, r);
+  for (const [k, rs] of Object.entries((await storedSnapshot(ctx)).records)) for (const r of rs) ledger.set(`${k}/${r.id}`, r);
   return { runs, ledger };
 }
 
@@ -2359,7 +2500,7 @@ export async function chatSend(
   ctx: ServiceContext,
   req: { session?: string; message: string; llm?: LlmOverride; executionMode?: unknown },
   signal?: AbortSignal,
-  onProgress?: (phase: "waiting" | "tool") => void,
+  onProgress?: (phase: "waiting" | "tool", tool?: string) => void,
 ): Promise<ChatServiceResult> {
   const llm = checkLlmShape(req.llm);
   let executionMode: "agent" | "direct";
@@ -2461,7 +2602,7 @@ export async function chatSend(
       ? await lightChatTurn(chatOptions, chatRequest)
       : await assistantTurn({ ...chatOptions, tools: assistantTools(ctx, llm, proposals).map(tool => ({ ...tool,
         run: async (args: never, toolSignal: AbortSignal) => {
-          onProgress?.("tool");
+          onProgress?.("tool", tool.name);
           try { return await tool.run(args, toolSignal); }
           finally { onProgress?.("waiting"); }
         },
@@ -2641,22 +2782,60 @@ async function toolAuthEnv(ctx: Pick<ServiceContext, "dataRoot">, names: readonl
   return out;
 }
 
+/**
+ * 在常驻取数进程里跑一个工具(模块要有 `handle`,协议见 fetch_endpoint.py 的 tool 请求),省掉每次起一个 Python 进程。
+ * 返回 null = 进程池关着、起不来或中途崩了,调用方改走一次一进程。
+ */
+async function runResidentTool(ctx: ServiceContext, label: string, module: string, body: unknown, env: Record<string, string>, opts: ResidentTool, signal?: AbortSignal): Promise<{ out: unknown } | null> {
+  const pool = fetchPool(ctx, path.join(ctx.repoRoot, ".agents", "skills", "data-access", "scripts"));
+  if (!pool) return null;
+  let reply: PyWorkerReply;
+  try {
+    reply = await pool.call({ tool: module, input: body ?? {} }, { timeoutMs: opts.timeoutMs, signal, env, priority: POOL_LANE[opts.priority] });
+  } catch (e) {
+    if (!(e instanceof PyWorkerError)) throw e;
+    if (POOL_FALLBACK.has(e.code)) return null;
+    if (e.code === "cancelled") throw new ServiceError("cancelled", `${label}已取消`);
+    throw new ServiceError("tool_failed", `${label}没做成:${redact(e.message, 120)}`);
+  }
+  if (!reply.envelope || typeof reply.envelope !== "object") throw new ServiceError("tool_failed", `${label}没跑起来:${redact(reply.error || reply.stderr || "", 200)}`);
+  return { out: reply.envelope };
+}
+
+/** 交给常驻取数进程跑:排哪一档、最多等多久;`when` = 只有入参里这个字段对得上这个写法的才交过去 */
+export interface ResidentTool { priority: FetchPriority; timeoutMs: number; when?: { field: string; pattern: string } }
+function residentApplies(r: ResidentTool, body: unknown): boolean {
+  if (!r.when) return true;
+  const v = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>)[r.when.field] : undefined;
+  return typeof v === "string" && new RegExp(r.when.pattern).test(v);
+}
+
+/**
+ * 跑一个工具。默认每次起一个 Python 进程;`resident`(调用方给,或工具声明里写着)= 交给常驻取数进程
+ * (只给又小又急的用:别拿它跑几十秒的活,会占着页面取数的进程)。
+ */
 export async function runTool(
   ctx: ServiceContext,
   name: string,
   body: unknown,
   signal?: AbortSignal,
+  resident?: ResidentTool,
 ): Promise<unknown> {
   const tools = currentPlugin().tools ?? {};
   const spec = Object.prototype.hasOwnProperty.call(tools, name) ? tools[name] : undefined;
   if (!spec) throw new ServiceError("not_found", `没有这个工具:${name}`);
 
   const input = JSON.stringify(body ?? {});
+  // 普通工具不调用模型；沿用取数基础白名单，不继承 provider key 或 VRA_* 私密配置——只加它自己声明的 authEnv。
+  // 和取数进程同一个数据根(工具里的取数层要读共用的公共数据、来源演练开关)
+  const env = fetchEnv({ ...(await toolAuthEnv(ctx, spec.authEnv)), ...marketDataEnv(ctx) });
+  const declared = resident ?? spec.resident;
+  const inPool = declared && residentApplies(declared, body) ? declared : undefined;
+  const quick = inPool && await runResidentTool(ctx, spec.label, spec.module, body, env, inPool, signal);
+  if (quick) return settleToolOutput(ctx, quick.out);
   const r = await runFetchProcess(ctx.python, ["-m", spec.module], {
     cwd: ctx.repoRoot,
-    // 普通工具不调用模型；沿用取数基础白名单，不继承 provider key 或 VRA_* 私密配置——只加它自己声明的 authEnv，
-    // 和取数进程同一个数据根(工具里的取数层要读共用的公共数据、来源演练开关)。
-    env: fetchEnv({ ...(await toolAuthEnv(ctx, spec.authEnv)), ...marketDataEnv(ctx) }),
+    env,
     timeout: spec.timeoutMs ?? TOOL_DEFAULT_TIMEOUT_MS,
     input,
     signal,
@@ -2673,7 +2852,11 @@ export async function runTool(
     // 只说"解析失败"的话没人查得动。
     throw new ServiceError("tool_failed", `${spec.label}的输出不是 JSON:${redact(r.stdout.slice(0, 300), 300)}`);
   }
-  // 工具输出顶层的 source_attempts(这次各来源的结果):记进来源健康,不回给调用方
+  return settleToolOutput(ctx, out);
+}
+
+/** 工具输出顶层的 source_attempts(这次各来源的结果):记进来源健康,不回给调用方 */
+function settleToolOutput(ctx: ServiceContext, out: unknown): unknown {
   if (out && typeof out === "object" && !Array.isArray(out) && "source_attempts" in out) {
     const { source_attempts, ...rest } = out as Record<string, unknown>;
     noteSourceAttempts(ctx.dataRoot, source_attempts);
@@ -2784,10 +2967,22 @@ const fetchErrorOutcome = (e: unknown) => (e instanceof ServiceError && PARAM_ER
 const notedFailures = new WeakSet<object>();
 
 /**
+ * 由后台取好、大家共用一份的端点:插件登记「怎么读现成的那份」。经 fetchEndpoint 要它的(页面、对话、「要最新的」)
+ * 一律回这一份、不去取;还没有时由登记的函数抛错说明。真去取的那一处带 `upstream: true`。
+ * 和 snapshot.ts 的 registerServedFromSnapshot 的区别:那边是快照太旧就退回平常取数,这边从不退回;
+ * 内容里有「按此刻算」的部分时,由登记的函数换成此刻的。
+ */
+type PublishedRead = (ctx: ServiceContext, signal: AbortSignal) => Promise<FetchResult>;
+const publishedEndpoints = new Map<string, PublishedRead>();
+export function registerPublishedEndpoint(id: string, read: PublishedRead): void { publishedEndpoints.set(id, read); }
+
+/**
  * 取数并记来源健康:按端点累计每次调用(含缓存命中)的结果;按小时的统计在真取数那一步记(见 fetchEndpointCore),
  * 取数前就被拒的(参数不对)在这里补记。
  */
 export async function fetchEndpoint(ctx: ServiceContext, req: Parameters<typeof fetchEndpointCore>[1]): Promise<FetchResult> {
+  const published = req.upstream ? undefined : publishedEndpoints.get(req.endpoint);
+  if (published) return published(ctx, req.signal ?? new AbortController().signal);
   const started = Date.now();
   try {
     const result = await fetchEndpointCore(ctx,req);

@@ -26,7 +26,7 @@ import type { Bar } from "../abnormal.ts";
 import { roundTo } from "./history.ts";
 import { limitRate } from "./theme_calc.ts";
 import type { WQuote } from "./watch.ts";
-import { settledLadderFor, themeColumns, vanePicks, vaneThemes, type BoardFetch, type LadderDay, type ThemeLimitsData, type VaneData } from "./watch_board.ts";
+import { settledLadderFor, themeLists, vanePicks, vaneThemes, type BoardFetch, type LadderDay, type ThemeLimitsData, type VaneData } from "./watch_board.ts";
 import type { ReplayCohortRow, ReplayFrame } from "./watch_replay.ts";
 import { ByteLru, Inflight, readTextAsync } from "./byte_lru.ts";
 
@@ -173,7 +173,7 @@ export function poolEnrich(frame: ReplayFrame, date: string, pool: MinutePool | 
       const pct = new Map<string, number>();
       for (const lv of levels) for (const s of lv.stocks) { const q = quote(s.code, s.name); if (q.pct !== null) pct.set(s.code, q.pct); }
       const total = levels.reduce((n, lv) => n + lv.stocks.length, 0);
-      themes = { date, prev_date: today.prev_date, settled: false, total_limit_up: total, reason_covered: total, reason_note: "按收盘后定稿的涨停池里首封时间不晚于这一分钟的票分栏；盘中炸板、收盘没封住的票不在内", themes: themeColumns(levels, null, pct), priced: pct.size };
+      themes = { date, prev_date: today.prev_date, settled: false, total_limit_up: total, reason_covered: total, reason_note: "按收盘后定稿的涨停池里首封时间不晚于这一分钟的票分栏；盘中炸板、收盘没封住的票不在内", ...themeLists(levels, null, pct), priced: pct.size };
     } else approx.push(`${date} 的连板天梯没取到，题材涨停每栏的票补不上`);
     let vane: VaneData | null = null;
     if (prev) {
@@ -196,19 +196,33 @@ export function poolEnrich(frame: ReplayFrame, date: string, pool: MinutePool | 
 }
 
 const done = new Map<string, ReplayFrame>();
+/** 看一帧回放,最多为「那两天的连板天梯」等这么久 */
+export const LADDER_WAIT_MS = 1_500;
+const LADDER_LATE = "昨日梯队、题材涨停、昨日风向标还在取，过几秒换到别的时刻就有";
 /** 取帧时给回填帧补分钟池读数（同一天同一分钟算过就用缓存）。只对 rebuilt 且还没有 cohort 的帧做 */
-export async function enrichRebuilt(ctx: ServiceContext, frame: ReplayFrame, date: string, fetch: BoardFetch = fetchEndpoint): Promise<ReplayFrame> {
+export async function enrichRebuilt(ctx: ServiceContext, frame: ReplayFrame, date: string, fetch: BoardFetch = fetchEndpoint, waitMs = LADDER_WAIT_MS): Promise<ReplayFrame> {
   if (!frame.rebuilt || frame.cohort) return frame;
   const key = `${ctx.dataRoot}|${date}|${frame.t}|${frame.at}`;
   const hit = done.get(key);
   if (hit) return hit;
   const root = ctx.dataRoot;
   const pool = await readMinutePoolAsync(root, date);
-  const lad = async (d: string | null) => { if (!d) return null; try { const r = await settledLadderFor(ctx, d, fetch); return typeof r === "string" ? null : r; } catch { return null; } };
+  // 两天的天梯合起来最多等 waitMs:手上有的当场就回;要现取的在后台接着取(settledLadder 自己跑完、存下),这一帧先不带
+  let late = false, timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<"late">((resolve) => { timer = setTimeout(() => resolve("late"), waitMs); });
+  const lad = async (d: string | null) => {
+    if (!d) return null;
+    try {
+      const r = await Promise.race([settledLadderFor(ctx, d, fetch), deadline]);
+      if (r === "late") late = true;
+      return typeof r === "string" ? null : r;
+    } catch { return null; }
+  };
   const today = pool ? await lad(date) : null;
   const before = poolDaysBefore(ctx.dataRoot, date, 3);
   const prevDay = today?.prev_date ?? before[before.length - 1] ?? null;
   const prev = pool ? await lad(prevDay) : null;
+  clearTimeout(timer);
   const prevPool = prevDay ? await readMinutePoolAsync(root, prevDay) : null;
   // 一天一天地读(不并发解压几个大文件)
   const history: CloseDay[] = [];
@@ -219,7 +233,7 @@ export async function enrichRebuilt(ctx: ServiceContext, frame: ReplayFrame, dat
   const out = poolEnrich(frame, date, pool, prevPool, today, prev, history, await readPanelDayAsync(root, date));
   // 天梯没取到（多半是网络一时不通）时不缓存，下次再试
   if (!pool || (today && prev)) { done.set(key, out); if (done.size > 400) done.delete(done.keys().next().value!); }
-  return out;
+  return late ? { ...out, approx: [...(out.approx ?? []), LADDER_LATE] } : out;
 }
 /** 测试用 */
 export function resetPoolCache(): void { cache.clear(); loading.clear(); done.clear(); }

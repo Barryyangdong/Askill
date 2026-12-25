@@ -12,6 +12,9 @@
  * 🔴 Core：这里不认识任何页面和行业词，只管键。
  */
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { isImeComposing } from "./ime.ts";
+
+export { isImeComposing };
 
 export interface KeyLike {
   key: string;
@@ -59,14 +62,6 @@ export function matchCombo(e: KeyLike, c: Combo, isMac: boolean): boolean {
   // 符号键（? [ ] .）的 shift 已经体现在字符里，不再要求一致；但写明了 shift 的（shift+/）必须按着 shift
   if (printable ? c.shift && !e.shiftKey : !!e.shiftKey !== c.shift) return false;
   return true;
-}
-
-/**
- * 输入法正在组字：这一下按键是给输入法的（拼音选词的回车、空格、Esc、字母），不是快捷键。
- * 原生事件和 React 合成事件都认（合成事件的 isComposing 在 nativeEvent 上）。
- */
-export function isImeComposing(e: { isComposing?: boolean; key?: string; keyCode?: number; nativeEvent?: { isComposing?: boolean; keyCode?: number } }): boolean {
-  return Boolean(e.isComposing || e.nativeEvent?.isComposing || e.key === "Process" || e.keyCode === 229 || e.nativeEvent?.keyCode === 229);
 }
 
 /** 正在打字的地方：输入框、文本域、下拉、可编辑区 */

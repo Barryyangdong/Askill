@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import os
 import sys
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
 from typing import Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from common import current_code  # noqa: E402
 from sources._http import http_get  # noqa: E402
 
 SH_INDEX = {"000300", "000905", "000016", "000688", "000852", "000010"}  # 沪指数白名单(裸码会被当成深市)
@@ -14,8 +15,8 @@ _HDR = {"User-Agent": "Mozilla/5.0", "Referer": "https://gu.qq.com/"}
 
 
 def tencent_prefix(code: str) -> str:
-    """与 a-stock-data get_prefix 一致的前缀路由;显式 sh/sz/bj 前缀透传(解决 000001 歧义)。"""
-    c = str(code).strip()
+    """与 a-stock-data get_prefix 一致的前缀路由;显式 sh/sz/bj 前缀透传(解决 000001 歧义)。北交所老代码换成现在的再问。"""
+    c = current_code(str(code).strip())
     low = c.lower()
     # 🔴 美股 / 港股代码**原样透传,不转小写**:腾讯对它们大小写敏感 ——
     #    `usDJI` 有数据、`usdji` 返回 `v_usdji="1";`(空壳,20 字节)。
@@ -65,13 +66,17 @@ _NOT_IN_GLOBAL = ("limit_up", "limit_down", "vol_ratio", "pe_static", "amplitude
 # 🔴 A 股字段按固定下标取,上游插一个字段就会把别的值静默当成涨停价 / 昨收(审查 D #9)。逐条做不变量检查:
 #    涨跌停价 = 前收 ×(1 ± 限幅)四舍五入到分(限幅 5 / 10 / 20 / 30%,主板老新股首日 +44% / −36%);最高 ≥ 最低、现价在高低之间。
 #    对不上的标 field_anomaly、相关字段置空;一批(≥ 10 条)里超过 20% 的票涨跌停价对不上,判定字段布局变了,整批的涨跌停价都不用。
-#    ⚠️ 注册制新股上市前 5 日无涨跌幅限制,腾讯那时给什么值没实测过:这类票会被标异常、涨跌停价置空(宁可不给,不给错的)。
+#    北交所不四舍五入:涨停价向下取到分、跌停价向上取到分(2026-12-24 实测 150 只全部如此,按四舍五入只对得上 85 只)。
+#    原来一律按四舍五入核对,全市场扫描按名单顺序 200 只一批,北交所占多数的那两批每轮都超过 20%,
+#    整批(连同排在一起的 40 只沪市票)的涨跌停价都被置空。北交所两种取法都算对得上。
+#    注册制新股上市前 5 日无涨跌幅限制,腾讯给 -1(同日实测):不核对、原样留着,由用的地方当「没有涨跌停价」。
 #    样本太少(自选只有几只)时一只异常就占 25%:少于 LAYOUT_MIN_SAMPLE 条只逐只标记,除非每一只都对不上。
 #    场内基金(ETF / LOF)的价格是 3 位小数,涨跌停价按厘核对。
 _LIMIT_BANDS = ((0.05, 0.05), (0.10, 0.10), (0.20, 0.20), (0.30, 0.30), (0.44, 0.36))
 LAYOUT_SUSPECT_SHARE = 0.2
 LAYOUT_MIN_SAMPLE = 10
 _FUND_PREFIXES = ("15", "16", "18", "50", "51", "52", "56", "58")
+_BSE_PREFIXES = ("43", "83", "87", "88", "92")
 
 
 def _cent(v: Decimal, scale: int = 100) -> int:
@@ -83,6 +88,15 @@ def _is_fund(q: dict) -> bool:
     return code.startswith(_FUND_PREFIXES)
 
 
+def _is_bse(q: dict) -> bool:
+    code = str(q.get("query") or "")[-6:]
+    return code.startswith(_BSE_PREFIXES)
+
+
+def _inward(v: Decimal, scale: int, rounding: str) -> int:
+    return int((v * scale).quantize(Decimal("1"), rounding))
+
+
 def _cn_field_problems(q: dict) -> list:
     """一条 A 股行情的字段一致性问题:limit = 涨跌停价对不上前收;hl = 高低价 / 现价自相矛盾。"""
     bad = []
@@ -90,7 +104,11 @@ def _cn_field_problems(q: dict) -> list:
     if lc and up and dn and lc > 0 and up > 0 and dn > 0:
         scale = 1000 if _is_fund(q) else 100
         pc, u, d = Decimal(str(lc)), round(up * scale), round(dn * scale)
-        if not any(_cent(pc * (1 + Decimal(str(a))), scale) == u and _cent(pc * (1 - Decimal(str(b))), scale) == d for a, b in _LIMIT_BANDS):
+        ok = any(_cent(pc * (1 + Decimal(str(a))), scale) == u and _cent(pc * (1 - Decimal(str(b))), scale) == d for a, b in _LIMIT_BANDS)
+        if not ok and _is_bse(q):
+            ok = any(_inward(pc * (1 + Decimal(str(a))), scale, ROUND_FLOOR) == u and _inward(pc * (1 - Decimal(str(b))), scale, ROUND_CEILING) == d
+                     for a, b in _LIMIT_BANDS)
+        if not ok:
             bad.append("limit")
     hi, lo, px = q.get("high"), q.get("low"), q.get("price")
     if hi and lo and hi > 0 and lo > 0 and (hi < lo or (px and px > 0 and not lo - 1e-6 <= px <= hi + 1e-6)):
@@ -157,9 +175,7 @@ def tencent_quotes(codes) -> dict:
             cn_rows.append(q)
         # 成交额 / 现价 / 昨收任一缺失:判断不了,不标僵尸(未知 ≠ 停牌)
         q["is_stale"] = bool(q["amount_wan"] == 0 and q["price"] is not None and q["price"] == q["last_close"] and q["price"] > 0)
-        if q["is_stale"] and key[2:4] in ("43", "83", "87"):
-            q["stale_reason"] = "北交所老号段,多数已迁至 920xxx,请按名称反查现行代码"
-        elif q["is_stale"]:
+        if q["is_stale"]:
             q["stale_reason"] = "成交量为 0(停牌 / 未开盘 / 废码),报价非当日真实成交"
         result[code] = q
     _check_cn_batch(cn_rows)

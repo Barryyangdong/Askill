@@ -2,6 +2,7 @@
 
 - 涨跌幅比例：`china_a._price_limit`（主板 10%、ST 5%（2026-07-06 起 10%）、创业板 / 科创板 20%、北交所 30%）。
 - 新股不设涨跌幅的天数：`china_a._band_for`。
+- 进退市整理期、恢复上市、重新上市的第一天不设涨跌幅：`engines/cn_first_days.py`，`panel.derive_day` 按当天和上一个有行情的日子的简称认。
 - 取整：`china_a.band_prices`（不复权前收 ×(1±比例)，沪深 Decimal 四舍五入到分；北交所涨停向下、跌停向上取到分）。
 - 税费：`china_a.fee_rates_on`（datasources/cn_equity_fees.json）。
 """
@@ -64,7 +65,7 @@ def name_is_st(name: str) -> bool:
 
 def limit_band(code: str, day: str, is_st: bool, listing_day: Optional[int] = None,
                listed: Optional[str] = None) -> Optional[tuple[float, float]]:
-    """(涨停比例, 跌停比例)；None = 当日不设涨跌幅（新股上市头几天）或制度不明。
+    """(涨停比例, 跌停比例)；None = 当日不设涨跌幅或制度不明。
 
     listing_day 是上市后第几个交易日（上市首日 = 1）；不知道就按普通涨跌幅。
     """

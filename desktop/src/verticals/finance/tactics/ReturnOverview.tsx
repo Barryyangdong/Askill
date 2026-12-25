@@ -28,7 +28,7 @@ function LegacyRun({ record }: { record: RunRecord }) {
         ...record.settings, range: record.range ?? record.settings.range,
         execution: record.settings.execution ?? "strict",
       });
-      if (active.current) open(result.run_id,{started:result.status==="running"});
+      if (active.current) open(result.run_id);
     } catch (e) {
       if (active.current) setError(e instanceof Error ? e.message : "回测未启动");
     } finally {

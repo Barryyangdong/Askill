@@ -14,6 +14,7 @@
  * 只画 K 线、均线、成交量,不出买卖点。
  */
 import fs from "node:fs";
+import type { DailyBar } from "../contract/stock.ts";
 import { fetchEndpoint, safePath, ServiceError, type FetchResult, type ServiceContext } from "../../service.ts";
 import type { FetchPriority } from "../../fetch_priority.ts";
 import { refreshInBackground } from "./stale_refresh.ts";
@@ -41,6 +42,10 @@ const FIRST_DAY = "1990-12-01";
 export const CHART_LIVE_MS = 60_000;
 /** 复权因子只在除权日变:盘中 6 小时内的照用 */
 const FACTOR_LIVE_MS = 6 * 3600_000;
+/** 「先回旧」最多回多久以前算的(盖得住国庆、春节长假);再旧的现算 */
+const STALE_KEEP_MS = 12 * 86_400_000;
+/** 个股抽屉的日 K 给多少根 */
+export const DAILY_BARS = 120;
 
 /** 认得出的请求才走这里;认不出(港美股、北交所老代码、ETF、分钟线、不画图)= null,调用方照旧交给 kline 工具 */
 export function chartRequestOf(input: unknown): ChartRequest | null {
@@ -356,25 +361,39 @@ async function compute(ctx: ServiceContext, req: ChartRequest, fresh: boolean, s
   return buildChart({ req, bars: out, volumeScale, adjusted, adjustLabel, notes, fetchedAt: typeof env.fetched_at === "string" ? env.fetched_at : null, today });
 }
 
+const pos = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
+/** 整段 K 线的最后 n 根 → DailyBar(开高低收缺一样的整根丢掉) */
+export function barsFromSeries(s: ChartSeries, n = DAILY_BARS): DailyBar[] {
+  const out: DailyBar[] = [];
+  for (let i = Math.max(0, s.dates.length - n); i < s.dates.length; i++) {
+    const [open, high, low, close] = [pos(s.open[i]), pos(s.high[i]), pos(s.low[i]), pos(s.close[i])];
+    if (open === null || high === null || low === null || close === null) continue;
+    const v = s.volume[i];
+    out.push({ date: s.dates[i]!.slice(0, 10), open, high, low, close, volume: typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null });
+  }
+  return out;
+}
+
 export const chartKey = (req: ChartRequest) => `${req.six}-${req.period}-${req.adjust}`;
 const flights = new Map<string, Promise<ChartReply>>();
 
 /**
  * 取一份整段 K 线:缓存区里有够新的(盘中一分钟内;盘后是收盘之后算的)就直接给,否则取数、算好、写回缓存区。
  * `fresh` = 页面点了「重新取」,跳过缓存。`priority: "interactive"` = 用户当场点开、正等着看(进程池里排最前,见 fetch_priority.ts)。
- * `staleOk` = 有今天早些时候算好的就先给它、标 stale,后台算新的(个股抽屉用;AI 工具、完整个股页不用,要的就是此刻的)。
+ * `staleOk` = 手上有以前算好的(哪天的都行,每根都带着日子)就先给它、标 stale,后台算新的(个股抽屉、完整个股页);
+ *   给 AI 的资料和后台备数不带它,要的就是此刻的。刚补过一次没成的不标 stale,在 notes 里写明这份是什么时候取的。
  * 取不到、算不成回 `{ok:false, error}`(和 kline 工具一样当结论给界面)。
  */
 export async function chartOf(ctx: ServiceContext, req: ChartRequest, opts: { fresh?: boolean; signal?: AbortSignal; now?: Date; priority?: FetchPriority; staleOk?: boolean } = {}): Promise<ChartReply & { cached?: boolean; stale?: boolean }> {
   const now = opts.now ?? new Date();
   const key = chartKey(req);
-  const root = ctx.dataRoot;
   if (!opts.fresh) {
     const hit = readStockCache<ChartReply>(ctx, "kline", key);
-    if (hit && hit.value.ok && freshEnough(hit.at, now, CHART_LIVE_MS, root)) return { ...hit.value, cached: true };
-    if (hit && hit.value.ok && opts.staleOk && clockOf(new Date(hit.at)).day === clockOf(now).day) {
-      const stale = refreshInBackground(`kline|${root}|${key}`, () => flightOf(ctx, req, false, new Date(), opts.priority));
-      return { ...hit.value, cached: true, ...(stale ? { stale: true } : {}) };
+    if (hit?.value.ok) {
+      const how = serveKept(ctx, req, hit.at, now, opts);
+      if (how === "stale") return { ...hit.value, cached: true, stale: true };
+      if (how === "fresh") return { ...hit.value, cached: true };
+      if (how) return { ok: true, result: { ...hit.value.result, notes: [...(hit.value.result.notes as string[] ?? []), how.note] }, cached: true };
     }
   }
   const flying = flightOf(ctx, req, !!opts.fresh, now, opts.priority);
@@ -389,6 +408,40 @@ export async function chartOf(ctx: ServiceContext, req: ChartRequest, opts: { fr
   });
 }
 
+/** 手上那份能不能直接给:够新 / 先给着、后台在补(stale)/ 先给着、刚补过没成(note 写明是什么时候的);null = 得现算 */
+function serveKept(ctx: ServiceContext, req: ChartRequest, at: number, now: Date, opts: { priority?: FetchPriority; staleOk?: boolean }): "fresh" | "stale" | { note: string } | null {
+  const root = ctx.dataRoot;
+  if (freshEnough(at, now, CHART_LIVE_MS, root)) return "fresh";
+  const age = now.getTime() - at;
+  if (!opts.staleOk || age < 0 || age > STALE_KEEP_MS) return null;
+  if (refreshInBackground(`kline|${root}|${chartKey(req)}`, () => flightOf(ctx, req, false, new Date(), opts.priority))) return "stale";
+  const { day, hm } = clockOf(new Date(at));
+  return { note: `K 线暂时没更新上，这份是 ${day} ${hm} 取到的` };
+}
+
+/** 抽屉日 K 存的那一小份 */
+export interface DailyKept { bars: DailyBar[]; fetched_at: string | null }
+export type DailyReply = { ok: true; stale?: boolean; note?: string } & DailyKept | { ok: false; error: string };
+const keptOf = (r: ChartReply & { ok: true }): DailyKept => ({
+  bars: barsFromSeries(r.result.ui_only.series), fetched_at: typeof r.result.fetched_at === "string" ? r.result.fetched_at : null,
+});
+
+/**
+ * 最后 120 根日 K(前复权)。和整段 K 线是同一次算出来的,另存了一小份(kind `daily`,解析结果按文件记在内存里),
+ * 所以命中时不用为了 120 根去读、去解析一份上百 KB 的整段。新旧怎么给和 chartOf 一样。
+ */
+export async function dailyOf(ctx: ServiceContext, who: Pick<ChartRequest, "six" | "exchange">, opts: { signal?: AbortSignal; now?: Date; priority?: FetchPriority; staleOk?: boolean } = {}): Promise<DailyReply> {
+  const req: ChartRequest = { six: who.six, exchange: who.exchange, period: "day", adjust: "qfq" };
+  const now = opts.now ?? new Date();
+  const hit = readStockCache<DailyKept>(ctx, "daily", chartKey(req));
+  if (hit && Array.isArray(hit.value.bars) && hit.value.bars.length) {
+    const how = serveKept(ctx, req, hit.at, now, opts);
+    if (how) return { ok: true, ...hit.value, ...(how === "stale" ? { stale: true } : how === "fresh" ? {} : { note: how.note }) };
+  }
+  const r = await chartOf(ctx, req, { ...opts, now });
+  return r.ok ? { ok: true, ...keptOf(r), ...(r.stale ? { stale: true } : {}) } : r;
+}
+
 /** 同一份整段 K 线同时只算一次:正在算就跟着等那一次,否则起一次(算好写回缓存区) */
 function flightOf(ctx: ServiceContext, req: ChartRequest, fresh: boolean, now: Date, priority: FetchPriority | undefined): Promise<ChartReply> {
   const key = chartKey(req);
@@ -399,7 +452,12 @@ function flightOf(ctx: ServiceContext, req: ChartRequest, fresh: boolean, now: D
     flying = (async () => {
       try {
         const reply = await compute(ctx, req, !!opts.fresh, undefined, now, opts.priority);
-        if (reply.ok) { try { writeStockCache(ctx, "kline", key, reply, now.getTime()); } catch { /* 缓存区写不了也照样给这次的结果 */ } }
+        if (reply.ok) {
+          try {
+            writeStockCache(ctx, "kline", key, reply, now.getTime());
+            if (req.period === "day" && req.adjust === "qfq") writeStockCache(ctx, "daily", key, keptOf(reply), now.getTime());
+          } catch { /* 缓存区写不了也照样给这次的结果 */ }
+        }
         return reply;
       } catch (e) {
         if (e instanceof ChartError) return { ok: false as const, error: e.message };

@@ -10,7 +10,7 @@
  */
 import { registerBackgroundService, startBackgroundServices } from "./background_services.ts";
 import { withFetchPriority } from "./fetch_priority.ts";
-import { startScheduler } from "./notify.ts";
+import { outboundSettled, startScheduler } from "./notify.ts";
 import { installProcessGuards } from "./process_guards.ts";
 import { startRawRetention } from "./raw_retention.ts";
 import { closeFetchPools, redact, serviceContext, type ServiceContext } from "./service.ts";
@@ -35,6 +35,8 @@ export interface RunningWorker {
   stop: () => Promise<void>;
 }
 
+const OUTBOUND_DRAIN_MS = 2_000;
+
 /** 启动后台进程的全部内容(可测:依赖都能换成假的) */
 export function startWorker(ctx: ServiceContext, deps: WorkerDeps = {}): RunningWorker {
   const env = deps.env ?? process.env;
@@ -53,6 +55,8 @@ export function startWorker(ctx: ServiceContext, deps: WorkerDeps = {}): Running
           const details = e instanceof AggregateError ? e.errors.map(String).join("; ") : String(e);
           log(`[worker] 后台服务停止失败:${redact(details, 200)}`);
         }
+        // 刚触发、正往外发的提醒:等它发完再走,最多 2 秒(收到停止信号 3 秒后进程一定退出;等不到的那几条收件箱里已经有了)
+        await outboundSettled(OUTBOUND_DRAIN_MS);
         await (deps.closePools ?? closeFetchPools)().catch(() => undefined);
       })();
       return stopped;

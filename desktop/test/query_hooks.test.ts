@@ -24,7 +24,7 @@ test("交易日志：已缓存的主视图直接显示；慢视图等主视图�
 
 test("盯盘轮询：缓存里有一拍就显示，取不到时留着上一拍并写明原因", async () => {
   await withRenderer(async r => {
-    const { useWatchPoll, watchPollKey, nextDelay } = await r.load("/src/verticals/finance/shortline/useWatchPoll.ts");
+    const { useWatchPoll, watchPollKey, watchPollOptions } = await r.load("/src/verticals/finance/shortline/useWatchPoll.ts");
     const View = () => {
       const p = useWatchPoll();
       return createElement("p", null, `${p.data ? `阶段 ${(p.data as { phase: string }).phase}` : "还没有数据"} · ${p.error ?? "正常"}`);
@@ -33,11 +33,13 @@ test("盯盘轮询：缓存里有一拍就显示，取不到时留着上一拍�
     const client = r.queryClient();
     client.setQueryData(watchPollKey, { phase: "盘中", poll_ms: 3000 });
     assert.equal(textOf(r.html(View, {}, { client })), "阶段 盘中 · 正常");
-    // 失败退避：连续失败翻倍，上限 30 秒；成功听后端
-    assert.equal(nextDelay(5000, 0), 5000);
-    assert.equal(nextDelay(null, 0), 3000);
-    assert.equal(nextDelay(5000, 2), 12000);
-    assert.equal(nextDelay(5000, 9), 30000);
+    // 成功听后端；还在更新时 0.5 秒后再问；没取到走全站那一套（poll_rules.test.ts），状态码要留得住
+    const next = (state: object) => watchPollOptions().refetchInterval({ queryHash: "x", state: { status: "success", error: null, dataUpdatedAt: 0, dataUpdateCount: 1, errorUpdateCount: 0, errorUpdatedAt: 0, ...state } });
+    assert.equal(next({ data: { poll_ms: 5000 } }), 5000);
+    assert.equal(next({ data: {} }), 3000);
+    assert.equal(next({ data: { poll_ms: 5000, updating: true } }), 500);
+    assert.equal(next({ data: { updating: true }, status: "error", error: { status: 502 }, errorUpdateCount: 1 }), 6000);
+    assert.equal(next({ data: { updating: true }, status: "error", error: { status: 403 }, errorUpdateCount: 1 }), false);
   });
 });
 

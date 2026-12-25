@@ -93,7 +93,7 @@ export function contrast(pair: PatternItem[]) {
       : "与亏损这轮相比，盈利这轮的买入均价相对前收" + (diff > 0 ? "高 " : "低 ") + (Math.abs(diff) / 100).toFixed(2) + " 个百分点");
   }
   if (win.row.hold_days != null && loss.row.hold_days != null && win.row.hold_days !== loss.row.hold_days) {
-    observations.push("盈利这轮持有 " + win.row.hold_days + " 天，亏损这轮持有 " + loss.row.hold_days + " 天");
+    observations.push("盈利这轮持有 " + win.row.hold_days + " 个交易日，亏损这轮持有 " + loss.row.hold_days + " 个交易日");
   }
   return observations.length ? observations.join("。") + "。两例仅供复核，不能说明盈亏原因。" : "这两轮的入场依据和退出理由有什么不同？";
 }

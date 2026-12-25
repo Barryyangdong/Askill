@@ -959,6 +959,9 @@ test("旁路回补的结果怎么读：哪类没补成、补了什么、面板�
     provisional: ["2026-12-14"], days: 488 } });
   assert.deepEqual(half.notes, ["龙虎榜补了 1 天", "2026-12-15 的龙虎榜只有半张（上交所龙虎榜还没公布），先不用，下一趟再取；用到龙虎榜的条件这一天先按缺数据算",
     "2026-12-14 的龙虎榜是 18:30 前取的（上交所和席位明细可能还有晚到的），下一趟再核对一遍，变了面板会重算那天"]);
+  // 夜里那趟按时间补历史：没补完的写明还差多少天、这期间用到席位的条件怎么算
+  const long = summarizeSide({ ...SIDE_OK, lhb: { fetched: 180, stopped: null, left: 150, pending: [], days: 330 } });
+  assert.deepEqual([long.problems, long.notes], [[], ["龙虎榜补了 180 天", "龙虎榜还差 150 天，下一趟接着取；取到之前，用到龙虎榜席位的条件在这些日子按缺数据算"]]);
 });
 
 test("定时任务「战法数据夜间补齐」（21:00）：补晚到的龙虎榜、缺的分钟线；补成写结果，当天不重复跑；没补全抛出原因、重试接着来；空面板不联网", async () => withRoot(async (ctx) => {
@@ -1335,6 +1338,32 @@ test("规则文字的写法改了：已存版本在打开战法页时、旧报�
   assert.equal(calls.filter((c) => c.action === "render").length, 2, "报告也只重渲染一次");
 }));
 
+test("条件的可选项改了：过不了现在校验的已存版本记下要改哪里，原来的规则和文字不动，也不反复去问；改好存成新版本就没有这一条", async () => withRoot(async (ctx, root) => {
+  const problem = "「游资名」里有不能再选的：「T王」归到席位类型「拉萨天团」。删掉它，或换成能选的；要看拉萨天团，改用条件「龙虎榜席位类型」";
+  const usesOld = (t: Record<string, unknown>) => JSON.stringify(t).includes("T王");
+  const calls = fakePython({ render: (req) => ({ ok: true, result: { items: (req.tactics as Record<string, unknown>[]).map((t) => usesOld(t)
+    ? { valid: false, problems: [problem], rules: [], rules_text: [] } : { valid: true, rules: [{ section: "择股", text: "收盘涨停" }], rules_text: ["【择股】收盘涨停"] }) } }) });
+  const old = await create(ctx, { ...AST, name: "跟着席位走", stock: { mode: "all", items: [{ ind: "lhb_hot_money", op: "is", value: "T王" }] } });
+  const fine = await create(ctx);
+  // 换可选项之前存下的：版本号停在上一版写法
+  const file = path.join(root, "tactics", "tactics.json");
+  const store = JSON.parse(fs.readFileSync(file, "utf8")) as { tactics: { versions: Record<string, unknown>[] }[] };
+  for (const t of store.tactics) t.versions[0]!.rules_rev = 3;
+  fs.writeFileSync(file, JSON.stringify(store));
+
+  const versionOf = (view: TacticsView, id: string) => view.tactics.find((t) => t.id === id)!.versions.at(-1)!;
+  let view = await tacticsView(ctx);
+  assert.deepEqual(versionOf(view, old.id).problems, [problem]);
+  assert.deepEqual([versionOf(view, old.id).tactic, versionOf(view, old.id).rules_text], [store.tactics.find((t) => usesOld(t))!.versions[0]!.tactic, ["【选股范围】独立个股"]], "规则和原来的文字都留着，用户看得到自己填过什么");
+  assert.equal("problems" in versionOf(view, fine.id), false);
+  await tacticsView(ctx);
+  assert.equal(calls.filter((c) => c.action === "render").length, 1);
+
+  await act(ctx, { action: "save", id: old.id, base_version: 1, tactic: { ...AST, name: "跟着席位走", stock: { mode: "all", items: [{ ind: "lhb_seat_type", op: "is", value: "retail" }] } } });
+  view = await tacticsView(ctx);
+  assert.deepEqual([versionOf(view, old.id).version, "problems" in versionOf(view, old.id)], [2, false]);
+}));
+
 test("冻结实验保留原报告，禁止跨账号读取、重复冻结和倒填历史验证", async () => withRoot(async (ctx,root) => {
   const sessions = ["2026-11-30","2026-12-01","2026-12-02"];
   fakePython({ panel_status: () => ({ok:true,result:{sessions,last:sessions.at(-1)}}) });
@@ -1371,6 +1400,20 @@ test("预检按开市日缺口、指标依赖及实际覆盖阻断，不能把�
   const result = await act(ctx,{action:"preflight",preset:"first_board",settings:SETTINGS}) as {ready:boolean;blockers:string[]};
   assert.equal(result.ready,false);
   assert.match(result.blockers.join("|"),/日历.*分钟/);
+  // 用到席位的战法：席位历史还没取到的日子写成「龙虎榜席位仅覆盖几天」，一天都没有就不让跑
+  const days = ["2026-12-01", "2026-12-02", "2026-12-03"];
+  const side = async (group: "lhb" | "seat", covered: string[]) => {
+    fakePython({ panel_status: () => ({ ok: true, result: { sessions: days, last: days[2], coverage: { lhb: days, [group]: covered } } }),
+      indicators: () => ({ ok: true, result: { indicators: [{ id: "zt", group, data_start: "2022-01-04" }] } }) });
+    return await act(ctx, { action: "preflight", preset: "first_board", settings: SETTINGS }) as { ready: boolean; blockers: string[]; warnings: string[]; needs: { key: string; first: string | null; days: number }[] };
+  };
+  assert.ok((await side("seat", ["2026-12-03"])).warnings.includes("龙虎榜席位仅覆盖 1/3 日，缺失读数不计有效样本"));
+  assert.ok((await side("seat", [])).blockers.includes("龙虎榜席位在所选区间无覆盖"));
+  // 当天的龙虎榜还没取到：只少最后一天，前面的照样能跑
+  const late = await side("lhb", days.slice(0, 2));
+  assert.equal(late.ready, true);
+  assert.ok(late.warnings.includes("龙虎榜仅覆盖 2/3 日，缺失读数不计有效样本"));
+  assert.deepEqual(late.needs.filter(n => n.key === "lhb").map(n => [n.first, n.days]), [["2026-12-01", 2]]);
   await assert.rejects(act(ctx,{action:"preview",preset:"first_board",omit:"stock.-1"}),/有效条件/);
   await assert.rejects(act(ctx,{action:"replay_until",preset:"first_board",code:"01"}),/6 位/);
 }));

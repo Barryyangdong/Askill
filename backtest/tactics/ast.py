@@ -24,6 +24,8 @@ EXIT_TYPES = ("board_break", "stop_loss", "take_profit", "trailing", "limit_brok
 CUSTOM_EXIT_LAYERS = ("holding", "stock", "market")
 OP_TEXT = {">=": "≥", "<=": "≤", ">": ">", "<": "<", "between": "介于", "is": "为", "in": "属于", "not_in": "不属于"}
 LAYER_OF_BLOCK = {"pool_exclude": "stock", "timing": "market", "theme": "theme", "stock": "stock"}
+# 2026-12-25 席位对照表重做以前，这三个能当「游资名」填；现在各归一类席位，存着它们的战法校验时写明改到哪里
+MOVED_SEATS = {"T王": "拉萨天团", "量化打板": "量化", "量化基金": "量化"}
 DEFAULTS: dict[str, Any] = {
     "scope": "stock",
     "pool_exclude": [],
@@ -243,14 +245,14 @@ def check_condition(cond: Any, path: str, layer: Any, err) -> None:
         if not (isinstance(value, list) and value and all(isinstance(v, str) and v.strip() for v in value)):
             err(f"{path}.value", f"「{label}」用「属于 / 不属于」时值必须是非空的文字数组")
         elif kind == "enum" and any(v not in allowed for v in value):
-            err(f"{path}.value", f"「{label}」只能取：{'、'.join(allowed)}")
+            err(f"{path}.value", _not_an_option(spec, [v for v in value if v not in allowed]))
         elif len(value) > 50:
             err(f"{path}.value", f"「{label}」最多填 50 个值")
     elif op == "is":
         if kind == "bool" and not isinstance(value, bool):
             err(f"{path}.value", f"「{label}」的值必须是 true 或 false")
         elif kind == "enum" and value not in allowed:
-            err(f"{path}.value", f"「{label}」只能取：{'、'.join(allowed)}")
+            err(f"{path}.value", _not_an_option(spec, [value]))
         elif kind == "text" and not (isinstance(value, str) and value.strip()):
             err(f"{path}.value", f"「{label}」的值必须是非空文字")
     elif not _is_num(value):
@@ -261,6 +263,27 @@ def check_condition(cond: Any, path: str, layer: Any, err) -> None:
     elif offset != 0 and not spec["offsets"]:
         err(f"{path}.offset", f"「{label}」不支持日偏移")
     _check_param(spec, cond.get("param"), "param" in cond and cond["param"] is not None, f"{path}.param", err)
+
+
+def _not_an_option(spec: dict, bad: list) -> str:
+    """值不在可选项里：写明是哪几个、该怎么改。"""
+    names = [v for v in dict.fromkeys(bad) if isinstance(v, str) and v.strip()]
+    if not names:
+        return f"「{spec['label']}」还没选，可以选：{'、'.join(v['label'] for v in spec['values'])}"
+    if spec["id"] != "lhb_hot_money":
+        return f"「{spec['label']}」只能取：{'、'.join(v['value'] for v in spec['values'])}"
+    def quoted(vs: list) -> str:
+        return "".join(f"「{v}」" for v in vs)
+
+    kinds = [k for k in dict.fromkeys(MOVED_SEATS.values()) if any(MOVED_SEATS.get(v) == k for v in names)]
+    why = [f"{quoted([v for v in names if MOVED_SEATS.get(v) == k])}归到席位类型「{k}」" for k in kinds]
+    gone = [v for v in names if v not in MOVED_SEATS]
+    if gone:
+        why.append(f"{quoted(gone)}不在席位对照表里")
+    todo = f"。删掉{'它' if len(names) == 1 else '它们'}，或换成能选的"
+    if kinds:
+        todo += f"；要看{'、'.join(kinds)}，改用条件「龙虎榜席位类型」"
+    return "「游资名」里有不能再选的：" + "，".join(why) + todo
 
 
 def _check_param(spec: dict, value: Any, given: bool, path: str, err) -> None:

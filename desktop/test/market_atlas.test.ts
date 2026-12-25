@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { withRenderer, textOf } from "./helpers/render.ts";
 import { focusContext, linkTopics, topicRows } from "../src/verticals/finance/atlas/model.ts";
-import { ATLAS_SKIP, watchMarket } from "../src/verticals/finance/atlas/watch.ts";
+import { ATLAS_SKIP, watchMarket, watchStockRows } from "../src/verticals/finance/atlas/watch.ts";
 import { TODAY_PANELS } from "../src/verticals/finance/shortline/todayBoard.ts";
 import { cyclePoints } from "../src/verticals/finance/atlas/review.ts";
 import type { WatchData } from "../src/verticals/finance/shortline/watch/WatchData.tsx";
@@ -60,7 +60,34 @@ test("全屏保留每个盯盘面板，持仓、自选触发的异动及私有�
     } as unknown as WatchData["board"],
   });
   assert.doesNotMatch(JSON.stringify(other), /公开样本/);
-  assert.equal(other.metrics.find((q) => q.label === "异动")?.text, "—");
+  // 顶上一排：涨停、炸板、跌停、最高板挨着放；不再有只是在数名单条数的「异动」
+  assert.deepEqual(other.metrics.map((q) => q.label), ["分档上涨", "分档下跌", "涨停", "炸板", "跌停", "最高板", "昨涨停中位", "昨涨停红盘率", "成交额"]);
+  assert.equal(other.metrics.find((q) => q.label === "炸板")?.text, "—", "没取到写「—」，不写 0");
+});
+
+test("全屏的市场异动写清是哪个题材、哪个指数变成什么样，不是一排一样的「题材等级升档」", () => {
+  const event = (ts: string, kind: string, title: string, msg: string, extra = {}) => ({ id: ts, ts, at: "", kind, title, msg, ...extra });
+  const quote = {
+    date: day, quote_day: day, clock: "10:50", holdings: [], watchlist: [],
+    alerts: [{ ...stock, ts: "10:40:00", sources: ["昨日梯队"], kind: "急拉", pct: 4 }],
+    events: [
+      event("10:41:53", "grade", "题材等级升档", "题材「数字经济」升到主线（5 档）", { theme: "a" }),
+      event("10:45:14", "market", "跌停家数增加", "跌停家数 166 秒内增加 5 家，现在 26 家"),
+      event("10:46:50", "grade", "题材等级升档", "「粤港澳自贸区」「无人机」 2 个题材升到强势（4 档），合起来 8 只涨停股", { theme: "b" }),
+      event("10:47:20", "market", "科创50急跌", "科创50 3 分钟内急跌 -0.45%"),
+      event("10:48:00", "position", "持仓状态变化", "持仓 私有样本：跌破均价线", { personal: true }),
+    ],
+  };
+  const m = watchMarket({ poll: { data: quote }, board: { view: null }, themes: { view: null } } as unknown as WatchData);
+  const rows = m.panels.find((p) => p.id === "alerts")!.rows;
+  assert.deepEqual(rows.map((x) => [x.label, x.value]), [
+    ["科创50急跌 -0.45%", "10:47"],
+    ["「粤港澳自贸区」「无人机」 2 个题材升到强势，合起来 8 只涨停股", "10:46"],
+    ["跌停家数增加 5 家，现在 26 家", "10:45"],
+    ["「数字经济」升到主线", "10:41"],
+    ["公开样本 急拉", "10:40"],
+  ]);
+  assert.deepEqual([rows.at(-1)!.note, rows.at(-1)!.tone], ["今天 +4.00%", "up"]);
 });
 
 test("复盘曲线严格截止在所选交易日，缺失值和零不同", () => {
@@ -134,6 +161,74 @@ test("回放报价快照与分档保留各自的家数，零和缺数不互相�
     assert.match(text, /成交额\s*—/);
     assert.match(text, /分档\s*涨 6\s*跌 1/);
   });
+});
+
+test("全屏「全部题材」一格只放得下六个：按地区、政策圈的大名单排到真正的热点后面", () => {
+  const row = (name: string, limit_up: number, wide?: true) => ({ code: name, name, level: 2, limit_up, pct: -0.5, ...(wide ? { wide } : {}) });
+  const m = watchMarket({
+    replay: null, frame: null, poll: { data: null }, board: { view: { quote_day: day, themes: {}, ranks: {}, vane: {}, breadth: {} } },
+    themes: { view: { quote_day: day, themes: { data: { date: day, level2: [row("数字经济", 9, true), row("数据要素", 8), row("粤港澳自贸区", 7, true), row("无人机", 6)] } } } },
+  } as unknown as WatchData);
+  assert.deepEqual(m.panels.find((p) => p.title === "全部题材")!.rows.map((x) => [x.label, x.value]), [["数据要素", "8"], ["无人机", "6"], ["数字经济", "9"], ["粤港澳自贸区", "7"]]);
+});
+
+test("全屏「情绪路径」：一个时点都还没存上时摆此刻的读数，不拿昨涨停的个股凑；存上以后按时点列", () => {
+  const rows = [9, 3, -2].map((pct, i) => ({ code: "60000" + i, name: "昨涨停" + i, pct, price: 10, today: true, boards: 1, at_limit: false, limit: null }));
+  const path = (slots: unknown[], ladder: unknown = { sample_date: "2026-12-11", quote_date: day, highest: 1, rows }) => watchMarket({
+    replay: null, frame: null, themes: { view: null }, board: { view: null }, r: { date: day, checks: { set_date: null, items: [] }, slots },
+    poll: { data: { date: day, quote_day: day, clock: "09:31:00", phase: "morning", holdings: [], watchlist: [], alerts: [], events: [], ladder,
+      live_now: { counts: { limit_up: 12, broken: 1, limit_down: 2, highest_board: 3 }, at: day + "T01:31:00Z" } } },
+  } as unknown as WatchData).panels.find((p) => p.title === "情绪路径")!;
+  assert.deepEqual(path([]).rows, [{ label: "此刻", note: "涨停 12", value: "+3.00%", tone: "up" }]);
+  assert.deepEqual(path([], null).rows, []);
+  assert.equal(path([], null).empty, "09:35 起每个时点存一次");
+  const saved = path([{ slot: "09:35", state: "saved", snapshot: { slot: "09:35", captured_at: day + "T01:35:10Z", cohort: { median: -1.5 }, live: { limit_up: 20 } } }]);
+  assert.deepEqual(saved.rows, [{ label: "09:35", note: "涨停 20", value: "-1.50%", tone: "down" }]);
+});
+
+test("全屏「收盘定稿」和三格验证：盘中还没到点、昨晚没写都照实写，不写成没保存、没取到", () => {
+  const read = (state: string, items: unknown[]) => {
+    const m = watchMarket({
+      replay: null, frame: null, themes: { view: null }, board: { view: null },
+      r: { date: day, checks: { set_date: null, items }, slots: [{ slot: "15:00", state, snapshot: null }] },
+      poll: { data: { date: day, quote_day: day, clock: "14:00", phase: "afternoon", holdings: [], watchlist: [], alerts: [], events: [] } },
+    } as unknown as WatchData);
+    return (id: string) => { const p = m.panels.find((x) => x.id === id)!; return p.rows.length ? p.rows.map((x) => x.label + " " + x.value).join(" | ") : p.empty; };
+  };
+  const before = read("upcoming", []);
+  assert.equal(before("close"), "收盘快照 15:00 后存");
+  assert.equal(before("status"), day + " 14:00 | 行情 正常");
+  for (const id of ["plan", "checks", "planLive"]) assert.equal(before(id), "昨晚没写验证条件", id);
+  const point = (value: number | null) => ({ points: [{ slot: "10:00", value }] });
+  const after = read("failed", [point(1), point(null)]);
+  assert.equal(after("close"), "收盘快照 没存上");
+  assert.equal(after("plan"), "共 2 条");
+  assert.equal(after("checks"), "已有读数 1 / 2 条");
+  assert.equal(after("planLive"), "按时点对照 2 条");
+});
+
+test("全屏「连板天梯」：强的排前；午休、竞价没有封单时按涨停价数，不写「— / 3」；「自选股」列出动得最大的几只", () => {
+  const row = (name: string, pct: number, more: object) => ({ code: "60000" + pct, name, pct, price: 10, today: true, boards: 1, ...more });
+  const ladder = (rows: unknown[]) => watchMarket({
+    replay: null, frame: null, themes: { view: null }, board: { view: null }, r: null,
+    poll: { data: { date: day, quote_day: day, clock: "11:32:00", phase: "lunch", holdings: [], watchlist: [], alerts: [], events: [], ladder: { sample_date: "2026-12-09", quote_date: day, highest: 1, rows } } },
+  } as unknown as WatchData).panels.find((p) => p.title === "实时连板天梯")!.rows[0]!;
+  const lunch = ladder([row("跌的", -3, { at_limit: null, limit: null }), row("封着的", 10, { at_limit: null, limit: "up" }), row("红的", 2, { at_limit: null, limit: null })]);
+  assert.equal(lunch.value, "1 / 3");
+  assert.deepEqual(lunch.members!.map((m) => m.name), ["封着的", "红的", "跌的"]);
+  assert.equal(ladder([row("开了板", 9, { at_limit: false, limit: null }), row("封着的", 10, { at_limit: true, limit: "up" })]).value, "1 / 2");
+  assert.equal(ladder([row("老回放帧", 9, { at_limit: null })]).value, "— / 1");
+  const mine = watchStockRows([row("小动", 1, {}), row("大跌", -8, {}), row("没取到", 0, { pct: null }), row("停牌", 3, { today: false }), row("大涨", 5, {})] as never);
+  assert.deepEqual(mine.map((r) => [r.label, r.value, r.tone]), [["大跌", "-8.00%", "down"], ["大涨", "+5.00%", "up"], ["小动", "+1.00%", "up"]]);
+});
+
+test("全屏看板的读数条：成交额过万亿写成万亿，和盯盘页一个写法", () => {
+  const big = watchMarket({
+    replay: null, frame: null, poll: { data: null }, themes: { view: null },
+    r: { date: day, checks: { set_date: null, items: [] }, slots: [{ slot: "15:00", state: "saved", snapshot: { slot: "15:00", captured_at: day + "T07:00:40Z", cohort: {}, live: { limit_up: 62, broken: 23, limit_down: 14, highest_board: 3 } } }] },
+    board: { view: { quote_day: day, themes: {}, ranks: {}, vane: {}, breadth: { data: { date: day, volume: { amount_yuan: 1.183345e12 }, dist: { up: 2869, down: 2294, bins: [] } } } } },
+  } as unknown as WatchData).metrics.map(m => `${m.label} ${m.text}`).join(" ");
+  assert.match(big, /涨停 62 炸板 23 跌停 14 最高板 3 板 .*成交额 1\.18 万亿$/);
 });
 
 test("聚焦曲线缺测断开，负值柱从零向下画", async () => {

@@ -4,7 +4,7 @@
  * 为什么不用开发服务器：开发服务器每个页面第一次打开时现编译、可能现场重新预构建依赖再整页刷新，React 还是开发版（慢几倍、每个组件挂两遍），
  * 在慢一点的电脑上就是「点一下等好几秒」「切换卡一下」。开发者要热更新用 `scripts/start --dev`。
  *
- * 新鲜度只看文件路径、大小和修改时间（不读内容，几百毫秒内算完）：desktop 里除依赖和产物外的全部文件，加上页面会 import 的 orchestrator/src。
+ * 新鲜度只看文件路径、大小和修改时间（不读内容，几百毫秒内算完）：desktop 里除依赖和产物外的全部文件，加上页面会 import 的 orchestrator/src 和 knowledge/market。
  * git 拉新版本、按文件更新都会改到被换文件的修改时间。戳记写在 desktop/dist/.askill-build.json，打包会清空 dist，所以打包成功后再写。
  *
  * 命令行（Windows 启动脚本用）：`node orchestrator/src/ui_build.ts ensure` —— 不新鲜就打包，成功退出码 0。
@@ -38,6 +38,7 @@ export function uiBuildStamp(repoRoot: string): string {
   const lines: string[] = [];
   walk(path.join(repoRoot, "desktop"), "desktop", lines);
   walk(path.join(repoRoot, "orchestrator", "src"), "orchestrator/src", lines);
+  walk(path.join(repoRoot, "knowledge", "market"), "knowledge/market", lines);
   lines.sort();
   return crypto.createHash("sha256").update(lines.join("\n")).digest("hex");
 }

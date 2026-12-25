@@ -194,6 +194,13 @@ def _no_limit_up_yet(date: str) -> bool:
         return False
 
 
+def no_pools(date: str) -> dict:
+    """涨停池那几张没有时(题材事件树、连板天梯同一种说法):当天开盘头一个小时还一只涨停都没有 = 还没出,不是没取到。"""
+    pending = _opening_hour(date) and _no_limit_up_yet(date)
+    return {"available": False, "reason": f"{date} 还没有涨停" if pending else f"{date} 涨停池或炸板 / 跌停池没取到(或当天涨停池为空)",
+            **({"not_yet": True} if pending else {})}
+
+
 # ---------------------------------------------------------------- 题材事件树
 def _state_of(grp: dict, has_prev: bool = True, prev_complete: bool = True) -> str:
     """题材状态标签。只由已发生的读数推出,不含对明天的判断。"""
@@ -211,10 +218,14 @@ def _state_of(grp: dict, has_prev: bool = True, prev_complete: bool = True) -> s
         return "接力断档"
     if br >= 0.5:
         return "分歧加大"
-    if lu >= 4 and grp["first_boards"] >= 2:
+    # 扩散 = 涨停的比昨天多、还有新面孔。只看今天家数的话,昨天 10 家、今天剩 5 家的也会被说成「扩散中」
+    if lu >= 4 and grp["first_boards"] >= 2 and lu > prev_n:
         return "扩散中"
     if hi >= 3 and lu <= 2:
         return "高标独活"
+    # 掉了一半以上:以前也写「维持」,2026-12-25 机器人 36 家变 4 家看着像没变。昨天不到 4 家的一两家来去不算
+    if prev_n >= 4 and lu * 2 <= prev_n:
+        return "降温"
     if cont is not None and cont >= 0.5:
         return "延续"
     return "维持"
@@ -224,9 +235,7 @@ def theme_tree(date: str, prev: Optional[str] = None, top: int = 10) -> dict:
     """某个交易日的题材事件树。"""
     p = S.pools(date)
     if p is None:
-        pending = _opening_hour(date) and _no_limit_up_yet(date)
-        return {"available": False, "reason": f"{date} 还没有涨停" if pending else f"{date} 涨停池或炸板 / 跌停池没取到(或当天涨停池为空)",
-                **({"not_yet": True} if pending else {})}
+        return no_pools(date)
     reasons, note = limit_reasons(date)
     if not reasons:
         pending = _opening_hour(date) and (_THS_NO_ROWS in note or note.startswith(_THS_NOTE_HEAD))
@@ -339,6 +348,7 @@ def theme_tree(date: str, prev: Optional[str] = None, top: int = 10) -> dict:
         src += " 昨日涨停池或昨日题材串没取到，不能判断题材是不是新出现。"
     return {
         "available": True, "source_note": src, "tag_count": len(themes),
+        "theme_count_today": sum(1 for t in themes if t["limit_up"]),   # tag_count 还含只有昨日涨停的题材
         "prev_covered": prev_covered, "prev_total": len(prev_boards), "has_prev": has_prev,
         "themes": shown,
         # 头部集中度:第一题材占全市场涨停的比例

@@ -1,9 +1,10 @@
 import { useMemo } from "react";
-import { useQueries } from "@tanstack/react-query";
-import { backend, withSignal, type Envelope } from "@/lib/backend";
+import { useQuery } from "@tanstack/react-query";
+import type { ThemeBars } from "../../../../../orchestrator/src/finance/contract/batch.ts";
+import { backend } from "@/lib/backend";
 import { EChart } from "@/components/ui/EChart";
 import { usePalette } from "@/components/ui/chartPalette";
-import { cachedQuery } from "@/lib/query/cached";
+import { cachedQuery, FINAL_TTL, isFinal, keepStale, pastDay } from "@/lib/query/cached";
 import { queryKeys } from "@/lib/query/keys";
 import { cn } from "@/lib/utils";
 import { signed } from "./format";
@@ -13,7 +14,6 @@ type Candle = { date: string; close: number; open: number; high: number; low: nu
 type Price = { close: number | null; change: number | null; return10: number | null; return20: number | null };
 const reference = "sh000001";
 const sampleLimit = 30;
-const positive = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value > 0;
 
 function ticker(raw: string) {
   const code = raw.trim().toLowerCase();
@@ -21,63 +21,39 @@ function ticker(raw: string) {
   if (/^(?:sz)?[03]\d{5}$/.test(code)) return "sz" + code.slice(-6);
   return null;
 }
+/** 单看一只票时北交所也认（日线源有它们的数）；题材等权的样本照旧只取沪深 */
+const single = (raw: string) => ticker(raw) ?? (/^(?:bj)?(?:92|[48]\d)\d{4}$/.test(raw.trim().toLowerCase()) ? "bj" + raw.trim().slice(-6) : null);
 
-export function parseThemeBars(envelope: Envelope, symbol: string, start: string, day: string): Candle[] {
-  const extra = envelope.extra;
-  if (envelope.status === "failed" || extra?.code !== symbol || extra.period !== "day" || extra.adjust !== "none" ||
-      !Array.isArray(extra.close_series)) return [];
-  const rows: Candle[] = [];
-  for (const row of extra.close_series) {
-    if (!row || typeof row.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(row.date) ||
-        row.date < start || row.date > day || row.date <= (rows.at(-1)?.date ?? "") ||
-        ![row.open, row.high, row.low, row.close].every(positive) ||
-        row.low > Math.min(row.open, row.close) || row.high < Math.max(row.open, row.close)) return [];
-    rows.push(row);
-  }
-  return rows.at(-1)?.date === day ? rows : [];
+type Bars = { rows: Record<string, Candle[]>; pending: string[]; missing: string[]; archive_final?: true };
+/** 视图回的紧凑写法 → 画图用的蜡烛；没取到的记空数组，图上按「暂无可核验的日线」处理 */
+export function themeBarRows(view: ThemeBars): Record<string, Candle[]> {
+  return Object.fromEntries([
+    ...Object.entries(view.bars).map(([symbol, bars]) => [symbol, bars.map(([date, open, high, low, close]) => ({ date, open, high, low, close }))]),
+    ...view.missing.map(symbol => [symbol, []]),
+  ]);
 }
 
-let running = 0;
-const waiters: (() => void)[] = [];
-async function withFetchSlot<T>(work: () => Promise<T>): Promise<T> {
-  if (running >= 4) await new Promise<void>(resolve => waiters.push(resolve));
-  else running++;
-  try { return await work(); }
-  finally {
-    const next = waiters.shift();
-    if (next) next(); else running--;
-  }
-}
-
-/** 某股截至某日的 60 天日线（不复权）；取不到或核验不过记空数组 */
-const barsQuery = cachedQuery<Candle[], { day: string; symbol: string }>({
-  key: ({ day, symbol }) => queryKeys.market.theme("bars", day, symbol),
-  id: ({ day, symbol }) => day + ":" + symbol,
-  fetch: ({ day, symbol }, { signal }) => withFetchSlot(async () => {
-    const start = new Date(Date.parse(day + "T00:00:00Z") - 60 * 86400000).toISOString().slice(0, 10);
-    const args = { period: "day", start, end: day, adjust: "" };
-    let result = await withSignal(signal, () => backend.fetch("tx_kline", { symbol, args }));
-    if (result.cached && result.envelope.status !== "failed" && !Array.isArray(result.envelope.extra?.close_series))
-      result = await withSignal(signal, () => backend.fetch("tx_kline", { symbol, args, refresh: true }));
-    return parseThemeBars(result.envelope, symbol, start, day);
-  }),
-  ttl: rows => rows.length ? 3600000 : 60000,
+/** 一批股票截至某日的约 60 天日线（不复权）：一个请求取齐，后台还在取的那几只过几秒自动再要一次 */
+export const barsQuery = cachedQuery<Bars, { day: string; symbols: readonly string[] }>({
+  key: ({ day, symbols }) => queryKeys.market.theme("bars", day, symbols.join(",")),
+  id: ({ day, symbols }) => day + ":" + symbols.join(","),
+  fetch: async ({ day, symbols }, { signal }) => {
+    const view = await backend.themeBars(day, symbols, signal);
+    return keepStale(view, { rows: themeBarRows(view), pending: view.pending, missing: view.missing, ...(view.archive_final && { archive_final: true as const }) });
+  },
+  ttl: bars => isFinal(bars) ? FINAL_TTL : bars.missing.length ? 60_000 : 5 * 60_000,
+  acrossPeriods: ({ day }) => pastDay(day),
+  remember: () => true,
+  rememberValue: bars => !bars.missing.length && Object.values(bars.rows).some(rows => rows.length),
 });
 
 function useBars(day: string, members: readonly Member[], selected?: string, showBenchmark = false, limit = sampleLimit) {
   const all = [...new Set(members.map(m => ticker(m.code)).filter((s): s is string => s !== null))];
-  const codes = selected ? [ticker(selected)].filter((s): s is string => s !== null) : all.slice(0, limit);
+  const codes = selected ? [single(selected)].filter((s): s is string => s !== null) : all.slice(0, limit);
   const valid = /^\d{4}-\d{2}-\d{2}$/.test(day);
-  const symbols = valid && (showBenchmark || codes.length) ? [reference, ...codes] : [];
-  const reads = useQueries({ queries: symbols.map(symbol => barsQuery.options({ day, symbol })) });
-  const rows: Record<string, Candle[]> = {};
-  // 取不到的记空数组：图上按「暂无可核验的日线」处理
-  symbols.forEach((symbol, i) => {
-    const read = reads[i]!;
-    if (read.data) rows[symbol] = read.data;
-    else if (read.isError) rows[symbol] = [];
-  });
-  return { rows, codes, loading: Object.keys(rows).length < symbols.length };
+  const symbols = valid && (showBenchmark || codes.length) ? [reference, ...[...codes].sort()] : [];
+  const read = useQuery({ ...barsQuery.options({ day, symbols }), enabled: symbols.length > 0 });
+  return { rows: read.data?.rows ?? {}, codes, loading: symbols.length > 0 && !read.isError && (!read.data || read.data.pending.length > 0) };
 }
 
 const percent = (value: number, base: number) => (value / base - 1) * 100;
@@ -92,9 +68,11 @@ export function themePriceMetrics(bars: Candle[], benchmark: Candle[]): Price {
   return { close, change: change(1), return10: change(10), return20: change(20) };
 }
 
-/** 成分股不分页、整表可滚动，所以行情要取全（上限 200 只，3 路并发，按日缓存） */
+/** 成分股涨跌一次最多取多少只 */
+export const THEME_PRICE_LIMIT = 200;
+/** 成分股不分页、整表可滚动，所以行情要取全（上限 200 只，一个请求） */
 export function useThemePrices(day: string, members: readonly Member[]) {
-  const { rows, loading } = useBars(day, members, undefined, false, 200);
+  const { rows, loading } = useBars(day, members, undefined, false, THEME_PRICE_LIMIT);
   const byCode: Record<string, Price> = {};
   for (const [symbol, bars] of Object.entries(rows))
     if (symbol !== reference) byCode[symbol.slice(2)] = themePriceMetrics(bars, rows[reference] ?? []);
@@ -105,23 +83,23 @@ export function ThemePriceChart({ day, name, members, symbol, compact = false }:
   const { rows, codes, loading } = useBars(day, members, symbol, !symbol);
   const p = usePalette();
   const benchmark = rows[reference]?.slice(-21) ?? [];
-  const stock = symbol ? rows[ticker(symbol) ?? ""] ?? [] : [];
+  const stock = symbol ? rows[single(symbol) ?? ""] ?? [] : [];
   const calendar = symbol ? stock.slice(-21) : benchmark;
   const baseline = benchmark[0]?.date;
   const priorClose = benchmark.at(-2)?.close;
   const lastClose = benchmark.at(-1)?.close;
   const indexChange = priorClose && lastClose ? percent(lastClose, priorClose) : null;
   const sample = loading ? [] : codes.map(code => rows[code] ?? []).filter(bars => bars.some(b => b.date === baseline));
-  const stockName = members.find(m => ticker(m.code) === ticker(symbol ?? ""))?.name ?? symbol;
+  const stockName = members.find(m => single(m.code) === single(symbol ?? ""))?.name ?? symbol;
   const option = useMemo(() => {
     if (!calendar.length) return null;
     const dates = calendar.map(b => b.date);
     const common = {
-      animation: false, grid: { left: 52, right: 18, top: 34, bottom: 30 },
+      animation: false, grid: { left: 20, right: 52, top: 34, bottom: 30, containLabel: false },
       tooltip: { trigger: "axis", backgroundColor: p.tooltipBg, textStyle: { color: p.tooltipText } },
       legend: { textStyle: { color: p.text } },
       xAxis: { type: "category", data: dates, axisLabel: { color: p.text, formatter: (s: string) => s.slice(5) } },
-      yAxis: { type: "value", scale: true, axisLabel: { color: p.text, formatter: symbol ? "{value}" : "{value}%" }, splitLine: { lineStyle: { color: p.grid } } },
+      yAxis: { type: "value", position: "right", scale: true, axisLabel: { color: p.text, formatter: symbol ? "{value}" : "{value}%" }, splitLine: { lineStyle: { color: p.grid } } },
     };
     if (symbol) return { ...common, series: [{ name: stockName, type: "candlestick",
       itemStyle: { color: p.rise, borderColor: p.rise, color0: p.fall, borderColor0: p.fall },
@@ -153,11 +131,12 @@ export function ThemePriceChart({ day, name, members, symbol, compact = false }:
         ] };
     }
     return { ...common,
-      grid: [{ left: 46, right: 18, top: 38, height: "33%" }, { left: 46, right: 18, top: "57%", height: "29%" }],
+      // 两块同一组固定边距，上下日期才对得齐；左边留半个日期的宽度
+      grid: [{ left: 20, right: 48, top: 38, height: "33%", containLabel: false }, { left: 20, right: 48, top: "57%", height: "29%", containLabel: false }],
       legend: { top: 1, itemWidth: 13, itemHeight: 8, data: ["上证指数", "题材样本（等权）"], textStyle: { color: p.text, fontSize: 11 } },
       axisPointer: { link: [{ xAxisIndex: [0, 1] }] },
       tooltip: { ...common.tooltip, axisPointer: { type: "cross" } },
-      xAxis: [0, 1].map((i) => ({ ...common.xAxis, gridIndex: i, axisLabel: { color: p.text, show: i === 1, formatter: (s: string) => s.slice(5) } })),
+      xAxis: [0, 1].map((i) => ({ ...common.xAxis, gridIndex: i, axisLabel: { ...common.xAxis.axisLabel, show: i === 1 } })),
       yAxis: [0, 1].map((i) => ({ ...common.yAxis, gridIndex: i })),
       series: [
         { name: "上证指数", type: "candlestick", xAxisIndex: 0, yAxisIndex: 0,

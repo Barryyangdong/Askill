@@ -137,7 +137,7 @@ test("数字格式", () => {
 test("研究页接上走势卡：走 K 线工具、要序列、切换时丢掉旧请求", async () => {
   const page = readFileSync(new URL("../src/verticals/finance/components/StockPage.tsx", import.meta.url), "utf8");
   const card = readFileSync(new URL("../src/verticals/finance/components/KlineCard.tsx", import.meta.url), "utf8");
-  const chart = readFileSync(new URL("../src/verticals/finance/components/ui/EChart.tsx", import.meta.url), "utf8");
+  const chart = readFileSync(new URL("../src/verticals/finance/components/ui/echartsCore.ts", import.meta.url), "utf8");
   assert.match(page, /import \{ KlineCard \} from "\.\/KlineCard"/);
   assert.match(page, /<KlineCard key=\{`\$\{symbol\}:\$\{asOf \?\? "latest"\}`\} symbol=\{symbol\} asOf=\{asOf\}/);
   void card;
@@ -179,4 +179,11 @@ test("涨停日只在日线、只对序列里有的日子标出，连板只在�
   const plain = klineOption(r.view, P, { limitUpDays: [] }) as Obj;
   assert.deepEqual(plain.series.map((x: Obj) => x.name), (klineOption(r.view, P) as Obj).series.map((x: Obj) => x.name));
   assert.equal(JSON.stringify(plain).includes("markPoint"), false);
+});
+
+test("本机服务先给上一次算好的 K 线：标 stale，查询层过几秒再要；新的不带", () => {
+  const old = parseKline({ ...toolResult(10), stale: true });
+  assert.ok(old.ok && old.stale === true);
+  const now = parseKline(toolResult(10));
+  assert.ok(now.ok && !("stale" in now));
 });

@@ -8,15 +8,21 @@
 import "./debate.css";
 import "./clashDistribution.css";
 import { useMemo, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronRight, CornerDownRight, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
 import { MetricStrip } from "@/components/ui/MetricStrip";
-import { DebateObservation } from "./DebateObservation";
+import { OutcomeLine } from "./DebateFollowup";
+import { DebateObservation, linkedConditions } from "./DebateObservation";
+import { ledgerQuery } from "@/lib/query/personal";
+import { dataDayOf } from "@/lib/debateFollowup";
+import { useWatchOutcomes } from "./useWatchOutcomes";
 import { ObservationDraftButton } from "@/components/ui/ObservationDraftButton";
 import {
-  CitationIndex, evidenceCard, CONFIDENCE_LABEL, elapsedText, headlineReason, LEANS, leanOf, leanSentence, type DebateView, type Side, type VerdictPoint, type VerdictWatch, type ViewStage,
+  CitationIndex, evidenceCard, CONFIDENCE_LABEL, elapsedText, headlineReason, LEANS, leanOf, leanSentence, stageErrorText, type DebateView, type Side, type VerdictPoint, type VerdictWatch, type ViewStage,
 } from "@/lib/debateModel";
+import type { Outcome } from "@/lib/debateFollowup";
 import { cn } from "@/lib/utils";
 import { Cites, DebateText, InlineText } from "./DebateText";
 
@@ -66,7 +72,12 @@ function Hero({ view, name, cite, meta, action }: { view: DebateView; name?: str
       </div>
       {action}
     </header>
-    <div className="dbt-hero-main">
+    {view.noVerdict ? <div className="dbt-hero-main">
+      <div className="min-w-0">
+        <h2 className="dbt-hero-verdict">这一场没有出结论</h2>
+        <p className="dbt-hero-why">{view.noVerdict}</p>
+      </div>
+    </div> : <div className="dbt-hero-main">
       <div className="min-w-0">
         <p className="dbt-hero-lean" data-side={side}>{l && <span className="dbt-lean-chip" data-side={side}>{l.label}</span>}{view.confidence && <span className="dbt-hero-conf">{CONFIDENCE_LABEL[view.confidence]}</span>}</p>
         <h2 className="dbt-hero-verdict">{leanSentence(view.lean, view.confidence)}</h2>
@@ -74,7 +85,7 @@ function Hero({ view, name, cite, meta, action }: { view: DebateView; name?: str
         {view.headline && headlineReason(view.headline) && <p className="dbt-hero-why"><InlineText text={headlineReason(view.headline)} cite={cite} /></p>}
       </div>
       <ForceBar lean={view.lean} confidence={view.confidence} />
-    </div>
+    </div>}
     {(view.holdsIf.length > 0 || view.breaksIf.length > 0) && <div className="dbt-conditions">
       <div><h3>什么情况下成立</h3><ul>{(view.holdsIf.length ? view.holdsIf : ["没有写明"]).map((c, i) => <li key={i}><InlineText text={c} cite={cite} /></li>)}</ul></div>
       <div><h3>什么情况下作废</h3><ul>{(view.breaksIf.length ? view.breaksIf : ["没有写明"]).map((c, i) => <li key={i}><InlineText text={c} cite={cite} /></li>)}</ul></div>
@@ -178,8 +189,16 @@ function Clash({ view, cite }: { view: DebateView; cite: CitationIndex }) {
   </section>;
 }
 
-function WatchRow({ w, cite, symbol, name, session, point }: { session?:string; point:number; w: VerdictWatch; cite: CitationIndex; symbol: string; name?: string }) {
+/** 这一条加没加过观察条件。只在有场次编号的结果页里用（那里本来就读着台账） */
+function Added({ symbol, session, point, children }: { symbol: string; session: string; point: number; children: (added: boolean) => ReactNode }) {
+  const ledger = useQuery(ledgerQuery);
+  return <>{children(linkedConditions(ledger.data?.records.criterion ?? [], symbol, session, point).length > 0)}</>;
+}
+
+function WatchRow({ w, cite, symbol, name, session, point, outcome }: { session?:string; point:number; w: VerdictWatch; cite: CitationIndex; symbol: string; name?: string; outcome?: Outcome }) {
   const [open, setOpen] = useState(false);
+  // 加过的再点是存一个新版本（旧的留着），按钮照实写
+  const add = (added: boolean) => <Button size="sm" variant="secondary" icon={<Plus strokeWidth={1.75} />} aria-expanded={open} onClick={() => setOpen(v => !v)}>{added ? "再加一版" : "加进观察条件"}</Button>;
   const target = [w.metric, w.threshold].filter(Boolean).join(" ");
   const statement = `${w.what}${target ? `（${target}）` : ""}${w.favors !== "neutral" ? `，达到则支持${SIDE_NAME[w.favors]}` : ""}`;
   return <li className="dbt-watch">
@@ -188,19 +207,38 @@ function WatchRow({ w, cite, symbol, name, session, point }: { session?:string; 
       <div className="min-w-0 flex-1">
         <p className="dbt-watch-what"><InlineText text={w.what} cite={cite} /><Cites ids={w.ev} cite={cite} /></p>
         {w.favors==="neutral" && <span className="text-caption text-3">方向待确认</span>}
-        {(target || w.favors !== "neutral") && <p className="dbt-watch-target">{target && <span className="num">{target}</span>}{w.favors !== "neutral" && <span className="dbt-favor" data-side={w.favors}>达到则{FAVOR_TEXT[w.favors]}</span>}</p>}
+        {(target || w.favors !== "neutral") && <p className="dbt-watch-target">{target && <span className="num">{target}</span>}{w.favors !== "neutral" && <span className="dbt-favor" data-side={w.favors}>达到则支持{SIDE_NAME[w.favors]}</span>}</p>}
+        {outcome && <OutcomeLine o={outcome} favors={w.favors} />}
       </div>
-      <Button size="sm" variant="secondary" icon={<Plus strokeWidth={1.75} />} aria-expanded={open} onClick={() => setOpen(v => !v)}>加进观察条件</Button>
+      {session ? <Added symbol={symbol} session={session} point={point}>{add}</Added> : add(false)}
     </div>
     {session ? <DebateObservation symbol={symbol} session={session} point={point} watch={w} open={open} initial={w.what}/> : open && <ObservationDraftButton hideToggle initialOpen initialSymbol={symbol} question={`${name || symbol} · ${w.what}`.slice(0, 120)} reply={statement} />}
   </li>;
 }
 
-function Watch({ view, cite, name }: { view: DebateView; cite: CitationIndex; name?: string }) {
-  if (!view.watch.length) return null;
+/** 「接下来盯什么」标题下的那一句：还没到核对日、正在取读数、核对日还没收盘、已经核对，各说各的 */
+export function watchHint(day: string | null, outcomes: readonly Outcome[] | null, loading: boolean): string {
+  if (!day) return outcomes?.some(o => o.state === "waiting") ? "下一个交易日收盘后回到这一页，程序会逐条标出到没到" : loading ? "正在拿读数核对…" : "每条都写了看哪个读数、到什么数算数";
+  if (!outcomes) return `正在拿 ${day.slice(5)} 的公开读数核对…`;
+  if (outcomes.some(o => o.state === "live")) return `${day.slice(5)} 还没收盘：下面是盘中读数，收盘后才说到没到`;
+  // 一条都还没判出来、有读数没取到：不说「已核对」
+  if (!outcomes.some(o => o.state === "met" || o.state === "unmet") && outcomes.some(o => o.state === "missing")) return `${day.slice(5)} 的读数还没取齐，取到后这里会逐条标出到没到`;
+  return `程序已按 ${day.slice(5)} 的公开读数逐条核对，只说条件到没到`;
+}
+
+/**
+ * 接下来盯什么。数据日之后的第一个交易日有了读数，程序逐条标出到没到（lib/debateFollowup.ts）；还没到那天只在标题下说一句。
+ * 有观察点才渲染（要读公开读数，用到查询层）：没有观察点的结果页不依赖查询层。
+ */
+function Watch({ view, cite, name, savedAt }: { view: DebateView; cite: CitationIndex; name?: string; savedAt?: number }) {
+  // 老记录没存数据日：按保存时刻推（lib/debateFollowup.ts 的 dataDayOf）
+  const asOf = view.asOf ?? (savedAt ? dataDayOf(undefined, savedAt) : undefined);
+  const { outcomes, day, loading } = useWatchOutcomes(view.symbol, asOf, view.watch, { price: view.asOfValue, floatCap: view.asOfFloatCap });
+  const hint = watchHint(day, outcomes, loading);
   return <section className="dbt-block" aria-label="接下来盯什么">
-    <header className="dbt-block-head"><h3>接下来盯什么</h3><p>按本场分歧逐条核验，无法自动确认的留给人工复核</p></header>
-    <ul className="dbt-watch-list">{view.watch.map((w, i) => <WatchRow key={`${view.symbol}:${view.session??w.what}:${i}`} session={view.session} point={i} w={w} cite={cite} symbol={view.symbol} name={name} />)}</ul>
+    <header className="dbt-block-head"><h3>接下来盯什么</h3><p>{hint}</p></header>
+    <ul className="dbt-watch-list">{view.watch.map((w, i) => <WatchRow key={`${view.symbol}:${view.session??w.what}:${i}`} session={view.session} point={i} w={w} cite={cite} symbol={view.symbol} name={name}
+      {...(day && outcomes ? { outcome: outcomes[i] } : {})} />)}</ul>
   </section>;
 }
 
@@ -211,8 +249,9 @@ export function Credibility({ view, defaultOpen = false }: { view: DebateView; d
   const ok = n.bound + n.derived;
   const parts = [
     c.sources ? `用了 ${c.sources.total} 类资料${c.sources.short ? `，其中 ${c.sources.short} 类没取全` : "，都取到了"}` : c.gaps.length ? `有 ${c.gaps.length} 处资料缺口` : "",
-    n.total ? `${n.total} 个数字里 ${ok} 个和资料对得上${n.loose ? `，${n.loose} 个没找到出处` : ""}` : "",
+    n.total ? `${n.total} 个数字里 ${ok} 个和资料对得上${n.conditions ? `，${n.conditions} 个是它自己设的条件` : ""}${n.loose ? `，${n.loose} 个没找到出处` : ""}` : "",
     n.badMath.length ? `${n.badMath.length} 处算式重算对不上` : "",
+    c.citations.dropped ? `${c.citations.dropped} 处引用没核实` : "",
   ].filter(Boolean);
   return <details className="dbt-fold" open={defaultOpen || undefined}>
     <summary><ChevronRight className="dbt-fold-icon" aria-hidden strokeWidth={1.75} /><span className="dbt-fold-title">这场辩论的可信度</span><span className="dbt-fold-sum">{parts.join(" · ") || "没有复核记录"}</span></summary>
@@ -220,10 +259,14 @@ export function Credibility({ view, defaultOpen = false }: { view: DebateView; d
       {c.sources && <div><h4>资料</h4><ul className="dbt-sources">{c.sources.list.map((s, i) => <li key={i} data-status={s.status}>{s.name}<span>{s.status === "ok" ? "取到了" : s.status === "partial" ? "只取到一部分" : "没取到"}</span></li>)}</ul></div>}
       {c.gaps.length > 0 && <div><h4>资料缺口</h4><ul className="dbt-lines">{c.gaps.map((g, i) => <li key={i}>{g}</li>)}</ul></div>}
       {n.total > 0 && <div><h4>数字复核</h4>
-        <p className="dbt-cred-line">和资料对得上 <b className="num">{n.bound}</b> · 写了算式且重算通过 <b className="num">{n.derived}</b> · 没找到出处 <b className="num">{n.loose}</b></p>
+        <p className="dbt-cred-line">和资料对得上 <b className="num">{n.bound}</b> · 写了算式且重算通过 <b className="num">{n.derived}</b>{n.conditions > 0 && <> · 自己设的条件 <b className="num">{n.conditions}</b></>} · 没找到出处 <b className="num">{n.loose}</b></p>
         {n.unsourced.length > 0 && <ul className="dbt-lines">{n.unsourced.map((u, i) => <li key={i}><span className="dbt-nosrc num">{u.raw}</span> · 出现在「{u.stage}」</li>)}</ul>}
         {n.badMath.length > 0 && <ul className="dbt-lines">{n.badMath.map((b, i) => <li key={i}>「{b.raw}」重算应为 <b className="num">{b.recomputed.toFixed(2)}{b.percent ? "%" : ""}</b> · 「{b.stage}」</li>)}</ul>}
-        <p className="dbt-cred-note">没找到出处不等于错，只是资料里没有这个数、也没写算式。正文里这些数字下面有一道虚线。</p>
+        <p className="dbt-cred-note">没找到出处不等于错，只是资料里没有这个数、也没写算式。正文里这些数字下面有一道虚线。{n.conditions > 0 && "「自己设的条件」是它给观察点定的线（比如「不低于 6 家」），本来就不在资料里。"}</p>
+      </div>}
+      {(c.citations.repaired > 0 || c.citations.dropped > 0) && <div><h4>证据出处</h4>
+        <p className="dbt-cred-line">{[c.citations.repaired > 0 && `有 ${c.citations.repaired} 处出处写串了，程序已改回资料里对应的那一条`,
+          c.citations.dropped > 0 && `有 ${c.citations.dropped} 处出处在本场资料里找不到，已去掉，正文原处标着「出处未核实」`].filter(Boolean).join("；")}。</p>
       </div>}
       {c.notes.length > 0 && <div><h4>结论整理</h4><ul className="dbt-lines">{c.notes.map((x, i) => <li key={i}>{x}</li>)}</ul></div>}
     </div>
@@ -232,7 +275,6 @@ export function Credibility({ view, defaultOpen = false }: { view: DebateView; d
 
 const ORDER = ["bull", "bear", "bull_rebut", "bear_rebut", "bull_reply", "bear_reply", "referee"];
 const sideOfStage = (id: string): Side | "referee" => (id.startsWith("bull") ? "pro" : id.startsWith("bear") ? "con" : "referee");
-const humanError = (e?: string) => (e ? e.replace(/^[a-z_]+:/i, "").trim() : "");
 
 /** 完整过程：按时间线排，每段正常正文排版 */
 export function Process({ view, cite, defaultOpen = false }: { view: DebateView; cite: CitationIndex; defaultOpen?: boolean }) {
@@ -250,14 +292,14 @@ function TimelineItem({ s, cite }: { s: ViewStage; cite: CitationIndex }) {
   return <li className="dbt-tl-item" data-side={sideOfStage(s.id)}>
     <span className="dbt-tl-dot" aria-hidden />
     <div className="dbt-tl-head"><h4>{s.label}</h4><span>{s.status === "done" ? took : s.status === "failed" ? "没完成" : s.status === "cancelled" ? "已中止" : "未确认完成"}</span></div>
-    {s.status !== "done" && s.error && <p className="dbt-tl-error">没完成的原因：{humanError(s.error)}</p>}
+    {s.status !== "done" && s.error && <p className="dbt-tl-error">没完成的原因：{stageErrorText(s.error)}</p>}
     {s.text ? <DebateText text={s.text} cite={cite} unsourced={s.audit?.unsourced} /> : s.status === "done" ? null : <p className="dbt-empty">这个环节没有正文。</p>}
   </li>;
 }
 
-/** 整个结果页。`action` 放在结论区右上角（「再辩一场」） */
-export function DebateResult({ view, name, action, depthLabel, credibilityOpen = false, processOpen = false, className }: {
-  view: DebateView; name?: string; action?: ReactNode; depthLabel?: string; credibilityOpen?: boolean; processOpen?: boolean; className?: string;
+/** 整个结果页。`action` 放在结论区右上角（「再辩一场」）；`savedAt` 是这份记录的保存时刻（打开往期记录时给，老记录靠它推数据日） */
+export function DebateResult({ view, name, action, depthLabel, credibilityOpen = false, processOpen = false, className, savedAt }: {
+  view: DebateView; name?: string; action?: ReactNode; depthLabel?: string; credibilityOpen?: boolean; processOpen?: boolean; className?: string; savedAt?: number;
 }) {
   // 同一条证据同一个序号：按页面上出现的先后（结论 → 数字 → 交锋 → 观察 → 过程）先登记一遍
   const cite = useMemo(() => {
@@ -275,10 +317,10 @@ export function DebateResult({ view, name, action, depthLabel, credibilityOpen =
   const unfinished = view.outcome === "completed_with_errors" || view.outcome === "cancelled" || view.outcome === "failed";
   return <div className={cn("dbt-result", className)}>
     <Hero view={view} name={name} cite={cite} meta={meta} action={action} />
-    {unfinished && <p role="status" className="dbt-partial">{view.outcome === "cancelled" ? "这场辩论中途停了" : "有环节没完成"}，下面只整理了已完成的部分。</p>}
+    {unfinished && !view.noVerdict && <p role="status" className="dbt-partial">{view.outcome === "cancelled" ? "这场辩论中途停了" : "有环节没完成"}，下面只整理了已完成的部分。</p>}
     <KeyNumbers view={view} cite={cite} />
     <Clash key={`${view.symbol}-${view.asOf}-${view.headline}`} view={view} cite={cite} />
-    <Watch view={view} cite={cite} name={name} />
+    {view.watch.length > 0 && <Watch view={view} cite={cite} name={name} savedAt={savedAt} />}
     <div className="dbt-folds">
       <Credibility view={view} defaultOpen={credibilityOpen} />
       <Process view={view} cite={cite} defaultOpen={processOpen} />

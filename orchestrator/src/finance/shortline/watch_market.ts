@@ -7,10 +7,13 @@
  * - 全站只由一方判:占位 `watch/detect`。没占上的进程只读快照;占着的一方空闲 HOLD_IDLE_MS 就归还。
  * - 判定方重启或换了一方:序号从快照接着编,冷却按已发布的事件恢复,不重复产出同一事件。
  * - 按人筛:事件 ∩ 他名单里的票 ∖ 他冷却里的,换上他的名单标签追加进他自己的 `watch-alerts`。
- *   每人一天一份游标文档(读到第几号、冷却表),原子读-改-写推进,推进成功的一方才追加:几个进程同时为他筛也只追加一次。
- * - 候选范围:正在盯盘的人这一轮各自取到的报价(公开名单 + 各自的持仓自选),不另外取数。
+ *   每人一天一份游标文档(读到第几号、冷却表、最近一次在看的时刻),原子读-改-写推进,推进成功的一方才追加:几个进程同时为他筛也只追加一次。
+ * - 没在看的那一段补上:今天第一次打开、离开一阵再回来时,从全市场扫描的异动归档(market_scan.ts 每轮追加,没人盯也在记)里
+ *   挑出他名单里的票在这段时间的异动,标 `before`。盯盘常常一天只打开几分钟,原来「打开之前已有的不补」,多半整天一条个股异动都看不到。
+ * - 候选范围:双进程形态是后台那一份每轮取到的报价(公开名单 + 本机台账的持仓自选),单进程形态是页面这一轮取到的,都不另外取数。
  * - 持仓成本、持仓状态变化不经过这里,仍按人算。
  */
+import fs from "node:fs";
 import path from "node:path";
 
 import { coordination, type Release } from "../../coordination.ts";
@@ -43,10 +46,8 @@ declareDocKind(CURSOR_KIND, { dir: "shortline/alert-cursor", sealed: true });
 
 // ---------------------------------------------------------------- 共用数据根
 
-let rootResolver: ((ctx: ServiceContext) => string) | null = null;
-/** 共用数据根的取法(网站版设成共用目录);不设 = 数据目录本身 */
-export function setWatchSharedRoot(fn: ((ctx: ServiceContext) => string) | null): void { rootResolver = fn; }
-export const watchSharedRoot = (ctx: ServiceContext, override?: string): string => override ?? rootResolver?.(ctx) ?? ctx.dataRoot;
+/** 两个进程共用的数据根:就是本机数据目录(override 给测试用) */
+export const watchSharedRoot = (ctx: ServiceContext, override?: string): string => override ?? ctx.dataRoot;
 
 // ---------------------------------------------------------------- 判定(占着的一方)
 
@@ -152,19 +153,18 @@ async function acquire(shared: string, day: string, nowMs: number): Promise<bool
   return h.acquiring;
 }
 
-export interface FeedResult { held: boolean; before: number; events: MarketEvent[]; error?: string }
+export interface FeedResult { held: boolean; events: MarketEvent[]; error?: string }
 
 /**
  * 把这一轮取到的报价交给共用判定。占着判定位才判:每只票距上次判定不到 FEED_GAP_MS 的跳过,
- * 新事件编号、发布快照。`before` 是这一轮判定前的最新序号(给新游标定起点)。
+ * 新事件编号、发布快照。
  */
 export async function feedMarket(shared: string, day: string, nowMs: number, ts: string, quotes: Iterable<[string, MarketQuoteIn]>): Promise<FeedResult> {
   if (!(await acquire(shared, day, nowMs))) {
     const win = await readEventWindow(shared, day);
-    return { held: false, before: win.seq, events: win.events };
+    return { held: false, events: win.events };
   }
   const mk = marketFor(shared, day);
-  const before = mk.seq;
   const fresh: MarketEvent[] = [];
   for (const [code, q] of quotes) {
     const last = mk.fedAt.get(code);
@@ -184,7 +184,7 @@ export async function feedMarket(shared: string, day: string, nowMs: number, ts:
     mk.publishing = run.catch(() => {});
     try { await run; } catch { error = "共用异动没发布上(检查数据目录的权限或磁盘空间),本进程照常显示"; }
   }
-  return { held: true, before, events: mk.events, ...(error ? { error } : {}) };
+  return { held: true, events: mk.events, ...(error ? { error } : {}) };
 }
 
 /** 竞价、午休、收盘后:清掉本进程记的价格窗口;`keepLimit` 为假时连封板状态一起清 */
@@ -207,7 +207,50 @@ export function resetMarketState(): void {
 
 // ---------------------------------------------------------------- 按人筛
 
-interface Cursor { seq: number; cooldown: Record<string, number> }
+/** 离上一次轮询超过这么久,算这段时间没在看 */
+export const AWAY_MS = 3 * 60_000;
+/** 在看的人至多这么久往游标文档里记一次「还在」 */
+export const SEEN_EVERY_MS = 60_000;
+/** 打开之前这么久以上发生的,才算没在看的时候的;刚发生的照常 */
+const LATE_MS = 60_000;
+/** 补过一遍以后隔这么久再看一眼归档:扫描一轮(约 35 秒)扫完才追加,逐 3 秒的判定刚打开时也要先攒一分钟,打开前后这一两分钟靠它补上 */
+export const AGAIN_MS = 2 * 60_000;
+/** 一次最多补多少条(新的优先):自己的票、公开名单里的票 */
+export const MISSED_MINE = 200;
+export const MISSED_PUBLIC = 60;
+
+type Happened = Pick<MarketEvent, "at" | "ts" | "code" | "name" | "kind" | "change_pct" | "price" | "pct" | "msg">;
+/** 全市场扫描判出的异动(一行一条,旧的在前)里,这几只票在 `from` 之后的 */
+function archivedSince(shared: string, day: string, codes: { has(code: string): boolean }, from: number): Happened[] {
+  const file = path.join(shared, "shortline", "market-alerts", `${day}.jsonl`);
+  let text: string;
+  try {
+    if (fs.statSync(file).mtimeMs <= from) return [];
+    text = fs.readFileSync(file, "utf8");
+  } catch { return []; }
+  const out: Happened[] = [];
+  for (const line of text.split("\n")) {
+    // 一天几千行:先认代码,名单里的才解析
+    const code = /"code":"(\d{6})"/.exec(line)?.[1];
+    if (!code || !codes.has(code)) continue;
+    try {
+      const a = JSON.parse(line) as Alert;
+      const at = Date.parse(`${day}T${a.ts}+08:00`);
+      if (at > from) out.push({ at, ts: a.ts, code, name: a.name, kind: a.kind, change_pct: a.change_pct, price: a.price, pct: a.pct, msg: a.msg });
+    } catch { /* 坏行跳过 */ }
+  }
+  return out;
+}
+
+interface Cursor {
+  seq: number; cooldown: Record<string, number>;
+  /** 最近一次在看的时刻(毫秒);没有 = 加上这一项之前写下的,当作一直在看 */
+  at?: number;
+  /** 归档补到了哪一刻、什么时候再看一眼 */
+  again?: { from: number; at: number };
+  /** 今天一共交出去多少条(几个进程各自记着内存里的列表,靠它知道别处替他追加过) */
+  n?: number;
+}
 const parseCursor = (body: string | null): Cursor | null => {
   if (body === null) return null;
   try {
@@ -217,42 +260,62 @@ const parseCursor = (body: string | null): Cursor | null => {
   return null;
 };
 
-export interface Delivery { alerts: Alert[]; prev: number; next: number; created: boolean }
+export interface Delivery {
+  /** 旧的在前;没在看的时候发生的标 `before` */
+  alerts: Alert[];
+  prev: number; next: number; created: boolean;
+  /** 今天一共交出去多少条,含这一次的 */
+  total: number;
+}
 
 /**
- * 这个使用者的新异动:序号在他游标之后、代码在他名单里(`tags` 是代码 → 名单标签)、过了他的冷却的事件。
+ * 这个使用者的新异动:序号在他游标之后、代码在他名单里(`tags` 是代码 → 名单标签)、过了他的冷却的事件;
+ * 今天第一次打开、离开一阵再回来时,另外补上没在看的那一段(`shared` 是共用数据根,归档在那下面)。
  * 游标推进和冷却登记在同一次原子读-改-写里,推进成功的一方拿到这几条去追加。
- * 还没有游标(今天第一次)时从 `start` 起算:打开之前已有的不补播。
  */
-export async function deliverToUser(dataRoot: string, day: string, events: readonly MarketEvent[], start: number, tags: ReadonlyMap<string, readonly string[]>, nowMs: number): Promise<Delivery> {
+export async function deliverToUser(dataRoot: string, day: string, events: readonly MarketEvent[], tags: ReadonlyMap<string, readonly string[]>, nowMs: number, shared?: string): Promise<Delivery> {
   const store = userStore(dataRoot);
   const out = await store.docs.update(CURSOR_KIND, day, (body) => {
     const cur = parseCursor(body);
     const created = cur === null;
-    const c: Cursor = cur ?? { seq: start, cooldown: {} };
-    const prev = c.seq;
-    const alerts: Alert[] = [];
-    let next = prev, touched = created;
-    for (const e of events) {
-      if (e.seq <= prev) continue;
-      next = Math.max(next, e.seq);
+    const c: Cursor = cur ?? { seq: 0, cooldown: {}, at: 0 };
+    const had = c.n ?? 0;
+    const prev = c.seq, seen = c.at ?? nowMs, away = nowMs - seen > AWAY_MS;
+    const due: Happened[] = events.filter((e) => e.seq > prev);
+    const next = events.reduce((n, e) => Math.max(n, e.seq), prev);
+    const second = !away && c.again !== undefined && nowMs >= c.again.at;
+    const opened = away ? nowMs : second ? c.again!.at - AGAIN_MS : 0;
+    const from = Math.min(seen, c.again?.from ?? seen);
+    // 同一件事两边都判到的(逐 3 秒的、全市场扫描的),按时间排在一起由冷却去重
+    const missed = shared && (away || second) ? archivedSince(shared, day, tags, from) : [];
+    const picked: { alert: Alert; mine: boolean }[] = [];
+    for (const e of missed.length ? [...missed, ...due].sort((a, b) => a.at - b.at) : due) {
       const sources = tags.get(e.code);
       if (!sources) continue;
       const k = `${e.code}|${e.kind}`;
       const was = c.cooldown[k];
-      if (was !== undefined && e.at - was >= 0 && e.at - was < COOLDOWN_MS) continue;
-      c.cooldown[k] = e.at;
-      alerts.push({ ts: e.ts, code: e.code, name: e.name, kind: e.kind, change_pct: e.change_pct, price: e.price, pct: e.pct, msg: e.msg, sources: [...sources] });
+      if (was !== undefined && Math.abs(e.at - was) < COOLDOWN_MS) continue;
+      c.cooldown[k] = Math.max(was ?? 0, e.at);
+      picked.push({ mine: sources.includes("自选") || sources.includes("持仓"),
+        alert: { ts: e.ts, code: e.code, name: e.name, kind: e.kind, change_pct: e.change_pct, price: e.price, pct: e.pct, msg: e.msg, sources: [...sources],
+          ...(e.at < opened - LATE_MS ? { before: true } : {}) } });
     }
-    if (next !== prev) touched = true;
-    if (!touched) return { result: { alerts, prev, next, created } };
+    const late = (mine: boolean) => picked.filter((p) => p.alert.before && p.mine === mine);
+    const drop = new Set([...late(true).slice(0, -MISSED_MINE), ...late(false).slice(0, -MISSED_PUBLIC)]);
+    const alerts = picked.filter((p) => !drop.has(p)).map((p) => p.alert);
+    if (away) c.again = { from: missed.at(-1)?.at ?? from, at: nowMs + AGAIN_MS };
+    else if (second) delete c.again;
+    else if (next === prev && !alerts.length && nowMs - seen < SEEN_EVERY_MS && c.at !== undefined) return { result: { alerts, prev, next, created, total: had } };
     for (const [k, at] of Object.entries(c.cooldown)) if (nowMs - at >= COOLDOWN_MS) delete c.cooldown[k];
-    c.seq = next;
-    return { body: JSON.stringify(c), result: { alerts, prev, next, created } };
+    c.seq = next; c.at = nowMs; c.n = had + alerts.length;
+    return { body: JSON.stringify(c), result: { alerts, prev, next, created, total: c.n } };
   });
   if (out.created) {
     // 过天清:只留今天这一份
-    try { for (const d of await store.docs.list(CURSOR_KIND)) if (d.id < day) await store.docs.remove(CURSOR_KIND, d.id); } catch { /* 下次再清 */ }
+    try {
+      const past = (await store.docs.list(CURSOR_KIND)).filter((d) => d.id < day).map((d) => d.id);
+      if (past.length) await store.docs.removeMany(CURSOR_KIND, past);
+    } catch { /* 下次再清 */ }
   }
   return out;
 }

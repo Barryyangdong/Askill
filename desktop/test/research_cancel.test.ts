@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import test from "node:test";
+import test, { mock } from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { backend, ApiError } from "../src/verticals/finance/lib/backend.ts";
+import { pollWhileVisible } from "../src/verticals/finance/lib/pollLoop.ts";
 
 function callback(page: string, name: string) {
   const source = ts.createSourceFile(page, fs.readFileSync(new URL(`../src/verticals/finance/${page.includes("/") ? page : `pages/${page}`}.tsx`, import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -36,7 +37,7 @@ test("研究页面取消后继续等待确认；晚到的另一次运行回包�
   const active: unknown[] = [], watched: string[] = [];
   const run = vm.runInNewContext(callback("components/StockResearch", "cancel"), {
     activeRun: { run_id: "a", status: "running" }, cancelling: false, backend, ApiError,
-    watchGeneration: { current: 0 }, timer: { current: null }, window: { clearInterval: () => {} },
+    watchGeneration: { current: 0 }, stopWatch: { current: null },
     wantRun: wanted, setCancelling: () => {}, setErr: () => {}, setActive: (st: unknown) => active.push(st), watch: (id: string) => watched.push(id),
   }) as () => Promise<void>;
   try {
@@ -66,24 +67,26 @@ test("研报材料页请求取消但不终止状态轮询，避免把请求当�
 });
 
 test("同一运行重开轮询时丢弃旧响应，已取消不会回退成正在取消", async () => {
-  const intervals: (() => void)[] = [];
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const after = async (ms: number) => { mock.timers.tick(ms); await new Promise((r) => setImmediate(r)); };
   const replies: ((status: unknown) => void)[] = [];
   const states: unknown[] = [];
   const context = {
-    wantRun: { current: "a" }, watchGeneration: { current: 0 }, timer: { current: null },
-    window: { setInterval: (fn: () => void) => { intervals.push(fn); return intervals.length; }, clearInterval: () => {} },
+    wantRun: { current: "a" }, watchGeneration: { current: 0 }, stopWatch: { current: null }, pollWhileVisible,
     backend: { researchStatus: () => new Promise((resolve) => replies.push(resolve)) }, ApiError,
     setWatchErr: () => {}, setActive: (st: unknown) => states.push(st), loadRuns: () => {},
   };
   const watch = vm.runInNewContext(callback("components/StockResearch", "watch"), context) as (id: string) => void;
-  watch("a"); intervals[0]!(); intervals[0]!();
+  try {
+  watch("a"); await after(4_000); await after(4_000);
   assert.equal(replies.length, 1, "同一代不能叠加请求");
-  watch("a"); intervals[1]!();
+  watch("a"); await after(4_000);
   replies[1]!({ status: "cancelled", finished_at: "now" });
   await new Promise((r) => setImmediate(r));
   replies[0]!({ status: "cancelling", finished_at: null });
   await new Promise((r) => setImmediate(r));
-  intervals[1]!();
+  await after(60_000);
   assert.deepEqual(states, [{ status: "cancelled", finished_at: "now" }]);
   assert.equal(replies.length, 2, "终态之后停止跟踪");
+  } finally { mock.timers.reset(); }
 });

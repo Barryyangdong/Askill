@@ -7,6 +7,8 @@ import { useDeckSelection, type WatchData } from "./WatchData";
 import { sortItems } from "./grid";
 import type { BoardPanelItem } from "./templates";
 import type { RankRow, ReplayStockRow } from "../watchTypes";
+import { reasonRows } from "../watchBoard";
+import { sectorName } from "../sectorName";
 import "./marketDeck.css";
 
 const tone = (n?: number | null) => n == null || !n ? "text-2" : n > 0 ? "up" : "down";
@@ -72,7 +74,7 @@ export function MarketDeck({ data, items = [] }: { data: WatchData; items?: read
   const flow = themes?.flow?.data;
   const cash = flow ? [...flow.net_in.slice(0, 3), ...flow.net_out.slice(0, 3)] : [];
   const netPeak = maxAbs(cash.map(row => row.net_yuan));
-  const limits = board?.themes.data?.themes.slice().sort((a, b) => b.limit_up - a.limit_up || b.highest - a.highest).slice(0, 6) ?? [];
+  const limits = reasonRows(board?.themes.data, 6);
   const ladder = data.poll.data?.ladder;
   const session = ladderSession(data.poll.data);
   const feedback = ladder && session ? ladder.rows.filter(row => hasLadderChange(row, session)).sort(pctDesc) : [];
@@ -102,9 +104,9 @@ export function MarketDeck({ data, items = [] }: { data: WatchData; items?: read
   });
   return <MarketSelection.Provider value={{
     day: data.replay?.date ?? board?.quote_day ?? undefined,
-    stock: selection.stock, theme: activeTheme, related, chooseStock: pickStock, chooseTheme: pickTheme, clear,
+    stock: selection.stock, theme: activeTheme, topics: new Set(activeTheme ? [activeTheme] : []), related, chooseStock: pickStock, chooseTheme: pickTheme, clear,
   }}><div className="wd-deck">
-    {total > 0 && <Tile title="涨跌分布" icon={ChartColumn} to={target("breadth")} detail={<span title="分档样本与全市场扫描范围不同，取数节奏也可能不同。柱高为家数，横轴为涨跌幅。">{dist ? "东财分档 " : "分档 "}{total} 家 · %</span>} stale={board?.breadth.stale}>
+    {total > 0 && <Tile title="涨跌分布" icon={ChartColumn} to={target("breadth")} detail={<span title="这里按涨跌幅分档数家数，上面那排数的是涨停、跌停名单，两边范围不同，差几只是正常的。柱高是家数，横轴是涨跌幅。">{dist ? "东财分档 " : "分档 "}{total} 家 · %</span>} stale={board?.breadth.stale}>
       <div className="wd-hist">
         <div className="wd-split"><b className="text-up">涨 {up}</b><span>平 {flat}</span><b className="text-down">跌 {down}</b></div>
         <div className="wd-ratio">{[up, flat, down].map((n, i) => <i key={i} style={{ flex: n, background: ink(1 - i) }} />)}</div>
@@ -132,7 +134,7 @@ export function MarketDeck({ data, items = [] }: { data: WatchData; items?: read
     </Tile>}
     {!!tiers.length && <Tile title="昨板反馈" icon={Layers} to={target("liveLadder")} detail={ladder?.sample_date.slice(5) + " 样本 · " + ladder?.quote_date.slice(5) + " 报价"}>
       {tiers.map(r => <div key={r.code} className="wd-line"><small className="wd-level">{r.boards}板</small>
-        <Quote row={r} /><span className="wd-tail" title={r.sector}>{r.sector || r.code}</span>
+        <Quote row={r} /><span className="wd-tail" title={sectorName(r.sector)}>{sectorName(r.sector) || r.code}</span>
       </div>)}
     </Tile>}
     {!!limits.length && <Tile title="涨停归因" icon={Flame} to={target("themes")} detail={<span title={board?.themes.data?.reason_note || "统计当前涨停池内的归因样本，个股可重复归因。"}>涨停池 · 家数 / 最高板</span>} stale={board?.themes.stale}>

@@ -12,6 +12,7 @@ import { ToolbarGroup } from "../components/ui/Toolbar";
 import { fieldClass } from "../components/ui/Field";
 import { Skeleton } from "../components/ui/DataState";
 import { MonitorStatus } from "../components/MonitorStatus";
+import { ChannelChip } from "../components/notify/Channels";
 import { marketOfSymbol, normalizeMarketSymbol } from "../lib/marketSymbol";
 import { usePrivacyMode } from "../hooks/usePrivacyMode";
 import { maskPrivateText } from "../lib/privacy";
@@ -28,6 +29,7 @@ import {
 } from "../lib/observationDraft";
 import { DUE_PRESETS, observationDueDay } from "../lib/observationCalendar";
 import type { VerdictResult } from "../lib/verdicts";
+import { useStaleRetry } from "../lib/useStaleRetry";
 import { VerdictDue, VerdictReview } from "../components/ui/VerdictPanel";
 import { ObservationTrail, type ObservationCheck } from "./ObservationTrail";
 import { CalendarTargets } from "./CalendarTargets";
@@ -183,8 +185,9 @@ function ObservationPlan() {
     setLoading(false);
     setRecords((previous) => previous.map((item) => item.id === record.id ? record : item));
   };
-  const loadVerdicts = useCallback(async (refresh: boolean) => {
-    const my = ++vSeq.current; setVLoading(true);
+  // quiet：公告还在后台取，悄悄再读一次；不锁住正在写的判定
+  const loadVerdicts = useCallback(async (refresh: boolean, quiet = false) => {
+    const my = ++vSeq.current; if (!quiet) setVLoading(true);
     try {
       const r: unknown = await backend.verdicts({ refresh });
       if (my !== vSeq.current) return;
@@ -193,6 +196,7 @@ function ObservationPlan() {
       if (my === vSeq.current) setVErr(e instanceof Error ? e.message : String(e));
     } finally { if (my === vSeq.current) setVLoading(false); }
   }, []);
+  useStaleRetry(verdicts, () => { if (!vLoading) void loadVerdicts(false, true); });
   const load = async () => {
     const seq = ++readSeq.current;
     setLoading(true);
@@ -274,7 +278,7 @@ function ObservationPlan() {
         <ToolbarGroup><IconButton label="刷新" icon={<RefreshCw />} busy={loading || vLoading} disabled={loading || busy} onClick={() => { void load(); void loadVerdicts(true); }} /></ToolbarGroup>
         {(!empty || formOpen) && <ToolbarGroup><IconButton primary label={formOpen ? "收起新建" : "新建观察条件"} icon={<Plus />} aria-expanded={formOpen} aria-controls="observation-form" onClick={() => setFormOpen((v) => !v)}>{formOpen ? "收起新建" : "新建观察条件"}</IconButton></ToolbarGroup>}
       </>} />
-    <MonitorStatus />
+    <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 [&>section]:mb-0"><MonitorStatus /><ChannelChip /></div>
     {returnTo && <p className="mb-3 text-xs"><Link className={LINK} to={returnTo}>← 返回来源</Link>{!sourceSupported && recordsReady && <span className="ml-2 text-muted-foreground">当前服务不支持保存来源。</span>}</p>}
     <CalendarTargets hide={hide} revision={verdicts?.generated_at ?? ""} />
 
@@ -315,7 +319,7 @@ function ObservationPlan() {
             <span className="ml-2">命中后在「提醒」里查看</span>
           </summary>
           <p className="mt-2">保存后，在下方条件卡片的「最近核对」查看进度。已判定的条件可在「全部」中查看。</p>
-          <p className="mt-1">请保持本机程序运行，在本页上方的「后台监测」点「开启」。命中消息可在<Link className={LINK} to="/inbox">提醒</Link>里查看。</p>
+          <p className="mt-1">请保持本机程序运行，在本页上方的「后台监测」点「开启」。命中消息可在<Link className={LINK} to="/inbox">提醒</Link>里查看；接上微信或飞书、企业微信、钉钉的群以后同时发过去，也在本页上方设置。</p>
         </details>}
       </fieldset>
       <label className="grid gap-1 text-xs sm:col-span-2">观察什么<textarea ref={statementInput} required maxLength={1000} placeholder={tpl.hint} className={control} value={hide ? "••••" : statement} readOnly={hide} onChange={(e) => update({ statement: e.target.value })} /></label>

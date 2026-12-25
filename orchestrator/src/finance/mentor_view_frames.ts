@@ -4,9 +4,11 @@ import { localClock } from "../notify.ts";
 import { fetchEndpoint, safePath, ServiceError, type FetchResult, type ServiceContext } from "../service.ts";
 import { cachedReviewDay, viewDayMarket, type MarketFrame } from "./mentor_insight_market.ts";
 import { resolveSession } from "./session.ts";
+import { lineThemes,savedLadder } from "./mentor_theme_lines.ts";
 import { cachedMarketSource,settledRows,themePools,type ThemeMember } from "./mentor_view_samples.ts";
 import { retentionFloor,validDate } from "./shortline/history.ts";
 import { fetchTodayCalendar,isWeekend,loadDay,validWindow,writeNewJson,type Snapshot } from "./shortline/intraday.ts";
+import { LINE_LADDER } from "./shortline/theme_line_day.ts";
 
 export type MarketGroup="index"|"breadth"|"emotion"|"themes"|"flows"|"leaders"|"intraday"|"events";
 export interface ViewFact { id:string; label:string; text:string; source:string; group?:MarketGroup }
@@ -25,8 +27,8 @@ interface FrameResult {
   date:string;available:Pick<ViewFrame,"id"|"slot"|"asOf"|"kind">[];frames:ViewFrame[];selected:ViewFrame|null;gaps:string[];
 }
 interface FrameDeps { now?:Date; fetch?:typeof fetchEndpoint }
-const themeEndpoint="cn_shortline_themes",dailyEndpoint="cn_shortline_daily";
-const themeSource="收盘题材事件树 · 按涨停原因归组，股票可有多个标签";
+const dailyEndpoint="cn_shortline_daily";
+const themeSource="收盘题材 · 按涨停原因归组，同一条线的几种写法并在一起，股票可以属于几条线";
 const shortHash=(s:string)=>sha256Text(s).slice(0,16);
 const candidateId=(name:string)=>"theme-"+shortHash(name);
 const membershipId=(day:string,name:string,members:ThemeMember[])=>shortHash(JSON.stringify([day,name,members.map(m=>m.code).sort()]));
@@ -73,7 +75,7 @@ export function intradayViewFrame(s:Snapshot):ViewFrame {
     const origin=emerging ? `盘中首次入组于 ${g.firstSlot}（当时临时涨停题材代表股）` : `${g.sourceDay} 涨停题材代表股`;
     const scope=`${origin}，按有效高度选取，共 ${members.length} 只，并非全板块。`+
       (emerging && g.firstSlot===s.slot ? "首次观察，尚无第二截面确认。" : "");
-    const source=(emerging?"当日临时题材树 · 首次可见的归组版本":themeSource)+" · "+g.sourceAt+"；"+quoteSource;
+    const source=(emerging?"当日盘中的题材 · 首次可见的归组版本":themeSource)+" · "+g.sourceAt+"；"+quoteSource;
     add(fact,g.name+" · 固定样本",`${g.name}｜${scope} ${active.length ? `有效报价 ${active.length} 只，其中高于昨收 ${up} 只。` : "全部缺有效报价。"}`,source);
     if (active.length<members.length) gaps.push(g.name+` 有效报价 ${active.length}/${members.length}，缺失样本不计为下跌。`);
     const factIds=[fact];
@@ -110,12 +112,13 @@ export function closeViewFrame(day:string,daily:FetchResult|null,themes:FetchRes
   for (const pool of themePools(settledRows(themes,day,knownBy))) {
     const id=candidateId(pool.name),source=themeSource+" · "+themes!.fetched_at;
     const scope="按涨停原因归组，只覆盖涨停样本。";
+    const ways=pool.ways ? `原因的写法有 ${pool.ways}（一只票可以有几种写法，不能相加）。` : "";
     const fact=id+"-limits";
     const continuation=pool.previous!==null && pool.continued!==null ?
       `上个交易日涨停样本 ${pool.previous} 只，其中今日继续涨停 ${pool.continued} 只。` : "";
     const memberNames=pool.members.map(m=>m.name+"("+m.code+")").join("、");
     facts.push({id:fact,label:pool.name+" · 题材涨停样本",source,
-      text:`${pool.name} 涨停 ${pool.count} 只。${continuation}${memberNames?"按高度排列的部分样本："+memberNames+"。":""}${scope}`});
+      text:`${pool.name} 涨停 ${pool.count} 只。${ways}${continuation}${memberNames?"按高度排列的部分样本："+memberNames+"。":""}${scope}`});
     candidates.push({id,name:pool.name,scope,source,members:pool.members,membershipId:membershipId(day,pool.name,pool.members),
       numerator:null,denominator:null,expected:null,limitUp:pool.count,factIds:[fact]});
   }
@@ -221,15 +224,16 @@ function savedCloses(ctx:ServiceContext,date:string,now:number) {
   });
 }
 
+/** 收盘的情绪读数,或连板天梯(题材由它按题材线数) */
 async function closeSource(ctx:ServiceContext,date:string,endpoint:string,now:Date,signal:AbortSignal,fetch:typeof fetchEndpoint,budgetMs:number) {
   const cached=cachedMarketSource(ctx.dataRoot,endpoint,date);
   const rows=settledRows(cached,date,now.getTime());
-  const ready=endpoint===themeEndpoint ? themePools(rows).length>0 : rows.some(row=>["limit_up_count","broken_rate","money_effect_median_ret"].includes(row.field??"") && finite(row.value));
+  const ready=endpoint===LINE_LADDER ? rows.length>0 : rows.some(row=>["limit_up_count","broken_rate","money_effect_median_ret"].includes(row.field??"") && finite(row.value));
   if (ready || rows.length && now.getTime()-Date.parse(cached!.fetched_at)<300_000) return cached;
   if (date<retentionFloor(now) || budgetMs<1000) return cached;
   try {
-    // 题材树需要跨两个交易日对齐涨停池与归因，空安装明显慢于日历/情绪读数。
-    return await fetch(ctx,{endpoint,args:{date},consistency:{mode:"fresh"},signal,timeout_ms:Math.min(budgetMs,endpoint===themeEndpoint?48_000:22_000)});
+    // 天梯要对两个交易日的涨停池和涨停原因，空安装明显慢于日历/情绪读数。
+    return await fetch(ctx,{endpoint,args:{date},consistency:{mode:"fresh"},signal,timeout_ms:Math.min(budgetMs,endpoint===LINE_LADDER?48_000:22_000)});
   } catch {
     signal.throwIfAborted();
     return cached;
@@ -246,12 +250,12 @@ function latestRecordedDay(ctx:ServiceContext,now:Date) {
   const day=new Date(today+"T00:00:00Z");
   for (let i=0;i<35;i++,day.setUTCDate(day.getUTCDate()-1)) {
     const d=day.toISOString().slice(0,10);
-    if (settledRows(cachedMarketSource(ctx.dataRoot,themeEndpoint,d),d,now.getTime()).length ||
+    if (settledRows(cachedMarketSource(ctx.dataRoot,LINE_LADDER,d),d,now.getTime()).length ||
         settledRows(cachedMarketSource(ctx.dataRoot,dailyEndpoint,d),d,now.getTime()).length) {directories.push(d);break;}
   }
   return [...new Set(directories)].sort().reverse().find(d=>
     archivedIntradayFrames(ctx,d,now.getTime()).length>0 || savedCloses(ctx,d,now.getTime()).length>0 ||
-    settledRows(cachedMarketSource(ctx.dataRoot,themeEndpoint,d),d,now.getTime()).length>0 ||
+    settledRows(cachedMarketSource(ctx.dataRoot,LINE_LADDER,d),d,now.getTime()).length>0 ||
     settledRows(cachedMarketSource(ctx.dataRoot,dailyEndpoint,d),d,now.getTime()).length>0);
 }
 
@@ -319,9 +323,10 @@ export async function readMentorViewFrames(ctx:ServiceContext,request:FrameReque
   if (closePossible) {
     const day=date;
     const core=(async()=>{
-      if(request.frameId) return {daily:cachedMarketSource(ctx.dataRoot,dailyEndpoint,day),themes:cachedMarketSource(ctx.dataRoot,themeEndpoint,day)};
+      const themesFrom=(ladder:FetchResult|null)=>lineThemes(ctx.dataRoot,day,ladder).source;
+      if(request.frameId) return {daily:cachedMarketSource(ctx.dataRoot,dailyEndpoint,day),themes:themesFrom(savedLadder(ctx.dataRoot,day))};
       // 两张核心表共用涨停池上游，顺取。独立的全日资料可同时载入。
-      const themes=await closeSource(ctx,day,themeEndpoint,now,signal,fetch,deadline-Date.now());
+      const themes=themesFrom(await closeSource(ctx,day,LINE_LADDER,now,signal,fetch,deadline-Date.now()));
       const daily=await closeSource(ctx,day,dailyEndpoint,now,signal,fetch,deadline-Date.now());
       return {daily,themes};
     })();

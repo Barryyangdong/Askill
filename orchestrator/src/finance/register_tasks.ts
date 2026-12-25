@@ -10,12 +10,15 @@ import "./review_prepare.ts";
 import "./stock_prepare.ts";
 import "./review_page_store.ts";
 import "./review_today_warm.ts";
+import "./review_tiers_days.ts";
 import "./shortline/history_backfill.ts";
 import "./register.ts";
 import "./stale_window.ts";
 import "./shortline/monitor.ts";
 import "./tactics.ts";
 import "./mentor_views.ts";
+import "./trade_calendar.ts";
+import "./stock_feed.ts";
 import "./tactic_modes.ts";
 import "./watchlist.ts";
 import "./plan_review.ts";
@@ -42,6 +45,7 @@ import "./news/register.ts";
 import "./feeds_prefetch.ts";
 import "./source_overview.ts";
 import "./symbol_index.ts";
+import "./sector_chain.ts";
 
 registerDeepTargetResolver((dataRoot) => new FinanceDeepTargetResolver(dataRoot));
 // 定时提醒同样只在提供 API 的入口注册;真正开始按点运行的是 api.ts 的 main()

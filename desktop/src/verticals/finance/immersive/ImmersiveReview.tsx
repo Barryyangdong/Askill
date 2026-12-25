@@ -48,7 +48,7 @@ function Board({ shell }: { shell: Shell }) {
 
   return <>
     <ImmersiveTopBar slot={day.day && <CohortButton day={day.day}/>} td={day.td} status={status} scene={0} items={[]} scenes={[]} cruising={false}
-      cruiseKey="" fullscreen={shell.fullscreen} pages={1} page={0} hints={<span>[ / ] 换日　F 全屏　Esc 收回</span>}
+      cruiseKey="" fullscreen={shell.fullscreen} pages={1} page={0} compact={shell.mode === "phone"} hints={<span>[ / ] 换日　F 全屏　Esc 收回</span>}
       onScene={() => {}} onCruise={() => {}} onFullscreen={shell.toggleFullscreen} onExit={shell.exit} />
     <main className="imm-stage" aria-label="复盘全屏">
       <ReviewAtlas key={day.day} data={data} today={today} panels={day.panels} day={day.day ?? ""} r={readings}
@@ -68,7 +68,7 @@ export function ImmersiveReview() {
     <div ref={rootRef} className="imm-root" style={{ right }} data-layout={mode}>
       {day.blocked || !day.marketReady
         ? <>
-          <ImmersiveTopBar td={day.td} status={null} scenes={[]} hints={<span>[ / ] 换日</span>} scene={state.scene} items={[]} cruising={false} cruiseKey="" fullscreen={fullscreen} pages={1} page={0}
+          <ImmersiveTopBar td={day.td} status={null} scenes={[]} hints={<span>[ / ] 换日</span>} scene={state.scene} items={[]} cruising={false} cruiseKey="" fullscreen={fullscreen} pages={1} page={0} compact={mode === "phone"}
             onScene={scene => dispatch({ type: "goto", scene })} onCruise={() => {}} onFullscreen={toggleFullscreen} onExit={exit} />
           <main className="imm-stage imm-stage-empty">
             {day.blocked

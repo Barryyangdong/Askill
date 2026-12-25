@@ -2,6 +2,8 @@
  * 涨停分档的界面数据(后端见 orchestrator/src/finance/review_tiers.ts)。
  * 复盘那天的涨停股按东财行业归类、和前两个交易日比,按只数分四档。档位是固定规则,不判断能不能持续。
  */
+import { sectorName } from "../shortline/sectorName.ts";
+
 export type TierId = "mainline" | "today" | "scattered" | "single";
 
 export interface TierStock {
@@ -72,16 +74,16 @@ export function tiersSummary(res: ReviewTiersResult | null): string[] {
   if (!res) return [];
   const lines: string[] = [];
   if (res.groups.length) {
-    lines.push(`【涨停分档·${res.date}】${res.total ?? 0} 只涨停按东财行业归类(行业名是东财截短的,最长 4 个字),和前两个交易日(${res.prev_dates.map((d) => d ?? "没找到").join("、")})比;档位按只数的固定规则分,不代表能否持续:`);
+    lines.push(`【涨停分档·${res.date}】${res.total ?? 0} 只涨停按东财行业归类,和前两个交易日(${res.prev_dates.map((d) => d ?? "没找到").join("、")})比;档位按只数的固定规则分,不代表能否持续:`);
     for (const t of TIERS) {
       const g = res.groups.filter((x) => x.tier === t.id);
       if (!g.length) continue;
-      if (t.id === "single") { lines.push(`${t.label}(${t.rule}):${g.map((x) => x.industry).join("、")}`); continue; }
+      if (t.id === "single") { lines.push(`${t.label}(${t.rule}):${g.map((x) => sectorName(x.industry)).join("、")}`); continue; }
       lines.push(`${t.label}(${t.rule}):`);
       for (const x of g) {
         const prev = x.prev.map((p) => (p === null ? "没取到" : String(p))).join(" / ");
         const top = topOf(x);
-        lines.push(`  ${x.industry} ${x.today} 只(前两个交易日 ${prev}):${x.stocks.map(stockText).join("、")}`
+        lines.push(`  ${sectorName(x.industry)} ${x.today} 只(前两个交易日 ${prev}):${x.stocks.map(stockText).join("、")}`
           + (top ? `;最高板 ${topText(top)};梯队 ${ladderText(x)}` : "")
           + (x.tags.length ? `;同花顺题材标签 ${x.tags.map((y) => `${y.tag}×${y.count}`).join("、")}` : "")
           + (x.note ? `;${x.note}` : ""));

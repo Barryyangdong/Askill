@@ -90,13 +90,13 @@ const SUS = {
     { field: "suspension_item", value: "000582 北部湾港 · 刊登重要公告 · 连续停牌 · 停牌起 2026-10-08 09:30 · 预计复牌日未披露", period: DAY, record_key: "000582" },
   ],
 };
-const CAL = (last = DAY, prev = PREV) => ({
+const CAL = (last = DAY, prev = PREV, today = DAY) => ({
   status: "ok",
   evidence: [
-    { field: "last_trading_day", value: last, period: DAY },
-    { field: "previous_trading_day", value: prev, period: DAY },
-    { field: "is_today_trading_day", value: last === DAY, period: DAY },
-    { field: "session_phase", value: last === DAY ? "pre_open" : "non_trading_day", period: DAY },
+    { field: "last_trading_day", value: last, period: today },
+    { field: "previous_trading_day", value: prev, period: today },
+    { field: "is_today_trading_day", value: last === today, period: today },
+    { field: "session_phase", value: last === today ? "pre_open" : "non_trading_day", period: today },
   ],
 });
 const LADDER = {
@@ -217,7 +217,7 @@ test("异常波动:够近的才写(七成门槛 / 同向次数差一次),近 30 
   assert.equal(severeNote(prox(run(7))),
     `截至 ${PREV}:10 日累计偏离 +94.9%(严重异常标准 +100%);10 个交易日内向上异常波动 3 次(同向第 4 次构成严重异常)`);
   assert.equal(severeNote(prox(run(9))),
-    "2026-10-08 已达到(10 个交易日内第 4 次向上异常波动;10 个交易日内累计偏离 +114.4%(标准 +100% / -50%))");
+    "2026-10-08 已达到(10 个交易日内第 4 次向上异常波动；10 个交易日内累计偏离 +114.4%（标准 +100% / -50%）)");
   assert.equal(severeNote(prox(flat(80))), null);
   // 近 30 日达到过不止一次:写最近那次,不看数组先后
   const p9 = prox(run(9));
@@ -302,7 +302,7 @@ test("盘前提醒:日 K 取到了但算不出来(根数不够),写明没算出�
 
 test("盘前提醒:周末手动跑,前一交易日取最近交易日(周五)", async () => {
   const sat = "2026-10-10";
-  const { calls, fetch } = fakeFetch({ fetch_trade_calendar: CAL(PREV, "2026-10-08") });
+  const { calls, fetch } = fakeFetch({ fetch_trade_calendar: CAL(PREV, "2026-10-08", sat) });
   await shortlinePremarket(job({ day: sat, now: sh("10:00", sat), manual: true }), { fetch: fetch as never, bars: fakeBars });
   assert.deepEqual(calls.find((c) => c.endpoint === "cn_shortline_board_ladder")!.args, { date: PREV });
 });

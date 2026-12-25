@@ -10,7 +10,8 @@
  *    - 成交没填费用的按费率估,标「估」。我的股票那边没填的按 0 算 —— 两页金额可能差几块钱。
  *    - `amount` 是这一轮**最多占用**的资金(不含费用),不是买入总额。
  *    - 按每笔卖出发生的那天记净盈亏(realized_by_date):分两天减仓时,单日亏损规则要能分开算。
- *    - 持有天数按自然日(第一笔买入 → 最后一笔卖出)。
+ *    - 持有天数按沪深交易日数(第一笔买入 → 最后一笔卖出;周五买、下周一卖 = 1,就是隔日)。VA 按自然日,
+ *      周五进场的隔日单会被算成 3 天。交易日历没核到的年份不数(null),不按工作日估。
  *    - 当天卖出超过开盘前持有的股数,标「没证明有隔夜底仓」:同日买卖不认定为可执行的 A 股做 T。
  * 🔴 和 VA 不同的地方(VA 没有这些):
  *    - 一轮在 VA 里是用户自己圈的一条记录,可以包含几轮进出;这里每回到空仓就是新的一笔。
@@ -22,13 +23,14 @@
  */
 import { bookKey, replayOrder, replayTrades, buyAccountFor, sellAccountFor, type Trade } from "../holdings.ts";
 import { estimateFee, type FeeConfig } from "./fees.ts";
-import { daysBetween, pyRound, sum } from "./num.ts";
+import { cnTradingDaysBetween } from "../cn_trading_days.ts";
+import { pyRound, sum } from "./num.ts";
 
 import { isJournalSymbol } from "../market_symbol.ts";
 export { A_SHARE, CN_NOT_STOCK, isJournalSymbol } from "../market_symbol.ts";
-export const JOURNAL_ONLY_STOCKS = "交易日志只管 A 股股票:代码要是 6 位数字,ETF、基金、债券、可转债、回购不记";
+export const JOURNAL_ONLY_STOCKS = "交易日志只管 A 股股票：代码要是 6 位数字，ETF、基金、债券、可转债、回购不记";
 const EPS = 1e-8;
-export const T0_WARNING = "有卖出超过了当天开盘前持有的股数(当天买进的当天不能卖),没证明有足够的隔夜底仓,不认定为可执行的 A 股做 T";
+export const T0_WARNING = "有卖出超过了当天开盘前持有的股数（当天买进的当天不能卖），没证明有足够的隔夜底仓，不认定为可执行的 A 股做 T";
 
 export interface EpisodeFill {
   trade_id: string;
@@ -139,7 +141,9 @@ function finalize(b: Builder, pos: number, cost: number): Episode {
     ep.realized_by_date = Object.fromEntries(b.byDate);
     // 成本 ≤ 0(期初持仓吃够分红送转后)时百分比没有意义,不给
     ep.realized_pct = b.rCost > 0 ? pyRound((net / b.rCost) * 100, 2) : null;
-    ep.hold_days = daysBetween(ep.first_buy, ep.last_sell!);
+    const held = cnTradingDaysBetween(ep.first_buy, ep.last_sell!);
+    // 两头日期不同、中间却没有交易日:有一头记成了休市日,不能当成同日买卖
+    ep.hold_days = held === 0 && ep.first_buy !== ep.last_sell ? null : held;
     if (b.unverified) ep.settlement_warning = T0_WARNING;
   }
   return ep;
@@ -156,7 +160,7 @@ export function buildEpisodes(trades: readonly Trade[], cfg: FeeConfig, ledgerIs
   const valid: Trade[] = [];
   for (const t of trades) {
     const why = bad.get(t.id);
-    if (why !== undefined) { issues.push({ id: t.id, symbol: t.symbol, date: t.date, type: t.type, why: `不合台账规则:${why}` }); continue; }
+    if (why !== undefined) { issues.push({ id: t.id, symbol: t.symbol, date: t.date, type: t.type, why: `不合台账规则：${why}` }); continue; }
     if (!isJournalSymbol(t.symbol)) { if (t.symbol) nonA.add(t.symbol); continue; }
     valid.push(t);
   }

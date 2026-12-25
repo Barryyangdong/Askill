@@ -1,7 +1,8 @@
 import { localClock } from "../notify.ts";
 import { fetchEndpoint, ServiceError, type FetchResult, type ServiceContext } from "../service.ts";
 import { readSnapshot, snapshotKey } from "../snapshot.ts";
-import { calendarFromEnvelope, resolveSession } from "./session.ts";
+import { resolveSession } from "./session.ts";
+import { cachedCalendar } from "./shortline/calendar_cache.ts";
 import { fetchTodayCalendar, isWeekend } from "./shortline/intraday.ts";
 import { retentionFloor, validDate } from "./shortline/history.ts";
 import { closingBreadth } from "./shortline/sentiment_rhythm.ts";
@@ -24,10 +25,11 @@ export interface MarketFrame {
 export const emptyFrame = (): MarketFrame => ({ breadth: null, feedback: null, promotion: null, broken: null,
   height: null, theme: null, turnover: null, dragon: null, sources:{}, fetchedAt:[], gaps: [], reviewEvidence:[], reviewGaps:[] });
 const numeric = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
-const daily = "cn_shortline_daily", breadth = "cn_market_breadth_history", theme = "cn_shortline_themes", dragon = "cn_review_dragon";
+/** theme 不是端点:题材表由连板天梯按题材线数出来(mentor_theme_lines.ts),由调用方给 */
+const daily = "cn_shortline_daily", breadth = "cn_market_breadth_history", theme = "theme_lines", dragon = "cn_review_dragon";
 const sourceName: Record<string,string> = {
   [daily]:"复盘 · 每日情绪（东财涨停、炸板、昨日涨停池）", [breadth]:"复盘 · 通达信沪深京收盘统计",
-  [theme]:"复盘 · 题材事件树（涨停原因归组，可多标签）", [dragon]:"复盘 · 龙虎榜收盘披露",
+  [theme]:"复盘 · 当日题材（按涨停原因归组，同一条线的几种写法并在一起）", [dragon]:"复盘 · 龙虎榜收盘披露",
 };
 
 function dateRows(result: FetchResult | null, date: string, endpoint: string, knownBy=Date.now()) {
@@ -126,8 +128,6 @@ const panels: Panel[] = [
       });
     return [total,...first].filter(Boolean).join("；");
   }},
-  {key:"rotation",endpoint:"cn_shortline_theme_rotation",title:"近五个交易日的题材轮动",args:byDate,settled:true,
-    summarize:rows=>summaryRows(rows.filter(r=>r.field==="rotation_topic_status").slice(0,10),{rotation_topic_status:"题材"})},
   {key:"structure",endpoint:"cn_shortline_structure",title:"各制度涨停结构和连板股",args:byDate,
     summarize:rows=>summaryRows(rows,{structure_mix_count:"涨停结构",leader_name:"连板股",leader_boards:"连板高度",leader_sector:"行业"})},
   {key:"board-flow",endpoint:"cn_review_industry_close",title:"申万一级行业收盘资金",args:byDate,block:"board_flow",summarize:rows=>{
@@ -244,7 +244,9 @@ export function frameFromResults(results: Record<string,FetchResult|null>, date:
             if (rate) details.push("原表延续率 "+rowValue(rate)+"（缺少可核对的样本家数）");
           }
           return details.join("，");
-        }).join("；")+"。按涨停原因归组，同一股票可属于多个题材。"});
+        }).join("；")+"。按涨停原因归组，同一条线的几种写法并在一起数，同一股票可属于多个题材。"});
+      const rotation=summaryRows(rows.filter(r=>r.field==="topic_line_status").slice(0,10),{topic_line_status:"题材"});
+      if (rotation) frame.reviewEvidence.push({key:"rotation",title:"近五个交易日的题材轮动",date,source:sourceName[theme]!,text:rotation+"。"});
     } else if (endpoint === dragon) {
       frame.methodSamples ??= {};
       frame.methodSamples.dragons=rows.flatMap(row=>{
@@ -308,19 +310,11 @@ export async function viewDayMarket(ctx:ServiceContext,date:string,signal:AbortS
   return frame;
 }
 
-/** Only immutable calendar facts for this Shanghai date may serve as an offline fallback. */
+/** 当天的日历已经有了就用它;没有时看有没有已经收盘定稿的那天。只读,不取数 */
 export function cachedReviewDay(ctx:ServiceContext, now:Date) {
   const clock=localClock(now,"Asia/Shanghai");
-  const saved=readSnapshot<FetchResult>(ctx.dataRoot,snapshotKey("fetch_trade_calendar","300308",{}))?.payload;
-  const rows=saved?.envelope.evidence as Row[]|undefined;
-  if (saved && saved.envelope.status==="ok" && Date.parse(saved.fetched_at)<=now.getTime() &&
-      rows?.some(r=>r.field==="is_today_trading_day" && r.period===clock.day)) {
-    const cal=calendarFromEnvelope({evidence:rows});
-    if (cal && !cal.is_today_trading_day) return cal.last_trading_day;
-    if (cal?.is_today_trading_day && clock.hm<"15:00") return cal.previous_trading_day;
-    if (cal?.is_today_trading_day && ["closed","post_close"].includes(cal.session_phase) &&
-        Date.parse(saved.fetched_at)>=Date.parse(clock.day+"T15:00:00+08:00")) return cal.last_trading_day;
-  }
+  const cal=cachedCalendar(ctx.dataRoot,clock.day,clock.hm);
+  if (cal) return resolveSession(cal.facts).review_date;
   // A confirmed close, followed only by weekend days, also proves the last business date.
   const d=new Date(clock.day+"T00:00:00Z");
   while (isWeekend(d.toISOString().slice(0,10))) d.setUTCDate(d.getUTCDate()-1);

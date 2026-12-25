@@ -3,7 +3,7 @@ import test from "node:test";
 import { createElement } from "react";
 import { textOf, withRenderer } from "./helpers/render.ts";
 import {
-  EMPTY_READINGS, changeSentence, changedStats, coreReadings, moodOf, panelChanges, readingChange, type FeedReadings,
+  EMPTY_READINGS, changedStats, coreReadings, moodOf, panelChanges, readingChange, type FeedReadings,
 } from "../src/verticals/finance/review/readingRules.ts";
 import {
   FEED_PANELS, FEED_UNITS, PANEL_META, REVIEW_SECTION_META, defaultOpen, feedIssues, feedUnitsOf, foldSummary, panelVisible, sectionMeta, sectionReadout,
@@ -36,23 +36,32 @@ const hot: FeedReadings = {
 
 test("章节读数：按固定规则拼一句话和 2–4 个关键读数，缺数的段省略", () => {
   const market = chapterReadout("market", hot);
-  assert.equal(market.sentence, "普涨，4658 家上涨、783 家下跌，成交 1.56 万亿（放量 28.3%），上证指数 +0.15%");
-  assert.deepEqual(market.stats.map(s => [s.label, s.text]), [["上涨占比", "85.6%"], ["成交额", "1.56 万亿"], ["涨停", "146"], ["跌停", "3"]]);
+  assert.equal(market.sentence, "普涨，4658 家上涨、783 家下跌，成交 15,639.7 亿（放量 28.3%），上证指数 +0.15%");
+  assert.deepEqual(market.stats.map(s => [s.label, s.text]), [["上涨占比", "85.6%"], ["成交额", "15,639.7 亿"], ["涨停", "146"], ["跌停", "3"]]);
   assert.equal(market.short, "普涨 86%");
   assert.equal(chapterReadout("emotion", hot).sentence, "昨日涨停今日中位 +3.20%，接力有溢价，红盘 71%，涨停池周期第 7 天（走强）");
-  assert.equal(chapterReadout("relay", hot).sentence, "最高 5 板（好上好），连板 14 只，1进2 32%（8/25） ↑，炸板率 14% ↓");
+  assert.equal(chapterReadout("relay", hot).sentence, "最高 5 板（好上好），连板 14 只，1进2 32%（8/25） ↑，炸板率 14.0% ↓");
   assert.equal(chapterReadout("themes", hot).sentence, "人形机器人 39 只涨停居首，头部题材占全市场涨停 27%，成交额 宁德时代 居首");
-  assert.equal(chapterReadout("risk", hot).sentence, "关键事件 10 起：亏钱 4 · 分歧 3 · 赚钱 3，昨日涨停今天 1 只跌停，全市场跌停 3 家");
-  assert.equal(chapterReadout("background", hot).sentence, "4 条主要指数站上 20 / 60 / 250 日线的有 4 / 4 / 4 条，成交额比 20 日均量高 23.7%");
+  assert.equal(chapterReadout("risk", hot).sentence, "炸板 24 只，跌停 3 只，昨日涨停今天跌超 5% 的 12 只，跌停 1 只，挑出 10 条看点");
+  assert.equal(chapterReadout("background", hot).sentence, "4 条主要指数站上 20 / 60 / 250 日线的有 4 / 4 / 4 条，沪深两市成交额比 20 日均量高 23.7%");
+  // 成交额停在前一天：不给量比，写截到哪天
+  const late = { ...hot, amountDate: "2026-11-20", volVsMa20: null };
+  assert.match(chapterReadout("background", late).sentence, /沪深两市成交额截到 11-20，当天的还没取到$/);
+  assert.equal(chapterReadout("background", late).short, "成交额到 11-20");
+  assert.ok(!chapterReadout("background", late).stats.some(s => s.label.includes("量比")));
+  assert.ok(foldSummary(FEED_PANELS["background.charts"]!, late).endsWith("沪深两市成交额截到 11-20，当天的还没取到"));
+  // 当天有涨停的题材数有了就用它；没有时写明总数含昨日的
+  assert.deepEqual(chapterReadout("themes", hot).stats.at(-1), { label: "题材数（含昨日）", text: "98" });
+  assert.deepEqual(chapterReadout("themes", { ...hot, themeCountToday: 61 }).stats.at(-1), { label: "有涨停的题材", text: "61 个" });
   for (const id of FEED_SECTION_ORDER) {
     const { stats } = chapterReadout(id, hot);
     assert.ok(stats.length >= 2 && stats.length <= 4, `${id} 给 2–4 个关键读数`);
   }
   // 成交额变化不到 10% 不写放量 / 缩量；接力亏钱；晋级率变化不到 5 个点不标箭头
   const calm = { ...hot, amountPrev: 1.5e12, moneyMedian: -1.2, promotion12Prev: 0.3, brokenRatePrev: 0.16 };
-  assert.match(chapterReadout("market", calm).sentence, /成交 1\.56 万亿，上证指数/);
+  assert.match(chapterReadout("market", calm).sentence, /成交 15,639\.7 亿，上证指数/);
   assert.match(chapterReadout("emotion", calm).sentence, /中位 -1\.20%，接力亏钱/);
-  assert.equal(chapterReadout("relay", calm).sentence, "最高 5 板（好上好），连板 14 只，1进2 32%（8/25），炸板率 14%");
+  assert.equal(chapterReadout("relay", calm).sentence, "最高 5 板（好上好），连板 14 只，1进2 32%（8/25），炸板率 14.0%");
   // 全缺：空串、没有读数（界面写「没取到」或骨架，不用 0 顶上）
   for (const id of FEED_SECTION_ORDER) {
     const empty = chapterReadout(id, EMPTY_READINGS);
@@ -61,7 +70,7 @@ test("章节读数：按固定规则拼一句话和 2–4 个关键读数，缺�
   }
   // 只有一部分：有什么写什么
   assert.equal(chapterReadout("relay", { ...EMPTY_READINGS, highest: 3 }).sentence, "最高 3 板");
-  assert.equal(chapterReadout("risk", { ...EMPTY_READINGS, eventsLoss: 0, eventsSplit: 0, eventsGain: 0 }).sentence, "没有关键盘面事件");
+  assert.equal(chapterReadout("risk", { ...EMPTY_READINGS, eventsLoss: 0, eventsSplit: 0, eventsGain: 0 }).sentence, "没有挑出看点");
 });
 
 test("复盘六章数据面板默认可见，仍保留手动折叠后的真实摘要", () => {
@@ -70,10 +79,10 @@ test("复盘六章数据面板默认可见，仍保留手动折叠后的真实�
   assert.ok(Object.values(FEED_PANELS).every(meta => meta.id.startsWith(`${meta.section}.`)), "键 = 章节.面板");
   assert.equal(foldSummary(FEED_PANELS["relay.firstboard"]!, { ...hot, firstCount: 388 }), "首板明细 · 388 只");
   assert.equal(foldSummary(FEED_PANELS["relay.firstboard"]!, EMPTY_READINGS), "首板明细", "缺数只写标题");
-  assert.equal(foldSummary(FEED_PANELS["relay.broken"]!, hot), "炸板池 · 炸板 24 只 · 炸板率 14%");
+  assert.equal(foldSummary(FEED_PANELS["relay.broken"]!, hot), "炸板池 · 炸板 24 只 · 炸板率 14.0%");
   assert.equal(foldSummary(FEED_PANELS["relay.lianban"]!, hot), "连板股成交明细 · 14 只");
   assert.equal(foldSummary(FEED_PANELS["themes.funds"]!, hot), "行业资金与成交额前 20 · 成交额 宁德时代 120 亿居首");
-  assert.equal(foldSummary(FEED_PANELS["background.charts"]!, hot), "指数位置 · 量能 · 两融 · 估值 · 成交额比 20 日均量高 23.7%");
+  assert.equal(foldSummary(FEED_PANELS["background.charts"]!, hot), "指数位置 · 量能 · 两融 · 估值 · 沪深两市成交额比 20 日均量高 23.7%");
   // 优先级只有注册表一份：信息流的块不自己写，取成员面板里最高的那个
   const byId = new Map(PANEL_META.map(p => [p.id, p]));
   for (const unit of FEED_UNITS) {
@@ -141,11 +150,8 @@ test("只看变化：和前一交易日比达到阈值才算显著；面板和�
   assert.deepEqual(panelChanges(metric.watch, hot).map(c => c.key), ["brokenRate"]);
   assert.deepEqual(changedStats(chapterReadout("relay", hot).stats, hot).map(s => s.label), ["最高板", "1进2", "炸板率"]);
   assert.deepEqual(changedStats(chapterReadout("relay", quiet).stats, quiet), []);
-  assert.equal(changeSentence(hot), "较昨日：涨停 +118，跌停 −55，炸板率 −17.0点。", "最多三项");
-  assert.equal(changeSentence(quiet), "较昨日各项读数没有显著变化。");
-  assert.equal(changeSentence(EMPTY_READINGS), "", "前一日没取到不比");
   assert.deepEqual(coreReadings(hot).map(c => [c.label, c.text, c.change?.significant]),
-    [["涨停", "146", true], ["跌停", "3", true], ["最高", "5 板", true], ["炸板率", "14%", true]]);
+    [["涨停", "146", true], ["跌停", "3", true], ["最高", "5 板", true], ["炸板率", "14.0%", true]]);
   assert.deepEqual(coreReadings(EMPTY_READINGS).map(c => c.text), ["—", "—", "—", "—"]);
   assert.deepEqual([moodOf(hot), moodOf({ ...hot, upShare: 0.3 }), moodOf({ ...hot, upShare: 0.5 }), moodOf(EMPTY_READINGS)], ["hot", "cold", "neutral", "neutral"]);
 });
@@ -213,7 +219,7 @@ test("章节导航：滚动联动取已过吸顶线的最后一章，J/K 到头�
 });
 
 test("读数归一：同一项读数谁先到用谁（整屏 → 今日情绪 → 情绪历史 → 涨跌停序列），缺的留空", () => {
-  const empty = { breadth: null, short: null, trend: null, margin: null, valuation: null, flow: null, turnover: null, dragon: null };
+  const empty = { breadth: null, short: null, trend: null, margin: null, valuation: null, flow: null, turnover: null };
   const none = collectReadings({ day: "2026-11-23", R: empty, breadth: null, history: null, limits: null });
   assert.deepEqual(none, { ...EMPTY_READINGS, day: "2026-11-23" });
   // 整屏和 20 日历史都没回来：今日情绪那几块先给出当日值
@@ -290,3 +296,12 @@ test("逐章渲染明细，变化筛选只收起注册表允许的内容", () =>
     }
   }
 }));
+
+test("首屏读数：最高板那层有几只票、涨停最多的题材是什么状态，都从同一份天梯和题材树来", () => {
+  const R = { breadth: null, short: null, trend: null, margin: null, valuation: null, flow: null, turnover: null };
+  const data = collectReadings({ day: "2026-11-23", R, breadth: null, history: null, limits: null,
+    ladder: { date: "2026-11-23", ladder: { available: true, highest: 5, levels: [{ boards: 5, stocks: [{ name: "甲" }, { name: "乙" }, { name: "丙" }] }] } },
+    themes: { tree: { available: true, theme_count_today: 61, tag_count: 98, themes: [{ tag: "固态电池", state: "扩散中", limit_up: 12 }] } } } as never);
+  assert.deepEqual([data.highestCount, data.topThemeState, data.themeCountToday, data.themeCount], [3, "扩散中", 61, 98]);
+  assert.deepEqual([EMPTY_READINGS.highestCount, EMPTY_READINGS.topThemeState], [null, null]);
+});

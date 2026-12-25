@@ -55,8 +55,8 @@ export function OverviewStart({ onAddWatch, onAddHolding, onAddPlan }: { onAddWa
 }
 
 /** 总览表本体（展示件）：数据从 props 进来，排序、范围、J/K 自己管 */
-export function OverviewTable({ rows, sources, scope, onScope, onPlan }: {
-  rows: OverviewRow[]; sources: SourceState; scope: OverviewScope; onScope: (s: OverviewScope) => void;
+export function OverviewTable({ rows, sources, holdingsLoading = false, scope, onScope, onPlan }: {
+  rows: OverviewRow[]; sources: SourceState; /** 持仓还在读 */ holdingsLoading?: boolean; scope: OverviewScope; onScope: (s: OverviewScope) => void;
   /** 点「观察条件」格：去看这只的计划 */
   onPlan: (code: string) => void;
 }) {
@@ -68,6 +68,12 @@ export function OverviewTable({ rows, sources, scope, onScope, onPlan }: {
     onActiveChange: (i) => { const r = shown[i]; if (r) useStockDrawer.getState().follow(r.code, { name: r.name }); },
   });
   const counts = Object.fromEntries(SCOPES.map((s) => [s.key, rows.filter((r) => inScope(r, s.key)).length])) as Record<OverviewScope, number>;
+  /** 这个范围靠的那份数据还没读到：不写个数，也不说「没有」 */
+  const unread = (s: OverviewScope): "loading" | "failed" | null => {
+    if (s === "event") return sources.eventsLoading ? "loading" : sources.events ? "failed" : null;
+    if (s === "held") return sources.holdings ? "failed" : holdingsLoading ? "loading" : null;
+    return s === "plan" && sources.plans ? "failed" : null;
+  };
   const notes = [
     sources.holdings && `持仓没取到（${sources.holdings}），「持有」一列暂缺。`,
     sources.plans && `观察条件没取到（${sources.plans}）。`,
@@ -78,10 +84,10 @@ export function OverviewTable({ rows, sources, scope, onScope, onPlan }: {
   return <div>
     <div className="ms-chips" role="group" aria-label="范围">
       {SCOPES.map((s) => <button key={s.key} type="button" className="ms-chip" aria-pressed={scope === s.key} onClick={() => onScope(s.key)}>
-        {s.label}<b>{counts[s.key]}</b></button>)}
+        {s.label}{!unread(s.key) && <b>{counts[s.key]}</b>}</button>)}
     </div>
     {shown.length === 0
-      ? <p className="py-8 text-center text-body text-3">这个范围里没有股票。</p>
+      ? <p className="py-8 text-center text-body text-3">{{ loading: "还在取，取到就列在这里。", failed: "这一项没取到，看不出有哪几只。", none: "这个范围里没有股票。" }[unread(scope) ?? "none"]}</p>
       : <div className="mt-2 overflow-x-auto">
         <table className="ms-table">
           <thead><tr>{COLS.map((c) => <SortTh key={c.key} label={c.label} k={c.key} firstDir={c.firstDir} right={c.right} sort={sort} onSort={onSort} title={c.title} />)}</tr></thead>
@@ -89,13 +95,13 @@ export function OverviewTable({ rows, sources, scope, onScope, onPlan }: {
             {shown.map((r, i) => <tr key={r.code} {...nav.rowProps(i)} data-stock-code={r.code}
               onClick={() => openStock(r.code, { name: r.name })}>
               <td>
-                <span className="font-medium text-1">{r.name}</span><span className="ms-code">{r.code}</span>
+                <span className="ms-name">{r.name}</span>{r.name !== r.code && <span className="ms-code">{r.code}</span>}
                 {r.inWatch && <span className="ms-tag">自选</span>}
                 {r.held && <span className="ms-tag">持有</span>}
               </td>
               <td className="ms-num">
                 {r.price !== null
-                  ? <><span className={signClass(r.changePct)}>{r.price}</span> <span className={cn("ml-1.5", signClass(r.changePct))}>{r.changePct == null ? "涨跌没取到" : pct(r.changePct)}</span></>
+                  ? <><span className={signClass(r.changePct)}>{r.price}</span> <span className={cn("ml-1.5", signClass(r.changePct))}>{r.changePct == null ? "涨跌没取到" : pct(r.changePct)}</span>{r.limit && <span className={cn("ms-tag", signClass(r.limit === "涨停" ? 1 : -1))}>{r.limit}</span>}</>
                   : <span className="ms-muted">{r.quoteNote ?? "取数中…"}</span>}
               </td>
               <td className="ms-num">
@@ -151,10 +157,12 @@ export function MyStocksBoard({ tabs, onAddWatch, onAddHolding, infoOpen = false
     return [...all];
   }, [watch, holdings, plans]);
   const quotes = useLiveQuotes(codes, false);
+  // 只有取的正是眼前这份名单才算取过：持仓比自选晚到时，名单会先空后满，不能把空名单那次当成「取过了没拿到」
+  const quotesSettled = quotes.settled === codes.join(",");
   const rows = useMemo(() => buildOverview({
-    watch, holdings, plans, events, quotes: quotes.quotes, quotesSettled: quotes.settled !== null, today: beijingDay(),
+    watch, holdings, plans, events, quotes: quotes.quotes, quotesSettled, today: beijingDay(),
     nameOf: (c) => watchNameOf(c) ?? "",
-  }), [watch, holdings, plans, events, quotes.quotes, quotes.settled]);
+  }), [watch, holdings, plans, events, quotes.quotes, quotesSettled]);
 
   useAiPage({
     key: "my-stocks",
@@ -164,7 +172,7 @@ export function MyStocksBoard({ tabs, onAddWatch, onAddHolding, infoOpen = false
   });
 
   const ready = loaded.ledger && loaded.holdings;
-  const sources: SourceState = { ...errs, eventsLoading: events === null && !errs.events, quotes: quotes.error };
+  const sources: SourceState = { ...errs, eventsLoading: (events === null && !errs.events) || cal.data?.stale === true, quotes: quotes.error };
   const refresh = () => {
     for (const q of [ledgerQuery, holdingsQuery("average"), calendarQuery(30)]) void client.refetchQueries({ queryKey: q.queryKey, exact: true });
     quotes.refresh();
@@ -193,6 +201,6 @@ export function MyStocksBoard({ tabs, onAddWatch, onAddHolding, infoOpen = false
     {tabs}
     {empty
       ? <OverviewStart onAddWatch={onAddWatch} onAddHolding={onAddHolding} onAddPlan={() => navigate("/observations")} />
-      : <OverviewTable rows={rows} sources={sources} scope={scope} onScope={setScope} onPlan={(c) => navigate(`/observations?symbol=${encodeURIComponent(c)}`)} />}
+      : <OverviewTable rows={rows} sources={sources} holdingsLoading={!loaded.holdings} scope={scope} onScope={setScope} onPlan={(c) => navigate(`/observations?symbol=${encodeURIComponent(c)}`)} />}
   </div>;
 }

@@ -5,7 +5,7 @@
  *    「连续集中」= 今天同一行业 ≥ 3 只、前两个交易日每天也 ≥ 2 只;其余见 TIERS。
  *
  * 来源:东财涨停池(push2ex,每只带东财行业 hybk、连板数 lbc)、同花顺强势股题材标签(只取今天涨停的那几只)、
- *      上证A股指数日 K(只用来找前两个交易日)。
+ *      后台常备的交易日清单(index_days.ts,只用来找前两个交易日)。
  * 东财没取到(或过了它一个月左右的保留期)时取数层改用同花顺的涨停名单:只有沪深、没有行业(名单原文的 pool_meta 写明)。
  * 没有行业的那天分不了档 / 数不出前一天各行业几只,写进缺口;三天里有一天只有沪深,三天都去掉北交所再比(不混范围)。
  * 每个行业里的个股按 连板数 → 首次封板时间 → 代码 排,排第一的就是这个行业今天的「最高板」(固定规则,不是推荐);
@@ -16,9 +16,9 @@
 import { localClock } from "../notify.ts";
 import { cachedCalendar } from "./shortline/calendar_cache.ts";
 import { ServiceError, type ServiceContext } from "../service.ts";
-import { klineBars } from "./abnormal.ts";
 import { SCHEDULE_TZ, failedNote } from "./schedule.ts";
 import { dayFetch, firstRawDoc } from "./shortline/day_inputs.ts";
+import { indexDays } from "./shortline/index_days.ts";
 
 export type TierId = "mainline" | "today" | "scattered" | "single";
 
@@ -222,10 +222,7 @@ export async function reviewTiers(ctx: ServiceContext, query: Record<string, str
   const [todayPool, reasonDoc, prevDates] = await Promise.all([
     pool(date),
     get("ths_hot_reason", { date }, date).then((r) => ((r.envelope as { status?: string })?.status === "failed" ? null : docOf(r))).catch((e) => { if (signal.aborted) throw e; return null; }),
-    // 前两个交易日:从上证A股指数日 K 的日期里找。参数和异动接近度取的一样(100 根),共用一份缓存
-    dayFetch(ctx, { endpoint: "tx_kline", symbol: "sh000002", args: { count: 100 }, consistency: { mode: "prefer_cache", max_age_ms: TODAY_MAX_AGE_MS }, signal }, "kline")
-      .then((r) => klineBars(ctx, r.envelope, r.out_dir).map((b) => b.date).filter((d) => d < date).slice(-2).reverse())
-      .catch((e) => { if (signal.aborted) throw e; return [] as string[]; }),
+    indexDays(ctx, date, signal, now).then((days) => days.filter((d) => d < date).slice(-2).reverse(), (e) => { if (signal.aborted) throw e; return [] as string[]; }),
   ]);
   const prevDays: [string | null, string | null] = [prevDates[0] ?? null, prevDates[1] ?? null];
   if (!prevDays[0] || !prevDays[1]) gaps.push("前两个交易日没找到(上证A股指数日 K 没取到),「连续集中」分不出来");

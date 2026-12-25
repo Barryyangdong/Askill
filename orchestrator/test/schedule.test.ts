@@ -6,16 +6,6 @@ import { currentSchedule, validateSchedule } from "../src/notify.ts";
 import { FINANCE_SCHEDULE, closeDigestMessage, gateFromCalendar, quoteCodeOf, symbolOfQuoteKey, watchMessage } from "../src/finance/schedule.ts";
 import type { PageResult } from "../src/service.ts";
 
-const cal = (day: string, isToday: boolean, period = day) => ({
-  status: "ok",
-  evidence: [
-    { field: "last_trading_day", value: isToday ? day : "2026-10-09", period },
-    { field: "previous_trading_day", value: "2026-09-30", period },
-    { field: "is_today_trading_day", value: isToday, period },
-    { field: "session_phase", value: isToday ? "post_close" : "non_trading_day", period },
-  ],
-});
-
 test("金融定时任务在 API 入口注册,形状合法", () => {
   assert.equal(currentSchedule(), FINANCE_SCHEDULE);
   validateSchedule(FINANCE_SCHEDULE);
@@ -49,15 +39,11 @@ test("收盘后的时间表:16:05 的旁路数据回补撤掉;16:45 只取题材
   assert.match(FINANCE_SCHEDULE.gateNote, /02:00/);
 });
 
-test("门判定:交易日开、休市关、日期对不上或取不到都算取不到(不当成开市)", () => {
-  assert.deepEqual(gateFromCalendar(cal("2026-10-08", true), "2026-10-08"), { status: "open" });
-  assert.deepEqual(gateFromCalendar(cal("2026-10-10", false), "2026-10-10"), { status: "closed", reason: "今天 A 股休市" });
-  // 跨午夜:日历是按昨天算的「今天是交易日」,不能拿来判断今天
-  assert.equal(gateFromCalendar(cal("2026-10-08", true), "2026-10-09").status, "unavailable");
-  const failed = gateFromCalendar({ status: "failed", evidence: [], errors: [{ source: "baostock" }] }, "2026-10-08");
-  assert.equal(failed.status, "unavailable");
-  assert.match((failed as { reason: string }).reason, /baostock/);
-  assert.equal(gateFromCalendar(undefined, "2026-10-08").status, "unavailable");
+test("门判定:交易日开、休市关、日历取不到算说不准(不当成开市)", () => {
+  const facts = (trading: boolean) => ({ last_trading_day: "2026-10-08", previous_trading_day: "2026-09-30", is_today_trading_day: trading, session_phase: "unknown" as const });
+  assert.deepEqual(gateFromCalendar(facts(true)), { status: "open" });
+  assert.deepEqual(gateFromCalendar(facts(false)), { status: "closed", reason: "今天 A 股休市" });
+  assert.deepEqual(gateFromCalendar(null), { status: "unavailable", reason: "拿不到 A 股交易日历" });
 });
 
 test("周末不联网直接不跑", async () => {
@@ -158,6 +144,9 @@ test("收盘摘要:东财不通、板块资金流换新浪时,用新浪净额并
 
 test("代码换算:台账规范形 ↔ 腾讯批量行情", () => {
   assert.deepEqual(["600519", "00700.HK", "AAPL", "BRK.B"].map(quoteCodeOf), ["600519", "hk00700", "usAAPL", "usBRK.B"]);
+  // 000 开头的带深市前缀:不带时 000016、000688、000905 这几只会被取成同号的沪市指数
+  assert.deepEqual(["000016", "000688", "000001", "002594", "510300"].map(quoteCodeOf), ["sz000016", "sz000688", "sz000001", "002594", "510300"]);
+  assert.deepEqual(["sz000016", "sz000001"].map(symbolOfQuoteKey), ["000016", "000001"]);
   assert.deepEqual(["sh600519", "600519", "hk00700", "hk700", "usAAPL", "usBRK.B"].map(symbolOfQuoteKey), ["600519", "600519", "00700.HK", "00700.HK", "AAPL", "BRK.B"]);
 });
 

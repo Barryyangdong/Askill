@@ -118,17 +118,39 @@ export const codeFallback = (it: BatchItem) => (it.matches.length === 0 && it.co
 
 const ROUTINE = new Set(["代码一致", "名称一致", "拼音一致", "只有一个候选"]);
 
-/** 汇总一次批量：要加的代码、给用户看的识别结果、还要用户点选的条目。 */
-export function collectPicks(direct: string[], items: BatchItem[]): { picks: string[]; notes: string[]; pending: BatchItem[] } {
+/**
+ * 同一家公司两地上市（A 股和港股同名，如宁德时代、中芯国际）：取 A 股那只，页面上用一句话写明是哪几家。
+ * 名字不同的、有两只 A 股的照旧让用户选。
+ */
+function dualListed(it: BatchItem): { pick: SymbolMatch; name: string } | null {
+  const [first] = it.matches;
+  if (!first?.name || it.matches.length < 2 || it.matches.some((m) => m.name !== first.name)) return null;
+  const cn = it.matches.filter((m) => m.market === "CN");
+  return cn.length === 1 ? { pick: cn[0]!, name: first.name } : null;
+}
+
+/**
+ * 汇总一次批量：要加的代码、给用户看的识别结果、两地上市取了 A 股的公司名、还要用户点选的条目。
+ * 输入本身就是代码或完整名称的不写进识别结果（下面的表里就看得到）。
+ */
+export function collectPicks(direct: string[], items: BatchItem[]): { picks: string[]; notes: string[]; dual: string[]; pending: BatchItem[] } {
   const picks = [...direct];
   const notes: string[] = [];
+  const both: string[] = [];
   const pending: BatchItem[] = [];
   for (const it of items) {
+    const dual = it.pick ? null : dualListed(it);
+    if (dual) {
+      if (!picks.includes(dual.pick.symbol)) picks.push(dual.pick.symbol);
+      if (!both.includes(dual.name)) both.push(dual.name);
+      if (it.query !== dual.name) notes.push(`${it.query} → ${dual.name} ${dual.pick.symbol}`);
+      continue;
+    }
     if (!it.pick) { pending.push(it); continue; }
     if (!picks.includes(it.pick.symbol)) picks.push(it.pick.symbol);
-    if (it.query === it.pick.symbol) continue;
+    if (it.query === it.pick.symbol || (it.query === it.pick.name && ROUTINE.has(it.reason))) continue;
     const why = ROUTINE.has(it.reason) ? "" : `（${it.reason.startsWith("代码已变更") ? "代码已变更" : it.reason}）`;
     notes.push(`${it.query} → ${it.pick.name ? `${it.pick.name} ` : ""}${it.pick.symbol}${why}`);
   }
-  return { picks, notes, pending };
+  return { picks, notes, dual: both, pending };
 }

@@ -1,0 +1,14 @@
+/* 专属盯盘的全站提示：右上角一张小卡片，在任何页面都可能出现，所以不放在页面自己的样式里 */
+.pw-alert {position:fixed;z-index:70;top:58px;right:18px;width:min(360px,calc(100vw - 24px));padding:11px 12px 12px 15px;border-radius:8px;
+  background:hsl(var(--bg-3));box-shadow:var(--shadow-float),inset 2px 0 0 hsl(var(--accent));animation:pw-alert-in .22s var(--ease,ease-out)}
+.pw-alert[data-kind=first] {box-shadow:var(--shadow-float),inset 2px 0 0 hsl(var(--up))}
+.pw-alert[data-mobile] {top:54px;left:12px;right:12px;width:auto}
+.pw-alert>header {display:flex;align-items:center;gap:8px;font-size:12px;line-height:20px;color:hsl(var(--text-3))}
+.pw-alert>header>:last-child {margin-left:auto}
+.pw-alert>strong {display:block;margin-top:2px;font-size:15px;line-height:22px;font-weight:650;color:hsl(var(--text-1))}
+.pw-alert>p {margin:3px 0 0;font-size:13px;line-height:20px;color:hsl(var(--text-2));font-variant-numeric:tabular-nums}
+.pw-alert>footer {display:flex;align-items:center;gap:14px;margin-top:9px;font-size:13px}
+.pw-alert>footer button {color:hsl(var(--accent));font-weight:560}
+.pw-alert>footer span {color:hsl(var(--text-3));font-size:12px}
+@keyframes pw-alert-in {from {opacity:0;transform:translateY(-6px)} to {opacity:1;transform:none}}
+@media (prefers-reduced-motion: reduce) {.pw-alert {animation:none}}

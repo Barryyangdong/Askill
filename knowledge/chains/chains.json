@@ -1,0 +1,439 @@
+{
+  "_comment": "产业链环节 → 源站板块的对应表（视图 sector_chain 用，orchestrator/src/finance/sector_chain.ts）。key 和 desktop/src/verticals/finance/data/sectors.json 的板块一一对应。这里只写「哪个环节看哪几个板块」：umbrella 是这条链的总概念，concepts 是环节对应的板块名（题材名单里的概念板块或申万二级行业，写源站的原名）；whole=true 表示整个板块都算这个环节，否则只取同时在总概念里的成分股。成分股一律来自每天更新的题材名单（theme_universe.ts），这里不写任何个股。板块改名或下线时视图会把对不上的名字列出来，不会静默少算；改这张表后跑 orchestrator/test/sector_chain.test.ts。",
+  "chains": [
+    {
+      "key": "humanoid",
+      "umbrella": ["人形机器人"],
+      "stages": [
+        { "name": "核心零部件", "segments": [
+          { "name": "减速器", "concepts": ["减速器"] },
+          { "name": "执行器与丝杠", "concepts": ["机器人执行器概念"] },
+          { "name": "电机", "concepts": ["空心杯电机", "电机Ⅱ"] }
+        ] },
+        { "name": "感知与材料", "segments": [
+          { "name": "传感器", "concepts": ["传感器"] },
+          { "name": "机器视觉", "concepts": ["机器视觉"] },
+          { "name": "轻量化材料", "concepts": ["PEEK材料"] }
+        ] },
+        { "name": "大脑与数据", "segments": [
+          { "name": "物理 AI", "concepts": ["物理AI"] },
+          { "name": "数据采集", "concepts": ["机器人数据采集"], "whole": true }
+        ] },
+        { "name": "本体与生态", "segments": [
+          { "name": "宇树链", "concepts": ["宇树科技概念"], "whole": true },
+          { "name": "智元链", "concepts": ["智元机器人"], "whole": true },
+          { "name": "华为链", "concepts": ["华为机器人"], "whole": true },
+          { "name": "特斯拉链", "concepts": ["特斯拉"] }
+        ] }
+      ]
+    },
+    {
+      "key": "ai-computing",
+      "umbrella": [],
+      "stages": [
+        { "name": "芯片与存储", "segments": [
+          { "name": "AI 芯片", "concepts": ["AI算力芯片", "AI芯片"], "whole": true },
+          { "name": "高带宽存储", "concepts": ["高带宽存储器HBM", "高带宽内存"], "whole": true },
+          { "name": "先进封装", "concepts": ["先进封装(Chiplet)", "先进封装"], "whole": true }
+        ] },
+        { "name": "服务器与互连", "segments": [
+          { "name": "服务器", "concepts": ["服务器"], "whole": true },
+          { "name": "交换机", "concepts": ["交换机"], "whole": true },
+          { "name": "光模块", "concepts": ["共封装光模块(CPO）", "CPO概念"], "whole": true },
+          { "name": "光芯片", "concepts": ["光芯片"], "whole": true },
+          { "name": "铜连接", "concepts": ["铜缆高速连接器", "铜缆高速连接"], "whole": true },
+          { "name": "液冷", "concepts": ["液冷服务器"], "whole": true }
+        ] },
+        { "name": "算力运营", "segments": [
+          { "name": "算力租赁", "concepts": ["算力租赁"], "whole": true },
+          { "name": "智算中心", "concepts": ["智算中心（AIDC）"], "whole": true }
+        ] },
+        { "name": "生态", "segments": [
+          { "name": "英伟达链", "concepts": ["英伟达概念"], "whole": true },
+          { "name": "华为昇腾链", "concepts": ["华为昇腾"], "whole": true },
+          { "name": "超节点", "concepts": ["超节点"], "whole": true }
+        ] }
+      ]
+    },
+    {
+      "key": "hbm",
+      "umbrella": ["高带宽存储器HBM", "高带宽内存"],
+      "stages": [
+        { "name": "按环节分", "segments": [
+          { "name": "存储芯片", "concepts": ["存储器", "存储芯片"] },
+          { "name": "先进封装", "concepts": ["先进封装(Chiplet)", "先进封装"] },
+          { "name": "设备", "concepts": ["半导体设备概念"] },
+          { "name": "材料", "concepts": ["半导体材料概念", "电子化学品Ⅱ"] }
+        ] },
+        { "name": "相关", "segments": [
+          { "name": "长鑫存储链", "concepts": ["长鑫存储"], "whole": true }
+        ] }
+      ]
+    },
+    {
+      "key": "cpo",
+      "umbrella": ["共封装光模块(CPO）", "CPO概念", "光通信模块", "光通信"],
+      "stages": [
+        { "name": "上游", "segments": [
+          { "name": "光芯片", "concepts": ["光芯片"], "whole": true },
+          { "name": "磷化铟衬底", "concepts": ["磷化铟晶片"], "whole": true }
+        ] },
+        { "name": "中游", "segments": [
+          { "name": "光模块", "concepts": ["光通信模块"], "whole": true },
+          { "name": "共封装光学", "concepts": ["共封装光模块(CPO）", "CPO概念"], "whole": true }
+        ] },
+        { "name": "配套", "segments": [
+          { "name": "光纤光缆", "concepts": ["光纤概念"], "whole": true },
+          { "name": "交换机", "concepts": ["交换机"], "whole": true },
+          { "name": "铜连接（对照）", "concepts": ["铜缆高速连接器", "铜缆高速连接"], "whole": true }
+        ] }
+      ]
+    },
+    {
+      "key": "pcb",
+      "umbrella": ["PCB概念"],
+      "stages": [
+        { "name": "上游材料", "segments": [
+          { "name": "覆铜板", "concepts": ["覆铜板"], "whole": true },
+          { "name": "电子布", "concepts": ["电子布"], "whole": true },
+          { "name": "电子树脂", "concepts": ["电子树脂"], "whole": true }
+        ] },
+        { "name": "制造与配套", "segments": [
+          { "name": "板厂", "concepts": ["元件"] },
+          { "name": "设备", "concepts": ["专用设备"] },
+          { "name": "玻璃基板", "concepts": ["玻璃基板封装", "玻璃基板"], "whole": true }
+        ] }
+      ]
+    },
+    {
+      "key": "semiconductor",
+      "umbrella": [],
+      "stages": [
+        { "name": "设备", "segments": [
+          { "name": "半导体设备", "concepts": ["半导体设备概念"], "whole": true },
+          { "name": "光刻机", "concepts": ["光刻机"], "whole": true }
+        ] },
+        { "name": "材料", "segments": [
+          { "name": "半导体材料", "concepts": ["半导体材料概念"], "whole": true },
+          { "name": "光刻胶", "concepts": ["光刻胶"], "whole": true },
+          { "name": "电子特气", "concepts": ["电子特气"], "whole": true },
+          { "name": "大硅片", "concepts": ["大硅片"], "whole": true },
+          { "name": "靶材", "concepts": ["靶材"], "whole": true }
+        ] },
+        { "name": "设计", "segments": [
+          { "name": "EDA", "concepts": ["EDA设计软件", "EDA概念"], "whole": true },
+          { "name": "CPU", "concepts": ["CPU概念"], "whole": true },
+          { "name": "模拟芯片", "concepts": ["模拟芯片"], "whole": true },
+          { "name": "MCU", "concepts": ["MCU芯片"], "whole": true }
+        ] },
+        { "name": "制造与封测", "segments": [
+          { "name": "中芯链", "concepts": ["中芯国际概念", "中芯概念"], "whole": true },
+          { "name": "先进封装", "concepts": ["先进封装(Chiplet)", "先进封装"], "whole": true }
+        ] },
+        { "name": "第三代半导体", "segments": [
+          { "name": "碳化硅", "concepts": ["碳化硅"], "whole": true },
+          { "name": "氮化镓", "concepts": ["氮化镓"], "whole": true }
+        ] }
+      ]
+    },
+    {
+      "key": "solid-state-battery",
+      "umbrella": ["固态电池"],
+      "stages": [
+        { "name": "上游", "segments": [
+          { "name": "锂资源", "concepts": ["锂矿", "盐湖提锂", "能源金属"] }
+        ] },
+        { "name": "材料与设备", "segments": [
+          { "name": "复合集流体", "concepts": ["复合集流体(PET铜箔)", "复合集流体"] },
+          { "name": "正极材料", "concepts": ["磷酸铁锂"] },
+          { "name": "化工材料", "concepts": ["化学制品"] },
+          { "name": "设备", "concepts": ["专用设备"] }
+        ] },
+        { "name": "电池", "segments": [
+          { "name": "电池厂", "concepts": ["电池"] },
+          { "name": "半固态", "concepts": ["固液电池"], "whole": true }
+        ] },
+        { "name": "下游", "segments": [
+          { "name": "整车与零部件", "concepts": ["乘用车", "汽车零部件"] }
+        ] }
+      ]
+    },
+    {
+      "key": "low-altitude",
+      "umbrella": ["低空经济"],
+      "stages": [
+        { "name": "整机", "segments": [
+          { "name": "eVTOL", "concepts": ["飞行汽车(eVTOL)"] },
+          { "name": "无人机", "concepts": ["无人机"] }
+        ] },
+        { "name": "部件与材料", "segments": [
+          { "name": "发动机", "concepts": ["航空发动机"] },
+          { "name": "碳纤维", "concepts": ["碳纤维概念"] },
+          { "name": "电机与电池", "concepts": ["电机Ⅱ", "电池"] }
+        ] },
+        { "name": "空管与导航", "segments": [
+          { "name": "导航", "concepts": ["北斗导航", "卫星导航"] },
+          { "name": "雷达", "concepts": ["毫米波雷达"] },
+          { "name": "军工电子", "concepts": ["军工电子Ⅱ"] }
+        ] },
+        { "name": "运营", "segments": [
+          { "name": "通用航空", "concepts": ["通用航空"] }
+        ] }
+      ]
+    },
+    {
+      "key": "smart-driving",
+      "umbrella": ["无人驾驶", "智能驾驶"],
+      "stages": [
+        { "name": "感知", "segments": [
+          { "name": "激光雷达", "concepts": ["激光雷达"], "whole": true },
+          { "name": "毫米波雷达", "concepts": ["毫米波雷达"] }
+        ] },
+        { "name": "决策", "segments": [
+          { "name": "汽车芯片", "concepts": ["汽车芯片"] }
+        ] },
+        { "name": "执行与座舱", "segments": [
+          { "name": "线控底盘", "concepts": ["线控底盘"], "whole": true },
+          { "name": "智能座舱", "concepts": ["智能座舱"] }
+        ] },
+        { "name": "车路云与场景", "segments": [
+          { "name": "车路云", "concepts": ["车联网(车路协同)", "车联网(车路云)"] },
+          { "name": "无人物流车", "concepts": ["无人物流车"], "whole": true }
+        ] },
+        { "name": "整车与生态", "segments": [
+          { "name": "整车", "concepts": ["乘用车", "商用车"] },
+          { "name": "华为链", "concepts": ["华为汽车"] },
+          { "name": "特斯拉链", "concepts": ["特斯拉"] },
+          { "name": "小鹏链", "concepts": ["小鹏概念"], "whole": true }
+        ] }
+      ]
+    },
+    {
+      "key": "innovative-drug",
+      "umbrella": ["创新药"],
+      "stages": [
+        { "name": "研发服务", "segments": [
+          { "name": "CRO", "concepts": ["CRO"], "whole": true }
+        ] },
+        { "name": "方向", "segments": [
+          { "name": "减肥药", "concepts": ["减肥药"], "whole": true },
+          { "name": "单抗", "concepts": ["单抗概念"] },
+          { "name": "细胞治疗", "concepts": ["细胞免疫治疗", "CAR-T疗法", "CAR-T细胞疗法"] },
+          { "name": "肿瘤", "concepts": ["肿瘤治疗"] },
+          { "name": "阿尔茨海默", "concepts": ["阿尔茨海默概念", "阿兹海默"] }
+        ] },
+        { "name": "新技术", "segments": [
+          { "name": "AI 制药", "concepts": ["AI制药（医疗）"], "whole": true },
+          { "name": "重组蛋白", "concepts": ["重组蛋白"], "whole": true }
+        ] }
+      ]
+    },
+    {
+      "key": "power-grid",
+      "umbrella": ["特高压", "智能电网", "电网概念"],
+      "stages": [
+        { "name": "输电", "segments": [
+          { "name": "特高压", "concepts": ["特高压"], "whole": true },
+          { "name": "柔性直流", "concepts": ["柔性直流输电"], "whole": true }
+        ] },
+        { "name": "配用电", "segments": [
+          { "name": "高低压设备", "concepts": ["高低压设备概念"], "whole": true },
+          { "name": "电网设备", "concepts": ["电网设备"], "whole": true }
+        ] },
+        { "name": "数字化与调度", "segments": [
+          { "name": "电力物联网", "concepts": ["电力物联网"], "whole": true },
+          { "name": "虚拟电厂", "concepts": ["虚拟电厂"], "whole": true }
+        ] }
+      ]
+    },
+    {
+      "key": "defense",
+      "umbrella": [],
+      "stages": [
+        { "name": "装备", "segments": [
+          { "name": "航空装备", "concepts": ["航空装备Ⅱ"], "whole": true },
+          { "name": "航天装备", "concepts": ["航天装备Ⅱ"], "whole": true },
+          { "name": "地面兵装", "concepts": ["地面兵装Ⅱ"], "whole": true },
+          { "name": "航海装备", "concepts": ["航海装备Ⅱ"], "whole": true },
+          { "name": "军工电子", "concepts": ["军工电子Ⅱ"], "whole": true }
+        ] },
+        { "name": "方向", "segments": [
+          { "name": "航空发动机", "concepts": ["航空发动机"], "whole": true },
+          { "name": "大飞机", "concepts": ["大飞机"], "whole": true },
+          { "name": "成飞链", "concepts": ["成飞概念"], "whole": true },
+          { "name": "无人战机", "concepts": ["无人战机"], "whole": true },
+          { "name": "航母", "concepts": ["航母概念"], "whole": true },
+          { "name": "军工信息化", "concepts": ["军工信息化"], "whole": true }
+        ] },
+        { "name": "集团", "segments": [
+          { "name": "军工央企", "concepts": ["军工央企", "军工集团"], "whole": true }
+        ] }
+      ]
+    },
+    {
+      "key": "fusion",
+      "umbrella": ["可控核聚变"],
+      "stages": [
+        { "name": "按环节分", "segments": [
+          { "name": "超导", "concepts": ["超导概念"] },
+          { "name": "电源与电网设备", "concepts": ["电网设备", "其他电源设备Ⅱ"] },
+          { "name": "专用与通用设备", "concepts": ["专用设备", "通用设备"] },
+          { "name": "金属材料", "concepts": ["金属新材料", "小金属", "特钢Ⅱ"] }
+        ] },
+        { "name": "相关", "segments": [
+          { "name": "人造太阳", "concepts": ["人造太阳"], "whole": true },
+          { "name": "钍基熔盐堆", "concepts": ["钍基熔盐堆"], "whole": true }
+        ] }
+      ]
+    },
+    {
+      "key": "business-space",
+      "umbrella": ["商业航天"],
+      "stages": [
+        { "name": "火箭与卫星制造", "segments": [
+          { "name": "航天装备", "concepts": ["航天装备概念", "航天装备Ⅱ"] },
+          { "name": "军工电子", "concepts": ["军工电子Ⅱ"] }
+        ] },
+        { "name": "卫星应用", "segments": [
+          { "name": "卫星互联网", "concepts": ["卫星互联网"] },
+          { "name": "卫星导航", "concepts": ["卫星导航", "北斗导航"] }
+        ] },
+        { "name": "新方向", "segments": [
+          { "name": "太空光伏", "concepts": ["太空光伏"], "whole": true },
+          { "name": "太空算力", "concepts": ["太空算力"], "whole": true },
+          { "name": "SpaceX 链", "concepts": ["SpaceX概念"], "whole": true },
+          { "name": "空间站", "concepts": ["空间站概念"], "whole": true }
+        ] }
+      ]
+    },
+    {
+      "key": "ai-pharma",
+      "umbrella": ["生物医药"],
+      "stages": [
+        { "name": "技术平台", "segments": [
+          { "name": "AI 制药", "concepts": ["AI制药（医疗）"], "whole": true },
+          { "name": "合成生物", "concepts": ["合成生物"] },
+          { "name": "基因测序", "concepts": ["基因测序"] },
+          { "name": "干细胞", "concepts": ["干细胞"] }
+        ] },
+        { "name": "产品", "segments": [
+          { "name": "疫苗", "concepts": ["生物疫苗"] },
+          { "name": "血液制品", "concepts": ["血液制品概念"], "whole": true },
+          { "name": "生物制品", "concepts": ["生物制品"] }
+        ] },
+        { "name": "前沿", "segments": [
+          { "name": "脑机接口", "concepts": ["脑科学(脑机接口)", "脑机接口"], "whole": true }
+        ] }
+      ]
+    },
+    {
+      "key": "resources",
+      "umbrella": [],
+      "stages": [
+        { "name": "稀土与磁材", "segments": [
+          { "name": "稀土永磁", "concepts": ["稀土永磁"], "whole": true }
+        ] },
+        { "name": "小金属", "segments": [
+          { "name": "锗镓", "concepts": ["锗镓概念"], "whole": true },
+          { "name": "锑", "concepts": ["有色(锑)"], "whole": true },
+          { "name": "钨", "concepts": ["钨概念"], "whole": true },
+          { "name": "钼", "concepts": ["钼概念"], "whole": true },
+          { "name": "锡", "concepts": ["有色(锡)"], "whole": true },
+          { "name": "钴", "concepts": ["钴概念", "金属钴"], "whole": true },
+          { "name": "铋", "concepts": ["有色(铋)"], "whole": true }
+        ] },
+        { "name": "其他", "segments": [
+          { "name": "稀缺资源", "concepts": ["稀缺资源"], "whole": true },
+          { "name": "氦气", "concepts": ["氦气"], "whole": true }
+        ] }
+      ]
+    },
+    {
+      "key": "ai-application",
+      "umbrella": [],
+      "stages": [
+        { "name": "模型与入口", "segments": [
+          { "name": "大模型", "concepts": ["人工智能大模型"], "whole": true },
+          { "name": "智谱链", "concepts": ["智谱AI"], "whole": true },
+          { "name": "豆包链", "concepts": ["豆包概念"], "whole": true },
+          { "name": "Kimi 链", "concepts": ["Kimi概念"], "whole": true }
+        ] },
+        { "name": "智能体与工具", "segments": [
+          { "name": "AI 智能体", "concepts": ["AI智能体"], "whole": true },
+          { "name": "AI 编程", "concepts": ["AI编程"], "whole": true },
+          { "name": "Manus 链", "concepts": ["Manus概念"], "whole": true },
+          { "name": "OpenClaw 链", "concepts": ["OpenClaw概念"], "whole": true }
+        ] },
+        { "name": "内容与行业", "segments": [
+          { "name": "AI 视频", "concepts": ["AI视频", "Sora概念(文生视频)"], "whole": true },
+          { "name": "AI 营销", "concepts": ["AI营销"], "whole": true },
+          { "name": "AI 医疗", "concepts": ["AI医疗概念"], "whole": true },
+          { "name": "AI 语料", "concepts": ["AI语料"], "whole": true },
+          { "name": "多模态", "concepts": ["多模态AI"], "whole": true }
+        ] },
+        { "name": "综合", "segments": [
+          { "name": "AI 应用", "concepts": ["AI应用"], "whole": true },
+          { "name": "AIGC", "concepts": ["AIGC"], "whole": true }
+        ] }
+      ]
+    },
+    {
+      "key": "ai-hardware",
+      "umbrella": [],
+      "stages": [
+        { "name": "终端", "segments": [
+          { "name": "AI 眼镜", "concepts": ["AI眼镜"], "whole": true },
+          { "name": "AI 手机", "concepts": ["AI手机"], "whole": true },
+          { "name": "AIPC", "concepts": ["AIPC"], "whole": true },
+          { "name": "AI Pin", "concepts": ["AI-PIN"], "whole": true },
+          { "name": "MR 头显", "concepts": ["MR头显"], "whole": true }
+        ] },
+        { "name": "配套", "segments": [
+          { "name": "智能音箱", "concepts": ["智能音箱"], "whole": true },
+          { "name": "无线耳机", "concepts": ["无线耳机"], "whole": true },
+          { "name": "智能手表", "concepts": ["智能手表"], "whole": true }
+        ] }
+      ]
+    },
+    {
+      "key": "energy-storage",
+      "umbrella": [],
+      "stages": [
+        { "name": "电化学", "segments": [
+          { "name": "钠离子电池", "concepts": ["钠离子电池"], "whole": true },
+          { "name": "钒电池与液流", "concepts": ["钒电池", "液流电池"], "whole": true },
+          { "name": "超级电容", "concepts": ["超级电容"], "whole": true }
+        ] },
+        { "name": "物理与热", "segments": [
+          { "name": "抽水蓄能", "concepts": ["抽水蓄能"], "whole": true },
+          { "name": "熔盐储能", "concepts": ["熔盐储能"], "whole": true }
+        ] },
+        { "name": "调度与设备", "segments": [
+          { "name": "虚拟电厂", "concepts": ["虚拟电厂"], "whole": true },
+          { "name": "电源设备", "concepts": ["其他电源设备Ⅱ"], "whole": true }
+        ] }
+      ]
+    },
+    {
+      "key": "data-element",
+      "umbrella": ["数据要素"],
+      "stages": [
+        { "name": "确权与流通", "segments": [
+          { "name": "数据确权", "concepts": ["数据确权"], "whole": true }
+        ] },
+        { "name": "安全", "segments": [
+          { "name": "数据安全", "concepts": ["数据安全"] }
+        ] },
+        { "name": "数据资源", "segments": [
+          { "name": "时空大数据", "concepts": ["时空大数据"] },
+          { "name": "AI 语料", "concepts": ["AI语料"] },
+          { "name": "大数据", "concepts": ["大数据"] }
+        ] },
+        { "name": "基建", "segments": [
+          { "name": "国资云", "concepts": ["国资云概念"] },
+          { "name": "算力", "concepts": ["东数西算/算力", "东数西算"] }
+        ] }
+      ]
+    }
+  ]
+}

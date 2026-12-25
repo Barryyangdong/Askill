@@ -78,7 +78,7 @@ function Frozen({ label, slot, reason }: { label: string; slot: { clock: string;
 export function GatePanel({ themes }: { themes: WatchThemes }) {
   const block = themes.view?.gate;
   const data = block?.data ?? null;
-  const tip = <BoardTip label="开仓管理的规则">情绪指数（0–100）是六项读数（涨停家数、炸板率、连板晋级率、昨日涨停溢价、上涨占比、跌停家数）各自线性映射成 0–100 分后的加权平均，取不到的项不参与；分五档：冰点、低迷、中性、活跃、高潮。多空日看五条判据满足几条（满足 ≥ 4 条多头日；满足的加不知道的 ≤ 1 条空头日；其余中性日）。开仓打分另按情绪指数、晋级率、溢价、主线题材涨停家数、上证距 20 日均线加权。绝对规则命中任意一条判「绝对规则触发」。10:30、14:30 到点后第一次算出的读数定格，之后不变。公式和回测战法的开仓判定是同一套，阈值都能在配置里改。{GATE_STATEMENT}。</BoardTip>;
+  const tip = <BoardTip label="开仓管理的规则">情绪指数（0–100）是六项读数（涨停家数、炸板率、连板晋级率、昨日涨停溢价、上涨占比、跌停家数）各自线性映射成 0–100 分后的加权平均，取不到的项不参与；跌停家数按全市场报价数、含 ST，比页面最上面那一排（东财跌停池，不含 ST）多；分五档：冰点、低迷、中性、活跃、高潮。多空日看五条判据满足几条（满足 ≥ 4 条多头日；满足的加不知道的 ≤ 1 条空头日；其余中性日）。开仓打分另按情绪指数、晋级率、溢价、主线题材涨停家数、上证距 20 日均线加权。绝对规则命中任意一条判「绝对规则触发」。10:30、14:30 到点后第一次算出的读数定格，之后不变。公式和回测战法的开仓判定是同一套，阈值都能在配置里改。{GATE_STATEMENT}。</BoardTip>;
   if (!data) return <Panel title="开仓管理" dense actions={tip}><ThemesPending themes={themes} block={block} what="开仓读数" /><p className="wp-statement">{GATE_STATEMENT}。</p></Panel>;
   const read = data.read;
   // 后端的档位从 1 数（1 = 冰点）
@@ -154,7 +154,7 @@ export function PositionsPanel({ positions, hide, replay }: { positions: WatchPo
   const rows = focusRows(v.rows, focus, r => r.code);
   const s = v.summary;
   return (
-    <Panel title="持仓管理" dense actions={tip} meta={<span className="num">{v.quote_day ?? ""} · {POSITIONS_LOCAL_NOTE}</span>}>
+    <Panel title="持仓管理" dense actions={tip} meta={<span className="num">{[v.quote_day, POSITIONS_LOCAL_NOTE].filter(Boolean).join(" · ")}</span>}>
       <div className="wp-col">
         {s && <div className="wp-tools">
           <span className="text-caption text-3">持仓市值 {money(s.market_value_yuan)}</span>
@@ -238,7 +238,7 @@ export function PlanLivePanel({ r }: { r: IntradayResult | null }) {
   const d = useWatchData();
   const tip = <BoardTip label="盘中计划对照的口径">前一晚在情绪复盘「明日验证」里写的条件，拿今天 09:25、09:35、10:00、11:30、14:00、15:00 各时点快照的读数对照：和预期方向一致写「同向」，相反写「反向」，读数取不到写「判不了」。盘中只是临时对照，成不成立以收盘为准；只在收盘后才有的读数标出来，不硬凑。数据和「明日验证 · 盘中读数」是同一份。</BoardTip>;
   if (!r) return <Panel title="盘中计划对照" dense actions={tip}><p className="wp-empty" role="status">{d.intraday.state === "failed" ? `时点快照没取到：${d.intraday.why}` : "在取时点快照…"}</p></Panel>;
-  const items = r.checks.items;
+  const items = r.checks?.items ?? [];
   const filled = new Set(r.slots.filter(s => s.snapshot).map(s => s.slot));
   const now = [...PLAN_SLOTS].reverse().find(s => filled.has(s)) ?? null;
   const sum = (slot: Slot) => {
@@ -246,9 +246,9 @@ export function PlanLivePanel({ r }: { r: IntradayResult | null }) {
     return { same: pts.filter(p => p.verified).length, judged: pts.length };
   };
   return (
-    <Panel title="盘中计划对照" dense actions={tip} meta={<span className="num">{r.checks.set_date ? `${r.checks.set_date} 晚上写的 ${items.length} 条` : "上一个交易日"} · 对照 {r.date}</span>}>
+    <Panel title="盘中计划对照" dense actions={tip} meta={<span className="num">{r.checks?.set_date ? `${r.checks.set_date} 晚上写的 ${items.length} 条` : "上一个交易日"} · 对照 {r.date}</span>}>
       <div className="wp-col">
-        {!items.length ? <p className="wp-empty">{r.trading_day === false ? `${r.date} 休市。` : r.checks.set_date ? `${r.checks.set_date} 晚上没写验证条件。在情绪复盘的「明日验证」里写。` : "前一晚没写验证条件。"}</p> : (
+        {!items.length ? <p className="wp-empty">{r.trading_day === false ? `${r.date} 休市。` : !r.checks ? "验证条件还没读到。" : r.checks.set_date ? `${r.checks.set_date} 晚上没写验证条件。在情绪复盘的「明日验证」里写。` : "前一晚没写验证条件。"}</p> : (
           <div className="wp-scroll">
             <table className="wp-table wp-plan" aria-label="盘中计划对照">
               <thead><tr><th className="name">条件 · 预期</th>{PLAN_SLOTS.map(s => {

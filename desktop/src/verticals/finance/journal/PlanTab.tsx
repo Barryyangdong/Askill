@@ -3,6 +3,7 @@
  * 计划 → 条件 → 执行复核。系统只对照用户自己写下的规矩和条件,不替他判断该不该交易。
  */
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/utils";
 import { hideIf } from "@/lib/privacy";
@@ -17,8 +18,20 @@ import type { Load } from "./useJournal";
 
 type Ready = Extract<JournalView, { available: true }>;
 
+/** 标过至少一笔「按计划 / 计划外」。一笔都没标时，两张对比表都只会剩「没标」一行，说清楚怎么标就够了 */
+const isTagged = (d: Discipline) => d.available && d.planned.count + d.unplanned.count > 0;
+
 function DisciplinePanel({ d, hide }: { d: Discipline; hide: boolean }) {
   if (!d.available) return <Panel title="纪律值多少钱" hint="如果删掉所有「计划外」交易，账户会是什么样。"><p className="text-xs text-muted-foreground">{d.reason}。</p></Panel>;
+  if (!isTagged(d)) {
+    return (
+      <Panel title="纪律值多少钱" hint="如果删掉所有「计划外」交易，账户会是什么样。">
+        <p className="text-caption leading-relaxed text-2">
+          {d.untagged.count} 笔都还没标是按计划还是计划外。到<Link className="link mx-0.5" to="/journal/records">交易记录</Link>点开一笔，选「改标注」就能标；标过以后，这里会算出计划外的单子一共让你多亏（或多赚）了多少。
+        </p>
+      </Panel>
+    );
+  }
   const w = d.what_if_only_planned;
   const rows: [string, typeof d.planned][] = [["按计划", d.planned], ["计划外", d.unplanned], ["没标", d.untagged]];
   return (
@@ -32,7 +45,7 @@ function DisciplinePanel({ d, hide }: { d: Discipline; hide: boolean }) {
         </Tiles>
       )}
       <div className="mt-3 overflow-x-auto">
-        <table className="w-full min-w-[380px] text-xs tabular-nums">
+        <table className="w-full text-xs tabular-nums sm:min-w-[380px]">
           <thead>
             <tr className="border-b border-border text-micro text-muted-foreground">
               {["", "笔数", "胜率", "平均每笔", "净盈亏（元）"].map((h, i) => <th key={i} className={cn("px-2 py-1.5 font-normal", i ? "text-right" : "text-left")}>{h}</th>)}
@@ -63,17 +76,17 @@ const CELLS: { key: Quadrant; tag?: string; tint: string }[] = [
 ];
 
 function AttributionPanel({ st, hide }: { st: Load<AttributionView>; hide: boolean }) {
-  const title = "入场日市场条件 × 已实现损益";
+  const title = "判断对没对 × 赚没赚";
   const hint = "按入场日分组，含部分卖出。市场条件的命中情况不能证明某笔交易存在执行偏差。";
   return (
-    <Slot st={st} label="判断与执行归因">
+    <Slot st={st} label="判断对没对">
       {(a) => {
         const skips = [
           a.skipped_no_read ? `${a.skipped_no_read} 笔那天前一晚没写验证条件（或还没对账），没算进来` : null,
           a.skipped_undecided ? `${a.skipped_undecided} 笔那天的条件一半成立一半不成立，不算判对也不算判错` : null,
           a.skipped_no_amount ? `${a.skipped_no_amount} 笔没有成交明细或还没卖，算不出金额` : null,
         ];
-        if (!a.available) return <Panel title={title} hint={hint}><p className="mb-2 text-xs text-muted-foreground">{a.reason}。</p><Notes items={skips} /><Notes kind="warn" items={a.gaps ?? []} /></Panel>;
+        if (!a.available) return <Panel title={title} hint={hint}><p className="mb-2 text-xs text-muted-foreground">{a.reason}。<Link className="link ml-1" to="/shortline/verify">去写次日验证</Link></p><Notes items={skips} /><Notes kind="warn" items={a.gaps ?? []} /></Panel>;
         return (
           <Panel title={title} hint={<>{hint} {a.note}</>}>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -108,8 +121,14 @@ function AttributionPanel({ st, hide }: { st: Load<AttributionView>; hide: boole
   );
 }
 
-function RulesPanel({ vi, settings, hide, act }: { vi: Violations; settings: JournalSettings; hide: boolean; act: Act }) {
+/** 违反记录先列这么多条，其余点「显示全部」 */
+const FIRST = 10;
+
+function RulesPanel({ vi, settings, today, hide, act }: { vi: Violations; settings: JournalSettings; today: string; hide: boolean; act: Act }) {
   const [editing, setEditing] = useState(false);
+  const [all, setAll] = useState(false);
+  // 新的在前：只列前几条时，先看到的是最近犯的
+  const list = vi.available ? [...vi.violations].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)) : [];
   const statuses = vi.available ? Object.entries(vi.rule_status).filter(([, s]) => s.startsWith("unavailable")) : [];
   const label = (k: string) => settings.labels.rules[k as RuleKey] ?? k;
   return (
@@ -129,21 +148,21 @@ function RulesPanel({ vi, settings, hide, act }: { vi: Violations; settings: Jou
         : vi.violation_count === 0 ? (
           <p className="mt-1 text-xs text-muted-foreground">{statuses.length ? "查得到的范围内没有违反；上面没法核对的规矩不能算通过。" : "查过的规矩都没有违反记录。"}</p>
         ) : (
-          <div className="mt-1 max-h-60 space-y-1 overflow-y-auto">
-            {vi.violations.map((v, i) => (
+          <div className="mt-1 space-y-1">
+            {(all ? list : list.slice(0, FIRST)).map((v, i) => (
               <div key={`${v.date}-${v.rule}-${i}`} className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
-                <span className="w-20 shrink-0 text-muted-foreground">{v.date}</span>
+                {/* 手机上今年的省掉年份，一条正好一行 */}
+                <span className="shrink-0 text-muted-foreground sm:w-20"><span className={cn(v.date.startsWith(today.slice(0, 4)) && "max-sm:hidden")}>{v.date.slice(0, 5)}</span>{v.date.slice(5)}</span>
                 <span className="rounded bg-warning/15 px-1.5 py-0.5 text-micro font-semibold text-warning">{v.label}</span>
-                <span className="text-muted-foreground">{violationText(v, hide)}</span>
-                <span className="text-micro text-3">（你的上限 {ruleValueText(v.rule, v.limit)}）</span>
+                <span className="text-muted-foreground">{violationText(v, hide)}<span className="ml-1 text-micro text-3">（上限 {ruleValueText(v.rule, v.limit)}）</span></span>
               </div>
             ))}
+            {list.length > FIRST && <button type="button" className="link text-caption" aria-expanded={all} onClick={() => setAll((x) => !x)}>{all ? "收起" : `显示全部 ${list.length} 条`}</button>}
           </div>
         )}
       {vi.available && vi.after_loss_streak.trades > 0 && (
         <p className="mt-3 border-t border-border pt-2.5 text-xs text-muted-foreground">
-          你连亏 {vi.after_loss_streak.threshold} 笔后又做了 <b className="text-foreground">{vi.after_loss_streak.trades}</b> 笔，
-          平均 <b className={tone(vi.after_loss_streak.avg_pct)}>{pctSigned(vi.after_loss_streak.avg_pct)}</b>，胜率 <b className="text-foreground">{ratePct(vi.after_loss_streak.win_rate)}</b>
+          你连亏 {vi.after_loss_streak.threshold} 笔后又做了 <b className="text-foreground">{vi.after_loss_streak.trades}</b> 笔，平均 <b className={tone(vi.after_loss_streak.avg_pct)}>{pctSigned(vi.after_loss_streak.avg_pct)}</b>，胜率 <b className="text-foreground">{ratePct(vi.after_loss_streak.win_rate)}</b>
           <span className="ml-1 text-micro opacity-70">（你自己的历史，不是建议）</span>
         </p>
       )}
@@ -154,12 +173,14 @@ function RulesPanel({ vi, settings, hide, act }: { vi: Violations; settings: Jou
 export function PlanTab({ v, attribution, hide, act }: { v: Ready; attribution: Load<AttributionView>; hide: boolean; act: Act }) {
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 lg:grid-cols-2">
-        <DisciplinePanel d={v.risk.discipline} hide={hide} />
-        <GroupTable title="按是否按计划" hide={hide} groups={v.stats.by_planned} hint="「计划外」的单子是不是亏得更多：最容易发现纪律问题的一组。" />
-      </div>
+      {isTagged(v.risk.discipline) ? (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <DisciplinePanel d={v.risk.discipline} hide={hide} />
+          <GroupTable title="按是否按计划" hide={hide} groups={v.stats.by_planned} hint="「计划外」的单子是不是亏得更多：最容易发现纪律问题的一组。" />
+        </div>
+      ) : <DisciplinePanel d={v.risk.discipline} hide={hide} />}
       <AttributionPanel st={attribution} hide={hide} />
-      <RulesPanel vi={v.risk.violations} settings={v.settings} hide={hide} act={act} />
+      <RulesPanel vi={v.risk.violations} settings={v.settings} today={v.today} hide={hide} act={act} />
       <PlanReview hide={hide} />
     </div>
   );

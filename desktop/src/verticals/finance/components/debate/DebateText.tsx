@@ -8,18 +8,18 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { noRemoteImages } from "../../../../core/ai/noRemoteImages";
+import { isImeComposing } from "../../../../core/lib/hotkeys";
 import { Floating } from "@/components/ui/Floating";
-import { CitationIndex, evidenceCard, fieldName, type EvidenceMeta } from "@/lib/debateModel";
+import { CitationIndex, escapeRe, evidenceCard, fieldName, withoutDates, type EvidenceMeta } from "@/lib/debateModel";
 import { cn } from "@/lib/utils";
-
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** 正文 → 带引用链接的 markdown（纯函数，测试直接调） */
 export function citedMarkdown(text: string, cite: CitationIndex, unsourced: readonly string[] = []): string {
   let body = text;
-  // 找不到出处的数字先标（在引用替换之前，免得碰到序号）
+  // 找不到出处的数字先标（在引用替换之前，免得碰到序号）。日期里碰巧有同样的数字不标，「22.2%」的整数部分也不当成 22
   for (const raw of [...new Set(unsourced)].filter(r => r && r.length >= 2).sort((a, b) => b.length - a.length)) {
-    body = body.replace(new RegExp(`(?<![\\w.\\-\\[])${escapeRe(raw)}(?![\\d])`, "g"), m => `[${m}](#nosrc)`);
+    const plain = withoutDates(body);
+    body = body.replace(new RegExp(`(?<![\\w.\\-\\[])${escapeRe(raw)}(?!\\.?\\d)`, "g"), (m, at: number) => (plain.startsWith(m, at) ? `[${m}](#nosrc)` : m));
   }
   // 括号里的一组编号：[ev-a, 2026-11-13]、【ev-a】、〔ev-a〕
   body = body.replace(/[[【〔]\s*((?:ev|calc)-[^\]】〕\n]*)[\]】〕]/g, (_m, inner: string) => {
@@ -36,14 +36,23 @@ export function citedMarkdown(text: string, cite: CitationIndex, unsourced: read
   return body;
 }
 
+/**
+ * 引用序号。用行内文字而不是 <button>：浏览器在按钮前后总能断行，序号会单独掉到下一行、后面的句号会跑到行首；
+ * 行内文字按排版规则断（debate.css 里再放一个不许断行的字符，把它粘在前面那个字上）。
+ * 展开和说明按钮（InfoButton）一个规矩：移上去临时展开，点了固定住，再点一次或点别处才关。
+ * 手机上点一下，浏览器会先当成「移上去」再当成点击：只做「点一下就切换」的话，卡片刚展开就关掉了。
+ */
 export function Cite({ n, meta }: { n: number; meta?: EvidenceMeta }) {
-  const ref = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  const [open, setOpen] = useState<false | "hover" | "pinned">(false);
+  const pin = () => setOpen(now => (now === "pinned" ? false : "pinned"));
+  const hover = (on: boolean) => setOpen(now => (now === "pinned" ? now : on ? "hover" : false));
   const card = evidenceCard(meta);
   return <sup className="dbt-cite">
-    <button ref={ref} type="button" aria-label={`引用 ${n}${card ? `：${card.title}` : ""}`} aria-expanded={open}
-      onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)} onClick={() => setOpen(v => !v)} onBlur={() => setOpen(false)}>{n}</button>
-    {open && <Floating anchor={ref} align="center" prefer="above" role="tooltip" className="tooltip dbt-cite-card">
+    <span ref={ref} role="button" tabIndex={0} aria-label={`引用 ${n}${card ? `：${card.title}` : ""}`} aria-expanded={!!open}
+      onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)} onClick={pin} onBlur={() => setOpen(false)}
+      onKeyDown={e => { if (!isImeComposing(e) && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); pin(); } }}>{n}</span>
+    {open && <Floating anchor={ref} align="center" prefer="above" role="tooltip" className="tooltip dbt-cite-card" onDismiss={open === "pinned" ? () => setOpen(false) : undefined}>
       {card ? <><span className="dbt-cite-title">{card.title}</span>{card.detail && <span className="tooltip-hint">{card.detail}</span>}</> : <span>本场资料里的第 {n} 条引用</span>}
     </Floating>}
   </sup>;

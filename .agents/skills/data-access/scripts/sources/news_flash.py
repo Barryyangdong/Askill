@@ -11,6 +11,7 @@ import contextvars
 import os
 import re
 import sys
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Any, Callable, Optional
@@ -22,6 +23,8 @@ SOURCES = ("财联社", "东方财富", "华尔街见闻")
 #: 两条快讯算同一事件:时间相差不超过这么多分钟,且正文字符二元组的 Jaccard 相似度不低于阈值
 DEDUP_MINUTES = 30
 DEDUP_SIMILARITY = 0.5
+#: 标题去掉标点空格后一模一样就算同一条;短于这个字数的不算(「快讯」「公告」这类栏目名会撞上)
+TITLE_MIN = 8
 _PREFIX = re.compile(r"^(财联社|格隆汇|智通财经|华尔街见闻)?\d{1,2}月\d{1,2}日(电|讯)?[,，:：]?")
 _BRACKET = re.compile(r"^【([^】]{4,80})】")
 
@@ -54,6 +57,28 @@ def similarity(a: str, b: str) -> float:
     if not x or not y:
         return 0.0
     return len(x & y) / len(x | y)
+
+
+def _plain(title: str) -> str:
+    return re.sub(r"[\s\W_]+", "", unicodedata.normalize("NFKC", title))
+
+
+def _figures(text: str) -> set[float]:
+    """带小数或百分号的读数"""
+    return {float(m) for m in re.findall(r"\d+\.\d+|\d+(?=%)", text)}
+
+
+def same_report(a: dict, b: dict) -> bool:
+    """两家的两条是不是同一篇稿子(时间差由调用方看)。正文开头各家写法不同,标题一样就算;
+    「某机构在某公司 H 股的持股比例从 x% 升至 y%」这类套话只换了公司和数字:两边都有两个以上读数、却一个都对不上的不算。"""
+    title = _plain(a["title"])
+    if len(title) >= TITLE_MIN and title == _plain(b["title"]):
+        return True
+    x, y = a["title"] + a["content"][:80], b["title"] + b["content"][:80]
+    if similarity(x, y) < DEDUP_SIMILARITY:
+        return False
+    p, q = _figures(x), _figures(y)
+    return len(p) < 2 or len(q) < 2 or bool(p & q)
 
 
 def _ts(t: str) -> Optional[datetime]:
@@ -96,18 +121,17 @@ def _from_wscn(rows: Any) -> list[dict]:
 
 
 def merge(items: list[dict]) -> list[dict]:
-    """按时间从早到晚扫,和已收的近 DEDUP_MINUTES 分钟内的条目比相似度;算同一事件的并进最早那条:
+    """按时间从早到晚扫,和已收的近 DEDUP_MINUTES 分钟内的条目比(same_report);算同一事件的并进最早那条:
     来源记进 also,主题 / 点名个股取并集,有一源标要闻就算要闻。结果按时间倒序。"""
     kept: list[dict] = []
     for it in sorted((x for x in items if x.get("title") and _ts(x.get("time", ""))), key=lambda x: x["time"]):
         t = _ts(it["time"])
-        text = it["title"] + it["content"][:80]
         twin = None
         for k in reversed(kept):
             kt = _ts(k["time"])
             if t and kt and (t - kt).total_seconds() > DEDUP_MINUTES * 60:
                 break
-            if k["source"] != it["source"] and similarity(text, k["title"] + k["content"][:80]) >= DEDUP_SIMILARITY:
+            if k["source"] != it["source"] and same_report(k, it):
                 twin = k
                 break
         if twin is None:
@@ -115,11 +139,14 @@ def merge(items: list[dict]) -> list[dict]:
             continue
         if it["source"] not in twin["also"]:
             twin["also"].append(it["source"])
+        # 编号也留下:先发的那条滑出取数窗口以后,这一条会单独再回来一次,存档靠编号认出它已经并过了
+        twin.setdefault("related", []).append({"id": it["id"], "source": it["source"], "url": it["url"], "time": it["time"]})
         twin["important"] = twin["important"] or it["important"]
         twin["src_themes"] = list(dict.fromkeys(twin["src_themes"] + it["src_themes"]))
         twin["src_stocks"] = list(dict.fromkeys(twin["src_stocks"] + it["src_stocks"]))
         if len(it["content"]) > len(twin["content"]):
-            twin["content"] = it["content"]
+            # 正文用写得更长的那家,并写明出自哪家:存档比前后两版时,换了一家不是改稿
+            twin["content"], twin["content_from"] = it["content"], it["source"]
     return sorted(kept, key=lambda x: x["time"], reverse=True)
 
 
@@ -133,7 +160,8 @@ def _fetchers(page_size: int) -> list[tuple[str, Callable[[], list[dict]]]]:
 
 
 def news_flash(page_size: int = 50) -> dict:
-    """返回 {items:[{id, source, also, time, title, content, url, important, src_themes, src_stocks}], sources_ok, failures}"""
+    """返回 {items:[{id, source, also, related?, time, title, content, content_from?, url, important, src_themes, src_stocks}], sources_ok, failures};
+    related 是并进来的别家稿子(编号、来源、链接、时间),content_from 是正文出自别家时那一家的名字"""
     results: dict[str, list[dict]] = {}
     failures: list[dict] = []
     fetchers = _fetchers(int(page_size))

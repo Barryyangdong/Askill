@@ -16,6 +16,7 @@
  * 纯函数:不读文件、不取行情。读台账、迁移旧持仓在 `holdings_view.ts`。
  */
 import type { LedgerIssue, LedgerRecord } from "../ledger.ts";
+import { currentCode, withCurrentCode } from "./bse_codes.ts";
 
 export type CostMethod = "fifo" | "average";
 export const COST_METHODS: Record<CostMethod, string> = { fifo: "先进先出", average: "移动加权平均" };
@@ -61,9 +62,10 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 // 🔴 先判 NaN:`2025-13-01` 这种月份不存在的,new Date 得到 Invalid Date,toISOString 会直接抛错(导入预览 500)
 const realDay = (s: string) => DAY.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s;
 
+/** 台账记录、导入草稿读成流水只有这一个入口。代码一律是现在的：北交所换代码前后的成交算同一只股票（见 bse_codes.ts） */
 export function tradeOf(r: LedgerRecord): Trade {
   return {
-    id: r.id, symbol: str(r.symbol), name: str(r.name), account: str(r.account), type: str(r.type), date: str(r.date),
+    id: r.id, symbol: currentCode(str(r.symbol)), name: str(r.name), account: str(r.account), type: str(r.type), date: str(r.date),
     shares: num(r.shares), price: num(r.price), fee: num(r.fee), amount: num(r.amount), ratio: num(r.ratio),
     note: str(r.note), migrated_from: str(r.migrated_from), created_at: str(r.created_at),
   };
@@ -84,7 +86,7 @@ export function replayOrder(a: Trade, b: Trade): number {
  * 记进来会把美元、港元金额直接加进人民币合计(第四轮审计 C1)。支持之前先明确拒收。
  */
 export const B_SHARE = /^(?:900|200)\d{3}$/;
-export const B_SHARE_UNSUPPORTED = "B 股(900、200 开头)暂不支持:按美元、港元计价,并进人民币合计会算错";
+export const B_SHARE_UNSUPPORTED = "B 股（900、200 开头）暂不支持：按美元、港元计价，并进人民币合计会算错";
 
 export function tradeProblem(t: Trade): string | null {
   if (!t.symbol) return "没有代码";
@@ -108,7 +110,7 @@ export function tradeProblem(t: Trade): string | null {
       if (!pos(t.amount)) return "现金分红要写大于 0 的到账金额";
       return null;
     case "split":
-      if (!pos(t.ratio)) return "送转拆股要写大于 0 的比例(每 1 股变成几股,如 10 转 5 写 1.5)";
+      if (!pos(t.ratio)) return "送转拆股要写大于 0 的比例（每 1 股变成几股，如 10 转 5 写 1.5）";
       return null;
   }
 }
@@ -138,7 +140,7 @@ export function sellAccountFor(n: number, holders: readonly { account: string; h
   if (own && own.held >= n - EPS) return { account: "" };
   const named = holders.filter((h) => h.account && h.held > EPS);
   if (named.length === 1) return { account: named[0]!.account };
-  if (named.length > 1) return { why: `卖出没写账户,有多个账户(${named.map((h) => h.account).join("、")})持有这只票,请在这笔卖出里写明账户` };
+  if (named.length > 1) return { why: `卖出没写账户，有多个账户（${named.map((h) => h.account).join("、")}）持有这只票，请在这笔卖出里写明账户` };
   return { account: "" };
 }
 
@@ -204,7 +206,7 @@ export function replayTrades(trades: readonly Trade[], method: CostMethod): Repl
       b.shares += n; b.cost += total; b.fees += fee;
     } else if (t.type === "sell") {
       const n = t.shares!, fee = t.fee ?? 0;
-      if (n > held + EPS) { issue(t, `卖出 ${n} 股,超过当时持有的 ${round(held)} 股(之前的买入或送转可能没录)`); continue; }
+      if (n > held + EPS) { issue(t, `卖出 ${n} 股，超过当时持有的 ${round(held)} 股（之前的买入或送转可能没录）`); continue; }
       let cost = 0;
       if (method === "fifo") {
         let left = n;
@@ -262,6 +264,11 @@ export function replayTrades(trades: readonly Trade[], method: CostMethod): Repl
 
 const round = (v: number) => Math.round(v * 1e4) / 1e4;
 
+/** 算「现在持有什么」要读的台账种类(`heldFromLedger` 用) */
+export const HELD_KINDS = ["trade", "position"] as const;
+/** 持有 + 自选 */
+export const MY_STOCK_KINDS = [...HELD_KINDS, "watch"] as const;
+
 /**
  * 现在持有哪些代码(候选池「我的持仓」、事件日历、判据回看用):流水重放后数量 > 0 的,
  * 加上还没迁移成流水的旧持有记录(迁移冲突留着没处理的那些,用户眼里仍是持有)。
@@ -273,7 +280,7 @@ export function heldFromLedger(recs: Readonly<Record<string, readonly LedgerReco
   const out = new Map<string, string>();
   for (const h of replayTrades(trades.filter((t) => !bad.has(t.id)), "average").holdings) out.set(h.symbol, h.name);
   const migrated = new Set(trades.map((t) => t.migrated_from).filter(Boolean));
-  for (const r of recs.position ?? []) {
+  for (const r of (recs.position ?? []).map(withCurrentCode)) {
     const s = str(r.symbol);
     if (!s || migrated.has(r.id) || !((num(r.shares) ?? 0) > 0)) continue;
     if (!out.has(s) || !out.get(s)) out.set(s, str(r.name) || out.get(s) || "");

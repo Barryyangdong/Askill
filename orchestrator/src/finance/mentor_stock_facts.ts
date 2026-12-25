@@ -23,10 +23,25 @@ export interface StockFacts {
 export interface StockFactsDeps {
   daily?: typeof stockDaily; minute?: typeof stockMinute; dossier?: typeof stockShortline; themes?: typeof stockThemes;
   fetch?: typeof fetchEndpoint; readFrames?: typeof readMentorViewFrames; now?: Date;
+  /** 报价和档案都没给名字时的兜底（调用方手上往往已经有名字：焦点票名单、用户搜到的那一行） */
+  nameOf?: (symbol: string) => string | undefined;
 }
 
 /** 每一路资料最多等多久。短线档案第一次要翻近 20 天的涨停池，给得最长 */
 export const stockFactLimits = { quick: 15_000, dossier: 45_000, market: 25_000 };
+/**
+ * 个股抽屉那几路为了秒开，会先回今天早些时候存下的一份、后台补新的；抽屉过一两秒会再要，看票只取一次，拿到旧的就照旧的写了
+ * （2026-12-23 广东鸿图：17:12 写「收盘」用的是开盘前存下的日 K，把 2 板说成首板，那天大厅也因此少了一只焦点票）。
+ * 所以日 K、分时这里只要此刻的；涨停档案拿到旧的就等后台补完再要，等这几次还是旧的就当这一路没取到。
+ */
+export const staleDossier = { tries: 3, gapMs: 2_500 };
+const sleep = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => { const t = setTimeout(done, ms); function done() { clearTimeout(t); signal.removeEventListener("abort", done); resolve(); } signal.addEventListener("abort", done, { once: true }); });
+async function settledDossier(get: () => Promise<StockDossier>, signal: AbortSignal): Promise<StockDossier> {
+  let got = await get();
+  for (let i = 0; got.stale && i < staleDossier.tries && !signal.aborted; i++) { await sleep(staleDossier.gapMs, signal); got = await get(); }
+  if (got.stale) throw new Error("只有今天早些时候的一份，新的还没取到");
+  return got;
+}
 const LISTED_BARS = 25, KEPT_BARS = 60;
 
 const signed = (v: number, digits = 1) => (v > 0 ? "+" : "") + v.toFixed(digits) + "%";
@@ -34,7 +49,19 @@ const yi = (v: number) => (v / 1e8).toFixed(2) + " 亿";
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 const change = (bars: DailyBar[], i: number) => i > 0 ? (bars[i]!.close / bars[i - 1]!.close - 1) * 100 : null;
 
-/** 日 K → 一天一行：涨跌、开盘高低、最高最低、量能比、当天的身份（涨停、一字、跌停、冲板回落、新高） */
+/** 最后一根日 K 往前，连着几天收在涨停价（最后一天没涨停就是 0） */
+export function limitStreak(bars: readonly DailyBar[], symbol: string): number {
+  const limit = limitPctOf(symbol);
+  if (limit === null) return 0;
+  let n = 0;
+  for (let i = bars.length - 1; i > 0; i--) {
+    const b = bars[i]!, prev = bars[i - 1]!.close;
+    if ((b.close / prev - 1) * 100 >= limit - 0.3 && b.close === b.high) n++; else break;
+  }
+  return n;
+}
+
+/** 日 K → 一天一行：涨跌、开盘高低、最高最低、量能比、当天的身份（涨停、一字、跌停、冲板回落、新高）；连着两天以上涨停收盘的，末尾再明说一句 */
 export function barLines(bars: DailyBar[], symbol: string, limitUp: StockDossier["days"] = []): string[] {
   const limit = limitPctOf(symbol) ?? 10;
   const pools = new Map(limitUp.filter(d => d.limit_up).map(d => [d.date, d]));
@@ -55,6 +82,9 @@ export function barLines(bars: DailyBar[], symbol: string, limitUp: StockDossier
     out.push(`${b.date}｜收 ${b.close}（${pct(b.close)}）｜开 ${pct(b.open)} 高 ${pct(b.high)} 低 ${pct(b.low)}` +
       (ratio ? `｜量是前 5 日均量的 ${ratio.toFixed(1)} 倍` : "") + (tags.length ? "｜" + tags.join("、") : ""));
   }
+  // 真模型小测里一只连着两天一字板的票被叫成「首板」：逐日那几行都标着涨停，它没数。数好了直接告诉它
+  const streak = limitStreak(bars, symbol);
+  if (streak >= 2 && out.length) out.push(`连板：到 ${bars.at(-1)!.date} 已经连着 ${streak} 天收在涨停价，不是首板`);
   return out;
 }
 
@@ -111,10 +141,10 @@ function quoteLines(q: QuoteFacts): string[] {
 }
 
 export function dossierLines(d: StockDossier): string[] {
-  const out = [d.sentence.replaceAll("的题材树里", "的涨停题材里")];
+  const out = [d.sentence];
   const last = d.last_limit_up;
   if (last) out.push(`最近一次涨停 ${last.date}${last.label ? "，" + last.label : ""}${last.seal_fund ? "，封单 " + yi(last.seal_fund) : ""}${last.reason ? "，涨停原因：" + last.reason : ""}`);
-  for (const t of d.themes.slice(0, 3)) out.push(`题材「${t.tag}」（${d.theme_date}）：涨停 ${t.limit_up} 家，当天题材里排第 ${t.rank}，最高 ${t.highest} 板${t.state ? "，" + t.state : ""}${t.is_top ? "，这只是题材里的最高板" : ""}`);
+  for (const t of d.themes.slice(0, 3)) out.push(`题材「${t.tag}」（${d.theme_date}）：涨停 ${t.limit_up} 家，${t.rank === null ? `都同时在「${t.inside}」里` : `当天题材里排第 ${t.rank}`}，最高 ${t.highest} 板${t.state ? "，" + t.state : ""}${t.is_top ? "，这只是题材里的最高板" : ""}${t.via ? `；它的涨停原因里写的是${t.via.map(v => `「${v}」`).join("")}` : ""}`);
   for (const g of d.dragon.slice(0, 4)) out.push(`龙虎榜 ${g.date}（${g.board}）：净额 ${g.total_net === null ? "缺" : yi(g.total_net)}` +
     (g.institution_net ? `，机构 ${yi(g.institution_net)}` : "") + (g.hot.length ? "，认得出的席位：" + g.hot.slice(0, 4).map(h => `${h.name} ${h.net === null ? "" : yi(h.net)}`).join("、") : ""));
   return out.filter(Boolean);
@@ -142,9 +172,9 @@ export async function gatherStockFacts(ctx: ServiceContext, symbol: string, deps
   const now = deps.now ?? new Date(), clock = localClock(now, "Asia/Shanghai"), gaps: string[] = [], q = { symbol };
   const fetch = deps.fetch ?? fetchEndpoint;
   const [daily, minute, dossier, themes, quote, frames, index] = await Promise.all([
-    within<StockDaily>("日 K", stockFactLimits.quick, outer, gaps, s => (deps.daily ?? stockDaily)(ctx, q, s, now)),
-    within<StockMinute>("分时", stockFactLimits.quick, outer, gaps, s => (deps.minute ?? stockMinute)(ctx, q, s, now)),
-    within<StockDossier>("涨停和龙虎榜记录", stockFactLimits.dossier, outer, gaps, s => (deps.dossier ?? stockShortline)(ctx, q, s, now)),
+    within<StockDaily>("日 K", stockFactLimits.quick, outer, gaps, s => (deps.daily ?? stockDaily)(ctx, q, s, now, { wait: true })),
+    within<StockMinute>("分时", stockFactLimits.quick, outer, gaps, s => (deps.minute ?? stockMinute)(ctx, q, s, now, undefined, { wait: true })),
+    within<StockDossier>("涨停和龙虎榜记录", stockFactLimits.dossier, outer, gaps, s => settledDossier(() => (deps.dossier ?? stockShortline)(ctx, q, s, now, { wait: true }), s)),
     within<StockThemes>("所属题材", stockFactLimits.quick, outer, gaps, () => (deps.themes ?? stockThemes)(ctx, ctx.dataRoot, q)),
     within("报价", stockFactLimits.quick, outer, gaps, async s => quoteFacts((await fetch(ctx, { endpoint: "tx_quote", symbol, consistency: { mode: "prefer_cache", max_age_ms: 30_000 }, signal: s })).envelope as never, symbol)),
     within("当天盘面", stockFactLimits.market, outer, gaps, s => (deps.readFrames ?? readMentorViewFrames)(ctx, {}, s, deps.now ? { now: deps.now } : {})),
@@ -153,7 +183,9 @@ export async function gatherStockFacts(ctx: ServiceContext, symbol: string, deps
   const bars = daily?.bars ?? [];
   if (bars.length < 10) throw new ServiceError("mentor_stock_no_data", "这只票的日 K 没取到，他没法看。过一会儿再试。");
   const last = bars.at(-1)!, live = last.date === clock.day && clock.hm < "15:00";
-  const name = quote?.name || dossier?.name || symbol;
+  // 报价已经是新一天、当天有成交，日 K 却还停在前一天：行情源还没跟上，按旧的写会把今天整天漏掉，不写
+  if (quote && quote.period > last.date && (quote.amount_wan ?? 0) > 0) throw new ServiceError("mentor_stock_no_data", "这只票今天的日 K 还没更新出来，他没法看。过一会儿再试。");
+  const name = quote?.name || dossier?.name || deps.nameOf?.(symbol) || symbol;
   const slot = live ? "盘中 " + clock.hm : "收盘";
   const sections: StockFacts["sections"] = [];
   const add = (title: string, lines: string[]) => { if (lines.length) sections.push({ title, lines }); };

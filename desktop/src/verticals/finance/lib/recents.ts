@@ -3,6 +3,7 @@
  */
 import { useSyncExternalStore } from "react";
 
+import { currentCode } from "./marketSymbol.ts";
 import { storageGet, storageSet } from "./storage.ts";
 
 export type RecentKind = "stock" | "theme" | "person" | "page";
@@ -12,10 +13,22 @@ const KEY = "askill-recent";
 const MAX = 24;
 const listeners = new Set<() => void>();
 
+/** 记着的北交所老代码换成现在的；新老代码各看过一次的只留最近那条 */
+export function latestCodes(list: RecentItem[]): RecentItem[] {
+  const seen = new Set<string>();
+  return list.flatMap((x) => {
+    if (x.kind !== "stock") return [x];
+    const id = currentCode(x.id);
+    if (seen.has(id)) return [];
+    seen.add(id);
+    return [id === x.id ? x : { ...x, id, label: x.label === x.id ? id : x.label, ...(x.sub === x.id ? { sub: id } : {}) }];
+  });
+}
+
 function read(): RecentItem[] {
   try {
     const raw = JSON.parse(storageGet(KEY) ?? "[]");
-    return Array.isArray(raw) ? raw.filter((x): x is RecentItem => !!x && typeof x.id === "string" && typeof x.label === "string" && typeof x.kind === "string") : [];
+    return Array.isArray(raw) ? latestCodes(raw.filter((x): x is RecentItem => !!x && typeof x.id === "string" && typeof x.label === "string" && typeof x.kind === "string")) : [];
   } catch { return []; }
 }
 

@@ -21,7 +21,7 @@ export function provenance(snapshot: string, engine: string, tactic: unknown, se
 }
 
 const labels: Record<string, string> = {
-  daily: "沪深北日线", lb: "连板序列", prev: "前日对照", cap: "股本", minute: "分钟线", lhb: "龙虎榜",
+  daily: "沪深北日线", lb: "连板序列", prev: "前日对照", cap: "股本", minute: "分钟线", lhb: "龙虎榜", seat: "龙虎榜席位",
   pool: "涨停池快照", seal: "封板时点", roll: "滚动统计", algo: "情绪与趋势", theme: "题材成分", theme_any: "题材与涨停原因",
   index: "指数成分", val: "历史估值", watch: "自选范围", live: "盘中专属", sim: "模拟账户",
 };

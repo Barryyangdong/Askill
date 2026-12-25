@@ -1,9 +1,8 @@
 import { isImeComposing } from "../../../core/lib/hotkeys";
-import { ReportLink } from "./runDesk";
 import { outlineConditions } from "./studio";
 import { useState, type ReactNode } from "react";
 import { listedPresets } from "@/lib/tactics";
-import type { TodayResult, TacticStats, Condition, RuleLine, TacticAst, TacticsView, TacticVersion } from "@/lib/tactics";
+import type { TodayResult, Condition, RuleLine, TacticAst, TacticsView, TacticVersion } from "@/lib/tactics";
 import { Panel } from "@/components/ui/Panel";
 
 export function splitRuleText(line: string): RuleLine {
@@ -133,14 +132,13 @@ function Lines({ rules, concise }: { rules: RuleLine[]; concise?: boolean }) {
       : r.text}</dd></div>)}</dl>;
 }
 
-export function RuleFlow({ current, executionRules, ast, view, meta, screen, history, onStudy, reportId }: { onStudy?: (path?:string,code?:string)=>void; reportId?:string|null; screen?: TodayResult; history?: TacticStats | null; current: RuleSet; executionRules?: RuleLine[]; ast: TacticAst; view: TacticsView; meta: ReactNode }) {
+export function RuleFlow({ current, executionRules, ast, view, meta, screen, onStudy }: { onStudy?: (path?:string,code?:string)=>void; screen?: TodayResult; current: RuleSet; executionRules?: RuleLine[]; ast: TacticAst; view: TacticsView; meta: ReactNode }) {
   const [mode, setMode] = useState("规则流程");
   const [step, setStep] = useState(1);
   const rules = executionRules ?? current.rules;
   const labels = ruleSummaries(ast, rules);
   const data = [screen && "行情 "+screen.counts.stocks+" 只", screen && "达标 "+screen.counts.passed+" 只",
-    screen && "入选 "+screen.counts.picked+" 只", history?.covered_days != null && "历史覆盖 "+history.covered_days+" 日",
-    history && "历史统计 "+history.n+" 笔"];
+    screen && "入选 "+screen.counts.picked+" 只"];
   const items = outlineConditions(ast).filter(p=>step===0 ? p.path.startsWith("pool_exclude.") : step===1 && !p.path.startsWith("pool_exclude."));
   const stages = screen?.stages?.filter(s=>step===0 ? s.label==="股票池" : step===1 ?
     ["择时","择股","择题材"].includes(s.label) : step===2 && ["去重","排序有效","入选"].includes(s.label));
@@ -155,7 +153,7 @@ export function RuleFlow({ current, executionRules, ast, view, meta, screen, his
         <RuleCompare current={current} options={choices(view, current.key)} />
       </>}
       {mode === "规则流程" && <>
-        {screen && <p className="ts-tip">前三步 · {screen.date} 收盘筛选　后两步 · 当前版本最近完成的回测（如有）</p>}
+        {screen && <p className="ts-tip">前三步的只数 · {screen.date} 收盘筛选</p>}
         <div className="tc-flow" role="group" aria-label="选择规则环节" onKeyDown={e => {
           if (isImeComposing(e)) return;
           if (e.key==="Escape") { setStep(1); e.currentTarget.querySelectorAll("button")[1]?.focus(); return; }
@@ -187,13 +185,11 @@ export function RuleFlow({ current, executionRules, ast, view, meta, screen, his
             </button>)}
           </div>
         </div>}
-        {step>=3 && reportId && <ReportLink className="ts-link" id={reportId} samples>逐笔复核成交与退出</ReportLink>}
       </>}
       {mode === "完整规则" && <Lines rules={rules}/>}
     </>}
     <p className="mt-2 text-caption leading-5 text-3">{mode === "规则流程"
       ? "收盘选股 → 下个交易日试买 → 买入次日起可卖"
       : "T 为选股当天，T−1、T−2 分别是上个、上上个交易日，T+1 是下个交易日。"}</p>
-    {history && <p className="text-caption leading-5 text-3">累计收益含未平仓盈亏，单笔均值只算平仓交易。</p>}
   </Panel>;
 }

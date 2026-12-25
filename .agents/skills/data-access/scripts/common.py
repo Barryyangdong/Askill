@@ -11,9 +11,12 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import errno
+import functools
 import hashlib
 import json
+import math
 import os
 import random
 import re
@@ -33,8 +36,13 @@ else:
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"
 TZ_SH = timezone(timedelta(hours=8))
 EM_MIN_INTERVAL = 1.0  # 东财两次请求最小间隔(秒),跨进程生效
-EM_LOCK_PATH = os.path.join(tempfile.gettempdir(), "vibe-research-agent-eastmoney.lock")
-BS_LOCK_PATH = os.path.join(tempfile.gettempdir(), "vibe-research-agent-baostock.lock")
+# 两把跨进程的锁和各来源的间隔、冷却(shared_throttle.py)放在同一个目录:默认系统临时目录,
+# 可用环境变量 VRA_THROTTLE_DIR 换(没有就建);几处一起取数要排同一个队,就指到同一个目录
+LOCK_DIR = os.environ.get("VRA_THROTTLE_DIR") or tempfile.gettempdir()
+with contextlib.suppress(OSError):   # 建不了:下面开锁文件时会报出路径
+    os.makedirs(LOCK_DIR, exist_ok=True)
+EM_LOCK_PATH = os.path.join(LOCK_DIR, "vibe-research-agent-eastmoney.lock")
+BS_LOCK_PATH = os.path.join(LOCK_DIR, "vibe-research-agent-baostock.lock")
 
 _TICKER_RE = re.compile(r"^(?:(sh|sz|bj)(\d{6})|(\d{6})(?:\.(sh|sz|bj))?)$", re.IGNORECASE)
 
@@ -56,8 +64,26 @@ def natural_market(digits: str) -> str:
     return "sz"
 
 
+@functools.lru_cache(maxsize=1)
+def _bse_switched() -> dict[str, str]:
+    """老代码 → 现在的代码。文件随程序发布,读不出来就报错:当作没有对照,老代码会悄悄取回假报价。"""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), *[os.pardir] * 4, "knowledge", "market", "bse-code-map.json")
+    with open(path, encoding="utf-8") as f:
+        return {old: new for pairs in json.load(f)["switched"].values() for old, new in pairs.items()}
+
+
+def current_code(code: str) -> str:
+    """北交所老代码换成现在的代码(831832、bj831832、831832.BJ 都认),别的原样返回。
+
+    北交所 2025-05-06、2025-10-09 分两批换完代码,老代码随之停用。行情源不报错:腾讯照样回一个停用前的价、时间写着今天,
+    日 K 停在几年前。所以问源以前都先过这里。对照表全仓库只有一份,回测(backtest/tactics/bse_codes.py)和
+    服务端(orchestrator/src/finance/bse_codes.ts)读的也是它。
+    """
+    return re.sub(r"(?<!\d)\d{6}(?!\d)", lambda m: _bse_switched().get(m.group(), m.group()), code)
+
+
 def norm_ticker(code: str, stock_only: bool = True) -> tuple[str, str]:
-    """任意写法 → (纯 6 位, 市场 SH|SZ|BJ)。解析失败抛 ValueError,绝不猜。
+    """任意写法 → (纯 6 位, 市场 SH|SZ|BJ)。解析失败抛 ValueError,绝不猜;北交所老代码给现在的代码。
     stock_only=True(本 skill 全部脚本默认):拒绝显式指数写法(SH000xxx)与矛盾写法(BJ000xxx、SZ600xxx)。"""
     raw = str(code).strip()
     m = _TICKER_RE.match(raw)
@@ -75,7 +101,7 @@ def norm_ticker(code: str, stock_only: bool = True) -> tuple[str, str]:
         elif explicit != nat:
             raise ValueError(f"{code!r} 市场标识与号段矛盾:{digits} 属 {nat} 市")
     market = explicit or nat
-    return digits, market.upper()
+    return current_code(digits), market.upper()
 
 
 def tencent_code(digits: str, market: str) -> str:
@@ -306,8 +332,38 @@ def atomic_write(path: str, data: bytes) -> None:
         raise
 
 
+def without_non_finite(obj: Any) -> Any:
+    """去掉 NaN / 无穷大。它们不是合法 JSON:Python 自己读得回来,编排器(Node)那边整份文件都读不了 ——
+    2026-12-21 一份财务数据里的一个 NaN,让一次深度研究的五个阶段各重试三遍,白跑了 43 分钟。
+    证据的值不是有限数就是没取到:整条去掉,记进这份信封的 errors;别处的换成 null。"""
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, (list, tuple)):
+        return [without_non_finite(x) for x in obj]
+    if not isinstance(obj, dict):
+        return obj
+    rows, errors = obj.get("evidence"), obj.get("errors")
+    if isinstance(rows, list) and isinstance(errors, list):
+        def bad(e: Any) -> bool:
+            return isinstance(e, dict) and isinstance(e.get("value"), float) and not math.isfinite(e["value"])
+        lost = [e for e in rows if bad(e)]
+        if lost:
+            notes = [{"source": e.get("source"), "endpoint": e.get("endpoint"),
+                      "error": f"{e.get('field')} {e.get('period')} 源站给的不是数,按没取到处理"} for e in lost]
+            obj = {**obj, "evidence": [e for e in rows if not bad(e)], "errors": [*errors, *notes]}
+    return {k: without_non_finite(v) for k, v in obj.items()}
+
+
+def dump_json(obj: Any, **options: Any) -> str:
+    """json.dumps,保证写出来的是合法 JSON:碰到 NaN / 无穷大先清掉再写(平时不多花一遍检查的时间)。"""
+    try:
+        return json.dumps(obj, ensure_ascii=False, allow_nan=False, **options)
+    except ValueError:
+        return json.dumps(without_non_finite(obj), ensure_ascii=False, allow_nan=False, **options)
+
+
 def atomic_write_json(path: str, obj: Any) -> None:
-    atomic_write(path, json.dumps(obj, ensure_ascii=False, indent=2).encode("utf-8"))
+    atomic_write(path, dump_json(obj, indent=2).encode("utf-8"))
 
 
 def save_raw(out_dir: Optional[str], source: str, endpoint: str, content: bytes, ext: str = "txt",
@@ -397,7 +453,7 @@ def finish(result: dict, out_dir: Optional[str] = None) -> None:
     if out_dir:
         atomic_write_json(os.path.join(out_dir, "fetch", f"{result['script']}.json"), result)
     force_utf8_stdio()
-    sys.stdout.write(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+    sys.stdout.write(dump_json(result, indent=2) + "\n")
     sys.exit({"ok": 0, "partial": 2}.get(status, 3))
 
 
@@ -460,12 +516,14 @@ def parse_symbol_or_exit(symbol: str, script: str, out_dir: Optional[str] = None
 
 
 def to_float(v: Any) -> Optional[float]:
+    """转成数;没有、转不了、不是有限数(pandas 的空格子是 NaN)都是 None = 没取到。"""
     try:
         if v is None or v == "" or v == "--" or v == "-":
             return None
-        return float(v)
+        n = float(v)
     except (TypeError, ValueError):
         return None
+    return n if math.isfinite(n) else None
 
 
 class quiet_stdout:

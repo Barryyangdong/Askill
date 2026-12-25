@@ -8,9 +8,9 @@ import "../src/finance/register.ts";
 import "../src/finance/register_tasks.ts";
 import { ServiceError, type ServiceContext } from "../src/service.ts";
 import type { MarketQuote } from "../src/finance/shortline/market_scan.ts";
-import {
+import { boardLadders, wantSettledLadder,
   PROJECT_MIN_PROGRESS, ROLE_EARLY, ROLE_TOP, breadthBins, progressAt, rankLists, resetWatchBoard, settleWatchBoard, shortlineWatchBoard,
-  shortlineWatchBoardAct, speedBase, themeColumns, vanePicks, vaneThemes, volumeRead, type LadderLevelIn, type LadderStockIn, type MinutePoint,
+  shortlineWatchBoardAct, speedBase, themeColumns, themeLists, vanePicks, vaneThemes, volumeRead, type LadderLevelIn, type LadderStockIn, type MinutePoint,
 } from "../src/finance/shortline/watch_board.ts";
 import type { WQuote } from "../src/finance/shortline/watch.ts";
 import { listViews } from "../src/views.ts";
@@ -93,6 +93,18 @@ test("题材涨停：一只票多个原因各算一次；栏按涨停家数排�
   assert.deepEqual(cols[2]!.stocks.map((s) => s.first_seal), [null]);
   assert.deepEqual(themeColumns(LEVELS, null, new Map()).map((c) => c.limit_down), [null, null, null], "昨日原因没取到：跌停只数是不知道，不是 0");
   assert.deepEqual(themeColumns(LEVELS, prevTags, new Map(), 2).map((c) => c.tag), ["算力", "机器人"]);
+});
+
+test("题材涨停：凑不成两只的涨停股也都在：各带自己的原因，板数高的在前；没写原因的也列；写明凑成两只以上的题材一共几个", () => {
+  const lone = [{ boards: 4, stocks: [stock("002101", 4, "092500", ["低空经济", "创新基金"])] }, ...LEVELS, { boards: 1, stocks: [stock("600868", 1, "093002", [])] }];
+  const got = themeLists(lone, null, new Map([["002101", 10.01]]));
+  assert.deepEqual([got.groups, got.solo.map((s) => [s.code, s.boards, s.reason, s.pct])], [2, [["002101", 4, "低空经济、创新基金", 10.01], ["600868", 1, "", null], ["600005", 1, "固态电池", null]]]);
+  const seen = new Set([...got.themes.filter((c) => c.limit_up >= 2).flatMap((c) => c.stocks.map((s) => s.code)), ...got.solo.map((s) => s.code)]);
+  assert.equal(seen.size, lone.flatMap((lv) => lv.stocks).length, "写着涨停几只，就列得到几只");
+  // 题材多的日子：排在第 11 个以后的题材没有栏，它的票也不能丢
+  const many = [{ boards: 1, stocks: Array.from({ length: 24 }, (_, i) => stock(`6010${String(i).padStart(2, "0")}`, 1, "100000", [`题材${String(i >> 1).padStart(2, "0")}`])) }];
+  const hot = themeLists(many, null, new Map());
+  assert.deepEqual([hot.themes.length, hot.groups, hot.solo.length], [10, 12, 4]);
 });
 
 // ---------------------------------------------------------------- 综合排名
@@ -304,6 +316,117 @@ test("取不到：旧数据留着并标原因；从没取到过就只写原因�
     const b = await step("10:00:40");
     assert.ok(b.breadth.data, "上一次的分布留着");
     assert.deepEqual([b.breadth.stale, b.breadth.reason], [true, "这次没取到：东财涨跌分布超时"]);
+  } finally { clean(ctx); }
+});
+
+const noReasons = (env: ReturnType<typeof ladderEnv>, note: string) => {
+  const res = env.extra.result;
+  return { ...env, status: "partial", extra: { result: { ...res, ladder: { ...res.ladder, levels: res.ladder.levels.map((lv) => ({ ...lv, stocks: lv.stocks.map((s) => ({ ...s, tags: [] })) })), reason_available: false, reason_covered: 0, reason_note: note } } } };
+};
+const boardsOf = (d: { levels: LadderLevelIn[] } | null) => d?.levels.flatMap((lv) => lv.stocks.map((s) => [s.code, s.boards])) ?? null;
+
+test("开盘头十分钟同花顺还没写涨停原因：今天的板数照给，题材涨停写明还没写；写出来就补上；后来断一次先用之前取到的", async () => {
+  const ctx = tmpCtx();
+  let mode: "unwritten" | "ok" | "broken" = "unwritten";
+  const NEW = stock("600099", 1, "101500", ["算力"]);
+  const w = world({ cn_shortline_board_ladder: (r: { args?: Record<string, unknown> }) => (r.args!.date !== DAY ? ladderEnv(String(r.args!.date), PREV_LEVELS, true)
+    : mode === "unwritten" ? noReasons(ladderEnv(DAY, LEVELS, false), `来源：同花顺涨停揭秘 ${DAY}；原因覆盖 0/14 只；按封板时间核对是这一天的`)
+      : mode === "ok" ? ladderEnv(DAY, LEVELS, false)
+        : noReasons(ladderEnv(DAY, [...LEVELS, { boards: 1, stocks: [NEW] }], false), "同花顺涨停揭秘：HTTPSConnectionPool(host='data.10jqka.com.cn', port=443): Read timed out.")) });
+  try {
+    const step = async (hms: string) => { await shortlineWatchBoardAct(ctx, { action: "poll" }, signal, w.deps(sh(hms))); await settleWatchBoard(ctx); return shortlineWatchBoard(ctx, false, signal, w.deps(sh(hms))); };
+    const a = await step("09:31:00");
+    const want = boardsOf({ levels: LEVELS });
+    assert.deepEqual(boardsOf(boardLadders(ctx).today), want, "板数、首封时间不等涨停原因");
+    assert.deepEqual([a.themes.data!.total_limit_up, a.themes.data!.reason_covered, a.themes.data!.themes, a.themes.data!.reason_note], [5, 0, [], ""]);
+    assert.match(a.themes.data!.no_reason!, /还没写今天的涨停原因.*9:40 前后有第一批/);
+    assert.deepEqual(a.themes.data!.by_boards!.map((c) => [c.tag, c.stocks.map((s) => s.code)]), [["3 板", ["600003"]], ["2 板", ["000002"]], ["首板", ["600004", "300001", "600005"]]], "先按板数分栏，栏内按首封时间");
+    mode = "ok";
+    const b = await step("09:41:00");
+    assert.deepEqual(b.themes.data!.themes.map((c) => c.tag), ["算力", "机器人", "固态电池"]);
+    assert.deepEqual([b.themes.data!.no_reason, b.themes.data!.by_boards], [undefined, undefined]);
+    mode = "broken";
+    const c = await step("10:16:00");
+    assert.deepEqual(c.themes.data!.themes.map((x) => [x.tag, x.limit_up]), b.themes.data!.themes.map((x) => [x.tag, x.limit_up]), "之前取到的原因还在");
+    assert.match(c.themes.data!.reason_note, /这次没取到，先用之前取到的/);
+    assert.ok(boardsOf(boardLadders(ctx).today)!.some(([code]) => code === "600099"), "新涨停的票照样有板数");
+  } finally { clean(ctx); }
+});
+
+test("往日梯队没有涨停原因：板数先留着（龙头池用得上），只为板数不再重取；要按原因分题材的下次照取", async () => {
+  const ctx = tmpCtx();
+  let ok = false;
+  const w = world({ cn_shortline_board_ladder: (r: { args?: Record<string, unknown> }) => (r.args!.date === DAY ? ladderEnv(DAY, LEVELS, false)
+    : ok ? ladderEnv(String(r.args!.date), PREV_LEVELS, true) : noReasons(ladderEnv(String(r.args!.date), PREV_LEVELS, true), "同花顺涨停揭秘：Read timed out.")) });
+  try {
+    const step = async (hms: string) => { await shortlineWatchBoardAct(ctx, { action: "poll" }, signal, w.deps(sh(hms))); await settleWatchBoard(ctx); return shortlineWatchBoard(ctx, false, signal, w.deps(sh(hms))); };
+    const prevCalls = () => w.calls.filter((c) => c.endpoint === "cn_shortline_board_ladder" && c.args!.date === PREV).length;
+    const a = await step("10:00:00");
+    assert.deepEqual(boardsOf(boardLadders(ctx).get(PREV)), boardsOf({ levels: PREV_LEVELS }));
+    assert.match(a.vane.reason!, /涨停原因没取到/, "昨日风向标按原因分题材，照样写没取到");
+    const n = prevCalls();
+    wantSettledLadder(ctx, PREV, w.deps(sh("10:00:05")).fetch);
+    assert.equal(prevCalls(), n, "板数已经有了，不为它再取");
+    ok = true;
+    const b = await step("10:00:40");
+    assert.ok(prevCalls() > n);
+    assert.equal(b.vane.data!.themes[0]!.tag, "算力");
+  } finally { clean(ctx); }
+});
+
+test("午休时板数有了、涨停原因还缺：先用着，半分钟后就再取，取齐了回到 5 分钟一次", async () => {
+  const ctx = tmpCtx();
+  let ok = false;
+  const w = world({ cn_shortline_board_ladder: (r: { args?: Record<string, unknown> }) => (r.args!.date !== DAY ? ladderEnv(String(r.args!.date), PREV_LEVELS, true)
+    : ok ? ladderEnv(DAY, LEVELS, false) : noReasons(ladderEnv(DAY, LEVELS, false), "同花顺涨停揭秘：Read timed out.")) });
+  try {
+    const today = () => w.calls.filter((c) => c.endpoint === "cn_shortline_board_ladder" && c.args!.date === DAY).length;
+    const step = async (hms: string) => { await shortlineWatchBoardAct(ctx, { action: "poll" }, signal, w.deps(sh(hms))); await settleWatchBoard(ctx); return [today(), (await shortlineWatchBoard(ctx, false, signal, w.deps(sh(hms)))).themes.data!.themes.length]; };
+    assert.deepEqual(await step("11:40:00"), [1, 0]);
+    ok = true;
+    assert.deepEqual(await step("11:40:31"), [2, 3]);
+    assert.deepEqual(await step("11:44:00"), [2, 3]);
+    assert.deepEqual(await step("11:45:32"), [3, 3]);
+  } finally { clean(ctx); }
+});
+
+test("午休、收盘后隔得久的块：断一次半分钟后就再试，不等满 5 分钟；取到以后回到平常的间隔", async () => {
+  const ctx = tmpCtx();
+  let broken = true;
+  const w = world({ cn_shortline_board_ladder: (r: { args?: Record<string, unknown> }) => { if (broken) throw new Error("RuntimeError: 超时"); return r.args!.date === DAY ? ladderEnv(DAY, LEVELS, false) : ladderEnv(String(r.args!.date), PREV_LEVELS, true); } });
+  try {
+    const today = () => w.calls.filter((c) => c.endpoint === "cn_shortline_board_ladder" && c.args!.date === DAY).length;
+    const step = async (hms: string) => { await shortlineWatchBoardAct(ctx, { action: "poll" }, signal, w.deps(sh(hms))); await settleWatchBoard(ctx); return today(); };
+    assert.equal(await step("11:40:00"), 1);
+    assert.equal(await step("11:40:20"), 1);
+    assert.equal(await step("11:40:31"), 2, "头一次没取到，30 秒后再试");
+    assert.equal(await step("11:41:10"), 2, "再没取到，隔 1 分钟");
+    broken = false;
+    assert.equal(await step("11:41:32"), 3);
+    assert.equal(await step("11:45:00"), 3, "取到了，回到午休 5 分钟一次");
+    assert.equal(await step("11:46:33"), 4);
+  } finally { clean(ctx); }
+});
+
+test("收盘后头几分钟接着约一分钟取一次：涨跌家数、风向标换上撮合出来的收盘价，不用存着的旧报价；15:08 起才 10 分钟一次", async () => {
+  const ctx = tmpCtx(), w = world();
+  try {
+    const quotes = () => w.calls.filter((c) => c.endpoint === "tx_quotes_batch");
+    const step = async (hms: string) => {
+      const v = await shortlineWatchBoardAct(ctx, { action: "poll" }, signal, w.deps(sh(hms)));
+      await settleWatchBoard(ctx);
+      return [w.count("em_market_breadth"), quotes().length, v.poll_ms];
+    };
+    const fresh = () => (quotes().at(-1)!.consistency as { mode?: string } | undefined)?.mode;
+    await step("14:59:40");
+    assert.deepEqual((await step("14:59:59")).slice(0, 2), [1, 2], "风向标盘中 15 秒一次");
+    assert.deepEqual(await step("15:00:46"), [2, 3, 60_000], "原来要等到 15:09 以后");
+    assert.equal(fresh(), "fresh", "存着的报价最多会旧 5 分钟，这时候不能用");
+    assert.deepEqual((await step("15:01:10")).slice(0, 2), [2, 3]);
+    assert.deepEqual((await step("15:07:40")).slice(0, 2), [3, 4]);
+    assert.deepEqual(await step("15:09:00"), [3, 4, 120_000], "收盘价齐了，放慢");
+    assert.deepEqual((await step("15:17:41")).slice(0, 2), [4, 5]);
+    assert.equal(fresh(), undefined);
   } finally { clean(ctx); }
 });
 

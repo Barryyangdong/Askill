@@ -8,6 +8,7 @@ import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { toneOf, type FunnelItem, type RunRecord, type SamplePage, type TacticFunnel, type TacticReport, type TacticSample, type TacticStats } from "@/lib/tactics";
 import { EChart } from "@/components/ui/EChart";
+import { InfoButton } from "@/components/ui/InfoButton";
 import { Notice } from "@/components/ui/Notice";
 import { Panel } from "@/components/ui/Panel";
 import { Switch } from "@/components/ui/Switch";
@@ -183,7 +184,7 @@ export function StatsGrid({ stats, deltas, meta, title = "统计", clustered = f
   const cells = statCells(stats, clustered);
   return (
     <section className="panel min-w-0" aria-label="统计">
-      <header className="flex h-8 items-center gap-2 border-b border-line px-3"><h3 className="text-body font-semibold text-1">{title}</h3>{meta && <span className="min-w-0 truncate text-caption text-3">{meta}</span>}</header>
+      <header className="flex h-8 items-center gap-2 border-b border-line px-3"><h3 className="text-body font-semibold text-1">{title}</h3><ReadingNotes cells={cells} />{meta && <span className="min-w-0 truncate text-caption text-3">{meta}</span>}</header>
       {stats.low_sample && stats.n > 0 && <Notice className="px-3 pt-2 text-caption text-2">{stats.low_sample_reason ?? "样本不足 20 笔，均值类读数不显示"}</Notice>}
       <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5">
         {cells.map((c) => {
@@ -207,13 +208,20 @@ export function StatsGrid({ stats, deltas, meta, title = "统计", clustered = f
   );
 }
 
+/** 各格怎么算：悬停才有的提示在手机上看不到，收进标题旁的说明按钮里，点开逐条列出 */
+export function ReadingNotes({ cells, label = "各读数怎么算" }: { cells: readonly { key: string; label: string; hint?: string }[]; label?: string }) {
+  const noted = cells.filter((c) => c.hint);
+  if (!noted.length) return null;
+  return <InfoButton label={label} described>{noted.map((c, i) => <span key={c.key} className={cn("block", i > 0 && "mt-1.5")}><b>{c.label}</b>：{c.hint}</span>)}</InfoButton>;
+}
+
 // ------------------------------------------------------------------ 档位
 
 export function StatCellTd({ stats, k }: { stats: TacticStats; k: Parameters<typeof statText>[1] }) {
   const c = statCells(stats).find((x) => x.key === k)!;
   // 没算出来的原因可能是一整句：表格里只占一格的宽度，全文放在悬停里
   if (c.missing && c.text.length > 10) return <td className={cn(TD, "text-3")} title={c.text}><span className="inline-block max-w-[5rem] truncate align-bottom">{c.text}</span></td>;
-  return <td className={cn(TD, c.missing ? "text-3" : c.signed ? toneOf(c.value) : "text-1")}>{c.text}</td>;
+  return <td className={cn(TD, c.missing ? "text-3" : c.signed ? toneOf(c.value) : "text-1")} title={c.missing ? c.hint : undefined}>{c.text}</td>;
 }
 
 const TIER_KEYS: StatKey[] = ["win_rate", "profit_loss_ratio", "avg_return", "median_return", "avg_excess", "max_gain", "max_loss"];

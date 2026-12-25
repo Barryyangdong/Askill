@@ -299,6 +299,32 @@ test("超时与不可修复的取数契约同时出现，不继续后续阶段",
   } finally { fs.rmSync(repo, { recursive: true, force: true }); }
 });
 
+for (const [kind, spoil] of [
+  ["读不出来", (text: string) => text.replace(/"value": [^,]+/, '"value": NaN')],
+  ["不合契约", (text: string) => text.replace(/"fetched_at": "[^"]+"/, '"fetched_at": 123')],
+] as const) test(`取数文件坏了(${kind})：当前阶段不补跑，后面的阶段也不再跑`, async () => {
+  const repo = tmpRepo();
+  const cfg = makeConfig({ symbol: "300308", repoRoot: repo, runId: "broken-fetch", endpointScope: "core", maxRetries: 2 });
+  const runner = new FakeRunner(goodAgent, cfg);
+  const fetcher: FetchExecutor = async (...args) => {
+    const ledger = await fakeFetch()(...args);
+    if (args[1] !== "financials") return ledger;
+    const file = path.join(cfg.runDir, "fetch/fetch_financials.json");
+    fs.writeFileSync(file, spoil(fs.readFileSync(file, "utf8")));
+    ledger.fetch_financials.sha256 = sha256File(file);
+    return ledger;
+  };
+  try {
+    const result = await runResearch(cfg, deps(runner, fetcher));
+    assert.deepEqual(runner.calls.map(c => c.stage), ["profile", "financials"]);
+    assert.deepEqual(result.manifest.stages.map(s => s.status), ["complete", "failed"]);
+    assert.equal(result.status, "failed");
+    assert.equal(result.manifest.failure_code, undefined, "不是模型那边的错,不冒充执行失败");
+    assert.ok(runner.logs.some(l => l.stage === "financials" && l.type === "research.execution_stopped"));
+    assert.deepEqual(validateManifest(result.manifest), []);
+  } finally { fs.rmSync(repo, { recursive: true, force: true }); }
+});
+
 test("一次超时后成功恢复，继续后续阶段且不残留失败标签", async () => {
   const repo = tmpRepo();
   const cfg = makeConfig({ symbol: "300308", repoRoot: repo, runId: "recovered-timeout", endpointScope: "core", maxRetries: 1 });

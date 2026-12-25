@@ -5,10 +5,10 @@
   "extra_records": 0,
   "labels": {
    "fees": {
-    "commission_rate": "佣金费率(双向)",
-    "commission_min": "单笔佣金最低(元)",
-    "stamp_tax_rate": "印花税(仅卖出)",
-    "transfer_fee_rate": "过户费(双向)"
+    "commission_rate": "佣金费率（双向）",
+    "commission_min": "单笔佣金最低（元）",
+    "stamp_tax_rate": "印花税（仅卖出）",
+    "transfer_fee_rate": "过户费（双向）"
    },
    "rules": {
     "max_loss_per_trade_pct": "单笔最大亏损",
@@ -650,7 +650,7 @@
     "worst": -7.6
    },
    {
-    "key": "持有2天",
+    "key": "2–3 天",
     "count": 1,
     "scored": 1,
     "money_scored": 1,
@@ -784,7 +784,7 @@
     "date_from": "2026-09-03",
     "date_to": "2026-09-11"
    },
-   "note": "10 笔看状态、20 笔看节奏、50 笔看打法是否还成立。终身统计会把最近的退化藏起来 —— 前面赚够了,最近一直亏,终身数字照样漂亮。"
+   "note": "10 笔看状态、20 笔看节奏、50 笔看打法是否还成立。终身统计会把最近的退化藏起来 —— 前面赚够了，最近一直亏，终身数字照样漂亮。"
   },
   "discipline": {
    "available": true,
@@ -812,7 +812,7 @@
     "planned_only_net": 984.29,
     "cost_of_indiscipline": -3040
    },
-   "note": "「计划外」要你自己在记录时标 —— 没标的归到未标注,不猜。这不是市场分析,是你自己的行为统计。"
+   "note": "「计划外」要你自己在记录时标 —— 没标的归到未标注，不猜。这不是市场分析，是你自己的行为统计。"
   },
   "violations": {
    "available": true,
@@ -827,7 +827,7 @@
    "is_default_rules": true,
    "rule_status": {
     "max_loss_per_day_pct": "checked",
-    "max_positions": "unavailable:有没有成交明细的补记(缺买入、卖出日期),未能完整核对历史持仓上限;已确认的超限仍展示,结果可能漏计",
+    "max_positions": "unavailable:有没有成交明细的补记（缺买入、卖出日期），未能完整核对历史持仓上限；已确认的超限仍展示，结果可能漏计",
     "max_trades_per_day": "checked",
     "max_loss_per_trade_pct": "checked",
     "max_unplanned_ratio": "checked",
@@ -851,7 +851,7 @@
      "label": "计划外交易占比上限",
      "limit": 0.2,
      "actual": 1,
-     "detail": "2026-09-10 计划外 1/1 笔"
+     "detail": "计划外 1/1 笔"
     }
    ],
    "violation_count": 2,
@@ -916,7 +916,7 @@
   "over_per_trade_limit": [],
   "equity_base_hint": null,
   "over_position_limit": null,
-  "unbounded_note": "另有 1 笔没写计划止损、占用本金 4,500 元,最坏情况无从估计 —— 它们没算进上面的总在险,所以那个数是下限。"
+  "unbounded_note": "另有 1 笔没写计划止损、占用本金 4,500 元，最坏情况无从估计 —— 它们没算进上面的总在险，所以那个数是下限。"
  },
  "inbox": {
   "available": true,
@@ -933,7 +933,7 @@
     "flags": [
      {
       "key": "no_stop",
-      "text": "还在手上,但没写计划止损 —— 最坏情况无从估计"
+      "text": "还在手上，但没写计划止损 —— 最坏情况无从估计"
      }
     ]
    },
@@ -949,7 +949,7 @@
     "flags": [
      {
       "key": "over_loss_limit",
-      "text": "亏 -7.6%,超过你自己写的单笔上限 5%"
+      "text": "亏 -7.6%，超过你自己写的单笔上限 5%"
      },
      {
       "key": "unplanned",
@@ -975,7 +975,7 @@
   "excursion_available": false,
   "excursion_skipped": 2,
   "excursion_hint": "2 笔的行情还没缓存,扛大幅浮亏 / 没吃到行情这两类判定暂时跳过了 —— 打开「复查」里的最大浮盈浮亏会把行情存下来,之后刷新这里就有了。",
-  "note": "判定基准全部来自你自己:仓位大不大、持有久不久是相对你自己的中位数,亏损上限用的是你写下的规矩。这里只说哪里不寻常,不说该怎么做。"
+  "note": "判定基准全部来自你自己：仓位大不大、持有久不久是相对你自己的中位数，亏损上限用的是你写下的规矩。这里只说哪里不寻常，不说该怎么做。"
  },
  "modes": {
   "available": true,

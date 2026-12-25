@@ -120,6 +120,56 @@ class TestReadings:
         assert d["status"] == "partial" and {m["field"] for m in d["missing"]} >= {"break_board_count", "limit_down_count", "seal_rate"}
 
 
+class TestNames:
+    """家数后面是哪几只:和家数是同一次取到的。"""
+
+    @staticmethod
+    def _rows(monkeypatch, zt=(), zb=(), dt=(), prev=()):
+        _setup(monkeypatch, zt=[_zt("600001"), *zt], prev_zt=list(prev) or None)
+        side = {"zb": zb, "dt": dt}
+
+        def pool(kind, d):
+            if side[kind] is None:
+                raise RuntimeError("HTTP 502")
+            return list(side[kind])
+        monkeypatch.setattr(S, "pool", pool)
+        return L.build_live()
+
+    @staticmethod
+    def _row(code, ret, sector="", **kw):
+        return {"code": code, "name": f"股{code}", "ret": ret, "sector": sector, **kw}
+
+    def test_broken_high_boards_first_then_by_change(self, monkeypatch):
+        prev = [_zt("600012", 1), _zt("600013", 3), _zt("600099", 5)]
+        r = self._rows(monkeypatch, prev=prev, zb=[self._row("600010", -1.234, "电池", broken_times=1), self._row("600011", 7.016, None, broken_times=3),
+                                                   self._row("600012", -6.0, "电池", broken_times=2), self._row("600013", 2.0, "钢铁", broken_times=None)])
+        n = r["names"]["broken"]
+        assert [(x["code"], x["boards"], x["times"], x["ret"]) for x in n["rows"]] == [
+            ("600013", 3, None, 2.0), ("600012", 1, 2, -6.0), ("600011", None, 3, 7.02), ("600010", None, 1, -1.23)], "昨天几板的排前面,其余按涨跌幅"
+        assert (n["total"], n["prev_limit"], n["sectors"]) == (4, 2, [{"name": "电池", "count": 2}]), "只有一只的行业不写"
+        assert n["total"] == r["live"]["broken"]
+
+    def test_limit_down_groups_by_sector(self, monkeypatch):
+        dt = [self._row("600020", -10.0, "钢铁", consec_dt=1), self._row("600021", -9.9, "电池", consec_dt=1), self._row("600022", -10.1, "电池", consec_dt=3),
+              self._row("600023", -20.0, "银行", consec_dt=1)]
+        n = self._rows(monkeypatch, prev=[_zt("600023", 2)], dt=dt)["names"]["limit_down"]
+        assert [x["code"] for x in n["rows"]] == ["600023", "600022", "600021", "600020"], "昨天 2 板的在最前;同一个行业挨着,连着跌停天数多的在前"
+        assert (n["total"], n["prev_limit"]) == (4, 1)
+
+    def test_consec_uses_today_boards(self, monkeypatch):
+        n = self._rows(monkeypatch, zt=[{**_zt("600002", 2), "ret": 10.0, "sector": "电池"}, {**_zt("600003", 4), "ret": 9.98, "sector": "电池"}])["names"]["consec"]
+        assert [(x["code"], x["boards"], x["times"]) for x in n["rows"]] == [("600003", 4, None), ("600002", 2, None)], "首板不进连板名单"
+        assert (n["total"], n["prev_limit"]) == (2, None)
+
+    def test_missing_pool_is_none_and_long_list_is_cut(self, monkeypatch):
+        r = self._rows(monkeypatch, zb=None, dt=[self._row(f"60{i:04d}", -10.0, "电池", consec_dt=1) for i in range(L.NAMES_MAX + 40)])
+        n = r["names"]
+        assert n["broken"] is None, "炸板池没取到不当 0 只"
+        assert len(n["limit_down"]["rows"]) == L.NAMES_MAX and n["limit_down"]["total"] == L.NAMES_MAX + 40 == r["live"]["limit_down"]
+        assert n["limit_down"]["sectors"] == [{"name": "电池", "count": L.NAMES_MAX + 40}], "行业按全部只数"
+        assert n["limit_down"]["prev_limit"] is None, "昨日涨停池没取到,不写成 0 只"
+
+
 class TestMapper:
     def test_evidence(self, monkeypatch):
         _setup(monkeypatch, zb=("600010",), prev_zt=[_zt("600001"), _zt("600009")], settled=[{"code": "600001", "ret": 3.0}])

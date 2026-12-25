@@ -8,12 +8,13 @@ import { Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { hideIf, maskPrivateText } from "@/lib/privacy";
 import {
-  boardText, maskJournalText, money, moneySigned, pctSigned, priceText, rowState, sharesText, tone, withDividends,
+  boardText, holdText, maskJournalText, money, moneySigned, pctSigned, priceText, rowState, sharesText, tone, withDividends,
   type EnvRow, type EnvView, type EpisodeFill, type JournalRow, type JournalView,
 } from "@/lib/journal";
 import { Tile, Tiles } from "./bits";
 import { EnvCell } from "./cells";
 import { AppendFill, ManualEditor, TagEditor, type Act } from "./forms";
+import { CodeThen } from "@/components/CodeThen";
 import type { Load } from "./useJournal";
 
 type Ready = Extract<JournalView, { available: true }>;
@@ -64,6 +65,7 @@ export function TradeDetail({ r, v, env, hide, act, onDone }: { r: JournalRow; v
       <div className="flex flex-wrap items-baseline gap-2">
         <b className="text-title font-semibold text-1">{r.name || r.symbol}</b>
         {r.name && r.name !== r.symbol && <span className="font-mono text-3">{r.symbol}</span>}
+        <CodeThen code={r.symbol} day={r.date} />
         <span className={cn("num text-metric font-medium", tone(r.pnl_pct))}>{pctSigned(r.pnl_pct)}</span>
         <span className="text-3">{state === "manual" ? "补记 · 没有成交明细" : state === "open" ? "还没卖完" : "已卖完"}</span>
       </div>
@@ -73,7 +75,7 @@ export function TradeDetail({ r, v, env, hide, act, onDone }: { r: JournalRow; v
           <Tile k={ep.closed ? "净盈亏（元）" : "已卖部分（元）"} v={hideIf(hide, moneySigned(ep.realized_pnl))} cls={tone(ep.realized_pnl)}
             sub={ep.gross_pnl !== null && ep.fees !== null ? <>毛 {hideIf(hide, moneySigned(ep.gross_pnl))} − 费 {hideIf(hide, money(ep.fees))}{ep.fees_are_estimated ? "（估）" : ""}</> : undefined} />
           <Tile k="最多占用（元）" v={hideIf(hide, money(ep.amount))} sub="不含费用" />
-          <Tile k="持有" v={ep.hold_days === null ? "—" : `${ep.hold_days} 天`} sub={ep.closed ? `${ep.first_buy} → ${ep.last_sell}` : `${ep.first_buy} 起`} />
+          <Tile k="持有" v={ep.hold_days === null ? "—" : holdText(ep.hold_days)} sub={ep.closed ? `${ep.first_buy} → ${ep.last_sell}` : `${ep.first_buy} 起`} />
           {!ep.closed && <Tile k="还剩（股）" v={hideIf(hide, sharesText(ep.open_shares))} />}
         </Tiles>
       )}

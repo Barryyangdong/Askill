@@ -24,7 +24,7 @@ import { readAiRuntime } from '@/lib/llmStore';
 import { hallLocation, type SourceSeg } from '@/lib/mentorHall';
 import { roomHref, roomTab, worldApi, type Hall as HallData, type HallMentor, type RoomTab } from '@/lib/mentorWorld';
 import { queryKeys } from '@/lib/query/keys';
-import { mentorHallQuery } from '@/lib/query/shared';
+import { useMentorHall } from '@/lib/query/shared';
 import { useRead } from '@/lib/query/useRead';
 import './mentorDesk.css';
 import './mentorHall.css';
@@ -76,7 +76,7 @@ function PersonaRoom({ who, hall }: { who: HallMentor; hall: HallData }) {
 }
 
 export function Distillation() {
-  const read = useRead(mentorHallQuery.queryKey, signal => worldApi.hall(signal), { staleTime: mentorHallQuery.staleTime, fallbackError: '大厅没读到' });
+  const read = useMentorHall({ fallbackError: '大厅没读到' });
   const [params, setParams] = useSearchParams(), hall = read.data, id = params.get('mentor') ?? '', stock = params.get('stock') ?? '';
   if (!hall) return <DataState loading={!read.error} error={read.error} onRetry={read.retry} skeleton="text" rows={6}/>;
   if (/^\d{6}$/.test(stock)) return <StockTable key={stock} symbol={stock} hall={hall}/>;

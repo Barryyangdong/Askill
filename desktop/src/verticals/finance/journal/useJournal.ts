@@ -4,9 +4,11 @@
  * 🔴 这些数据只给界面,不登记 AI 页面上下文;查询键在 `own` 下,不做本机快照。
  */
 import { useCallback, useRef } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, backend } from "@/lib/backend";
 import type { JournalView } from "@/lib/journal";
+import { noteStale, staleRefetch } from "@/lib/query/cached";
+import { pollEvery } from "@/lib/query/pollRules";
 import { queryKeys } from "@/lib/query/keys";
 import { serialQueue } from "@/lib/serialQueue";
 
@@ -62,13 +64,26 @@ export function useJournal() {
   return { st, staleWhy, busy: read.isFetching, revision, reload, act };
 }
 
+/** 慢视图的查询:本机服务先给手上有的、后台补缺的(stale),补齐前过几秒再取 */
+export const journalExtraQuery = <T>(id: ExtraId) => {
+  const queryKey = extraKey(id), hash = hashKey(queryKey);
+  return {
+    queryKey,
+    queryFn: async ({ signal }: { signal: AbortSignal }) => {
+      const value = await backend.journalExtra<T>(id, signal);
+      noteStale(hash, value);
+      return value;
+    },
+    staleTime: Infinity,
+    refetchInterval: pollEvery<unknown>((q) => staleRefetch(q)),
+  };
+};
+
 /** 慢视图:主视图换过或点了刷新就重取;取的时候旧结果先留着(不闪成「加载中」) */
 export function useJournalExtra<T>(id: ExtraId, revision: number, enabled: boolean) {
   const read = useQuery({
-    queryKey: extraKey(id),
-    queryFn: ({ signal }) => backend.journalExtra<T>(id, signal),
+    ...journalExtraQuery<T>(id),
     enabled: enabled && revision > 0,
-    staleTime: Infinity,
   });
   // 最近一次没取到就报没取到(和以前一样)
   const st: Load<T> = read.isError && read.errorUpdatedAt >= read.dataUpdatedAt ? { state: "failed", why: errText(read.error) }

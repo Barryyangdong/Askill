@@ -40,7 +40,11 @@ test("复核日按所选市场公告跳过长假，缺失年份不按工作日�
   assert.equal(observationDueDay("2026-09-30", "HK", 1), "2026-10-02");
   assert.equal(observationDueDay("2026-12-23", "HK", 1), "2026-12-24", "半日市仍能复核");
   assert.equal(observationDueDay("2026-12-31", "US", 1), "2027-01-04");
-  assert.equal(observationDueDay("2026-12-31", "CN", 1), null);
+  // 跨年:2027 年的安排上交所 2026-12-23 已公布,「5 / 20 个交易日后」在年底照样能点
+  assert.equal(observationDueDay("2026-12-25", "CN", 5), "2027-01-04");
+  assert.equal(observationDueDay("2026-12-25", "CN", 20), "2027-01-25");
+  assert.equal(observationDueDay("2027-02-04", "CN", 1), "2027-02-15", "跳过春节");
+  assert.equal(observationDueDay("2027-12-31", "CN", 1), null);
   assert.equal(observationDueDay("2026-12-01", null, 1), null);
   assert.equal(observationDueDay("2026-02-30", "CN", 1), null);
 });

@@ -24,6 +24,8 @@ export interface TileDef<C = TileContext> {
   row: string;
   bare?: boolean;
   flush?: boolean;
+  /** 一屏看全：正文不出滚动条，放不下的写明「还有 N 行」并能点开（fitRows.tsx、PanelFrame.tsx） */
+  fit?: boolean;
   chart?: ChartFit;
   className?: string;
   meta?: (ctx: C) => ReactNode;

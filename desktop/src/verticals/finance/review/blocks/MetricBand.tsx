@@ -4,7 +4,7 @@
  * 分位：情绪历史给了的直接用后端分位；成交额、跌停用同一算法按近 20 日补算（review/percentile.ts）。
  *
  * 每格独立加载：数值谁先到用谁（整屏那一组 → 今日情绪那几块 → 情绪历史 → 涨跌停序列），不等别的格、也不等别的组。
- * 「较昨日」和分位是后补的（近 5 日 → 近 20 日），没到之前数值照常显示。
+ * 「较昨日」和分位是后补的（近 20 日那一份），没到之前数值照常显示。
  * 一格等了 8 秒还没数：写「比平时慢」并给重试；所有来源都回来了仍没有数：写「没取到」并给重试，不留骨架。
  */
 import { BandTrace } from "./BandTrace";
@@ -28,6 +28,8 @@ interface Cell {
   pending: boolean;
   change?: ReadingChange;
   percentile: number | null;
+  /** 分位、变化和格子里的数不是同一个范围时写明 */
+  scope?: string;
   sub?: ReactNode;
   href?: string;
   trace?: (number | null | undefined)[];
@@ -44,9 +46,9 @@ function BandDelta({ change, waiting }: { change: ReadingChange; waiting: boolea
 }
 
 /** 20 日分位：标签行右侧写数，格子底部一条 2px 细条；两头（≥85% / ≤15%）细条用正文色 */
-function PercentileTag({ p }: { p: number | null }) {
+function PercentileTag({ p, scope }: { p: number | null; scope?: string }) {
   if (p == null) return null;
-  return <span className="num shrink-0 text-micro text-3" title={`近 20 个交易日分位 ${Math.round(p * 100)}%（比这么多比例的日子高或持平）`}>分位 {Math.round(p * 100)}</span>;
+  return <span className="num shrink-0 text-micro text-3" title={`近 20 个交易日分位 ${Math.round(p * 100)}%（比这么多比例的日子高或持平）`}>{scope}分位 {Math.round(p * 100)}</span>;
 }
 function PercentileLine({ p }: { p: number | null }) {
   if (p == null) return null;
@@ -88,7 +90,7 @@ function BandCell({ c, deltaWaiting, onRetry }: { c: Cell; deltaWaiting: boolean
         {c.has
           ? <span className="min-w-0 truncate">{c.change ? <BandDelta change={c.change} waiting={deltaWaiting} /> : c.sub}</span>
           : <span className="flex min-w-0 items-center gap-1.5 text-micro text-3">没取到{retry}</span>}
-        <PercentileTag p={c.percentile} />
+        <PercentileTag p={c.percentile} scope={c.scope} />
       </div>
       <PercentileLine p={c.percentile} />
       {c.has && c.trace && <BandTrace label={c.label} values={c.trace} />}
@@ -130,13 +132,13 @@ export function MetricBand({ data, extra, readings, live = false, showLadderLink
       sub: headline ? <span className="text-2">上涨 {headline.upShare == null ? "—" : `${(headline.upShare * 100).toFixed(1)}%`}{headline.label && <> · <span className="text-1">{headline.label}</span></>}</span> : undefined },
     { key: "amount", label: "成交额", has: amount != null, pending: waitingFor("breadth") || waitingFor("trend"), change: readingChange("amount", r),
       value: <span className="num">{amount == null ? "—" : yiText(amount).replace(" 亿", "")}<span className="ml-0.5 text-caption font-normal text-3">{amount == null ? "" : "亿"}</span></span>,
-      percentile: amountPct,
+      percentile: amountPct, scope: headline?.amount != null ? "沪深两市" : undefined,
       hint: `${headline?.amount != null ? "沪深京三所成交额" : "沪深两市成交额"}；变化和分位按沪深两市成交额算（上证 + 深证综指），盘中没收完不比` },
-    { key: "limitUp", label: "涨停", has: limitUp != null, pending: waitingFor("limits") || extraWaiting || histWaiting || limWaiting, change: readingChange("limitUp", r),
+    { key: "limitUp", label: "涨停", hint: "收盘封住涨停的家数，不含 ST", has: limitUp != null, pending: waitingFor("limits") || extraWaiting || histWaiting || limWaiting, change: readingChange("limitUp", r),
       value: <Num value={limitUp} digits={0} colorBy="up" />, percentile: zt.percentile },
-    { key: "limitDown", label: "跌停", has: limitDown != null, pending: waitingFor("limits") || limWaiting, change: readingChange("limitDown", r),
+    { key: "limitDown", label: "跌停", hint: "收盘封住跌停的家数，不含 ST", has: limitDown != null, pending: waitingFor("limits") || limWaiting, change: readingChange("limitDown", r),
       value: <Num value={limitDown} digits={0} colorBy="down" />, percentile: limitDownPct },
-    { key: "broken", label: "炸板率", hint: "真炸板率 = 炸板未回封 ÷(涨停 + 炸板未回封);封板率 = 涨停 ÷(涨停 + 炸板)", has: broken != null, pending: histWaiting || extraWaiting, change: readingChange("brokenRate", r),
+    { key: "broken", label: "炸板率", hint: "真炸板率 = 炸板未回封 ÷(涨停 + 炸板未回封);封板率 = 涨停 ÷(涨停 + 炸板)；都不含 ST", has: broken != null, pending: histWaiting || extraWaiting, change: readingChange("brokenRate", r),
       value: <Num value={broken == null ? null : broken * 100} digits={1} unit="%" />, percentile: br.percentile },
     { key: "highest", label: "最高连板", has: highest != null, pending: waitingFor("limits") || extraWaiting || histWaiting, href: showLadderLink ? "#review-ladder" : undefined, change: readingChange("highest", r),
       value: <Num value={highest} digits={0} unit=" 板" />, percentile: top.percentile },
@@ -153,7 +155,7 @@ export function MetricBand({ data, extra, readings, live = false, showLadderLink
     }
   }
   const retry = () => { data.onRetryParts(); history.retry(); limits.retry(); };
-  // 「较昨日」来自情绪历史（先 5 日后 20 日）；成交额 / 跌停的前一日在各自序列里，跟着序列走
+  // 「较昨日」来自情绪历史（近 20 日）；成交额 / 跌停的前一日在各自序列里，跟着序列走
   const deltaWaiting = (c: Cell) => c.key === "amount" ? waitingFor("trend") : c.key === "limitDown" ? limWaiting : histWaiting;
 
   return (

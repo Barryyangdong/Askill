@@ -23,6 +23,7 @@ import { readEntry } from "./entry";
 import { mountedScenes, sceneFromSearch, sceneOffset, type BoardRoute } from "./sceneState";
 import { STATS_ROUTE } from "./statsRoute";
 import type { GridScene, TileDef } from "./scenes";
+import { STATS_TILES, TileGaps } from "./statsTiles";
 import { SceneSlide, useSceneShell, type SceneShell } from "./shell";
 import { useImmersiveDay } from "./useImmersiveData";
 
@@ -35,7 +36,13 @@ export interface StatsTileContext {
 const ALL_ON: Record<StatsChapterId, boolean> = { weekly: true, history: true, samples: true, structure: true };
 const TWELVE = "repeat(12, minmax(0, 1fr))";
 
-/** 一个注册表面板在看板格里的画法；每章的缺口与来源挂在这一章的一格底部 */
+/** 看板格里的画法：按一屏看全排（statsTiles.tsx），没单独写的用完整组件；rich = 场景里的大格子 */
+function renderTile(id: string, ctx: StatsTileContext, rich: boolean): ReactNode {
+  const draw = STATS_TILES[id];
+  return draw ? <>{draw(ctx.desk, rich)}{rich && <TileGaps desk={ctx.desk} id={id} />}</> : renderPanel(id, ctx);
+}
+
+/** 放大后的完整面板；每章的缺口与来源挂在这一章的一格底部 */
 function renderPanel(id: string, ctx: StatsTileContext): ReactNode {
   const chapter = GAPS_TILE[id];
   return <>
@@ -57,10 +64,10 @@ function tile(id: string, key = id, at?: { column: string; row: string }): TileD
   return {
     key, title: meta.title, focusId: meta.bare ? null : id, priority: meta.priority,
     column: at?.column ?? `${meta.grid.col} / span ${meta.grid.colSpan}`, row: at?.row ?? `${meta.grid.row} / span ${meta.grid.rowSpan}`,
-    bare: meta.bare, flush: meta.flush,
+    bare: meta.bare, fit: !meta.bare,
     aside: at ? undefined : ctx => tileAside(id, ctx),
     meta: at ? () => STATS_CHAPTERS.find(c => c.id === meta.chapter)!.title : undefined,
-    render: ctx => renderPanel(id, ctx),
+    render: ctx => renderTile(id, ctx, !at),
   };
 }
 
@@ -117,7 +124,8 @@ function Board({ shell, day, td }: { shell: SceneShell; day: string; td: ReturnT
   const tone = conclusion.mood === "hot" ? "strong" : conclusion.mood === "cold" ? "weak" : "neutral";
   return <>
     <ImmersiveTopBar td={td} status={{ settled: true, text: `截至 ${day.slice(5)} 收盘` }} scene={state.scene} items={items} cruising={state.cruising}
-      cruiseKey={`${state.scene}:${state.page}`} fullscreen={shell.fullscreen} pages={pages} page={state.page}
+      cruiseKey={`${state.scene}:${state.page}`} fullscreen={shell.fullscreen} pages={pages} page={state.page} compact={mode === "phone"}
+      onPage={() => dispatch({ type: "page", dir: state.page + 1 < pages ? 1 : -1, pages })}
       scenes={STATS_SCENES} label="历史与统计"
       hints={<><span><kbd>[</kbd> <kbd>]</kbd> 换日</span><span><kbd>←</kbd> <kbd>→</kbd> 场景</span><span><kbd>Enter</kbd> 放大</span><span><kbd>{formatCombo("mod+j")}</kbd> 问 AI</span></>}
       onScene={scene => dispatch({ type: "goto", scene })} onCruise={() => dispatch({ type: "toggleCruise" })}
@@ -152,7 +160,7 @@ export function StatsImmersive() {
       {ready
         ? <Board shell={shell} day={day.day!} td={day.td} />
         : <>
-          <ImmersiveTopBar td={day.td} status={null} scene={state.scene} items={[]} cruising={false} cruiseKey="" fullscreen={fullscreen} pages={1} page={0}
+          <ImmersiveTopBar td={day.td} status={null} scene={state.scene} items={[]} cruising={false} cruiseKey="" fullscreen={fullscreen} pages={1} page={0} compact={mode === "phone"}
             scenes={STATS_SCENES} label="历史与统计"
             onScene={scene => dispatch({ type: "goto", scene })} onCruise={() => {}} onFullscreen={toggleFullscreen} onExit={exit} />
           <main className="imm-stage imm-stage-empty">

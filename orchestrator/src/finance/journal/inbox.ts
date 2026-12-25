@@ -4,7 +4,7 @@
  * ⚠️ 判定基准全部来自用户自己:「仓位偏大」相对他自己的中位仓位,「持有偏久」相对他自己的中位持有天数,
  *    亏损上限用他写下的规矩。不塞行业标准,不排「严重程度」(按日期倒序),不给建议。
  * ⚠️ 最大浮盈浮亏类判定(扛过大幅浮亏、没吃到行情)只用**已缓存**的行情,一次网络请求都不发;
- *    没缓存的笔数如实报出来,提示先去「复查」页打开最大浮盈浮亏把行情存下来。
+ *    没缓存的笔数如实报出来,提示先去「盈亏分析」页打开最大浮盈浮亏把行情存下来。
  * ⛔ 这些数据不进任何 AI 提示词。
  */
 import type { Rules } from "./defs.ts";
@@ -48,18 +48,18 @@ export function buildInbox(rows: readonly JournalRow[], rules: Rules, rulesDefau
   for (const r of recent) {
     const flags: InboxFlag[] = [];
     const lim = rules.max_loss_per_trade_pct, pnl = r.pnl_pct;
-    if (lim && pnl !== null && pnl < -lim) flags.push({ key: "over_loss_limit", text: `亏 ${pyFixed(pnl, 1)}%,超过你自己写的单笔上限 ${g(lim)}%` });
+    if (lim && pnl !== null && pnl < -lim) flags.push({ key: "over_loss_limit", text: `亏 ${pyFixed(pnl, 1)}%，超过${rulesDefault ? `单笔上限 ${g(lim)}%（初值，还没改成你自己的）` : `你自己写的单笔上限 ${g(lim)}%`}` });
     const cap = capOf(r);
-    if (medCap && cap && cap > medCap * DEVIATION_X) flags.push({ key: "oversized", text: `占用 ${money0(cap)} 元,是你中位仓位(${money0(medCap)})的 ${pyFixed(cap / medCap, 1)} 倍` });
+    if (medCap && cap && cap > medCap * DEVIATION_X) flags.push({ key: "oversized", text: `占用 ${money0(cap)} 元，是你中位仓位（${money0(medCap)}）的 ${pyFixed(cap / medCap, 1)} 倍` });
     const hold = r.hold_days;
-    if (medHold !== null && hold !== null && medHold > 0 && hold > medHold * DEVIATION_X) flags.push({ key: "held_long", text: `持有 ${hold} 天,是你中位持有(${g(medHold)} 天)的 ${pyFixed(hold / medHold, 1)} 倍` });
+    if (medHold !== null && hold !== null && medHold > 0 && hold > medHold * DEVIATION_X) flags.push({ key: "held_long", text: `持有 ${hold} 个交易日，是你中位持有（${g(medHold)} 个）的 ${pyFixed(hold / medHold, 1)} 倍` });
     if (r.as_planned === false) flags.push({ key: "unplanned", text: "自己标了「计划外」" });
-    if (r.episode && !r.episode.closed && !r.planned_stop) flags.push({ key: "no_stop", text: "还在手上,但没写计划止损 —— 最坏情况无从估计" });
+    if (r.episode && !r.episode.closed && !r.planned_stop) flags.push({ key: "no_stop", text: "还在手上，但没写计划止损 —— 最坏情况无从估计" });
     const ex = excursions?.get(r.key);
     if (ex) {
-      if (ex.mae_pct <= DEEP_MAE) flags.push({ key: "deep_mae", text: `中途最多浮亏 ${pyFixed(ex.mae_pct, 1)}%(${ex.realized_pct > 0 ? "最后还是赚的" : "最后亏了"})` });
+      if (ex.mae_pct <= DEEP_MAE) flags.push({ key: "deep_mae", text: `中途最多浮亏 ${pyFixed(ex.mae_pct, 1)}%（${ex.realized_pct > 0 ? "最后还是赚的" : "最后亏了"}）` });
       const cr = ex.capture_rate;
-      if (cr !== null && cr < LOW_CAPTURE) flags.push({ key: "low_capture", text: `这段最多能赚 ${pyFixed(ex.mfe_pct, 1)}%,实际落袋 ${pyFixed(ex.realized_pct, 1)}%(吃到 ${pyFixed(cr * 100, 0)}%)${ex.same_day ? ";同日进出,最大浮盈只是上界" : ""}` });
+      if (cr !== null && cr < LOW_CAPTURE) flags.push({ key: "low_capture", text: `这段最多能赚 ${pyFixed(ex.mfe_pct, 1)}%，实际落袋 ${pyFixed(ex.realized_pct, 1)}%（吃到 ${pyFixed(cr * 100, 0)}%）${ex.same_day ? "；同日进出，最大浮盈只是上界" : ""}` });
     }
     if (flags.length) items.push({ key: r.key, date: r.date, symbol: r.symbol, name: r.name, playbook: r.playbook, pnl_pct: pnl, note: r.note, closed: r.episode ? r.episode.closed : true, flags });
   }
@@ -77,7 +77,7 @@ export function buildInbox(rows: readonly JournalRow[], rules: Rules, rulesDefau
     rules_is_default: rulesDefault,
     excursion_available: !!excursions && excursions.size > 0,
     excursion_skipped: excursionSkipped,
-    excursion_hint: excursionSkipped ? `${excursionSkipped} 笔的行情还没缓存,扛大幅浮亏 / 没吃到行情这两类判定暂时跳过了 —— 打开「复查」里的最大浮盈浮亏会把行情存下来,之后刷新这里就有了。` : null,
-    note: "判定基准全部来自你自己:仓位大不大、持有久不久是相对你自己的中位数,亏损上限用的是你写下的规矩。这里只说哪里不寻常,不说该怎么做。",
+    excursion_hint: excursionSkipped ? `${excursionSkipped} 笔的行情还没缓存，扛大幅浮亏 / 没吃到行情这两类判定暂时跳过了 —— 打开「盈亏分析」里的最大浮盈浮亏会把行情存下来，之后刷新这里就有了。` : null,
+    note: `判定基准全部来自你自己：仓位大不大、持有久不久是相对你自己的中位数，亏损上限用的是${rulesDefault ? "初值，还没改成你自己的" : "你写下的规矩"}。这里只说哪里不寻常，不说该怎么做。`,
   };
 }

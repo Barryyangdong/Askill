@@ -92,7 +92,7 @@ test("历史分档保留题材缺口与可用明细五分钟，没有明细时�
   assert.equal(tiers.mock.callCount(), 3);
 });
 
-test("盘面当日与历史共用一份版面；往日也是整屏（服务器按所选日期取，取不到的块各自说明）", async () => {
+test("盘面当日与历史共用一份版面；往日也是整屏（后台按所选日期取，取不到的块各自说明）", async () => {
   await withRenderer(async r => {
     const { MarketOverview } = await r.load("/src/verticals/finance/pages/DailyReview.tsx");
     const { AiPageProvider } = await r.load("/src/core/ai/pageContext.tsx");
@@ -119,17 +119,17 @@ test("盘面当日与历史共用一份版面；往日也是整屏（服务器�
     assert.match(overview, /市场全景/);
     assert.match(overview, /上涨 \/ 下跌/);
     assert.match(overview, /龙虎榜/);
-    assert.match(overview, /全球指数暂无该复盘日的收盘归档/);
-    assert.doesNotMatch(overview, /全球市场快照/);
+    assert.match(overview, /全球市场快照/);
+    assert.doesNotMatch(overview, /归档|海外指数只有最近一天的/);
     assert.doesNotMatch(overview, /让 Agent 复盘|市场解读/);
     const past = textOf(render(MarketOverview, "2026-10-09"));
     assert.match(past, /2026-10-09/);
+    assert.match(past, /海外指数只有最近一天的，这一天没有存/);
     assert.match(past, /涨停行业分布/);
     assert.match(past, /个股涨跌分布/);
     assert.match(past, /行业资金/);
     assert.match(past, /个股成交额前 20/);
-    assert.match(past, /主要指数的中长期位置/, "往日也有中长线背景（服务器按日期截到那一天）");
-    assert.doesNotMatch(past, /全球市场快照/);
+    assert.match(past, /主要指数的中长期位置/, "往日也有中长线背景（后台按日期截到那一天）");
     for (const recentDay of [undefined, "2026-10-16"]) {
       const defaultView = textOf(r.html(() => createElement(MemoryRouter, {},
         createElement(AiPageProvider, {}, createElement(MarketOverview, {recentDay}))), {}));

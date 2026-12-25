@@ -76,6 +76,7 @@ dialog.co-dialog {
   color:hsl(var(--on-accent));background:var(--co-blue);font-weight:600;border-radius:7px;
 }
 .co-button:hover:not(:disabled) {filter:brightness(1.09)}
+.co-button.co-quiet {color:var(--co-text);background:transparent;box-shadow:inset 0 0 0 1px hsl(var(--line-strong))}
 .co-button[aria-expanded=true] {color:var(--co-blue);background:var(--co-tint)}
 .co-pending,.co-roster,.co-record,.co-empty {padding:12px;border-radius:9px;background:hsl(var(--text-2)/.055)}
 .co-pending,.co-record,.co-empty {margin-top:12px}

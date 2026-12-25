@@ -40,6 +40,7 @@
 .mw-places small,.mw-pages small {border-radius:6px; color:var(--mw-brand); background:var(--mw-soft); font-size:12px; padding:0 6px}
 .mw-create {padding:6px 12px; font-weight:500; font-size:14px; white-space:nowrap; border-radius:8px; border:1px solid var(--mw-line); background:var(--mw-surface)}
 .mw-create:hover:enabled {background:var(--mw-soft); color:var(--mw-brand); border-color:var(--mw-brand)}
+.mw-create:disabled {opacity:.45; cursor:not-allowed}
 .mw-layout {display:grid; grid-template-columns:max(210px,25.4%) minmax(0,1fr); gap:17px; align-items:start}
 .mw-layout[hidden] {display:none}
 .mw-shelf,.mw-main {min-width:0}
@@ -50,7 +51,6 @@
 .mw-pages button[aria-pressed=true] {color:var(--mw-brand); font-weight:600}
 .mw-pages button[aria-pressed=true]::after {inset:auto 0 -1px}
 .mw-body .im-bank {position:static}
-.mw-body .im-bank .td-grid {max-height:none}
 .mw-workspace .mw-draft {--td-accent:var(--mw-brand); --td-tint:var(--mw-soft)}
 @container modeworkspace (max-width:850px) {
   .mw-layout {gap:12px; --mw-pad:14px}

@@ -11,7 +11,7 @@ import { usePalette } from "@/components/ui/chartPalette";
 import { backend, num, rows, withSignal } from "@/lib/backend";
 import { parseChartSettings } from "@/lib/chartAnnotations";
 import { useLocalPreference } from "../hooks/useLocalPreference";
-import { cachedQuery, isFinal, snapshotStore } from "@/lib/query/cached";
+import { cachedQuery, isFinal, keepStale, readReply, serverStale, snapshotStore } from "@/lib/query/cached";
 import { queryKeys } from "@/lib/query/keys";
 import { clipOutliers, clipSegments } from "../review/outlier";
 
@@ -40,10 +40,10 @@ export const limitsQuery = cachedQuery<LimitPoint[], string>({
   id: day => day,
   persist: { namespace: "limit-trend", archive: true, limit: 12, project: x => x, valid: x => Array.isArray(x) && x.length > 0 },
   fetch: async (day, { signal, refresh }) => {
-    const result = await withSignal(signal, () => backend.shortlineView<{ date: string; series: LimitPoint[] }>("shortline_limit_trend", { date: day, refresh }));
+    const result = await withSignal(signal, () => backend.shortlineView<{ date: string; series: LimitPoint[]; stale?: boolean }>("shortline_limit_trend", { date: day, refresh }));
     if (result.date !== day) throw new Error("涨跌停趋势返回的日期与所选复盘日不一致。");
     if (isFinal(result)) finalLimits.add(day); else finalLimits.delete(day);
-    return result.series.filter(s => s.date <= day);
+    return keepStale(result, result.series.filter(s => s.date <= day));
   },
   // 保留期以外的日子源站不再给，本机服务定稿时允许它们空着；只看「15 天都非空」的话这类日子永远只算 90 秒
   ttl: (points, day) => finalLimits.has(day) || (points.length === trendDays && points.every(p => p.up !== null && p.down !== null)) ? archiveTtl : 90_000,
@@ -68,19 +68,21 @@ export const minutesQuery = cachedQuery<MinuteView, string>({
     const archived = minuteArchive.peek(day)?.value;
     if (archived && !refresh) return archived;
     try {
-      const { envelope } = await withSignal(signal, () => backend.fetch("cn_review_index_minutes", { args: { date: day }, refresh }));
-      if (!["ok", "partial"].includes(envelope.status) || envelope.extra?.date !== day ||
-          !envelope.evidence.length || envelope.evidence.some(item => item.period !== day)) throw new Error(emptyText);
-      const lookup = new Map(rows(envelope).map(row => [row.key, row.fields]));
-      const points = sessionTimes.map(time => {
-        const fields = lookup.get("minute|" + time);
-        return { price: num(fields?.index_minute_price), amount: num(fields?.index_minute_amount) };
+      const reply = await withSignal(signal, () => backend.fetch("cn_review_index_minutes", { args: { date: day }, refresh }));
+      const view = readReply(reply, ({ envelope }) => {
+        if (!["ok", "partial"].includes(envelope.status) || envelope.extra?.date !== day ||
+            !envelope.evidence.length || envelope.evidence.some(item => item.period !== day)) throw new Error(emptyText);
+        const lookup = new Map(rows(envelope).map(row => [row.key, row.fields]));
+        const points = sessionTimes.map(time => {
+          const fields = lookup.get("minute|" + time);
+          return { price: num(fields?.index_minute_price), amount: num(fields?.index_minute_amount) };
+        });
+        if (!points.some(p => p.price !== null)) throw new Error(emptyText);
+        const complete = envelope.extra.complete === true && points.every(p => p.price !== null && p.amount !== null);
+        return { day, points, baseline: num(lookup.get("baseline")?.index_minute_prev_close), complete };
       });
-      if (!points.some(p => p.price !== null)) throw new Error(emptyText);
-      const complete = envelope.extra.complete === true && points.every(p => p.price !== null && p.amount !== null);
-      const view = { day, points, baseline: num(lookup.get("baseline")?.index_minute_prev_close), complete };
-      if (complete) minuteArchive.save(day, view, Date.now() + archiveTtl);
-      return complete || !archived ? view : archived;
+      if (view.complete) minuteArchive.save(day, view, Date.now() + archiveTtl);
+      return view.complete || !archived ? view : archived;
     } catch (e) {
       if (archived) return archived;
       throw e;
@@ -98,7 +100,9 @@ function useReviewChart<T>(options: ReturnType<typeof limitsQuery.options> | Ret
   return {
     data: query.data as T | undefined,
     error: query.isError ? (query.error instanceof Error ? query.error.message : "数据暂时未取到。") : "",
-    loading: query.isFetching,
+    // 后台还在补：一格都没有时照「正在取」画
+    loading: query.isFetching || serverStale(query.data),
+    filling: serverStale(query.data),
     fresh: <Freshness at={query.dataUpdatedAt} fetching={query.isFetching && query.data !== undefined} error={query.isError ? "重取失败" : ""} onRetry={() => void query.refetch()} notes={fallbackNotesOf(query.data)} />,
   };
 }
@@ -134,7 +138,7 @@ const rateOf = (p: LimitPoint) => {
 };
 
 export function ReviewLimitTrend({ day, height = chartHeight }: ChartProps) {
-  const { data, error, loading, fresh } = useReviewChart<LimitPoint[]>(limitsQuery.options(day));
+  const { data, error, loading, filling, fresh } = useReviewChart<LimitPoint[]>(limitsQuery.options(day));
   const palette = usePalette();
   const available = data?.filter(p => p.up !== null || p.down !== null).length ?? 0;
   const last = data?.find(p => p.date === day);
@@ -208,7 +212,7 @@ export function ReviewLimitTrend({ day, height = chartHeight }: ChartProps) {
   }, [data]);
   const lastRate = last ? rateOf(last) : null;
   return <Panel className="min-w-0"
-    title={<span className="inline-flex items-center gap-1.5">涨跌停家数<Caliber text={`近 ${trendDays} 个交易日，东财收盘涨停池和跌停池口径。只统计已收盘且有证据的读数，缺值时柱子留空。`} />{fresh}</span>}
+    title={<span className="inline-flex items-center gap-1.5">涨跌停家数<Caliber text={`近 ${trendDays} 个交易日，东财收盘涨停池和跌停池口径，不含 ST。只统计已收盘且有证据的读数，缺值时柱子留空。`} />{fresh}</span>}
     meta={last ? <span className="inline-flex items-center gap-3">
       <LegendDot color={palette.rise} label="涨停"><Num value={last.up} digits={0} className="text-1" /></LegendDot>
       <LegendDot color={palette.fall} label="跌停"><Num value={last.down} digits={0} className="text-1" /></LegendDot>
@@ -224,7 +228,7 @@ export function ReviewLimitTrend({ day, height = chartHeight }: ChartProps) {
             {rate != null && <span className="text-warn">炸板 {rate.toFixed(1)}%</span>}</>;
         }} />}
       {cutNote && <p className="text-caption text-3" data-clip-note>{cutNote}</p>}
-      {data?.some(p => p.up === null || p.down === null) && <p className="text-caption text-3">部分交易日读数暂缺，图中留空。</p>}
+      {data?.some(p => p.up === null || p.down === null) && <p className="text-caption text-3">{filling ? "有几天的读数正在补，补完就有。" : "部分交易日读数暂缺，图中留空。"}</p>}
     </DataState>
     {!!available && error && <p role="status" className="text-caption text-warn">本次刷新没取到新数据，显示的是上次的。</p>}
   </Panel>;
@@ -367,7 +371,7 @@ export function ReviewIndexIntraday({ day, height = chartHeight }: ChartProps) {
           const v = data.points[i];
           return <><b>{v?.price?.toFixed(2) ?? "—"}</b>
             {v?.price != null && !!data.baseline && <span className={v.price > data.baseline ? "text-up" : v.price < data.baseline ? "text-down" : ""}>{pctLabel(pct(v.price, data.baseline))}</span>}
-            <span>成交 {v?.amount == null ? "—" : (v.amount/1e8).toFixed(2)+" 亿"}</span></>;
+            <span>这一分钟成交 {v?.amount == null ? "—" : (v.amount/1e8).toFixed(2)+" 亿"}</span></>;
         }} />}
       <div className="rv-baseline"><span>昨收 {data?.baseline?.toFixed(2) ?? "—"}</span><span className="text-warn">均线</span></div>
       <details className="text-caption text-2">

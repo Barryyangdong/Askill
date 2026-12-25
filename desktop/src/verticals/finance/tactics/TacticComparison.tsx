@@ -54,7 +54,7 @@ export function ComparisonView({ data }: { data: Comparison }) {
             const s = run.stats, base = run === ref ? null : ref;
             return <tr key={run.run_id} className={base ? "" : "bg-selected"}>
               <td className="max-w-[220px] py-2 text-left">
-                <ReportLink id={run.run_id} version={run.owner.version} className="text-accent hover:underline">{nameOf(run)}</ReportLink>
+                <ReportLink id={run.run_id} className="text-accent hover:underline">{nameOf(run)}</ReportLink>
                 {!base && <span className="ml-2 text-micro">基准</span>}
                 {s?.nav_return_pct == null && <div className="text-micro text-3">{s?.nav_reason || "缺少净值数据"}</div>}
               </td>

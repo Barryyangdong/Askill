@@ -1,7 +1,7 @@
 /**
  * 快讯打标:给每条快讯配上题材和点名个股。全是确定性匹配,不经过模型。
  *
- * 题材词表 = 当天涨停原因里的题材(同花顺强势股标签) + 题材名单(腾讯 / 东财板块,已滤掉属性类概念)。
+ * 题材词表 = 当天涨停的题材(和题材页同一份题材线,连同并进去的各种写法) + 题材名单(腾讯 / 东财板块,已滤掉属性类概念)。
  * 匹配规则(写在条目上,用户看得到命中的是哪个词):
  *   - 源站给的主题(财联社 subjects)和题材词表**同名**才收,via=源站
  *   - 标题或正文里出现题材全称,via=正文;排除表里的泛词不收
@@ -74,6 +74,19 @@ function findTerms(text: string, terms: Iterable<string>): string[] {
   return hit;
 }
 
+/**
+ * 回购、增持公告里出具贷款承诺函的银行只是出钱的一方,不是这条消息点名的个股:
+ * 「北方稀土:控股股东拟增持…中国银行包头分行已出具贷款承诺函」原来把中国银行也标上,持有它的人会在「和我有关」里看到别家的增持。
+ * 只在标题不是以它开头、每次提到它后面(同一行里)都紧跟着分行 / 贷款 / 承诺函时才不算。
+ */
+const LOAN = /贷款承诺函|专项贷款|(?:回购|增持)[^。;；]{0,16}贷款/;
+const LENDS = /^[^。;；]{0,24}?(?:分行|支行|贷款|授信|承诺函)/;
+export function lender(title: string, text: string, name: string): boolean {
+  if (!name.endsWith("银行") || title.startsWith(name) || !LOAN.test(text)) return false;
+  for (let i = text.indexOf(name); i >= 0; i = text.indexOf(name, i + name.length)) if (!LENDS.test(text.slice(i + name.length, i + name.length + 30).split("\n")[0]!)) return false;
+  return true;
+}
+
 type Tags = { themes: ThemeTag[]; stocks: StockTag[] };
 
 /**
@@ -115,6 +128,7 @@ export function tagItem(it: FlashItem, dict: TagDict): Tags {
     if (/^\d{6}$/.test(code) && !stocks.some((s) => s.code === code)) stocks.push({ code, name: dict.codes.get(code) ?? code, via: "源站" });
   }
   for (const n of findTerms(text, d.byLen)) {
+    if (lender(it.title, text, n)) continue;
     const code = dict.names.get(n)!;
     if (!stocks.some((s) => s.code === code)) stocks.push({ code, name: dict.codes.get(code) ?? n, via: "正文" });
   }
@@ -144,11 +158,31 @@ export const DEDUP_MINUTES = 30;
 export const DEDUP_SIMILARITY = 0.5;
 const tsOf = (t: string) => Date.parse(`${t.slice(0, 10)}T${t.slice(11, 19)}+08:00`);
 
+/** 标题去掉标点空格后一模一样就算同一条;短于这个字数的不算(「快讯」「公告」这类栏目名会撞上) */
+const TITLE_MIN = 8;
+const plain = (t: string): string => t.normalize("NFKC").replace(/[\s\p{P}\p{S}]+/gu, "");
+/** 带小数或百分号的读数 */
+const figures = (t: string): Set<number> => new Set([...t.matchAll(/\d+\.\d+|\d+(?=%)/g)].map((m) => Number(m[0])));
+/** 两家的两条是不是同一篇稿子(时间差由调用方看):和取数层 news_flash.same_report 同一条规则 */
+export function sameReport(a: Pick<FlashItem, "title" | "content">, b: Pick<FlashItem, "title" | "content">): boolean {
+  const title = plain(a.title);
+  if (title.length >= TITLE_MIN && title === plain(b.title)) return true;
+  const x = a.title + a.content.slice(0, 80), y = b.title + b.content.slice(0, 80);
+  if (similarity(x, y) < DEDUP_SIMILARITY) return false;
+  const p = figures(x), q = figures(y);
+  return p.size < 2 || q.size < 2 || [...p].some((n) => q.has(n));
+}
+
 /**
- * 把新取到的一批并进存档:同 id 的更新;不同来源、30 分钟内、相似度 ≥ 0.5 的算同一事件,并进早的那条。
- * 和取数层 news_flash.merge 同一条规则 —— 这里管的是「上一轮已经存了、这一轮另一源才发」的情形。
+ * 把新取到的一批并进存档:同 id 的更新;不同来源、30 分钟内、`sameReport` 的算同一事件,并进早的那条。
+ * 取数层 news_flash.merge 管同一轮里的,并掉的编号记在 related;这里管「上一轮已经存了、这一轮另一源才发」和
+ * 「先发的那条滑出取数窗口,并掉的那条又单独回来」两种情形。
  */
 const version=({title,time,source,content,url,captured_at,revised_at}:FlashItem)=>({title,time,source,content,url,captured_at:revised_at??captured_at});
+/** 还有哪几家在报:不含它自己 */
+const others=(own:string,...lists:string[][])=>[...new Set(lists.flat())].filter((s)=>s!==own);
+/** 两边记下的并掉的编号合在一起,同一条只留一份 */
+const joinRelated=(a:Pick<FlashItem,"related">,b:Pick<FlashItem,"related">)=>[...new Map([...a.related??[],...b.related??[]].map((x)=>[x.id,x] as const)).values()];
 const substantive=(x:FlashItem)=>(x.title+x.content).normalize("NFKC").replace(/[\s，,。；;！!、]/gu,"");
 export function mergeInto(archive: FlashItem[], incoming: FlashItem[], fetched?:string): FlashItem[] {
   const byId = new Map(archive.map((x) => [x.id, { ...x, also: [...x.also] }]));
@@ -156,7 +190,9 @@ export function mergeInto(archive: FlashItem[], incoming: FlashItem[], fetched?:
   for (const it of [...incoming].sort((a, b) => a.time.localeCompare(b.time))) {
     const same = byId.get(it.id);
     if (same) {
-      const changed=substantive(same)!==substantive(it);
+      // 正文换成了另一家写的(并进来的那家更长,或它滑出了取数窗口):不是改稿,只看标题变没变,正文留长的那份
+      const swapped=(same.content_from??same.source)!==(it.content_from??it.source);
+      const changed=swapped?plain(same.title)!==plain(it.title):substantive(same)!==substantive(it);
       if(changed){
         same.previous=version(same);
         same.original??=same.previous;
@@ -165,18 +201,17 @@ export function mergeInto(archive: FlashItem[], incoming: FlashItem[], fetched?:
         same.revision_count=(same.revision_count??0)+1;
       }
       const time=changed?it.time:[it.time,same.time].sort()[0]!;
-      Object.assign(same, { ...it,time,also:[...new Set([...same.also,...it.also])] });
+      const related=joinRelated(same,it),body=swapped&&same.content.length>it.content.length?same:it;
+      Object.assign(same, { ...it,time,content:body.content,content_from:body.content_from,also:others(it.source,same.also,it.also),...(related.length?{related}:{}) });
       continue;
     }
     // A report already merged in a previous polling round must not become a second event.
     if(list.some(row=>row.related?.some(v=>v.id===it.id)))continue;
     const t = tsOf(it.time);
-    const text = it.title + it.content.slice(0, 80);
-    const twin = list.find((k) => k.source !== it.source && !k.also.includes(it.source) && Math.abs(tsOf(k.time) - t) <= DEDUP_MINUTES * 60_000
-      && similarity(text, k.title + k.content.slice(0, 80)) >= DEDUP_SIMILARITY);
+    const twin = list.find((k) => it.related?.some((v) => v.id === k.id)) ?? list.find((k) => k.source !== it.source && !k.also.includes(it.source) && Math.abs(tsOf(k.time) - t) <= DEDUP_MINUTES * 60_000 && sameReport(k, it));
     if (twin) {
-      twin.related=[...twin.related??[],{id:it.id,source:it.source,url:it.url,time:it.time}];
-      twin.also = [...new Set([...twin.also, it.source, ...it.also])];
+      twin.related=joinRelated(twin,{related:[{id:it.id,source:it.source,url:it.url,time:it.time},...it.related??[]]}).filter((v)=>v.id!==twin.id);
+      twin.also = others(twin.source, twin.also, [it.source], it.also);
       twin.important ||= it.important;
       twin.src_themes = [...new Set([...twin.src_themes, ...it.src_themes])];
       twin.src_stocks = [...new Set([...twin.src_stocks, ...it.src_stocks])];

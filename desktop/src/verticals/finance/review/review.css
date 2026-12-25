@@ -1,13 +1,5 @@
 /* 盘面复盘 / 题材 / 今日三页共用的小件。只用 token，不写阴影、渐变、胶囊。股票名和 ⓘ 悬停卡在 index.css（全站通用）。 */
 
-/* 结论行 */
-.review-conclusion {
-  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px;
-  padding: 4px 0 10px;
-}
-.review-conclusion-text { display: flex; flex-wrap: wrap; align-items: center; row-gap: 4px; font-size: var(--fs-title); line-height: 1.5; color: hsl(var(--text-1)); }
-.review-conclusion-meta { font-size: var(--fs-caption); color: hsl(var(--text-3)); white-space: nowrap; }
-
 /* 题材页左栏工具行的 ⓘ 贴着右边：卡片往左展开 */
 .theme-desk-source .info-tip-card { left: auto; right: 0; transform: none; }
 
@@ -68,7 +60,6 @@
   .ladder-chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
   .funnel { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; }
   .funnel-step:nth-child(odd) { border-left: 0; padding-left: 0; }
-  .review-conclusion-text { font-size: var(--fs-body); }
   .review-stock-table thead { display: none; }
   .review-stock-table, .review-stock-table tbody { display: block; }
   .review-stock-table tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px 8px; padding: 8px 0; }
@@ -128,20 +119,33 @@ main:has(> .review-feed), main:has(.review-feed) {
 .review-day-note { color:hsl(var(--text-3)); overflow-wrap:anywhere; }
 .review-day-note[data-warning] { color:hsl(var(--warn)); }
 @media (max-width:419px) {
-  /* 标题与回退原因同排，第二排保留日期、状态和摘要入口。 */
+  /* 标题与回退原因同排，第二排保留日期和状态。 */
   .market-header .page-header-title:has(.review-day-note) {gap:2px 12px}
   .market-heading:has(.review-day-note), .market-heading .feed-hero-top:has(.review-day-note) {display:contents}
   .market-heading .review-day-note {order:1; flex:1 0 55%; font-size:11px}
   .market-heading .feed-hero-top:has(.review-day-note) .feed-hero-meta {order:2}
-  .market-heading .review-day-note + details {order:3; color:hsl(var(--text-2))}
 }
-.feed-hero-line {
-  display: flex; flex-wrap: wrap; align-items: baseline; row-gap: 2px; margin-top: 6px;
-  font-size: var(--fs-metric); font-weight: 600; line-height: 1.35; letter-spacing: -0.01em; color: hsl(var(--text-1));
+/* 一句话：标题下面常显的一行（规则见 review/dayLine.ts）。电脑上连成一行：分隔点画在每一段左边的空档里，整句往左挪一个空档再裁掉，换行后行首、行尾都不多出一个点 */
+.day-line {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 0; margin: 0;
+  font-size: var(--fs-title); line-height: 1.5; color: hsl(var(--text-2));
 }
-.feed-hero-line .feed-sep { font-weight: 400; margin: 0 10px; }
-.feed-conclusion-arrow { margin-left: 2px; font-weight: 500; }
-.feed-hero-sub { margin-top: 6px; font-size: var(--fs-body); color: hsl(var(--text-2)); }
+.day-line:not([data-empty]) { --sep: 24px; margin-left: calc(-1 * var(--sep)); clip-path: inset(-4px -4px -4px calc(var(--sep) - 4px)); }
+.day-line[data-empty] { font-size: var(--fs-body); color: hsl(var(--text-3)); }
+/* 读数还在路上：按写满的两行占位（很宽的屏一行放得下，不占），后到的半句不把指标带往下挤 */
+.day-line[data-settling] { min-height: calc(3em + 4px); align-content: flex-start; }
+@media (min-width: 1720px) { .day-line[data-settling] { min-height: 0; } }
+.day-line-part { position: relative; display: inline-flex; align-items: baseline; min-width: 0; padding-left: var(--sep); }
+.day-line-lead { font-weight: 600; white-space: nowrap; }
+.day-line-lead:not(.text-up):not(.text-down) { color: hsl(var(--text-1)); }
+.day-line-text { margin-left: 6px; min-width: 0; overflow-wrap: anywhere; }
+.day-line-sep { position: absolute; left: 0; width: var(--sep); text-align: center; color: hsl(var(--text-4)); }
+.day-line-part > .info-tip { margin-left: 4px; align-self: center; }
+.day-line-theme { color: hsl(var(--text-1)); border-bottom: 1px dotted hsl(var(--line-strong)); cursor: pointer; }
+.day-line-theme:hover { color: hsl(var(--accent)); border-bottom-color: currentColor; }
+/* 句尾的「AI 解读」：一个安静的文字入口，跟在句子后面 */
+.day-line-more { display: inline-flex; align-items: center; gap: 4px; margin-left: 24px; font-size: var(--fs-caption); color: hsl(var(--text-2)); white-space: nowrap; }
+.day-line-more:hover { color: hsl(var(--accent)); }
 
 /* 指标带：单格的「重试」，只看变化时只留变化的格 */
 .band-retry { color: hsl(var(--text-2)); text-decoration: underline; text-underline-offset: 2px; }
@@ -221,6 +225,19 @@ main:has(> .review-feed), main:has(.review-feed) {
 .feed-stat dd { display: inline-flex; align-items: baseline; gap: 5px; font-size: var(--fs-title); font-weight: 600; white-space: nowrap; }
 .feed-stat-delta { font-size: var(--fs-micro); font-weight: 500; }
 .feed-chapter-hidden { margin-top: 6px; padding: 0 2px; font-size: var(--fs-micro); color: hsl(var(--text-3)); }
+/* 章末：这一章往深处看在哪（历史与统计的某一章、题材页） */
+.feed-chapter-more { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin: 10px 0 0; padding: 0 2px; font-size: var(--fs-caption); color: hsl(var(--text-3)); }
+.feed-chapter-more button { display: inline-flex; align-items: center; gap: 3px; font-weight: 500; color: hsl(var(--text-1)); }
+.feed-chapter-more button:hover { color: hsl(var(--accent)); }
+/* 收尾：看完盘面接着去哪。一排三格，细线分开，不做卡片 */
+.feed-next { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: calc(var(--feed-gap) + 8px); border-top: 1px solid hsl(var(--line)); }
+.feed-next-stop { display: grid; align-content: start; gap: 4px; padding: 14px 16px 16px; text-align: left; border-left: 1px solid hsl(var(--line)); transition: background-color var(--dur) var(--ease); }
+.feed-next-stop:first-child { border-left: 0; }
+.feed-next-stop:hover { background: hsl(var(--bg-2)); }
+.feed-next-label { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-body); font-weight: 600; color: hsl(var(--text-1)); }
+.feed-next-label > svg:last-child { color: hsl(var(--text-3)); }
+.feed-next-stop:hover .feed-next-label > svg:last-child { color: hsl(var(--accent)); }
+.feed-next-hint { font-size: var(--fs-caption); line-height: 1.5; color: hsl(var(--text-3)); }
 .feed-chapter > .feed-panel, .feed-chapter > .feed-group, .feed-chapter > .feed-bare:not(:empty) { margin-bottom: var(--feed-gap); }
 .feed-bare:empty { display: none; }
 
@@ -323,8 +340,16 @@ main:has(> .review-feed), main:has(.review-feed) {
 .exchange-bar > span { height: 100%; opacity: .85; }
 
 @media (max-width: 640px) {
-  .feed-hero-line { font-size: var(--fs-title); }
-  .feed-hero-line .feed-sep { margin: 0 6px; }
+  /* 手机上一段一行：每行以定性词开头，不要分隔点 */
+  .day-line { display: grid; gap: 3px; font-size: var(--fs-body); line-height: 1.55; }
+  .day-line:not([data-empty]) { --sep: 0px; margin-left: 0; clip-path: none; }
+  .day-line[data-settling] { min-height: calc(9.3em + 17px); align-content: start; }
+  .day-line-part { display: block; }
+  .day-line-sep { display: none; }
+  .day-line-more { margin: 2px 0 0; justify-self: start; }
+  .feed-next { grid-template-columns: minmax(0, 1fr); }
+  .feed-next-stop { padding: 12px 2px; border-left: 0; border-top: 1px solid hsl(var(--line)); }
+  .feed-next-stop:first-child { border-top: 0; }
   .feed-chapter-stats { width: 100%; justify-content: space-between; gap: 8px; }
   .feed-stat { text-align: left; }
   .feed-stat dd { font-size: var(--fs-body); }

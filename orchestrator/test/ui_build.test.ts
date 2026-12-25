@@ -44,7 +44,9 @@ test("页面打包：没打过就打；源码没变不重打；改了页面源�
     assert.equal(await ensureUiBuild(root, {}, opts), true);
     w("orchestrator/src/contract/x.ts", "cc");
     assert.equal(await ensureUiBuild(root, {}, opts), true, "页面 import 的后端文件变了也重打");
-    assert.equal(calls.length, 3);
+    w("knowledge/market/bse-code-map.json", "{}");
+    assert.equal(await ensureUiBuild(root, {}, opts), true, "页面 import 的对照表变了也重打");
+    assert.equal(calls.length, 4);
 
     // 打包失败：不写戳记，下次还会再打
     w("desktop/src/main.tsx", "ccc");

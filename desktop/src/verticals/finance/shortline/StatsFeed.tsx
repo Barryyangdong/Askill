@@ -3,7 +3,7 @@
  * ┌ 页头：统计结论一句话（程序按规则拼，规则在 ⓘ 里）
  * ├ 吸顶条：章节导航（滚动联动，标明缺口与旧数据）+ 统计截止日、共享窗口、核心读数
  * └ 每章：一句话读数 + 关键读数，然后是面板（明细表默认折成一行）
- * 地址仍是 /shortline/weekly|history|samples|structure：打开时直接滚到那一章，点目录换章也写回地址（刷新、分享都能回到那一章）。
+ * 地址仍是 /shortline/weekly|history|samples|structure：打开时直接滚到那一章（history 是这一页的入口，停在页顶），点目录换章也写回地址。
  * 四章进页就同时取；面板清单来自 statsBoard.ts，和全屏看板同一份。
  */
 import { Fragment, useMemo, useState, type ReactNode } from "react";
@@ -19,7 +19,7 @@ import { readStatsWindow, useStatsAiPage, useStatsDesk, type StatsDesk } from ".
 import { ChapterGaps, ChapterTools, STATS_VIEWS, foldSummaryOf } from "./statsPanels";
 import { weekdayOf } from "./ReviewBoard";
 
-/** 四章进页就同时取（不再等滚到附近）：服务器有复盘数据仓备着，往日的统计秒回；没备齐的各章自己标「正在取」 */
+/** 四章进页就同时取（不再等滚到附近）：后台有复盘数据仓备着，往日的统计秒回；没备齐的各章自己标「正在取」 */
 const ALL_ON: Record<StatsChapterId, boolean> = { weekly: true, history: true, samples: true, structure: true };
 
 /**
@@ -95,10 +95,11 @@ export function StatsFeed({ day, chapter, onChapter, actions, panelLayout }: {
   const hidden = !visible.some(p => p.chapter === chapter);
   const preview = hidden && peek === chapter;
   const groups = groupPanels(preview ? [...statsPanelsOf(chapter), ...visible] : visible);
+  // /shortline/history 就是「历史与统计」这一页的入口地址：打开停在页顶（分页入口、标题、结论都在），只有点目录里的「情绪历史」才滚过去。
   // 同一章拆成多段时，路由只有章名。记住用户点的具体一段，避免地址更新又把页面拉回首段。
   const [picked, setPicked] = useState<string | null>(null);
   const target = groups.some(g => g.chapter === chapter && g.id === picked) ? picked
-    : chapter === "weekly" || hidden ? null : chapter;
+    : chapter === "weekly" || chapter === "history" || hidden ? null : chapter;
   const nav: NavChapter<string>[] = groups.map(c => {
     const st = desk[c.chapter];
     const gaps = st.state === "done" ? st.data.gaps?.length : 0;

@@ -7,7 +7,7 @@ import { test } from "node:test";
 
 import "../src/finance/register.ts";
 import {
-  LedgerError, cancelReceipt, insertRecords, listRecords, receiptOf, removeRecord, replaceRecords, setLedgerBackend, upsertRecord,
+  LedgerError, cancelReceipt, insertRecords, listRecords, listKindsChecked, receiptOf, removeRecord, replaceRecords, setLedgerBackend, upsertRecord,
   type LedgerBackend, type LedgerFile, type LedgerRecord,
 } from "../src/ledger.ts";
 
@@ -21,6 +21,7 @@ function memoryBackend(): { backend: LedgerBackend; store: Map<string, LedgerFil
     store, calls,
     backend: {
       async read(kind) { calls.push(`read:${kind}`); return copy(current(kind)); },
+      async records(kinds) { calls.push(`records:${kinds.join(",")}`); return new Map(kinds.map((k) => [k, copy(current(k)).records])); },
       async update(kind, fn) {
         calls.push(`update:${kind}`);
         const data = copy(current(kind));
@@ -101,4 +102,25 @@ test("后端里 fn 抛错:一行不写", async (t) => {
   const a = await upsertRecord(root, "watch", { symbol: "600000" });
   await assert.rejects(() => upsertRecord(root, "watch", { id: "watch-nope", symbol: "600001" }), (e: unknown) => e instanceof LedgerError && e.code === "not_found");
   assert.deepEqual((await listRecords(root, "watch")).map((r) => r.id), [a.id]);
+});
+
+test("一次读几种:后端只问一次;本机和后端给出同样的记录和问题清单;有一种不认识就整个拒、不去问后端", async (t) => {
+  const local = tmpRoot(), remote = tmpRoot();
+  const mem = memoryBackend();
+  setLedgerBackend((root) => (root === remote ? mem.backend : null));
+  t.after(() => { setLedgerBackend(null); fs.rmSync(local, { recursive: true, force: true }); fs.rmSync(remote, { recursive: true, force: true }); });
+  for (const root of [local, remote]) {
+    await upsertRecord(root, "watch", { symbol: "600000" });
+    await upsertRecord(root, "thesis", { title: "甲" });
+  }
+  const view = async (root: string) => [...await listKindsChecked(root, ["thesis", "watch", "note"])].map(([k, v]) => [k, strip(v.records), v.issues.length]);
+  mem.calls.length = 0;
+  assert.deepEqual(await view(remote), await view(local));
+  assert.deepEqual(mem.calls, ["records:thesis,watch,note"]);
+  mem.store.get("thesis")!.records[0]!.title = 123;
+  const bad = (await listKindsChecked(remote, ["thesis", "watch"])).get("thesis")!;
+  assert.deepEqual(bad.issues.map((i) => i.id), bad.records.map((r) => r.id), "坏记录照样返回,并列进问题清单");
+  mem.calls.length = 0;
+  await assert.rejects(() => listKindsChecked(remote, ["watch", "constructor"]), (e: unknown) => e instanceof LedgerError && e.code === "unknown_kind");
+  assert.deepEqual(mem.calls, []);
 });

@@ -27,8 +27,6 @@ export type TodayState =
   | { kind: "refused"; reason: string; remedy: string }
   | { kind: "error"; message: string };
 
-export const todayTargetKey = (t: TodayTarget) => ("preset" in t ? `preset:${t.preset}` : `tactic:${t.tactic_id}:${t.version ?? ""}`);
-
 const okText = (ok: boolean | null, kind: TodayBasisLine["kind"]) =>
   ok === null ? "缺数据" : kind === "exclude" ? (ok ? "不剔除" : "剔除") : ok ? "满足" : "不满足";
 
@@ -74,7 +72,7 @@ function ScreenResult({ r, replay }: { r: TodayResult; replay?: (code:string)=>v
   return (
     <div className="space-y-3">
       <div className="tc-rule-tools">
-        <span className="num">{r.date} 收盘后 · 面板 {r.panel.first} 至 {r.panel.last}</span>
+        <span className="num">{r.date} 收盘后 · 本机数据 {r.panel.first} 至 {r.panel.last}</span>
         <button type="button" aria-pressed={focus === "all"} onClick={() => setFocus("all")}>全部去向</button>
       </div>
       {r.explain && <div className="ts-change">

@@ -329,7 +329,9 @@ def _zb_row(p: dict) -> Optional[dict]:
     if r is None:
         return None
     r.update({"limit_price": _price(p.get("ztp")), "first_seal": hhmmss(p.get("fbt")), "broken_times": _int(p.get("zbc")),
-              "amplitude": _num(p.get("zf")), "zt_stat": _stat(p)})
+              "amplitude": _num(p.get("zf")), "zt_stat": _stat(p),
+              # tshare = 收盘总市值(元)。2026-12-24 的 23 只逐只和腾讯收盘总市值比,差都在 0.05% 以内(腾讯只给到 0.01 亿)
+              "total_cap": _num(p.get("tshare"))})
     return r
 
 

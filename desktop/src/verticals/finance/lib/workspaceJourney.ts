@@ -1,5 +1,6 @@
 import { isWorkspacePath, WORKSPACE_ALIASES } from './workspaceRoutes.ts';
 import { readWorkspaceContext } from './workspaceContext.ts';
+import { currentCode } from './marketSymbol.ts';
 
 // Route-specific object protocols. Unknown fields, secrets and nested returnTo never travel.
 type Validator = (value: string) => boolean;
@@ -78,7 +79,7 @@ export function workspaceReturn(raw: string | null): string | null {
     const page = report ? "/modes/" + report[1] + "/:runId" : url.pathname;
     const allowed={symbol,date:day,...(fields[page]??fields[route]),...themeFields};
     for (const [key,valid] of Object.entries(allowed)) {
-      const value=url.searchParams.get(key);
+      const raw=url.searchParams.get(key),value=key==='symbol'&&raw?currentCode(raw):raw;
       if(value!==null&&valid?.(value))query.set(key,value);
     }
     if(route==='/calendar')calendarIdentity(url.searchParams,query);

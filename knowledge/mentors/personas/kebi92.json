@@ -1,7 +1,7 @@
 {
   "id": "kebi92",
   "name": "92科比",
-  "edition": "persona-2",
+  "edition": "persona-3",
   "card": {
     "tier": "classic",
     "glyph": "科",
@@ -31,6 +31,7 @@
     "order": [
       {
         "step": "周期位置",
+        "scope": "market",
         "ask": "现在是低位震荡、主升、高位震荡还是主跌？龙头断板了没有？",
         "pass": "主升、龙头刚断板的补涨窗口，或主跌之后的切换试错期。",
         "kill": "高位震荡还想重仓；主跌第一天就去接。"

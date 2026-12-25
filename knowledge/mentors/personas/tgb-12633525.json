@@ -1,7 +1,7 @@
 {
   "id": "tgb-12633525",
   "name": "浪浪山的柚子",
-  "edition": "persona-2",
+  "edition": "persona-3",
   "card": {
     "tier": "hot",
     "glyph": "柚",
@@ -59,6 +59,7 @@
       },
       {
         "step": "两种结果都扛得住",
+        "scope": "self",
         "ask": "买之前把两种结果都想好：卡住了怎么吃，卡不住负反馈有多重？",
         "pass": "卡不住也不会太严重，次日深水还有捞的性价比，情绪也到了这个位置。",
         "kill": "一种结果就能把自己炸了；高开就会触发量化砸盘的科技票。"
@@ -518,6 +519,7 @@
     },
     {
       "id": "cut-in-thirds",
+      "side": "defend",
       "title": "分份减仓、尾盘集合砸先手",
       "stages": [
         "supervision-window",

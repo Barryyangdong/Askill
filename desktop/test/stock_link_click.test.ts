@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { withRenderer } from "./helpers/render.ts";
 
-test("复盘连板表、龙虎榜净买入的股票名都是能点开抽屉的链接，不带下划线类", async () => {
+test("复盘连板表的股票名都是能点开抽屉的链接，不带下划线类", async () => {
   await withRenderer(async (r) => {
-    const { LianbanTable, DragonSummary } = await r.load("/src/verticals/finance/review/blocks/Lianban.tsx");
+    const { LianbanTable } = await r.load("/src/verticals/finance/review/blocks/Lianban.tsx");
     const short = {
       dates: { zt: "2026-12-04" }, stocks: [{ code: "002579", name: "中京电子", boards: 3, firstSeal: "09:31", price: 12.3, amount: 5e8, mcap: 6e9, industry: "电子", themes: ["PCB"] }],
     };
@@ -14,9 +14,6 @@ test("复盘连板表、龙虎榜净买入的股票名都是能点开抽屉的�
     assert.match(lian, /data-stock-link="002579"/);
     assert.match(lian, /class="stock-link[^"]*"/);
     assert.doesNotMatch(lian, /hover:underline/);
-    const dragon = { buy: [{ code: "600000", name: "浦发银行", pct: 2.1, net: 1.2e8 }], sell: [] };
-    const html = r.html(DragonSummary, { dragon, page: null, done: true });
-    assert.match(html, /data-stock-link="600000"/);
   });
 });
 

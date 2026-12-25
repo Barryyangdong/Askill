@@ -41,7 +41,7 @@ test("回测报告包含假设、逻辑、结果并自动归档", () => {
 
 test("后台归档迁移后，页面不得重复写入同一辩论记录", () => {
   assert.doesNotMatch(debate, /addNote\("多空辩论"/);
-  assert.doesNotMatch(debate, />存入沉淀</);
+  assert.doesNotMatch(debate, />存进研究记录</);
 });
 
 test("报告记录支持主题和正文搜索、展开与日期时间", () => {

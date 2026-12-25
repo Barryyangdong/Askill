@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { backend } from "../src/verticals/finance/lib/backend.ts";
-import { KIND_META, badgeOf, dayLabel, groupByDate, groupOf, type CalendarEvent } from "../src/verticals/finance/lib/calendar.ts";
+import { KIND_META, badgeOf, dayLabel, groupByDate, groupOf, type CalendarEvent, uncoveredSymbols } from "../src/verticals/finance/lib/calendar.ts";
 
 const read = (p: string) => readFileSync(new URL(`../src/verticals/finance/${p}`, import.meta.url), "utf8");
 const ev = (date: string, kind: CalendarEvent["kind"], title = "t"): CalendarEvent => ({ date, kind, symbol: null, name: "", title, detail: [], source: "s", fetched_at: null });
@@ -69,4 +69,10 @@ test("宏观条目分三类：能对上题材的是题材催化，名单里的�
   const src = read("pages/Calendar.tsx");
   assert.match(src, /const DEFAULT_GROUPS: EventGroup\[\] = \["company", "catalyst", "macro", "ledger"\]/, "其余宏观默认收起");
   assert.match(src, /不代表会影响股价/);
+});
+
+test("没有来源的和没取到的分开：基金、债券、港股单独说一句，股票不算", () => {
+  const sym = (symbol: string, name = "") => ({ symbol, name, origin: ["自选" as const] });
+  const list = uncoveredSymbols({ symbols: [sym("300750"), sym("510300", "沪深300ETF"), sym("113050"), sym("00700.HK", "腾讯控股"), sym("AAPL"), sym("920047"), sym("688981")] });
+  assert.deepEqual(list.map((s) => s.symbol), ["510300", "113050", "00700.HK"]);
 });

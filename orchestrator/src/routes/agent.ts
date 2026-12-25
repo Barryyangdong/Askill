@@ -107,7 +107,8 @@ export function debateRoutes(app: Hono<ApiEnv>, { ctx }: RouteDeps): void {
 
 export function taskRoutes(app: Hono<ApiEnv>, { ctx, workBuddyHandoffs }: RouteDeps): void {
   // 结果自带 stale(过期的公共快照先顶上、后台在补)
-  on(app, "POST", "/fetch", abortable(), jsonBody(), async (c) => reply(c, 200, (await servingStale(() => fetchEndpoint(ctx, { ...c.var.body, signal: c.var.signal } as never))).value));
+  // 请求体里不许带 upstream:后台备好的端点只回现成的,从这里不能催着真取
+  on(app, "POST", "/fetch", abortable(), jsonBody(), async (c) => reply(c, 200, (await servingStale(() => fetchEndpoint(ctx, { ...c.var.body, signal: c.var.signal, upstream: undefined } as never))).value));
   // 统一任务入口：客户端只提交高层 task；路由器自行决定 deterministic / Quick / Deep。
   // Deep 只经适配器启动既有六阶段编排；旧 /research 保持兼容。
   on(app, "POST", "/tasks", abortable(), jsonBody(), async (c) =>

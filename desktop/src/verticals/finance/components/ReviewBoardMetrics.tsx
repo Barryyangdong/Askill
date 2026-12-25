@@ -18,7 +18,8 @@ import { promotionText, trendAxes, trendLabelShown } from "@/lib/boardMetricsVie
 
 type Stage = "all" | "first" | "chain";
 type Board = "main" | "all";
-type Premium = { value: number | null; sample: number; total: number };
+/** total 不含当天停牌的（没有涨跌幅可算）；suspended = 因此没算进去的只数，旧存档没有这一项 */
+type Premium = { value: number | null; sample: number; total: number; suspended?: number };
 type Metrics = {
   highest: number; up: number; broken: number | null; failure_rate: number | null;
   drawdown: number | null; drawdown_sample: number;
@@ -26,7 +27,7 @@ type Metrics = {
   ladder: { count: number; promotion: number | null }[];
 };
 type SeriesRow = { date: string; values: Record<`${Board}:${Stage}`, Metrics> | null; complete?: boolean };
-type Series = { date: string; series: SeriesRow[]; gap?: string | null };
+type Series = { date: string; series: SeriesRow[]; gap?: string | null; stale?: boolean };
 /** 打板指标：当日一份、近 15 日一份；齐全 30 分钟，否则 90 秒。重取时上一份里有值、这次没值的日子沿用上一份 */
 function metricsQuery(days: 1 | 15, namespace: string, limit: number, valid: (value: Series) => boolean): CachedQuery<Series, string> {
   const query: CachedQuery<Series, string> = cachedQuery<Series, string>({
@@ -68,7 +69,8 @@ export function ReviewBoardMetrics({ day }: { day: string }) {
   const row = dayRead.data?.series.find(row => row.date === day);
   const selected = row?.values ? row : undefined;
   const series = trendRead.data?.date === day ? trendRead.data.series : undefined;
-  const loading = { metrics: dayRead.isFetching, trend: trendRead.isFetching };
+  // 后台还在补的，一格都没有时照「正在取」画
+  const loading = { metrics: dayRead.isFetching || !!dayRead.data?.stale, trend: trendRead.isFetching || !!trendRead.data?.stale };
   const error = dayRead.isError ? "当前复盘日打板指标暂未取到。"
     : dayRead.data && !selected ? dayRead.data.gap ?? "当前复盘日打板指标暂未取到。" : "";
   const palette = usePalette();
@@ -108,16 +110,18 @@ export function ReviewBoardMetrics({ day }: { day: string }) {
     { key: "炸板 / 涨停", value: `${showNum(current.broken)} / ${current.up}` },
     { key: "炸板平均回撤", value: percent(current.drawdown, true), signed: current.drawdown, sample: current.drawdown_sample, total: current.broken },
     { key: "昨日涨停溢价", value: percent(current.up_premium?.value, true), signed: current.up_premium?.value,
-      sample: current.up_premium?.sample, total: current.up_premium?.total },
+      sample: current.up_premium?.sample, total: current.up_premium?.total, halted: current.up_premium?.suspended },
     { key: "昨日炸板溢价", value: percent(current.broken_premium?.value, true), signed: current.broken_premium?.value,
-      sample: current.broken_premium?.sample, total: current.broken_premium?.total },
+      sample: current.broken_premium?.sample, total: current.broken_premium?.total, halted: current.broken_premium?.suspended },
   ] : [];
   return <GlassCard className="min-w-0 rv-board">
     <div className="mb-3 flex flex-wrap items-center gap-2">
       <h3 className="flex items-center gap-1.5 text-sm font-semibold"><Gauge className="h-4 w-4 text-3" />打板指标</h3>
       <ReviewBadge>{day}</ReviewBadge>
+      {/* 默认只数主板，和页面其余部分（全市场）的炸板率、首板数对不上：范围常显在标题旁 */}
+      <ReviewBadge tone="blue" title="这一块按哪个范围统计，用下面的「仅主板 / 全市场」切换">{markets.find(([id]) => id === board)![1]}</ReviewBadge>
       <Freshness at={dayRead.dataUpdatedAt} fetching={dayRead.isFetching && dayRead.data !== undefined} error={dayRead.isError ? "重取失败" : ""} onRetry={() => void dayRead.refetch()} notes={fallbackNotesOf(dayRead.data)} />
-      <ContextHelp>按东财收盘池统计。炸板率为炸板数除以涨停与炸板之和。回撤以触板价格为基准，溢价为前一交易日样本在本日的平均收盘涨跌幅。首板与连板按尝试封板前的连板数区分，均值只使用已取得报价的样本。</ContextHelp>
+      <ContextHelp>按东财收盘池统计，不含 ST。默认只数主板，页面其他地方的涨停、炸板率是全市场的。炸板率为炸板数除以涨停与炸板之和。回撤以触板价格为基准，溢价为前一交易日样本在本日的平均收盘涨跌幅。首板与连板按尝试封板前的连板数区分，均值只使用已取得报价的样本。</ContextHelp>
     </div>
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
       <div role="group" aria-label="打板板位" className="inline-flex rounded-md border border-border/70 p-0.5">
@@ -136,6 +140,7 @@ export function ReviewBoardMetrics({ day }: { day: string }) {
           <dd className={cn("mt-1 text-base font-semibold tabular-nums", signClass(stat.signed))}>{stat.value}</dd>
           {stat.sample !== undefined && stat.total != null && stat.sample < stat.total &&
             <p className="text-micro text-muted-foreground">样本 {stat.sample} / {stat.total}</p>}
+          {"halted" in stat && stat.halted ? <p className="text-micro text-muted-foreground">{stat.halted} 只停牌不计</p> : null}
         </div>)}
       </dl>
       <dl className="rv-tiers mt-2 grid grid-cols-3 gap-1.5">
@@ -159,7 +164,7 @@ export function ReviewBoardMetrics({ day }: { day: string }) {
         }} />
         : loading.trend ? <DataState loading skeleton="chart" /> : <DataState status="empty" emptyText="历史打板指标暂未取得。" />}
       {anyTrend && missingDates.length > 0 && <p className="text-micro leading-5 text-muted-foreground">
-        {missingDates.join("、")} 未取得当日数据。
+        {missingDates.join("、")} {trendRead.data?.stale ? "的数据正在补，补完就有。" : "未取得当日数据。"}
       </p>}
       {anyTrend && partialDates.length > 0 && <p className="text-micro leading-5 text-muted-foreground">
         {partialDates.join("、")} 部分指标缺数据。

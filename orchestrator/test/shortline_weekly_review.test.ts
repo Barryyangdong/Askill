@@ -12,7 +12,7 @@ import { FINANCE_LEDGER_KINDS } from "../src/finance/ledger_kinds.ts";
 import { cancelReview, resetReviews, reviewFinished, type TurnFn } from "../src/finance/shortline/review.ts";
 import type { ItemResult } from "../src/finance/shortline/verification.ts";
 import {
-  shortlineWeeklyReview, shortlineWeeklyReviewAct, splitWeeks, startWeeklyReview, verifyEvidence, weekStart, weekTally, type DayCheck,
+  shortlineWeeklyReview, shortlineWeeklyReviewAct, splitWeeks, startWeeklyReview, verifyEvidence, weekCompare, weekStart, weekTally, type DayCheck,
 } from "../src/finance/shortline/weekly_review.ts";
 import { detectPython } from "../src/init.ts";
 import { ServiceError, fetchEndpoint, ledgerInsertMany, ledgerList, type ServiceContext } from "../src/service.ts";
@@ -83,6 +83,25 @@ test("对账写成证据:读数照搬、比例标小数、取不到的不写;合
   assert.deepEqual(weekTally([c, { ...c, date: "2026-10-10", provisional: true, results: [item({})] }]), { total: 6, excluded: 2, decided: 2, hit: 1 });
 });
 
+test("本周和上周比:平均、最高最低在哪天由程序算好;比例和涨跌带着正负号,只有一天、没有上周的照实说", () => {
+  const row = (d: string, field: string, value: number, unit: string, record_key?: string) => ({ id: id(`${d}${field}`), field, value, unit, period: d, ...(record_key ? { record_key } : {}) });
+  const W = ["2026-10-08", "2026-10-09"], L = ["2026-09-29", "2026-09-30"];
+  const rows = [
+    ...[...L, ...W].map((d, i) => row(d, "broken_rate", [0.457, 0.412, 0.3, 0.255][i]!, "小数")),
+    ...[...L, ...W].map((d, i) => row(d, "money_effect_median_ret", [1.78, -0.74, -2.1, -1.09][i]!, "%")),
+    row("2026-10-09", "promotion_rate", 0.25, "小数", "1进2"),
+  ];
+  const say = (week: string[], last: string[]) => Object.fromEntries(weekCompare(rows, week, last).map((e) => [e.record_key, e.value]));
+  assert.deepEqual(say(W, L), {
+    炸板率: "本周 2 天平均 27.8%,最高是 2026-10-08 的 30%,最低是 2026-10-09 的 25.5%;上周 2 天平均 43.5%,最高是 2026-09-29 的 45.7%,最低是 2026-09-30 的 41.2%;本周平均比上周低",
+    前一日涨停股当天涨跌中位数: "本周 2 天平均 -1.6%,最高是 2026-10-09 的 -1.09%,最低是 2026-10-08 的 -2.1%;上周 2 天平均 0.52%,最高是 2026-09-29 的 1.78%,最低是 2026-09-30 的 -0.74%;本周平均比上周低",
+    "1进2 晋级率": "本周只有 2026-10-09 一天,25%",
+  });
+  assert.equal(say(W, [])["炸板率"], "本周 2 天平均 27.8%,最高是 2026-10-08 的 30%,最低是 2026-10-09 的 25.5%", "上周没列出来就不比");
+  assert.equal(say(["2026-10-09"], L)["炸板率"], "本周只有 2026-10-09 一天,25.5%;上周 2 天平均 43.5%,最高是 2026-09-29 的 45.7%,最低是 2026-09-30 的 41.2%", "只有一天,不拿它和上周的平均比");
+  assert.deepEqual(weekCompare([], W, L), [], "一天都没取到:不写");
+});
+
 // ── 整条链路:假取数器 + 假 AI ──
 const FAKE = String.raw`import json,sys,os,hashlib
 a=sys.argv; ep=a[a.index('--endpoint')+1]; out=a[a.index('--out-dir')+1]
@@ -117,6 +136,12 @@ if ep=='cn_shortline_themes':
     for k,x in (('topic_state','延续'),('topic_limit_up',n-i),('topic_highest',2),('topic_first_boards',1),('topic_members','某某（600000）2板')):
       evs.append({'id':evid(d,t,k),'field':k,'value':x,'unit':'text' if isinstance(x,str) else '只','period':d,'record_key':t})
   done({'status':'ok','extra':{'settled':True},'evidence':evs})
+if ep=='cn_shortline_board_ladder':
+  rows=cfg.get('ladders',{}).get(d)
+  if rows is None: done({'status':'failed','reason':'没有','evidence':[]},3)
+  stocks=[{'code':c,'name':n,'boards':b,'label':'%d板'%b,'tags':t.split('+')} for c,n,b,t in rows]
+  done({'status':'ok','extra':{'settled':True,'result':{'date':d,'ladder':{'available':True,'reason_available':True,'reason_missing':[],'total_limit_up':len(rows),'levels':[{'boards':1,'stocks':stocks}]}}},
+    'evidence':[{'id':evid(d,'ladder'),'field':'ladder_stock','value':'x','unit':'text','period':d,'record_key':'x'}]})
 if ep=='cn_shortline_structure':
   evs=[{'id':evid(d,'ladder_highest'),'field':'ladder_highest','value':4,'unit':'板','period':d},
        {'id':evid(d,'leader_name'),'field':'leader_name','value':'龙头'+d[-2:],'unit':'text','period':d,'record_key':'600001'},
@@ -125,7 +150,7 @@ if ep=='cn_shortline_structure':
   done({'status':'ok','extra':{'settled':True},'evidence':evs})
 done({'status':'failed','reason':'unknown','evidence':[]},3)
 `;
-interface Cfg { klines?: string[]; daily?: Record<string, Record<string, number>>; themes?: Record<string, number>; unsettled?: string[] }
+interface Cfg { klines?: string[]; daily?: Record<string, Record<string, number>>; themes?: Record<string, number>; ladders?: Record<string, [string, string, number, string][]>; unsettled?: string[] }
 type Call = { ep: string; args: { date?: string } };
 function fakeCtx(): ServiceContext & { setCfg(c: Cfg): void; calls(): Call[]; writeItems(rs: Record<string, unknown>[]): void } {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "va-weekly-"));
@@ -176,10 +201,10 @@ function fakeTurn(texts: Partial<Record<string, string>>): TurnFn & { seen: { se
 const LU = (d: string) => id(`${d}|limit_up_count`);
 const TALLY = (field: string) => id(JSON.stringify(["tally", "2026-10-05", "2026-10-09", field]));
 const TEXTS = {
-  trend: `涨停从 2026-09-30 的 70 只[${LU("2026-09-30")}]到 2026-10-09 的 80 只[${LU("2026-10-09")}],本周两天合计 50+80=130 只次。`,
-  themes: `2026-10-08 题材0 涨停 9 只[${id("2026-10-08|题材0|topic_limit_up")}],最高标是龙头08[${id("2026-10-08|leader_name")}],两天题材数 9+3=13。另见[ev-deadbeef0000]。`,
-  verify: `本周条件 4 条[${TALLY("本周条件条数")}],能判 3 条[${TALLY("计入战绩且能判的条数")}],成立 2 条[${TALLY("其中成立的条数")}]。`,
-  summary: `本周涨停回升到 80 只[${LU("2026-10-09")}]。如果下周涨停继续在 60 只以上,说明情绪延续。`,
+  trend: `结论:涨停回升。\n涨停从 2026-09-30 的 70 只[${LU("2026-09-30")}]到 2026-10-09 的 80 只[${LU("2026-10-09")}],本周两天合计 50+80=130 只次。`,
+  themes: `结论:换了方向。\n2026-10-08 题材0 涨停 9 只[${id("2026-10-08|题材0|topic_limit_up")}],最高标是龙头08[${id("2026-10-08|leader_name")}],两天题材数 9+3=13。另见[ev-deadbeef0000]。`,
+  verify: `结论:多数成立。\n本周条件 4 条[${TALLY("本周条件条数")}],能判 3 条[${TALLY("计入战绩且能判的条数")}],成立 2 条[${TALLY("其中成立的条数")}]。`,
+  summary: `定性:情绪回升\n要点:本周涨停回升到 80 只[${LU("2026-10-09")}]。\n存疑:无\n看点:如果下周涨停继续增加,说明情绪延续。`,
 };
 
 test("视图和台账种类已登记;日期不对、还没到不取数", async () => {
@@ -221,7 +246,9 @@ test("链路:本周两天 + 上周三天;各段只看自己的证据;题材只�
     assert.match(msg("trend"), /周报范围:2026-10-05 起的这一周,算进来的交易日 2026-10-08、2026-10-09\(2026-10-05、2026-10-06、2026-10-07 休市\);上周对照 2026-09-28、2026-09-29、2026-09-30。/);
     for (const d of ["2026-09-28", "2026-09-29", "2026-09-30", "2026-10-08", "2026-10-09"]) assert.ok(msg("trend").includes(LU(d)), d);
     assert.ok(!msg("trend").includes(LU("2026-09-25")), "上上周的不进");
-    assert.ok(msg("trend").includes(`limit_up_count = 80只 (2026-10-09) [${LU("2026-10-09")}]`), "每条都写日期");
+    assert.match(msg("trend"), /- 涨停家数 本周和上周 = 本周 2 天平均 65只,最高是 2026-10-09 的 80只,最低是 2026-10-08 的 50只;上周 3 天平均 46\.7只,最高是 2026-09-30 的 70只,最低是 2026-09-29 的 30只;本周平均比上周高/);
+    assert.match(msg("trend"), /- 最高连板 本周和上周 = 本周 2 天都是 4板;上周 3 天都是 4板;本周平均和上周一样/);
+    assert.ok(msg("trend").includes(`涨停家数 = 80只 (2026-10-09) [${LU("2026-10-09")}]`), "每条都写日期");
     assert.ok(!msg("trend").includes(id("2026-10-08|题材0|topic_limit_up")), "情绪段看不到题材");
     assert.match(msg("themes"), /算进来的交易日 2026-10-08、2026-10-09\(2026-10-05、2026-10-06、2026-10-07 休市\);这一段只看本周,不跟上周比。/, "只有情绪走势那段带上周");
     assert.doesNotMatch(msg("summary"), /上周对照|这一段只看本周/, "汇总看各段,不说只看本周");
@@ -230,9 +257,10 @@ test("链路:本周两天 + 上周三天;各段只看自己的证据;题材只�
     const th = msg("themes");
     for (const i of [0, 1, 2, 3, 4, 5, 7, 8]) assert.ok(th.includes(id(`2026-10-08|题材${i}|topic_limit_up`)), `题材${i}`);
     assert.ok(!th.includes(id("2026-10-08|题材6|topic_limit_up")), "第 7 个题材没放进来");
-    assert.ok(!th.includes("topic_members") && !th.includes("topic_first_boards") && !th.includes("raw_fields"), "只留几项");
+    assert.ok(!th.includes("题材涨停个股") && !th.includes("题材首板只数") && !th.includes("raw_fields"), "只留几项");
     assert.ok(th.includes(id("2026-10-09|题材2|topic_state")) && th.includes(id("2026-10-08|leader_name")) && th.includes(id("2026-10-09|ladder_highest")));
     assert.ok(r.gaps.some((g) => /题材 2026-10-08:共 9 条记录,资料包只放了前 6 条和后 2 条,其余 1 条没放进来/.test(g)));
+    assert.ok(r.gaps.some((g) => /^题材线:没排出来\(当天的连板天梯没取到\),下面的题材按单个涨停原因标签数/.test(g)), "天梯没取到才用单个标签,并说明");
     assert.ok(!th.includes(LU("2026-10-09")));
 
     // 验证回看:10-09 对 10-08 晚的三条(事后一条),10-08 对 09-30 晚的一条;09-30 那次对账是上周的
@@ -241,7 +269,7 @@ test("链路:本周两天 + 上周三天;各段只看自己的证据;题材只�
     assert.ok(vf.includes("不计入战绩的条数 = 1条") && vf.includes("计入战绩且能判的条数 = 3条") && vf.includes("其中成立的条数 = 2条"));
     assert.ok(vf.includes("### 2026-09-30 的条件,2026-10-08 对账") && vf.includes("### 2026-10-08 的条件,2026-10-09 对账"));
     assert.match(vf, /2026-09-30 晚写·涨停家数 对账结果 = 成立/);
-    assert.match(vf, /2026-10-08 晚写·炸板率 当天读数 = 0\.4\(小数\) \(2026-10-09\)/);
+    assert.match(vf, /2026-10-08 晚写·炸板率 当天读数 = 40% \(2026-10-09\)/);
     assert.match(vf, /2026-10-08 晚写·炸板率 对账结果 = 不成立/);
     assert.match(vf, /2026-10-08 事后补记·最高连板高度 对账结果 = 成立 \(2026-10-09\) \[ev-[0-9a-f]{12}\] — 下一场开盘竞价后才写或改,不计入战绩/);
     assert.ok(!vf.includes("跌超5%家数"), "上周的对账不进");
@@ -280,6 +308,27 @@ test("链路:本周两天 + 上周三天;各段只看自己的证据;题材只�
     assert.deepEqual(v.runs.map((x) => x.id), [started.id]);
     const next = await shortlineWeeklyReview(ctx, { date: "2026-10-12" }, sig());
     assert.deepEqual([next.week_start, next.versions, next.runs], ["2026-10-12", [], []]);
+  } finally { cleanup(ctx); }
+});
+
+test("题材轮动按题材线说,和复盘页、题材页是同一条主线;单个标签的那几份不再进资料包", async () => {
+  const ctx = fakeCtx();
+  try {
+    const day9: [string, string, number, string][] = [["1", "甲", 3, "人形机器人+减速器"], ["2", "乙", 1, "机器人"], ["3", "丙", 1, "机器人轴承"], ["4", "丁", 1, "数据安全"], ["5", "戊", 1, "数据安全"]];
+    const day8: [string, string, number, string][] = [["1", "甲", 2, "人形机器人+减速器"], ["2", "乙", 1, "机器人"], ["6", "己", 1, "机器人零部件"], ["7", "庚", 1, "数据安全"]];
+    ctx.setCfg({ ...CFG, ladders: { "2026-10-09": day9, "2026-10-08": day8, "2026-09-30": day8, "2026-09-29": day8, "2026-09-28": day8 } });
+    const turn = fakeTurn({ ...TEXTS, themes: "结论:机器人两天都在。\n机器人 3 只。" });
+    const r = await reviewFinished((await startWeeklyReview(ctx, { date: "2026-10-10" }, sig(), NOW, turn)).id);
+    const th = turn.seen.find((x) => x.session.endsWith("-themes"))!.message, plain = th.replace(/ \[ev-[0-9a-f]{12}\]/g, "");
+    assert.match(plain, /### 本周的题材线\(2026-10-05 到 2026-10-09\)\n- 本周走得最久的主线 = 本周只有 2 个交易日的名单,看不出有没有走满 3 天;当天涨停最多、够得上主线的是 机器人\(2026-10-08 到 2026-10-09,连续 2 个交易日\)/);
+    assert.match(plain, /- 当天涨停最多的题材线 = 机器人 3 只,占当天全部涨停 5 只的 60%,够得上主线 \(2026-10-09\)/);
+    assert.match(plain, /- 机器人 本周每天的涨停只数 = 2026-10-08 3 只、2026-10-09 3 只 \(2026-10-08\.\.2026-10-09\)/, "上周的天数只用来并线,不写进来");
+    assert.match(plain, /### 本周的最高标\n- 本周每天的最高标 = 2026-10-08 甲 2 板;2026-10-09 甲 3 板;没换过/);
+    assert.ok(!th.includes("题材0") && !th.includes("人形机器人 题材"), "单个标签的不进");
+    assert.ok(!r.gaps.some((g) => /条记录,资料包只放了前/.test(g)), "说单个标签放了几条的缺口也不留");
+    // 数据指纹照旧记每天那两份:之后补全、更新过照样提示得出是哪天
+    const fp = (await ledgerList(ctx, "shortline_weekly_review")).shortline_weekly_review![0]!.data_fingerprint as DataPrint[];
+    assert.deepEqual(fp.filter((p) => p.name === "题材").map((p) => p.day), ["2026-10-08", "2026-10-09"]);
   } finally { cleanup(ctx); }
 });
 
@@ -405,10 +454,19 @@ test("公开段复用:情绪走势再写一版时用上次写好的(核对干净
     const first = fakeTurn(TEXTS);
     await reviewFinished((await startWeeklyReview(ctx, { date: "2026-10-09" }, sig(), NOW, { turn: first, brain })).id);
     assert.equal(first.seen.length, 4);
-    const second = fakeTurn({ ...TEXTS, trend: "不该再写" });
+    const second = fakeTurn({ ...TEXTS, trend: "结论:不该再写" });
     const r = await reviewFinished((await startWeeklyReview(ctx, { date: "2026-10-09" }, sig(), NOW, { turn: second, brain })).id);
     // 题材那段引了不存在的编号,没存:照样重写
     assert.deepEqual(second.seen.map((x) => x.session.split("-").at(-1)), ["themes", "verify", "summary"]);
     assert.equal(r.stages.find((x) => x.id === "trend")!.text, TEXTS.trend);
+    assert.match(second.seen[0]!.message, /涨停家数|题材/);
+
+    // 周报和日报用同一套分段记录:没给来源的那几处一起存进台账、读得回来;核对干净的段没有这一项
+    const loose = fakeTurn({ ...TEXTS, trend: `${TEXTS.trend}\n炸板 77 只。` });
+    const r3 = await reviewFinished((await startWeeklyReview(ctx, { date: "2026-10-09" }, sig(), NOW, { turn: loose, brain: "另一个模型" })).id);
+    assert.ok(r3.saved_id); assert.equal(r3.save_error, null);
+    const v = (await shortlineWeeklyReview(ctx, { date: "2026-10-09" }, sig())).versions.find((x) => x.id === r3.saved_id)!;
+    assert.deepEqual(v.sections.find((x) => x.id === "trend")!.audit!.loose_items, [{ raw: "77只", near: "炸板 77 只" }]);
+    assert.ok(!("loose_items" in v.sections.find((x) => x.id === "verify")!.audit!));
   } finally { cleanup(ctx); }
 });

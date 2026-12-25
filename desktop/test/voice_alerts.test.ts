@@ -98,6 +98,14 @@ test("静音只记文字；到手时已过去两分钟以上的标成过时未�
   assert.deepEqual(muted.map(x => [x.text, x.status]), [["股600003 3 分钟急跌 4.4%", "muted"]]);
 });
 
+test("没在看的时候发生、打开后补上的：不念，也不往文字记录里堆；同一批里刚发生的照常念", () => {
+  const st = createVoiceState();
+  ingestAlerts(st, view("10:00:00", []), ON);
+  const missed = { ...alert("10:10:00", "600001", "封板"), before: true }, now = alert("10:29:50", "600002", "封板");
+  assert.deepEqual(ingestAlerts(st, view("10:30:00", [missed, now]), ON).map(x => [x.code, x.status]), [["600002", "spoken"]]);
+  assert.deepEqual(ingestAlerts(st, view("10:30:03", [missed, now]), ON), []);
+});
+
 test("排队最多 3 条，积压丢最旧的；文字记录新的在前、同一条更新状态、有上限", () => {
   assert.equal(QUEUE_MAX, 3);
   assert.deepEqual(enqueueVoice([1, 2], [3]), { queue: [1, 2, 3], dropped: [] });

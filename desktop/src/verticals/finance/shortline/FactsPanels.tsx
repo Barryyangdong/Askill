@@ -1,5 +1,5 @@
 /**
- * 盘面事实面板:昨日强势股反馈、亏钱效应、封板质量、题材事件树、行业结构与发酵节奏、关键事件、不同涨跌幅制度表现。
+ * 盘面事实面板:昨日强势股反馈、亏钱效应、封板质量、当日题材、行业结构与发酵节奏、关键事件、不同涨跌幅制度表现。
  * 移植自 Vibe AStock v2.0.0 的 MarketFactsPanel,口径说明原样保留。
  * 和 VA 的不同:外框用工作台的方框面板;题材状态的颜色改成强 = 红、弱 = 绿(和涨跌同一套);
  * 反馈矩阵的样本没取全时说出来。
@@ -7,34 +7,36 @@
 import { useState, type ReactNode } from "react";
 import { AlertTriangle, ChevronDown, ChevronRight, Layers3, ListTree, Lock, Network, Rows3, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { Caliber } from "./Caliber";
 import { Panel } from "@/components/ui/Panel";
 import { InfoTip } from "../review/blocks/InfoTip";
+import { themeCountText } from "../review/readingRules";
+import { InPanelHead } from "./watch/headSlot";
 import { countColor, coverageNote, finite, hhmm, pctColor, plain, rate, ratioOf, safeArray, safeRecord, signed, strengthColor, tierOrder } from "./format";
 import type { BoardStat, ByBoard, EventLedger, FeedbackCell, FeedbackDetail, FeedbackMatrix, LedgerEvent, LossEffect, SealQuality, ThemeNode, ThemeRow, ThemeStructure, ThemeTree } from "./types";
 import { useMarketSelection } from "@/components/MarketSelection";
 import { FeedbackGrid, FractionBar, TopicBreakdown } from "./ReviewBreakdowns";
 import { StockLink } from "@/components/StockLink";
+import { sectorName } from "./sectorName";
 
 /**
  * 盘面各页的一块面板：共享层的 <Panel>（32px 标题条 + 正文），这里只把图标、口径、说明、操作摆进去。
- * 口径（Caliber）和说明（ⓘ 悬停 / 聚焦出卡片）放在标题条右侧，不再在标题行里展开一大段字。
+ * 口径和说明合成标题旁的一个 ⓘ（悬停 / 点开出浮层），不在标题行里展开一大段字；标题条右侧只留操作。
  * 信息流（review.css 的统一外壳）和看板（immersive.css）都按 <Panel> 的结构收标题、挪右侧元素。
  */
 export function Section({ icon: Icon, title, hint, caliber, available, reason, action, children }: {
   icon: LucideIcon; title: string; hint?: string; caliber?: string;
   available?: boolean; reason?: string; action?: ReactNode; children: ReactNode;
 }) {
-  const tools = caliber || hint || action;
+  // 口径和说明是标题旁的 ⓘ（看板里画到面板头的标题后面，见 watch/headSlot.tsx）；右侧只留操作
+  const info = caliber || hint ? <InPanelHead>
+    <InfoTip label={`${title}的${caliber ? "口径" : "说明"}`}
+      detail={caliber ? <span className={cn("block whitespace-pre-line", hint && "mt-2")}>{plain(caliber)}</span> : undefined}>{hint}</InfoTip>
+  </InPanelHead> : undefined;
   return (
     // glass：沿用老选择器（页面里 .glass 的间距、信息流的去底色）；看板里 Panel 自己换成 panel-board
     <Panel className="glass market-panel"
       title={<span className="inline-flex min-w-0 items-center gap-1.5"><Icon className="h-3.5 w-3.5 shrink-0 text-3" strokeWidth={1.75} aria-hidden="true" /><span className="truncate">{title}</span></span>}
-      actions={tools ? <>
-        {caliber && <Caliber text={caliber} />}
-        {hint && <InfoTip label="说明">{hint}</InfoTip>}
-        {action}
-      </> : undefined}>
+      info={info} actions={action || undefined}>
       {available === false
         ? <p className="text-body text-3">这一项没算出来：{plain(reason) || "原因不明"}</p>
         : children}
@@ -108,7 +110,7 @@ export function Matrix({ fm }: { fm?: FeedbackMatrix }) {
                     <td className="pr-2 text-muted-foreground">{d.prev_tier}</td>
                     <td className={cn("pr-2 font-bold", pctColor(d.ret))}>{signed(d.ret)}</td>
                     <td className="pr-2">{d.result}</td>
-                    <td className="truncate text-muted-foreground">{d.sector}</td>
+                    <td className="truncate text-muted-foreground">{sectorName(d.sector)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -191,7 +193,7 @@ export function SealQualitySection({ sq }: { sq?: SealQuality }) {
       hint="同样是涨停，开盘秒板不炸、和炸六次尾盘回封完全是两回事。"
       caliber={"分母 = 当天**最终涨停**的个股。\n" +
         "「没炸过」+「炸后回封」= 最终涨停家数（互补的两半）。\n" +
-        "「开盘秒板」是**首封时间**维度（9:35 前首封），和上面两个重叠，所以单列在下面。\n" +
+        "「开盘秒板」看**首次**封板时间（9:35 前首封）；「14:30 后才最终封住」看**末次**封板时间，早盘封过、尾盘炸开又回封的也算。两个都和上面重叠，所以单列在下面。\n" +
         "「炸板率」的分母**不是**这里的涨停家数，而是「最终涨停 + 炸板未回封」——\n" +
         "它和「涨停里曾经开过板的比例」是两个概念，后者衡量板的成色、前者才是复盘说的炸板率。"}
       available={sq?.available}
@@ -213,9 +215,8 @@ export function SealQualitySection({ sq }: { sq?: SealQuality }) {
         <p className="mt-1.5 text-center text-micro text-muted-foreground">{nb} + {ro} = 当天涨停 <b className="text-1">{tot}</b> 家（这两半互补）</p>
       )}
       <div className="mt-3 border-t border-border pt-2.5 text-micro text-muted-foreground">
-        其中<b className="text-1"> 开盘秒板 {sq?.opening_seconds ?? "—"} </b>家、
-        <b className="text-1">14:30 后才封住 {sq?.late_seal ?? "—"}</b> 家
-        <span className="ml-1 text-3">（首封时间口径，与上面两半交叉）</span>
+        <div>开盘秒板 <b className="text-1">{sq?.opening_seconds ?? "—"}</b> 家<span className="text-3">（9:35 前首封）</span></div>
+        <div>14:30 后才最终封住 <b className="text-1">{sq?.late_seal ?? "—"}</b> 家<span className="text-3">（末次封板时间）</span></div>
         <div className="mt-0.5">
           <b className="text-1">炸板率 {rate(sq?.broken_rate)}</b>
           {market ? <> · 未回封 {sq?.broken_pool ?? "—"} 家 · 涨停 {tot ?? "—"} 家 · </> :
@@ -227,7 +228,7 @@ export function SealQualitySection({ sq }: { sq?: SealQuality }) {
   );
 }
 
-/** 题材状态的颜色:强(扩散、延续)红,弱(接力断档、没再涨停)绿,分歧黄,新出现蓝 */
+/** 题材状态的颜色:强(扩散、延续)红,弱(降温、接力断档、没再涨停)绿,分歧黄,新出现蓝 */
 export const STATE_TONE: Record<string, string> = {
   今日新出现: "bg-info/15 text-info",
   扩散中: "bg-up/15 text-up",
@@ -235,23 +236,24 @@ export const STATE_TONE: Record<string, string> = {
   维持: "bg-layer text-muted-foreground",
   分歧加大: "bg-warn/15 text-warn",
   高标独活: "bg-warn/15 text-warn",
+  降温: "bg-down/10 text-down",
   接力断档: "bg-down/15 text-down",
   昨日题材未再涨停: "bg-down/10 text-down",
   昨日覆盖样本未见: "bg-layer text-muted-foreground",
   无昨日题材数据: "bg-layer text-muted-foreground",
 };
 
-/** 题材事件树 —— 按涨停原因里的真实事件题材聚合,不是行业分类 */
+/** 当日题材 —— 按涨停原因归组、同一条线的几种写法并在一起,不是行业分类 */
 export function ThemeTreeView({ t, onOpenThemes }: { t?: ThemeTree; onOpenThemes?: (tag?: string) => void }) {
   const market = useMarketSelection();
   const themes = safeArray<ThemeNode>(t?.themes);
   return (
     <Section
       icon={Network}
-      title={onOpenThemes ? "当日题材" : "题材事件树"}
+      title="当日题材"
       action={onOpenThemes && <button type="button" onClick={() => onOpenThemes()} className="ml-auto text-xs text-2 underline-offset-2 hover:text-1 hover:underline">查看题材复盘</button>}
-      hint={"按涨停原因题材聚合（公开涨停揭秘或问财，源站归因非公司确认），不是行业分类 —— 「兵装重组」「间接投资长鑫科技」"
-        + "这类事件在行业分类里找不到。每行按复盘顺序摆：昨日反馈 → 几点首封 → 扩散几只 → 梯队多高 → 炸了几个。"}
+      hint={"按涨停原因归组（公开涨停揭秘，编辑归因，不是公司确认），不是行业分类。同一条线的几种叫法并在一起数，和题材页是同一份排行。"
+        + "每行按复盘顺序摆：昨日反馈 → 几点首封 → 扩散几只 → 梯队多高 → 炸了几个。"}
       available={t?.available}
       reason={t?.reason}
     >
@@ -291,7 +293,7 @@ export function ThemeTreeView({ t, onOpenThemes }: { t?: ThemeTree; onOpenThemes
             ))}
           </div>
           <p className="mt-2 border-t border-border pt-2 text-micro text-muted-foreground">
-            共 {t?.tag_count ?? "—"} 个事件题材 · 题材串覆盖 {t?.covered ?? "—"}/{t?.total_limit_up ?? "—"} 只涨停
+            {themeCountText(t?.tag_count, t?.theme_count_today)} · 题材串覆盖 {t?.covered ?? "—"}/{t?.total_limit_up ?? "—"} 只涨停
             {t?.coverage_rate != null && `(${rate(t.coverage_rate)})`}
             {t?.concentration != null && ` · 头部占全市场涨停 ${rate(t.concentration)}`}
           </p>
@@ -331,8 +333,8 @@ export function Themes({ ts }: { ts?: ThemeStructure }) {
       <div className="space-y-1 border-t border-border pt-2.5">
         {themes.map((t) => (
           <div key={t.sector} className="flex items-center gap-2 text-xs tabular-nums max-[480px]:flex-wrap max-[480px]:gap-y-1 max-[480px]:pb-2">
-            <span className="w-20 shrink-0 truncate font-semibold" title={t.sector}>{t.sector}</span>
-            <span className="flex gap-0.5">
+            <span className="w-20 shrink-0 truncate font-semibold" title={sectorName(t.sector)}>{sectorName(t.sector)}</span>
+            <span className="flex min-w-0 gap-0.5">
               {Array.from({ length: Math.min(t.limit_up, 12) }).map((_, i) => <span key={i} className="h-3 w-1.5 rounded-sm bg-up/60" />)}
             </span>
             <span className="shrink-0 text-muted-foreground">
@@ -341,7 +343,7 @@ export function Themes({ ts }: { ts?: ThemeStructure }) {
               {t.first_seal && ` · 首封 ${hhmm(t.first_seal)}`}
             </span>
             {safeArray<ThemeRow["names"][number]>(t.names).length > 0 && (
-              <span className="truncate text-micro text-2" title={safeArray<ThemeRow["names"][number]>(t.names).map((x) => `${x.name}(${x.boards}板)`).join("、")}>
+              <span className="shrink-[99] truncate text-micro text-2" title={safeArray<ThemeRow["names"][number]>(t.names).map((x) => `${x.name}(${x.boards}板)`).join("、")}>
                 {safeArray<ThemeRow["names"][number]>(t.names).slice(0, 3).map((x, i) => <span key={x.code}>{i > 0 && " "}<StockLink code={x.code} name={x.name} className="font-normal text-2" meta={{ boards: x.boards }} />{x.boards}板</span>)}
               </span>
             )}
@@ -371,11 +373,12 @@ const TAG_TONE: Record<string, string> = {
 const LedgerRow = ({ e }: { e: LedgerEvent }) => (
   <div className="flex items-center gap-2 border-b border-border/40 py-1 text-xs last:border-0">
     <span className={cn("shrink-0 rounded px-1.5 py-0.5 text-micro font-bold", TAG_TONE[e.tag] || "bg-layer text-muted-foreground")}>{e.tag}</span>
-    <StockLink code={e.code} name={e.name} meta={{ boards: e.boards > 0 ? e.boards : null }} />
+    {/* 挤的时候只截后面那句说明，股票名写全 */}
+    <span className="shrink-0"><StockLink code={e.code} name={e.name} meta={{ boards: e.boards > 0 ? e.boards : null }} /></span>
     <span className="shrink-0 text-micro text-muted-foreground">{e.code}</span>
     {e.boards > 0 && <span className="shrink-0 text-micro text-1">{e.boards}板</span>}
     <span className={cn("shrink-0 tabular-nums", pctColor(e.ret))}>{signed(e.ret)}</span>
-    <span className="truncate text-micro text-muted-foreground" title={e.sector+" · "+e.note}>{e.sector} · {e.note}</span>
+    <span className="truncate text-micro text-muted-foreground" title={sectorName(e.sector)+" · "+e.note}>{sectorName(e.sector)} · {e.note}</span>
   </div>
 );
 const LedgerGroup = ({ title, note, list }: { title: string; note: string; list: LedgerEvent[] }) => (
@@ -383,7 +386,7 @@ const LedgerGroup = ({ title, note, list }: { title: string; note: string; list:
     <div className="mb-1 flex items-baseline gap-2">
       <span className="text-xs font-semibold text-1">{title}</span>
       <span className="text-micro text-muted-foreground">{note}</span>
-      <span className="ml-auto text-micro tabular-nums text-muted-foreground">{list.length} 起</span>
+      <span className="ml-auto text-micro tabular-nums text-muted-foreground">挑出 {list.length} 条</span>
     </div>
     <div className="max-h-56 space-y-1 overflow-y-auto">
       {list.length ? list.map((e, i) => <LedgerRow key={`${e.code}-${e.tag}-${i}`} e={e} />) : <p className="text-xs text-muted-foreground">无</p>}
@@ -410,16 +413,12 @@ export function Ledger({ el }: { el?: EventLedger }) {
         "昨日板位最高的断板股（最多 6 只）、跌得最狠的（最多 5 只）。\n" +
         "「今天钱亏在哪」记的是**打板资金吃面的地方**,不是这些票都收跌 ——\n" +
         "炸板的票当天照样可能收红（冲板又掉下来、收盘还涨 7%），埋的是打板那一下。\n" +
-        "「N 起」= 这一堆里有 N 只票。\n" +
+        "「挑出 N 条」是名单的条数，每类有名额上限，不是当天发生了几次。\n" +
         "**按方向分三堆，堆内不排序。**\n" +
         "断板按**昨日板位**排，不按炸板次数：一只普通首板炸十次，信息量远不如「昨日 5 板断了」。"}
       available={el?.available}
       reason={el?.reason}
     >
-      {market && <div className="rd-events" aria-label="关键事件分布">
-        {[[loss.length, "亏损", "down"], [split.length, "分歧", "warn"], [gain.length, "盈利", "up"]].map(([n, label, color]) =>
-          <span key={label} style={{flex:Number(n)||0,background:"hsl(var(--"+color+"))"}} title={label+" · "+n+" 起"}/>)}
-      </div>}
       <div className="space-y-3">
         <LedgerGroup title={market ? "亏损事件" : "今天钱亏在哪"} note="断板 · 炸板 · 跌停" list={loss} />
         {split.length > 0 && <LedgerGroup title="分歧最大的" note="反复开板后回封" list={split} />}

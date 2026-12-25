@@ -18,7 +18,8 @@ import { localClock } from "../../notify.ts";
 import { ledgerList, ServiceError, type FetchResult, type ServiceContext } from "../../service.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
 import { settledRow } from "./day_inputs.ts";
-import { consistencyFor, emPoolsSaved, thsPoolsNote, leadingUnreachable, monthDay, median, noteOf, onlyUnreachable, retentionFloor, roundTo, tradeWindow, validDate, fetchPastDay } from "./history.ts";
+import { isFetching } from "../hand_fetch.ts";
+import { consistencyFor, emPoolsSaved, fetchingNote, thsPoolsNote, leadingUnreachable, monthDay, median, noteOf, onlyUnreachable, retentionFloor, roundTo, tradeWindow, validDate, fetchPastDay } from "./history.ts";
 
 export const RECENT = 10;
 export const PRIOR = 20;
@@ -244,7 +245,7 @@ export async function structureMarket(ctx: ServiceContext, query: Record<string,
   const { window, gap } = await tradeWindow(ctx, date, RECENT + PRIOR, signal);
   if (gap) gaps.push(gap);
   const oldest = retentionFloor(now);
-  const fetched = await pool(window, CONCURRENCY, async (d) => {
+  const fetched = await pool(window, CONCURRENCY, async (d): Promise<ReturnType<typeof structureDay> & { fetching?: boolean }> => {
     const fresh = refresh && d === date;
     // 那天定稿的快照算出的结构读数已经存着(往日读存档):直接用
     const kept = fresh ? undefined : settledRow(ctx, "cn_shortline_structure", d, "structure", (r) => structureDay(d, r), import.meta.url);
@@ -253,24 +254,28 @@ export async function structureMarket(ctx: ServiceContext, query: Record<string,
       return structureDay(d, await fetchPastDay(ctx, "cn_shortline_structure", d, consistencyFor(d, oldest, fresh, d < oldest && emPoolsSaved(ctx, d)), signal, now));
     } catch (e) {
       if (signal.aborted) throw e;
-      return { d, day: null, settled: false, note: noteOf(e) };
+      return { d, day: null, settled: false, note: noteOf(e), fetching: isFetching(e) };
     }
   });
 
   const usable = new Map<string, DayStructure>();
   const missing: string[] = [], unsettled: string[] = [];
+  const waiting = fetched.filter((f) => f.fetching).map((f) => f.d);
   for (const f of fetched) {
     if (!f.day) { missing.push(f.d); continue; }
     if (!f.settled) { unsettled.push(f.d); continue; }
     usable.set(f.d, f.day);
   }
   const target = fetched.find((f) => f.d === date);
-  if (target && !target.day) gaps.push(`${date} 的涨停结构没取到${target.note ? `(${target.note})` : ""}`);
+  if (target?.fetching) gaps.push(`${date} 的涨停结构正在取,取到就补上`);
+  else if (target && !target.day) gaps.push(`${date} 的涨停结构没取到${target.note ? `(${target.note})` : ""}`);
   // 窗口开头连着缺、又都在保留期以外的那段单说从哪天起有数,剩下零星没取到的再计数
-  const head = leadingUnreachable(window, new Set(missing), oldest);
-  if (head) gaps.push(`${monthDay(head.since)}以前的涨停结构源站已不提供,本机当时也没存下:窗口里最早的 ${head.count} 个交易日已剔除`);
-  const older = missing.filter((d) => d !== date && !(head && d < head.since));
-  if (older.length) gaps.push(`${older.length} 个交易日的涨停结构没取到(东财只留最近 20 多天,更早又没缓存过的日子取不到),已剔除`);
+  const head = leadingUnreachable(window, new Set(missing.filter((d) => !waiting.includes(d))), oldest);
+  if (head) gaps.push(`${monthDay(head.since)}以前的涨停结构已经取不到了,当时也没存下:窗口里最早的 ${head.count} 个交易日不算在内`);
+  const older = missing.filter((d) => d !== date && !waiting.includes(d) && !(head && d < head.since));
+  if (older.length) gaps.push(`${older.length} 个交易日的涨停结构没取到(东财只留最近 20 多天,当时没存下的补不回来),不算在内`);
+  const filling = fetchingNote(waiting.filter((d) => d !== date), "涨停结构");
+  if (filling) gaps.push(filling);
   for (const d of unsettled) gaps.push(`${d} 还没收盘,不进比较`);
 
   const recentDates = window.slice(-RECENT), priorDates = window.slice(0, -RECENT);
@@ -294,7 +299,7 @@ export async function structureMarket(ctx: ServiceContext, query: Record<string,
     structure, thresholds: { share_abs: SHIFT_ABS, count_rel: SHIFT_RATIO, min_days: MIN_DAYS },
     field_drift: drift, field_changed: changed, regime_note: REGIME_NOTE,
     missing_days: missing, unsettled_days: unsettled,
-    complete: !gap && onlyUnreachable(missing, oldest) && unsettled.length === 0,
+    complete: !gap && !waiting.length && onlyUnreachable(missing, oldest) && unsettled.length === 0,
     note: STRUCTURE_NOTE,
     generated_at: now.toISOString(), gaps, source: STRUCTURE_SOURCE,
   };

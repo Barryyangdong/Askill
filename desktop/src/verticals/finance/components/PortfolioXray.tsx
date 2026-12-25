@@ -1,6 +1,6 @@
 import { FormActions, FormField, FormToolbar } from "@/components/ui/FormToolbar";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Activity, AlertTriangle, CheckCircle2, Loader2, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { Activity, CheckCircle2, Loader2, RefreshCw, SlidersHorizontal } from "lucide-react";
 
 import { EChart } from "@/components/ui/EChart";
 import { GlassCard } from "@/components/ui/GlassCard";
@@ -102,16 +102,15 @@ export function XrayBanner({ x, onOpen }: { x: PortfolioXrayState; onOpen: () =>
   const shown = open ? x.breaches : x.breaches.slice(0, 3);
   return (
     <div role="status" className="mb-4 text-sm alert-warn">
-      <div className="flex items-center gap-2 font-medium">
-        <AlertTriangle className="h-4 w-4 shrink-0 text-warning" />
-        持仓体检：{x.breaches.length} 项超过你设的提醒线
-        <button onClick={onOpen} className="ml-auto text-xs font-normal text-muted-foreground underline-offset-2 hover:underline">看体检明细 / 改提醒线</button>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-medium">
+        <span>持仓体检：{x.breaches.length} 项超过你设的提醒线</span>
+        <button onClick={onOpen} className="link ml-auto text-xs font-normal max-sm:ml-0">看体检明细、改提醒线</button>
       </div>
-      <ul className="mt-1.5 space-y-0.5 pl-6 text-xs text-muted-foreground">
+      <ul className="mt-1.5 space-y-0.5 text-xs text-muted-foreground">
         {shown.map((b, i) => <li key={i}><span className="text-2">{b.group}</span> · {b.text}</li>)}
       </ul>
       {x.breaches.length > 3 && (
-        <button onClick={() => setOpen(!open)} className="mt-1 pl-6 text-xs text-muted-foreground hover:text-foreground">
+        <button onClick={() => setOpen(!open)} className="mt-1 text-xs text-muted-foreground hover:text-foreground">
           {open ? "收起" : `还有 ${x.breaches.length - 3} 项`}
         </button>
       )}

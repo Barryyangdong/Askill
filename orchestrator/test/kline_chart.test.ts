@@ -7,8 +7,8 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import "../src/finance/register.ts";
-import { applyAdjust, buildChart, chartDeps, chartOf, chartRequestOf, parseFactorJs, pyRound, type ChartRequest, type RawBar } from "../src/finance/shortline/kline_chart.ts";
-import { barsFromSeries, stockDaily } from "../src/finance/shortline/stock_dossier.ts";
+import { barsFromSeries, applyAdjust, buildChart, chartDeps, chartOf, chartRequestOf, parseFactorJs, pyRound, type ChartRequest, type RawBar } from "../src/finance/shortline/kline_chart.ts";
+import { stockDaily } from "../src/finance/shortline/stock_dossier.ts";
 import { readStockCache, resetStockCacheMemory, writeStockCache } from "../src/finance/shortline/stock_cache.ts";
 import { refreshing, resetRefresh } from "../src/finance/shortline/stale_refresh.ts";
 import { financeToolRequest } from "../src/finance/tool_cache.ts";
@@ -172,49 +172,76 @@ test("chartOf:个股没有复权因子、取回来的不是同一只,都当结�
   } finally { chartDeps.fetch = real; fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test("chartOf staleOk(抽屉日 K):今天早些时候算的先给、标 stale,后台算新的;不是今天的不给;不带 staleOk 照常现算", async () => {
+test("先回旧(抽屉日 K、完整个股页):以前算的先给、标 stale、后台算新的;隔夜的也给;隔了长假还旧的不给;不带 staleOk 照常现算", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "vra-chart-stale-"));
   const ctx: ServiceContext = { repoRoot: REPO, dataRoot: root, python: "false", node: process.execPath };
   const real = chartDeps.fetch;
   const f = fakeFetch(root);
   chartDeps.fetch = f.fn;
+  const key = "600519-day-qfq", flight = "kline|" + root + "|" + key, none = new AbortController().signal;
+  try {
+    resetStockCacheMemory(); resetRefresh();
+    const req: ChartRequest = { six: "600519", exchange: "SH", period: "day", adjust: "qfq" };
+    const now = new Date("2026-12-10T02:30:00Z");   // 北京周四 10:30
+    const first = await chartOf(ctx, req, { now });
+    assert.ok(first.ok);
+    const small = readStockCache<unknown>(ctx, "daily", key)!.value;
+    const age = (iso: string) => {
+      writeStockCache(ctx, "kline", key, first, Date.parse(iso)); writeStockCache(ctx, "daily", key, small, Date.parse(iso));
+      resetStockCacheMemory(); resetRefresh();
+      return f.calls.length;
+    };
+    for (const [what, iso] of [["半小时前", "2026-12-10T02:00:00Z"], ["昨天盘中", "2026-12-09T02:00:00Z"]] as const) {
+      let calls = age(iso);
+      const a = await chartOf(ctx, req, { now, staleOk: true });
+      assert.equal(a.stale, true, what);
+      await refreshing(flight);
+      assert.equal(f.calls.length, calls + 2, `${what}:后台算了一份新的`);
+      calls = age(iso);
+      const d = await stockDaily(ctx, { symbol: "600519" }, none, now);
+      assert.equal(d.stale, true, what);
+      assert.equal(d.bars.length, 90);
+      assert.equal(d.fetched_at, "2026-12-09T16:00:00+08:00", "带着当初取到的时刻");
+      await refreshing(flight);
+      assert.equal(f.calls.length, calls + 2);
+    }
+    // 给 AI 的资料要等最新的
+    let calls = age("2026-12-10T02:00:00Z");
+    assert.equal((await stockDaily(ctx, { symbol: "600519" }, none, now, { wait: true })).stale, undefined);
+    assert.equal(f.calls.length, calls + 2);
+    calls = age("2026-12-10T02:00:00Z");
+    assert.equal((await chartOf(ctx, req, { now })).stale, undefined);
+    assert.equal(f.calls.length, calls + 2);
+    calls = age("2026-11-20T02:00:00Z");
+    assert.equal((await stockDaily(ctx, { symbol: "600519" }, none, now)).stale, undefined, "二十天前的不先给");
+    assert.equal(f.calls.length, calls + 2);
+    // 后台刚补过一次没成:照样给手上的,写明是什么时候的,不让页面一直追着要
+    age("2026-12-09T02:00:00Z");
+    chartDeps.fetch = (async () => { throw new Error("源站没回"); }) as unknown as typeof chartDeps.fetch;
+    assert.equal((await stockDaily(ctx, { symbol: "600519" }, none, now)).stale, true);
+    await refreshing(flight);
+    const kept = await stockDaily(ctx, { symbol: "600519" }, none, now);
+    assert.equal(kept.stale, undefined);
+    assert.deepEqual(kept.gaps, ["K 线暂时没更新上，这份是 2026-12-09 10:00 取到的"]);
+    assert.equal(kept.bars.length, 90);
+  } finally { chartDeps.fetch = real; resetRefresh(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("抽屉日 K 命中缓存:读那一小份,不碰整段 K 线的文件;同一份不重复解析", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "vra-chart-daily-"));
+  const ctx: ServiceContext = { repoRoot: REPO, dataRoot: root, python: "false", node: process.execPath };
+  const real = chartDeps.fetch;
+  chartDeps.fetch = fakeFetch(root).fn;
+  const none = new AbortController().signal, evening = new Date("2026-12-09T12:00:00Z");
   try {
     resetStockCacheMemory();
-    resetRefresh();
-    const req: ChartRequest = { six: "600519", exchange: "SH", period: "day", adjust: "qfq" };
-    const first = await chartOf(ctx, req, { now: new Date("2026-12-10T02:00:00Z") });
-    assert.ok(first.ok);
-    // 改成今天 10:00(北京)存下的,此刻 10:30:过了一分钟,不算新
-    writeStockCache(ctx, "kline", "600519-day-qfq", first, Date.parse("2026-12-10T02:00:00Z"));
-    resetStockCacheMemory();
-    const calls = f.calls.length;
-    const now = new Date("2026-12-10T02:30:00Z");
-    const a = await chartOf(ctx, req, { now, staleOk: true });
-    assert.equal(a.stale, true, "先给旧的,标 stale");
-    assert.ok(a.ok);
-    await refreshing("kline|" + root + "|600519-day-qfq");
-    assert.equal(f.calls.length, calls + 2, "后台算了一份新的");
-    // 抽屉日 K 把 stale 带给页面
-    writeStockCache(ctx, "kline", "600519-day-qfq", first, Date.parse("2026-12-10T02:00:00Z"));
-    resetStockCacheMemory();
-    resetRefresh();
-    const d = await stockDaily(ctx, { symbol: "600519" }, new AbortController().signal, now);
-    assert.equal(d.stale, true);
-    assert.equal(d.bars.length, 90);
-    await refreshing("kline|" + root + "|600519-day-qfq");
-    // 昨天存的:不先给,现算
-    writeStockCache(ctx, "kline", "600519-day-qfq", first, Date.parse("2026-12-09T02:00:00Z"));
-    resetStockCacheMemory();
-    resetRefresh();
-    const before = f.calls.length;
-    const b = await chartOf(ctx, req, { now, staleOk: true });
-    assert.equal(b.stale, undefined);
-    assert.equal(f.calls.length, before + 2);
-    // 不带 staleOk(AI 工具、完整个股页):照常现算
-    writeStockCache(ctx, "kline", "600519-day-qfq", first, Date.parse("2026-12-10T02:00:00Z"));
-    resetStockCacheMemory();
-    const c = await chartOf(ctx, req, { now });
-    assert.equal(c.stale, undefined);
-    assert.equal(f.calls.length, before + 4);
-  } finally { chartDeps.fetch = real; resetRefresh(); fs.rmSync(root, { recursive: true, force: true }); }
+    const a = await stockDaily(ctx, { symbol: "600519" }, none, evening);
+    // 整段那份换成坏的:读到它就会露馅
+    fs.writeFileSync(path.join(root, "stock-cache", "kline", "600519-day-qfq.json"), "坏了");
+    chartDeps.fetch = (async () => { throw new Error("不该取"); }) as unknown as typeof chartDeps.fetch;
+    const b = await stockDaily(ctx, { symbol: "600519" }, none, evening);
+    const c = await stockDaily(ctx, { symbol: "600519" }, none, evening);
+    assert.deepEqual(b, a);
+    assert.equal(c.bars, b.bars, "同一个文件只解析一次");
+  } finally { chartDeps.fetch = real; fs.rmSync(root, { recursive: true, force: true }); }
 });

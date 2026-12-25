@@ -272,7 +272,7 @@ function world() {
     if (req.endpoint === "cn_shortline_turnover_top") return { envelope: { status: "ok", evidence: [], extra: { result: { date: DAY, stocks: [] } } } };
     if (req.endpoint === "cn_shortline_bigcaps") return { envelope: { status: "ok", evidence: [], extra: { result: { date: DAY, count: 0, stocks: [] } } } };
     if (req.endpoint === "tx_quotes_batch") {
-      const codes = (req.args!.codes as string[]).filter((c) => prices[c]);
+      const codes = (req.args!.codes as string[]).map((c) => c.replace(/^(?:sh|sz|bj)(?=\d{6}$)/, "")).filter((c) => prices[c]);   // 取报价带市场前缀问
       return { envelope: { status: "ok", evidence: codes.flatMap((c) => Object.entries({ price: prices[c]!.price, change_pct: prices[c]!.pct, limit_up_price: 99, quote_time: prices[c]!.time, security_name: `股${c}`, turnover_amount: 1000 })
         .map(([field, value]) => ({ record_key: key(c), field, value, period: DAY }))) } };
     }

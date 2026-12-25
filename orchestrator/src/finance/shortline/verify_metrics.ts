@@ -28,7 +28,7 @@ export const VERIFY_METRICS: VerifyMetric[] = [
   { key: "money_effect_median", label: "赚钱效应中位数", hint: "多数人的体感", eps: 0.5, higher_is_hotter: true, unit: "%", kind: "pct", reading: "money_effect" },
   { key: "broken_rate", label: "炸板率", hint: "资金分歧程度（炸板未回封占尝试数）", eps: 0.05, higher_is_hotter: false, unit: "", kind: "rate", reading: "broken_rate" },
   { key: "deep_loss_count", label: "跌超5%家数", hint: "大面的量级，判退潮先看它", eps: 5, higher_is_hotter: false, unit: "家", kind: "count", reading: "deep_loss" },
-  { key: "theme_concentration", label: "头部题材集中度", hint: "一枝独秀还是遍地开花", eps: 0.05, higher_is_hotter: true, unit: "", kind: "rate", facts_field: "theme_concentration" },
+  { key: "theme_concentration", label: "头部行业集中度", hint: "涨停最多的行业占几成，一枝独秀还是遍地开花", eps: 0.05, higher_is_hotter: true, unit: "", kind: "rate", facts_field: "theme_concentration" },
   { key: "market_limit_down", label: "全市场跌停家数", hint: "极端风险的直接读数", eps: 5, higher_is_hotter: false, unit: "家", kind: "count", facts_field: "limit_down_count" },
 ];
 

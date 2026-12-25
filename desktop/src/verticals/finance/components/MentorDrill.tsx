@@ -16,8 +16,8 @@ import { AttitudeTag, Block, Labeled, Prose, SimulatedTag, Tag } from './mentorP
 
 const UNSURE = 'unsure';
 
-function Compare({guess, entry, stages, mentorId, mentorName, aiReady, busy, onGenerate, onRedo}: {
-  guess: DrillGuess; entry?: JournalEntry; stages: {id: string; name: string}[]; mentorId: string; mentorName: string;
+function Compare({guess, entry, stages, defend, mentorId, mentorName, aiReady, busy, onGenerate, onRedo}: {
+  guess: DrillGuess; entry?: JournalEntry; stages: {id: string; name: string}[]; defend?: string[]; mentorId: string; mentorName: string;
   aiReady: boolean; busy?: boolean; onGenerate: () => void; onRedo: () => void;
 }) {
   const mine = stages.find(s => s.id === guess.stageId)?.name ?? '说不准';
@@ -35,7 +35,7 @@ function Compare({guess, entry, stages, mentorId, mentorName, aiReady, busy, onG
     </section>
     <section className="mh-compare-side" data-side="his" aria-label={mentorName + '写的'}>
       {entry ? <>
-        <header><h4>{mentorName}写的</h4><Tag tone="plain">{his}</Tag><AttitudeTag attitude={attitudeOf(entry.reading)}/>
+        <header><h4>{mentorName}写的</h4><Tag tone="plain">{his}</Tag><AttitudeTag attitude={attitudeOf(entry.reading, new Set(defend))}/>
           {guess.stageId === UNSURE ? null : same
             ? <Tag tone="solid"><Check size={11} strokeWidth={2} aria-hidden="true"/>阶段和你一致</Tag>
             : <Tag tone="warn"><Minus size={11} strokeWidth={2} aria-hidden="true"/>阶段和你不同</Tag>}
@@ -60,8 +60,8 @@ function Compare({guess, entry, stages, mentorId, mentorName, aiReady, busy, onG
 }
 
 /** 只按 props 渲染：guess 有了就是揭开后的对照，没有就是作答表单 */
-export function MentorDrillView({mentorId, mentorName, date, stages, entry, guess, past = [], aiReady, busy, error, onSubmit, onRedo, onGenerate, children}: {
-  mentorId: string; mentorName: string; date: string; stages: {id: string; name: string}[]; entry?: JournalEntry; guess: DrillGuess | null;
+export function MentorDrillView({mentorId, mentorName, date, stages, defend, entry, guess, past = [], aiReady, busy, error, onSubmit, onRedo, onGenerate, children}: {
+  mentorId: string; mentorName: string; date: string; stages: {id: string; name: string}[]; defend?: string[]; entry?: JournalEntry; guess: DrillGuess | null;
   /** 以前练过的日子 */
   past?: {date: string; same: boolean | null}[];
   aiReady: boolean; busy?: boolean; error?: string;
@@ -92,7 +92,7 @@ export function MentorDrillView({mentorId, mentorName, date, stages, entry, gues
 
     {!date ? <div className="mh-block mh-blank"><p className="mh-blank-title">先在右上角选一个交易日。</p></div>
       : guess ? <Block title={<><span className="num">{date}</span> 的对照</>} label="对照">
-        <Compare guess={guess} entry={entry} stages={stages} mentorId={mentorId} mentorName={mentorName} aiReady={aiReady} busy={busy} onGenerate={onGenerate} onRedo={onRedo}/>
+        <Compare guess={guess} entry={entry} stages={stages} defend={defend} mentorId={mentorId} mentorName={mentorName} aiReady={aiReady} busy={busy} onGenerate={onGenerate} onRedo={onRedo}/>
         {error && <p className="mh-warn mh-pad" role="alert">{error}</p>}
       </Block>
       : <Block title={<><span className="num">{date}</span> 你怎么看</>} label="我的判断"
@@ -162,7 +162,7 @@ export function MentorDrill({mentorId, mentorName, date, latestDate, aiReady, re
     catch (e) { setError(e instanceof Error ? e.message : '这次没看成，再试一次。'); }
     finally { setBusy(false); }
   }
-  return <MentorDrillView key={mentorId + day + version} mentorId={mentorId} mentorName={mentorName} date={day} stages={list.persona.stages} entry={entry} guess={guess} past={past}
+  return <MentorDrillView key={mentorId + day + version} mentorId={mentorId} mentorName={mentorName} date={day} stages={list.persona.stages} defend={list.persona.defend} entry={entry} guess={guess} past={past}
     aiReady={aiReady} busy={busy} error={error}
     onSubmit={g => { writeDrill(mentorId,day,lockDrill(readDrill(mentorId,day),g,entry)); setRedo(""); setVersion(n => n + 1); }}
     onRedo={() => { setRedo(key); setVersion(n => n + 1); }}

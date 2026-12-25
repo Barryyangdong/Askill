@@ -5,7 +5,10 @@
  */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { pollEvery } from "@/lib/query/pollRules";
 import { queryKeys } from "@/lib/query/keys";
+import { remembered } from "@/lib/query/lastSeen";
+import { beijingToday } from "../../../core/lib/beijingTime.ts";
 import { replaySnapshots } from "@/lib/intradayReplay";
 import { DataStamp } from "@/components/ui/DataStamp";
 import { Camera, ClipboardCheck, Gavel, Route } from "lucide-react";
@@ -21,6 +24,7 @@ import type { CaptureResult, CheckItem, IntradayResult, Slot, SlotRow, Snapshot 
 import { Notice } from "@/components/ui/Notice";
 import { DataState } from "@/components/ui/DataState";
 import { StockLink } from "@/components/StockLink";
+import { sectorName } from "./sectorName";
 
 const STATE_TEXT: Record<SlotRow["state"], string> = { saved: "已存", failed: "没存成", skipped: "休市", missing: "没存到", upcoming: "待存" };
 const STATE_STYLE: Record<SlotRow["state"], string> = {
@@ -97,7 +101,7 @@ function Auction({ snap, reason, basisLabel }: { snap: Snapshot | null; reason: 
           <div className="flex flex-wrap gap-2">
             {c.top_boards.map((t) => (
               <span key={t.code} className="rounded bg-layer px-2.5 py-1 text-caption">
-                <StockLink code={t.code} name={t.name} /> <span className="text-3"><span className="font-mono">{t.code}</span>{t.sector ? ` · ${t.sector}` : ""}</span>
+                <StockLink code={t.code} name={t.name} /> <span className="text-3"><span className="font-mono">{t.code}</span>{t.sector ? ` · ${sectorName(t.sector)}` : ""}</span>
                 <b className={cn("num ml-1.5 font-medium", pctColor(t.pct))}>{signed(t.pct)}</b>
               </span>
             ))}
@@ -180,14 +184,15 @@ const VERDICT: Record<string, { text: string; cls: string }> = {
 const verdictOf = (v: boolean | null) => VERDICT[v === true ? "yes" : v === false ? "no" : "none"]!;
 
 function Checks({ checks, date, closed, today }: { checks: IntradayResult["checks"]; date: string; closed: boolean; today: boolean }) {
-  const items = safeArray<CheckItem>(checks.items);
-  const empty = closed ? `${date} 休市,没有盘中读数。`
+  const items = safeArray<CheckItem>(checks?.items);
+  const empty = !checks ? "验证条件还没读到。"
+    : closed ? `${date} 休市,没有盘中读数。`
     : checks.set_date ? `${checks.set_date} 晚上没写验证条件。在情绪复盘的「明日验证」里写。`
     : today ? "还没存到时点快照,存下第一张后才有读数可对。条件在情绪复盘的「明日验证」里写。"
     : "这一天没存到时点快照,没有盘中读数可对。";
   return (
     <Section icon={ClipboardCheck} title="昨晚的验证条件 · 盘中读数"
-      hint={`${checks.set_date ?? "上一个交易日"} 晚上在「明日验证」里写的条件，拿 ${date} 各时点的读数先对一对。盘中读数只是临时对照，成不成立以收盘为准；只在收盘后才有的读数如实标出来，不硬凑。`}>
+      hint={`${checks?.set_date ?? "上一个交易日"} 晚上在「明日验证」里写的条件，拿 ${date} 各时点的读数先对一对。盘中读数只是临时对照，成不成立以收盘为准；只在收盘后才有的读数如实标出来，不硬凑。`}>
       {items.length === 0 ? <p className="text-body text-3">{empty}</p> : (
         <div className="divide-y divide-line">
           {items.map((it) => (
@@ -259,8 +264,8 @@ export function intradaySummary(r: IntradayResult): string {
   } else out.push(`09:25 竞价:${r.auction_reason ?? "没有"}`);
   const saved = r.slots.filter((s) => s.snapshot && s.slot !== "09:25");
   if (saved.length) out.push(`盘中路径:${saved.map((s) => { const p = s.snapshot!; const l = p.live; return `${s.slot} 昨日涨停股中位 ${signed(p.cohort.median)},红盘 ${rate(p.cohort.up_rate)}${l ? `,全市场涨停 ${n(l.limit_up)} 炸板 ${n(l.broken)} 跌停 ${n(l.limit_down)} 最高 ${n(l.highest_board, "板")}` : ""}`; }).join(";")}`);
-  const items = safeArray<CheckItem>(r.checks.items);
-  if (items.length) out.push(`昨晚(${r.checks.set_date})的验证条件盘中读数(临时,以收盘为准):${items.map((it) => `${it.label} 预期${it.direction_label}(昨 ${reading(it.base_value, it.kind, it.unit)}):${it.close_only ? "只在收盘后判断" : it.points.map((p) => `${p.slot} ${reading(p.value, it.kind, it.unit)} ${verdictOf(p.verified).text}`).join(",") || "还没有读数"}`).join(";")}`);
+  const items = safeArray<CheckItem>(r.checks?.items);
+  if (items.length) out.push(`昨晚(${r.checks?.set_date})的验证条件盘中读数(临时,以收盘为准):${items.map((it) => `${it.label} 预期${it.direction_label}(昨 ${reading(it.base_value, it.kind, it.unit)}):${it.close_only ? "只在收盘后判断" : it.points.map((p) => `${p.slot} ${reading(p.value, it.kind, it.unit)} ${verdictOf(p.verified).text}`).join(",") || "还没有读数"}`).join(";")}`);
   if (r.warnings.length) out.push(`提醒:${r.warnings.join(";")}`);
   if (r.gaps.length) out.push(`缺口:${r.gaps.join(";")}`);
   return out.join("\n");
@@ -268,17 +273,23 @@ export function intradaySummary(r: IntradayResult): string {
 
 export type IntradayState = { state: "loading" } | { state: "done"; r: IntradayResult } | { state: "failed"; why: string };
 
-/** 竞价与盘中路径：按日取；今天还有待存时点时，页面开着每分钟重读一次（时点到了后台自动存），页面切走时停。
+/** 浏览器记住的只有全市场的时点快照：自己写的验证条件、由它带出来的缺口都不留 */
+const publicOnly = (r: IntradayResult): IntradayResult => ({ ...r, checks: null, gaps: [] });
+
+/** 竞价与盘中路径：先摆上次看到的快照再换新的；按日取；今天还有待存时点时，页面开着每分钟重读一次（时点到了后台自动存），页面切走时停。
  * 15:00 那张存好（或休市）以后读数不会再变，不再空转 */
 export function intradayOptions(date: string | null) {
+  const queryKey = queryKeys.market.watch("intraday", date ?? "today");
+  const seen = remembered<IntradayResult>(queryKey, publicOnly, (r) => r.date === (date ?? beijingToday()) && Array.isArray(r.slots));
   return {
-    queryKey: queryKeys.market.watch("intraday", date ?? "today"),
-    queryFn: ({ signal }: { signal: AbortSignal }) => backend.shortlineIntraday<IntradayResult>(date, signal),
+    queryKey,
+    queryFn: async ({ signal }: { signal: AbortSignal }) => { const r = await backend.shortlineIntraday<IntradayResult>(date, signal); seen.save(r); return r; },
+    ...seen.initial(),
     staleTime: 0,
     retry: false,
     refetchIntervalInBackground: false,
-    refetchInterval: (query: { state: { data?: IntradayResult } }) =>
-      query.state.data?.today && query.state.data.slots.some((s) => s.state === "upcoming") ? 60_000 : false as const,
+    refetchInterval: pollEvery<IntradayResult>((query) =>
+      query.state.data?.today && query.state.data.slots.some((s) => s.state === "upcoming") ? 60_000 : false),
   };
 }
 

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { pollEvery } from "@/lib/query/pollRules";
 import { backend, type MonitorStatus as Status } from "../lib/backend";
 import { queryKeys } from "../lib/query/keys";
 import { beijingText } from "../../../core/lib/beijingTime.ts";
@@ -7,7 +8,7 @@ import { beijingText } from "../../../core/lib/beijingTime.ts";
 export const monitorKey = queryKeys.app.any("monitor");
 export function MonitorStatus() {
   const client = useQueryClient();
-  const read = useQuery({ queryKey: monitorKey, queryFn: () => backend.monitor(), refetchInterval: 5000, staleTime: 4000 });
+  const read = useQuery({ queryKey: monitorKey, queryFn: () => backend.monitor(), refetchInterval: pollEvery(5000), staleTime: 4000 });
   const state: Status | null = read.data ?? null;
   const [saveError, setSaveError] = useState(""); const [busy, setBusy] = useState(false);
   const error = saveError || (read.isError ? "监测服务暂不可用" : "");

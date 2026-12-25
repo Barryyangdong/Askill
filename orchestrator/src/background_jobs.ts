@@ -12,7 +12,7 @@
 import { DETAIL_KIND } from "./guided_records.ts";
 import crypto from "node:crypto";
 import { coordination, type Release } from "./coordination.ts";
-import { declareDocKind, declareStreamKind, userStore } from "./user_store.ts";
+import { declareDocKind, declareStreamKind, type Doc, userStore } from "./user_store.ts";
 
 export interface Job {
   id: string; key: string; title: string; status: "running" | "cancelling" | "completed" | "failed" | "cancelled";
@@ -105,20 +105,6 @@ export function jobRetention(env: NodeJS.ProcessEnv = process.env): JobRetention
   return { maxAgeDays: num(env.VRA_JOB_RETENTION_DAYS, 30), maxFinished: Math.floor(num(env.VRA_JOB_RETENTION_MAX, 200)) };
 }
 
-/** 这个使用者(数据目录)眼下真在跑的任务数:标着运行中、且有进程占着 */
-export async function runningJobCount(dataRoot: string): Promise<number> {
-  const { docs } = userStore(dataRoot);
-  const c = coordination(dataRoot);
-  let n = 0;
-  for (const meta of await docs.list(JOB_KIND)) {
-    if (!ID.test(meta.id)) continue;
-    const doc = await docs.get(JOB_KIND, meta.id);
-    const rec = doc && parseRecord(meta.id, doc.body);
-    if (rec && ACTIVE.has(rec.status) && await c.held(runHold(rec.id))) n++;
-  }
-  return n;
-}
-
 /** 本进程正在跑的一个任务 */
 interface Live {
   job: Job;
@@ -163,21 +149,27 @@ export class BackgroundJobs {
 
   /** 全部记录(不含事件);没变的不重读 */
   private async records(): Promise<Stored[]> {
-    const seen = new Set<string>();
-    const out: Stored[] = [];
-    for (const meta of await this.store.docs.list(JOB_KIND)) {
-      if (!ID.test(meta.id)) continue;
-      seen.add(meta.id);
-      let hit = this.cache.get(meta.id);
-      if (hit?.version !== meta.version) {
-        const loaded = await this.load(meta.id);
-        if (!loaded) { this.cache.delete(meta.id); continue; }
-        hit = { version: loaded.version, rec: { ...loaded.rec, events: [] } };
-        this.cache.set(meta.id, hit);
-      }
-      out.push(hit.rec);
+    const metas = (await this.store.docs.list(JOB_KIND)).filter((m) => ID.test(m.id));
+    const changed = metas.filter((m) => this.cache.get(m.id)?.version !== m.version).map((m) => m.id);
+    const docs = changed.length ? await this.store.docs.getMany(JOB_KIND, changed) : new Map<string, Doc>();
+    for (const id of changed) {
+      const doc = docs.get(id);
+      const rec = doc && parseRecord(id, doc.body);
+      if (rec) this.cache.set(id, { version: doc.version, rec: { ...rec, events: [] } });
+      else this.cache.delete(id);
     }
+    const seen = new Set(metas.map((m) => m.id));
     for (const id of this.cache.keys()) if (!seen.has(id)) this.cache.delete(id);
+    return metas.flatMap((m) => this.cache.get(m.id)?.rec ?? []);
+  }
+
+  /** 不在本进程跑的全部记录,标着运行中却没人占着的已改成失败;谁占着一次问齐 */
+  private async settledRecords(): Promise<Stored[]> {
+    const others = (await this.records()).filter((r) => !this.live.has(r.id));
+    const active = others.filter((r) => ACTIVE.has(r.status)).map((r) => runHold(r.id));
+    const held = active.length ? await this.coord.heldAmong(active) : new Set<string>();
+    const out: Stored[] = [];
+    for (const rec of others) out.push(held.has(runHold(rec.id)) ? rec : await this.settle(rec));
     return out;
   }
 
@@ -245,12 +237,7 @@ export class BackgroundJobs {
    */
   async prune(): Promise<string[]> {
     const { maxAgeDays, maxFinished } = this.retention;
-    const finished: Stored[] = [];
-    for (const rec of await this.records()) {
-      if (this.live.has(rec.id)) continue;
-      const settled = await this.settle(rec);
-      if (FINISHED.has(settled.status)) finished.push(settled);
-    }
+    const finished = (await this.settledRecords()).filter((r) => FINISHED.has(r.status));
     finished.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
     const cutoff = this.now() - maxAgeDays * 24 * 3600 * 1000;
     const doomed = finished.filter((j, i) => (maxAgeDays > 0 && Date.parse(j.updated_at) < cutoff) || (maxFinished > 0 && i >= maxFinished));
@@ -282,10 +269,7 @@ export class BackgroundJobs {
 
   async list(): Promise<Omit<Job, "events">[]> {
     const out = new Map<string, Omit<Job, "events">>();
-    for (const rec of await this.records()) {
-      if (this.live.has(rec.id)) continue;
-      out.set(rec.id, publicOf(await this.settle(rec)));
-    }
+    for (const rec of await this.settledRecords()) out.set(rec.id, publicOf(rec));
     for (const { job } of this.live.values()) out.set(job.id, publicOf(job));
     return [...out.values()].sort((a, b) => b.created_at.localeCompare(a.created_at));
   }

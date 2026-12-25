@@ -1,17 +1,21 @@
 """面板派生时算的大盘层扩展读数、题材表和龙头名单。全是确定性算法，口径写在 CONTRACT.md 第 10 节。
 
 要用到更早的日子的（近 250 日涨停次数、情绪周期窗口、指数均线、题材入池天数、严重异动的偏离值）由 History 带着：
-History 只从已经派生好的面板日里读（push），重算时先把前面最多 260 个面板日重放一遍。
+History 只从已经派生好的面板日里读（push）。不管从哪天开始算，都先从面板第一天起逐日重放到前一天，所以往后加一天和整条重算
+拿到的是同一份状态。
 """
 from __future__ import annotations
 
 import statistics
+from array import array
 from collections import deque
 from typing import Any, Optional
 
 from backtest.tactics import gate
 
 ROLL_DAYS = 250
+CLOSE_DAYS = 30
+ZT, TOUCH = 1, 2          # `History.flags` 里一天一个字节：涨停、触板各占一位
 POOL_SIZE = 5            # 龙头池最多几个题材
 POOL_MIN_ZT = 3          # 入池门槛：题材当日涨停家数
 OVERLAP = 0.8            # 一个题材的涨停股有这么大比例已在更强的入池题材里，就不再入池（同一批股票的近义题材）
@@ -42,17 +46,20 @@ def level_of(zt: int, max_lb: Optional[int]) -> int:
 class History:
     def __init__(self) -> None:
         self.days = 0
-        self.flags: dict[str, deque] = {}
+        # 逐只的滚动状态按字节、按双精度数紧挨着存，不存成一个个 Python 对象：五千多只 × 250 天的小对象要占约 100 MB
+        # （325 天整条重算，最高占用 535 → 408 MB）。
+        self.flags: dict[str, bytearray] = {}
         self.sums: dict[str, list[int]] = {}
-        self.closes: dict[str, deque] = {}
+        self.closes: dict[str, array] = {}
         self.cum: dict[str, float] = {}
         self.index: deque = deque(maxlen=30)
         self.trio: deque = deque(maxlen=9)
         self.themes: dict[str, dict] = {}
         self.lead: Optional[dict] = None
         self.last: Optional[str] = None
-        # 每只股票最近一次有行情那天的 {streak, seen, ld, ld_approx, c}：停牌的股票盘后包里整行没有，
+        # 每只股票最近一次出现那天的 {streak, seen, ld, ld_approx, c, name}：停牌的股票盘后包里整行没有，
         # 复牌那天要接着停牌前算（连板不断、除权因子照算、上市天数照数），不能当新股。
+        # name 用来认进退市整理期的第一天：简称带了「退」但当天停牌的（有行、成交量为 0）不算开始，留着原来的简称。
         self.carry: dict[str, dict] = {}
 
     def roll(self, code: str, zt: bool, touch: bool) -> tuple[int, int, int]:
@@ -60,7 +67,7 @@ class History:
         flags, sums = self.flags.get(code), self.sums.get(code, [0, 0])
         a, b, n = sums[0] + int(zt), sums[1] + int(touch), (len(flags) if flags else 0) + 1
         if flags is not None and len(flags) == ROLL_DAYS:
-            a, b, n = a - flags[0][0], b - flags[0][1], ROLL_DAYS
+            a, b, n = a - bool(flags[0] & ZT), b - bool(flags[0] & TOUCH), ROLL_DAYS
         return a, b, n
 
     def series(self, code: str, xr: Optional[float], close: float) -> list[float]:
@@ -75,32 +82,39 @@ class History:
             self.__init__()                                                     # type: ignore[misc]
         idx = {c: i for i, c in enumerate(day["cols"])}
         i_zt, i_touch, i_c, i_xr = idx["zt"], idx["touch"], idx["c"], idx["xr"]
-        i_carry = [(k, idx[k]) for k in ("streak", "seen", "ld", "ld_approx", "c") if k in idx]
+        i_carry = [(k, idx[k]) for k in ("streak", "seen", "ld", "ld_approx", "c", "name") if k in idx]
+        i_halt = idx.get("halt")
         for r in day["rows"]:
             code = r[0]
-            if len(i_carry) == 5:
-                self.carry[code] = {k: r[i] for k, i in i_carry}
+            if len(i_carry) == 6:
+                state = {k: r[i] for k, i in i_carry}
+                if i_halt is not None and r[i_halt] and "退" in state["name"]:
+                    state["name"] = (self.carry.get(code) or {}).get("name")
+                self.carry[code] = state
             flags = self.flags.get(code)
             if flags is None:
-                flags = self.flags[code] = deque(maxlen=ROLL_DAYS)
+                flags = self.flags[code] = bytearray()
                 self.sums[code] = [0, 0]
-                self.closes[code] = deque(maxlen=30)
+                self.closes[code] = array("d")
                 self.cum[code] = 1.0
             sums = self.sums[code]
             if len(flags) == ROLL_DAYS:
-                sums[0] -= flags[0][0]
-                sums[1] -= flags[0][1]
-            flag = (int(bool(r[i_zt])), int(bool(r[i_touch])))
-            flags.append(flag)
-            sums[0] += flag[0]
-            sums[1] += flag[1]
-            xr = r[i_xr]
+                gone = flags.pop(0)
+                sums[0] -= bool(gone & ZT)
+                sums[1] -= bool(gone & TOUCH)
+            zt, touch = bool(r[i_zt]), bool(r[i_touch])
+            flags.append(ZT * zt | TOUCH * touch)
+            sums[0] += zt
+            sums[1] += touch
+            xr, closes = r[i_xr], self.closes[code]
             if xr is None:
-                self.closes[code].clear()
+                del closes[:]
                 self.cum[code] = 1.0
             else:
                 self.cum[code] *= xr
-            self.closes[code].append(r[i_c] * self.cum[code])
+            closes.append(r[i_c] * self.cum[code])
+            if len(closes) > CLOSE_DAYS:
+                del closes[0]
         index = (day.get("index") or {}).get(INDEX_KEY)
         if index and index.get("c"):
             self.index.append(float(index["c"]))

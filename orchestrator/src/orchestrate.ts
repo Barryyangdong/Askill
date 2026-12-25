@@ -350,6 +350,8 @@ async function runResearchInner(cfg: RunConfig, deps: Deps, onlyStages?: Stage[]
   runner.log("orchestrator", "plan.written", { scope: cfg.endpointScope, registry_version: cfg.registryVersion, stages: Object.fromEntries(Object.entries(cfg.stagePlan).map(([k, v]) => [k, { required: v.required.length, optional: v.optional.length }])) });
 
   let stoppedFailure: ResearchFailureCode | null = null;
+  /** 取数层的产物坏了:每个阶段都要核对全部取数文件,往下跑只会一个个失败 → 做完这个阶段就停 */
+  let upstreamBroken = false;
   for (const stage of stagesToRun) {
     deps.checkpoint?.();
     deps.signal?.throwIfAborted();
@@ -427,7 +429,8 @@ async function runResearchInner(cfg: RunConfig, deps: Deps, onlyStages?: Stage[]
       //    说成 agent 没做好。⇒ 立刻停下并如实归因。
       const upstream = res.errors.filter(isUpstreamContractError);
       if (upstream.length) {
-        // 上游契约已不可由模型修复；若同时有执行错误，整次停止而非继续后续阶段。
+        // 上游契约已不可由模型修复 → 整次停止而非继续后续阶段;同时有执行错误的,失败原因记执行错误。
+        upstreamBroken = true;
         stoppedFailure = executionFailure;
         console.error(`[orchestrator] stage=${stage} 其中 ${upstream.length} 条是**取数层**契约违约(agent 无法修复),不再补跑:\n  ${upstream.slice(0, 3).join("\n  ")}`);
         runner.log(stage, "validator.upstream_contract", { attempt: attempt + 1, errors: upstream });
@@ -445,7 +448,7 @@ async function runResearchInner(cfg: RunConfig, deps: Deps, onlyStages?: Stage[]
     if (stoppedFailure) manifest.failure_code = stoppedFailure;
     persistManifest();
     runner.log(stage, "stage.completed", { stage, status: rec.status, attempts: rec.attempts, validator_ok: rec.validator_ok, errors: rec.errors.length });
-    if (stoppedFailure) { runner.log(stage, "research.execution_stopped", { code: stoppedFailure }); break; }
+    if (stoppedFailure || upstreamBroken) { runner.log(stage, "research.execution_stopped", { code: stoppedFailure ?? "upstream_contract" }); break; }
   }
 
   // 合规 gate:报告阶段 validator 已含 gate;这里是独立的最终一道闸 + 重写循环(重写后全量复验 report 阶段)

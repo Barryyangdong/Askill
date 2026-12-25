@@ -47,16 +47,13 @@ def src_eastmoney(digits, market, out_dir, limit, timeout):
     return items, raw, "eastmoney", "np-anotice-stock/api/security/ann"
 
 
-def main() -> None:
-    p = base_parser("最近公告标题(深交所 / 东财)")
-    p.add_argument("--limit", type=int, default=30)
-    args = p.parse_args()
-    digits, market = parse_symbol_or_exit(args.symbol, SCRIPT, args.out_dir)
+def run(digits: str, market: str, out_dir: str | None = None, timeout: int = 15, limit: int = 30) -> dict:
+    """取一次,返回信封(不打印、不退出);命令行和常驻取数进程共用。"""
     res = result_skeleton(SCRIPT, digits, market)
     order = [("szse", src_szse), ("eastmoney", src_eastmoney)] if market == "SZ" else [("eastmoney", src_eastmoney)]
     for name, fn in order:
         try:
-            items, raw, src, ep = fn(digits, market, args.out_dir, args.limit, args.timeout)
+            items, raw, src, ep = fn(digits, market, out_dir, limit, timeout)
             valid = [it for it in items if it.get("title") and len(it.get("date") or "") == 10 and it.get("key")]
             if not valid:
                 raise ValueError("公告列表为空或全部无效")
@@ -76,7 +73,15 @@ def main() -> None:
             break
         except Exception as e:  # noqa: BLE001
             record_error(res, name, "announcements", e)
-    finish(res, args.out_dir)
+    return res
+
+
+def main() -> None:
+    p = base_parser("最近公告标题(深交所 / 东财)")
+    p.add_argument("--limit", type=int, default=30)
+    args = p.parse_args()
+    digits, market = parse_symbol_or_exit(args.symbol, SCRIPT, args.out_dir)
+    finish(run(digits, market, args.out_dir, args.timeout, args.limit), args.out_dir)
 
 
 if __name__ == "__main__":

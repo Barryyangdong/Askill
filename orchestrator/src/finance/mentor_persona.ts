@@ -10,8 +10,10 @@ const id = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/);
 
 const stage = z.object({ id, name: text, signs: z.array(text).min(1).max(8), stance: text, position: text, refs });
 const modeCase = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), stock: text, what: text, outcome: text, refs });
+/** attack = 出手的打法；defend = 止损、减仓、空仓等待这类收手的打法。防守的卡条件齐了不算「打法对上了」，也不往偏攻那头排 */
+export const MODE_SIDES = ["attack", "defend"] as const;
 const mode = z.object({
-  id, title: text, stages: z.array(id).min(1), setup: text, pick: text, entry: text, exit: text, size: text, invalid: text,
+  id, side: z.enum(MODE_SIDES).default("attack"), title: text, stages: z.array(id).min(1), setup: text, pick: text, entry: text, exit: text, size: text, invalid: text,
   mistakes: z.array(text).max(6), cases: z.array(modeCase).max(8), refs,
 });
 const line = z.object({ text, refs });
@@ -37,9 +39,14 @@ const card = z.object({
   /** 市场公认的龙虎榜席位（营业部全称）。席位归属是市场说法，不是交易所披露 */
   seats: z.array(short(60)).max(8).default([]),
 });
-/** 看一只票时的顺序：先看什么、怎么判断、看到什么扭头就走 */
+/**
+ * 看一只票时的顺序：先看什么、怎么判断、看到什么扭头就走。
+ * scope 说这一步看的是什么：market = 大盘、情绪、周期（同一天对哪只票都一样，在看盘里判，看票时不重判）；
+ * stock = 这只票自己（看票时逐步判的就是这几步）；self = 自己的账户、仓位、计划（模拟视角没有账户，不判）。
+ */
+export const LOOK_SCOPES = ["market", "stock", "self"] as const;
 const look = z.object({
-  order: z.array(z.object({ step: short(12), ask: short(120), pass: short(120), kill: short(120) })).min(3).max(6),
+  order: z.array(z.object({ step: short(12), scope: z.enum(LOOK_SCOPES).default("stock"), ask: short(120), pass: short(120), kill: short(120) })).min(3).max(6),
   loves: z.array(short(60)).min(2).max(6),
   hates: z.array(short(60)).min(2).max(6),
 });
@@ -58,7 +65,7 @@ const voice = z.object({
 const now = z.array(z.object({ date: day, view: short(120), refs })).max(12);
 
 export const personaSchema = z.object({
-  id, name: text, edition: z.literal("persona-2"),
+  id, name: text, edition: z.literal("persona-3"),
   card, look, now: now.default([]),
   basis: z.object({ quotes: z.number().int().positive(), from: z.string(), to: z.string(), holdoutFrom: z.string().optional() }),
   portrait: text,
@@ -77,6 +84,8 @@ export const personaSchema = z.object({
     if (!stages.has(s)) ctx.addIssue({ code: "custom", path: ["modes", i, "stages"], message: "模式引用了档案里没有的周期阶段：" + s });
   }));
   if (new Set(persona.modes.map(m => m.id)).size !== persona.modes.length) ctx.addIssue({ code: "custom", path: ["modes"], message: "模式 id 重复" });
+  if (!persona.look.order.some(o => o.scope === "stock")) ctx.addIssue({ code: "custom", path: ["look", "order"], message: "看票顺序里至少要有一步是看这只票自己的" });
+  if (!persona.modes.some(m => m.side === "attack")) ctx.addIssue({ code: "custom", path: ["modes"], message: "至少要有一张出手的打法" });
 });
 export type MentorPersona = z.infer<typeof personaSchema>;
 
@@ -86,6 +95,11 @@ export function readMentorPersona(repoRoot: string, mentorId: string): MentorPer
   if (!fs.existsSync(file)) return undefined;
   return personaSchema.parse(JSON.parse(fs.readFileSync(file, "utf8")));
 }
+
+/** 看票时逐步判的那几步：只看这只票自己的 */
+export const stockSteps = (persona: MentorPersona) => persona.look.order.filter(o => o.scope === "stock");
+/** 防守的打法（止损、减仓、空仓等待）的编号 */
+export const defendModes = (persona: MentorPersona): Set<string> => new Set(persona.modes.filter(m => m.side === "defend").map(m => m.id));
 
 /** 看票顺序：看盘、看票、聊天共用 */
 export function lookBrief(persona: MentorPersona): string {

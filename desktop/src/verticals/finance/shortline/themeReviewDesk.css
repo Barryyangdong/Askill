@@ -19,19 +19,8 @@
   min-height: min-content;
 }
 .theme-review-workspace { gap: 8px; }
-.theme-review-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  column-gap: 12px;
-  margin-bottom: 4px;
-}
-.theme-review-toolbar h1 { padding-block: 4px; font-size: var(--fs-page); font-weight: 600; }
-.theme-review-actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding-block: 4px; }
-.theme-review-actions a, .theme-review-actions button { white-space: nowrap; }
-.theme-review-actions input { color-scheme: dark; }
-.light .theme-review-actions input, [data-theme="paper"] .theme-review-actions input { color-scheme: light; }
+/* 页头用全站同一套（PageHeader）；这一页是固定高度的工作台，页头下面不留分隔线和大间距 */
+.theme-review-page > .page-header { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 0; }
 /* 工作区后面的最后一块（免责声明）。写成兄弟选择器，不写 `div:has(> 工作区) > :last-child`：
    :has() 后面跟没有类名的元素时，页面上任何一处相关变化（点亮一只股票、开关抽屉）浏览器都要把整页样式重算一遍 */
 .workspace-content > div > .theme-review-workspace ~ :last-child { margin-top: 6px; padding-block: 5px; }
@@ -71,31 +60,15 @@
 }
 .theme-directory-list { padding: 0 6px 6px; }
 .theme-directory-list h3 { padding: 8px 6px 4px; color: hsl(var(--text-3)); font-size: var(--fs-caption); }
-.theme-directory-list button { display: block; width: 100%; text-align: left; padding: 6px 10px; border-radius: var(--radius-control); font-size: var(--fs-body); color: hsl(var(--text-1)); }
+.theme-directory-list button {
+  display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; align-items: baseline; gap: 10px; width: 100%; min-height: 32px; padding: 6px 10px;
+  border-radius: var(--radius-control); text-align: left; font-size: var(--fs-body); color: hsl(var(--text-1));
+}
+.theme-directory-list button > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.theme-directory-list button > small { font-size: var(--fs-micro); color: hsl(var(--text-3)); }
+.theme-directory-list button > b { font-weight: 600; color: hsl(var(--up)); }
 .theme-directory-list button:hover { background: hsl(var(--bg-2)); }
 .theme-directory-list button[aria-pressed="true"] { background: hsl(var(--bg-3)); box-shadow: inset 2px 0 hsl(var(--accent)); font-weight: 500; }
-
-/* 热力矩阵：格子不描边、靠色块深浅；当日最高格描一圈；选中行 = 底色 + 左侧强调色细条 */
-.theme-matrix-scroll th:first-child { min-width: 6.5rem; }
-.heat-table { border-collapse: separate; border-spacing: 0 2px; }
-.heat-table thead th { color: hsl(var(--text-3)); font-size: var(--fs-caption); }
-.heat-day-current { color: hsl(var(--text-1)) !important; font-weight: 600; }
-.heat-cell { padding: 0 1px; text-align: center; }
-.heat-gap { height: 26px; color: hsl(var(--text-4)); font-size: var(--fs-caption); }
-.heat-block {
-  display: flex; align-items: center; justify-content: center;
-  width: 100%; min-width: 34px; height: 26px; padding: 0 4px;
-  border-radius: var(--radius-badge); font-size: var(--fs-caption); line-height: 1;
-  transition: filter var(--dur) var(--ease);
-}
-button.heat-block:hover { filter: brightness(1.18); }
-button.heat-block:focus-visible { outline: 1px solid hsl(var(--accent)); outline-offset: 1px; }
-.heat-top { box-shadow: inset 0 0 0 1px hsl(var(--text-1)); }
-.heat-active { text-decoration: underline; text-underline-offset: 3px; }
-.heat-name { background: hsl(var(--bg-1)); }
-.heat-row:hover > .heat-name { background: hsl(var(--bg-2)); }
-.heat-row-current > .heat-name { background: hsl(var(--bg-3)); box-shadow: inset 2px 0 hsl(var(--accent)); }
-.heat-row-current > .heat-name button { font-weight: 600; }
 
 /* 右栏：头部读数 → 走势 → 子 Tab → 内容；整栏一起滚，子 Tab 和表头吸顶 */
 .theme-desk-detail { overflow: hidden; }
@@ -103,6 +76,10 @@ button.heat-block:focus-visible { outline: 1px solid hsl(var(--accent)); outline
 .theme-pane-heading h2 { overflow-wrap: anywhere; font-size: var(--fs-title); font-weight: 600; color: hsl(var(--text-1)); }
 .theme-pane-heading small { display: inline-block; margin-left: 6px; font-size: var(--fs-caption); font-weight: 400; vertical-align: middle; color: hsl(var(--text-3)); }
 .theme-pane-heading select { height: 28px; border: 1px solid hsl(var(--line-strong)); border-radius: var(--radius-control); background: hsl(var(--bg-3)); padding: 0 4px; font-size: var(--fs-caption); }
+/* 标题靠左，后面跟「属于哪条线」，样本日和工具靠右 */
+.theme-pane-heading > h2 + .theme-within { margin-right: auto; }
+.theme-within { height: 24px; padding: 0 6px; border-radius: var(--radius-control); font-size: var(--fs-caption); color: hsl(var(--text-2)); }
+.theme-within:hover { background: hsl(var(--bg-2)); color: hsl(var(--text-1)); }
 .theme-back { display: none; align-items: center; gap: 2px; height: 32px; padding-right: 8px; color: hsl(var(--text-2)); font-size: var(--fs-body); }
 .theme-sample-picker { display: inline-flex; align-items: center; gap: 4px; }
 .theme-sample-picker > button:not(.theme-action) { border-radius: var(--radius-control); padding: 4px; color: hsl(var(--text-2)); }
@@ -112,38 +89,54 @@ button.heat-block:focus-visible { outline: 1px solid hsl(var(--accent)); outline
 .theme-action:hover { background: hsl(var(--bg-2)); color: hsl(var(--text-1)); }
 .theme-detail-scroll { flex: 1; position: relative; }
 
-.theme-readings { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); padding: 10px 0; border-bottom: 1px solid hsl(var(--line)); }
+.theme-readings { display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); padding: 10px 0; border-bottom: 1px solid hsl(var(--line)); }
 .theme-readings > div { min-width: 0; padding: 0 12px; box-shadow: -1px 0 0 hsl(var(--line)); }
 .theme-readings > div:first-child { box-shadow: none; }
 .theme-readings dt { font-size: var(--fs-micro); color: hsl(var(--text-2)); }
 .theme-readings dd { margin-top: 2px; font-size: var(--fs-metric); font-weight: 600; line-height: 1.2; color: hsl(var(--text-1)); white-space: nowrap; }
-.theme-readings .theme-readings-note dd { font-size: var(--fs-caption); font-weight: 400; color: hsl(var(--text-3)); }
+.theme-readings dd small { margin-left: 6px; font-size: var(--fs-micro); font-weight: 400; color: hsl(var(--text-3)); }
 .theme-detail-scroll > .glass, .theme-detail-scroll > section.glass { border: 0; border-radius: 0; box-shadow: none; background: transparent; }
 
-.theme-subtabs {
-  position: sticky; top: 0; z-index: 12; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
-  padding: 8px 12px; background: hsl(var(--bg-1)); border-top: 1px solid hsl(var(--line)); border-bottom: 1px solid hsl(var(--line));
-}
-.theme-desk-members > section { background: transparent; border: 0; box-shadow: none; padding: 8px 12px; }
-.theme-desk-members > section > header { display: none; }
-.theme-stock-scroll { overflow: visible; }
-.theme-desk-members thead { top: 45px; }
-.theme-member-table td, .theme-member-table th { height: 36px; }
+/* 成分股表：表头吸在章节目录下面；表格所在的容器变窄时先收次要的列 */
+.theme-desk-members { container: theme-members / inline-size; }
+.theme-stock-pane { min-width: 0; padding: 0 12px 8px; }
+.theme-stock-note { display: flex; flex-wrap: wrap; gap: 2px 10px; padding-bottom: 6px; font-size: var(--fs-caption); color: hsl(var(--text-3)); }
+.theme-stock-search { max-width: 16rem; margin-bottom: 6px; }
+.theme-member-table { width: 100%; border-collapse: separate; border-spacing: 0; text-align: left; font-size: var(--fs-body); }
+.theme-member-table thead { position: sticky; top: 40px; z-index: 10; background: hsl(var(--bg-1)); }
+.theme-member-table :is(th, td) { padding: 3px 6px; border-bottom: 1px solid hsl(var(--line)); white-space: nowrap; }
+.theme-member-table thead th { height: 32px; font-size: var(--fs-caption); font-weight: 500; color: hsl(var(--text-3)); }
+.theme-member-table thead button:hover, .theme-member-table thead th[aria-sort] { color: hsl(var(--text-1)); }
+.theme-member-table [data-col] { text-align: right; }
+.theme-member-table td { height: 40px; }
+.theme-member-table td > small { display: block; font-size: var(--fs-micro); line-height: 1.3; color: hsl(var(--text-3)); }
+.theme-member-name { display: flex; align-items: baseline; gap: 6px; }
+.theme-member-mark { flex: none; padding: 0 4px; border-radius: var(--radius-badge); background: hsl(var(--bg-3)); font-size: var(--fs-micro); color: hsl(var(--text-2)); }
+.theme-member-group > th { height: 30px; padding-top: 8px; font-size: var(--fs-caption); font-weight: 600; color: hsl(var(--text-1)); }
+.theme-member-group > th > .num { margin-left: 4px; font-weight: 400; color: hsl(var(--text-3)); }
+.theme-member-row { cursor: pointer; }
 .theme-member-row:hover > td { background: hsl(var(--bg-2)); }
 .theme-member-row.theme-member-current > td { background: hsl(var(--bg-3)); }
 .theme-member-current > td:first-child { box-shadow: inset 2px 0 hsl(var(--accent)); }
-.theme-drivers { margin: 4px 12px 12px; font-size: var(--fs-caption); }
-.theme-drivers > summary { cursor: pointer; height: 28px; display: flex; align-items: center; gap: 6px; color: hsl(var(--text-2)); }
-.theme-drivers ul { display: grid; gap: 4px; padding: 4px 0 8px; }
+@container theme-members (max-width: 600px) {
+  .theme-member-table [data-col="cap"], .theme-member-table [data-col="return20"] { display: none; }
+}
+@container theme-members (max-width: 480px) {
+  .theme-member-table :is([data-col="opens"], [data-col="fund"], [data-col="close"]), .theme-member-table[data-list] [data-col="seal"] { display: none; }
+  .theme-member-table :is(th, td) { padding-inline: 4px; }
+}
 .theme-outlook-wrap[hidden] { display: none; }
-.theme-outlook-wrap > .glass, .theme-detail-scroll > .theme-news { border: 0; box-shadow: none; background: transparent; }
+/* 章节头已经写了是什么，里面的卡片不再套框、不重复标题 */
+.theme-chapter:is([data-chapter="news"], [data-chapter="outlook"]) .glass { padding: 0 12px 12px; border: 0; border-radius: 0; box-shadow: none; background: transparent; backdrop-filter: none; }
+.theme-chapter:is([data-chapter="news"], [data-chapter="outlook"]) .glass > h3 { display: none; }
 
 /* 题材管理页的导航（复盘 / 管理）：导航形态，一屏只这一层 */
 .theme-mode-nav { margin-bottom: 0; }
 
 @container theme-desk (max-width: 980px) {
-  .theme-desk-columns { grid-template-columns: minmax(300px, 1fr) minmax(0, 1.3fr); }
-  .theme-matrix-slot table[data-compact] { min-width: 290px; }
+  .theme-desk-columns { grid-template-columns: minmax(360px, 1fr) minmax(0, 1.2fr); }
+  .theme-readings { grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: 10px; }
+  .theme-readings > div:nth-child(4n + 1) { box-shadow: none; }
 }
 
 /* 窄屏逐层进入：先列表，再详情 */
@@ -155,27 +148,20 @@ button.heat-block:focus-visible { outline: 1px solid hsl(var(--accent)); outline
   .theme-pane-heading { padding: 4px 8px; }
   .theme-pane-heading h2 { flex: 1; }
   .theme-sample-picker { width: 100%; }
-  .theme-readings { grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: 10px; }
-  .theme-readings > div:nth-child(4n + 1) { box-shadow: none; }
   .theme-readings dd { font-size: var(--fs-title); }
-  /* 成分股表 → 列表行：名称在左，右边涨跌幅 + 板位；排序按钮横排成一行 */
-  .theme-member-table { min-width: 0 !important; }
-  .theme-member-table thead tr { display: flex; flex-wrap: wrap; gap: 2px 8px; padding: 4px 0; }
-  .theme-member-table thead th { height: auto; border: 0 !important; padding: 2px 0 !important; }
-  .theme-member-table thead th:first-child { display: none; }
-  .theme-member-table tbody tr.theme-member-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; column-gap: 12px; padding: 4px 0; border-bottom: 1px solid hsl(var(--line)); }
-  .theme-member-table tbody tr.theme-member-row > td { height: auto; border: 0 !important; }
-  .theme-member-table tbody tr.theme-member-row > td:nth-child(3),
-  .theme-member-table tbody tr.theme-member-row > td:nth-child(4),
-  .theme-member-table tbody tr.theme-member-row > td:nth-child(6),
-  .theme-member-table tbody tr.theme-member-row > td:nth-child(7) { display: none; }
-  .theme-member-table tbody tr.theme-member-row > td:nth-child(5) { grid-column: 3; grid-row: 1; font-size: var(--fs-title); }
-  .theme-member-table tbody tr.theme-member-row > td:nth-child(2) { grid-column: 2; grid-row: 1; }
-  .theme-member-table tbody tr > td[colspan] { display: block; }
-  .theme-desk-members thead { position: static; }
 }
-.heat-name { white-space: nowrap; }
-.heat-topic { display: inline-block; max-width: calc(100% - 14px); overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 
-/* 题材详情整栏滚动：键盘 / 聚焦把行滚进来时，别停在吸顶的子 Tab + 表头下面 */
-.theme-detail-scroll { scroll-padding-top: 82px; }
+/* 手机：题材列表跟着整页滚（原来困在一个三百像素高的框里，只露三行半）；进了详情才是固定高度、里面自己滚。
+   前面带 main：页面顶上有分页入口时另有一条「让出那一排」的高度规则，优先级要压过它，不靠样式文件谁先加载 */
+@media (max-width: 720px) {
+  main .workspace-content:has(.theme-review-desk[data-pane="topics"]) { height: auto; }
+  .theme-review-desk[data-pane="topics"] { flex: none; min-height: 0; }
+  .theme-review-desk[data-pane="topics"] .theme-desk-columns { display: block; }
+  .theme-review-desk[data-pane="topics"] :is(.theme-matrix-scroll, .theme-directory-list) { overflow-y: visible; overscroll-behavior: auto; }
+  .theme-review-desk[data-pane="detail"] > .tb-landscape, .theme-mode-nav:has(+ .theme-review-desk[data-pane="detail"]) { display: none; }
+  .theme-sample-picker { gap: 2px; justify-content: space-between; }
+  .theme-action { padding: 0 6px; white-space: nowrap; }
+}
+
+/* 题材详情整栏滚动：键盘 / 聚焦把行滚进来时，别停在吸顶的目录 + 表头下面 */
+.theme-detail-scroll { scroll-padding-top: 78px; }

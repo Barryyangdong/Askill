@@ -8,7 +8,7 @@
  * 表头可排序(记在本机),J/K 切行;不判断异动的时段不再占一整栏写「不判断」,一句话收进状态行;
  * 数据缺口、报价覆盖、时点快照收进「数据」抽屉(见 WatchDataDrawer.tsx)。
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { JourneyLink } from "@/components/JourneyLink";
 import { SymbolSearch } from "@/components/SymbolSearch";
 import { StockLink } from "@/components/StockLink";
@@ -32,7 +32,8 @@ import { finite, signed, yi } from "./format";
 import type { WatchPoll } from "./useWatchPoll";
 import { BoardTip } from "./watchBoardBits";
 import { quoteCoverage, quoteEpoch } from "./quoteCoverage";
-import type { AlertKind, LadderWatchRow, WatchAlert, WatchRow, WatchView } from "./watchTypes";
+import { sectorName } from "./sectorName";
+import type { AlertKind, LadderWatchRow, WatchAlert, WatchEvent, WatchRow, WatchView } from "./watchTypes";
 import { ALERT_THRESHOLDS } from "./voiceAlerts";
 import { beijingText } from "../../../core/lib/beijingTime.ts";
 
@@ -58,8 +59,14 @@ export function ladderStats(rows: LadderWatchRow[]) {
     up: today.filter((r) => r.pct! > 0).length,
     down: today.filter((r) => r.pct! < 0).length,
     sealed: rows.some((r) => r.at_limit !== null) ? rows.filter((r) => r.at_limit === true).length : null,
+    // 老的回放帧里没有这一项：不知道，不写成 0
+    atLimit: today.some((r) => r.limit !== undefined) ? today.filter((r) => r.limit === "up").length : null,
   };
 }
+
+/** 封住几只；竞价、午休没有封单（判不了封没封住），改写价格在涨停价上的有几只，不留一个「—」 */
+const sealedParts = (ls: ReturnType<typeof ladderStats>): [string, number | null] => ls.sealed == null && ls.atLimit != null ? ["涨停价", ls.atLimit] : ["封住", ls.sealed];
+export const sealedText = (ls: ReturnType<typeof ladderStats>): string => { const [label, n] = sealedParts(ls); return `${label} ${n ?? "—"}`; };
 
 /** 梯队统计那一行;今天一只都没取到时说清楚下面是哪天的读数,不写「上涨 0 · 下跌 0」 */
 function ladderLine(ls: ReturnType<typeof ladderStats>, v: WatchView): string {
@@ -67,7 +74,7 @@ function ladderLine(ls: ReturnType<typeof ladderStats>, v: WatchView): string {
     const old = v.quote_day && v.quote_day !== v.date ? `,下面是 ${v.quote_day} 的读数(标「非今日」)` : "";
     return `今天还没取到这 ${ls.total} 只的行情${old}`;
   }
-  return `取到今天行情 ${ls.sample}/${ls.total} 只 · 上涨 ${ls.up} · 下跌 ${ls.down} · 封住 ${ls.sealed ?? "—"}`;
+  return `取到今天行情 ${ls.sample}/${ls.total} 只 · 上涨 ${ls.up} · 下跌 ${ls.down} · ${sealedText(ls)}`;
 }
 
 /** 这一轮回包里所有名单的行(未去重),报价覆盖和「最后报价」都按它算 */
@@ -155,7 +162,7 @@ const PCT: Col = { key: "pct", head: "今日", cell: (r: WatchRow) => <span clas
 const AMOUNT: Col = { key: "amount", head: "成交额", cell: (r: WatchRow) => <span className="num text-2">{yi(r.amount_yuan)}</span>, className: "text-right", sort: (r: WatchRow) => r.amount_yuan };
 const PNL: Col = { key: "pnl", head: "浮动盈亏", cell: (r: WatchRow & { pnl_pct: number | null }) => <Num value={r.pnl_pct} unit="%" signed colorBy="sign" />, className: "text-right", sort: (r: WatchRow & { pnl_pct: number | null }) => r.pnl_pct };
 const BOARDS: Col = { key: "boards", head: "昨日", cell: (r: LadderWatchRow) => <span className="num font-semibold text-1">{r.label}</span>, sort: (r: LadderWatchRow) => r.boards };
-const SECTOR: Col = { key: "sector", head: "行业", cell: (r: LadderWatchRow) => <span className="text-2">{r.sector || "—"}</span>, sort: (r: LadderWatchRow) => r.sector, firstDir: "asc" };
+const SECTOR: Col = { key: "sector", head: "行业", cell: (r: LadderWatchRow) => <span className="text-2">{sectorName(r.sector) || "—"}</span>, sort: (r: LadderWatchRow) => r.sector, firstDir: "asc" };
 const SEAL: Col = { key: "seal", head: "", cell: (r: LadderWatchRow) => (r.at_limit ? <MarketBadge kind="limitUp">封住</MarketBadge> : null) };
 const RANK: Col = { key: "rank", head: "#", cell: (r: WatchRow & { rank: number }) => <span className="num text-3">{r.rank || "—"}</span> };
 
@@ -191,9 +198,24 @@ function EmptyWatchlist({onPublic,onRefresh}: {onPublic:()=>void;onRefresh?:()=>
   </div>;
 }
 
+const EVENT_TAG: Record<WatchEvent["kind"], string> = { market: "大盘", grade: "题材", new_theme: "题材", vane_limit: "风向标", position: "持仓" };
+
+/** 事件的正文：类别写在左边了，句子开头不再重复；风向标那只票能点开 */
+function EventLine({ e }: { e: WatchEvent }) {
+  const vane = e.kind === "vane_limit" && e.code ? /^风向标 ([^（]+)(.*)$/.exec(e.msg) : null;
+  if (vane) return <><StockLink code={e.code!} name={vane[1]!} className="stock-name" /><span className="text-caption text-2">{vane[2]}</span></>;
+  return <>{(e.msg || e.title).replace(/^题材(?=「)/, "")}</>;
+}
+
+type FeedRow = { ts: string; a?: WatchAlert; e?: WatchEvent };
+
 export function AlertFeed({ v, threshold, scope, onThreshold, onScope }: { v: WatchView; threshold: number; scope: Scope; onThreshold: (n: number) => void; onScope: (s: Scope) => void }) {
   const shown = filterAlerts(v.alerts, threshold, scope);
-  const events = scope === "all" ? (v.events ?? []).filter(e => !e.personal && e.kind !== "position").sort((a,b)=>b.ts.localeCompare(a.ts)) : [];
+  const events = scope === "all" ? (v.events ?? []).filter(e => !e.personal && e.kind !== "position") : [];
+  // 个股异动和大盘、题材事件按时间排成一条。分成两段放时，默认这一格只露得出事件那段，自己票的异动压在下面看不见
+  const rows: FeedRow[] = [...shown.map(a => ({ ts: a.ts, a })), ...events.map(e => ({ ts: e.ts, e }))].sort((x, y) => y.ts.localeCompare(x.ts));
+  // 没在看的时候发生的那一段（打开后补上的）标出来；再早的几段上次打开时已经看过，不再标
+  const missed = rows.findIndex(r => r.a?.before), older = missed < 0 ? -1 : rows.findIndex((r, i) => i > missed && r.a && !r.a.before);
   return (
     <Panel title="盘中异动" meta={v.alerts.length + events.length ? `${v.alerts.length + events.length} 条` : undefined} dense className="watch-feed"
       actions={<BoardTip label="盘中异动的口径">{`急拉 / 急跌（${v.rules.window_min} 分钟内 ±${v.rules.surge_pct}%）· 封板 / 开板 · 同一只同一类 ${v.rules.cooldown_min} 分钟内不重复。封板 / 开板不受幅度筛选限制。客观行情事件，不是推荐也不是预测。`}</BoardTip>}>
@@ -203,29 +225,33 @@ export function AlertFeed({ v, threshold, scope, onThreshold, onScope }: { v: Wa
         <Tabs variant="chip" size="sm" label="异动显示范围" value={scope} onChange={onScope}
           options={[{ key: "all", label: "全部" }, { key: "mine", label: "持仓与自选" }]} />
       </div>
-      {events.length>0 && <details open className="px-3 py-2 text-caption">
-        <summary className="cursor-pointer text-2">市场与题材 · {events.length} 条</summary>
-        <ol className="max-h-44 overflow-auto">{events.map(e=><li key={e.id} data-event-id={e.id} className="flex gap-2 border-b border-line py-1.5"><span className="num text-3">{e.ts}</span><span><b>{e.title}</b> {e.msg}</span></li>)}</ol>
-      </details>}
-      {shown.length === 0 ? (
-        <p role="status" className="px-3 py-3 text-body text-3">
-          {v.alerts.length ? `按当前筛选没有异动（今天共记下 ${v.alerts.length} 条）。`
-            : v.detecting ? "还没有异动。急拉、急跌、封板、开板会实时出现在这里。"
+      {shown.length === 0 && (
+        <p role="status" className="px-3 py-2 text-body text-3">
+          {v.alerts.length ? `按当前筛选没有个股异动（今天共记下 ${v.alerts.length} 条）。`
+            : v.detecting ? "还没有个股异动。急拉、急跌、封板、开板会实时出现在这里。"
             : idleLine(v)}
         </p>
-      ) : (
+      )}
+      {rows.length > 0 && (
         <ol aria-label="异动列表" className="watch-feed-list">
-          {shown.map((a, i) => (
-            <li key={`${a.ts}-${a.code}-${a.kind}-${i}`}>
-              <span className="font-mono text-caption text-3">{a.ts}</span>
+          {rows.map(({ ts, a, e }, i) => <Fragment key={e ? e.id : `${ts}-${a!.code}-${a!.kind}-${i}`}>
+            {i === missed && <li className="watch-feed-split">你没在看的时候 · {(older < 0 ? rows.length : older) - missed} 条</li>}
+            {i === older && <li className="watch-feed-split">更早</li>}
+            {a && <li>
+              <span className="font-mono text-caption text-3">{ts}</span>
               <span className="watch-feed-kind"><KindTag kind={a.kind} /></span>
               <span className="min-w-0">
                 <StockLink code={a.code} name={a.name} showCode className="stock-name" />
                 <span className="block truncate text-caption text-2" title={a.msg}>{a.msg}</span>
               </span>
               <span className="text-micro text-3">{alertSourceText(a.sources)}</span>
-            </li>
-          ))}
+            </li>}
+            {e && <li data-event-id={e.id}>
+              <span className="font-mono text-caption text-3">{ts}</span>
+              <span className="watch-feed-kind text-micro text-3">{EVENT_TAG[e.kind]}</span>
+              <span className="min-w-0 text-2" title={e.title}><EventLine e={e} /></span>
+            </li>}
+          </Fragment>)}
         </ol>
       )}
     </Panel>
@@ -393,7 +419,7 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   {ls && <p className="text-caption text-2">
                     {ls.sample === 0 ? ladderLine(ls, v) : (
-                      <>取到今天行情 <b className="num font-medium text-1">{ls.sample}/{ls.total}</b> 只 · 上涨 <Num value={ls.up} digits={0} colorBy="up" flash /> · 下跌 <Num value={ls.down} digits={0} colorBy="down" flash /> · 封住 <b className={cn("num font-medium", ls.sealed === null ? "text-2" : "text-up")}>{ls.sealed ?? "—"}</b></>
+                      <>取到今天行情 <b className="num font-medium text-1">{ls.sample}/{ls.total}</b> 只 · 上涨 <Num value={ls.up} digits={0} colorBy="up" flash /> · 下跌 <Num value={ls.down} digits={0} colorBy="down" flash /> · {sealedParts(ls)[0]} <b className={cn("num font-medium", sealedParts(ls)[1] === null ? "text-2" : "text-up")}>{sealedParts(ls)[1] ?? "—"}</b></>
                     )}
                   </p>}
                   <Tabs variant="chip" size="sm" label="梯队按板位筛" value={String(ladderMin)} onChange={k => onLadderMin(Number(k) as LadderFilter)}
@@ -451,7 +477,7 @@ export function liveSummary(v: WatchView): string {
   if (v.watchlist.length) out.push(`自选:${v.watchlist.map(row).join(";")}`);
   if (v.ladder) {
     const s = ladderStats(v.ladder.rows);
-    out.push(`昨日梯队(${v.ladder.sample_date} 涨停 ${s.total} 只,最高 ${v.ladder.highest} 板):${ladderLine(s, v)}。2 板以上:${v.ladder.rows.filter((r) => r.boards >= 2).map((r) => `${r.label} ${row(r)}${r.sector ? ` · ${r.sector}` : ""}${r.at_limit ? " 封住" : ""}`).join(";") || "无"}`);
+    out.push(`昨日梯队(${v.ladder.sample_date} 涨停 ${s.total} 只,最高 ${v.ladder.highest} 板):${ladderLine(s, v)}。2 板以上:${v.ladder.rows.filter((r) => r.boards >= 2).map((r) => `${r.label} ${row(r)}${r.sector ? ` · ${sectorName(r.sector)}` : ""}${r.at_limit ? " 封住" : ""}`).join(";") || "无"}`);
   }
   if (v.bigcap) out.push(`大票(500 亿以上 ${v.bigcap.total} 只)涨幅前十:${v.bigcap.top.map(row).join(";") || "没取到"}`);
   if (v.turnover) out.push(`昨日成交额前十(${v.turnover.date}):${v.turnover.rows.map(row).join(";")}`);

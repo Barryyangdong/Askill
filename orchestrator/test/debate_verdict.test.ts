@@ -120,6 +120,22 @@ const DOSSIER = [ENV([
   { id: "ev-doc-700f2e0cf426", field: "document_excerpt", value: "关于计提资产减值准备的公告摘录", period: "2026-12-12", source: "cninfo" },
 ])];
 
+test("数据日那份快照里要一并记下的数:同一条记录、同一个所属期的才记,随归档保存;对不上就不写", async () => {
+  resetDebates();
+  const D = tmp();
+  const price = { id: "ev-price", field: "price", value: 11.2, unit: "元", period: "2026-12-11", source: "tencent", record_key: "sz000721" };
+  const cap = { id: "ev-fcap", field: "float_market_cap", value: 86.52, unit: "亿元", period: "2026-12-11", source: "tencent", record_key: "sz000721" };
+  const kept = await startDebate({ dataRoot: D, id: "also-kept", symbol: "000721", depth: "1", envelopes: [ENV([price, cap])], gaps: [] });
+  assert.deepEqual([kept.as_of, kept.as_of_value, kept.as_of_also], ["2026-12-11", 11.2, { float_market_cap: 86.52 }]);
+  assert.match(debateArchiveData(kept), /"as_of_value":11\.2,"as_of_also":\{"float_market_cap":86\.52\}/);
+  assert.deepEqual((await getDebate(D, "also-kept"))!.as_of_also, { float_market_cap: 86.52 }, "存在场次文档里");
+  // 别的记录、别的所属期的不是同一份快照;不是数的也不记
+  const other = await startDebate({ dataRoot: D, id: "also-none", symbol: "000721", depth: "1", gaps: [],
+    envelopes: [ENV([price, { ...cap, id: "ev-a", record_key: "sh600000" }, { ...cap, id: "ev-b", period: "2026-12-10" }, { ...cap, id: "ev-c", value: "86.52" }])] });
+  assert.equal(other.as_of_also, undefined);
+  assert.doesNotMatch(debateArchiveData(other), /as_of_also/);
+});
+
 test("综合阶段:结构化结论随状态下发,正文不带代码块;编号错只丢那条,不触发重写", async () => {
   resetDebates();
   const D = tmp();
@@ -147,9 +163,51 @@ test("综合阶段:结构化结论随状态下发,正文不带代码块;编号�
   assert.equal(state.evidence!["ev-pb"]!.value, "52.3倍");
   assert.equal(state.evidence!["ev-price"], undefined);
   assert.equal(state.as_of, "2026-12-11");
+  // 数据日那条证据当时的数值一起记下(之后回看拿它认这只之后调过价没有)
+  assert.equal(state.as_of_value, 11.2);
+  assert.match(debateArchiveData(state), /"as_of":"2026-12-11","as_of_value":11\.2/);
   assert.deepEqual(state.sources!.map((s) => s.status), ["ok", "failed"]);
   // 重新读一遍:结构化结论存在场次文档里
   assert.equal((await getDebate(D, "verdict-live"))!.verdict!.headline, "空方论据更站得住：估值极高而前三季度亏损");
+});
+
+test("综合阶段:观察点的条件线、成立和失效条件里的数算「自己设的条件」,不算没出处", async () => {
+  resetDebates();
+  const D = tmp();
+  await startDebate({ dataRoot: D, id: "verdict-conditions", symbol: "000721", depth: "1", envelopes: DOSSIER, gaps: [] });
+  const opts = { repoRoot: process.cwd(), dataRoot: D };
+  await advanceDebate(opts, { id: "verdict-conditions", stageId: "bull" }, async () => "## 核心论点\n1. **一字板**：换手 2.93% [ev-turn]");
+  await advanceDebate(opts, { id: "verdict-conditions", stageId: "bear" }, async () => "## 核心论点\n1. **估值极高**：市净率 52.3 倍 [ev-pb]");
+  const json = verdictJson({
+    holds_if: ["开板后换手高于 6.5%"], breaks_if: ["继续缩量一字封板"],
+    watch: [{ what: "下一交易日的量比", metric: "量比", threshold: "不低于 1.8 倍", favors: "con", ev: ["ev-turn"] }],
+  });
+  const state: DebateState = await advanceDebate(opts, { id: "verdict-conditions", stageId: "referee" }, async () => reply(json));
+  const audit = state.stages.find((s) => s.id === "referee")!.audit!;
+  assert.equal(audit.conditions, 2, JSON.stringify(audit));
+  assert.deepEqual((audit.thresholds ?? []).map((x) => Number.parseFloat(x)).sort(), [1.8, 6.5]);
+  assert.ok(!(audit.unsourced ?? []).some((x) => /6\.5|1\.8/.test(x)), JSON.stringify(audit.unsourced));
+});
+
+test("综合阶段:正文没写编号、结构化结论里引用了真编号,不算没有引用;写串前缀的编号先改回再核对", async () => {
+  resetDebates();
+  const D = tmp();
+  await startDebate({ dataRoot: D, id: "verdict-cited-in-block", symbol: "000721", depth: "1", envelopes: DOSSIER, gaps: [] });
+  const opts = { repoRoot: process.cwd(), dataRoot: D };
+  await advanceDebate(opts, { id: "verdict-cited-in-block", stageId: "bull" }, async () => "## 核心论点\n1. **一字板**：换手 2.93% [ev-turn]");
+  await advanceDebate(opts, { id: "verdict-cited-in-block", stageId: "bear" }, async () => "## 核心论点\n1. **估值极高**：市净率 52.3 倍 [ev-pb]");
+  let calls = 0;
+  // 正文两百多字、一个编号都没有;代码块里的 ev-sl-700f2e0cf426 是把 ev-doc- 写串了前缀
+  const prose = `## 综合判断\n倾向：偏空。${"空方的估值与减值论据经过质询后仍然成立，多方的筹码论据被驳倒。".repeat(8)}`;
+  const json = verdictJson({ agreed: [{ text: "公司发过减值公告", ev: ["ev-sl-700f2e0cf426"] }] });
+  const state: DebateState = await advanceDebate(opts, { id: "verdict-cited-in-block", stageId: "referee" }, async () => { calls++; return `${prose}\n\n\`\`\`verdict\n${json}\n\`\`\``; });
+  assert.equal(calls, 1, "结论的依据写在结构化部分里,不该为正文没编号重写一遍");
+  const ref = state.stages.find((s) => s.id === "referee")!;
+  assert.equal(ref.status, "done");
+  assert.equal(state.verdict!.lean, "con");
+  assert.deepEqual(state.verdict!.agreed, [{ text: "公司发过减值公告", ev: ["ev-doc-700f2e0cf426"] }]);
+  assert.deepEqual(ref.citations, { repaired: 1, dropped: 0 });
+  assert.equal(state.outcome, "completed");
 });
 
 test("综合阶段没给结构化结果:整场照常完成,状态里写明退回原文", async () => {
@@ -175,6 +233,8 @@ test("归档数据行:藏在注释里,不打断比较基线的读取", async () 
   const parsed = JSON.parse(line.slice("<!-- debate-data:".length, -" -->".length));
   assert.equal(parsed.verdict.headline, "带 --> 的一句话");
   assert.equal(parsed.stages[0].id, "referee");
+  // 没有数据日的场次不带那条数值
+  assert.ok(!("as_of_value" in parsed) && !("as_of" in parsed));
   const body = `## 综合判断\n这一次的判断\n### 数字复核\n数字 1 个\n\n---\n\n${line}\n<!-- run:x -->`;
   await upsertRecord(D, "note", { category: "debate", title: "多空辩论 · 000721", body });
   const prev = await latestArchivedComparison({ dataRoot: D } as ServiceContext, currentPlugin().debate!, "000721");

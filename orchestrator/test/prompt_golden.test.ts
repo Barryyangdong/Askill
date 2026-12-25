@@ -215,7 +215,9 @@ function cases(): Record<string, string> {
   out["fin.coach.author-post"] = coachMessage(true, JSON.stringify({ date: "2020-01-02", action: "open" }));
   out["fin.coach.default"] = coachMessage(false, "{}");
   out["fin.persona.retry"] = "原提示\n第二行\n" + renderPrompt("finance.persona.retry", { error: "stocks 缺依据" });
-  out["fin.review.format-retry"] = formatRetryMessage("原分段提示");
+  out["fin.review.format-retry"] = formatRetryMessage("原分段提示", ["缺「结论:」开头的行", "正文 900 字,太长"]);
+  out["fin.review.preamble"] = renderPrompt("finance.review.preamble");
+  out["fin.weekly.preamble"] = renderPrompt("finance.weekly.preamble");
 
   // ================================================================ 第三批(prompts-3)
   out["chat.output-schema-note"] = withOutputSchema("原问题\n第二行", { type: "object", required: ["a"], properties: { a: { type: "string" } } }, "prompt").prompt;

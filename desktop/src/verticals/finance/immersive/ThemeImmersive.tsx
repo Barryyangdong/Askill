@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useSearchParams } from "react-router-dom";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { DataState } from "@/components/ui/DataState";
+import { IconButton } from "@/components/ui/IconButton";
 import { formatCombo, useHotkey } from "../../../core/lib/hotkeys";
 import "../review/review.css";
 import "./immersive.css";
@@ -19,11 +20,11 @@ import { ThemeDirectory, ThemeMembers } from "../shortline/ThemeReview";
 import { ThemeRotationSection } from "../shortline/ThemeRotationPanel";
 import { ThemePriceChart } from "../shortline/ThemePriceChart";
 import { ThemeNews } from "../shortline/ThemeNews";
-import { ThemeExpectations, findExpectation } from "../shortline/ThemeDayContext";
+import { ThemeExpectations } from "../shortline/ThemeDayContext";
 import { useThemeDesk, type ThemeCatalogEntry, type ThemeDesk } from "../shortline/themeDeskData";
 import { THEME_CHAPTERS, THEME_OVERVIEW, THEME_PANELS, THEME_SCENES, THEME_SCENE_COUNT, themePanelMeta, type ThemeChapterId } from "../shortline/themeBoard";
-import { landscapeReadout, strengthRows, themeChapterReadout, type StrengthRow, type ThemeReadout } from "../shortline/themeReadings";
-import { DriversList, LandscapeBand, StrengthBars, ThemeReadingsBand } from "../shortline/themeBoardPanels";
+import { landscapeReadout, shortStatus, strengthRows, themeChapterReadout, type Landscape, type StrengthRow, type ThemeReadout } from "../shortline/themeReadings";
+import { DriversList, LandscapeBand, StrengthBars, ThemeReadingsBand, ThemeTiers } from "../shortline/themeBoardPanels";
 import { FocusFrame } from "./PanelFocus";
 import { SceneGrid, scenePages } from "./SceneGrid";
 import { ImmersiveTopBar, type SceneNavItem, type SceneStatus } from "./TopBar";
@@ -36,7 +37,7 @@ import { useImmersiveDay } from "./useImmersiveData";
 export interface ThemeTileContext {
   desk: ThemeDesk;
   day: string;
-  landscape: ThemeReadout;
+  landscape: Landscape;
   strength: StrengthRow[];
   readouts: Record<ThemeChapterId, ThemeReadout>;
   /** 自管题材库（题材目录里列） */
@@ -45,38 +46,31 @@ export interface ThemeTileContext {
   retry: () => void;
 }
 
-/** 目录要自己的搜索框状态，单独一个组件 */
-function DirectoryTile({ ctx }: { ctx: ThemeTileContext }) {
-  const [search, setSearch] = useState("");
-  const { desk } = ctx;
-  const match = (label: string) => label.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase());
-  return <div className="theme-directory tb-board-directory">
-    <ThemeDirectory search={search} onSearch={setSearch} library={ctx.managed.filter(t => match(t.path || t.name))} marketNames={desk.names.filter(match)}
-      identity={desk.identity} name={desk.name} busy={desk.busy} onPick={(tag, id) => ctx.select(tag, id, desk.date)} />
-  </div>;
-}
-
 /** 每个注册表面板在看板格里怎么画（放大时同一个组件，明细全部摊开） */
 const VIEWS: Record<string, { render: (ctx: ThemeTileContext) => ReactNode; chart?: { reserve: number; min?: number } }> = {
-  landscape: { render: ({ landscape, desk }) => <LandscapeBand variant="board" readout={landscape} loading={desk.rotation.state === "loading"} /> },
+  landscape: { render: ({ landscape, desk }) => <LandscapeBand variant="board" readout={landscape} loading={desk.matrix.state === "loading"} settled={desk.matrix.state === "done" ? desk.matrix.result?.settled : undefined} /> },
   rotation: { render: ({ desk, select, retry }) => (
-    <ThemeRotationSection rail p={desk.matrix} onSelect={c => select(c.tag, undefined, c.date)} selected={desk.identity ? { date: desk.date } : desk.cell}
-      onRetry={retry} scores={desk.scores} managedOutlook={desk.managed}
-      expectation={(tag, d, id) => findExpectation(desk.notes, tag, d, id)?.content} />
+    <ThemeRotationSection p={desk.matrix} onSelect={c => select(c.tag, undefined, c.date)} selected={{ date: desk.date, tag: desk.marked }}
+      onRetry={retry} scores={desk.scores} managedOutlook={desk.managed} search={desk.book?.search} expectation={desk.expectationOf} />
   ) },
-  strength: { render: ({ strength, desk, select }) => <StrengthBars rows={strength} selected={desk.identity ? undefined : desk.name} onSelect={tag => select(tag)} loading={desk.busy} /> },
-  directory: { render: ctx => <DirectoryTile ctx={ctx} /> },
+  strength: { render: ({ strength, desk, select }) => <StrengthBars rows={strength} selected={desk.marked} onSelect={tag => select(tag)} loading={desk.busy} /> },
+  directory: { render: ({ desk, managed, select }) => <div className="theme-directory tb-board-directory">
+    <ThemeDirectory library={managed} book={desk.book} identity={desk.identity} name={desk.name} busy={desk.busy} onPick={(tag, id) => select(tag, id, desk.date)} />
+  </div> },
   readings: { render: ({ desk }) => <ThemeReadingsBand desk={desk} /> },
-  chart: { chart: { reserve: 8, min: 160 }, render: ({ desk }) => desk.name
-    ? <ThemePriceChart key={`${desk.name}:${desk.date}`} day={desk.date} name={desk.name} members={desk.detail.all} compact />
+  tiers: { render: ({ desk, select }) => desk.name
+    ? <ThemeTiers key={`${desk.identity ?? desk.name}:${desk.date}`} desk={desk} variant="board" onPick={tag => select(tag, undefined, desk.date)} />
     : <p className="tb-empty">还没选题材。</p> },
+  chart: { chart: { reserve: 8, min: 160 }, render: ({ desk }) => desk.name && (desk.detail.all.length || desk.ladder.state === "loading")
+    ? <ThemePriceChart key={`${desk.name}:${desk.date}`} day={desk.date} name={desk.identity ? desk.name : "当天涨停股"} members={desk.detail.all} compact />
+    : <p className="tb-empty">{desk.name ? "当天没有涨停，没有走势可以对照。" : "还没选题材。"}</p> },
   members: { render: ({ desk }) => desk.name
-    ? <div className="theme-desk-members tb-board-members"><ThemeMembers key={`${desk.date}:${desk.identity ?? desk.name}`} {...desk.detailProps} linked /></div>
+    ? <div className="theme-desk-members tb-board-members"><ThemeMembers key={`${desk.date}:${desk.identity ?? desk.name}`} {...desk.detailProps} /></div>
     : <p className="tb-empty">还没选题材。</p> },
   drivers: { render: ({ desk }) => <DriversList key={`${desk.date}:${desk.identity ?? desk.name}`} desk={desk} variant="board" /> },
   news: { render: ({ desk }) => desk.name ? <ThemeNews key={`news:${desk.name}:${desk.date}`} day={desk.date} name={desk.name} members={desk.detail.all} /> : null },
   outlook: { render: ({ desk }) => desk.name ? <div className="theme-outlook-wrap">
-    <ThemeExpectations key={`outlook:${desk.identity ?? desk.name}:${desk.date}`} name={desk.name} identity={desk.identity} date={desk.date}
+    <ThemeExpectations key={`outlook:${desk.identity ?? desk.name}:${desk.date}`} name={desk.name} identity={desk.identity} tags={desk.tags} date={desk.date}
       dates={desk.dates.filter(d => d <= desk.date)} trend={desk.trend} notes={desk.notes} onSave={desk.setNotes} />
   </div> : null },
 };
@@ -146,23 +140,21 @@ function Board({ shell, day, td, settledText }: { shell: SceneShell; day: string
     }, { replace: true });
   }, [setParams, day]);
 
-  const { rot, rows, tree } = desk;
-  const latest = rot?.dates?.at(-1) === day ? rows : null;
-  const landscape = useMemo(() => landscapeReadout(latest, tree), [latest, tree]);
-  const strength = useMemo(() => strengthRows(latest, tree), [latest, tree]);
-  const expectation = findExpectation(desk.notes, desk.name, desk.date, desk.identity)?.content ?? null;
+  const { book, expectationOf } = desk;
+  const landscape = useMemo(() => landscapeReadout(book?.rows, book?.days.at(-1)), [book]);
+  const strength = useMemo(() => strengthRows(book?.rows), [book]);
+  const expectation = expectationOf(desk.name, desk.date, desk.identity) ?? null;
   const readouts = useMemo(() => Object.fromEntries(THEME_CHAPTERS.map(c => [c.id, themeChapterReadout(c.id, {
-    node: desk.detail.node ?? null, count: desk.trend?.series[desk.index] ?? null, highest: desk.trend?.highest[desk.index] ?? null,
-    status: desk.date === day && desk.trend && "status" in desk.trend ? desk.trend.status : null,
+    facts: desk.facts, fresh: desk.fresh, follow: desk.follow,
     members: desk.detail.members, reasons: desk.detail.members.filter(s => desk.detail.reasons.get(s.code)).length, expectation,
-  })])) as Record<ThemeChapterId, ThemeReadout>, [desk.detail, desk.trend, desk.index, desk.date, day, expectation]);
+  })])) as Record<ThemeChapterId, ThemeReadout>, [desk.detail, desk.facts, desk.fresh, desk.follow, expectation]);
   const ctx: ThemeTileContext = { desk, day, landscape, strength, readouts, managed: managedThemes, select, retry: desk.retryRotation };
 
   // J / K（或 ⇧↓ / ⇧↑）：按题材强度的顺序切题材；没有强度就按矩阵 / 目录的顺序
   const order = strength.length ? strength.map(r => r.tag) : desk.names;
   const step = (dir: 1 | -1) => {
     if (!order.length) return;
-    const at = desk.identity ? -1 : order.indexOf(desk.name);
+    const at = order.indexOf(desk.marked ?? "");
     const next = order[at < 0 ? 0 : Math.max(0, Math.min(order.length - 1, at + dir))];
     if (next && next !== desk.name) select(next);
   };
@@ -181,7 +173,7 @@ function Board({ shell, day, td, settledText }: { shell: SceneShell; day: string
   const pages = scenePages(THEME_SCENE_DEFS[state.scene]!, mode).length;
   shell.pagesRef.current = pages;
 
-  const detailLoading = desk.themes.state === "loading" || desk.ladder.state === "loading";
+  const detailLoading = desk.ladder.state === "loading";
   const matrixStatus: SceneStatus = desk.matrix.state === "loading" ? "loading" : !desk.matrix.result ? "error" : "ready";
   const statuses: SceneStatus[] = [
     matrixStatus === "ready" && detailLoading ? "loading" : matrixStatus,
@@ -197,14 +189,15 @@ function Board({ shell, day, td, settledText }: { shell: SceneShell; day: string
   ];
   const switcher = (
     <div className="imm-day tb-theme-switch" role="group" aria-label="所选题材">
-      <button type="button" aria-label="上一个题材" title="上一个题材（K）" onClick={() => step(-1)} className="imm-icon-btn"><ChevronLeft className="h-4 w-4" strokeWidth={1.75} /></button>
-      <span className="imm-day-label tb-theme-name" aria-live="polite" title={desk.name}>{desk.name || "—"}{desk.status && <small>{desk.status}</small>}</span>
-      <button type="button" aria-label="下一个题材" title="下一个题材（J）" onClick={() => step(1)} className="imm-icon-btn"><ChevronRight className="h-4 w-4" strokeWidth={1.75} /></button>
+      <IconButton label="上一个题材" shortcut="K" icon={<ChevronLeft />} onClick={() => step(-1)} />
+      <span className="imm-day-label tb-theme-name" aria-live="polite" title={desk.name}>{desk.name || "—"}{desk.status && <small>{shortStatus(desk.status)}</small>}</span>
+      <IconButton label="下一个题材" shortcut="J" icon={<ChevronRight />} onClick={() => step(1)} />
     </div>
   );
   return <>
     <ImmersiveTopBar td={td} status={{ settled: true, text: settledText }} scene={state.scene} items={items} cruising={state.cruising}
-      cruiseKey={`${state.scene}:${state.page}`} fullscreen={shell.fullscreen} pages={pages} page={state.page}
+      cruiseKey={`${state.scene}:${state.page}`} fullscreen={shell.fullscreen} pages={pages} page={state.page} compact={mode === "phone"}
+      onPage={() => dispatch({ type: "page", dir: state.page + 1 < pages ? 1 : -1, pages })}
       scenes={THEME_SCENES} label="题材看板" slot={switcher}
       hints={<><span><kbd>J</kbd> <kbd>K</kbd> 题材</span><span><kbd>←</kbd> <kbd>→</kbd> 场景</span><span><kbd>Enter</kbd> 放大</span><span><kbd>{formatCombo("mod+j")}</kbd> 问 AI</span></>}
       onScene={scene => dispatch({ type: "goto", scene })} onCruise={() => dispatch({ type: "toggleCruise" })}
@@ -236,7 +229,7 @@ export function ThemeImmersive() {
       {ready
         ? <Board shell={shell} day={day.day!}  td={day.td} settledText={`${day.day!.slice(5)} 收盘`} />
         : <>
-          <ImmersiveTopBar td={day.td} status={null} scene={state.scene} items={[]} cruising={false} cruiseKey="" fullscreen={fullscreen} pages={1} page={0}
+          <ImmersiveTopBar td={day.td} status={null} scene={state.scene} items={[]} cruising={false} cruiseKey="" fullscreen={fullscreen} pages={1} page={0} compact={mode === "phone"}
             scenes={THEME_SCENES} label="题材看板"
             onScene={scene => dispatch({ type: "goto", scene })} onCruise={() => {}} onFullscreen={toggleFullscreen} onExit={exit} />
           <main className="imm-stage imm-stage-empty">

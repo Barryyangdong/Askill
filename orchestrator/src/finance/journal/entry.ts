@@ -13,6 +13,8 @@ import { computeJournal, loadJournalData } from "./view.ts";
 const LIMIT = 366;
 const NOTE = `取最近 ${LIMIT} 个实际买入日，按每轮首笔买入匹配战法日线。情绪采用战法默认口径（0–100 分），走势截至前一交易日收盘，涨跌幅和比率用百分数。入场日开盘价、前收参考价和涨停价（元）只供事后核对。缺数不补零。`;
 const MOODS = ["ice", "cold", "neutral", "warm", "hot"] as const;
+/** 情绪五档显示的名字（页面「个人报告」用同一套） */
+export const moods = { ice: "冰点", cold: "低迷", neutral: "中性", warm: "活跃", hot: "高潮" } as const satisfies Record<typeof MOODS[number], string>;
 type Mood = typeof MOODS[number];
 
 export interface EntryRow {
@@ -29,14 +31,19 @@ export interface EntryRow {
 const count = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null;
 const percent = (v: unknown) => typeof v === "number" && v >= 0 && v <= 100 ? pyRound(v, 2) : null;
 
+/** 一天的情绪档位和分数。战法默认档位的切点为 20/40/60/80（gate.py）。缺一项或两项冲突时都不给，不自行重算。 */
+export function dayMood(market: Record<string, unknown>) {
+  const index = percent(market.emotion_index);
+  const mood = MOODS.find(m => m === market.market_mood) ?? null;
+  const known = mood !== null && index !== null && MOODS[Math.min(4, Math.floor(index / 20))] === mood;
+  return known ? { mood, index } : { mood: null, index: null };
+}
+
 function match(row: JournalRow, panel: EntryDays | null): EntryRow {
   const first = panel && quote(panel.day, row.symbol);
   const prev = panel?.past[0];
   const market = prev?.market ?? {};
-  const index = percent(market.emotion_index);
-  const mood = MOODS.find(m => m === market.market_mood) ?? null;
-  // 战法默认档位的切点为 20/40/60/80（gate.py）。冲突时两项都不展示，缺项不自行重算。
-  const conflict = mood !== null && index !== null && MOODS[Math.min(4, Math.floor(index / 20))] !== mood;
+  const { mood, index } = dayMood(market);
   const quotes = panel?.past.map(d => quote(d, row.symbol)) ?? [];
   const last = quotes[0];
   const one = last?.pc && last.c ? pyRound((last.c / last.pc - 1) * 100, 2) : null;
@@ -53,7 +60,7 @@ function match(row: JournalRow, panel: EntryDays | null): EntryRow {
     else if (limit === null) gaps.push("入场日无可靠涨停价");
     if (!prev) gaps.push("前一交易日行情缺失或日期不连续");
     else {
-      if (!mood || index === null || conflict) gaps.push("前日情绪数据不全或冲突");
+      if (!mood) gaps.push("前日情绪数据不全或冲突");
       if (count(market.zt_count) === null || count(market.max_lb) === null || percent(market.zb_rate) === null || percent(market.up_ratio) === null)
         gaps.push("前日部分市场统计缺失");
       if (one === null) gaps.push("前日个股停牌或行情缺失");
@@ -65,7 +72,7 @@ function match(row: JournalRow, panel: EntryDays | null): EntryRow {
   }
   return {
     key: row.key, date: row.date, prev_date: prev?.date ?? null,
-    prev_mood: conflict ? null : mood, prev_emotion_index: conflict ? null : index,
+    prev_mood: mood, prev_emotion_index: index,
     prev_pct: one, prev_5d_pct: five, prev_lb: last?.lb ?? null, prev_zt: last?.zt ?? null, prev_zb: last?.zb ?? null,
     prev_zt_count: count(market.zt_count), prev_max_lb: count(market.max_lb),
     prev_zb_rate: percent(market.zb_rate), prev_up_ratio: percent(market.up_ratio),
@@ -91,11 +98,11 @@ export async function journalEntry(ctx: ServiceContext, _query: Record<string, s
     byDate.get(row.date)!.push(row);
   }
   if (!byDate.size) return unavailable("还没有可核对入场日的买入成交，期初持仓和补记不参与");
-  const read = await entryPanel(ctx, signal);
-  if (!read) return unavailable("战法日线暂未就绪，无法匹配入场前行情");
+  const panel = await entryPanel(ctx, signal);
+  if (!panel) return unavailable("战法日线暂未就绪，无法匹配入场前行情");
   const rows: EntryRow[] = [];
   for (const [date, group] of byDate) {
-    const days = await read(date);
+    const days = await panel.at(date);
     for (const row of group) rows.push(match(row, days));
   }
   return { available: true as const, rows, note: NOTE };

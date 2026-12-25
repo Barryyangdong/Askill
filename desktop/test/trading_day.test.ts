@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  calendarFromEnvelope, calendarNote, dayLabel, dayStatus, mergeCalendarHistory, HISTORY_MAX_DAYS, defaultMode, monthGrid, sessionPhaseNow, snapToTradingDay, stepTradingDay, type CalendarFacts,
+  calendarFromView, calendarNote, dayLabel, dayStatus, mergeCalendarHistory, HISTORY_MAX_DAYS, defaultMode, monthGrid, sessionPhaseNow, snapToTradingDay, stepTradingDay, type CalendarFacts,
 } from "../src/verticals/finance/lib/tradingCalendar.ts";
 import { parseDayQuery } from "../src/verticals/finance/lib/commandItems.ts";
 
@@ -57,15 +57,15 @@ test("默认时态：交易时段里看最新那天是盘中，其余收盘；�
 });
 
 test("从取数信封读日历；读不出返回 null", () => {
-  const facts = calendarFromEnvelope({ extra: { trading_dates: ["2026-11-27", "bad", "2026-11-25"], last_trading_day: "2026-11-27", session_phase: "post_close" } });
+  const facts = calendarFromView({ trading_dates: ["2026-11-27", "bad", "2026-11-25"], last_trading_day: "2026-11-27", session_phase: "post_close" });
   assert.deepEqual(facts, { tradingDates: ["2026-11-25", "2026-11-27"], latest: "2026-11-27", phase: "post_close", verifiedFrom: null });
   // 写了窗口：窗口起点起每一天都核对过（起点是周末、休市日也算）
-  const windowed = calendarFromEnvelope({ extra: { window: ["2026-10-28", "2026-11-27"], trading_dates: ["2026-11-25", "2026-11-27"], last_trading_day: "2026-11-27" } });
+  const windowed = calendarFromView({ window: ["2026-10-28", "2026-11-27"], trading_dates: ["2026-11-25", "2026-11-27"], last_trading_day: "2026-11-27" });
   assert.equal(windowed?.verifiedFrom, "2026-10-28");
   assert.equal(dayStatus("2026-10-30", windowed!), "closed", "窗口里没列出的工作日是休市，不再是估计");
-  assert.equal(calendarFromEnvelope({ extra: { window: ["bad"], trading_dates: ["2026-11-27"] } })?.verifiedFrom, null);
-  assert.equal(calendarFromEnvelope({ extra: {} }), null);
-  assert.equal(calendarFromEnvelope(null), null);
+  assert.equal(calendarFromView({ window: ["bad"], trading_dates: ["2026-11-27"] })?.verifiedFrom, null);
+  assert.equal(calendarFromView({}), null);
+  assert.equal(calendarFromView(null), null);
 });
 
 test("命令面板里敲日期直接跳：1120 / 11-20 / 2026-11-20；跨年取不晚于今天的那年", () => {

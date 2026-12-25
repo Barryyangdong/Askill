@@ -25,6 +25,16 @@ const stockFile = (ctx: ServiceContext, symbol: string, id: string) => safePath(
 export const sharedTakes = <T>(ctx: ServiceContext, symbol: string, id: string): T[] => CODE.test(symbol) && ID.test(id) ? rows<T>(stockFile(ctx, symbol, id)) : [];
 export const sharedTakers = (ctx: ServiceContext, symbol: string): string[] => CODE.test(symbol) ? names(safePath(ctx, "mentor-public", "stock", symbol)).filter(n => ID.test(n)) : [];
 export const addSharedTake = <T>(ctx: ServiceContext, symbol: string, id: string, row: T) => append(stockFile(ctx, symbol, id), row, 8);
+/** 这位人物最近看过哪些票：sinceMs 之后写过的，新的在前，每只给最近一份 */
+export function sharedTakesBy<T>(ctx: ServiceContext, id: string, sinceMs: number, limit: number): T[] {
+  if (!ID.test(id)) return [];
+  const dir = safePath(ctx, "mentor-public", "stock");
+  if (!fs.existsSync(dir)) return [];
+  const recent = fs.readdirSync(dir).filter(n => CODE.test(n)).flatMap(symbol => {
+    try { const at = fs.statSync(stockFile(ctx, symbol, id)).mtimeMs; return at >= sinceMs ? [{ symbol, at }] : []; } catch { return []; }
+  }).sort((a, b) => b.at - a.at).slice(0, limit);
+  return recent.flatMap(r => { const last = rows<T>(stockFile(ctx, r.symbol, id)).at(-1); return last ? [last] : []; });
+}
 
 /**
  * 写于 at 的一份还能不能直接给：收盘后写的，到下一个工作日 09:25 前都算新；盘中写的 15 分钟内算新。

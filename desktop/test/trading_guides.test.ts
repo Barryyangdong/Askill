@@ -5,6 +5,7 @@ import { textOf, withRenderer } from "./helpers/render.ts";
 import { watchChip } from "../src/verticals/finance/shortline/watch/status.ts";
 import { statsCore, type StatsData } from "../src/verticals/finance/shortline/statsReadings.ts";
 import { isJournalSymbol } from "../src/verticals/finance/lib/marketSymbol.ts";
+import { maskPrivateText } from "../src/verticals/finance/lib/privacy.ts";
 
 const base = "/src/verticals/finance";
 
@@ -28,6 +29,26 @@ test("交易流水预览逐类计数，跳过的行不进持仓或日志，统�
     const { PositionImport } = await r.load(base + "/components/PositionImport.tsx");
     const ai = textOf(r.html(PositionImport, { hide: true, onFill: () => {}, existingCodes: [] }));
     assert.match(ai, /选择文件.*AI 转写.*人工核对.*所选文件会交给 AI 识别.*不会自动写入或覆盖持仓/);
+  });
+});
+
+test("导入核对先说哪几行不导入、为什么：同一种原因合成一条列行号，原因里的股数在隐私模式下遮", async () => {
+  await withRenderer(async r => {
+    const { heldBack, HeldRows } = await r.load(base + "/components/TradeCsvImport.tsx");
+    const rows = [
+      { line: "2", why: null }, { line: "12", why: "「撤单」不是买卖成交，已跳过。" }, { line: "30", why: "卖出 500 股超过持有" },
+      { line: "45", why: "「撤单」不是买卖成交，已跳过。" }, ...Array.from({ length: 9 }, (_, i) => ({ line: String(60 + i), why: "和已记的一笔完全一样" })),
+    ];
+    const held = heldBack(rows);
+    assert.deepEqual(held.map((g: { why: string; lines: string[] }) => g.lines.length), [2, 1, 9]);
+    const text = textOf(r.html(HeldRows, { total: rows.length, held, state: "done", show: (t: string) => t }));
+    assert.match(text, /共 13 行，其中 12 行默认不导入/);
+    assert.match(text, /「撤单」不是买卖成交，已跳过。 ?第 12、45 行/);
+    assert.match(text, /和已记的一笔完全一样 ?第 60、61、62、63、64、65、66、67 等 9 行/);
+    const hidden = textOf(r.html(HeldRows, { total: rows.length, held, state: "done", show: maskPrivateText }));
+    assert.doesNotMatch(hidden, /500 股/);
+    assert.match(textOf(r.html(HeldRows, { total: 3, held: [], state: "done", show: (t: string) => t })), /^共 3 行，都能导入。$/);
+    assert.match(textOf(r.html(HeldRows, { total: 3, held: [], state: "checking", show: (t: string) => t })), /正在核对/);
   });
 });
 

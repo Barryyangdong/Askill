@@ -1,47 +1,11 @@
-import { useEffect, useId, useState } from "react";
-import { HelpCircle } from "lucide-react";
+import { InfoTip } from "../review/blocks/InfoTip";
 import { plain } from "./format";
-import { isImeComposing } from "../../../core/lib/hotkeys";
 
-/** 「口径」小按钮:点开说明这个数到底怎么算的(分母是谁、算不算平盘…)。Esc 或点空白处关掉。移植自 Vibe AStock */
-export function Caliber({ text }: { text: string }) {
-  const [open, setOpen] = useState(false);
-  const panelId = useId();
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !isImeComposing(e)) setOpen(false); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
-
-  return (
-    <span className="relative inline-flex">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        aria-controls={open ? panelId : undefined}
-        title="这个数怎么算的"
-        className="flex items-center gap-0.5 rounded px-1 py-0.5 text-micro font-medium text-3 transition-colors hover:bg-muted hover:text-foreground"
-      >
-        <HelpCircle className="h-3 w-3" />
-        口径
-      </button>
-      {open && (
-        <>
-          {/* 点空白处关掉。放在弹层**之前**,这样弹层的 z 更高、点得到里面的文字 */}
-          <span className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <span
-            id={panelId}
-            role="note"
-            aria-label="口径说明"
-            className="absolute left-0 top-full z-50 mt-1 block w-[min(30rem,80vw)] whitespace-pre-line rounded-lg border border-border bg-background p-3 text-micro leading-relaxed text-foreground shadow-float"
-          >
-            {plain(text)}
-          </span>
-        </>
-      )}
-    </span>
-  );
+/**
+ * 「口径」：说明这个数到底怎么算的（分母是谁、算不算平盘…）。移植自 Vibe AStock。
+ * 现在和别处的说明是同一个 ⓘ（InfoTip）：鼠标停一下或点开看，点外面或 Esc 关掉；原来的「? 口径」小字按钮不再单独一种样子。
+ * 整段口径只在打开的浮层里（和原来一样，不常驻在页面里）。
+ */
+export function Caliber({ text, label = "口径说明" }: { text: string; label?: string }) {
+  return <InfoTip label={label} detail={<span className="block whitespace-pre-line">{plain(text)}</span>} />;
 }

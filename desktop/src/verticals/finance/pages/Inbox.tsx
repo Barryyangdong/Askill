@@ -3,14 +3,19 @@ import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { privateDisplay } from "@/lib/privacy";
 import { reminderTarget } from "../lib/reminderTarget";
 import { Link, useLocation, useNavigationType } from "react-router-dom";
-import { Bell, BellOff, CheckCheck, Clock, Inbox as InboxIcon, Play, Plus, Send, Trash2 } from "lucide-react";
+import { Bell, BellOff, CheckCheck, Clock, Inbox as InboxIcon, Play, Send, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel } from "@/components/ui/Panel";
 import { backend, ApiError } from "@/lib/backend";
+import { pollWhileVisible } from "@/lib/pollLoop";
 import { peekNotify, publishNotify } from "@/hooks/useNotifyUnread";
-import { WEBHOOK_KINDS, formatInboxTime, jobStatusLabel, type NotifyJob, type NotifyOverview, type WebhookKind } from "@/lib/notify";
+import { formatInboxTime, jobStatusLabel, type ChannelKind, type NotifyJob, type NotifyOverview } from "@/lib/notify";
+import { ChannelChip, ChannelList } from "@/components/notify/Channels";
+import { ConnectChannel } from "@/components/notify/ConnectChannel";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { cn } from "@/lib/utils";
+import { Button } from "../components/ui/Button";
+import { InfoButton } from "../components/ui/InfoButton";
 import { Switch } from "../components/ui/Switch";
 import { fieldClass } from "../components/ui/Field";
 
@@ -23,8 +28,8 @@ const TONE = { ok: "text-2", warn: "text-warn", bad: "text-warn font-medium", mu
 
 const errText = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : String(e));
 
-function Section({ title, icon, meta, actions, children }: { title: string; icon: ReactNode; meta?: ReactNode; actions?: ReactNode; children: ReactNode }) {
-  return <Panel title={<span className="inline-flex items-center gap-1.5">{icon}{title}</span>} meta={meta} actions={actions} bodyClassName="px-3 py-1">
+function Section({ title, icon, meta, info, actions, children }: { title: string; icon: ReactNode; meta?: ReactNode; info?: ReactNode; actions?: ReactNode; children: ReactNode }) {
+  return <Panel title={<span className="inline-flex items-center gap-1.5">{icon}{title}</span>} info={info} meta={meta} actions={actions} bodyClassName="px-3 py-1">
     {children}
   </Panel>;
 }
@@ -52,37 +57,9 @@ function JobRow({ job, busy, onToggle, onTime, onRun }: { job: NotifyJob; busy: 
   </div>;
 }
 
-function AddWebhook({ onAdd }: { onAdd: (b: { kind: WebhookKind; url: string; secret: string; label: string }) => Promise<boolean> }) {
-  const [kind, setKind] = useState<WebhookKind>("feishu");
-  const [url, setUrl] = useState("");
-  const [secret, setSecret] = useState("");
-  const [label, setLabel] = useState("");
-  const [saving, setSaving] = useState(false);
-  const meta = WEBHOOK_KINDS.find((k) => k.kind === kind)!;
-  return <form className="space-y-2 border-t border-line py-3" onSubmit={async (e) => {
-    e.preventDefault();
-    setSaving(true);
-    // 地址只在这次请求里带上;加成功就清空输入框,页面上不留原文
-    if (await onAdd({ kind, url, secret, label })) { setUrl(""); setSecret(""); setLabel(""); }
-    setSaving(false);
-  }}>
-    <p className="text-caption font-medium text-2">添加群机器人</p>
-    <div className="flex flex-wrap gap-2">
-      <select aria-label="机器人类型" value={kind} onChange={(e) => { setKind(e.target.value as WebhookKind); setSecret(""); }} className={INPUT}>
-        {WEBHOOK_KINDS.map((k) => <option key={k.kind} value={k.kind}>{k.label}</option>)}
-      </select>
-      <input aria-label="备注名" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="备注名（可不填，如：投研群）" maxLength={40} className={cn(INPUT, "min-w-40 flex-1")} />
-    </div>
-    <input aria-label="Webhook 地址" type="password" autoComplete="off" spellCheck={false} value={url} onChange={(e) => setUrl(e.target.value)}
-      placeholder={`${meta.label}机器人的 Webhook 地址`} className={cn(INPUT, "w-full font-mono")} />
-    {meta.signLabel && <input aria-label={meta.signLabel} type="password" autoComplete="off" spellCheck={false} value={secret} onChange={(e) => setSecret(e.target.value)}
-      placeholder={`${meta.signLabel}（可不填）`} className={cn(INPUT, "w-full font-mono")} />}
-    <p className="text-caption leading-5 text-3">{meta.hint} 只用「自定义关键词」校验时，消息可能被平台拒收。</p>
-    <button type="submit" disabled={saving || !url.trim()} className={BTN}><Plus className="h-3.5 w-3.5" />{saving ? "添加中…" : "添加"}</button>
-  </form>;
-}
-
 let returnMessage: {id:string;key:string} | null = null;
+const POLL_MS = 15_000;
+
 export function Inbox({ settings = false }: { settings?: boolean } = {}) {
   const { on: hide } = usePrivacyMode();
   const location=useLocation();
@@ -94,7 +71,10 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
   const [actError, setActError] = useState("");
   const error = actError || loadError;
   const [busy, setBusy] = useState<string | null>(null);
-  const [testResult, setTestResult] = useState<Record<string, string>>({});
+  // 系统通知「发一条测试」的结果（微信、群机器人的写在表里自己那一行）
+  const [systemNote, setSystemNote] = useState("");
+  // 正在接哪一种去处（微信 / 飞书群 / 企业微信群 / 钉钉群）：开着分步的那个对话框
+  const [connecting, setConnecting] = useState<ChannelKind | null>(null);
 
   const epoch = useRef(0);
   const reading = useRef<number | null>(null);
@@ -112,15 +92,17 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
     readAbort.current = controller;
     reading.current = ticket;
     const deadline = setTimeout(() => controller.abort(new Error("消息读取超时，请重试。")), 60_000);
+    // 被换掉、被作废的那次马上了结，不管请求认不认取消：轮询不会被一次卡住的请求拖住
+    const dropped = new Promise<never>((_, reject) => controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true }));
     try {
-      const result = await backend.notify(controller.signal);
+      const result = await Promise.race([backend.notify(controller.signal), dropped]);
       if (mounted.current && ticket === epoch.current) {
         setData(result);
         setLoadError("");
         publishNotify(result);
       }
     } catch (e) {
-      if (mounted.current && ticket === epoch.current) setLoadError(errText(e));
+      if (mounted.current && ticket === epoch.current) { setLoadError(errText(e)); return e; }
     } finally {
       clearTimeout(deadline);
       if (reading.current === ticket) reading.current = null;
@@ -129,17 +111,19 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
   }, []);
   useEffect(() => {
     mounted.current = true;
-    const refresh = () => { if (!document.hidden) void load(); };
-    refresh();
-    const timer = window.setInterval(refresh, 15_000);
-    document.addEventListener("visibilitychange", refresh);
-    window.addEventListener("focus", refresh);
+    // 开着时 15 秒看一次；没读到时隔多久再问走全站那一套（lib/pollLoop.ts）
+    const stop = pollWhileVisible(async () => {
+      const failed = await load();
+      if (failed) throw failed;
+      return POLL_MS;
+    }, POLL_MS);
+    const focused = () => stop.kick();
+    window.addEventListener("focus", focused);
     return () => {
       mounted.current = false; ++epoch.current;
       readAbort.current?.abort();
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", refresh);
-      window.removeEventListener("focus", refresh);
+      stop();
+      window.removeEventListener("focus", focused);
     };
   }, [load]);
   useEffect(()=>{if(!data||restoredFocus.current)return;const target=returnMessage;returnMessage=null;if(target&&navigationType==='POP'&&target.key===location.key){document.getElementById(`message-${target.id}`)?.focus({preventScroll:true});}restoredFocus.current=true;},[data,location.key,navigationType]);
@@ -164,13 +148,17 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
     } finally { mutating.current=false;if(mounted.current)setBusy(null); }
   };
 
-  const test = async (channel: string) => {
+  /** 往一个去处发一条测试；发完重读一次，「上次发到」跟着变 */
+  const send = async (channel: string): Promise<{ ok: boolean; error?: string }> => {
     setBusy(`test:${channel}`);
-    setTestResult((r) => ({ ...r, [channel]: "发送中…" }));
-    try {
-      const r = await backend.notifyTest(channel);
-      setTestResult((x) => ({ ...x, [channel]: r.ok ? "已发出，去看看有没有收到" : `没发出去：${r.error ?? "原因不明"}` }));
-    } catch (e) { setTestResult((x) => ({ ...x, [channel]: `没发出去：${errText(e)}` })); } finally { setBusy(null); }
+    try { return await backend.notifyTest(channel); }
+    catch (e) { return { ok: false, error: errText(e) }; }
+    finally { if (mounted.current) setBusy(null); void load(true); }
+  };
+  const testSystem = async () => {
+    setSystemNote("发送中…");
+    const r = await send("system");
+    setSystemNote(r.ok ? "已发出，去看看有没有收到" : `没发出去：${r.error ?? "原因不明"}`);
   };
 
   const inbox = data?.inbox;
@@ -187,7 +175,7 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
   const sched = data?.scheduler;
   return <div>
     <PageHeader title={settings ? "通知设置" : "提醒"}
-      description={settings ? "安排定时任务、推送渠道和静默时段。" : "盘前提醒、收盘摘要和待复核事项。只列事实，不给买卖建议。"}
+      description={settings ? "安排定时任务、提醒发到哪和静默时段。" : "盘前提醒、收盘摘要和待复核事项。只列事实，不给买卖建议。"}
       actions={settings ? <Link to="/inbox" className={BTN}>查看收件箱</Link> : <>
         {inbox && inbox.total > 0 && <>
           <button type="button" onClick={() => void act("read", "inbox/read", { all: true })} disabled={!inbox.unread || busy !== null} className={GHOST}><CheckCheck className="h-3.5 w-3.5" />全部标为已读</button>
@@ -213,7 +201,7 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
 
     {data && <div className="space-y-4">
       {!settings && <Section title="收件箱" icon={<InboxIcon className="h-3.5 w-3.5 text-3" />}
-        meta={inbox!.unread ? <span className="num text-2">{inbox!.unread} 条未读</span> : <span className="num">共 {inbox!.total} 条</span>}>
+        meta={inbox!.unread ? <span className="num text-2">{inbox!.unread} 条未读</span> : <span className="num">共 {inbox!.total} 条</span>} actions={<ChannelChip />}>
         {inbox!.items.length === 0
           ? <p className="py-8 text-center text-body text-3">还没有消息。到点运行后会出现在这里，也可以在通知设置里点「立即运行」先看一眼。</p>
           : <ul className="divide-y divide-line">
@@ -237,38 +225,32 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
       </Section>}
 
       {settings && <div className="space-y-4">
+        <Section title="提醒发到哪" icon={<Send className="h-3.5 w-3.5 text-3" />}
+          info={<InfoButton label="哪些提醒会发过去">
+            <p>下面开着的定时提醒，加上专属盯盘、观察条件的提醒，都会同时发到你接上的地方。内容和站内消息一样，外加一个本机链接。</p>
+            <p>专属盯盘的提醒不带规则名和股票代码。观察条件的提醒带着你写的条件和股票代码：接到群里时，群里的人都能看到。</p>
+          </InfoButton>}>
+          <ChannelList settings={s!} onConnect={setConnecting}
+            ops={{ busy: busy !== null, act: (action, body) => act(`channel:${action}`, action, body), test: send }}
+            system={<div className="nc-row">
+              <div>
+                <p className="nc-name">系统通知<span>在这台电脑上弹出来</span></p>
+                <p className="nc-line" data-tone="muted">{s!.system_supported ? "macOS 第一次使用时，如果没弹出来，到「系统设置 → 通知」里允许「脚本编辑器」。" : "系统通知目前只支持 macOS 和 Linux；Windows 请接到微信、飞书群、企业微信群或钉钉群。"}</p>
+              </div>
+              <div className="nc-acts">
+                <Switch on={s!.system} label="系统通知" disabled={!s!.system_supported || busy !== null} onChange={(v) => void act("system", "settings", { system: v })} />
+                <Button size="sm" variant="ghost" onClick={() => void testSystem()} disabled={!s!.system_supported || busy !== null}>发一条测试</Button>
+              </div>
+              {systemNote && <p role="status" className="nc-note">{systemNote}</p>}
+            </div>} />
+        </Section>
+
         <Section title="定时任务" icon={<Clock className="h-3.5 w-3.5 text-3" />}>
           {data.jobs.length === 0 ? <p className="py-3 text-body text-3">没有可用的定时任务。</p>
             : <div className="divide-y divide-line">{data.jobs.map((j) => <JobRow key={j.id} job={j} busy={busy === `run:${j.id}`}
               onToggle={(v) => void act(`job:${j.id}`, "settings", { jobs: { [j.id]: { enabled: v } } })}
               onTime={(at) => void act(`job:${j.id}`, "settings", { jobs: { [j.id]: { at } } })}
               onRun={() => void act(`run:${j.id}`, "jobs/run", { id: j.id })} />)}</div>}
-        </Section>
-
-        <Section title="推送渠道" icon={<Send className="h-3.5 w-3.5 text-3" />} meta="不开渠道也照样进收件箱">
-          <p className="pt-2 text-caption leading-5 text-3">推送内容和收件箱里一样，外加一个本机链接。</p>
-          <div className="divide-y divide-line">
-            <div className="flex flex-wrap items-center gap-3 py-3">
-              <Switch on={s!.system} label="系统通知" disabled={!s!.system_supported} onChange={(v) => void act("system", "settings", { system: v })} />
-              <span className="text-body text-1">系统通知</span>
-              <button type="button" onClick={() => void test("system")} disabled={!s!.system_supported || busy !== null} className={cn(BTN, "ml-auto")}><Send className="h-3.5 w-3.5" />发送测试</button>
-              <p className="w-full pl-10 text-caption leading-5 text-3">
-                {s!.system_supported ? "macOS 第一次使用时，如果没弹出来，到「系统设置 → 通知」里允许「脚本编辑器」。" : "系统通知目前只支持 macOS 和 Linux；Windows 请用群机器人推送。"}
-                {testResult.system && <span className="ml-1 text-1">{testResult.system}</span>}
-              </p>
-            </div>
-            {s!.webhooks.map((h) => <div key={h.id} className="flex flex-wrap items-center gap-3 py-3">
-              <Switch on={h.enabled} label={`${h.enabled ? "停用" : "启用"}${h.label || h.kind_label}`} onChange={(v) => void act(`hook:${h.id}`, "webhooks/update", { id: h.id, enabled: v })} />
-              <span className="text-body text-1">{h.label || h.kind_label}</span>
-              <span className="min-w-0 truncate text-caption text-3">{h.kind_label} · <span className="font-mono">{h.url}</span>{h.signed ? " · 已签名" : ""}</span>
-              <span className="ml-auto flex gap-1">
-                <button type="button" onClick={() => void test(h.id)} disabled={busy !== null} className={BTN}><Send className="h-3.5 w-3.5" />发送测试</button>
-                <button type="button" aria-label={`删除${h.label || h.kind_label}`} onClick={() => { if (confirm(`删除「${h.label || h.kind_label}」？`)) void act(`hook:${h.id}`, "webhooks/remove", { id: h.id }); }} disabled={busy !== null} className={cn(GHOST, "hover:text-error")}><Trash2 className="h-3.5 w-3.5" /></button>
-              </span>
-              {testResult[h.id] && <p className="w-full pl-10 text-caption text-1">{testResult[h.id]}</p>}
-            </div>)}
-          </div>
-          <AddWebhook onAdd={(b) => act("hook:add", "webhooks/add", { kind: b.kind, url: b.url.trim(), ...(b.secret.trim() ? { secret: b.secret.trim() } : {}), ...(b.label.trim() ? { label: b.label.trim() } : {}) })} />
         </Section>
 
         <Section title="免打扰" icon={s!.quiet.enabled ? <BellOff className="h-3.5 w-3.5 text-3" /> : <Bell className="h-3.5 w-3.5 text-3" />}>
@@ -279,12 +261,10 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
             到
             <input type="time" aria-label="静默结束" defaultValue={s!.quiet.to} key={`t${s!.quiet.to}`} onBlur={(e) => { if (e.target.value && e.target.value !== s!.quiet.to) void act("quiet", "settings", { quiet: { to: e.target.value } }); }} className={cn(INPUT, "num h-7 w-[7.5rem]")} />
           </div>
-          <p className="pb-3 pl-10 text-caption leading-6 text-3">静默时段里只进收件箱、不推送。同一条内容 24 小时内只推一次；同一个任务两次推送至少间隔
-            <input type="number" min={0} max={1440} aria-label="冷却分钟" defaultValue={s!.cooldown_min} key={`c${s!.cooldown_min}`}
-              onBlur={(e) => { const n = Number(e.target.value); if (Number.isInteger(n) && n >= 0 && n <= 1440 && n !== s!.cooldown_min) void act("cooldown", "settings", { cooldown_min: n }); }}
-              className={cn(INPUT, "num mx-1 h-6 w-14 px-1.5 text-caption")} />分钟。手动运行和发送测试不受这些限制。</p>
+          <p className="pb-3 pl-10 text-caption leading-6 text-3">静默时段里只进站内消息，不弹系统通知，也不往微信和群里发。同一条内容 24 小时内只发一次。手动运行和发一条测试不受这些限制。</p>
         </Section>
       </div>}
     </div>}
+    {connecting && <ConnectChannel start={connecting} onBack={() => setConnecting(null)} onClose={() => { setConnecting(null); void load(true); }} />}
   </div>;
 }

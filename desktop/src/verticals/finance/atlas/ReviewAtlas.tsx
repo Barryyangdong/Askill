@@ -9,7 +9,7 @@ import { reviewPanel, type PanelToday } from "../review/panels";
 import { dayQuery } from "@/components/ReviewBoardMetrics";
 import { brokenPoolQuery } from "@/components/ReviewBrokenPool";
 import { trendQuery } from "@/components/ReviewDragon";
-import { abnormalQuery } from "@/components/ReviewAbnormalAlerts";
+import { abnormalQuery, type AbnormalKind as AlertKind } from "@/components/ReviewAbnormalAlerts";
 import { rhythmQuery } from "@/components/ReviewSentimentRhythm";
 import { useShortlineView } from "../shortline/useView";
 import type { VerifyResult } from "../shortline/viewTypes";
@@ -27,6 +27,7 @@ import type { Panel } from "@/shortline/api";
 import { Atlas, type AtlasControls } from "./Atlas";
 import { count, hm, money, ratio, signed, stock, tone, topicRows, type Market, type Row } from "./model";
 import { cyclePoints, reviewTopics } from "./review";
+import { sectorName } from "@/shortline/sectorName";
 
 const reviewIcons: Record<string, LucideIcon> = {
   intraday: Activity, indices: ChartCandlestick, breadth: ChartColumn, limits: ChartNoAxesCombined,
@@ -41,6 +42,23 @@ const reviewIcons: Record<string, LucideIcon> = {
 
 const read = <T extends { date: string }>(p: Panel<T>, day: string) =>
   p.state === "done" && p.result?.date === day ? p.result : null;
+type Alerts = NonNullable<ReturnType<typeof abnormalQuery.peek>>;
+/** 严重异动一格：先写那天的涨跌幅；停牌、没取到涨跌幅的写监控期或偏离，不留一排「—」 */
+export function alertLens(title: string, kind: AlertKind, day: string, data: Alerts | undefined, pending: boolean): Lens {
+  const mine = data?.date === day ? data : null;
+  const list = mine?.blocks[kind];
+  const rows = (list ?? []).map((t): Row => {
+    const known = t.end ? "监控至 " + t.end.slice(5) : t.deviation != null ? "偏离 " + signed(t.deviation) : t.title ? "已公告" : "—";
+    return {
+      label: t.name,
+      stock: stock(t),
+      note: t.title ?? t.rule,
+      ...(t.suspended ? { value: "停牌" } : t.pct == null ? { value: known } : { value: signed(t.pct), tone: tone(t.pct) }),
+    };
+  });
+  const empty = list ? "当日无记录" : pending ? "正在取数…" : mine?.gaps[kind] ?? "严重异动这次没取到";
+  return { title, rows, caption: "", empty };
+}
 const missing = (p: Panel<unknown>) => (p.state === "loading" ? "正在取数…" : p.why || "当日未返回这一项");
 
 export function ReviewAtlas({
@@ -216,7 +234,7 @@ export function ReviewAtlas({
 
   const [chartTile, map, stairs, period, times, promote, comparison] = m.panels;
   const chartDays = useQuery({ ...rhythmQuery.options(day), enabled: !!day }).data;
-  const abnormal = useQuery({ ...abnormalQuery.options(day), enabled: !!day }).data;
+  const abnormal = useQuery({ ...abnormalQuery.options(day), enabled: !!day });
   const pool = useQuery({ ...brokenPoolQuery.options(day), enabled: !!day }).data;
   const dragonDays = useQuery({ ...trendQuery.options(day), enabled: !!day }).data;
   const metrics = useQuery({ ...dayQuery.options(day), enabled: !!day }).data?.series.find((s) => s.date === day)
@@ -242,15 +260,7 @@ export function ReviewAtlas({
     weight: weight ?? undefined,
   });
   const price = (label: string, pct?: number | null): Row => ({ label, value: signed(pct), tone: tone(pct) });
-  const alerts = (title: string, k: "near" | "disclosures" | "monitor") => {
-    const list = abnormal?.date === day ? abnormal.blocks[k] : null;
-    return cell(
-      title,
-      (list ?? []).map((t) => ({ ...price(t.name, t.pct), stock: stock(t), note: t.title ?? t.rule })),
-      "",
-      list ? "当日无记录" : "未取得当日记录",
-    );
-  };
+  const alerts = (title: string, kind: AlertKind) => alertLens(title, kind, day, abnormal.data, abnormal.isPending);
   const summaries: Record<string, Lens> = {
     intraday: chartTile!,
     themeTree: map!,
@@ -338,7 +348,7 @@ export function ReviewAtlas({
     tiers: cell(
       "涨停行业分布",
       (facts?.themes?.themes ?? []).map((t) => ({
-        ...metric(t.sector, count(t.limit_up), t.limit_up),
+        ...metric(sectorName(t.sector), count(t.limit_up), t.limit_up),
         members: t.names.map(stock),
       })),
     ),
@@ -368,14 +378,14 @@ export function ReviewAtlas({
     events: cell("关键盘面事件", eventRows),
     checks: {
       ...cell(
-        "昨日条件验证",
+        "昨天写的验证",
         checks?.results.length
           ? [metric("事前成立", checks.summary.decided ? checks.summary.hit + " / " + checks.summary.decided : "待核"),
              metric("事后", count(checks.results.filter(t => t.late).length)),
              metric("未判", count(checks.summary.undecidable))]
           : [],
         checks?.provisional ? "结果暂定 · 不计入战绩" : "只计事前可判条件",
-        checks ? "未保存条件" : "核验结果待取",
+        checks ? "昨天没写验证" : "核验结果待取",
       ),
       private: true,
     },
@@ -410,7 +420,7 @@ export function ReviewAtlas({
       "全球指数",
       data.global.indices.map((t) => price(t.name, t.change_pct)),
       "",
-      "本次复盘未附全球快照",
+      "海外指数只有最近一天的，这一天没有存。",
     ),
   };
   m.panels = arrange(

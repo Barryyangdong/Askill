@@ -341,9 +341,9 @@ test("报告页的几种状态：回测中（能取消）、已取消、被拒�
     const html = (load: Obj) => r.html(() => createElement(MemoryRouter, {}, createElement(page.TacticReportBody, { load })), {});
     const view = (load: Obj) => squash(textOf(html(load)));
     const runningRec = record({ status: "running", finished_at: null, stats: null }, null);
-    const trail = (query: string, embedded = false) => r.html(() => createElement(MemoryRouter,
+    const trail = (query: string) => r.html(() => createElement(MemoryRouter,
       { initialEntries: ["/modes/report/record?" + query] }, createElement(page.TacticReportBody, {
-        load: { state: "ready", record: runningRec }, embedded,
+        load: { state: "ready", record: runningRec },
       })), {});
     const fromMode = trail("m=m1&pane=rules&sourceRun=20261203-213323-a1b2c3&tactic=other&version=5&simulate=another");
     assert.match(fromMode, /aria-label="报告位置"/);
@@ -353,7 +353,6 @@ test("报告页的几种状态：回测中（能取消）、已取消、被拒�
     assert.match(fromMode, /href="\/modes\?m=m1&amp;pane=rules&amp;tactic=t1&amp;version=3"/);
     assert.doesNotMatch(fromMode, /战法库|←|tactic=other|simulate=/);
     assert.doesNotMatch(trail("m=m1&sourceRun=..%2F..%2Fsettings&returnTo=%2Fsettings"), /mode-report|settings/);
-    assert.doesNotMatch(trail("m=m1", true), /报告位置/);
     assert.match(view({ state: "ready", record: runningRec }), /二板确认v3回测中/);
     // 回测中旁边有「取消」；正在取消时按钮不能再点；没取消成写原因
     const withCancel = (cancel: Obj) => r.html(() => createElement(MemoryRouter, {}, createElement(page.TacticReportBody, { load: { state: "ready", record: runningRec }, cancel })), {});
@@ -614,5 +613,116 @@ test("收益报告分开显示路径收益与单笔收益，当日贡献只读�
     const invalid = view({ record: record({}, report({ nav: { available:false, reason:"缺少收盘价" } })) });
     assert.match(invalid, /累计收益率—缺少收盘价/);
     assert.doesNotMatch(invalid, /累计收益率[+-]?0\.00%/);
+  });
+});
+
+// ------------------------------------------------------------------ 2026-12-24：没连上不等于没找到、没跑成能回去重跑、读数缺了写原因
+
+test("报告没读到分两种：服务端明确说没有才写「没找到」；网络抖动写「暂时没读到」并自动重试，回测中断线写明不用重新提交", async () => {
+  await withRenderer(async (r) => {
+    const page = await r.load("/src/verticals/finance/tactics/ReportPage.tsx");
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const html = (props: Obj) => r.html(() => createElement(MemoryRouter, {}, createElement(page.TacticReportBody, props)), {});
+    const offline = textOf(html({ load: { state: "offline", why: "网络没连上" }, onRetry() {} }));
+    assert.match(offline, /暂时没读到这份回测：网络没连上 正在自动重试，连上后这里自己显示。回测记录不会因为这次没读到而丢。/);
+    assert.match(offline, /现在再读一次/);
+    assert.doesNotMatch(offline, /没找到|只留最近 20 次/, "没连上时不说成记录没了");
+    const runningRec = record({ status: "running", finished_at: null, stats: null }, null);
+    assert.match(textOf(html({ load: { state: "ready", record: runningRec, stale: true } })), /回测中.*暂时没读到进度，正在重新连接。回测在后台照常跑，不用重新提交。/);
+    assert.doesNotMatch(textOf(html({ load: { state: "ready", record: runningRec } })), /暂时没读到进度/);
+
+    const m = await r.load("/src/verticals/finance/tactics/reportLoad.ts");
+    const { ApiError } = await r.load("/src/verticals/finance/lib/backend.ts");
+    assert.equal(m.settledError(new ApiError("回测记录不存在", 404, "not_found")), true);
+    assert.equal(m.settledError(new ApiError("没有权限", 403, "forbidden")), true);
+    for (const e of [new ApiError("网络没连上", 0, "network"), new ApiError("网关超时", 504), new ApiError("太频繁", 429), new ApiError("请求超时", 408), new TypeError("Failed to fetch")]) {
+      assert.equal(m.settledError(e), false, String(e));
+    }
+  });
+});
+
+test("回测报告的读取循环：头一次没连上先不说话，第二次起写原因并接着读；读到过的断了线留着；跑完、没有这份、不让看都不再问", async () => {
+  await withRenderer(async (r) => {
+    const { watchRun } = await r.load("/src/verticals/finance/tactics/reportLoad.ts");
+    const { ApiError } = await r.load("/src/verticals/finance/lib/backend.ts");
+    const offline = () => new TypeError("Failed to fetch");
+    const watch = async (replies: unknown[]) => {
+      let load: Obj = { state: "loading" }, reads = 0;
+      const seen: string[] = [];
+      const stop = watchRun(async () => {
+        const reply = replies[Math.min(reads++, replies.length - 1)];
+        if (reply instanceof Error) throw reply;
+        return { status: reply };
+      }, (next: (prev: Obj) => Obj) => { load = next(load); seen.push(load.state + (load.stale ? "·旧" : "")); }, 4);
+      await new Promise((done) => setTimeout(done, 400));
+      stop();
+      return { seen, reads };
+    };
+    assert.deepEqual(await watch([offline(), offline(), "running", offline(), "done"]),
+      { seen: ["loading", "offline", "ready", "ready·旧", "ready"], reads: 5 }, "跑完就停，不再读第六次");
+    assert.deepEqual(await watch([new ApiError("回测记录不存在", 404, "not_found")]), { seen: ["missing"], reads: 1 });
+    assert.deepEqual(await watch([new ApiError("没有权限", 403, "forbidden")]), { seen: ["missing"], reads: 1 }, "不让看：等权限回来，不反复问");
+  });
+});
+
+test("没跑成、出错、取消的战法报告给「回去重新回测」，直接回到这条战法这个版本", async () => {
+  await withRenderer(async (r) => {
+    const page = await r.load("/src/verticals/finance/tactics/ReportPage.tsx");
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const html = (rec: Obj) => r.html(() => createElement(MemoryRouter, { initialEntries: ["/modes/report/x?m=m1&pane=history"] },
+      createElement(page.TacticReportBody, { load: { state: "ready", record: rec } })), {});
+    for (const rec of [
+      record({ status: "cancelled", stats: null }, null),
+      record({ status: "refused", stats: null, refused: { reason: "面板没算好", remedy: "等回补结束" } }, null),
+      record({ status: "failed", stats: null, error: "内部执行失败" }, null),
+    ]) {
+      const out = html(rec);
+      assert.match(out, /<a class="ts-jump" href="\/modes\?m=m1&amp;pane=history&amp;tactic=t1&amp;version=3"[^>]*>回去重新回测<\/a>/, rec.status);
+    }
+    assert.doesNotMatch(html(record()), /回去重新回测/, "跑成了的报告不需要");
+  });
+});
+
+test("平均超额缺的是基准时写「无可比基准」和原因，不写成「没算出来」；样本太少仍按样本不足写", async () => {
+  await withRenderer(async (r) => {
+    const m = await r.load(MODEL);
+    const cell = (s: Obj) => m.statCells(s).find((c: Obj) => c.key === "avg_excess");
+    const none = cell(stats({ avg_excess: null }));
+    assert.deepEqual([none.text, none.sub, none.missing, none.value], ["无可比基准", "盘中成交的样本没有同一时点的指数价", true, null]);
+    assert.match(none.hint, /盘中买入或盘中卖出，没有同一时点的上证指数价，平均超额不硬算。其余读数不受影响/);
+    assert.equal(cell(lowStats(12)).text, "样本不足 20 笔");
+    assert.deepEqual([cell(stats()).text, cell(stats()).sub], ["+0.31%", "相对同期上证指数"]);
+    const view = await mountView(r);
+    const shown = view({ record: record({ stats: stats({ avg_excess: null }) }, report({ stats: stats({ avg_excess: null }) })) });
+    assert.match(shown, /平均超额无可比基准盘中成交的样本没有同一时点的指数价/);
+    assert.doesNotMatch(shown, /平均超额没算出来/);
+  });
+});
+
+test("统计各格的算法收进标题旁的说明按钮，手机上点得开；计算程序写的话原样出来", async () => {
+  await withRenderer(async (r) => {
+    const ui = await r.load("/src/verticals/finance/tactics/ReportView.tsx");
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const base = report();
+    // 跑的时候数据还在补：头部那句提示也写出来
+    const rec = record({}, report({
+      header: { ...base.header, notes: ["请求从 2026-06-01 起，本机面板从 2026-08-20 才有，实际从 2026-09-01 起算"],
+        panel: { ...base.header.panel, pending: { count: 3, first: "2026-08-17", last: "2026-08-19", reason: "要等这一轮回补结束后一起算" }, updating: null } },
+    }));
+    const html = r.html(() => createElement(MemoryRouter, {}, createElement(ui.ReportView, { record: rec })), {});
+    // 说明按钮在「统计」标题旁；每格怎么算逐条列在它的说明里（读屏不用点开也读得到）
+    assert.match(html, /<button[^>]*aria-label="各读数怎么算"/);
+    const text = squash(textOf(html));
+    for (const line of [
+      "胜率：盈利笔数 ÷ 计入笔数，持平不算盈利",
+      "中位收益：把每笔净收益从小到大排，正中间的那一笔；不受个别大赚大亏的影响",
+      "最大单笔亏损：净收益最低的那一笔",
+      "最长连亏：按买入日先后排，连续亏损的最多笔数",
+      "覆盖交易日：有样本计入的交易日 ÷ 区间交易日",
+    ]) assert.ok(text.includes(squash(line)), line);
+    assert.ok(text.includes(squash("买入日还没有行情（面板只到这里）")));
+    assert.ok(text.includes(squash("本机面板从 2026-08-20 才有")));
+    assert.ok(text.includes(squash("面板缺的日子")));
+    assert.ok(text.includes(squash("的行情已下载、派生数据还没算好，这次没用到")));
   });
 });

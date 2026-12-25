@@ -14,6 +14,11 @@
  * - 当天的异动追加进用户数据的记录流 `watch-alerts`(按日期分段,默认在 `<数据目录>/shortline/alerts/<日期>.jsonl`),后台重启后接着显示;
  *   追加由按人筛选这一步做,同一事件对同一人只追加一次。
  * - 只列客观读数,不排序打分、不给买卖倾向。
+ *
+ * 双进程形态(scripts/start:本机 API 进程和后台进程分开)不由页面带动取数:后台进程里有一份常驻的(watch_warm.ts 的 feedLoop,这里叫 feeder),
+ * 每轮取公开名单和本机台账里持仓自选的报价、交给共用判定,连同逐只报价、公开名单的标签一起写进 watch-live.json(只有代码和行情,不写哪几只是持仓);
+ * API 进程收到轮询只读这份文件、加上本机台账拼出盯盘(servedPoll),不取行情、不判异动 —— 原来每次轮询都在 API 进程里取一遍,
+ * 那边唯一的取数进程每 30 秒被三百多只大票占住 3–5 秒,后面的请求全在排队。没有后台进程的单进程形态没有这份,照旧由页面请求带动。
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -21,16 +26,18 @@ import crypto from "node:crypto";
 
 import type { LedgerRecord } from "../../ledger.ts";
 import { ServiceError, fetchEndpoint, ledgerSnapshot, type FetchResult, type ServiceContext } from "../../service.ts";
-import { heldFromLedger, replayTrades, tradeOf } from "../holdings.ts";
+import { heldFromLedger, replayTrades, tradeOf, MY_STOCK_KINDS } from "../holdings.ts";
 import type { CalendarFacts } from "../session.ts";
 import { SCHEDULE_TZ, failedNote, pool, rowsOf } from "../schedule.ts";
 import { roundTo, validDate } from "./history.ts";
-import { clockOf, fetchTodayCalendar, liveOf, type LiveCounts } from "./intraday.ts";
-import { liveWatchFile, monitorLoopElsewhere, writePrivateJson } from "./monitor_state.ts";
+import { clockOf, fetchTodayCalendar, liveOf, type LiveCounts, type LiveNameSet } from "./intraday.ts";
+import { backgroundInSeparateProcess } from "../../background_services.ts";
+import { symbolOf } from "./theme_calc.ts";
+import { liveWatchFile, monitorLoopElsewhere, warmElsewhere, warmIsLocal, writePrivateJson } from "./monitor_state.ts";
 import { watchEvents, type WatchEvent } from "./watch_events.ts";
 import { dateFormat } from "../../intl_cache.ts";
 import { declareStreamKind, userStore } from "../../user_store.ts";
-import { deliverToUser, feedMarket, idleMarket, resetMarketState, watchSharedRoot, type MarketQuoteIn } from "./watch_market.ts";
+import { deliverToUser, feedMarket, idleMarket, readEventWindow, resetMarketState, SEEN_EVERY_MS, watchSharedRoot, type FeedResult, type MarketQuoteIn } from "./watch_market.ts";
 
 export const POLL_MS = 3_000;
 export const BIGCAP_EVERY_MS = 30_000;
@@ -75,7 +82,9 @@ export const pollMsOf = (p: Phase, tradingDay: boolean | null) =>
 // ---------------------------------------------------------------- 异动判断(纯计算)
 
 export type AlertKind = "急拉" | "急跌" | "封板" | "开板";
-export interface Alert { ts: string; code: string; name: string; kind: AlertKind; change_pct: number | null; price: number | null; pct: number | null; msg: string; sources: string[] }
+export interface Alert { ts: string; code: string; name: string; kind: AlertKind; change_pct: number | null; price: number | null; pct: number | null; msg: string; sources: string[];
+  /** 他没在看的时候发生的,打开后补上的(watch_market.ts);语音不念 */
+  before?: boolean }
 export interface Frame { t: number; price: number }
 export interface DetectState {
   frames: Map<string, Frame[]>; limit: Map<string, boolean>; cooldown: Map<string, number>;
@@ -85,8 +94,6 @@ export interface DetectState {
   day?: string;
 }
 export const newDetectState = (): DetectState => ({ frames: new Map(), limit: new Map(), cooldown: new Map(), lo: new Map(), hi: new Map() });
-/** 清掉价格窗口(竞价 / 午休 / 收盘后的报价不进比较基准);封板状态另管 */
-export function clearPriceWindow(st: DetectState): void { st.frames.clear(); st.lo.clear(); st.hi.clear(); }
 
 /** 单调队列:新帧进队前把队尾比它「差」的弹掉,再把滑出窗口的队首弹掉 */
 function monoPush(map: Map<string, Frame[]>, code: string, f: Frame, dominated: (back: Frame) => boolean): Frame[] {
@@ -117,14 +124,14 @@ export function detect(st: DetectState, code: string, q: { name: string; price: 
   st.frames.set(code, frames);
   const lo = monoPush(st.lo, code, frame, (b) => b.price >= q.price)[0]!;
   const hi = monoPush(st.hi, code, frame, (b) => b.price <= q.price)[0]!;
-  const today = q.pct === null ? "" : `,今日 ${signed(q.pct)}`;
+  const today = q.pct === null ? "" : `，今日 ${signed(q.pct)}`;
   // 规则①:现价和 3 分钟窗口里的最低 / 最高一帧比;窗口至少攒够 1 分钟才判
   const first = frames.find((f) => t - f.t <= SURGE_WINDOW_MS);
   if (first && t - first.t >= SURGE_MIN_SPAN_MS) {
     const up = lo.price > 0 ? (q.price / lo.price - 1) * 100 : 0;
     const down = hi.price > 0 ? (q.price / hi.price - 1) * 100 : 0;
-    if (up >= SURGE_PCT - 1e-9) emit("急拉", `${span(t - lo.t)} ${signed(up)}(现价 ${q.price}${today})`, up);
-    else if (down <= -SURGE_PCT + 1e-9) emit("急跌", `${span(t - hi.t)} ${signed(down)}(现价 ${q.price}${today})`, down);
+    if (up >= SURGE_PCT - 1e-9) emit("急拉", `${span(t - lo.t)} ${signed(up)}（现价 ${q.price}${today}）`, up);
+    else if (down <= -SURGE_PCT + 1e-9) emit("急跌", `${span(t - hi.t)} ${signed(down)}（现价 ${q.price}${today}）`, down);
   }
   // 规则②:涨停价来自行情本身(含创业板 / 科创板 20%、北交所 30%);第一次见到只记状态不报
   if (q.limit_up !== null && q.limit_up > 0) {
@@ -132,7 +139,7 @@ export function detect(st: DetectState, code: string, q: { name: string; price: 
     const was = st.limit.get(code);
     if (was !== undefined) {
       if (at && !was) emit("封板", `触及涨停 ${q.limit_up}`, null);
-      else if (!at && was) emit("开板", `涨停打开(现价 ${q.price}${today})`, null);
+      else if (!at && was) emit("开板", `涨停打开（现价 ${q.price}${today}）`, null);
     }
     st.limit.set(code, at);
   }
@@ -239,14 +246,18 @@ export function myStocks(records: Readonly<Record<string, readonly LedgerRecord[
   return { holdings: pick(heldFromLedger(records, issues)), watch: pick(watch), costs: holdingCosts(records, issues) };
 }
 
-async function loadLists(ctx: ServiceContext, cal: CalendarFacts | null, fetch: Fetch, signal: AbortSignal): Promise<Lists> {
+const LEDGER_UNREADABLE = "持仓和自选没读出来(台账有问题,去「我的股票」看看)";
+/** `publicOnly`:后台那一份(feeder)只列公开名单 */
+async function loadLists(ctx: ServiceContext, cal: CalendarFacts | null, fetch: Fetch, signal: AbortSignal, publicOnly = false): Promise<Lists> {
   const notes: string[] = [];
   let holdings: Lists["holdings"] = [], watch: Lists["watch"] = [], costs: Lists["costs"] = new Map();
-  try {
-    const snap = await ledgerSnapshot(ctx);
-    ({ holdings, watch, costs } = myStocks(snap.records, snap.issues));
-  } catch {
-    notes.push("持仓和自选没读出来(台账有问题,去「我的股票」看看)");
+  if (!publicOnly) {
+    try {
+      const snap = await ledgerSnapshot(ctx, MY_STOCK_KINDS);
+      ({ holdings, watch, costs } = myStocks(snap.records, snap.issues));
+    } catch {
+      notes.push(LEDGER_UNREADABLE);
+    }
   }
   const quoteDay = cal?.last_trading_day ?? null;
   const grab = async (label: string, req: Parameters<Fetch>[1]) => {
@@ -324,10 +335,12 @@ declareStreamKind(ALERTS_STREAM, { dir: "shortline/alerts", sealed: true });
 export const alertsFile = (dataRoot: string, day: string) => path.join(dataRoot, ALERTS_DIR_REL, `${day}.jsonl`);
 const KINDS: AlertKind[] = ["急拉", "急跌", "封板", "开板"];
 
-/** 当天的异动(新的在前)。坏行跳过 */
-export async function loadAlerts(dataRoot: string, day: string, until = "23:59:59"): Promise<Alert[]> {
+/** 当天的异动(新的在前)。坏行跳过;没读到按没有算 */
+export async function loadAlerts(dataRoot: string, day: string, until?: string): Promise<Alert[]> { return (await readAlerts(dataRoot, day, until)) ?? []; }
+/** 同上;这一次没读到(存储一时连不上)回 null,和「今天还没有」分开 */
+async function readAlerts(dataRoot: string, day: string, until = "23:59:59"): Promise<Alert[] | null> {
   let rows: { body: string }[];
-  try { rows = await userStore(dataRoot).streams.read(ALERTS_STREAM, day); } catch { return []; }
+  try { rows = await userStore(dataRoot).streams.read(ALERTS_STREAM, day); } catch { return null; }
   const out: Alert[] = [];
   for (const { body: line } of rows) {
     try {
@@ -369,7 +382,7 @@ export interface WatchView {
    * 此刻的盘中情绪(东财涨停 / 炸板 / 跌停池,cn_shortline_live),轮询里另起一路取、不等它。
    * 时点快照只在 09:35 / 10:00 / 11:30 / 14:00 / 15:00 之后 8 分钟内存,中途才启动的话当天一张都没有,指标带靠它。
    */
-  live_now?: { counts: LiveCounts | null; at: string | null; reason?: string } | null;
+  live_now?: { counts: LiveCounts | null; names?: LiveNameSet; at: string | null; reason?: string; waiting?: true } | null;
   alerts: Alert[];
   notes: string[];
   rules: { surge_pct: number; window_min: number; cooldown_min: number };
@@ -379,28 +392,40 @@ export interface WatchView {
 interface State {
   ledgerIdentity?: string;
   day: string; alerts: Alert[];
-  /** 本进程上次把这个人的游标推到第几号(和文档里的对不上 = 别处替他追加过,重读记录流) */
-  cursor?: number;
+  /** 今天一共交给这个人多少条(和游标文档里的对不上 = 别处替他追加过,重读记录流) */
+  handed?: number;
+  /** 上一轮重读到的比交出去的少,这一轮再读一次 */
+  reread?: boolean;
+  /** 只读后台那一份时:上次筛到共用事件的第几条、什么时候筛的(没有新事件不去动他的文档) */
+  cursor?: number; takenAt?: number;
+  /** 哪一天的哪一段(午休、收盘后)已经补过没在看的异动 */
+  caughtUp?: string;
   quotes: Map<string, WQuote>;
   focusAt: number; bigAt: number; bigRefreshed: string | null;
   cal: { facts: CalendarFacts | null; at: number; ok: boolean; day: string };
   lists: Lists | null;
   /** 此刻盘中情绪:最近一次取到的读数、上次发起的时刻、在不在取 */
-  liveNow: { counts: LiveCounts | null; at: number; reason?: string } | null; liveAt: number; liveBusy: boolean;
+  liveNow: { counts: LiveCounts | null; names?: LiveNameSet; at: number; reason?: string } | null; liveAt: number; liveBusy: boolean;
+  /** 手上的是隔了一阵没人看留下的旧数,重新去取的这一次还没回来(和「一直取、一直没取到」分开) */
+  liveWaiting?: boolean;
   inflight: Promise<WatchView> | null;
   last: WatchView | null; lastAt: number;
+  /** 后台那一份(feeder)才有:公开名单的标签、没有报价的代码上次试取的时刻、持仓自选的原始行情字段 */
+  tags?: Map<string, string[]>; triedAt?: Map<string, number>; rows?: Map<string, LiveRow>;
 }
 const states = new Map<string, State>();
+/** 后台那一份(feeder)和页面用的分开记:后台进程里两份可能同时在(持续监测开着时) */
+const stateKey = (ctx: ServiceContext, feeder: boolean): string => (feeder ? `${ctx.dataRoot}\u0000feeder` : ctx.dataRoot);
 
 /** `loaded`:调用方事先读好的当天异动,只在要新建状态时用 */
-function stateFor(ctx: ServiceContext, day: string, loaded: Alert[]): State {
-  let st = states.get(ctx.dataRoot);
+function stateFor(key: string, day: string, loaded: Alert[]): State {
+  let st = states.get(key);
   if (!st || st.day !== day) {
     st = {
       day, alerts: loaded, quotes: new Map(), focusAt: 0, bigAt: 0, bigRefreshed: null,
       cal: st?.cal ?? { facts: null, at: 0, ok: false, day: "" }, lists: null, liveNow: null, liveAt: 0, liveBusy: false, inflight: null, last: null, lastAt: 0,
     };
-    states.set(ctx.dataRoot, st);
+    states.set(key, st);
   }
   return st;
 }
@@ -408,11 +433,14 @@ function stateFor(ctx: ServiceContext, day: string, loaded: Alert[]): State {
 /** 测试用:清掉进程里的盯盘状态 */
 export function resetWatchState(): void { states.clear(); resetMarketState(); }
 
-async function currentPersonal(ctx: ServiceContext) {
+/** 后台那一份(feeder)发布出去的不带持仓自选 */
+const NO_PERSONAL = { identity: "public", holdings: [] as { code: string; name: string }[], watch: [] as { code: string; name: string }[], costs: new Map<string, { shares: number; cost_total: number }>(), failed: false };
+async function currentPersonal(ctx: ServiceContext, publicOnly = false) {
+  if (publicOnly) return NO_PERSONAL;
   try {
-    const snap = await ledgerSnapshot(ctx);
+    const snap = await ledgerSnapshot(ctx, MY_STOCK_KINDS);
     const identity = crypto.createHash("sha256").update(JSON.stringify(
-      ["watch", "position", "trade"].map((kind) => [snap.records[kind] ?? [], snap.issues[kind] ?? []]),
+      (["watch", "position", "trade"] as const).map((kind) => [snap.records[kind] ?? [], snap.issues[kind] ?? []]),
     )).digest("hex");
     return { identity, ...myStocks(snap.records, snap.issues), failed: false };
   } catch {
@@ -437,30 +465,67 @@ async function calendar(ctx: ServiceContext, st: State, day: string, nowMs: numb
   return facts;
 }
 
-export async function fetchQuotes(ctx: ServiceContext, codes: string[], fresh: boolean, fetch: Fetch, signal: AbortSignal): Promise<{ quotes: Map<string, WQuote>; failedBatches: number; batches: number }> {
+/** 页面逐只行情读的那几项(desktop 的 lib/api.ts quoteMap);后台那一份把持仓自选的这几项原样留着 */
+export const LIVE_QUOTE_FIELDS = ["security_name", "price", "last_close", "change_pct", "pe_ttm", "pb", "market_cap", "turnover_rate",
+  "limit_up_price", "limit_down_price", "float_market_cap", "turnover_amount", "quote_time"] as const;
+/** 一只票的原始行情字段:`key` 是带市场前缀的代码,`at` 是源取数时刻,`f` 是字段 → 值 */
+export interface LiveRow { key: string; at: string | null; period: string | null; f: Record<string, unknown> }
+export function liveRowsOf(envs: readonly unknown[], keep: ReadonlySet<string>): Map<string, LiveRow> {
+  const out = new Map<string, LiveRow>();
+  if (!keep.size) return out;
+  for (const env of envs) {
+    for (const r of rowsOf(env)) {
+      const m = /^(?:sh|sz|bj)?(\d{6})$/i.exec(r.key);
+      const key = m ? symbolOf(m[1]!) : null;      // 只留沪深京个股(页面按带前缀的代码来要)
+      if (!m || !key || !keep.has(m[1]!)) continue;
+      const f: Record<string, unknown> = {};
+      for (const k of LIVE_QUOTE_FIELDS) if (r.f[k] && r.f[k]!.value !== undefined) f[k] = r.f[k]!.value;
+      const price = r.f.price as { fetched_at?: unknown; period?: unknown } | undefined;
+      out.set(m[1]!, { key, at: typeof price?.fetched_at === "string" ? price.fetched_at : null, period: typeof price?.period === "string" ? price.period : null, f });
+    }
+  }
+  return out;
+}
+
+/** 分批取报价;`keepRows` 里的代码另把原始行情字段带出来 */
+export async function fetchQuotes(ctx: ServiceContext, codes: string[], fresh: boolean, fetch: Fetch, signal: AbortSignal, keepRows: ReadonlySet<string> = new Set()): Promise<{ quotes: Map<string, WQuote>; rows: Map<string, LiveRow>; failedBatches: number; batches: number }> {
   const batches: string[][] = [];
   for (let i = 0; i < codes.length; i += QUOTE_BATCH) batches.push(codes.slice(i, i + QUOTE_BATCH));
   const envs = await pool(batches, 3, async (b) => {
     try {
-      // 现取的这一批只给本轮用(上面的逐只共用表留着):键跟着各人的名单变,存成快照没有第二个读者,
+      // 现取的这一批只给本轮用:键跟着名单变,存成快照没有第二个读者,
       // 一批却有四百多 KB —— 盘中每分钟写几十份、解析好的整份还留在进程内存里(网站版 2026-12-21 接口进程堆顶满的主要来源)
-      const r = await fetch(ctx, { endpoint: "tx_quotes_batch", args: { codes: b }, ...(fresh ? { consistency: { mode: "fresh" as const }, transient: true } : {}), signal });
+      // 带上市场前缀再问:裸码里 000016、000688、000905 这几只和沪市指数同号,取数层会按指数取(上证 50、科创 50……),拿回来的不是这只票
+      const r = await fetch(ctx, { endpoint: "tx_quotes_batch", args: { codes: b.map((c) => symbolOf(c) ?? c) }, ...(fresh ? { consistency: { mode: "fresh" as const }, transient: true } : {}), signal });
       return failed(r.envelope) ? undefined : r.envelope;
     } catch (e) {
       if (signal.aborted) throw e;
       return undefined;
     }
   });
-  return { quotes: wquotesOf(envs.filter(Boolean)), failedBatches: envs.filter((e) => !e).length, batches: batches.length };
+  const ok = envs.filter(Boolean);
+  return { quotes: wquotesOf(ok), rows: liveRowsOf(ok, keepRows), failedBatches: envs.filter((e) => !e).length, batches: batches.length };
 }
 
 /** 此刻盘中情绪多久取一次:连续竞价和午休 20 秒(数据源自己缓存 15 秒),收盘后 2 分钟 */
 export const LIVE_NOW_EVERY_MS = 20_000;
 const LIVE_NOW_CLOSED_MS = 120_000;
-/** 收盘后这一路取数的时限:收盘后、17:00 定稿前各池取三次合并(东财请求跨进程排队),服务器上一次约 20 秒,15 秒会次次超时 */
+/** 收盘后这一路取数的时限:收盘后、17:00 定稿前各池取三次合并(东财请求跨进程排队),一次约 20 秒,15 秒会次次超时 */
 const LIVE_NOW_CLOSED_TIMEOUT_MS = 45_000;
 /** 东财三池只在这几个时段有当天的数:竞价和尾盘集合竞价没有,开盘前和休市日不取 */
 const LIVE_NOW_PHASES: ReadonlySet<Phase> = new Set(["morning", "lunch", "afternoon", "closing_auction", "closed"]);
+
+const liveEvery = (phase: Phase) => (phase === "closed" ? LIVE_NOW_CLOSED_MS : LIVE_NOW_EVERY_MS);
+/** 刚起来、手里还没有读数:先接上重启前发布的那份。不接的话,头一次没取到就拿空的把上一份盖掉 */
+function resumeLive(ctx: ServiceContext, st: State, day: string, nowMs: number): void {
+  if (st.liveNow) return;
+  const pub = readPublicWatch(ctx.dataRoot, day, nowMs)?.view.live_now;
+  const at = pub?.counts && pub.at ? Date.parse(pub.at) : NaN;
+  if (at > 0) st.liveNow = { counts: pub!.counts, ...(pub!.names ? { names: pub!.names } : {}), at };
+}
+const liveView = (st: State): WatchView["live_now"] => (st.liveNow
+  ? { counts: st.liveNow.counts, ...(st.liveNow.names ? { names: st.liveNow.names } : {}), at: st.liveNow.counts ? new Date(st.liveNow.at).toISOString() : null, ...(st.liveNow.reason ? { reason: st.liveNow.reason } : {}), ...(st.liveWaiting ? { waiting: true as const } : {}) }
+  : null);
 
 /**
  * 另起一路取此刻盘中情绪,不阻塞这一轮轮询(取到的下一轮带出去)。
@@ -468,18 +533,21 @@ const LIVE_NOW_PHASES: ReadonlySet<Phase> = new Set(["morning", "lunch", "aftern
  */
 function refreshLiveNow(ctx: ServiceContext, st: State, day: string, phase: Phase, tradingDay: boolean | null, nowMs: number, fetch: Fetch): void {
   if (tradingDay === false || !LIVE_NOW_PHASES.has(phase)) return;
+  resumeLive(ctx, st, day, nowMs);
   if (phase === "closing_auction" && st.liveNow?.counts) return;
-  if (st.liveBusy || nowMs - st.liveAt < (phase === "closed" ? LIVE_NOW_CLOSED_MS : LIVE_NOW_EVERY_MS)) return;
+  if (st.liveBusy || nowMs - st.liveAt < liveEvery(phase)) return;
+  st.liveWaiting = !!st.liveNow?.counts && nowMs - st.liveAt > 2 * liveEvery(phase);
   st.liveBusy = true; st.liveAt = nowMs;
+  const from = Date.now(), at = () => nowMs + Date.now() - from;
   void fetch(ctx, { endpoint: "cn_shortline_live", timeout_ms: phase === "closed" ? LIVE_NOW_CLOSED_TIMEOUT_MS : 15_000, signal: new AbortController().signal })
     .then((r) => liveOf(r.envelope, day))
-    .catch((e: unknown) => ({ live: null, reason: `盘中情绪没取到(${e instanceof Error ? e.message.slice(0, 60) : ""})` }))
-    .then(({ live, reason }) => {
+    .catch((e: unknown): ReturnType<typeof liveOf> => ({ live: null, reason: `盘中情绪没取到(${e instanceof Error ? e.message.slice(0, 60) : ""})` }))
+    .then(({ live, names, reason }) => {
       if (st.day !== day) return;
-      if (live) st.liveNow = { counts: live, at: Date.now() };
-      else if (!st.liveNow?.counts) st.liveNow = { counts: null, at: Date.now(), ...(reason ? { reason } : {}) };
+      if (live) st.liveNow = { counts: live, ...(names ? { names } : {}), at: at() };
+      else if (!st.liveNow?.counts) st.liveNow = { counts: null, at: at(), ...(reason ? { reason } : {}) };
     })
-    .finally(() => { st.liveBusy = false; });
+    .finally(() => { st.liveBusy = false; st.liveWaiting = false; });
 }
 
 export interface PollDeps {
@@ -490,9 +558,22 @@ export interface PollDeps {
   skipDetect?: boolean;
   /** 共用数据根(测试用;不给按 watchSharedRoot 取) */
   sharedRoot?: string;
+  /**
+   * 后台进程常驻的那一份:取公开名单和台账里持仓自选的报价、判异动,不往使用者的记录里追加;
+   * 逐只报价和公开名单的标签随结果一起发布(要同时给 publish)。
+   */
+  feeder?: boolean;
+  /** 只读后台那一份发布的(servedPoll);不给时按后台进程在不在定,测试里强制 */
+  served?: boolean;
 }
 
-interface PublishedWatch { at: number; day: string; identity: string; view: WatchView }
+interface PublishedWatch {
+  at: number; day: string; identity: string; view: WatchView;
+  /** 后台那一份(feeder)才有:手里的逐只报价(只有代码和行情)、公开名单的标签(代码 → 昨日 N 板 / 昨日成交额前十 / 大票)、持仓自选的原始行情字段 */
+  quotes?: Record<string, WQuote>; tags?: Record<string, string[]>; rows?: Record<string, LiveRow>;
+}
+/** 刚加进自选、手里还没有报价的代码:取过一次没取到的,隔这么久再试 */
+const WANTED_RETRY_MS = 60_000;
 
 /** 监测循环在另一个进程里时,它最近一轮的结果;过期、换日或台账变了(持仓 / 自选名单不同)就不用 */
 function publishedView(dataRoot: string, day: string, identity: string, nowMs: number): WatchView | null {
@@ -502,6 +583,23 @@ function publishedView(dataRoot: string, day: string, identity: string, nowMs: n
   const age = nowMs - raw.at;
   const pollMs = typeof raw.view.poll_ms === "number" ? raw.view.poll_ms : POLL_MS;
   return age >= 0 && age <= pollMs * 2 + 5_000 ? raw.view : null;
+}
+
+/** 收这一轮的异动:名单里的追加进记录流、摆进内存里的列表;别的进程追加过、或者补了一段没在看的,就整个重读 */
+async function takeAlerts(ctx: ServiceContext, st: State, day: string, events: FeedResult["events"], tags: ReadonlyMap<string, readonly string[]>, nowMs: number, shared: string, notes: string[]): Promise<void> {
+  const got = await deliverToUser(ctx.dataRoot, day, events, tags, nowMs, shared);
+  const foreign = got.total - got.alerts.length !== (st.handed ?? st.alerts.length);
+  if (got.alerts.length) {
+    const err = await appendAlerts(ctx.dataRoot, day, got.alerts);
+    if (err) notes.push(err);
+  }
+  const all = foreign || got.alerts.some((a) => a.before) ? await readAlerts(ctx.dataRoot, day) : undefined;
+  if (all) st.alerts = all.slice(0, ALERTS_KEEP);
+  else if (got.alerts.length) st.alerts = [...got.alerts.reverse(), ...st.alerts].slice(0, ALERTS_KEEP);
+  // 没读到:手上的先留着,下一轮再读。读到的比交出去的少(另一个进程刚推进游标、还没写进记录流):也再读一次,只多这一次
+  const behind = !!all && all.length < Math.min(got.total, ALERTS_KEEP) && !st.reread;
+  st.handed = all === null || behind ? -1 : got.total;
+  st.reread = behind;
 }
 
 async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, deps: PollDeps): Promise<WatchView> {
@@ -518,13 +616,24 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
   const shared = watchSharedRoot(ctx, deps.sharedRoot);
 
   if (!st.lists || nowMs - st.lists.at >= LISTS_EVERY_MS || st.lists.quote_day !== (cal?.last_trading_day ?? null)) {
-    st.lists = { ...(await loadLists(ctx, cal, fetch, signal)), at: nowMs };
+    st.lists = { ...(await loadLists(ctx, cal, fetch, signal, deps.feeder === true)), at: nowMs };
   }
   const lists = st.lists;
   const tags = sourcesOf(lists);
   const bigSet = new Set((lists.bigcaps?.stocks ?? []).map((s) => s.code));
+  // 后台那一份:台账里持仓自选的代码(只拿代码)跟着重点名单每轮取
+  const wanted = new Set<string>();
+  if (deps.feeder) {
+    const mine = await currentPersonal(ctx);
+    for (const x of [...mine.holdings, ...mine.watch]) wanted.add(x.code);
+    st.tags = tags;
+    // 既不在公开名单、也不在持仓自选里了的,报价不留着(发布出去的那份跟着变小)
+    for (const c of st.quotes.keys()) if (!tags.has(c) && !wanted.has(c)) st.quotes.delete(c);
+    st.rows ??= new Map();
+    for (const c of st.rows.keys()) if (!wanted.has(c)) st.rows.delete(c);
+  }
   // 大票只在名单里挂「大票」一个标签的 30 秒取一次;同时是持仓 / 自选 / 梯队的,跟着重点名单每次取
-  const focus = [...tags.keys()].filter((c) => !bigSet.has(c) || tags.get(c)!.length > 1);
+  const focus = [...new Set([...[...tags.keys()].filter((c) => !bigSet.has(c) || tags.get(c)!.length > 1), ...wanted])];
   const focusSet = new Set(focus);
   const big = [...bigSet].filter((c) => !focusSet.has(c));
   const notes = [...lists.notes];
@@ -532,42 +641,55 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
   // 连续竞价里现取;其余时段行情不怎么变,允许用 5 分钟内的缓存、拉长间隔
   const focusDue = nowMs - st.focusAt >= (live ? POLL_MS - 500 : 60_000);
   const bigDue = nowMs - st.bigAt >= (live ? BIGCAP_EVERY_MS : 5 * 60_000);
-  const want = [...(focusDue ? focus : []), ...(bigDue ? big : [])];
+  // 后台那一份:刚加进自选、手里还没有报价的代码不等重点名单的下一拍(休市时段一分钟才取一轮)
+  const tried = st.triedAt ??= new Map<string, number>();
+  const fresh = deps.feeder && !focusDue ? [...wanted].filter((c) => !st.quotes.has(c) && nowMs - (tried.get(c) ?? -Infinity) >= WANTED_RETRY_MS) : [];
+  for (const c of fresh) tried.set(c, nowMs);
+  if (tried.size > 5_000) tried.clear();
+  const want = [...(focusDue ? focus : fresh), ...(bigDue ? big : [])];
   if (want.length) {
-    const r = await fetchQuotes(ctx, want, live, fetch, signal);
+    const r = await fetchQuotes(ctx, want, live, fetch, signal, wanted);
     // 这一轮问了却没返回的,旧价不留着当现价
-    for (const c of want) st.quotes.delete(c);
+    for (const c of want) { st.quotes.delete(c); st.rows?.delete(c); }
     for (const [c, q] of r.quotes) st.quotes.set(c, q);
+    for (const [c, row] of r.rows) st.rows?.set(c, row);
     if (focusDue) st.focusAt = nowMs;
     if (bigDue) { st.bigAt = nowMs; st.bigRefreshed = now.toISOString(); }
     if (r.failedBatches) notes.push(`行情这一轮分 ${r.batches} 批取,${r.failedBatches} 批没取到,稍后自动重试`);
 
-    if (live && deps.skipDetect) {
-      st.alerts = (await loadAlerts(ctx.dataRoot, day)).slice(0, ALERTS_KEEP);
-    } else if (live) {
-      // 判定交给共用的一份(只看行情、同一只票一轮只判一次),再按这个人的名单筛
+    // 交给共用判定的报价:今天连续竞价里的才算
+    const sessionQuotes = (): [string, MarketQuoteIn][] => {
       const input: [string, MarketQuoteIn][] = [];
       for (const c of want) {
         const q = r.quotes.get(c);
         if (!q || q.price === null || !inSessionQuote(q, day, phase)) continue;
         input.push([c, { name: q.name || c, price: q.price, pct: q.pct, limit_up: q.limit_up }]);
       }
-      const fed = await feedMarket(shared, day, nowMs, hms, input);
+      return input;
+    };
+    if (live && deps.feeder) {
+      // 只由这一份判(只看行情、同一只票一轮只判一次);使用者的异动由读它的那一方按他的名单从共用事件里筛(servedPoll)
+      const fed = await feedMarket(shared, day, nowMs, hms, sessionQuotes());
+      if (fed.error) notes.push(fed.error);
+    } else if (live && deps.skipDetect) {
+      st.alerts = (await loadAlerts(ctx.dataRoot, day)).slice(0, ALERTS_KEEP);
+    } else if (live) {
+      // 判定交给共用的一份(只看行情、同一只票一轮只判一次),再按自己的名单筛
+      const fed = await feedMarket(shared, day, nowMs, hms, sessionQuotes());
       if (fed.error) notes.push(fed.error);
       try {
-        const got = await deliverToUser(ctx.dataRoot, day, fed.events, fed.before, tags, nowMs);
-        const foreign = st.cursor !== undefined && got.prev !== st.cursor;
-        st.cursor = got.next;
-        if (got.alerts.length) {
-          const err = await appendAlerts(ctx.dataRoot, day, got.alerts);
-          if (err) notes.push(err);
-        }
-        if (foreign) st.alerts = (await loadAlerts(ctx.dataRoot, day)).slice(0, ALERTS_KEEP);
-        else if (got.alerts.length) st.alerts = [...got.alerts.reverse(), ...st.alerts].slice(0, ALERTS_KEEP);
+        await takeAlerts(ctx, st, day, fed.events, tags, nowMs, shared, notes);
       } catch {
         notes.push("这一轮异动没筛出来(数据目录暂时写不进),下一轮接着筛");
       }
     }
+  }
+  // 午休、收盘后才打开的:今天已经发生的照样补上(全市场扫描一直在记)。这几段没有新异动,一段补一次就够
+  if (!live && !deps.feeder && !deps.skipDetect && tradingDay !== false && hms >= "11:30" && st.caughtUp !== `${day}|${phase}`) {
+    try {
+      await takeAlerts(ctx, st, day, (await readEventWindow(shared, day)).events, tags, nowMs, shared, notes);
+      st.caughtUp = `${day}|${phase}`;
+    } catch { /* 下一轮再补 */ }
   }
   // 竞价、午休、收盘后的报价不进连续竞价的比较基准:下一段重新攒。
   // 封板状态只在换日和午休以外的休市时段清:午休清掉的话,上午封板、13:00 一开盘就炸的票不报开板(审查 D #5)
@@ -602,7 +724,7 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
     ladder,
     turnover: lists.turnover ? { date: lists.turnover.date, rows: lists.turnover.stocks.map((t) => ({ ...row(t.code, t.name), rank: t.rank })) } : null,
     bigcap: lists.bigcaps ? { total: lists.bigcaps.total, date: lists.bigcaps.date, refreshed_at: st.bigRefreshed, top: byPct.slice(0, 10), bottom: byPct.slice(-5).reverse() } : null,
-    live_now: st.liveNow ? { counts: st.liveNow.counts, at: st.liveNow.counts ? new Date(st.liveNow.at).toISOString() : null, ...(st.liveNow.reason ? { reason: st.liveNow.reason } : {}) } : null,
+    live_now: liveView(st),
     alerts: st.alerts,
     notes,
     rules: { surge_pct: SURGE_PCT, window_min: SURGE_WINDOW_MS / 60_000, cooldown_min: COOLDOWN_MS / 60_000 },
@@ -636,21 +758,35 @@ async function watchPoll(ctx: ServiceContext, body: Record<string, unknown>, _si
   const day = clockOf(now).day;
   // A recent view is reusable only for the current local list. Replacing the state
   // also isolates any old in-flight completion from the new list's cache.
-  const personal = await currentPersonal(ctx);
+  const feeder = deps.feeder === true;
+  const personal = await currentPersonal(ctx, feeder);
+  const key = stateKey(ctx, feeder);
   // 要新建当天状态时先把记下的异动读好
-  const cur = states.get(ctx.dataRoot);
-  const loaded = cur && cur.day === day ? [] : await loadAlerts(ctx.dataRoot, day);
+  const cur = states.get(key);
+  const loaded = feeder || (cur && cur.day === day) ? [] : await loadAlerts(ctx.dataRoot, day);
   // 读完台账和异动再取状态:从这里到发起取数之间不再有 await,同一进程的两次轮询不会交错
-  let st = stateFor(ctx, day, loaded);
+  let st = stateFor(key, day, loaded);
   if (st.ledgerIdentity !== undefined && st.ledgerIdentity !== personal.identity) {
     // Keep public lists and quotes but detach old in-flight work and mutable state.
     const lists = st.lists ? { ...st.lists, holdings: personal.holdings, watch: personal.watch, costs: personal.costs,
-      notes: [...st.lists.notes.filter((n) => !n.startsWith("持仓和自选没读出来")), ...(personal.failed ? ["持仓和自选没读出来(台账有问题,去「我的股票」看看)"] : [])] } : null;
+      notes: [...st.lists.notes.filter((n) => !n.startsWith("持仓和自选没读出来")), ...(personal.failed ? [LEDGER_UNREADABLE] : [])] } : null;
     st = { ...st, lists, quotes: new Map(st.quotes), alerts: [...st.alerts], focusAt: 0, inflight: null, last: null, lastAt: 0 };
-    states.set(ctx.dataRoot, st);
+    states.set(key, st);
   }
   st.ledgerIdentity = personal.identity;
-  // 双进程形态:监测循环在后台进程里每轮取数、判异动并写下结果 —— 页面请求直接用它,不重复取数、不重复判异动
+  // 后台那一份在跑:只读它发布的,不取行情、不判异动(servedPoll);POLL_MS 内的重复轮询共用上一次结果
+  if (!feeder && servesFromFeeder(ctx, deps)) {
+    const age = now.getTime() - st.lastAt;
+    if (st.last && age >= 0 && age < POLL_MS - 500) return st.last;
+    if (st.inflight) return st.inflight;
+    const mine = st;
+    const p = servedPoll(ctx, mine, personal, day, now, deps)
+      .then((v) => { mine.last = v; mine.lastAt = clock().getTime(); return v; })
+      .finally(() => { mine.inflight = null; });
+    mine.inflight = p;
+    return p;
+  }
+  // 没有后台那一份、但别的进程开着持续监测:它每轮取数、判异动并写下结果 —— 页面请求直接用它,不重复取数、不重复判异动
   const elsewhere = !deps.publish && monitorLoopElsewhere(ctx.dataRoot);
   if (elsewhere) {
     const shared = publishedView(ctx.dataRoot, day, personal.identity, now.getTime());
@@ -660,7 +796,7 @@ async function watchPoll(ctx: ServiceContext, body: Record<string, unknown>, _si
   const age = now.getTime() - st.lastAt;
   const useful = st.last && (st.last.ladder || st.last.turnover || st.last.bigcap || st.last.holdings.length || st.last.watchlist.length);
   const snapshot = body.snapshot === true && useful && st.last && age >= 0 && age < LISTS_EVERY_MS
-    ? { ...st.last, updating: true, snapshot_at: new Date(st.lastAt).toISOString() } : null;
+    ? { ...st.last, live_now: liveView(st), updating: true, snapshot_at: new Date(st.lastAt).toISOString() } : null;
   if (snapshot) { snapshot.alerts = currentAlerts(snapshot.alerts, personal); }
   if (st.inflight) return snapshot ?? st.inflight;
   if (st.last && age >= 0 && age < POLL_MS - 500) return st.last;
@@ -668,13 +804,15 @@ async function watchPoll(ctx: ServiceContext, body: Record<string, unknown>, _si
   const p = pollOnce(ctx, st, new AbortController().signal, deps)
     .then(async (v) => {
       // A ledger edit while I/O was pending must not return the old private list.
-      if ((await currentPersonal(ctx)).identity !== personal.identity || clockOf(clock()).day !== day)
+      if ((await currentPersonal(ctx, feeder)).identity !== personal.identity || clockOf(clock()).day !== day)
         return watchPoll(ctx, { action: "poll" }, _signal, deps);
       const filtered = { ...v, personal_unavailable: personal.failed, alerts: currentAlerts(v.alerts, personal) };
       st.last = filtered; st.lastAt = clock().getTime();
       if (deps.publish) {
-        try { writePrivateJson(liveWatchFile(ctx.dataRoot), { at: st.lastAt, day, identity: personal.identity, view: filtered } satisfies PublishedWatch); }
-        catch { /* 写不下只影响另一个进程的页面:它会自己取数 */ }
+        // 后台那一份:逐只报价和公开名单的标签一起发布,读它的一方按它拼盯盘
+        const extra = feeder ? { quotes: Object.fromEntries(st.quotes), tags: Object.fromEntries(st.tags ?? []), rows: Object.fromEntries(st.rows ?? []) } : {};
+        try { writePrivateJson(liveWatchFile(ctx.dataRoot), { at: st.lastAt, day, identity: personal.identity, view: filtered, ...extra } satisfies PublishedWatch); }
+        catch { /* 写不下只影响读它的进程:那边照旧显示上一份 */ }
       }
       return filtered;
     })
@@ -682,6 +820,132 @@ async function watchPoll(ctx: ServiceContext, body: Record<string, unknown>, _si
   st.inflight = p;
   if (snapshot) { void p.catch(() => {}); return snapshot; }
   return p;
+}
+
+// ---------------------------------------------------------------- 只读后台那一份(双进程形态的本机 API)
+
+/**
+ * 只读后台那一份:后台进程在跑(双进程形态的本机 API),或者就是它自己在推那一份(后台进程里的持续监测)。
+ * 单进程形态没有那一份,照旧自己取。`deps.served` 给了就按它(测试)。
+ */
+export function servesFromFeeder(ctx: ServiceContext, deps: Pick<PollDeps, "served"> = {}): boolean {
+  return deps.served ?? (backgroundInSeparateProcess() || warmIsLocal(ctx.dataRoot) || warmElsewhere(ctx.dataRoot));
+}
+
+/**
+ * 全市场共用报价(后台每轮扫描后发布,约 30 秒一轮)里查几只票:后台那一份还没取到的代码(刚加的自选)先用它垫着。
+ * 由 watch_warm.ts 接上(它才认识那份快照);没接上时没有这一层。
+ */
+export type ScanQuotes = (ctx: ServiceContext, codes: readonly string[], nowMs: number) => Promise<Map<string, WQuote>>;
+let scanQuotes: ScanQuotes | null = null;
+export function setScanQuotes(fn: ScanQuotes | null): void { scanQuotes = fn; }
+
+/** 后台那一份超过这么久没更新(且超过它自己节拍的三倍)就在页面上写明读数的时刻 */
+export const SERVED_BEHIND_MS = 20_000;
+export const SERVED_PENDING = "盯盘读数后台还在准备,稍后自动出现";
+
+/** 两笔报价取行情时间新的那笔(时间一样用后台那一份的) */
+const newerQuote = (a: WQuote | undefined, b: WQuote | undefined): WQuote | undefined => (!a ? b : !b ? a : b.quote_time > a.quote_time ? b : a);
+
+/**
+ * 按后台那一份发布的结果拼出盯盘:公开名单(昨日梯队、成交额前十、大票、此刻盘中情绪)原样用;
+ * 持仓自选按本机台账现列,行情从它发布的逐只报价里取(它每轮自己读台账,新加的下一轮就有);
+ * 异动从共用事件里按名单筛(游标、冷却、只追加一次的规矩和页面带动时一样)。整个过程不碰上游。
+ */
+async function servedPoll(ctx: ServiceContext, st: State, personal: Awaited<ReturnType<typeof currentPersonal>>, day: string, now: Date, deps: PollDeps): Promise<WatchView> {
+  const nowMs = now.getTime();
+  const { hms } = clockOf(now);
+  const phase = phaseOf(now);
+  const pub = readPublicWatch(ctx.dataRoot, day, nowMs);
+  const shared = watchSharedRoot(ctx, deps.sharedRoot);
+  const codes = [...new Set([...personal.holdings, ...personal.watch].map((x) => x.code))];
+  const fed = pub?.quotes ?? {};
+  const scan = codes.length && scanQuotes ? await scanQuotes(ctx, codes, nowMs).catch(() => new Map<string, WQuote>()) : new Map<string, WQuote>();
+  const ymd = day.replaceAll("-", "");
+  const row = (code: string, name = ""): WatchRow => {
+    const q = newerQuote(fed[code], scan.get(code));
+    return { code, name: q?.name || name || code, price: q?.price ?? null, pct: q?.pct ?? null, amount_yuan: q?.amount_yuan ?? null,
+      quote_time: q?.quote_time || null, today: !!q && q.quote_time.startsWith(ymd) };
+  };
+  // 名单标签:持仓、自选在前,后面接公开名单的(和 sourcesOf 的顺序一样)
+  const tags = new Map<string, string[]>();
+  const add = (code: string, tag: string) => { const xs = tags.get(code) ?? []; if (!xs.includes(tag)) xs.push(tag); tags.set(code, xs); };
+  for (const h of personal.holdings) add(h.code, "持仓");
+  for (const w of personal.watch) add(w.code, "自选");
+  for (const [code, labels] of Object.entries(pub?.tags ?? {})) for (const t of labels) add(code, t);
+
+  const base = pub?.view ?? null;
+  const notes = [...(base?.notes ?? [])];
+  if (personal.failed) notes.push(LEDGER_UNREADABLE);
+  if (!pub) notes.push(SERVED_PENDING);
+  const tradingDay = base ? base.trading_day : phase === "weekend" ? false : null;
+  const pollMs = base?.poll_ms ?? pollMsOf(phase, tradingDay);
+  if (pub && nowMs - pub.at > Math.max(SERVED_BEHIND_MS, pollMs * 3)) notes.push(`后台正在恢复,先显示 ${clockOf(new Date(pub.at)).hms} 的读数`);
+
+  // 有新事件才去动游标;没有新事件隔一分钟也记一次「还在看」 —— 离开一阵再回来,才知道该从哪一刻补起
+  if (base?.detecting === true) {
+    const win = await readEventWindow(shared, day);
+    if (st.cursor === undefined || win.seq !== st.cursor || nowMs - (st.takenAt ?? 0) >= SEEN_EVERY_MS) {
+      try {
+        await takeAlerts(ctx, st, day, win.events, tags, nowMs, shared, notes);
+        st.cursor = win.seq; st.takenAt = nowMs;
+      } catch {
+        notes.push("这一轮异动没筛出来(数据目录暂时写不进),下一轮接着筛");
+      }
+    }
+  } else if (tradingDay !== false && hms >= "11:30" && st.caughtUp !== `${day}|${phase}`) {
+    // 午休、收盘后才打开的:今天已经发生的照样补上,一段补一次(和 pollOnce 同一条规矩)
+    try {
+      await takeAlerts(ctx, st, day, (await readEventWindow(shared, day)).events, tags, nowMs, shared, notes);
+      st.caughtUp = `${day}|${phase}`;
+    } catch { /* 下一轮再补 */ }
+  }
+
+  const blank = {
+    date: day, clock: hms, phase, phase_label: tradingDay === false && phase !== "weekend" ? "今天休市" : PHASE_LABELS[phase],
+    trading_day: tradingDay, detecting: false, poll_ms: pollMs, quote_day: null,
+    ladder: null, turnover: null, bigcap: null, live_now: null,
+    rules: { surge_pct: SURGE_PCT, window_min: SURGE_WINDOW_MS / 60_000, cooldown_min: COOLDOWN_MS / 60_000 }, source: WATCH_SOURCE,
+  };
+  return {
+    ...(base ?? blank),
+    holdings: personal.holdings.map((h) => { const r = row(h.code, h.name); return { ...r, pnl_pct: pnlPct(r.price, personal.costs.get(h.code)) }; }),
+    watchlist: personal.watch.map((w) => row(w.code, w.name)),
+    alerts: currentAlerts(st.alerts, personal),
+    notes,
+    personal_unavailable: personal.failed,
+  };
+}
+
+/**
+ * 后台那一份跑一轮(watch_warm.ts 的 feedLoop 调):取报价、判异动、发布。返回下一轮隔多久 ——
+ * 连续竞价跟页面一样 3 秒;其余时段最多隔 FEED_IDLE_MS 来看一眼台账里有没有新加的代码
+ * (这种时候名单和大票到点才真去取,见 pollOnce 里的 focusDue / bigDue)。
+ */
+export const FEED_IDLE_MS = 15_000;
+export async function feedWatch(ctx: ServiceContext, signal: AbortSignal, deps: PollDeps = {}): Promise<number> {
+  const view = await watchPoll(ctx, { action: "poll" }, signal, { ...deps, publish: true, feeder: true });
+  return Math.min(view.poll_ms, FEED_IDLE_MS);
+}
+
+const publicCache = new Map<string, { stamp: string; raw: PublishedWatch | null }>();
+/** 后台那一份多旧还能先摆:它最多 15 秒一轮,超过这么久说明后台停了好一阵(电脑刚醒、进程没起来),不再拿来当此刻的读数 */
+export const PUBLIC_MAX_AGE_MS = 25 * 60_000;
+/** 后台进程推好的那一份(feedWatch):同一天、PUBLIC_MAX_AGE_MS 内的才用 */
+export function readPublicWatch(dataRoot: string, day: string, nowMs: number): Pick<PublishedWatch, "view" | "at" | "quotes" | "tags" | "rows"> | null {
+  const file = liveWatchFile(dataRoot);
+  let stamp: string;
+  try { const st = fs.statSync(file); stamp = `${st.mtimeMs}:${st.size}`; } catch { return null; }
+  let hit = publicCache.get(file);
+  if (!hit || hit.stamp !== stamp) {
+    let raw: PublishedWatch | null = null;
+    try { raw = JSON.parse(fs.readFileSync(file, "utf8")) as PublishedWatch; } catch { raw = null; }
+    hit = { stamp, raw: raw && typeof raw.at === "number" && raw.view && typeof raw.view === "object" ? raw : null };
+    publicCache.set(file, hit);
+  }
+  const raw = hit.raw;
+  if (!raw || raw.day !== day || nowMs - raw.at < -60_000 || nowMs - raw.at > PUBLIC_MAX_AGE_MS) return null;
+  return { at: raw.at, view: raw.view, ...(raw.quotes ? { quotes: raw.quotes } : {}), ...(raw.tags ? { tags: raw.tags } : {}), ...(raw.rows ? { rows: raw.rows } : {}) };
 }
 
 /** 某天记下的异动(复盘时回看):`?date=YYYY-MM-DD`,默认今天 */

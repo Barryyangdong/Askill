@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { hideIf, maskPrivateText } from "@/lib/privacy";
 import { ApiError } from "@/lib/backend";
 import { clearDraft, useDraft } from "@/lib/useDraft";
+import { currentCode } from "@/lib/marketSymbol";
 import {
   fillsPayload, parseNum, ruleValueText, sharesText,
   type FeeKey, type FillDraft, type JournalRow, type JournalSettings, type RuleKey,
@@ -79,9 +80,10 @@ function MsgLine({ m, hide = false }: { m: Msg; hide?: boolean }) {
  */
 const secret = (hide: boolean) => ({ type: hide ? "password" : "text", autoComplete: "off" }) as const;
 
-function SubmitBtn({ busy, children, onClick }: { busy: boolean; children: ReactNode; onClick: () => void }) {
+/** `quiet`：直接摆在页面里的小设置用线框按钮，实底主按钮留给页头的「记一笔」 */
+function SubmitBtn({ busy, children, onClick, quiet = false }: { busy: boolean; children: ReactNode; onClick: () => void; quiet?: boolean }) {
   return (
-    <Button variant="primary" onClick={onClick} disabled={busy}>
+    <Button variant={quiet ? undefined : "primary"} onClick={onClick} disabled={busy}>
       {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{children}
     </Button>
   );
@@ -167,7 +169,7 @@ export function RecordForm({ today, playbooks, openShares, hide, act }: {
     return () => window.removeEventListener("storage", sync);
   }, []);
   const { busy, msg, setMsg, run } = useSubmit();
-  const code = symbol.trim();
+  const code = currentCode(symbol.trim());
   const open = A_SHARE.test(code) ? openShares(code) : undefined;
 
   const reset = () => {
@@ -427,7 +429,7 @@ export function AppendFill({ row, today, hide, act, onDone }: { row: JournalRow;
   const { busy, msg, setMsg, run } = useSubmit();
   const submit = async () => {
     const f = fillsPayload([fill]);
-    if ("error" in f) { setMsg({ ok: false, text: f.error.replace("第 1 笔成交:", "") }); return; }
+    if ("error" in f) { setMsg({ ok: false, text: f.error.replace("第 1 笔成交：", "") }); return; }
     if (await run(() => act({ action: "record", symbol: row.symbol, ...(row.name ? { name: row.name } : {}), fills: f.fills }), "已补上")) onDone();
   };
   return (
@@ -583,7 +585,7 @@ export function EquityBaseEditor({ value, hide, hint, act }: { value: number | n
       <span className="text-muted-foreground">账户规模（元）</span>
       <input {...secret(hide)} inputMode="decimal" aria-label="账户规模" value={draft} onChange={(e) => setDraft(e.target.value)}
         placeholder="填了才有占比" className={cn(INPUT, "w-32 py-1 text-right text-xs")} />
-      <SubmitBtn busy={busy} onClick={save}>保存</SubmitBtn>
+      <SubmitBtn quiet busy={busy} onClick={save}>保存</SubmitBtn>
       <MsgLine m={msg} hide={hide} />
       {hint && <span className="text-micro text-muted-foreground">{hint}</span>}
     </div>

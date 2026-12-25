@@ -20,6 +20,7 @@ import { renderPrompt } from "./prompt_catalog.ts";
 import path from "node:path";
 
 import { coordination, type Release } from "./coordination.ts";
+import { makeSessionRoom } from "./session_slots.ts";
 import { declareDocKind, userStore } from "./user_store.ts";
 import { createToolExecutor, openAssistantBridge, MAX_TOOL_CALLS_PER_TURN, type AssistantTool, type ToolExecutor, type ToolReceipt } from "./assistant_bridge.ts";
 import { gatePatterns } from "./config.ts";
@@ -162,8 +163,6 @@ function recentTurns(s: Session): Session["turns"] {
   return out;
 }
 
-/** 本进程用过的数据目录(只给诊断计数用) */
-const touchedRoots = new Set<string>();
 const busyName = (id: string) => `sessions/busy/chat-${id}`;
 
 /** 读一个会话;没有、坏了或空闲超时都当没有 */
@@ -176,26 +175,9 @@ async function loadSession(dataRoot: string, id: string): Promise<Session | null
   } catch { return null; }
 }
 
-/** 清掉这个使用者空闲超时的会话;新开一个前,满了就淘汰最旧的空闲会话 */
+/** 新开一个会话前腾位置:清掉空闲超时的,满了淘汰最旧的空闲会话 */
 async function reserveSessionSlot(dataRoot: string, self: string): Promise<void> {
-  const docs = userStore(dataRoot).docs;
-  const coord = coordination(dataRoot);
-  const now = Date.now();
-  const live: { id: string; updatedAt: number }[] = [];
-  for (const d of await docs.list(SESSION_KIND)) {
-    if (d.id === self) continue;
-    if (now - d.updatedAt > SESSION_IDLE_MS && !(await coord.held(busyName(d.id)))) await docs.remove(SESSION_KIND, d.id);
-    else live.push(d);
-  }
-  live.sort((a, b) => a.updatedAt - b.updatedAt);
-  let count = live.length;
-  for (const d of live) {
-    if (count < MAX_SESSIONS) break;
-    if (await coord.held(busyName(d.id))) continue;
-    await docs.remove(SESSION_KIND, d.id);
-    count--;
-  }
-  if (count >= MAX_SESSIONS) throw new ChatError("chat_capacity", "对话会话正忙，请稍后再试");
+  if (!await makeSessionRoom(dataRoot, { kind: SESSION_KIND, self, idleMs: SESSION_IDLE_MS, max: MAX_SESSIONS, busyName })) throw new ChatError("chat_capacity", "对话会话正忙，请稍后再试");
 }
 
 /**
@@ -511,10 +493,7 @@ export async function chatSend(
     // 模型 API 的会话里,资料正文每轮都随本轮问题重新给;历史只记问题本身,省得同一份资料在历史里堆叠
     rememberTurn(s, "user", rt.runtime === "local-agent" ? turnBody : message);
     rememberTurn(s, "assistant", reply);
-    if (persistent) {
-      await userStore(dataRoot).docs.put(SESSION_KIND, sessionId, JSON.stringify({ turns: s.turns }));
-      touchedRoots.add(dataRoot);
-    }
+    if (persistent) await userStore(dataRoot).docs.put(SESSION_KIND, sessionId, JSON.stringify({ turns: s.turns }));
     return {
       session, reply, redacted, duration_ms: Date.now() - t0,
       ...(turn.toolActivity ? { tool_activity: turn.toolActivity } : {}),
@@ -678,7 +657,7 @@ export async function llmProbe(
  * 把用户这次给的 key 从**要送出去的文本**里抹掉。
  *
  * 🔴 界面上写着"不进日志、不入台账"。key 能被写进回答(提示注入让模型复述一下就够了),
- *    而回答上有个「存入沉淀」按钮 —— 一点就落进台账文件。那条承诺就是在这里守住的。
+ *    而回答上有个「存进研究记录」按钮 —— 一点就落进台账文件。那条承诺就是在这里守住的。
  * ⚠️ 只抹这次请求带来的那一份：不做通用 `sk-\w+` 之类的猜测式匹配，
  *    那会把用户正常讨论的内容也抹掉，还给人一种"什么密钥都拦得住"的错觉。
  */
@@ -753,20 +732,6 @@ export function applyGateStructured(text: string): { reply: string; redacted: nu
   };
   const out = walk(parsed);
   return { reply: redacted ? JSON.stringify(out) : text, redacted };
-}
-
-/** 诊断用:还没过期的会话数;不给数据目录 = 本进程用过的那些数据目录合计 */
-export async function chatSessionCount(...dataRoots: string[]): Promise<number> {
-  let n = 0;
-  for (const root of dataRoots.length ? dataRoots.map((r) => path.resolve(r)) : [...touchedRoots]) {
-    n += (await userStore(root).docs.list(SESSION_KIND)).filter((d) => Date.now() - d.updatedAt <= SESSION_IDLE_MS).length;
-  }
-  return n;
-}
-
-/** 测试用:诊断计数不再计入此前用过的数据目录 */
-export function resetChatSessions(): void {
-  touchedRoots.clear();
 }
 
 /** 模型 API 工具循环里喂回模型的固定说明 */

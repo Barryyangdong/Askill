@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { textOf, withRenderer } from "./helpers/render.ts";
 import { emptyTactic } from "../src/verticals/finance/tactics/editorModel.ts";
+import templates from "../../backtest/tactics/presets.json" with { type: "json" };
 
 const path = "/src/verticals/finance/tactics/";
 const panel = { first: "2025-09-01", last: "2026-09-01", ready: true };
@@ -19,13 +20,15 @@ const indicators = [
   { id: "amount", type: "number", layer: "stock", label: "成交额", unit: "亿元", ops: [">="], rankable: true, available: true },
 ];
 const presets = ["first_board","second_board"].map((id,i) => ({ id, valid: true, tactic: { ...tactic, name: i ? "二板确认" : "首板" } }));
+/** 页面里由工作区外壳给出；这里原样画出草稿本身 */
+const desk = { view: { presets, tactics: [] }, overlay: false, inspect() {}, open() {}, render: (node: unknown) => node };
 const props = { version: 0, panel, settings, indicators, presets, onSave: async () => [], onClose() {} };
 
 test("新建战法只用一组卡片，默认三张，展开含亏损模板，收起保留已选项", async () => {
   await withRenderer(async r => {
     const { StarterCards } = await r.load(path + "Editor.tsx");
     const choices = ["换手首板", "换手二板", "低位首板", "首板", "二板确认"].map((name, index) => ({
-      preset: { id: String(index), tactic: { ...tactic, name } }, positive: index < 3, reviewed: index < 3,
+      preset: { id: String(index), tactic: { ...tactic, name } },
     }));
     const show = (expanded: boolean, selectedId?: string) => r.html(StarterCards, { choices, expanded, selectedId });
     const compact = show(false);
@@ -43,6 +46,19 @@ test("新建战法只用一组卡片，默认三张，展开含亏损模板，�
     const fallback = r.html(StarterCards, { choices: choices.slice(-1), expanded: false });
     assert.match(textOf(fallback), /从模板开始 1 条.*二板确认/);
     assert.doesNotMatch(fallback, /展开全部/);
+  });
+});
+
+test("模板带着系统回测读数时，写明几条照历史挑过条件、没挑过的同期多少；没挑过的标「原始规则」，读数不标红绿", async () => {
+  await withRenderer(async r => {
+    const { TacticEditor, StarterCards } = await r.load(path + "Editor.tsx");
+    const { comparisonRows } = await r.load(path + "TacticHistory.tsx");
+    const real = templates.presets.map(p => ({ ...p, valid: true, rules_text: [], last_run: null, run_count: 0 }));
+    const text = textOf(r.html(TacticEditor, { ...props, presets: real, title: "新建战法", initial: real[0]!.tactic }));
+    assert.match(text, /从模板开始 20 条.*系统回测 \d{4}-\d\d-\d\d 至 \d{4}-\d\d-\d\d 18 条照这段行情挑过条件，收益偏高；没挑过的首板同期 -\d+\.\d\d%。.*历史统计不代表未来收益，不构成投资建议。/);
+    const cards = r.html(StarterCards, { choices: comparisonRows(real), expanded: true });
+    assert.match(textOf(cards), /首板 -\d+\.\d\d% 前 5 只 · 最长 \d+ 日 原始规则/);
+    assert.doesNotMatch(cards, /text-up|text-down/);
   });
 });
 
@@ -75,20 +91,18 @@ test("多战法副本保留顺序和分配，按单票上限测算空仓时的�
     const initial = { ...emptyMode(), name: "组合练习", max_holdings: 3, default_tier: 10, max_per_stock: 2, pick_cap: 6,
       strategies: presets.map(p => ({ ref: { kind: "preset", id: p.id }, enabled: true, pick_cap: 3, lot: 3, reserve: 0, gate: { mode: "always", items: [] } })),
     };
-    const show = (hide = false) => r.html(ModeEditor, { ...props, title: "复制模式", initial, tactics: [], settings: { ...settings, capital: 200000 }, hide });
+    const show = (hide = false) => r.html(ModeEditor, { ...props, desk, title: "复制模式", initial, tactics: [], settings: { ...settings, capital: 200000 }, hide });
     const html = show();
     const text = textOf(html);
     assert.match(text,/首板.*二板确认/);
-    assert.match(text,/每只计划 30%.*单只上限 20%/);
-    assert.match(text,/模拟初始资金.*40,000 元/);
-    assert.match(text,/保存并回测模式.*保存模式/);
-    assert.match(text,/计划投入 60% · 现金 40%.*合计最多投入 120,000 元.*预留现金 80,000 元/);
-    assert.match(text,/将上限调至 30%/);
+    assert.match(text,/单只上限 20%.*最多 120,000 元 留现金 40%/);
+    assert.match(text,/每只 30%.*按上限 约 40,000 元/);
+    assert.match(text,/保存模式.*保存并回测模式/);
     assert.match(html,/aria-label="增加持股名额"/);
-    assert.match(html,/type="range".*aria-label="总投入上限"/);
+    assert.match(html,/type="range"[^>]*aria-label="总仓位上限"/);
     const masked = show(true);
     assert.match(masked,/type="password"/);
-    assert.doesNotMatch(textOf(masked), /40,000|200,000/);
+    assert.doesNotMatch(textOf(masked), /40,000|120,000|200,000/);
   });
 });
 
@@ -104,18 +118,17 @@ test("试选一天解释市场未通过和条件缺数据，避免把缺数当�
   });
 });
 
-test("同一条战法转入模式解释资金口径；已有模式可仅回测，也能确认带入战法", async () => {
+test("已有模式可仅回测，也能确认带入战法", async () => {
   await withRenderer(async r => {
     const { ModeEditor } = await r.load(path + "ModeEditor.tsx");
     const { emptyMode } = await r.load(path + "modeModel.ts");
     const initial = { ...emptyMode(), name: "单条战法", strategies: [
       { ref: { kind: "preset", id: presets[0]!.id }, enabled: true, pick_cap: "auto", lot: "equal", gate: { mode: "always", items: [] }, reserve: 0 },
     ] };
-    const render = (extra = {}) => textOf(r.html(ModeEditor, { ...props, title: "模式", initial, tactics: [],
+    const render = (extra = {}) => textOf(r.html(ModeEditor, { ...props, desk, title: "模式", initial, tactics: [],
       settings: { ...settings, capital: 200000 }, onRunOnly: async () => {}, ...extra }));
-    assert.match(render({ fromTactic: true }), /战法验证 每日最多新买入 20%.*模式回测.*单只预算最高 20,000 元/);
-    assert.match(render({ version: 1 }), /按当前设置回测.*原账本不变/);
-    assert.match(render({ version: 1, addedTactic: "首板" }), /已将「首板」带入草稿，保存后才生效.*保存并回测模式/);
+    assert.match(render({ version: 1 }), /按当前设置回测/);
+    assert.match(render({ version: 1, addedTactic: "首板" }), /已加入「首板」，保存后生效。.*保存并回测模式/);
   });
 });
 

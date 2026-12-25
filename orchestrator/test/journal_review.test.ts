@@ -109,7 +109,7 @@ test("模式卡业绩:按入场日落在哪个版本分段,归属看当时那版
     assert.equal(t.cards[0]!.by_version.reduce((s, v) => s + v.trades, 0), 1000);
     assert.match(t.note, /只看最近 1000 笔/);
   }
-  assert.deepEqual(modesPerformance([], rows), { available: false, reason: "还没有打法 —— 先把「我这套打法」写下来,统计才有分段依据" });
+  assert.deepEqual(modesPerformance([], rows), { available: false, reason: "还没有写过打法。写下来以后，每种打法各自的胜率和盈亏才分得开" });
 
   // 版本归属与「改没改」
   assert.equal(versionAt(c1.versions, "2026-08-31"), null);
@@ -155,13 +155,13 @@ test("模式卡写入:建卡当天是第一版;内容改了开新版本、次日
   const r4 = (await journalAct(ctx, { action: "mode_save", card_id: id, name: "首板接力", playbook: "低吸", setup: "情绪回暖", entry: "半路" }, sig, LATER)).result as { card: LedgerRecord };
   assert.equal(r4.card.playbook, "低吸");
   assert.deepEqual((r4.card.versions as ModeVersion[]).map((v) => [v.version, v.since, v.playbook, v.changes]),
-    [[1, "2026-10-09", "打板", "初版"], [2, "2026-10-10", "打板", "排板改半路"], [3, "2026-10-10", "低吸", "(没写改了什么)"]]);
+    [[1, "2026-10-09", "打板", "初版"], [2, "2026-10-10", "打板", "排板改半路"], [3, "2026-10-10", "低吸", "（没写改了什么）"]]);
 
   const save = (body: Record<string, unknown>) => journalAct(ctx, { action: "mode_save", ...body }, sig, NOW);
   await assert.rejects(save({ name: " ", playbook: "打板" }), bad(/要有名字/));
   await assert.rejects(save({ name: "x".repeat(61), playbook: "打板" }), bad(/名字」最多 60 字/));
   await assert.rejects(save({ name: "a", playbook: "追涨" }), bad(/打法只能是/));
-  await assert.rejects(save({ name: "a", playbook: "打板", setup: "x".repeat(801) }), bad(/什么情况下做」最多 800 字\(现在 801 字\)/));
+  await assert.rejects(save({ name: "a", playbook: "打板", setup: "x".repeat(801) }), bad(/什么情况下做」最多 800 字（现在 801 字）/));
   await assert.rejects(save({ name: "a", playbook: "打板", exit: 3 }), bad(/怎么出」要是文字/));
   await assert.rejects(save({ name: "a", playbook: "打板", card_id: "nope" }), bad(/没找到这条打法/));
   assert.equal(((await ledgerList(ctx, "mode_card")).mode_card ?? []).length, 1, "拒收的一条都没写");
@@ -202,24 +202,24 @@ const input = (f: Partial<ExcursionInput>): ExcursionInput => ({ key: "k", symbo
 test("最大浮盈浮亏:全段与中间完整交易日分开;同日进出只给上界;捕获率只在浮盈 ≥ 3% 时算,负数单独说明", () => {
   const a = computeExcursion(input({}), bars(["2026-09-14", 10.5, 9.0], ["2026-09-15", 12, 9.5], ["2026-09-16", 11.8, 9.9], ["2026-09-17", 12.5, 10.6]))!;
   assert.deepEqual([a.mfe_pct, a.mae_pct, a.mfe_certain, a.mae_certain, a.give_back_pct, a.capture_rate, a.capture_note], [25, -10, 20, -5, 15.1, 0.396, null]);
-  assert.deepEqual([a.bars, a.bars_inner, a.same_day, a.precision], [4, 2, false, "买卖日两头存疑,中间完整交易日可靠"]);
+  assert.deepEqual([a.bars, a.bars_inner, a.same_day, a.precision], [4, 2, false, "买卖日两头存疑，中间完整交易日可靠"]);
   assert.equal(a.certain_note, "中间完整交易日里确定浮亏过 -5.00%");
 
   // 中间几天从没跌破成本:确定差到过是正数,换一句话说
   const up = computeExcursion(input({}), bars(["2026-09-14", 10.5, 9.0], ["2026-09-15", 12, 10.1], ["2026-09-17", 12.5, 10.6]))!;
   assert.equal(up.mae_certain, 1);
-  assert.equal(up.certain_note, "中间完整交易日里从未浮亏(最差时仍 +1.00%)");
+  assert.equal(up.certain_note, "中间完整交易日里从未浮亏（最差时仍 +1.00%）");
 
   // 同日进出:上界;浮盈 2% < 3%,捕获率不算
   const t0 = computeExcursion(input({ buy: "2026-09-18", sell: "2026-09-18", realized_pct: -3 }), bars(["2026-09-18", 10.2, 9.7]))!;
   assert.deepEqual([t0.mfe_pct, t0.mae_pct, t0.mfe_certain, t0.same_day, t0.capture_rate, t0.give_back_pct], [2, -3, null, true, null, 5]);
-  assert.match(t0.precision, /^上界\(同日进出/);
+  assert.match(t0.precision, /^上界（同日进出/);
   // 相邻两日:没有完整的中间交易日
   const adj = computeExcursion(input({ sell: "2026-09-15" }), bars(["2026-09-14", 10.5, 9.8], ["2026-09-15", 10.6, 10]))!;
   assert.match(adj.precision, /相邻两日/);
   // 涨过 4% 最后亏 2%:捕获率 −0.5,比「没吃到」更差
   const neg = computeExcursion(input({ realized_pct: -2 }), bars(["2026-09-14", 10.4, 9.5], ["2026-09-17", 10.1, 9.7]))!;
-  assert.deepEqual([neg.capture_rate, neg.capture_note], [-0.5, "这段涨过,但最后是亏损离场 —— 比「没吃到」更差的一档"]);
+  assert.deepEqual([neg.capture_rate, neg.capture_note], [-0.5, "这段涨过，但最后是亏损离场 —— 比「没吃到」更差的一档"]);
   // 涨过 10% 只拿了 2%:0.2 < 0.3
   const low = computeExcursion(input({ realized_pct: 2 }), bars(["2026-09-14", 11, 9.9], ["2026-09-17", 10.3, 10]))!;
   assert.deepEqual([low.capture_rate, low.capture_note], [0.2, "几乎没吃到这段行情"]);
@@ -310,7 +310,7 @@ const fill = (symbol: string, type: string, date: string, shares: number, price:
  * 600000 还没卖、300750 期间送转、600036 行情取不到
  * 汇总:捕获率只有 600519 一笔 0.396;回吐中位 (15.1 + 5) / 2 = 10.05;浮亏中位 (−10 − 3) / 2 = −6.5
  */
-test("最大浮盈浮亏视图:逐笔取不复权日 K(区间 = 买入到卖出),取到就缓存;没算的分类报;复查清单只读缓存", async () => {
+test("最大浮盈浮亏视图:逐笔取不复权日 K(取整月,算的时候截到买卖日),取到就缓存;没算的分类报;复查清单只读缓存", async () => {
   assert.ok(listViews().some((v) => v.id === "journal_excursion"));
   assert.ok(listViews().some((v) => v.id === "journal_attribution"));
   const ctx = fakeCtx();
@@ -344,7 +344,7 @@ test("最大浮盈浮亏视图:逐笔取不复权日 K(区间 = 买入到卖出)
     assert.equal(r.cached, 0);
     const kl = ctx.calls().filter((c) => c.ep === "tx_kline");
     assert.deepEqual(kl.map((c) => c.sym).sort(), ["000001", "600036", "600519"]);
-    assert.deepEqual(kl.find((c) => c.sym === "600519")!.args, { period: "day", adjust: "", start: "2026-09-14", end: "2026-09-17" });
+    assert.deepEqual(kl.find((c) => c.sym === "600519")!.args, { period: "day", adjust: "", start: "2026-09-01", end: "2026-09-30" }, "查询参数只到月份,不把买卖日留在取数快照里");
 
     // 再开一次:取到的读缓存,没取到的重取
     const again = await journalExcursion(ctx, {}, sig, NOW);
@@ -360,7 +360,7 @@ test("最大浮盈浮亏视图:逐笔取不复权日 K(区间 = 买入到卖出)
     assert.equal(v.inbox.excursion_available, true);
     assert.equal(v.inbox.excursion_skipped, 1);
     const item = v.inbox.items.find((x) => x.symbol === "600519")!;
-    assert.deepEqual(item.flags.map((f) => [f.key, f.text]), [["deep_mae", "中途最多浮亏 -10.0%(最后还是赚的)"]]);
+    assert.deepEqual(item.flags.map((f) => [f.key, f.text]), [["deep_mae", "中途最多浮亏 -10.0%（最后还是赚的）"]]);
   } finally { cleanup(ctx); }
 });
 
@@ -474,10 +474,31 @@ test("归因视图:默认用最近一个交易日的条件对账;按入场日把
   } finally { cleanup(ctx); }
 });
 
+test("归因视图:默认的那天读存着的交易日清单,取过一次后再打开不再问指数日 K", async () => {
+  const ctx = fakeCtx();
+  try {
+    ctx.setCfg({ klines: K, daily: {} });
+    // 写过一条次日验证条件才会去看是哪一天:一条都没写过的直接说怎么开始,什么都不取
+    fs.writeFileSync(path.join(ctx.dataRoot, "ledger", "verification.json"), JSON.stringify({ schema_version: 1, kind: "verification",
+      records: [{ id: "v0", kind: "verification", created_at: "2026-10-09T13:00:00.000Z", updated_at: "2026-10-09T13:00:00.000Z", date: "2026-10-09", metric: "limit_up_count", direction: "up" }] }));
+    const asks = () => ctx.calls().filter((c) => c.ep === "tx_kline" && c.args.count === 640).length;
+    await journalAttribution(ctx, {}, sig);
+    assert.equal(asks(), 1);
+    await journalAttribution(ctx, {}, sig);
+    assert.equal(asks(), 1);
+  } finally { cleanup(ctx); }
+});
+
 test("归因视图:没有对完账的条件就不出四格", async () => {
   const ctx = fakeCtx();
   try {
     ctx.setCfg({ klines: K, daily: {} });
+    const none = await journalAttribution(ctx, {}, sig, new Date("2026-10-10T08:00:00Z"));
+    assert.equal(none.available, false);
+    assert.match((none as { reason: string }).reason, /还没有写过次日验证的条件/);
+    assert.deepEqual([none.gaps, ctx.calls()], [[], []], "一条都没写过:不取盘面读数,也不报哪几天没取到");
+    fs.writeFileSync(path.join(ctx.dataRoot, "ledger", "verification.json"), JSON.stringify({ schema_version: 1, kind: "verification",
+      records: [{ id: "v0", kind: "verification", created_at: "2026-10-09T13:00:00.000Z", updated_at: "2026-10-09T13:00:00.000Z", date: "2026-10-09", metric: "limit_up_count", direction: "up" }] }));
     const r = await journalAttribution(ctx, { date: "2026-10-09" }, sig, new Date("2026-10-10T08:00:00Z"));
     assert.equal(r.available, false);
     assert.match((r as { reason: string }).reason, /还没有对完账的验证条件/);

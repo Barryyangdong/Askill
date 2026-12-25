@@ -41,7 +41,7 @@ export function ReviewCheckRows({ check, retry }: { check: Check; retry: () => v
 
 function CheckData({ day }: { day: string }) {
   const [state, , retry] = useShortlineView<VerifyResult>("shortline_verify", day, undefined);
-  if (state.state === "loading") return <p role="status">正在读取昨日条件…</p>;
+  if (state.state === "loading") return <p role="status">正在读取昨天写的验证…</p>;
   if (state.state === "failed") return <CheckNotice message={`核验数据暂不可用：${state.why}`} retry={retry} />;
   if (state.data.date !== day) return <CheckNotice message="当前数据与复盘日期不一致。" retry={retry} />;
   return <ReviewCheckRows check={state.data.check} retry={retry} />;
@@ -64,8 +64,8 @@ export function ReviewCheckSummary({ day, onOpen }: { day: string; onOpen: () =>
 
   return <section ref={section} className="glass p-4 text-sm">
     <header className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="font-semibold">昨日条件验证</h3>
-      <button type="button" onClick={onOpen} className="text-xs text-2 underline-offset-2 hover:text-1 hover:underline">写下次日验证条件</button>
+      <h3 className="font-semibold">昨天写的验证</h3>
+      <button type="button" onClick={onOpen} className="text-xs text-2 underline-offset-2 hover:text-1 hover:underline">写明日验证</button>
     </header>
     <div className="mt-3 space-y-2">
       {nearby ? <CheckData key={day} day={day} />

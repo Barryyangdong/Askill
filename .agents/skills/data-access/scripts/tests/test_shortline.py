@@ -463,6 +463,20 @@ class TestFacts:
         assert r["matrix"]["首板"]["收红"] == 1 and r["matrix"]["首板"]["晋级率"] == 0.0
         assert "炸板" in r["note"], "缺的那一档要说出来"
 
+    def test_limit_down_is_counted_the_same_way_in_both_tables(self, monkeypatch):
+        """收在跌停价但没进跌停池(卖一高一分,已打开)的不算跌停;原来反馈矩阵不看跌停池,同一页两个数对不上。"""
+        rows = [{"code": "600001", "name": "甲", "board": "10cm", "ret": -10.0, "close": 9.0, "sector": "电力", "prev_boards": 1},
+                {"code": "600002", "name": "乙", "board": "10cm", "ret": -10.0, "close": 9.0, "sector": "电力", "prev_boards": 2}]
+        pools = {"zt": [_zt("000003", 4)], "zb": [], "dt": [_dt("600001")]}
+        monkeypatch.setattr(S, "settled_pool", lambda d: rows)
+        monkeypatch.setattr(S, "zt_pool", lambda d: pools["zt"])
+        monkeypatch.setattr(S, "prev_trade_date", lambda d: "2026-07-28")
+        for today, expected in ((pools, 1), (None, 2)):   # 跌停池没取到:两处都按跌停价逐分比
+            monkeypatch.setattr(S, "pools", lambda d, today=today: today)
+            matrix = F.feedback_matrix("2026-07-29")["matrix"]
+            assert F.loss_effect("2026-07-29")["limit_down_count"] == expected
+            assert sum(cell["跌停"] for cell in matrix.values()) == expected
+
     def test_by_board_counts_regimes_without_limit_ups(self, monkeypatch):
         """VA 原版只给当天有涨停的制度数炸板 / 跌停:2026-10-09 北交所 0 涨停、1 炸板,被写成 0 炸板。"""
         today = {"zt": [_zt("600000", 2), _zt("300750", 1)], "zb": [_zb("920627"), _zb("600100")], "dt": [_dt("600200", name="ST丙")]}
@@ -768,7 +782,11 @@ def test_registry_entries_resolve():
                          ("cn_shortline_board_ladder", {"date"}), ("cn_shortline_theme_rotation", {"date", "days", "tags"})):
         e = by_id[ep_id]
         assert e["symbol_kind"] == "none" and e["computed"] is True and set(e["args"]) == args
-        assert "cache_max_age_sec" not in e, "已收盘的日子结果不变;没收盘的靠 partial 不进缓存"
+        if ep_id == "cn_shortline_theme_rotation":
+            # 题材页直接取当天的:没取全的留 5 分钟,免得每次打开都现取;定稿的那份不受这个上限约束
+            assert e["cache_partial"] is True and e["cache_max_age_sec"] == 300 and e["cache_settles_at"]
+        else:
+            assert "cache_max_age_sec" not in e, "已收盘的日子结果不变;没收盘的靠 partial 不进缓存"
         mod = importlib.import_module(f"sources.{e['module']}")
         maps = importlib.import_module(f"sources.{e['mapper_module']}")
         assert callable(getattr(mod, e["function"])) and callable(getattr(maps, e["mapper"]))

@@ -55,7 +55,7 @@ export async function financeToolRequest(req: Request): Promise<unknown> {
   const chart = kline ? kline.chartRequestOf(req.input) : null;
   if (chart && chartOf) {
     const ctx: ServiceContext = { repoRoot: req.repoRoot, dataRoot: req.dataRoot, python: req.python, node: process.execPath };
-    return chartOf(ctx, chart, { fresh: req.policy === "fresh", signal: req.signal });
+    return chartOf(ctx, chart, { fresh: req.policy === "fresh", signal: req.signal, staleOk: true });
   }
   const key = keyOf(req);
   if (!key) return req.run();

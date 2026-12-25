@@ -5,9 +5,21 @@ export function dailyAllowance(hold: number) {
   return hold > 0 ? percentage(10 / hold) : "—";
 }
 
-/** 配置以「成」存储，界面统一展示百分比。 */
+/** 仓位在配置里以总资产的十分之一为单位（5 = 50%），界面统一展示百分比。 */
 export function percentage(tenths: number) {
   return Number.isFinite(tenths) ? Number((tenths * 10).toFixed(2)) + "%" : "—";
+}
+
+/** 表单里存的仓位（十分之一，文字）→ 输入框里的百分数；不是数就原样（留给服务端校验写明哪里不对） */
+export function shareToPercentText(tenths: string): string {
+  const t = tenths.trim();
+  return t !== "" && Number.isFinite(Number(t)) ? String(Number((Number(t) * 10).toFixed(6))) : tenths;
+}
+
+/** 输入框里填的百分数 → 表单里存的仓位（十分之一，文字） */
+export function percentTextToShare(percent: string): string {
+  const t = percent.trim();
+  return t !== "" && Number.isFinite(Number(t)) ? String(Number((Number(t) / 10).toFixed(7))) : percent;
 }
 
 /** 空仓、按默认档估算单只预算。信号、费用、整手和现金等成交约束由回测引擎计算。 */

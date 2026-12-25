@@ -6,8 +6,10 @@
  * 旧版(没有这几行)从第一句话里取一个短结论,正文原样保留,不改写、不丢字。
  */
 
+import { zhText } from "../lib/zhText.ts";
+
 export interface StageDigest {
-  /** 一句话结论(汇总段是定性);可能带证据编号,页面照常换成可悬停的数 */
+  /** 一句话结论(汇总段是定性);可能带证据编号,页面照常换成可点开的数 */
   headline: string;
   /** 汇总段的要点(最多几条由提示词管,这里不截) */
   points: string[];
@@ -15,9 +17,9 @@ export interface StageDigest {
   doubt: string;
   /** 周报汇总的「看点:」行(下周要看什么,带前提的条件) */
   watch: string[];
-  /** 日报汇总的「回看:」:昨晚写的明日验证今天对上了几条、错在哪 */
+  /** 日报汇总的「回看:」:昨天写的明日验证今天对上了几条、错在哪;写「无」时为空 */
   recap: string;
-  /** 日报汇总的「自选:」:自选股今天出现在哪(只有自选,不含持仓) */
+  /** 日报汇总的「自选:」:自选股今天出现在哪(只有自选,不含持仓);写「无」时为空 */
   mine: string;
   /** 去掉上面几行后的正文 */
   body: string;
@@ -60,8 +62,8 @@ export function digestStage(text: string): StageDigest {
     if (tag === "定性" || tag === "结论") { if (!headline) headline = v.replace(LEAD_DATE, ""); else if (v) rest.push(v); }
     else if (tag === "要点") { if (v) points.push(v); }
     else if (tag === "看点") { if (v) watch.push(v); }
-    else if (tag === "回看") { if (v) recap.push(v); }
-    else if (tag === "自选") { if (v) mine.push(v); }
+    else if (tag === "回看") { if (v && !NONE.test(v)) recap.push(v); }
+    else if (tag === "自选") { if (v && !NONE.test(v)) mine.push(v); }
     else if (v && !NONE.test(v)) doubts.push(v);
   }
   const body = rest.join("\n").replace(/\n{3,}/g, "\n\n").trim();
@@ -70,7 +72,7 @@ export function digestStage(text: string): StageDigest {
   return { headline: leadSentence(text), ...common, derived: true };
 }
 
-/** 去掉证据编号(建议理由这类短句里只要意思,出处在核对明细里) */
+/** 去掉证据编号 */
 export const stripCites = (text: string): string => text.replace(EV, "").replace(/\s+([，。；,;])/g, "$1").trim();
 
 /**
@@ -83,3 +85,6 @@ export function prettyAmounts(text: string): string {
     .replace(/(-?\d{9,}(?:\.\d+)?)\s*元/g, (m, x: string) => { const n = Number(x); return Number.isFinite(n) && Math.abs(n) >= 1e8 ? (n < 0 ? "-" : "") + fix(Math.abs(n)) : m; })
     .replace(/(-?\d{5,}(?:\.\d+)?)\s*万元/g, (m, x: string) => { const n = Number(x) * 1e4; return Number.isFinite(n) && Math.abs(n) >= 1e8 ? (n < 0 ? "-" : "") + fix(Math.abs(n)) : m; });
 }
+
+/** 建议理由、摘录的结论这类短句:只要意思,出处在核对明细里。编号去掉,大额金额和标点按页面的写法 */
+export const plainLine = (text: string): string => zhText(prettyAmounts(stripCites(text)));

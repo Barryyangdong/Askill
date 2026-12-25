@@ -1,13 +1,62 @@
-.theme-rotation-rail { gap: 0.3rem; }
-.theme-rotation-rail > div:first-child { gap: 0.25rem; }
-.theme-rotation-rail > div:first-child input,
-.theme-rotation-rail > div:first-child select { padding: 0.3rem 0.45rem; }
-.theme-rotation-rail [role="group"] button { padding: 0.2rem 0.5rem; }
-.theme-rotation-rail table { border-collapse: separate; border-spacing: 0; }
-.theme-rotation-rail tbody tr[data-topic] > th { white-space: nowrap; padding-top: 0; padding-bottom: 0; }
-.theme-rotation-rail tbody tr[data-topic] > th button { padding: 0.25rem 0; }
-.theme-rotation-rail tbody tr[data-topic] > td { padding: 0.12rem 0.2rem; }
-.theme-rotation-rail tbody tr[data-topic] > td button { min-height: 1.6rem; min-width: 2rem; }
-.theme-rotation-rail tbody tr[data-topic] > td button:focus-visible { outline: 1px solid hsl(var(--accent)); outline-offset: 1px; z-index: 2; }
-.theme-rail-status { display: inline-block; margin-left: 0.35rem; font-size: 0.48rem; vertical-align: middle; }
-.theme-rotation-rail thead th[aria-current="date"] { color: hsl(var(--text-1)); }
+/* 轮动矩阵：格子不描边、靠色块深浅；当日最高格描一圈；选中行 = 底色 + 左侧强调色细条。每行两层：题材名，下面一行小字写龙头和状态 */
+.heat-tools { display: flex; align-items: center; gap: 6px; padding-bottom: 6px; }
+.heat-warn { padding: 0 4px 6px; font-size: var(--fs-micro); line-height: 1.5; color: hsl(var(--warn)); }
+
+.heat-table { border-collapse: separate; border-spacing: 0 2px; }
+.heat-table[data-long] { min-width: 560px; }
+.heat-table:not([data-compact]) { min-width: 760px; }
+.heat-table thead th { color: hsl(var(--text-3)); font-size: var(--fs-caption); }
+.heat-table thead th:first-child { padding-left: 8px; }
+.heat-table thead th[aria-current="date"], .heat-day-current { color: hsl(var(--text-1)) !important; font-weight: 600; }
+
+.heat-name { width: 42%; min-width: 7.5rem; max-width: 12rem; padding: 2px 8px; background: hsl(var(--bg-1)); }
+.heat-topic {
+  display: block; max-width: 100%; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--fs-body); line-height: 1.35; color: hsl(var(--text-1));
+}
+.heat-note { display: block; color: hsl(var(--text-3)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-micro); line-height: 1.35; }
+/* 整个名字格都能点：把按钮的点击范围铺满一格 */
+.heat-row > .heat-name { position: sticky; }
+.heat-topic::after { content: ""; position: absolute; inset: 0; }
+.heat-topic:focus-visible { outline: none; }
+.heat-topic:focus-visible::after { outline: 1px solid hsl(var(--accent)); outline-offset: -1px; border-radius: var(--radius-control); }
+.heat-row:hover > .heat-name { background: hsl(var(--bg-2)); }
+.heat-row-current > .heat-name { background: hsl(var(--bg-3)); box-shadow: inset 2px 0 hsl(var(--accent)); }
+.heat-row-current .heat-topic { font-weight: 600; }
+
+.heat-cell { padding: 0 1px; text-align: center; }
+.heat-gap { height: 30px; color: hsl(var(--text-4)); font-size: var(--fs-caption); }
+.heat-block {
+  display: flex; align-items: center; justify-content: center; width: 100%; min-width: 34px; height: 30px; padding: 0 4px;
+  border-radius: var(--radius-badge); font-size: var(--fs-caption); line-height: 1; transition: filter var(--dur) var(--ease);
+}
+button.heat-block:hover { filter: brightness(1.18); }
+button.heat-block:focus-visible { outline: 1px solid hsl(var(--accent)); outline-offset: 1px; }
+.heat-top { box-shadow: inset 0 0 0 1px hsl(var(--text-1)); }
+.heat-active { text-decoration: underline; text-underline-offset: 3px; }
+
+/* 分组标题：横向滚动时留在左边 */
+.heat-group { padding: 10px 8px 2px; font-size: var(--fs-micro); color: hsl(var(--text-3)); }
+.heat-group > span { position: sticky; left: 8px; }
+.heat-group button { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; font-size: var(--fs-caption); color: hsl(var(--text-2)); }
+.heat-group button:hover { color: hsl(var(--text-1)); }
+
+/* 窄的地方（手机、平板、小窗口）：名字一列之外，五天正好摆满，不用左右拖；十天的一格够放下日期，剩下的往左拖 */
+.theme-matrix-scroll { container: heat / inline-size; }
+@container heat (max-width: 440px) {
+  .heat-table[data-compact] { table-layout: fixed; }
+  .heat-table[data-compact] thead th:first-child { width: 108px; }
+  .heat-table[data-compact][data-long] { min-width: 600px; }
+  .heat-table[data-compact][data-long] thead th:first-child { width: 135px; }
+  .heat-name { min-width: 0; padding: 4px 6px; }
+  .heat-table thead :is(th, td):not(:first-child) { padding-inline: 0; font-size: var(--fs-micro); }
+  .heat-run { display: none; }
+  .heat-block { min-width: 0; padding: 0; }
+}
+/* 够宽时左列放得下「都是首板 · 隔 3 天回流」；再窄就让给日期 */
+@container heat (min-width: 340px) and (max-width: 440px) {
+  .heat-table[data-compact] thead th:first-child { width: 135px; }
+}
+@media (max-width: 720px) {
+  .heat-block, .heat-gap { height: 36px; }
+}

@@ -5,7 +5,9 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { closeFetchPools, fetchEndpoint, fetchPoolStats, resetRawRing, type ServiceContext } from "../src/service.ts";
+import "../src/finance/register.ts";
+import { closeFetchPools, fetchEndpoint, fetchPoolStats, resetRawRing, runTool, type ServiceContext } from "../src/service.ts";
+import { sourceHourly } from "../src/source_health.ts";
 import { detectPython } from "../src/init.ts";
 
 /**
@@ -45,6 +47,13 @@ if '--serve' in a:
             saved[k] = os.environ.get(k)
             if v is None: os.environ.pop(k, None)
             else: os.environ[k] = v
+        if 'tool' in r:
+            out = {"ok": True, "result": {"mode": "serve", "pid": os.getpid(), "module": r['tool'], "input": r['input'], "root": os.environ.get('VRA_DATA_ROOT')},
+                   "source_attempts": [{"source": "tencent", "iface": "search", "outcome": "ok", "note": ""}]}
+            bad = r['input'].get('query') == 'boom'
+            print(json.dumps({"id": r['id'], "exit_code": 1 if bad else 0, "envelope": None if bad else out, "stderr": "", **({"error": "RuntimeError: boom"} if bad else {})}), flush=True)
+            continue
+        if '300777' in str(r.get('args')): time.sleep(0.6)
         env = envelope(r['endpoint'], r.get('symbol', 'MARKET'), r['out_dir'], r.get('args') or {}, 'serve')
         for k, v in saved.items():
             if v is None: os.environ.pop(k, None)
@@ -138,6 +147,29 @@ test("legacy 脚本、VRA_PYWORKER=off、常驻模式起不来:都退回一次�
   }
 });
 
+test("标了 resident 的老脚本和计算工具也走常驻进程,不另起 Python;没标的(要串行登录的)照旧", async () => {
+  const ctx = fakeRepo(); repos.push(ctx.repoRoot);
+  const pids = new Set<number>();
+  for (const endpoint of ["fetch_quote", "fetch_kline", "fetch_announcements", "fetch_estimates", "fetch_financials"]) {
+    const r = await fetchEndpoint(ctx, { endpoint, symbol: "300308", consistency: fresh });
+    assert.equal(extraOf(r).mode, "serve", endpoint);
+    pids.add(extraOf(r).pid);
+  }
+  const calc = await runTool(ctx, "calc", { fn: "peg", args: {} }) as { result: { mode: string; module: string; pid: number } };
+  assert.deepEqual([calc.result.mode, calc.result.module], ["serve", "calc.tool"]);
+  pids.add(calc.result.pid);
+  for (const symbol of ["300308", "600519.SH", "sz.300308"]) {
+    const kline = await runTool(ctx, "kline", { symbol, period: "m5" }) as { result: { mode: string; module: string; pid: number } };
+    assert.deepEqual([kline.result.mode, kline.result.module], ["serve", "backtest.kline"], `A 股的图走常驻进程:${symbol}`);
+    pids.add(kline.result.pid);
+  }
+  assert.equal(pids.size, 1);
+  // 港美股走境外来源、可能很慢:不占常驻进程,照旧另起一个(替身仓库里没有这个模块,所以这里是起不来)
+  for (const symbol of ["AAPL", "00700.HK"]) await assert.rejects(runTool(ctx, "kline", { symbol }), /没跑起来/, symbol);
+  const reg = JSON.parse(fs.readFileSync(path.join(REPO, "datasources", "registry.json"), "utf8")) as { endpoints: { id: string; module: string; resident?: boolean }[] };
+  assert.deepEqual(reg.endpoints.filter((e) => e.resident).map((e) => e.id).sort(), ["fetch_announcements", "fetch_estimates", "fetch_financials", "fetch_kline", "fetch_quote"]);
+});
+
 test("default 会话的原始响应按环形保留:未被快照引用的只留最近 N 个", async () => {
   const ctx = fakeRepo(); repos.push(ctx.repoRoot);
   process.env.VRA_RAW_RING = "3";
@@ -186,4 +218,71 @@ test("登记写了 snapshot:false 的整市场报价端点不存快照:再取照
   const snaps = path.join(ctx.dataRoot, "snapshots");
   const found = fs.existsSync(snaps) ? fs.readdirSync(snaps, { recursive: true }).map(String).filter((f) => f.includes("em_quotes_batch")) : [];
   assert.deepEqual(found, []);
+});
+
+test("又小又急的工具可以交给常驻取数进程:不另起进程、和取数同一个进程、来源尝试照记不回给调用方;关掉常驻时退回一次一进程", async () => {
+  const ctx = fakeRepo(); repos.push(ctx.repoRoot);
+  fs.mkdirSync(path.join(ctx.repoRoot, "backtest"));
+  fs.writeFileSync(path.join(ctx.repoRoot, "backtest", "__init__.py"), "");
+  fs.writeFileSync(path.join(ctx.repoRoot, "backtest", "symbol_search.py"), "import json,sys\nprint(json.dumps({'ok': True, 'result': {'mode': 'argv', 'input': json.load(sys.stdin)}}))\n");
+  type Out = { ok: boolean; result: { mode: string; pid: number; module: string; input: unknown; root: string } };
+  const quick = { priority: "interactive" as const, timeoutMs: 10_000 };
+  const input = { query: "腾讯" };
+  const a = await runTool(ctx, "search", input, undefined, quick) as Out;
+  assert.deepEqual([a.result.mode, a.result.module, a.result.input, a.result.root], ["serve", "backtest.symbol_search", input, path.resolve(ctx.dataRoot)]);
+  assert.ok(!("source_attempts" in a));
+  assert.deepEqual(sourceHourly(ctx.dataRoot).map((r) => [r.source, r.iface, r.ok]), [["tencent", "search", 1]]);
+  const b = await runTool(ctx, "search", { query: "tesla" }, undefined, quick) as Out;
+  const page = await fetchEndpoint(ctx, { endpoint: "tx_quotes_batch", args: { codes: ["300308"] }, consistency: fresh });
+  assert.deepEqual([b.result.pid, extraOf(page).pid], [a.result.pid, a.result.pid]);
+  await assert.rejects(runTool(ctx, "search", { query: "boom" }, undefined, quick), (e: Error & { code?: string }) => e.code === "tool_failed" && /boom/.test(e.message));
+
+  const own = await runTool(ctx, "search", input) as Out;
+  assert.equal(own.result.mode, "argv", "没说要常驻的照旧一次一进程");
+  process.env.VRA_PYWORKER = "off";
+  try { assert.deepEqual((await runTool(ctx, "search", input, undefined, quick) as Out).result, { mode: "argv", input }); }
+  finally { delete process.env.VRA_PYWORKER; }
+});
+
+test("请求断开:正在跑的取数跑完并照常进快照、常驻进程不换;期间同一份查询再来就并进去;还在排队的直接移走", async () => {
+  const ctx = fakeRepo(); repos.push(ctx.repoRoot);
+  process.env.VRA_PYWORKER_SIZE = "1";
+  const until = async (cond: () => boolean) => { const end = Date.now() + 5_000; while (!cond()) { if (Date.now() > end) throw new Error("等不到"); await new Promise(r => setTimeout(r, 10)); } };
+  const isCancelled = (e: Error & { code?: string }) => e.code === "cancelled";
+  const unhandled: unknown[] = [];
+  const onUnhandled = (e: unknown) => { unhandled.push(e); };
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const first = await fetchEndpoint(ctx, { endpoint: "tx_quotes_batch", args: { codes: ["300301"] }, consistency: fresh });
+    const pool = () => fetchPoolStats().at(-1)!;
+    const slow = { endpoint: "tx_quotes_batch", args: { codes: ["300777"] } };
+    const a = new AbortController(), b = new AbortController();
+    const running = fetchEndpoint(ctx, { ...slow, signal: a.signal });
+    const waiting = fetchEndpoint(ctx, { endpoint: "tx_quotes_batch", args: { codes: ["300302"] }, signal: b.signal });
+    await until(() => pool().busy === 1 && pool().queued === 1);
+    b.abort();
+    await assert.rejects(waiting, isCancelled);
+    assert.equal(pool().queued, 0);
+    a.abort();
+    await assert.rejects(running, isCancelled);
+    assert.equal(pool().busy, 1, "没有杀掉");
+    // 又有人要同一份:并进正在跑的那次
+    const again = await fetchEndpoint(ctx, slow);
+    assert.equal(extraOf(again).pid, extraOf(first).pid);
+    assert.equal(pool().served, 2, "没有另取一次");
+
+    // 没人再来:照样跑完、进快照
+    const c = new AbortController();
+    const other = { endpoint: "tx_quotes_batch", args: { codes: ["300777", "300303"] } };
+    const alone = fetchEndpoint(ctx, { ...other, signal: c.signal });
+    await until(() => pool().busy === 1);
+    c.abort();
+    await assert.rejects(alone, isCancelled);
+    await until(() => pool().served === 3);
+    const kept = await fetchEndpoint(ctx, { ...other, consistency: { mode: "cache_only" } });
+    assert.deepEqual([kept.cached, extraOf(kept).pid], [true, extraOf(first).pid]);
+    assert.equal(pool().spawned, 1);
+    await new Promise(r => setTimeout(r, 20));
+    assert.deepEqual(unhandled, []);
+  } finally { process.off("unhandledRejection", onUnhandled); delete process.env.VRA_PYWORKER_SIZE; }
 });
