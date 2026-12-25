@@ -115,7 +115,7 @@ export function WatchDataDrawer({ open, onClose, v, intraday, capture, sources }
                   </button>
                   {capture.captureMsg && <span role="status" className="text-caption text-2">{capture.captureMsg}</span>}
                 </div>}
-                <PathTable slots={intraday.r.slots} closed={closed} today={intraday.r.today} />
+                <PathTable slots={intraday.r.slots} closed={closed} day={intraday.r.today ? null : intraday.r.date} />
               </div>}
         </Block>
 

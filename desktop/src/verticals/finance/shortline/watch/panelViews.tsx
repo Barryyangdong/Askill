@@ -18,7 +18,8 @@ import { LiveFeedbackPanel } from "../LiveFeedbackPanel";
 import { TodayStatusBar } from "../LiveTab";
 import { AuctionTop, ClosedProgress, LadderNames, LiveBand, PathChart, PlanList, YesterdaySummary } from "../TodayDesk";
 import { todayPanelMeta, type WatchPanelIcon } from "../todayBoard";
-import { nowReading } from "../todayReadings";
+import type { IntradayResult } from "../watchTypes";
+import { nowReading, sessionSlots } from "../todayReadings";
 import { ReplayUnsupported, replaySupport, useWatchData, type WatchData } from "./WatchData";
 import { KlinePanel, MinutePanel } from "./ChartPanels";
 import { GatePanel, PlanLivePanel, PositionsPanel, WatchStocksPanel } from "./DeskPanels";
@@ -55,21 +56,24 @@ const prevDay = (d: WatchData): string | null =>
 const firstReadPending = (d: WatchData): boolean =>
   d.mode === "live" && (!d.poll.data || Boolean(nowReading(d.poll.data, d.r).pending));
 
+/** 按时点快照出的几块：休市日看上一个交易日的 */
+const bySlots = (title: string, view: (r: IntradayResult) => ReactNode): View => d => { const r = sessionSlots(d); return r ? view(r) : waiting(d, title); };
+
 /** 面板 id → 画法。新面板在这里加一行 */
 export const PANEL_VIEWS: Record<string, View> = {
   yesterday: d => <YesterdaySummary day={prevDay(d)} hold={firstReadPending(d)} />,
   plan: d => (d.r || d.intraday.state === "loading" ? <PlanList r={d.r} /> : waiting(d, "验证条件")),
-  auction: d => (d.r ? <Auction snap={d.r.auction} reason={d.r.auction_reason} basisLabel={d.r.basis_labels.open} /> : waiting(d, "昨日涨停股 · 竞价强弱")),
+  auction: bySlots("昨日涨停股 · 竞价强弱", r => <Auction snap={r.auction} reason={r.auction_reason} basisLabel={r.basis_labels.open} day={r.today ? null : r.date} />),
   auctionTop: d => <AuctionTop v={d.poll.data} />,
   ladderNames: d => <LadderNames v={d.poll.data} sortByPct={d.stage === "auction"} />,
   boardFeedback: d => <LiveFeedbackPanel v={d.poll.data} />,
-  close: d => <ClosedProgress v={d.poll.data} r={d.r} />,
+  close: d => <ClosedProgress v={d.poll.data} r={sessionSlots(d)} />,
   band: d => (d.poll.data || d.r ? <LiveBand v={d.poll.data} r={d.r} /> : waiting(d, "盘中读数")),
   liveLadder: d => <LinkedLiveLadder v={d.poll.data} />,
   breadth: d => <><MarketMoodStrip vane={d.themes.view?.vane?.data ?? null} /><BreadthPanel board={d.board} /></>,
-  path: d => (d.intraday.state === "failed" ? <DataState error={d.intraday.why} errorTitle="盘中读数没取到" /> : <PathChart r={d.r} />),
-  checks: d => (d.r ? <Checks checks={d.r.checks} date={d.r.date} closed={d.r.trading_day === false} today={d.r.today} /> : waiting(d, "验证条件")),
-  slots: d => (d.r ? <PathTable slots={d.r.slots} closed={d.r.trading_day === false} today={d.r.today} /> : waiting(d, "时点快照")),
+  path: d => (d.intraday.state === "failed" ? <DataState error={d.intraday.why} errorTitle="盘中读数没取到" /> : <PathChart r={sessionSlots(d)} />),
+  checks: bySlots("验证条件", r => <Checks checks={r.checks} date={r.date} closed={r.trading_day === false} today={r.today} />),
+  slots: bySlots("时点快照", r => <PathTable slots={r.slots} closed={r.trading_day === false} day={r.today ? null : r.date} />),
   status: d => (d.poll.data ? <TodayStatusBar v={d.poll.data} paused={!d.poll.live} error={d.poll.error} onRetry={d.poll.refresh} onOpenData={d.onOpenData} />
     : <DataState loading rows={1} source="行情池与报价" />),
   pool: d => <LinkedPool poll={d.poll} />,
@@ -93,7 +97,7 @@ export const PANEL_VIEWS: Record<string, View> = {
   vaneMarket: d => <VaneMarketPanel themes={d.themes} />,
   gate: d => <GatePanel themes={d.themes} />,
   positions: d => <PositionsTile d={d} />,
-  planLive: d => <PlanLivePanel r={d.r} />,
+  planLive: d => <PlanLivePanel r={sessionSlots(d)} />,
   voice: () => <VoicePanel />,
 };
 

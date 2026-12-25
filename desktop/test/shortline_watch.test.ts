@@ -137,7 +137,7 @@ test("异动筛选:幅度只筛急拉急跌,封板开板一直在;「只看持�
     assert.deepEqual(filterAlerts(LIVE.alerts, 1.5, "mine").map((a: { kind: string }) => a.kind), ["急拉"]);
     assert.deepEqual(filterAlerts(LIVE.alerts, 1.6, "all").map((a: { kind: string }) => a.kind), ["封板", "急拉", "急跌"], "1.6 正好够 1.6");
     assert.deepEqual(ladderStats(LIVE.ladder!.rows), { total: 3, sample: 2, up: 1, down: 1, sealed: 1, atLimit: null });
-    // 午休 / 休市:后端不说封没封 → 不写 0;今天一只都没取到 → 说下面是哪天的读数,不写「上涨 0 · 下跌 0」
+    // 午休 / 休市:后端不说封没封 → 不写 0;一只都没取到 → 说清楚,不写「上涨 0 · 下跌 0」
     const noSeal = LIVE.ladder!.rows.map((x) => ({ ...x, at_limit: null }));
     assert.equal(ladderStats(noSeal).sealed, null);
     assert.match(textOf(r.html(RoutedLiveView, { ...props, v: { ...LIVE, ladder: { ...LIVE.ladder!, rows: noSeal } } })), /取到今天行情 2\/3 只 · 上涨 1 · 下跌 1 · 封住 —/);
@@ -147,9 +147,22 @@ test("异动筛选:幅度只筛急拉急跌,封板开板一直在;「只看持�
     const weekend = { ...LIVE, date: "2026-10-10", quote_day: "2026-10-09", phase_label: "周末休市", trading_day: false, detecting: false,
       ladder: { ...LIVE.ladder!, rows: noSeal.map((x) => ({ ...x, today: false })) } };
     const wt = textOf(r.html(RoutedLiveView, { ...props, v: weekend }));
-    assert.match(wt, /今天还没取到这 3 只的行情,下面是 2026-10-09 的读数\(标「非今日」\)/);
+    assert.match(wt, /这 3 只 2026-10-09 的收盘价还没取到/);
     assert.doesNotMatch(wt, /上涨 0|下跌 0|封住 0/);
-    assert.match(liveSummary(weekend), /今天还没取到这 3 只的行情,下面是 2026-10-09 的读数/);
+    assert.match(liveSummary(weekend), /这 3 只 2026-10-09 的收盘价还没取到/);
+    // 休市日停在上一个交易日收盘：那天的报价照样算数，不逐行标「非今日」，也不算「较早报价」；再早的照标
+    const friday = <R extends { quote_time: string | null }>(x: R) => ({ ...x, today: false, quote_time: "20261009150003" });
+    const shut = { ...weekend, holdings: LIVE.holdings.map(friday), watchlist: [...LIVE.watchlist.map(friday), { ...LIVE.watchlist[0]!, code: "300001", name: "停牌的", quote_time: "20261008150003" }],
+      ladder: { ...LIVE.ladder!, rows: lunch.map(friday) }, turnover: { ...LIVE.turnover!, rows: LIVE.turnover!.rows.map(friday) }, bigcap: { ...LIVE.bigcap!, top: LIVE.bigcap!.top.map(friday), bottom: LIVE.bigcap!.bottom.map(friday) } };
+    const st = textOf(r.html(RoutedLiveView, { ...props, v: shut }));
+    assert.match(st, /取到 2026-10-09 收盘价 2\/3 只 · 上涨 1 · 下跌 1 · 涨停价 1/);
+    assert.equal(st.match(/非今日/g)!.length, 2, "只有停牌的那只：现价、报价时间各一处");
+    assert.doesNotMatch(st, /较早报价|今天还没取到|今天行情/);
+    const ai = liveSummary(shut);
+    assert.match(ai, /今天休市,以下都是 2026-10-09 收盘的读数/);
+    assert.match(ai, /宁德时代\(300750\) 250\.5 -0\.80%;停牌的\(300001\) 250\.5 -0\.80%\(非今日行情\)/);
+    // 交易日照旧：昨天的报价不当今天的
+    assert.match(textOf(r.html(RoutedLiveView, { ...props, v: { ...shut, date: "2026-10-12", phase: "auction", trading_day: true } })), /今天还没取到这 3 只的行情,下面是 2026-10-09 的读数\(标「非今日」\)/);
     const base = { v: LIVE, threshold: 5, scope: "mine", ladderMin: 2, onThreshold: noop, onScope: noop, onLadderMin: noop, error: null };
     const t = textOf(r.html(RoutedLiveView, base));
     assert.match(t, /按当前筛选没有个股异动（今天共记下 3 条）/);
@@ -318,5 +331,52 @@ test("收盘定稿进度:涨停池 17:00 才标定稿(之前上游还在改池�
     assert.deepEqual([step("13:17:11").state, step("13:17:11").note], ["waiting", "收盘后 17:00 定稿"], "还没收盘：不写成正在定稿");
     assert.deepEqual([step("16:59:59").state, step("16:59:59").note], ["pending", "收盘后池子还在变，17:00 定稿"]);
     assert.deepEqual([step("17:00:05").state, step("17:00:05").note], ["done", "已定稿，各页读同一份名单"]);
+    // 休市日看的是上一个交易日：早上打开也不写「等收盘」
+    const shut = { ...LIVE, date: "2026-10-10", clock: "09:20:00", phase: "weekend", trading_day: false, quote_day: "2026-10-09" } as WatchView;
+    const past = (r: IntradayResult | null) => (closeSteps(shut, r) as { state: string; note: string }[]).map((s) => `${s.state} ${s.note}`);
+    assert.deepEqual(past(null), ["waiting 正在取", "done 已定稿，各页读同一份名单", "done 已发布"]);
+    const slots = [{ slot: "15:00", state: "saved", reason: null, snapshot: { clock: "15:00:41" } }] as unknown as IntradayResult["slots"];
+    assert.equal(past({ ...INTRA, date: "2026-10-09", today: false, slots })[0], "done 15:00:41 存好");
+    assert.equal(past({ ...INTRA, date: "2026-10-09", today: false, slots: [] })[0], "waiting 那天没存上");
+  });
+});
+
+test("休市日的盯盘：竞价最强、昨日梯队、情绪路径都是上一个交易日的，写明是哪天", async () => {
+  await withRenderer(async (r) => {
+    const { AuctionTop, LadderNames, PathChart } = await r.load(`${DIR}/TodayDesk.tsx`);
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const show = (C: any, props: object) => textOf(r.html(() => createElement(MemoryRouter, {}, createElement(C, props)), {}));
+    const rows = LIVE.ladder!.rows.map((x) => ({ ...x, today: false, at_limit: null, quote_time: x.price === null ? null : "20261009150003" }));
+    const shut = { ...LIVE, date: "2026-10-10", phase: "weekend", phase_label: "周末休市", trading_day: false, detecting: false, quote_day: "2026-10-09",
+      ladder: { ...LIVE.ladder!, sample_date: "2026-10-08", quote_date: "2026-10-09", rows } };
+    const top = show(AuctionTop, { v: shut });
+    assert.match(top, /昨日涨停股 · 按 10-09 收盘涨幅/);
+    assert.match(top, /新华传媒.*\+10\.00%.*新和成.*-3\.50%/);
+    assert.match(show(LadderNames, { v: shut }), /新华传媒 ?\+10\.00%/);
+    assert.match(show(AuctionTop, { v: { ...shut, ladder: { ...shut.ladder, rows: rows.map((x) => ({ ...x, quote_time: null })) } } }), /这几只的收盘价还没取到/);
+    // 交易日竞价前：昨天的报价不当今天的
+    const open = { ...shut, date: "2026-10-12", phase: "auction", trading_day: true };
+    assert.match(show(AuctionTop, { v: open }), /按此刻涨幅.*竞价行情还没取到/);
+    assert.doesNotMatch(show(LadderNames, { v: open }), /10\.00%/);
+    // 时点快照是哪天的写在标题旁；今天的不写
+    assert.match(show(PathChart, { r: { ...INTRA, date: "2026-10-09", today: false } }), /情绪路径 ?10-09/);
+    assert.doesNotMatch(show(PathChart, { r: INTRA }), /10-12/);
+    // 竞价强弱、验证读数、时点读数同样看那一天：标题旁写明日期，不写「今日」「昨晚」
+    const { renderWatchPanel } = await r.load(`${DIR}/watch/panelViews.tsx`);
+    const { EMPTY_WATCH } = await r.load(`${DIR}/watch/WatchData.tsx`);
+    const past = { ...INTRA, date: "2026-10-09", today: false, checks: { ...INTRA.checks, set_date: "2026-10-08" } };
+    const empty = { ...INTRA, date: "2026-10-10", trading_day: false, auction: null, auction_reason: "周末休市,没有竞价", checks: { set_date: null, items: [] } };
+    const panel = (id: string, session: IntradayResult | null | undefined) => textOf(r.html(() => createElement(MemoryRouter, {}, renderWatchPanel(id, { ...EMPTY_WATCH, poll: { ...EMPTY_WATCH.poll, data: shut }, r: empty, intraday: { state: "done", r: empty }, session })), {}));
+    assert.match(panel("auction", past), /^ ?昨日涨停股 · 竞价强弱 .*10-09 09:25:20 存 \+1\.20%/);
+    assert.match(panel("checks", past), /^ ?10-08 晚上的验证条件 · 盘中读数 .*对照 10-09/);
+    assert.doesNotMatch(panel("checks", past), /休市,没有盘中读数/);
+    assert.match(panel("slots", past), /^ ?情绪路径 .*10-09/);
+    assert.match(panel("planLive", past), /2026-10-08 晚上写的 .* 对照 2026-10-09/);
+    assert.match(panel("plan", past), /今天休市，没有要验证的。下一个交易日的条件在「明日验证」里写/);
+    assert.doesNotMatch(panel("auction", null), /没有竞价/, "还在取：不先写成没有");
+    assert.match(panel("auction", undefined), /周末休市,没有竞价/, "那天的没取到，照今天的写");
+    const none = INTRA.slots.map((s) => ({ ...s, snapshot: null }));
+    assert.match(show(PathChart, { r: { ...INTRA, trading_day: false, slots: none } }), /今天休市，不存时点快照/);
+    assert.match(show(PathChart, { r: { ...INTRA, slots: none } }), /还没有存到时点快照/);
   });
 });
