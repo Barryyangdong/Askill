@@ -67,6 +67,7 @@
 .watch-grid .watch-panel-body:not(.watch-panel-flush) {padding:6px 9px}
 .watch-grid .watch-panel-body,.watch-grid .watch-panel-body :is(.wp-scroll,.wp-two>section,.wp-overview) {scrollbar-width:thin;scrollbar-color:hsl(var(--line-strong)) transparent}
 .watch-grid .watch-panel-body .panel-board-head {min-height:24px;font-size:var(--wd-small);padding:2px 8px;gap:4px}
+.watch-grid .watch-panel-body:not(.watch-panel-flush) .panel-board-head {padding-inline:0}
 .watch-grid .panel-board-head .truncate {font-size:var(--wd-small)}
 .watch-grid .watch-board-foot {line-height:1.4;font-size:var(--wd-small);padding:4px 9px}
 .watch-grid .watch-panel :is(.wp-note,.wp-sub,.wp-empty) {font-size:var(--wd-small)}

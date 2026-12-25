@@ -361,6 +361,20 @@ test("休市日的盯盘：竞价最强、昨日梯队、情绪路径都是上�
     // 时点快照是哪天的写在标题旁；今天的不写
     assert.match(show(PathChart, { r: { ...INTRA, date: "2026-10-09", today: false } }), /情绪路径 ?10-09/);
     assert.doesNotMatch(show(PathChart, { r: INTRA }), /10-12/);
+    // 竞价强弱、验证读数、时点读数同样看那一天：标题旁写明日期，不写「今日」「昨晚」
+    const { renderWatchPanel } = await r.load(`${DIR}/watch/panelViews.tsx`);
+    const { EMPTY_WATCH } = await r.load(`${DIR}/watch/WatchData.tsx`);
+    const past = { ...INTRA, date: "2026-10-09", today: false, checks: { ...INTRA.checks, set_date: "2026-10-08" } };
+    const empty = { ...INTRA, date: "2026-10-10", trading_day: false, auction: null, auction_reason: "周末休市,没有竞价", checks: { set_date: null, items: [] } };
+    const panel = (id: string, session: IntradayResult | null | undefined) => textOf(r.html(() => createElement(MemoryRouter, {}, renderWatchPanel(id, { ...EMPTY_WATCH, poll: { ...EMPTY_WATCH.poll, data: shut }, r: empty, intraday: { state: "done", r: empty }, session })), {}));
+    assert.match(panel("auction", past), /^ ?昨日涨停股 · 竞价强弱 .*10-09 09:25:20 存 \+1\.20%/);
+    assert.match(panel("checks", past), /^ ?10-08 晚上的验证条件 · 盘中读数 .*对照 10-09/);
+    assert.doesNotMatch(panel("checks", past), /休市,没有盘中读数/);
+    assert.match(panel("slots", past), /^ ?情绪路径 .*10-09/);
+    assert.match(panel("planLive", past), /2026-10-08 晚上写的 .* 对照 2026-10-09/);
+    assert.match(panel("plan", past), /今天休市，没有要验证的。下一个交易日的条件在「明日验证」里写/);
+    assert.doesNotMatch(panel("auction", null), /没有竞价/, "还在取：不先写成没有");
+    assert.match(panel("auction", undefined), /周末休市,没有竞价/, "那天的没取到，照今天的写");
     const none = INTRA.slots.map((s) => ({ ...s, snapshot: null }));
     assert.match(show(PathChart, { r: { ...INTRA, trading_day: false, slots: none } }), /今天休市，不存时点快照/);
     assert.match(show(PathChart, { r: { ...INTRA, slots: none } }), /还没有存到时点快照/);

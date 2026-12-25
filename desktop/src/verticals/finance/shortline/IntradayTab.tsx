@@ -61,10 +61,11 @@ function Big({ value, label, className }: { value: string; label: string; classN
   return <div className="min-w-0 px-3 first:pl-0"><div className={cn("num text-metric font-semibold text-1", className)}>{value}</div><div className="mt-0.5 text-micro text-3">{label}</div></div>;
 }
 
-function Auction({ snap, reason, basisLabel }: { snap: Snapshot | null; reason: string | null; basisLabel: string }) {
+function Auction({ snap, reason, basisLabel, day = null }: { snap: Snapshot | null; reason: string | null; basisLabel: string; /** 不是今天的给日期，标题旁写明 */ day?: string | null }) {
+  const on = day?.slice(5), title = `昨日涨停股 · ${on ? "" : "今日"}竞价强弱`;
   if (!snap) {
     return (
-      <Section icon={Gavel} title="昨日涨停股 · 今日竞价强弱">
+      <Section icon={Gavel} title={title} meta={on}>
         <p role="status" className="text-body text-3">{reason ?? "09:25 竞价快照没有"}</p>
       </Section>
     );
@@ -72,7 +73,7 @@ function Auction({ snap, reason, basisLabel }: { snap: Snapshot | null; reason: 
   const c = snap.cohort;
   const tiers = Object.entries(c.by_tier ?? {});
   return (
-    <Section icon={Gavel} title={`昨日涨停股 · 今日竞价强弱（${snap.clock} 存）`}
+    <Section icon={Gavel} title={on ? title : `${title}（${snap.clock} 存）`} meta={on && <span className="num">{on} {snap.clock} 存</span>}
       hint={`样本是 ${snap.prev_date} 收盘封住的 ${c.expected} 只，取到竞价行情 ${c.sample} 只。口径：${basisLabel}。`}>
       <div className="grid grid-cols-2 gap-y-3 sm:grid-cols-4 sm:divide-x sm:divide-line">
         <Big value={signed(c.median)} label="中位数（多数人的体感）" className={pctColor(c.median)} />
@@ -115,13 +116,13 @@ function Auction({ snap, reason, basisLabel }: { snap: Snapshot | null; reason: 
 
 const n = (v: number | null | undefined, unit = "") => (finite(v) === null ? "—" : `${v}${unit}`);
 
-function PathTable({ slots, closed, today }: { slots: SlotRow[]; closed: boolean; today: boolean }) {
+function PathTable({ slots, closed, day }: { slots: SlotRow[]; closed: boolean; /** 不是今天的给日期，标题旁写明 */ day: string | null }) {
   const saved = slots.filter((s) => s.snapshot);
   const maxAbs = Math.max(1, ...saved.map((s) => Math.abs(s.snapshot!.cohort.median)));
   return (
-    <Section icon={Route} title="今日情绪路径"
+    <Section icon={Route} title={day ? "情绪路径" : "今日情绪路径"} meta={day && <span className="num">{day.slice(5)}</span>}
       hint="同样是收盘 -2%,「早上 +3% 一路杀下来」和「早上 -5% 修复上来」是完全不同的两天，只看收盘值读不出这个差别。上排是昨日涨停股的中位涨幅（承接强弱），下面是当时全市场的涨停 / 炸板家数（扩散或退潮）。">
-      {saved.length === 0 ? <p role="status" className="text-body text-3">{closed ? "这一天休市，没有盘中路径。" : today ? "这一天还没有存到时点快照。后台在 09:25 / 09:35 / 10:00 / 11:30 / 14:00 / 15:00 自动存，程序开着就行。" : "这一天没存到时点快照（当时程序没开着，或取数失败）。"}</p> : (
+      {saved.length === 0 ? <p role="status" className="text-body text-3">{closed ? "这一天休市，没有盘中路径。" : !day ? "这一天还没有存到时点快照。后台在 09:25 / 09:35 / 10:00 / 11:30 / 14:00 / 15:00 自动存，程序开着就行。" : "这一天没存到时点快照（当时程序没开着，或取数失败）。"}</p> : (
         <>
           <div className="flex items-end gap-3" aria-hidden>
             {slots.map((s) => {
@@ -191,7 +192,7 @@ function Checks({ checks, date, closed, today }: { checks: IntradayResult["check
     : today ? "还没存到时点快照,存下第一张后才有读数可对。条件在情绪复盘的「明日验证」里写。"
     : "这一天没存到时点快照,没有盘中读数可对。";
   return (
-    <Section icon={ClipboardCheck} title="昨晚的验证条件 · 盘中读数"
+    <Section icon={ClipboardCheck} title={`${today || !checks?.set_date ? "昨晚" : `${checks.set_date.slice(5)} 晚上`}的验证条件 · 盘中读数`} meta={today ? undefined : <span className="num">对照 {date.slice(5)}</span>}
       hint={`${checks?.set_date ?? "上一个交易日"} 晚上在「明日验证」里写的条件，拿 ${date} 各时点的读数先对一对。盘中读数只是临时对照，成不成立以收盘为准；只在收盘后才有的读数如实标出来，不硬凑。`}>
       {items.length === 0 ? <p className="text-body text-3">{empty}</p> : (
         <div className="divide-y divide-line">
@@ -245,8 +246,8 @@ export function IntradayView({ r, onCapture, capturing, captureMsg }: { r: Intra
       {captureMsg && <p role="status" className="text-caption text-2">{captureMsg}</p>}
       <SlotStrip slots={r.slots} />
       <DataStamp mode="snapshot" dataAt={r.slots.some(s => s.snapshot) ? r.date : null} />
-      <Auction snap={r.auction} reason={r.auction_reason} basisLabel={r.basis_labels.open} />
-      <PathTable slots={r.slots} closed={closed} today={r.today} />
+      <Auction snap={r.auction} reason={r.auction_reason} basisLabel={r.basis_labels.open} day={r.today ? null : r.date} />
+      <PathTable slots={r.slots} closed={closed} day={r.today ? null : r.date} />
       <Checks checks={r.checks} date={r.date} closed={closed} today={r.today} />
       {safeArray<string>(r.warnings).map((w) => <Notice key={w} role="status" className="text-micro text-2">{w}</Notice>)}
       <GapsAndSource gaps={safeArray<string>(r.gaps)} source={r.source} />

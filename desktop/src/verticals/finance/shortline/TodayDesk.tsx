@@ -137,7 +137,7 @@ export function PlanList({ r }: { r: IntradayResult | null }) {
     <Panel title="今日待验证" meta={r?.checks?.set_date ? `${r.checks.set_date} 晚上写的` : undefined}
       actions={<JourneyLink to="/shortline/verify" className="text-caption text-2 underline-offset-2 hover:text-1 hover:underline">写 / 改条件</JourneyLink>}>
       {!r?.checks ? <DataState loading rows={3} />
-        : !items.length ? <DataState status="empty" emptyText="昨晚没写验证条件。"
+        : !items.length ? <DataState status="empty" emptyText={r.trading_day === false ? "今天休市，没有要验证的。下一个交易日的条件在「明日验证」里写。" : "昨晚没写验证条件。"}
             emptyAction={<JourneyLink to="/shortline/verify" className="inline-flex h-7 items-center rounded border border-line-strong px-2.5 text-caption text-1 hover:bg-layer">去写</JourneyLink>} />
         : <ul className="divide-y divide-line">{items.map(it => <li key={it.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2 text-body">
             <span className="text-1">{it.label}</span>

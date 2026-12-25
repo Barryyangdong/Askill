@@ -23,8 +23,8 @@ import { sectorName } from "./sectorName";
  * 口径和说明合成标题旁的一个 ⓘ（悬停 / 点开出浮层），不在标题行里展开一大段字；标题条右侧只留操作。
  * 信息流（review.css 的统一外壳）和看板（immersive.css）都按 <Panel> 的结构收标题、挪右侧元素。
  */
-export function Section({ icon: Icon, title, hint, caliber, available, reason, action, children }: {
-  icon: LucideIcon; title: string; hint?: string; caliber?: string;
+export function Section({ icon: Icon, title, meta, hint, caliber, available, reason, action, children }: {
+  icon: LucideIcon; title: string; /** 标题旁的读数时间等；看板只显示面板名，要让人看见的日期放这里，别只写在 title 里 */ meta?: ReactNode; hint?: string; caliber?: string;
   available?: boolean; reason?: string; action?: ReactNode; children: ReactNode;
 }) {
   // 口径和说明是标题旁的 ⓘ（看板里画到面板头的标题后面，见 watch/headSlot.tsx）；右侧只留操作
@@ -36,7 +36,7 @@ export function Section({ icon: Icon, title, hint, caliber, available, reason, a
     // glass：沿用老选择器（页面里 .glass 的间距、信息流的去底色）；看板里 Panel 自己换成 panel-board
     <Panel className="glass market-panel"
       title={<span className="inline-flex min-w-0 items-center gap-1.5"><Icon className="h-3.5 w-3.5 shrink-0 text-3" strokeWidth={1.75} aria-hidden="true" /><span className="truncate">{title}</span></span>}
-      info={info} actions={action || undefined}>
+      meta={meta} info={info} actions={action || undefined}>
       {available === false
         ? <p className="text-body text-3">这一项没算出来：{plain(reason) || "原因不明"}</p>
         : children}

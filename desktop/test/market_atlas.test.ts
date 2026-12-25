@@ -261,6 +261,8 @@ test("休市日打开全屏：昨日梯队、连板天梯、行情池这几格�
   const saved = (session: unknown) => watchMarket({ poll: { data: quote }, board: { view: null }, themes: { view: null }, r: { date: "2026-12-12", checks: null, slots: [] }, session } as unknown as WatchData);
   assert.deepEqual(cells(saved({ date: day, slots: [slot] }), "slots").rows.map((x) => `${x.label} ${x.value} ${x.note}`), ["15:00 -1.88% 涨停 24"]);
   assert.deepEqual(cells(saved({ date: day, slots: [slot] }), "close").rows.map((x) => `${x.label} ${x.value}`), ["收盘快照 已保存"]);
+  const auction = { cohort: { median: 1.98, up_rate: 0.69, by_tier: {} } };
+  assert.deepEqual(cells(saved({ date: day, slots: [slot], auction, checks: { set_date: "2026-12-09", items: [{ points: [{ value: 1 }] }, { points: [] }] } }), "auction").rows.map((x) => `${x.label} ${x.value}`), ["昨板中位 +1.98%", "高开占比 69%"]);
   assert.deepEqual([cells(saved(null), "slots").rows.length, cells(saved(null), "close").empty], [0, "等待对应交易日行情"]);
   assert.equal(market({ ladder: null }).panels.find((x) => x.id === "ladderNames")!.empty, "等待对应交易日行情", "还没到手的不说成没有");
   assert.equal(shut.stamp, "今天休市", "不写成「12-10 09:20」");

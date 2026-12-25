@@ -43,6 +43,8 @@ export const watchStockRows = (list: WatchView["watchlist"]): Row[] => list
 /** 只收公开的盘面读数：自选持仓、计划和个人事件都不进来（这里的内容会登记给 AI） */
 export function watchMarket(d: WatchData): Market {
   const { frame, replay, r } = d;
+  // 各时点快照：休市日看上一个交易日的
+  const slots = sessionSlots(d);
   const raw = d.poll.data ? publicPart(d.poll.data) : null;
   const board = d.board.view,
     view = d.themes.view;
@@ -127,8 +129,8 @@ export function watchMarket(d: WatchData): Market {
     for (const t of [up[i], down[i]])
       if (t) quotes.push({ stock: stock(t), label: t.name, note: t.code, value: signed(t.pct), tone: tone(t.pct) });
   }
-  const slots = sessionSlots(d), saved = slots?.date === day ? slots.slots : null;
-  const path = (saved ?? []).flatMap((s) =>
+  const saved = slots?.date === day ? slots : null;
+  const path = (saved?.slots ?? []).flatMap((s) =>
     s.snapshot
       ? [
           {
@@ -166,8 +168,8 @@ export function watchMarket(d: WatchData): Market {
     stock: stock(s),
     tone: tone(s.pct),
   }));
-  if (!auctionRows.length && r?.auction && r.date === day) {
-    for (const [label, t] of Object.entries(r.auction.cohort.by_tier))
+  if (!auctionRows.length && saved?.auction) {
+    for (const [label, t] of Object.entries(saved.auction.cohort.by_tier))
       auctionRows.push({ label, note: "样本 " + t.sample, value: signed(t.median), tone: tone(t.median) });
   }
   const m: Market = {
@@ -279,7 +281,7 @@ export function watchMarket(d: WatchData): Market {
   const info = (label: string, value: string): Row => ({ label, value });
   const pct = (label: string, y: number | null): Row => ({ label, value: signed(y), tone: tone(y) });
   const personal = (title: string, empty: string): Lens => ({ ...table(title, [], empty), private: true });
-  const check = r?.date === day ? r.checks?.items ?? null : null;
+  const check = saved?.checks?.items ?? null;
   const snapRows = path.map((p) => ({ ...pct(p.label, p.y), note: p.extra }));
   // 一格只放得下六个：大名单排后面，留给真正的热点
   const overview = hotFirst((stats.length ? stats : (frame?.themes ?? [])).filter((t) => t.limit_up != null));
@@ -331,10 +333,10 @@ export function watchMarket(d: WatchData): Market {
     auctionRank: auction ? auctionList! : table("竞价榜", [], view?.auction?.reason || reason),
     auction: table(
       "竞价强弱",
-      r?.date === day && r.auction
-        ? [pct("昨板中位", r.auction.cohort.median), info("高开占比", ratio(r.auction.cohort.up_rate))]
+      saved?.auction
+        ? [pct("昨板中位", saved.auction.cohort.median), info("高开占比", ratio(saved.auction.cohort.up_rate))]
         : [],
-      r?.auction_reason || reason,
+      slots?.auction_reason || reason,
     ),
     auctionTop: table("竞价强股 · 现涨幅", ranked.slice(0, 10)),
     boardFeedback: table("昨日涨停 · 分板位反馈", feedbackRows, fb?.stage === "pre" ? "09:15 竞价开始后出数" : reason),
@@ -369,7 +371,7 @@ export function watchMarket(d: WatchData): Market {
     close: table(
       "收盘定稿",
       saved
-        ? [info("收盘快照", CLOSE_STATE[saved.find((s) => s.slot === "15:00")?.state ?? "upcoming"])]
+        ? [info("收盘快照", CLOSE_STATE[saved.slots.find((s) => s.slot === "15:00")?.state ?? "upcoming"])]
         : [],
     ),
     pool: table(
