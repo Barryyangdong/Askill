@@ -43,7 +43,7 @@ button.mentor-time-follow:not(:disabled):hover { color:hsl(var(--text-1)); }
 .mentor-button { min-height: var(--h-default); padding: 0 12px; border: 1px solid hsl(var(--line-strong) / .8); border-radius: var(--radius-control); background: hsl(var(--bg-1)); color: hsl(var(--text-1)); font-weight: 500; transition: background-color var(--dur) var(--ease); }
 .mentor-button:hover:not(:disabled) { background: hsl(var(--bg-2)); }
 .mentor-button:disabled { opacity: .5; }
-.mentor-button.is-primary { background: hsl(var(--accent)); color: #fff; border-color: transparent; }
+.mentor-button.is-primary { background: hsl(var(--accent)); color: hsl(var(--on-accent)); border-color: transparent; }
 .mentor-button.is-primary:hover:not(:disabled) { background: hsl(var(--accent) / .9); }
 .mentor-card { border: 0; border-radius: var(--radius-panel); background: hsl(var(--bg-1)); padding: .875rem 1rem; min-width: 0; }
 .mentor-card p { font-size: var(--fs-body); line-height: 1.7; overflow-wrap: anywhere; }

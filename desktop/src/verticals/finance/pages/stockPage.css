@@ -31,7 +31,7 @@
 .sp-btn { display:inline-flex; align-items:center; gap:.375rem; height:28px; padding:0 .625rem; border-radius:var(--radius-control); border:1px solid hsl(var(--line-strong)); color:hsl(var(--text-1)); font-size:var(--fs-caption); white-space:nowrap; transition:background-color var(--dur) var(--ease); }
 .sp-btn:hover:not(:disabled) { background:hsl(var(--bg-2)); }
 .sp-btn:disabled { opacity:.5; }
-.sp-btn[data-primary] { background:hsl(var(--accent)); border-color:hsl(var(--accent)); color:#fff; }
+.sp-btn[data-primary] { background:hsl(var(--accent)); border-color:hsl(var(--accent)); color:hsl(var(--on-accent)); }
 .sp-btn[data-primary]:hover { background:hsl(var(--accent) / .88); }
 .sp-link { color:hsl(var(--text-1)); font-size:var(--fs-caption); text-decoration:underline; text-decoration-color:hsl(var(--line-strong)); text-underline-offset:2px; }
 .sp-link:hover { text-decoration-color:currentColor; }

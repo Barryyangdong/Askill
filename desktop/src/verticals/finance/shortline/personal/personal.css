@@ -24,7 +24,7 @@
 .pw-note .pw-link {display:inline;min-height:0;padding:0}
 .pw-button {border-radius:7px;min-height:34px;padding:6px 14px;border:1px solid var(--stroke);background:var(--paper);font-weight:520}
 .pw-button:not(:disabled):hover,.pw-pool button:hover,.pw-tokens button:hover {background:var(--tint);color:var(--blue)}
-.pw-button.pw-primary,.pw-button.pw-primary:not(:disabled):hover {background:var(--blue);color:white;border-color:transparent}
+.pw-button.pw-primary,.pw-button.pw-primary:not(:disabled):hover {background:var(--blue);color:hsl(var(--on-accent));border-color:transparent}
 .pw-head,.pw-foot,.pw-details,.pw-intro>.pw-stack,.pw-step {padding:18px 22px}
 .pw-head {border-bottom:1px solid var(--stroke)}
 .pw-foot {border-top:1px solid var(--stroke);padding-block:14px}
@@ -107,7 +107,7 @@
 .pw-steps button {display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:6px;font-size:12px;color:var(--muted)}
 .pw-steps button i {font-style:normal;display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--wash);font-size:11px}
 .pw-steps button[aria-current=step] {color:var(--blue);background:var(--tint);font-weight:600}
-.pw-steps button[aria-current=step] i {background:var(--blue);color:white}
+.pw-steps button[aria-current=step] i {background:var(--blue);color:hsl(var(--on-accent))}
 .pw-step {display:grid;gap:14px;max-width:720px}
 .pw-step h3 {font-size:15px;font-weight:600}
 .pw-suggest {display:flex;flex-wrap:wrap;gap:6px}
