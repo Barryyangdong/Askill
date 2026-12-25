@@ -58,10 +58,12 @@ test("昨日复盘那一格：第一次轮询没回来、此刻情绪还在取�
     const base = { phase: "closed", clock: "21:42:40", date: "2026-12-25", quote_day: "2026-12-25", trading_day: true, ladder: { sample_date: "2026-12-24", rows: [] } };
     const intraday = { state: "done", r: { slots: [], auction: null, checks: { set_date: "2026-12-24", items: [] }, basis_labels: {} } };
     const draw = (poll: object) => textOf(r.html(() => createElement(MemoryRouter, {}, PANEL_VIEWS.yesterday(liveWatchData({ data: null, error: null, live: true, refresh() {}, ...poll }, intraday, { view: null, error: null }, "closed"))), {}, { client: client as never }));
-    const held = [draw({}), draw({ error: "502" }), draw({ data: { ...base, live_now: null } }), draw({ data: { ...base, preparing: true, trading_day: null, live_now: null } })];
+    const held = [draw({}), draw({ error: "502" }), draw({ data: { ...base, live_now: null } }), draw({ data: { ...base, preparing: true, trading_day: null, live_now: null } }),
+      draw({ data: { ...base, date: "2026-12-26", phase: "weekend", trading_day: false, live_now: null } })];
     for (const text of held) { assert.match(text, /昨日复盘/); assert.doesNotMatch(text, /63/); }
-    // 此刻情绪到了、这次没取到、盘前和休市：都不再压着
-    const shown = [{ live_now: { counts: { limit_up: 24, broken: 15, limit_down: 4, highest_board: 4 }, at: "2026-12-25T21:42:40+08:00", reason: null } }, { live_now: { counts: null, at: null, reason: "超时" } }, { phase: "pre_open", live_now: null }, { trading_day: false, live_now: null }];
+    // 此刻情绪到了（休市日是上一个交易日收盘的）、这次没取到、盘前，和休市日连上一个交易日是哪天都不知道：都不再压着
+    const shown = [{ live_now: { counts: { limit_up: 24, broken: 15, limit_down: 4, highest_board: 4 }, at: "2026-12-25T21:42:40+08:00", reason: null } }, { live_now: { counts: null, at: null, reason: "超时" } }, { phase: "pre_open", live_now: null }, { trading_day: false, quote_day: null, live_now: null },
+      { phase: "weekend", trading_day: false, live_now: { counts: { limit_up: 24, broken: 15, limit_down: 66, highest_board: 4 }, at: "2026-12-25T15:00:00+08:00" } }];
     for (const extra of shown) assert.match(draw({ data: { ...base, ...extra } }), /涨停.*63/);
   });
 });
