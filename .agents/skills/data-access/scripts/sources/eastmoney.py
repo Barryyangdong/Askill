@@ -666,7 +666,8 @@ def _voted(copies: list[tuple[Any, list[dict]]]) -> tuple[list[dict], int, bool]
     by_server = len({server for server, _ in copies}) > 1
     rows: dict[str, tuple[dict, set]] = {}
     sizes: dict[int, set] = {}
-    for i, (server, pool) in enumerate(copies):
+    # 重复最少的那份排前面:首封时间一样的几只,先后照它的
+    for i, (server, pool) in enumerate(sorted(copies, key=lambda c: len(c[1]) - len({p.get("c") for p in c[1]}))):
         who = server if by_server else i
         sizes.setdefault(len(pool), set()).add(who)
         for p in pool:
