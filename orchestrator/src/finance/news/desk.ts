@@ -23,6 +23,7 @@ import { marketQuotes, type MarketQuote } from "../shortline/market_scan.ts";
 import { phaseOf } from "../shortline/watch.ts";
 import { clockOf,fetchTodayCalendar } from "../shortline/intraday.ts";
 import { writePrivateJson } from "../shortline/monitor_state.ts";
+import { backgroundInSeparateProcess } from "../../background_services.ts";
 import { ownershipHeld } from "../../process_ownership.ts";
 import type { DeskItem, NewsDesk } from "../contract/news.ts";
 import { buildDict, mergeInto, minutesToSeal, tagItem, type FlashItem, type TagDict } from "./tag.ts";
@@ -122,8 +123,11 @@ export function marketThemes(got: DayLines): Pick<Market, "themes" | "hot"> & { 
   };
 }
 
-/** 当天涨停池、题材线(近 5 个交易日的涨停名单并出来)、全市场报价(后台扫描有就用,不另取) */
-export async function marketOf(ctx: ServiceContext, day: string, signal: AbortSignal): Promise<Market> {
+/**
+ * 当天涨停池、题材线(近 5 个交易日的涨停名单并出来)、全市场报价(后台扫描有就用,不另取)。
+ * `elsewhere` = 后台取数循环会取这几份:页面这边只读手上的,没有的写「正在取」,不在本进程再取一遍。
+ */
+export async function marketOf(ctx: ServiceContext, day: string, signal: AbortSignal, elsewhere = false): Promise<Market> {
   const notes: string[] = [];
   const clock = clockOf(new Date());
   const live = day === clock.day;
@@ -136,11 +140,11 @@ export async function marketOf(ctx: ServiceContext, day: string, signal: AbortSi
   let poolWaiting = false;
   // 页面在等的只读手上有的,没有的后台取;后台常备那份、消息解读照旧等取完
   const [poolDoc, lines] = await Promise.all([
-    handFetch(ctx, poolReq, { direct: () => dayFetch(ctx, poolReq, "raw") }).then((r) => docOf(ctx, r))
+    handFetch(ctx, poolReq, { direct: () => dayFetch(ctx, poolReq, "raw"), elsewhere }).then((r) => docOf(ctx, r))
       .catch((e: unknown) => { if (signal.aborted) throw e; poolWaiting = isFetching(e); return null; }),
     dayLines(ctx, day, signal, (d) => {
       const req = { endpoint: LINE_LADDER, args: { date: d }, consistency: consistency(d), signal };
-      return handFetch(ctx, req, { direct: () => dayFetch(ctx, req) });
+      return handFetch(ctx, req, { direct: () => dayFetch(ctx, req), elsewhere });
     }),
   ]);
   const stocks = parsePool(poolDoc);
@@ -217,10 +221,10 @@ export function pullOnce(ctx: ServiceContext, signal: AbortSignal): Promise<Stat
 }
 
 /** 算一份消息台:读存档、配盘面、打标签(后台常备和现算共用这一份)。`pending` = 后台正在取第一轮,存档空着不等于今天没有快讯 */
-export async function buildDesk(ctx: ServiceContext, day: string, today: string, status: Status | null, notes: string[], signal: AbortSignal, pending = false): Promise<NewsDesk> {
+export async function buildDesk(ctx: ServiceContext, day: string, today: string, status: Status | null, notes: string[], signal: AbortSignal, pending = false, elsewhere = false): Promise<NewsDesk> {
   const items = readArchive(ctx, day).slice(0, 400);
   if (!items.length) notes.push(pending ? "今天的消息正在整理，整理好就补上" : day === today ? "今天还没有存到快讯" : "这天没有快讯存档：只存工作台开着时取到的快讯");
-  const market = await marketOf(ctx, day, signal);
+  const market = await marketOf(ctx, day, signal, elsewhere);
   notes.push(...market.notes);
   if (day === today && !market.quotes.size && ["morning", "afternoon", "auction", "closing_auction"].includes(phaseOf(new Date()))) notes.push("全市场扫描没在跑，个股涨跌这次不显示（打开盯盘的持续监测后会有）");
   const dict = dictOf(ctx, day, market);
@@ -344,7 +348,9 @@ export async function newsDesk(ctx: ServiceContext, query: Record<string, string
       catch (e) { if (signal.aborted) throw e; missed(e instanceof Error ? e.message : "未知原因"); }
     }
   }
-  const view = await buildDesk(ctx, day, today, status, notes, signal, pending);
+  // 当天的盘面由后台取数循环配(双进程形态里它刚起来、还没拿到锁的那几秒也算)
+  const elsewhere = day === today && query.refresh !== "1" && (backgroundInSeparateProcess() || newsLoopRunning(ctx, Date.now()));
+  const view = await buildDesk(ctx, day, today, status, notes, signal, pending, elsewhere);
   // 涨停池、题材还在后台取的那份不留:页面过几秒再来就该是齐的
   if (day !== today && !view.notes.some((n) => n.includes(STILL_FETCHING))) {
     pastDesk.set(pastKey(ctx, day), { at: Date.now(), view });

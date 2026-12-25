@@ -15,7 +15,7 @@ import { Num } from "@/components/ui/Num";
 import { Panel } from "@/components/ui/Panel";
 import { usePalette } from "@/components/ui/chartPalette";
 import { cn } from "@/lib/utils";
-import { historyReading, useReviewHistory } from "../review/useReviewExtras";
+import { historyReading, RECENT_DAYS, useReviewHistory } from "../review/useReviewExtras";
 import { weekdayOf } from "./ReviewBoard";
 import { ladderStats, sealedText } from "./LiveTab";
 import { BandCell } from "./LiveNames";
@@ -102,9 +102,12 @@ export function PathChart({ r, onDetail }: { r: IntradayResult | null; onDetail?
   );
 }
 
-/** 盘前：昨日复盘五个数（情绪历史里那一天的读数） */
-export function YesterdaySummary({ day }: { day: string | null }) {
-  const h = useReviewHistory(day);
+/**
+ * 盘前：昨日复盘五个数（情绪历史里那一天的读数）。`hold`：此刻情绪头一次还在取，先不去要 ——
+ * 往日的涨停池和它排的是同一条取数队，刚启动时抢在前面，指标带要多空等二十秒
+ */
+export function YesterdaySummary({ day, hold = false }: { day: string | null; hold?: boolean }) {
+  const h = useReviewHistory(hold ? null : day, RECENT_DAYS);
   const read = (k: string) => historyReading(h.value, day, k);
   const zt = read("limit_up"), top = read("highest_board"), br = read("broken_rate"), me = read("money_effect"), p12 = read("promotion_1to2");
   const cells = [
@@ -149,7 +152,7 @@ export function PlanList({ r }: { r: IntradayResult | null }) {
 
 /** 昨日梯队（按板位分组的名单；盘前没有当日行情，只列名字） */
 export function LadderNames({ v, sortByPct }: { v: WatchView | null; sortByPct?: boolean }) {
-  if (!v) return <Panel title="昨日梯队"><DataState loading rows={4} /></Panel>;
+  if (!v || (v.preparing && !v.ladder)) return <Panel title="昨日梯队"><DataState loading rows={4} /></Panel>;
   if (!v.ladder) return <Panel title="昨日梯队"><DataState status="empty" emptyText="昨日梯队这次没取到。" /></Panel>;
   const groups = new Map<number, LadderWatchRow[]>();
   for (const row of v.ladder.rows) groups.set(row.boards, [...(groups.get(row.boards) ?? []), row]);
@@ -177,7 +180,7 @@ export function AuctionTop({ v }: { v: WatchView | null }) {
   const rows = (v?.ladder?.rows ?? []).filter(r => r.today && r.pct != null).sort((a, b) => b.pct! - a.pct!).slice(0, 10);
   return (
     <Panel title="竞价最强 10 只" meta="昨日涨停股 · 按此刻涨幅" dense>
-      {!v ? <div className="p-3"><DataState loading rows={5} /></div> : !rows.length ? <p className="p-3 text-body text-3">竞价行情还没取到。</p> : (
+      {!v || (v.preparing && !v.ladder) ? <div className="p-3"><DataState loading rows={5} /></div> : !rows.length ? <p className="p-3 text-body text-3">竞价行情还没取到。</p> : (
         <ol className="divide-y divide-line">{rows.map((r, i) => <li key={r.code} className="flex h-9 items-center gap-3 px-3 text-body">
           <span className="num w-4 text-caption text-3">{i + 1}</span>
           <MarketBadge kind="board" n={r.boards} />

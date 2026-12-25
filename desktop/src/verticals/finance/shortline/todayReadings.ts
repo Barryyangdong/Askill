@@ -64,6 +64,8 @@ export interface NowReading {
   names?: LiveNameSet | null;
   /** 「此刻」那份取到的时刻（13:49）；用的是时点快照时没有 */
   at?: string | null;
+  /** 头一次还在取：该有数、还没到，也没报过没取到 */
+  pending?: boolean;
 }
 
 /** 盘中约 20 秒一取：隔了这么多交易分钟还是同一份，就是后来一直没取到，不能再叫「此刻」 */
@@ -94,10 +96,11 @@ export function nowReading(v: WatchView | null, r: IntradayResult | null): NowRe
     : v.trading_day === false || v.phase === "weekend" ? "今天休市"
     : v.phase === "pre_open" || v.phase === "auction" ? "开盘后出数"
     : ln?.reason ?? "取数中";
+  const pending = !!v && !live && v.trading_day !== false && !["weekend", "pre_open", "auction"].includes(v.phase) && !ln?.reason;
   const c = ladderCohort(v?.ladder?.rows);
   const median = c ? c.median : num(snap?.cohort?.median);
   const up_rate = c ? c.up_rate : num(snap?.cohort?.up_rate);
-  return { live, label, stale, median, up_rate, names: (useNow && ln?.names) || null, at: nowAt || null };
+  return { live, label, stale, median, up_rate, names: (useNow && ln?.names) || null, at: nowAt || null, pending };
 }
 
 export const TODAY_HERO_RULE = "全市场涨停、炸板、跌停家数和最高板取此刻的盘中情绪（东财涨停、炸板、跌停池，不含 ST，约 20 秒一取；比它新的时点快照优先）；昨日涨停股今天的中位涨幅和红盘比例按逐只实时报价算。盘前写昨日复盘日和验证条件数。";

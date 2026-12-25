@@ -201,7 +201,7 @@ export function LiveLadder({ v }: { v: WatchView | null }) {
   const layout = useMemo(() => rows && session ? liveLadderLayout(rows, session) : null, [rows, session]);
   const title = "实时连板天梯";
   const tip = <BoardTip label={title + "的口径"}>{ladderCaliber(layout, v)}</BoardTip>;
-  if (!v) return <Panel title={title}><DataState loading skeleton="chart" /></Panel>;
+  if (!v || (v.preparing && !v.ladder)) return <Panel title={title}><DataState loading skeleton="chart" /></Panel>;
   if (!v.ladder) return <Panel title={title} actions={tip}><DataState status="empty" emptyText="昨日梯队这次没取到。" /></Panel>;
   if (!session || !layout) return <Panel title={title} actions={tip}><DataState status="empty" emptyText="无法核对梯队与行情日期，暂不显示。" /></Panel>;
   if (!layout.total) {

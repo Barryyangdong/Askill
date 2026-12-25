@@ -24,6 +24,7 @@ import { fetchEndpoint, ServiceError, type PageResult, type ServiceContext } fro
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
 import { LABELS_VERSION, readDaily, type DragonRow } from "./dragon_review.ts";
 import { TODAY_FRESH_MS, finalFrom, inHand, pastDay, pastDayRead, resetDossierDays, todayInput } from "./dossier_days.ts";
+import { poolsRedoneAt } from "./pool_marks.ts";
 import { readArchiveSaved } from "../review_archive.ts";
 import { tradeWindow, validDate } from "./history.ts";
 import { LINE_DAYS, linesOf, type DayLines, type NoLines } from "./theme_line_day.ts";
@@ -392,10 +393,11 @@ export interface PublicDossier { value: StockDossier; complete: boolean; at: num
  * 公共档案(只含全市场异动)能不能直接用:
  * - 齐了(所看那天的涨停池、涨停原因、龙虎榜都有)且是那天涨停池定稿(17:00)后算的 —— 一直能用;
  *   收盘后、定稿前算的不行:涨停池这段时间还会变(见 settle_clock.ts 的 POOL_FINAL_HM),冻住就一直是定稿前的名单;
+ *   哪天的涨停名单后来换过(pool_marks.ts),换之前算的也不行:一份档案带着近 20 天的涨停;
  * - 不齐或定稿前算的 —— 盘中 1 分钟、其余 10 分钟内能用(龙虎榜傍晚才出,涨停原因偶尔没取到,过一阵再算)。
  */
 export function dossierUsable(f: { at: number; complete: boolean; value: { date: string } }, today: string, now: Date, root: string): boolean {
-  if (f.complete && f.at >= finalFrom("ladder", f.value.date)) return true;
+  if (f.complete && f.at >= Math.max(finalFrom(root, "ladder", f.value.date), poolsRedoneAt(root))) return true;
   const ttl = f.value.date < today || !inSession(now, root) ? SETTLED_TTL_MS : TODAY_TTL_MS;
   return now.getTime() - f.at >= -60_000 && now.getTime() - f.at < ttl;
 }
@@ -429,7 +431,7 @@ export async function dossierPublic(ctx: ServiceContext, symbol: string, win: { 
     const assembled = assembleDossier({ symbol, date, window, ladders, dragon, alerts, gaps, poolsAt: ins.poolsAt, now });
     // 齐了 = 都取到了,而且所看那天的涨停池是定稿后存下的(定稿前的那份之后还会换)
     const day0 = ladders[ladders.length - 1], at0 = ins.poolsAt.ladder;
-    const complete = !stale && !!day0 && goodLadder(day0) && settledDragon(dragon[dragon.length - 1]) && at0 !== null && at0 >= finalFrom("ladder", date);
+    const complete = !stale && !!day0 && goodLadder(day0) && settledDragon(dragon[dragon.length - 1]) && at0 !== null && at0 >= finalFrom(root, "ladder", date);
     // 用了几分钟前的今天读数、或有正在补的:标 stale(页面一两秒后再要),不记、不写缓存区 —— 下一次再拼一遍(读数都在内存里,很快),
     // 后台补到新的以后就是新的
     const value = stale ? { ...assembled, stale: true } : assembled;

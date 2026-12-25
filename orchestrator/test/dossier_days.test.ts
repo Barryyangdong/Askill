@@ -142,7 +142,7 @@ test("当天定稿前存下的涨停池,第二天不当定稿用:页面先看手
     await tick(); await tick();
     const second = await inHand(root, "ladder", day, today, { load: settled, good: isOk }, next + 1000);
     assert.deepEqual([second.value, second.pending], [{ ok: true, n: 6 }, false]);
-    assert.ok(second.at! >= finalFrom("ladder", day), "换上的那份是定稿后存的");
+    assert.ok(second.at! >= finalFrom(root, "ladder", day), "换上的那份是定稿后存的");
     assert.equal(calls, 1, "换上定稿的以后不再取");
     resetDossierDays();
     assert.deepEqual(await pastDay(root, "ladder", day, settled, isOk, next + 3000), { ok: true, n: 6 }, "定稿的那份存了盘");
@@ -169,13 +169,33 @@ test("定稿的那份取不到:页面留着手上的、时刻照实说;别的进
       "没取到不拿「没取到」盖掉手上的;还是定稿前那份,时刻照实说;刚试过,这会儿不再取");
     assert.equal(calls, 1);
     // 17:00 整点前后才存下的,可能是定稿前就开始取的:也不算定稿
-    assert.equal(finalFrom("ladder", day), bj("2026-12-10T17:02:00"));
+    assert.equal(finalFrom(root, "ladder", day), bj("2026-12-10T17:02:00"));
     // 盘后预算(另一个进程)把定稿的存了盘:重启后直接读它,不去取
     put(root, "ladder", day, bj("2026-12-10T18:05:00"), { ok: true, n: 4 });
     resetDossierDays();
     assert.deepEqual(await pastDayRead(root, "ladder", day, failing as () => Promise<{ ok: boolean; n?: number }>, isOk, next), { value: { ok: true, n: 4 }, at: bj("2026-12-10T18:05:00") });
     assert.equal(calls, 1);
   } finally { resetDossierDays(); resetRefresh(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("那天的涨停名单后来换过、复盘跟着重算好了:之前存下的不再当定论,重取一次;别的日子、龙虎榜不受影响", async () => {
+  const root = tmp();
+  const day = "2026-12-10", other = "2026-12-09";
+  const load = async () => ({ ok: true as const, n: 62 });
+  const redone = (d8: string, at: string) => { const dir = path.join(root, "shortline", "day-pools", "redone"); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, d8), at); fs.utimesSync(dir, new Date(at), new Date(at)); };
+  try {
+    for (const d of [day, other]) put(root, "ladder", d, bj(`${d}T18:00:00`), { ok: true, n: 64 });
+    put(root, `dragon-seats${LABELS_VERSION}`, day, bj("2026-12-10T19:00:00"), { ok: true, n: 1 });
+    assert.equal((await pastDay(root, "ladder", day, load, isOk, bj("2026-12-25T20:00:00"))).n, 64);
+    redone("20261210", "2026-12-25T13:00:00.000Z");   // 北京 21:00
+    assert.equal((await pastDay(root, "ladder", day, load, isOk, bj("2026-12-25T21:05:00"))).n, 62, "内存里那份也作废");
+    resetDossierDays();
+    assert.equal((await pastDay(root, "ladder", day, async () => ({ ok: true as const, n: 0 }), isOk, bj("2026-12-25T21:10:00"))).n, 62, "重取的存了盘");
+    assert.equal((await pastDay(root, "ladder", other, load, isOk, bj("2026-12-25T21:05:00"))).n, 64);
+    assert.equal((await pastDay(root, "dragon", day, load, isOk, bj("2026-12-25T21:05:00"))).n, 1);
+    redone("20261209", "2026-12-25T13:30:00.000Z");
+    assert.equal((await pastDay(root, "ladder", other, load, isOk, bj("2026-12-25T21:40:00"))).n, 62, "又多了一天,马上看得到");
+  } finally { resetDossierDays(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test("手上没有、从本机现成的里借:用它真的存下的时刻,定稿后的才当定论", async () => {

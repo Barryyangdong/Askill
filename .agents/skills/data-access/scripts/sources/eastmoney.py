@@ -575,12 +575,22 @@ def _now_sh() -> datetime:
     return datetime.now(TZ_SH)
 
 
-# 🔴 东财池子偶尔回一份缺行的名单(12-09 实测 2026-12-04 涨停池连取 12 次,3 次回 33 只、9 次回 37 只;
-#    短的那份每次都是全名单的子集)。缺行的那份要是被存成收盘定稿,这一天的涨停家数、梯队、晋级就永远少算。
-#    已收盘的日子取 _SETTLED_TRIES 次合并(按代码取并集:只会把漏掉的补回来,不会凭空多出票);
-#    盘中只取一次(盯盘几秒一轮,取三次会被限速;少的那几只下一轮就回来了)。
-_SETTLED_TRIES = 3
+# 🔴 东财这几张池子每台服务器各存各的一份,往日的有的存坏了、有的停在更早的一刻(2026-12-25 实测,十几台服务器问了 200 次):
+#  1. 存坏的(「排序途中」存下的):行数不变,但有的票出现两遍、有的票不见了,还有行是两只票拼起来的 —— 代码是这只的,
+#     名称、成交额、首封时间是那只的,甚至拼出不存在的代码。只见于往日的涨停池;2026-12-10 那天十台里六台是坏的。
+#     一台一个坏法:拼错的行只有它自己这么说,没坏的行和别的台一字不差。
+#     原来是按代码去重、几份并在一起:漏掉的补回来了,拼错的行也一起并了进来。
+#  2. 停在更早一刻的:2026-12-09 好当家(600467)15:00:00 收盘那一下回封,一个机房记上了(最后封板 15:00:00、开板 8 次),
+#     另一个停在 14:54:15、7 次,两种都有好几台给。
+# ⇒ 往日的逐行核对:同一行至少两台给得一字不差才收,收齐了(只数和两台以上说的一样)为止;
+#   两种说法都有两台给的,留最后封板时间晚的那行。只有一台这么说的不要。
+#   当天的还没见过存坏的,各台收盘后也还在变,不要求一字不差:收盘后取 _SETTLED_READS 份合在一起,盘中只取一份
+#   (下一轮就更新了);看得出存坏的整份丢掉重取。
+_SETTLED_READS = 3
 _SETTLED_AFTER = "15:05"
+_PAST_DOUBT_READS = 6   # 往日的已经收齐,但一直只碰上一台、或有一台说得更新:最多再问到这么多次,看有没有第二台也这么说
+_PAST_READS_MAX = 14    # 往日的没收齐时最多问这么多次(拿存下的样本回放:平常 3 次就够,最差的 2026-12-10 多半 3–6 次)
+_SCRAMBLED_MAX = 6      # 当天的最多丢这么多份
 
 
 def _settled_day(date: str) -> bool:
@@ -625,17 +635,107 @@ class PoolNotYet(RuntimeError):
     """这一天的池子上游还没有(还没开盘、非交易日、数据还没出):不是故障,也不该去找候补。"""
 
 
+class PoolScrambled(RuntimeError):
+    """回来的份份都是存坏的,或者几台服务器给的对不上:这一次没取到,接口本身没坏。"""
+
+
+def scrambled(pool: list) -> str:
+    """这份池子是不是存坏的(见 _SETTLED_READS 上面的说明)→ 一句哪里不对;看不出 → 空串。
+    三样都不会天然出现:同一只票两行;两只票同名;两只票的成交额和流通市值一分不差。"""
+    codes: set[str] = set()
+    names: dict[Any, str] = {}
+    sums: dict[Any, str] = {}
+    for p in pool:
+        code = str(p.get("c") or "").strip().zfill(6)
+        if code in codes:
+            return f"{code} 出现了两遍"
+        codes.add(code)
+        amount = (p["amount"], p["ltsz"]) if p.get("amount") and p.get("ltsz") else None
+        for label, seen, key in (("名称", names, p.get("n") or None), ("成交额", sums, amount)):
+            if key is None:
+                continue
+            if key in seen:
+                return f"{seen[key]} 和 {code} 的{label}一样"
+            seen[key] = code
+    return ""
+
+
+def _voted(copies: list[tuple[Any, list[dict]]]) -> tuple[list[dict], int, bool]:
+    """`copies` = (哪台服务器, 名单)。→ (至少两台给得一字不差的那些行, 还差几只, 要不要再问几次)。
+    一共几只也听两台以上的。只碰上一台、或回的里面没写是哪台时,按问了几次算。"""
+    by_server = len({server for server, _ in copies}) > 1
+    rows: dict[str, tuple[dict, set]] = {}
+    sizes: dict[int, set] = {}
+    # 重复最少的那份排前面:首封时间一样的几只,先后照它的
+    for i, (server, pool) in enumerate(sorted(copies, key=lambda c: len(c[1]) - len({p.get("c") for p in c[1]}))):
+        who = server if by_server else i
+        sizes.setdefault(len(pool), set()).add(who)
+        for p in pool:
+            rows.setdefault(json.dumps(p, sort_keys=True), (p, set()))[1].add(who)
+    sure = _latest_rows([[p for p, who in rows.values() if len(who) > 1]])
+    size = max((n for n, who in sizes.items() if len(who) > 1), default=max(sizes))
+    # 有一台说得更新:多出几只,或者同一只(名称、首封时间都对得上,拼错的行多半对不上)最后封板更晚
+    had = {(p.get("c"), p.get("n"), p.get("fbt")): _seal_at(p) for p in sure}
+    newer = max(sizes) > size or any(_seal_at(p) > had.get((p.get("c"), p.get("n"), p.get("fbt")), float("inf")) for p, _ in rows.values())
+    return sure, size - len(sure), newer or not by_server
+
+
 def fetch_pool(endpoint: str, sort: str, date: str) -> list[dict]:
-    """东财某天某一池的原文行:收盘后取 _SETTLED_TRIES 次按代码合并,盘中取一次。只管东财,核对 / 候补 / 存档在 limit_pools.py。"""
-    if not _settled_day(date):
-        return _em_zt_api_once(endpoint, sort, date)
-    merged: list = []
-    for _ in range(_SETTLED_TRIES):
-        merged.extend(_em_zt_api_once(endpoint, sort, date))
-    return _dedupe_pool(merged)
+    """东财某天某一池的原文行(见 _SETTLED_READS 上面的说明)。只管东财,核对 / 候补 / 存档在 limit_pools.py。"""
+    copies: list[tuple[Any, list[dict]]] = []
+    if str(date).replace("-", "") < _now_sh().strftime("%Y%m%d"):
+        short, doubt = 1, True
+        while len(copies) < (_PAST_READS_MAX if short > 0 else _PAST_DOUBT_READS if doubt else _SETTLED_READS):
+            copies.append(_em_zt_api_once(endpoint, sort, date))
+            rows, short, doubt = _voted(copies)
+        if short > 0:
+            raise PoolScrambled(f"东财{endpoint}问了 {len(copies)} 次,有 {short} 只几台服务器给的对不上")
+        wrong = scrambled(rows)
+        if wrong:
+            raise PoolScrambled(f"东财{endpoint}问了 {len(copies)} 次,几台服务器给的都是乱的({wrong})")
+        return _in_order(rows, sort)
+    want, bad = _SETTLED_READS if _settled_day(date) else 1, 0
+    while len(copies) < want and bad < _SCRAMBLED_MAX:
+        server, pool = _em_zt_api_once(endpoint, sort, date)
+        wrong = scrambled(pool)
+        if wrong:
+            bad += 1
+        else:
+            copies.append((server, pool))
+    if not copies:
+        raise PoolScrambled(f"东财{endpoint}连着 {bad} 次回的名单都是乱的({wrong})")
+    return _in_order(_latest_rows([pool for _, pool in copies]), sort)
 
 
-def _em_zt_api_once(endpoint: str, sort: str, date: str) -> list[dict]:
+def _in_order(rows: list[dict], sort: str) -> list[dict]:
+    """几份拼起来以后照东财的排法重排(`sort` 如 fbt:asc);一样的不动。"""
+    field, _, way = sort.partition(":")
+    return sorted(rows, key=lambda p: v if isinstance(v := p.get(field), (int, float)) else 0, reverse=way == "desc")
+
+
+def _latest_rows(pools: list[list[dict]]) -> list[dict]:
+    """几份名单合成一份:同一只票留最后封板时间晚的那行(按首次出现的位置)。"""
+    out: dict[str, dict] = {}
+    for pool in pools:
+        for p in pool:
+            code = str(p.get("c") or "").strip().zfill(6)
+            had = out.get(code)
+            if had is None or _seal_at(p) > _seal_at(had):
+                out[code] = p
+    return list(out.values())
+
+
+def _seal_at(p: dict) -> int:
+    v = p.get("lbt")
+    if v is None:
+        v = p.get("yfbt")
+    try:
+        return int(v or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _em_zt_api_once(endpoint: str, sort: str, date: str) -> tuple[Any, list[dict]]:
     # 🔴 开盘前上游什么时候把 qdate 切到今天没实测过:要是先切日期、池子还没清,下面的 qdate 核对拦不住昨天的池子。
     #    09:25 之前当天的池子必然是空的,直接报还没开盘(请求也不发)。
     now = _now_sh()
@@ -659,32 +759,7 @@ def _em_zt_api_once(endpoint: str, sort: str, date: str) -> list[dict]:
     pool = data.get("pool")
     if pool is not None and not isinstance(pool, list):
         raise RuntimeError(f"东财{endpoint}返回格式不对(pool 不是列表)")
-    return _dedupe_pool(pool or [])
-
-
-def _dedupe_pool(pool: list) -> list:
-    """同一只票在池子里出现不止一次时只留一行(按首次出现的位置)。
-    🔴 东财池子偶尔把同一只回两行(12-08 用户实测 2026-12-07 涨停池里 000521 两行):不去重,涨停家数多算一只,
-    昨日梯队还会因为「名单有重复」整份拒收。两行不一样时留最后封板时间晚的那行(上游后更新的状态)。"""
-    out: dict[str, Any] = {}
-    for p in pool:
-        if not isinstance(p, dict):
-            continue
-        code = str(p.get("c") or "").strip().zfill(6)
-        had = out.get(code)
-        if had is None or _seal_at(p) > _seal_at(had):
-            out[code] = p
-    return list(out.values())
-
-
-def _seal_at(p: dict) -> int:
-    v = p.get("lbt")
-    if v is None:
-        v = p.get("yfbt")
-    try:
-        return int(v or 0)
-    except (TypeError, ValueError):
-        return 0
+    return d.get("svr"), [p for p in pool or [] if isinstance(p, dict)]
 
 
 def _zt_stat(p: dict) -> Optional[str]:

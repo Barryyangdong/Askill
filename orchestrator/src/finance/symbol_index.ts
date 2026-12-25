@@ -22,7 +22,7 @@ import path from "node:path";
 import { backgroundInSeparateProcess, registerBackgroundService } from "../background_services.ts";
 import type { ServiceContext } from "../service.ts";
 import { registerView } from "../views.ts";
-import { fetchInventory, marketInventory, marketQuotes } from "./shortline/market_scan.ts";
+import { fetchInventory, marketInventory, marketQuotes, marketScanDone } from "./shortline/market_scan.ts";
 import { writePrivateJson } from "./shortline/monitor_state.ts";
 import { cachedNames } from "./shortline/stock_cache.ts";
 
@@ -251,6 +251,9 @@ registerBackgroundService("finance-symbol-index", (ctx) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const loop = async () => {
     try {
+      // 第一次启动:全市场扫描正在取同一份 A 股名单,等它取完直接用,不再从头取五十多页
+      await marketScanDone(ctx);
+      if (closed) return;
       await refreshSymbolIndex(ctx, AbortSignal.any([controller.signal, AbortSignal.timeout(180_000)]));
       if (!closed) publishSymbolIndex(ctx);
     } catch { /* 下一趟再试 */ }

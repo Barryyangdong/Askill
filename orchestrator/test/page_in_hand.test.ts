@@ -13,6 +13,7 @@ import { abnormalWatch } from "../src/finance/abnormal.ts";
 import { earningsBrief } from "../src/finance/earnings_brief.ts";
 import { handFetch, isFetching, resetHand } from "../src/finance/hand_fetch.ts";
 import { journalExcursion } from "../src/finance/journal/view.ts";
+import { marketOf } from "../src/finance/news/desk.ts";
 import { archived, archiveFile } from "../src/finance/review_archive.ts";
 import { resetBehind } from "../src/finance/shortline/behind.ts";
 import { reviewBoardMetrics, resetBoardMetricMisses } from "../src/finance/shortline/board_review.ts";
@@ -56,6 +57,31 @@ async function settled<T>(view: () => Promise<T>): Promise<T> {
 const TRADING = (() => { const out: string[] = []; for (let t = Date.parse(DAY); out.length < 25; t -= 86_400_000) { const d = new Date(t), s = d.toISOString().slice(0, 10); if (d.getUTCDay() % 6 && !(s >= "2026-10-01" && s <= "2026-10-07")) out.unshift(s); } return out; })();
 const knownDays = (ctx: FakeCtx) => writeStockCache(ctx, null, "index-days", TRADING, Date.parse("2026-10-09T15:10:00+08:00"));
 const daily = (n: number) => ({ status: "ok", extra: { settled: true }, evidence: [{ field: "limit_up_count", value: n }, { field: "ladder_highest", value: 5 }, { field: "broken_rate", value: 0.2 }, { field: "money_effect_median_ret", value: 1.5 }] });
+
+test("后台进程自己会取的那几份:页面这边只读手上的,没有就说正在取,不另取一遍;有旧的先给旧的", async () => {
+  await run(async (ctx) => {
+    const req = { endpoint: "tx_quotes_batch", args: { codes: ["sh600519"] } };
+    ctx.set({ reply: { tx_quotes_batch: { status: "ok", evidence: [{ field: "last_price", value: 1 }] } } });
+    const none = await page(() => handFetch(ctx, req, { elsewhere: true }).then(() => null, (e: unknown) => e));
+    assert.ok(isFetching(none.value) && none.stale, "过几秒再来");
+    assert.deepEqual(ctx.calls(), []);
+    await handFetch(ctx, req);
+    await new Promise((r) => setTimeout(r, 20));
+    const n = ctx.calls().length;
+    const aged = await page(() => handFetch(ctx, { ...req, consistency: { mode: "prefer_cache", max_age_ms: 1 } }, { elsewhere: true }));
+    assert.deepEqual([aged.value.stale, aged.stale], [true, true]);
+
+    // 消息台配当天盘面(涨停池、近 5 个交易日的涨停名单)也是这么读的
+    knownDays(ctx);
+    const market = await page(() => marketOf(ctx, DAY, sig, true));
+    assert.ok(market.value.notes.some((x) => x.includes("涨停池正在取")), market.value.notes.join("|"));
+    assert.ok(market.stale);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(ctx.calls().length, n, "一次都没去取");
+    await page(() => marketOf(ctx, DAY, sig));
+    await until(() => ctx.calls().some((c) => c.ep === "em_zt_pool"), "没有后台进程时自己取");
+  });
+});
 
 test("handFetch:没有就说正在取,取到就给;旧的先顶着并标出来;补不到给旧的加原因;不在页面请求里的照旧等", async () => {
   await run(async (ctx) => {
@@ -115,6 +141,18 @@ test("情绪历史、近 5 天、样本、结构:更早的日子写明哪几天�
     assert.doesNotMatch(done.gaps.join("|"), /正在/);
     await page(() => saves(ctx, q, sig));
     assert.equal(fs.existsSync(file), true, "补完以后才存");
+  });
+});
+
+test("情绪历史从最近的一天取起:手上一天都没有时,「较昨日」和昨日复盘要的先到;页面拿到的照旧从早到晚", async () => {
+  await run(async (ctx) => {
+    knownDays(ctx);
+    ctx.set({ reply: Object.fromEntries(WEEK.map((d, i) => [`cn_shortline_daily|${d}`, daily(40 + i)])) });
+    const r = await shortlineHistory(ctx, { date: DAY, days: "5" }, sig, NOW);
+    assert.deepEqual(r.series.map((s) => [s.date, s.values.limit_up]), WEEK.map((d, i) => [d, 40 + i]));
+    const asked = ctx.calls().filter((c) => c.ep === "cn_shortline_daily").map((c) => String((c.args as { date?: string }).date));
+    assert.deepEqual([...asked].sort(), WEEK);
+    assert.ok(asked.indexOf(WEEK[0]!) > asked.indexOf(DAY), asked.join(","));
   });
 });
 

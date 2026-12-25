@@ -368,6 +368,8 @@ export class PyWorkerPool {
   }
 
   #onStdout(w: Worker, chunk: Buffer): void {
+    // 已经在停它了:这时候才到的话没人要(还没起好就关了的,「起好了」那一句才到),不当协议错误
+    if (w.stopping) return;
     let start = 0;
     for (;;) {
       const nl = chunk.indexOf(10, start);
@@ -459,7 +461,8 @@ export class PyWorkerPool {
     if (job.ranLow) this.#lastLowAt = job.startedAt;
     this.#setRef(w, true);
     const env = envDelta(w.spawnEnv, job.env);
-    const line = JSON.stringify({ ...job.request, id: job.id, ...(env ? { env } : {}) }) + "\n";
+    // 当场要的带上记号:取数脚本在各进程共用的限速队里也让它排前面(common.py 的 _em_take_turn)
+    const line = JSON.stringify({ ...job.request, id: job.id, ...(job.ranNow ? { urgent: true } : {}), ...(env ? { env } : {}) }) + "\n";
     w.child.stdin?.write(line);
     job.onStart?.();
   }

@@ -18,6 +18,7 @@ import { LiveFeedbackPanel } from "../LiveFeedbackPanel";
 import { TodayStatusBar } from "../LiveTab";
 import { AuctionTop, ClosedProgress, LadderNames, LiveBand, PathChart, PlanList, YesterdaySummary } from "../TodayDesk";
 import { todayPanelMeta, type WatchPanelIcon } from "../todayBoard";
+import { nowReading } from "../todayReadings";
 import { ReplayUnsupported, replaySupport, useWatchData, type WatchData } from "./WatchData";
 import { KlinePanel, MinutePanel } from "./ChartPanels";
 import { GatePanel, PlanLivePanel, PositionsPanel, WatchStocksPanel } from "./DeskPanels";
@@ -50,9 +51,13 @@ function waiting(d: WatchData, title: string): ReactNode {
 const prevDay = (d: WatchData): string | null =>
   d.poll.data?.ladder?.sample_date ?? d.r?.auction?.prev_date ?? d.r?.slots.find(s => s.snapshot)?.snapshot?.prev_date ?? d.r?.checks?.set_date ?? null;
 
+/** 头一次的盘中读数还没到：第一次轮询没回来（页面比后台先开、刚重启），或回来了、此刻情绪还在取 */
+const firstReadPending = (d: WatchData): boolean =>
+  d.mode === "live" && (!d.poll.data || Boolean(nowReading(d.poll.data, d.r).pending));
+
 /** 面板 id → 画法。新面板在这里加一行 */
 export const PANEL_VIEWS: Record<string, View> = {
-  yesterday: d => <YesterdaySummary day={prevDay(d)} />,
+  yesterday: d => <YesterdaySummary day={prevDay(d)} hold={firstReadPending(d)} />,
   plan: d => (d.r || d.intraday.state === "loading" ? <PlanList r={d.r} /> : waiting(d, "验证条件")),
   auction: d => (d.r ? <Auction snap={d.r.auction} reason={d.r.auction_reason} basisLabel={d.r.basis_labels.open} /> : waiting(d, "昨日涨停股 · 竞价强弱")),
   auctionTop: d => <AuctionTop v={d.poll.data} />,

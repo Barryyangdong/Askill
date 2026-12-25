@@ -70,6 +70,8 @@ export interface VolumeRead {
   bj_amount_yuan: number | null;
   prev_date: string | null;
   prev_full_yuan: number | null;
+  /** 昨日全天那份头一次还在取(不是没取到) */
+  prev_pending?: true;
   /** 昨日上证指数截至同一时刻的成交额占它全天的比例 */
   progress: number | null;
   progress_clock: string | null;
@@ -200,10 +202,10 @@ function minuteAfter(hm: string): string {
 
 export function volumeRead(v: {
   amount: number | null; bj: number | null; prevDate: string | null; prevFull: number | null;
-  progress: { ratio: number; clock: string } | null; progressReason: string | null; closed: boolean;
+  progress: { ratio: number; clock: string } | null; progressReason: string | null; closed: boolean; prevPending?: boolean;
 }): VolumeRead {
   const base: VolumeRead = {
-    amount_yuan: v.amount, bj_amount_yuan: v.bj, prev_date: v.prevDate, prev_full_yuan: v.prevFull,
+    amount_yuan: v.amount, bj_amount_yuan: v.bj, prev_date: v.prevDate, prev_full_yuan: v.prevFull, ...(v.prevPending ? { prev_pending: true as const } : {}),
     progress: null, progress_clock: null, prev_same_time_yuan: null, projected_yuan: null, change_pct: null, closed: v.closed, reason: null,
   };
   const change = (now: number) => (v.prevFull !== null && v.prevFull > 0 ? roundTo((now / v.prevFull - 1) * 100, 1) : null);
@@ -214,7 +216,7 @@ export function volumeRead(v: {
   const out = { ...base, progress: roundTo(ratio, 4), progress_clock: clock, prev_same_time_yuan: v.prevFull === null ? null : Math.round(v.prevFull * ratio) };
   if (ratio < PROJECT_MIN_PROGRESS) return { ...out, reason: `开盘不久：昨日这时只成交了全天的 ${(ratio * 100).toFixed(1)}%，误差太大，先不推算` };
   const projected = Math.round(v.amount / ratio);
-  return { ...out, projected_yuan: projected, change_pct: change(projected), reason: v.prevFull === null ? "昨日全天成交额没取到，推算值没有对比" : null };
+  return { ...out, projected_yuan: projected, change_pct: change(projected), reason: v.prevFull !== null ? null : v.prevPending ? "昨日全天成交额正在取，取到就补上对比" : "昨日全天成交额没取到，推算值没有对比" };
 }
 
 // ---------------------------------------------------------------- 纯计算：题材涨停
@@ -762,7 +764,7 @@ export async function shortlineWatchBoard(ctx: ServiceContext, driveFetch: boole
       : prevDate && prevDate !== prevDay ? "昨日成交额和交易日历对不上，不推算" : st.minutes.reason ?? (st.minutes.inflight ? "昨日分时正在取" : "昨日分时没取到，不推算");
     breadth = {
       date: rawB.date, dist: rawB.dist, dist_reason: rawB.distReason,
-      volume: volumeRead({ amount: rawB.amount, bj: rawB.bj, prevDate, prevFull: prevDate ? trend!.get(prevDate)! : null, progress, progressReason, closed }),
+      volume: volumeRead({ amount: rawB.amount, bj: rawB.bj, prevDate, prevFull: prevDate ? trend!.get(prevDate)! : null, progress, progressReason, closed, prevPending: !trend && !st.trend.reason }),
       notes: [...rawB.notes, ...(!trend ? [st.trend.reason ? `昨日全天成交额${st.trend.reason}` : "昨日全天成交额正在取（约 20 秒）"] : [])],
     };
   }

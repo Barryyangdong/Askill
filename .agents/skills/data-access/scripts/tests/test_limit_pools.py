@@ -26,7 +26,7 @@ def _ts(day: str, hms: str) -> str:
 
 
 def _em_zt(code: str, boards: int = 1, name: str = "") -> dict:
-    return {"c": code, "n": name or f"股{code}", "p": 11000, "zdp": 10.0, "hs": 3.0, "amount": 1e8, "ltsz": 5e9, "fund": 2e7,
+    return {"c": code, "n": name or f"股{code}", "p": 11000, "zdp": 10.0, "hs": 3.0, "amount": 1e8 + int(code), "ltsz": 5e9, "fund": 2e7,
             "fbt": 93000, "lbt": 93000, "zbc": 0, "lbc": boards, "hybk": "甲", "zttj": {"days": boards, "ct": boards}}
 
 
@@ -109,8 +109,8 @@ class TestFinalCheck:
         pool = LP.get("zt", "2026-12-09")
         assert pool.final and pool.complete and pool.source == LP.EM and len(pool.rows) == 3, "北交所同花顺没有,不算对不上"
         doc = _saved("zt", "20261209")
-        assert doc["version"] == 2 and doc["source"] == LP.EM and doc["checked"]["result"] == "ok" and doc["checked"]["ths"] == 2
-        assert w.em_count("getTopicZTPool", "20261209") == 3, "收盘后取三次合并"
+        assert doc["version"] == 3 and doc["source"] == LP.EM and doc["checked"]["result"] == "ok" and doc["checked"]["ths"] == 2
+        assert w.em_count("getTopicZTPool", "20261209") == 3, "收盘后取三份合并"
 
     def test_em_short_is_not_final_and_rechecked_after_ten_minutes(self, w):
         full = [_em_zt(f"60000{i}") for i in range(4)]
@@ -166,7 +166,7 @@ class TestFinalCheck:
         assert ok.final, "600002 这天停牌不在昨日涨停池里,不算对不上"
         _forget()
         os.unlink(em.day_pool_file("getYesterdayZTPool", "20261209"))
-        w.em[("getYesterdayZTPool", "20261209")] = [yz, {**yz, "c": "600009"}]
+        w.em[("getYesterdayZTPool", "20261209")] = [yz, {**yz, "c": "600009", "n": "乙"}]
         bad = LP.get("yzt", "2026-12-09")
         assert not bad.final and not bad.complete and any("不在上一交易日的涨停池里" in n for n in bad.notes)
 
@@ -498,7 +498,7 @@ class TestSuspendedRows:
         path = em.day_pool_file("getTopicZTPool", "20261209")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
-            json.dump({"version": 2, "endpoint": "getTopicZTPool", "date": "20261209", "source": LP.EM, "pool": [_em_zt("600001"), self._halted("603360")]}, f)
+            json.dump({"version": 3, "endpoint": "getTopicZTPool", "date": "20261209", "source": LP.EM, "pool": [_em_zt("600001"), self._halted("603360")]}, f)
         pool = LP.read_saved("zt", "20261209")
         assert pool is not None and _codes(pool) == ["600001"] and pool.suspended == ("603360",)
 
@@ -530,3 +530,122 @@ class TestSuspendedRows:
     def test_real_rows_are_never_dropped(self, w):
         rows = [_em_zt("600001"), {**_em_zt("600002"), "zdp": -20.0}, {**_em_zt("600003"), "zdp": None, "amount": None}, {**_em_zt("600004"), "amount": 0}]
         assert LP._drop_suspended(rows) == (rows, ())
+
+
+class TestOldSavedPools:
+    """2026-12-25 以前按老办法存下的东财名单(第 2 版):存坏的那几份也并了进来,可能混着拼错的行。用到时重取,东财不给了的留着原来那份。"""
+
+    D8, DAY = "20261207", "2026-12-07"
+    CHECKED = {"by": LP.THS, "result": "ok", "at": "2026-12-07T17:05:00+08:00"}
+
+    def _put(self, kind: str, rows: list, **over) -> None:
+        path = em.day_pool_file(LP.KINDS[kind].em_endpoint, self.D8)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        doc = {"version": 2, "endpoint": LP.KINDS[kind].em_endpoint, "date": self.D8, "saved_at": "2026-12-07T17:05:00+08:00", "source": LP.EM,
+               "scope": "all", "missing_fields": [], "checked": self.CHECKED, "pool": rows, **over}
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(doc, f)
+
+    @staticmethod
+    def _fixed() -> list[str]:
+        root = os.path.join(em.day_pool_dir(), "fixed")
+        return sorted(os.listdir(root)) if os.path.isdir(root) else []
+
+    def test_wrong_rows_are_replaced_and_the_days_that_use_them_are_noted(self, w):
+        good = [_em_zt("600001"), _em_zt("600002")]
+        self._put("zt", [*good, {**good[0], "c": "000847"}])
+        w.em[("getTopicZTPool", self.D8)] = good
+        w.ths[("limit_up_pool", self.D8)] = [_ths(r["c"], self.DAY) for r in good]
+        pool = LP.get("zt", self.DAY)
+        assert pool.final and pool.rows == good
+        doc = _saved("zt", self.D8)
+        assert doc["version"] == 3 and doc["pool"] == good and doc["checked"]["result"] == "ok" and doc["saved_at"] > "2026-12-09"
+        assert self._fixed() == ["20261207", "20261208", "20261209"], "后两个交易日用到这天的名单,一起重算"
+        n = len(w.em_calls)
+        _forget()
+        assert LP.get("zt", self.DAY).how == "day_pool" and len(w.em_calls) == n, "换过以后直接读"
+
+    def test_days_after_today_are_not_noted(self, w):
+        w.now = datetime(2026, 12, 7, 20, 0, tzinfo=TZ)
+        self._put("zt", [_em_zt("600001"), _em_zt("000847")])
+        w.em[("getTopicZTPool", self.D8)] = [_em_zt("600001")]
+        w.ths[("limit_up_pool", self.D8)] = [_ths("600001", self.DAY)]
+        assert LP.get("zt", self.DAY).final and self._fixed() == ["20261207"]
+
+    def test_same_readings_keep_the_old_check(self, w):
+        """名单上的票没变:当时核对过的照旧算数,不再问同花顺。东财事后更正的股本、改的行业不算读数变了。"""
+        self._put("zt", [_em_zt("600001"), _em_zt("600002")])
+        w.em[("getTopicZTPool", self.D8)] = [_em_zt("600001"), {**_em_zt("600002"), "ltsz": 5.1e9, "hs": 2.9, "hybk": "乙"}]
+        w.ths[("limit_up_pool", self.D8)] = RuntimeError("同花顺挂了")
+        pool = LP.get("zt", self.DAY)
+        assert pool.final and pool.checked == self.CHECKED and not pool.notes and w.ths_calls == []
+        assert _saved("zt", self.D8)["version"] == 3 and _saved("zt", self.D8)["pool"][1]["hybk"] == "乙"
+        assert self._fixed() == []
+
+    def test_day_eastmoney_no_longer_serves_keeps_what_was_saved(self, w):
+        """过了保留期,东财几张池子都回空的、不报错:原来存的留着用,尤其不能把炸板、跌停换成「0 只」。"""
+        w.now = datetime(2026, 12, 28, 20, 0, tzinfo=TZ)
+        zt, zb, dt = [_em_zt("600001"), {**_em_zt("600001"), "c": "000847"}], [_em_zb("600002")], [_em_zt("600003")]
+        for kind, rows in (("zt", zt), ("zb", zb), ("dt", dt)):
+            self._put(kind, rows)
+        for kind, rows in (("dt", dt), ("zb", zb), ("zt", zt)):
+            pool = LP.get(kind, self.DAY)
+            assert pool.final and pool.complete and pool.rows == rows, kind
+            doc = _saved(kind, self.D8)
+            assert doc["version"] == 3 and doc["pool"] == rows and doc["saved_at"] == "2026-12-07T17:05:00+08:00", kind
+        assert any("拼错" in n and "600001 和 000847" in n for n in _saved("zt", self.D8)["notes"]) and "notes" not in _saved("zb", self.D8)
+        assert self._fixed() == [] and w.ths_calls == []
+        n = len(w.em_calls)
+        _forget()
+        assert LP.get("zb", self.DAY).how == "day_pool" and len(w.em_calls) == n, "定下来以后不再问"
+
+    @pytest.mark.parametrize("reply, cools", [(RuntimeError("连不上"), True), ([_em_zt("600001"), _em_zt("600001")], False)])
+    def test_miss_uses_the_old_copy_and_asks_again(self, w, reply, cools):
+        self._put("zt", [_em_zt("600001"), _em_zt("000847")])
+        w.em[("getTopicZTPool", self.D8)] = reply
+        pool = LP.get("zt", self.DAY)
+        assert pool.how == "old_rule" and pool.final and _codes(pool) == ["000847", "600001"], "比候补齐全,先用着"
+        assert _saved("zt", self.D8)["version"] == 2 and bool(LP.cooling(LP.EM)) is cools
+        w.em[("getTopicZTPool", self.D8)] = [_em_zt("600001")]
+        w.ths[("limit_up_pool", self.D8)] = [_ths("600001", self.DAY)]
+        assert LP.cached("zt", self.DAY) is pool, "一次取数里各处读同一份"
+        _forget()
+        assert _codes(LP.get("zt", self.DAY)) == ["600001"]
+
+    def test_first_version_has_no_source_and_was_never_checked(self, w):
+        self._put("zt", [_em_zt("600001")], version=1)
+        path = em.day_pool_file("getTopicZTPool", self.D8)
+        doc = json.load(open(path, encoding="utf-8"))
+        for f in ("source", "scope", "missing_fields", "checked"):
+            doc.pop(f)
+        json.dump(doc, open(path, "w", encoding="utf-8"))
+        w.em[("getTopicZTPool", self.D8)] = [_em_zt("600001")]
+        w.ths[("limit_up_pool", self.D8)] = [_ths("600001", self.DAY)]
+        pool = LP.get("zt", self.DAY)
+        assert pool.final and pool.checked["result"] == "ok" and self._fixed() == []
+
+    @pytest.mark.parametrize("source", [LP.THS, LP.LOCAL])
+    def test_other_sources_are_left_alone(self, w, source):
+        self._put("zt", [_em_zt("600001")], source=source)
+        assert LP.get("zt", self.DAY).how == "day_pool" and w.em_calls == []
+
+
+def test_empty_zb_of_a_day_eastmoney_no_longer_serves_is_not_zero(w):
+    """涨停池当时存了、炸板池没存,过了保留期再来取:东财回空的不是「0 家炸板」,改用同花顺。"""
+    w.em[("getTopicZTPool", "20261207")] = [_em_zt("600001")]
+    w.ths[("limit_up_pool", "20261207")] = [_ths("600001", "2026-12-07")]
+    assert LP.get("zt", "2026-12-07").final
+    w.now = datetime(2026, 12, 28, 20, 0, tzinfo=TZ)
+    w.em[("getTopicZTPool", "20261207")] = []
+    w.ths[("open_limit_pool", "20261207")] = [_ths("600002", "2026-12-07")]
+    _forget()
+    zb = LP.get("zb", "2026-12-07")
+    assert zb.source == LP.THS and _codes(zb) == ["600002"]
+
+
+def test_a_day_without_any_limit_down_is_really_zero(w):
+    """东财还给这一天的涨停名单:跌停池空的就是一只都没有。"""
+    w.em[("getTopicZTPool", "20261207")] = [_em_zt("600001")]
+    w.ths[("limit_up_pool", "20261207")] = [_ths("600001", "2026-12-07")]
+    dt = LP.get("dt", "2026-12-07")
+    assert dt.final and dt.rows == [] and dt.source == LP.EM and _saved("dt", "20261207")["pool"] == []

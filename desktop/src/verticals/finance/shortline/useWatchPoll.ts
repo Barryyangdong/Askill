@@ -49,7 +49,8 @@ export function watchPollOptions(enabled = true) {
       const started = Date.now();
       const v = await backend.shortlineWatchPoll<WatchView>(signal, beat.first);
       beat.first = false;
-      remembered.save(v);
+      // 刚启动、后台第一份还没写出来的空读数不记：别把当天上一次看到的盖掉
+      if (!v.preparing) remembered.save(v);
       beat.took = Date.now() - started;
       return v;
     },

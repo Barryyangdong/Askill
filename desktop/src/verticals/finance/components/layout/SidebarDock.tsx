@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { ATTITUDE_WORD } from "@/lib/mentorHall";
 import { roomHref } from "@/lib/mentorWorld";
 import { calendarQuery, ledgerQuery, mentorHallQuery, modeBookQuery, myReportsQuery, newsDeskQuery, tacticsViewQuery } from "@/lib/query/shared";
+import { pollEvery } from "@/lib/query/pollRules";
 import { defaultMode } from "@/lib/tactics";
 import { useAiRuntime } from "@/hooks/useAiRuntime";
 import { aiConnectionLabel } from "@/lib/aiConnection";
@@ -28,6 +29,7 @@ import sectorsData from "@/data/sectors.json";
 import { useWatchPoll } from "../../shortline/useWatchPoll";
 import { useTradingDay } from "@/lib/tradingDay";
 import { useReviewDay } from "../../shortline/useReviewDay";
+import type { NewsDesk } from "../../../../../../orchestrator/src/finance/contract/news.ts";
 
 // ---------------------------------------------------------------- 小零件
 
@@ -93,8 +95,11 @@ function TodayDock({ onPick }: { onPick: () => void }) {
   </>;
 }
 
+/** 后台还在取今天第一轮（刚装好、刚过零点），存档空着不等于没有快讯 */
+const arranging = (desk: NewsDesk | undefined) => !!desk && !desk.items.length && desk.notes.some(n => n.includes("正在整理"));
+
 function TodayNews({ onPick }: { onPick: () => void }) {
-  const desk = useQuery(newsDeskQuery());
+  const desk = useQuery({ ...newsDeskQuery(), refetchInterval: pollEvery<NewsDesk>(q => (arranging(q.state.data) ? 5_000 : false)) });
   const items = (desk.data?.items ?? []).slice(0, 5);
   return <Block title={desk.data?.day ? `快讯 · ${desk.data.day.slice(5)}` : "快讯"} more={<Link to="/intel" onClick={onPick}>市场资讯</Link>}>
     {desk.isError ? <Empty>没取到：{errText(desk.error)}</Empty>
@@ -104,7 +109,7 @@ function TodayNews({ onPick }: { onPick: () => void }) {
             <span className="sbd-clamp">{n.title || n.content}</span>
             <small className="num">{n.time.slice(11, 16)}{n.themes[0] ? ` · ${n.themes[0].name}` : ""}{n.stocks[0] ? ` · ${n.stocks[0].name}` : ""}</small>
           </Link>)
-        : <Empty>这一天还没有快讯</Empty>}
+        : <Empty>{arranging(desk.data) ? "今天的消息正在整理，整理好就补上" : "这一天还没有快讯"}</Empty>}
   </Block>;
 }
 

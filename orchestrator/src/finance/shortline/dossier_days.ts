@@ -16,6 +16,7 @@ import path from "node:path";
 import { POOL_FINAL_HM, beijingMs } from "./settle_clock.ts";
 import { backgroundLane, refreshInBackground } from "./stale_refresh.ts";
 import { LABELS_VERSION } from "./dragon_review.ts";
+import { poolsRedoneAt } from "./pool_marks.ts";
 
 export const PAST_MISS_MS = 6 * 3_600_000;
 export const MISS_RETRY_MS = 30 * 60_000;
@@ -30,8 +31,9 @@ const DRAGON_FRESH_MS = 5 * 60_000;
 const DRAGON_FINAL_HM = "18:30";
 /** 定稿时刻前就开始取、之后才存下的那一份不算定稿后的:留两分钟 */
 const FINAL_MARGIN_MS = 2 * 60_000;
-/** 这一天的这份读数,什么时候以后存下的才是定论 */
-export const finalFrom = (kind: DayKind, day: string) => kind === "dragon" ? beijingMs(day, DRAGON_FINAL_HM) : beijingMs(day, POOL_FINAL_HM) + FINAL_MARGIN_MS;
+/** 这一天的这份读数,什么时候以后存下的才是定论。涨停名单后来换过的日子,跟着重算好以后存下的才是 */
+export const finalFrom = (root: string, kind: DayKind, day: string) => kind === "dragon" ? beijingMs(day, DRAGON_FINAL_HM)
+  : Math.max(beijingMs(day, POOL_FINAL_HM) + FINAL_MARGIN_MS, poolsRedoneAt(root, day));
 /** loose = 取数层里今天早些时候存过的快照,不知道具体是几点的(at 只是个大概,用来定什么时候再补) */
 interface Rec { at: number; value: unknown; good: boolean; loose?: true }
 const stampOf = (rec: Rec): number | null => (rec.loose ? null : rec.at);
@@ -91,7 +93,7 @@ export interface DayRead<T> { value: T; at: number | null }
 export async function pastDayRead<T>(root: string, kind: DayKind, day: string, load: () => Promise<T>, good: (v: T) => boolean, nowMs = Date.now()): Promise<DayRead<T>> {
   const missMs = kind === "ladder" ? PAST_MISS_MS : MISS_RETRY_MS;
   const key = `${root}|${kind}|${day}`;
-  const settled = (rec: Rec) => !rec.loose && rec.at >= finalFrom(kind, day);
+  const settled = (rec: Rec) => !rec.loose && rec.at >= finalFrom(root, kind, day);
   const hit = memo.get(key);
   if (hit && (hit.good ? settled(hit) : nowMs - hit.at < missMs)) return { value: hit.value as T, at: stampOf(hit) };
   const disk = readFile<T>(root, kind, day, nowMs, missMs);
@@ -169,7 +171,7 @@ export async function inHand<T>(root: string, kind: DayKind, day: string, today:
   /** 这份够不够用:那天的定论、或今天的还新、或刚试过没取到;不够就后台补 */
   const enough = (rec: Rec) => {
     const age = nowMs - rec.at;
-    if (rec.good && !rec.loose && rec.at >= finalFrom(kind, day)) return true;
+    if (rec.good && !rec.loose && rec.at >= finalFrom(root, kind, day)) return true;
     if (day >= today) return age < (kind === "dragon" ? DRAGON_FRESH_MS : TODAY_FRESH_MS);
     return !rec.good && age < (kind === "ladder" ? PAST_MISS_MS : MISS_RETRY_MS);
   };

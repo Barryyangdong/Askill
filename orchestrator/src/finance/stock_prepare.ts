@@ -25,6 +25,7 @@ import { registerBackgroundService } from "../background_services.ts";
 import { fetchEndpoint, ledgerSnapshot, type ServiceContext } from "../service.ts";
 import { addDays, fetchMacro, isCnFundOrBond, MACRO_PREPARE_DAYS, quoteNames } from "./events.ts";
 import { inHeavySlot } from "./heavy_slot.ts";
+import { afterFirstFeed } from "./shortline/monitor_state.ts";
 import { todayBusy } from "./review_today.ts";
 import { heldFromLedger, MY_STOCK_KINDS } from "./holdings.ts";
 import { quoteCodeOf } from "./schedule.ts";
@@ -371,6 +372,8 @@ registerBackgroundService("finance-stock-prepare", (ctx) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const loop = async () => {
     let next = IDLE_MS;
+    await afterFirstFeed(ctx.dataRoot);
+    if (closed) return;
     try { next = await stockPrepareOnce(ctx, controller.signal); } catch { next = IDLE_MS; }
     if (!closed) { timer = setTimeout(() => void loop(), next); timer.unref(); }
   };

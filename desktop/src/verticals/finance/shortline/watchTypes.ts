@@ -20,6 +20,8 @@ export interface WatchView {
   snapshot_at?: string;
   date: string; clock: string; phase: Phase; phase_label: string;
   trading_day: boolean | null;
+  /** 刚启动，后台今天的第一份还没写出来：名单、家数空着是正在取，不是没取到 */
+  preparing?: boolean;
   detecting: boolean; poll_ms: number;
   quote_day: string | null;
   holdings: (WatchRow & { pnl_pct: number | null })[];
@@ -115,6 +117,8 @@ export interface Distribution { bins: BreadthBin[]; up: number; flat: number; do
 export interface VolumeRead {
   amount_yuan: number | null; bj_amount_yuan: number | null;
   prev_date: string | null; prev_full_yuan: number | null;
+  /** 昨日全天那份头一次还在取 */
+  prev_pending?: true;
   progress: number | null; progress_clock: string | null;
   prev_same_time_yuan: number | null; projected_yuan: number | null; change_pct: number | null;
   closed: boolean; reason: string | null;

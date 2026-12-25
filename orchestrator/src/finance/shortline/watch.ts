@@ -32,8 +32,10 @@ import { SCHEDULE_TZ, failedNote, pool, rowsOf } from "../schedule.ts";
 import { roundTo, validDate } from "./history.ts";
 import { clockOf, fetchTodayCalendar, liveOf, type LiveCounts, type LiveNameSet } from "./intraday.ts";
 import { backgroundInSeparateProcess } from "../../background_services.ts";
+import { withFetchPriority } from "../../fetch_priority.ts";
+import { cachedCalendar } from "./calendar_cache.ts";
 import { symbolOf } from "./theme_calc.ts";
-import { liveWatchFile, monitorLoopElsewhere, warmElsewhere, warmIsLocal, writePrivateJson } from "./monitor_state.ts";
+import { liveWatchFile, markFed, monitorLoopElsewhere, openingFeed, warmElsewhere, warmIsLocal, writePrivateJson } from "./monitor_state.ts";
 import { watchEvents, type WatchEvent } from "./watch_events.ts";
 import { dateFormat } from "../../intl_cache.ts";
 import { declareStreamKind, userStore } from "../../user_store.ts";
@@ -247,8 +249,17 @@ export function myStocks(records: Readonly<Record<string, readonly LedgerRecord[
 }
 
 const LEDGER_UNREADABLE = "持仓和自选没读出来(台账有问题,去「我的股票」看看)";
-/** `publicOnly`:后台那一份(feeder)只列公开名单 */
-async function loadLists(ctx: ServiceContext, cal: CalendarFacts | null, fetch: Fetch, signal: AbortSignal, publicOnly = false): Promise<Lists> {
+/** 头一轮没等到的名单写的提示,到了就撤掉 */
+export const TURNOVER_PENDING = "昨日成交额前十正在取", BIGCAPS_PENDING = "大票名单正在取";
+/**
+ * 头一轮梯队到了以后,另两份名单最多再等这么久,报价先出来:「昨日成交额前十」要先下通达信的盘后包,
+ * 大票名单要翻全市场,2026-12-25 实测快的几秒、慢的近一分钟。
+ */
+const LIST_GRACE_MS = 500;
+/** 头一轮没等到的一份:撤哪句提示、到了往名单里补什么 */
+interface LateList { note: string; got: Promise<Partial<Pick<Lists, "turnover" | "bigcaps">>> }
+/** `publicOnly`:后台那一份(feeder)只列公开名单。`opening`:头一轮,有人在干等;没等到的由 `late` 带出来,到了再补进名单 */
+async function loadLists(ctx: ServiceContext, cal: CalendarFacts | null, fetch: Fetch, signal: AbortSignal, publicOnly = false, opening = false): Promise<Lists & { late: LateList[] }> {
   const notes: string[] = [];
   let holdings: Lists["holdings"] = [], watch: Lists["watch"] = [], costs: Lists["costs"] = new Map();
   if (!publicOnly) {
@@ -260,22 +271,37 @@ async function loadLists(ctx: ServiceContext, cal: CalendarFacts | null, fetch: 
     }
   }
   const quoteDay = cal?.last_trading_day ?? null;
-  const grab = async (label: string, req: Parameters<Fetch>[1]) => {
+  const grab = async (label: string, req: Parameters<Fetch>[1], stop = signal) => {
     try {
-      const r = await fetch(ctx, { ...req, signal });
+      const r = await fetch(ctx, { ...req, signal: stop });
       if (failed(r.envelope)) { notes.push(`${label}没取到${failedNote(r.envelope) ? `(${failedNote(r.envelope)})` : ""}`); return null; }
       return resultOf(r.envelope);
     } catch (e) {
-      if (signal.aborted) throw e;
+      if (stop.aborted) throw e;
       notes.push(`${label}没取到`);
       return null;
     }
   };
   if (!quoteDay) notes.push("交易日历没取到,昨日梯队和昨日成交额前十先不列");
-  const bigPromise = grab("500 亿以上大票名单", { endpoint: "cn_shortline_bigcaps", args: { min_cap_yi: 500 } });
-  const lad = await (
-    quoteDay ? grab("昨日梯队", { endpoint: "cn_shortline_ladder", args: { date: quoteDay } }) : Promise.resolve(null)
-  );
+  // 头一轮不等取完的那两份:和带动这一轮的页面请求脱开,那边先回去了照样取
+  const apart = opening ? new AbortController().signal : signal;
+  const topOf = async (date: string): Promise<Lists["turnover"]> => {
+    const turn = await grab("昨日成交额前十", { endpoint: "cn_shortline_turnover_top", args: { date, top: 10 } }, apart);
+    return turn && Array.isArray(turn.stocks)
+      ? { date: str(turn.date), stocks: turn.stocks.flatMap((x) => { const s = x as Record<string, unknown>; const code = str(s.code); return A_SHARE.test(code) ? [{ code, name: str(s.name), rank: num(s.rank) ?? 0 }] : []; }) }
+      : null;
+  };
+  const bigOf = async (): Promise<Lists["bigcaps"]> => {
+    const big = await grab("500 亿以上大票名单", { endpoint: "cn_shortline_bigcaps", args: { min_cap_yi: 500 } }, apart);
+    return big && Array.isArray(big.stocks)
+      ? { date: str(big.date), total: num(big.count) ?? big.stocks.length, stocks: big.stocks.flatMap((x) => { const s = x as Record<string, unknown>; const code = str(s.code); return A_SHARE.test(code) ? [{ code, name: str(s.name) }] : []; }) }
+      : null;
+  };
+  // 三份名单一起取:今天是交易日时「昨日」就是上一交易日,不用等梯队回来才知道是哪天
+  const prevDay = cal?.is_today_trading_day ? cal.previous_trading_day : null;
+  const early = prevDay ? topOf(prevDay) : null, bigGot = bigOf();
+  for (const p of [early, bigGot]) p?.catch(() => {});
+  const lad = quoteDay ? await grab("昨日梯队", { endpoint: "cn_shortline_ladder", args: { date: quoteDay } }) : null;
   let ladder: Lists["ladder"] = null;
   if (lad && Array.isArray(lad.stocks) && str(lad.quote_date) === quoteDay) {
     const stocks = lad.stocks.flatMap((x): LadderRow[] => {
@@ -285,18 +311,16 @@ async function loadLists(ctx: ServiceContext, cal: CalendarFacts | null, fetch: 
     });
     ladder = { sample_date: str(lad.sample_date), quote_date: quoteDay!, highest: num(lad.highest) ?? Math.max(0, ...stocks.map((s) => s.boards)), stocks };
   } else if (lad) notes.push(`昨日梯队盯的场次(${str(lad.quote_date) || "未知"})和交易日历(${quoteDay})对不上,先不列`);
-  const sampleDay = ladder?.sample_date ?? (cal?.is_today_trading_day ? cal.previous_trading_day : null);
-  const [turn, big] = await Promise.all([
-    sampleDay ? grab("昨日成交额前十", { endpoint: "cn_shortline_turnover_top", args: { date: sampleDay, top: 10 } }) : Promise.resolve(null),
-    bigPromise,
-  ]);
-  const turnover: Lists["turnover"] = turn && Array.isArray(turn.stocks)
-    ? { date: str(turn.date), stocks: turn.stocks.flatMap((x) => { const s = x as Record<string, unknown>; const code = str(s.code); return A_SHARE.test(code) ? [{ code, name: str(s.name), rank: num(s.rank) ?? 0 }] : []; }) }
-    : null;
-  const bigcaps: Lists["bigcaps"] = big && Array.isArray(big.stocks)
-    ? { date: str(big.date), total: num(big.count) ?? big.stocks.length, stocks: big.stocks.flatMap((x) => { const s = x as Record<string, unknown>; const code = str(s.code); return A_SHARE.test(code) ? [{ code, name: str(s.name) }] : []; }) }
-    : null;
-  return { at: 0, quote_day: quoteDay, sample_day: sampleDay, holdings, watch, costs, ladder, turnover, bigcaps, notes };
+  const sampleDay = ladder?.sample_date ?? prevDay;
+  const topGot = sampleDay === prevDay ? early : sampleDay ? topOf(sampleDay) : null;
+  topGot?.catch(() => {});
+  const grace = opening ? new Promise<undefined>((r) => { setTimeout(() => r(undefined), LIST_GRACE_MS).unref(); }) : null;
+  const [top, big] = await Promise.all([topGot, bigGot].map((p) => (p && grace ? Promise.race([p, grace]) : p))) as [Lists["turnover"] | undefined, Lists["bigcaps"] | undefined];
+  const late: LateList[] = [];
+  if (top === undefined) late.push({ note: TURNOVER_PENDING, got: topGot!.then((turnover) => ({ turnover })) });
+  if (big === undefined) late.push({ note: BIGCAPS_PENDING, got: bigGot.then((bigcaps) => ({ bigcaps })) });
+  notes.push(...late.map((x) => x.note));
+  return { at: 0, quote_day: quoteDay, sample_day: sampleDay, holdings, watch, costs, ladder, turnover: top ?? null, bigcaps: big ?? null, notes, late };
 }
 
 /** 每只票为什么在名单里(异动流里显示「持仓 · 昨日3板」) */
@@ -371,6 +395,8 @@ export interface WatchView {
   date: string; clock: string; phase: Phase; phase_label: string;
   /** 交易日历说今天开不开市(没取到 = null) */
   trading_day: boolean | null;
+  /** 后台那一份今天还一轮都没写出来:名单、家数空着是正在取,不是没取到 */
+  preparing?: true;
   detecting: boolean; poll_ms: number;
   quote_day: string | null;
   /** 持仓只给现价、涨跌和浮动盈亏 %,不给股数和成本 */
@@ -535,7 +561,8 @@ function refreshLiveNow(ctx: ServiceContext, st: State, day: string, phase: Phas
   if (tradingDay === false || !LIVE_NOW_PHASES.has(phase)) return;
   resumeLive(ctx, st, day, nowMs);
   if (phase === "closing_auction" && st.liveNow?.counts) return;
-  if (st.liveBusy || nowMs - st.liveAt < liveEvery(phase)) return;
+  // 一次都还没取到的不等满收盘后那两分钟:上一次取到的几张池子已经存下了,接着取剩下的
+  if (st.liveBusy || nowMs - st.liveAt < (st.liveNow?.counts ? liveEvery(phase) : LIVE_NOW_EVERY_MS)) return;
   st.liveWaiting = !!st.liveNow?.counts && nowMs - st.liveAt > 2 * liveEvery(phase);
   st.liveBusy = true; st.liveAt = nowMs;
   const from = Date.now(), at = () => nowMs + Date.now() - from;
@@ -612,12 +639,22 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
   const cal = await calendar(ctx, st, day, nowMs, fetch, signal);
   const tradingDay = cal ? cal.is_today_trading_day : phase === "weekend" ? false : null;
   const live = continuous(phase) && tradingDay !== false;
-  refreshLiveNow(ctx, st, day, phase, tradingDay, nowMs, fetch);
+  // 头一轮先取三份名单(有了才出得了报价),取完再去取此刻情绪:都排东财那一条限速队,一起去的话名单要多等十来次请求
+  const opening = !st.lists, from = Date.now();
+  if (!opening) refreshLiveNow(ctx, st, day, phase, tradingDay, nowMs, fetch);
   const shared = watchSharedRoot(ctx, deps.sharedRoot);
 
   if (!st.lists || nowMs - st.lists.at >= LISTS_EVERY_MS || st.lists.quote_day !== (cal?.last_trading_day ?? null)) {
-    st.lists = { ...(await loadLists(ctx, cal, fetch, signal, deps.feeder === true)), at: nowMs };
+    const { late, ...got } = await loadLists(ctx, cal, fetch, signal, deps.feeder === true, opening);
+    const mine: Lists = st.lists = { ...got, at: nowMs };
+    // 没等到的到了就补进名单,下一轮连着报价一起出
+    for (const x of late) void x.got.catch(() => ({})).then((add) => {
+      Object.assign(mine, add);
+      mine.notes.splice(mine.notes.indexOf(x.note), 1);   // 就地去掉:没取到的原因也写在这一份里
+      st.focusAt = 0; st.bigAt = 0;
+    });
   }
+  if (opening) refreshLiveNow(ctx, st, day, phase, tradingDay, nowMs + Date.now() - from, fetch);
   const lists = st.lists;
   const tags = sourcesOf(lists);
   const bigSet = new Set((lists.bigcaps?.stocks ?? []).map((s) => s.code));
@@ -715,10 +752,14 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
   const bigRows = (lists.bigcaps?.stocks ?? []).map((s) => row(s.code, s.name)).filter((r) => r.pct !== null);
   const byPct = [...bigRows].sort((a, b) => b.pct! - a.pct!);
   if (tradingDay === null && phase !== "weekend") notes.push("交易日历没取到:今天是否开市以行情时间为准");
+  // 此刻情绪一次都还没到手的:在路上就隔几秒再来问,没取到的也不等满一分钟 —— 收盘后页面本来一分钟才来一次,数到了要空等着
+  const liveDue = tradingDay !== false && LIVE_NOW_PHASES.has(phase) && !st.liveNow?.counts;
+  const every = pollMsOf(phase, tradingDay);
+  const soon = liveDue ? (st.liveBusy ? POLL_MS : FEED_IDLE_MS) : notes.includes(TURNOVER_PENDING) || notes.includes(BIGCAPS_PENDING) ? FEED_IDLE_MS : every;
 
   return {
     date: day, clock: hms, phase, phase_label: tradingDay === false && phase !== "weekend" ? "今天休市" : PHASE_LABELS[phase],
-    trading_day: tradingDay, detecting: live, poll_ms: pollMsOf(phase, tradingDay), quote_day: lists.quote_day,
+    trading_day: tradingDay, detecting: live, poll_ms: Math.min(every, soon), quote_day: lists.quote_day,
     holdings: lists.holdings.map((h) => { const r = row(h.code, h.name); return { ...r, pnl_pct: pnlPct(r.price, lists.costs.get(h.code)) }; }),
     watchlist: lists.watch.map((w) => row(w.code, w.name)),
     ladder,
@@ -878,8 +919,9 @@ async function servedPoll(ctx: ServiceContext, st: State, personal: Awaited<Retu
   const notes = [...(base?.notes ?? [])];
   if (personal.failed) notes.push(LEDGER_UNREADABLE);
   if (!pub) notes.push(SERVED_PENDING);
-  const tradingDay = base ? base.trading_day : phase === "weekend" ? false : null;
-  const pollMs = base?.poll_ms ?? pollMsOf(phase, tradingDay);
+  // 后台那一份还没写出来:今天开不开市读本机记住的日历(后台一起来就先取它),页面不用等到名单和报价都齐才知道
+  const tradingDay = base ? base.trading_day : phase === "weekend" ? false : cachedCalendar(ctx.dataRoot, day, hms.slice(0, 5))?.facts.is_today_trading_day ?? null;
+  const pollMs = base?.poll_ms ?? POLL_MS;
   if (pub && nowMs - pub.at > Math.max(SERVED_BEHIND_MS, pollMs * 3)) notes.push(`后台正在恢复,先显示 ${clockOf(new Date(pub.at)).hms} 的读数`);
 
   // 有新事件才去动游标;没有新事件隔一分钟也记一次「还在看」 —— 离开一阵再回来,才知道该从哪一刻补起
@@ -903,7 +945,7 @@ async function servedPoll(ctx: ServiceContext, st: State, personal: Awaited<Retu
 
   const blank = {
     date: day, clock: hms, phase, phase_label: tradingDay === false && phase !== "weekend" ? "今天休市" : PHASE_LABELS[phase],
-    trading_day: tradingDay, detecting: false, poll_ms: pollMs, quote_day: null,
+    trading_day: tradingDay, detecting: false, poll_ms: pollMs, quote_day: null, preparing: true as const,
     ladder: null, turnover: null, bigcap: null, live_now: null,
     rules: { surge_pct: SURGE_PCT, window_min: SURGE_WINDOW_MS / 60_000, cooldown_min: COOLDOWN_MS / 60_000 }, source: WATCH_SOURCE,
   };
@@ -921,17 +963,27 @@ async function servedPoll(ctx: ServiceContext, st: State, personal: Awaited<Retu
  * 后台那一份跑一轮(watch_warm.ts 的 feedLoop 调):取报价、判异动、发布。返回下一轮隔多久 ——
  * 连续竞价跟页面一样 3 秒;其余时段最多隔 FEED_IDLE_MS 来看一眼台账里有没有新加的代码
  * (这种时候名单和大票到点才真去取,见 pollOnce 里的 focusDue / bigDue)。
+ *
+ * 刚起来时打开盯盘的人在干等:头一轮写全之前按「当场点开」的档取数,不排在后台一大批取数后面。
+ * 此刻情绪还在路上的,隔 POLL_MS 就再来一轮把它带出去;都到了才算写全,往日补数这些再开始(monitor_state.ts 的 afterFirstFeed)。
  */
 export const FEED_IDLE_MS = 15_000;
 export async function feedWatch(ctx: ServiceContext, signal: AbortSignal, deps: PollDeps = {}): Promise<number> {
-  const view = await watchPoll(ctx, { action: "poll" }, signal, { ...deps, publish: true, feeder: true });
-  return Math.min(view.poll_ms, FEED_IDLE_MS);
+  const run = () => watchPoll(ctx, { action: "poll" }, signal, { ...deps, publish: true, feeder: true });
+  const view = await (openingFeed(ctx.dataRoot) ? withFetchPriority("interactive", run) : run());
+  const st = states.get(stateKey(ctx, true));
+  // 要取此刻情绪、还没取到过(含头一次超时了,正要再取)
+  const waiting = st !== undefined && st.liveAt > 0 && !st.liveNow?.counts;
+  if (!waiting) markFed(ctx.dataRoot);
+  return Math.min(view.poll_ms, waiting && st.liveBusy ? POLL_MS : FEED_IDLE_MS);
 }
 
 const publicCache = new Map<string, { stamp: string; raw: PublishedWatch | null }>();
 /** 后台那一份多旧还能先摆:它最多 15 秒一轮,超过这么久说明后台停了好一阵(电脑刚醒、进程没起来),不再拿来当此刻的读数 */
 export const PUBLIC_MAX_AGE_MS = 25 * 60_000;
-/** 后台进程推好的那一份(feedWatch):同一天、PUBLIC_MAX_AGE_MS 内的才用 */
+/** 收盘定稿以后、休市日写的:行情当天不会再动,停了多久都能先摆(下午关掉、晚上再打开,不用从头等一遍) */
+const dayDone = (raw: PublishedWatch) => raw.view.trading_day === false || raw.view.phase === "weekend" || clockOf(new Date(raw.at)).hms >= "15:05";
+/** 后台进程推好的那一份(feedWatch):同一天、PUBLIC_MAX_AGE_MS 内的才用;当天行情已经收完的不限时长 */
 export function readPublicWatch(dataRoot: string, day: string, nowMs: number): Pick<PublishedWatch, "view" | "at" | "quotes" | "tags" | "rows"> | null {
   const file = liveWatchFile(dataRoot);
   let stamp: string;
@@ -944,7 +996,7 @@ export function readPublicWatch(dataRoot: string, day: string, nowMs: number): P
     publicCache.set(file, hit);
   }
   const raw = hit.raw;
-  if (!raw || raw.day !== day || nowMs - raw.at < -60_000 || nowMs - raw.at > PUBLIC_MAX_AGE_MS) return null;
+  if (!raw || raw.day !== day || nowMs - raw.at < -60_000 || (nowMs - raw.at > PUBLIC_MAX_AGE_MS && !dayDone(raw))) return null;
   return { at: raw.at, view: raw.view, ...(raw.quotes ? { quotes: raw.quotes } : {}), ...(raw.tags ? { tags: raw.tags } : {}), ...(raw.rows ? { rows: raw.rows } : {}) };
 }
 

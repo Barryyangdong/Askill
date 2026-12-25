@@ -222,6 +222,8 @@ test("天梯图渲染：赛道表头、封板栏、跌停栏、缺价计数、�
     const html = render(LiveLadder, { v: VIEW });
     const text = textOf(html);
     assert.match(text, /实时连板天梯/);
+    assert.match(textOf(render(LiveLadder, { v: { ...VIEW, ladder: null } })), /没取到/);
+    assert.doesNotMatch(textOf(render(LiveLadder, { v: { ...VIEW, ladder: null, preparing: true } })), /没取到/, "刚启动、后台还在取第一份：画骨架");
     assert.match(text, /2026-12-02 涨停 13 只 · 已封板 1 · 跌停 1/);
     assert.match(text, /1 只暂无有效涨跌幅，未计入涨跌停统计/);
     assert.match(text, /晋级 4 板 昨日 3 板 · 1 只 · 已封板 1/);

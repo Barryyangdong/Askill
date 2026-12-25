@@ -72,7 +72,7 @@ const toneOf = (v: number | null): "up" | "down" | undefined => (v == null || v 
  */
 export function volumeCells(v: VolumeRead): VolumeCell[] {
   const bj = v.bj_amount_yuan != null ? `北交所另有 ${yiText(v.bj_amount_yuan)}` : "沪深两市合计";
-  const prev: VolumeCell = { key: "prev", label: "昨日全天", value: yiText(v.prev_full_yuan), sub: v.prev_date ?? "没取到" };
+  const prev: VolumeCell = { key: "prev", label: "昨日全天", value: yiText(v.prev_full_yuan), sub: v.prev_date ?? (v.prev_pending ? "正在取" : "没取到") };
   if (v.closed) {
     return [
       { key: "now", label: "全天成交额", value: yiText(v.amount_yuan), sub: bj },

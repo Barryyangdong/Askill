@@ -152,6 +152,12 @@ test("中途启动、当天一张时点快照都没有：全市场家数用此�
   assert.equal(nowReading({ ...WATCH, phase: "pre_open", ladder: null }, noSnap).label, "开盘后出数");
   assert.equal(nowReading({ ...WATCH, live_now: { counts: null, at: null, reason: "盘中情绪没取到(超时)" } }, noSnap).label, "盘中情绪没取到(超时)");
   assert.equal(nowReading({ ...WATCH, live_now: null }, noSnap).live, null);
+  // 「头一次还在取」：盘中、收盘后手上一份都没有、也没报过没取到。昨日复盘那一格等它先出（panelViews.tsx），盘前、休市和没取到都不等
+  const pending = (extra: object, r: any = noSnap) => nowReading({ ...WATCH, live_now: null, ...extra } as any, r).pending;
+  assert.equal(pending({}), true);
+  assert.equal(pending({ phase: "closed" }), true);
+  assert.deepEqual([pending({ phase: "pre_open" }), pending({ phase: "auction" }), pending({ trading_day: false }), pending({ live_now: { counts: null, at: null, reason: "超时" } }), pending({}, INTRADAY),
+    nowReading(v, noSnap).pending, nowReading(null, null).pending], [false, false, false, false, false, false, false]);
 });
 
 test("看板总览和信息流章节画出来的是读数本身；持仓不出现在今日看板总览里", async () => {

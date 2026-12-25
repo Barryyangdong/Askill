@@ -268,6 +268,10 @@ export function idleLine(v: WatchView): string {
   return `${v.phase_label}，不判断异动${v.trading_day === false ? "" : "；连续竞价时段（9:30–11:30、13:00–14:57）页面开着就会盯"}。`;
 }
 
+/** 一份名单空着时那一句：刚启动、还在路上的写正在取，取过没成的才写没取到 */
+const listGap = (v: WatchView, list: string, where?: string): string =>
+  v.preparing || v.notes.includes(`${list}正在取`) ? `${list}正在取。` : `${list}这次没取到${where ? `，${where}` : ""}。`;
+
 /** 行情池的四个视图（segment）；以前的「成交额」并进「大票」下面 */
 const POOLS = ["ladder", "watchlist", "holdings", "bigcap"] as const;
 type Pool = typeof POOLS[number];
@@ -414,7 +418,7 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
 
           <div hidden={pool !== "ladder"} className="pt-2">
             <h3 className="mb-1 text-caption font-medium text-2">{v.ladder ? `昨日梯队（${v.ladder.sample_date} 涨停 ${v.ladder.rows.length} 只，最高 ${v.ladder.highest} 板）` : "昨日梯队"}</h3>
-            {!v.ladder ? <p className="text-body text-3">昨日梯队这次没取到，看「数据」里的说明。</p> : (
+            {!v.ladder ? <p className="text-body text-3">{listGap(v, "昨日梯队", "看「数据」里的说明")}</p> : (
               <>
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   {ls && <p className="text-caption text-2">
@@ -432,7 +436,7 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
 
           <div hidden={pool !== "bigcap"} className="space-y-3 pt-2">
             <h3 className="text-caption font-medium text-2">{v.bigcap ? `大票涨幅前十（500 亿以上 ${v.bigcap.total} 只）` : "大票涨幅前十"}</h3>
-            {!v.bigcap ? <p className="text-body text-3">大票名单这次没取到。</p> : (
+            {!v.bigcap ? <p className="text-body text-3">{listGap(v, "大票名单")}</p> : (
               <>
                 <StockTable label="大票涨幅前十" rows={v.bigcap.top} cols={[NAME, PRICE, PCT, AMOUNT]} empty="大票行情还没取到。" />
                 {v.bigcap.bottom.length > 0 && <div className="border-t border-line pt-2">
@@ -443,7 +447,7 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
             )}
             <div className="border-t border-line pt-2">
               <h3 className="mb-1 text-caption font-medium text-2">{v.turnover ? `昨日成交额前十（${v.turnover.date}）` : "昨日成交额前十"}</h3>
-              {!v.turnover ? <p className="text-body text-3">昨日成交额前十这次没取到。</p>
+              {!v.turnover ? <p className="text-body text-3">{listGap(v, "昨日成交额前十")}</p>
                 : <StockTable label="昨日成交额前十" rows={v.turnover.rows} cols={[RANK, NAME, PRICE, PCT, AMOUNT]} empty="没有数据。" />}
             </div>
           </div>

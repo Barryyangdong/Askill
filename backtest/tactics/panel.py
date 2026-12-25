@@ -390,6 +390,15 @@ def load_pool_snapshots(root: Optional[Path] = None) -> dict[str, dict[str, dict
     return {day: value[1] for day, value in best.items()}
 
 
+def pool_fixes(root: Optional[Path] = None) -> dict[str, str]:
+    """日期 → 那天的涨停名单换过、天梯快照跟着重取好的时刻（编排器 pool_recheck.ts 记的）。换之前算的那天要重算。"""
+    base = (root or local_root()) / "shortline" / "day-pools" / "redone"
+    if not base.is_dir():
+        return {}
+    return {f"{p.name[:4]}-{p.name[4:6]}-{p.name[6:]}": p.read_text(encoding="utf-8").strip()
+            for p in base.iterdir() if len(p.name) == 8 and p.name.isdigit()}
+
+
 def _after_pool_final(fetched_at: str, day: str) -> bool:
     """快照是不是在那天涨停池定稿(POOL_FINAL_HM,北京时间)之后取的。时刻认不出就不认。"""
     try:
@@ -843,12 +852,12 @@ def _rederive(*, root: Optional[Path], meta: Optional[dict], since: Optional[str
     info: dict[str, dict] = meta.setdefault("day_info", {})
     for gone in [d for d in info if d not in set(days)]:
         del info[gone]
-    pools = load_pool_snapshots(root)
+    pools, fixes = load_pool_snapshots(root), pool_fixes(root)
     start: Optional[int] = None
     for i, day in enumerate(days):
         known = info.get(day)
         if (known is None or (since is not None and day >= since) or bool(known.get("pool")) != (day in pools)
-                or outdated(day, known, root, full=not incremental)):
+                or known.get("pool_fix") != fixes.get(day) or outdated(day, known, root, full=not incremental)):
             start = i
             break
     if start is not None:
@@ -875,6 +884,8 @@ def _rederive(*, root: Optional[Path], meta: Optional[dict], since: Optional[str
                           "lhb": bool(data["side"]["lhb"]), "seats": data["side"]["seats"], "minute": data["side"]["minute"] is not None,
                           "theme": data.get("themes") is not None,
                           "theme_exact": bool(data.get("themes")) and not data["themes"]["approx"]}
+            if day in fixes:
+                fresh[day]["pool_fix"] = fixes[day]
             prev = data
             progress.info["current"] = day
             if len(fresh) % 20 == 0:

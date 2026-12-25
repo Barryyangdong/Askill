@@ -25,6 +25,7 @@ import { tryAcquireOwnershipIn } from "../process_ownership.ts";
 import { fetchEndpoint, pageQuery, type PageResult, type ServiceContext } from "../service.ts";
 import { runView } from "../views.ts";
 import { inHeavySlot } from "./heavy_slot.ts";
+import { afterFirstFeed } from "./shortline/monitor_state.ts";
 import { archivedComplete, daySettled, errorLine, noteFailures, PARTIAL_TODAY_MS, readArchive, settleHmOf, whyIncomplete } from "./review_archive.ts";
 import { LIVE_MODE, liveKey, PAGE_LIVE_IDS } from "./review_page_store.ts";
 import { archiveSlot, blockName, dayArchived, dayTasks, failedFetch, slowCtx, PREPARE_HEAP_MB, runDayInChild } from "./review_prepare.ts";
@@ -202,6 +203,7 @@ registerBackgroundService("finance-review-today", (ctx) => {
   const controller = new AbortController();
   let closed = false, release: (() => void) | null = null, timer: ReturnType<typeof setTimeout> | undefined, told = false;
   const loop = async () => {
+    await afterFirstFeed(root);
     if (closed) return;
     let next = TODAY_IDLE_MS;
     try { next = await todayOnce(ctx, controller.signal); told = false; }

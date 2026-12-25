@@ -14,7 +14,7 @@ import { closeScanDue, scanDeps, settledScan } from "../src/finance/shortline/ma
 import { watchConfig, type WatchConfig } from "../src/finance/shortline/watch_config.ts";
 import { resetMonitorState, warmOwnerFile, marketDrivenElsewhere } from "../src/finance/shortline/monitor_state.ts";
 import { snapshots } from "../src/snapshots.ts";
-import { feedLoop, cfgKeyOf, CLOSE_SCAN_TRIES, LANE_PENDING, LANE_TTL_MS, RECOVERING, servedBoard, servedThemes, warmDelay, warmOnce, WARM_CLOSED_DAY_MS, WARM_IDLE_MS, WARM_LUNCH_MS, WARM_MAX_AGE_MS, WARM_SESSION_MS, WARM_PENDING_MS } from "../src/finance/shortline/watch_warm.ts";
+import { feedLoop, cfgKeyOf, CLOSE_SCAN_TRIES, LANE_PENDING, LANE_TTL_MS, RECOVERING, servedBoard, servedThemes, warmDelay, warmOnce, WARM_CLOSED_DAY_MS, WARM_IDLE_MS, WARM_LUNCH_MS, WARM_MAX_AGE_MS, WARM_SESSION_MS, WARM_SCANNING_MS, WARM_PENDING_MS } from "../src/finance/shortline/watch_warm.ts";
 import type { WatchBoardView } from "../src/finance/shortline/watch_board.ts";
 import { themesQueryOpts, type ThemesOpts, type WatchThemesView } from "../src/finance/shortline/watch_themes.ts";
 
@@ -118,6 +118,45 @@ test("收盘后接着扫全市场,到有一轮 15:05 以后开扫的为止;休�
   now = bj("15:10:00", "2026-12-10");
   await warmOnce(down, signal, deps);
   assert.equal(ticks, 3 + CLOSE_SCAN_TRIES);
+});
+
+test("今天头一轮全市场扫描要先取五千多只的名单:不等它,盘中面板和题材先写出来;扫着的时候不重复起、隔几秒来看;今天扫过以后照旧等它", async () => {
+  const { market, worker } = roots();
+  let ticks = 0, finish = () => {}, from: string | null = bj("15:06:00", "2026-12-08").toISOString(), mark = 1;
+  const deps = {
+    board: async () => board({ mark, phase: "closed" }), themes: async () => themes({ phase: "closed" } as never), lanes: false as const,
+    clock: () => bj("20:00:00"), scannedFrom: () => from,
+    tick: () => { ticks++; return new Promise<void>((r) => { finish = r; }); },
+  };
+  const read = (name: "board" | "themes") => JSON.parse(fs.readFileSync(warmViewFile(market, name), "utf8")).view;
+  assert.equal(await warmOnce(worker, signal, deps), WARM_SCANNING_MS, "还在扫:不等满一分钟,隔几秒来看");
+  assert.equal(read("board").mark, 1);
+  assert.equal(read("themes").themes.data.v, "t");
+  mark = 2;
+  assert.equal(await warmOnce(worker, signal, deps), WARM_SCANNING_MS);
+  assert.equal(ticks, 1, "扫着的时候不再起一轮");
+  assert.equal(read("board").mark, 2, "扫着的时候面板照样换新");
+  finish(); from = bj("20:00:05").toISOString();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(await warmOnce(worker, signal, deps), WARM_IDLE_MS, "扫完:回到平常的节拍");
+  assert.equal(ticks, 1);
+
+  // 头一轮没扫成、还没到再扫的时候(tickMarket 马上就回):照常节拍,不每隔几秒来问一次把收盘后补扫的次数用光
+  from = null;
+  assert.equal(await warmOnce(worker, signal, { ...deps, tick: async () => { ticks++; } }), WARM_IDLE_MS);
+  assert.equal(ticks, 2);
+
+  // 今天扫过了:题材要用这一轮的报价,等它扫完再算
+  const session = { ...deps, clock: sessionClock, board: async () => board({ mark: 3 }) };
+  from = bj("09:59:00").toISOString();
+  let done = false;
+  const round = warmOnce(worker, signal, session).then((ms) => { done = true; return ms; });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(ticks, 3);
+  assert.equal(done, false);
+  assert.equal(read("board").mark, 3, "盘中面板不靠这一轮扫描,先写出来");
+  finish();
+  assert.equal(await round, WARM_SESSION_MS);
 });
 
 test("点「刷新」全市场覆盖:后台在扫的时候只重读它扫好的,不在 API 进程里再扫一遍", async () => {
