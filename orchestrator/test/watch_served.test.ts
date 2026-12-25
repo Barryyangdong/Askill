@@ -12,7 +12,7 @@ import "../src/finance/register.ts";
 import "../src/finance/register_tasks.ts";
 import { ledgerRemove, ledgerSnapshot, ledgerUpsert, type ServiceContext } from "../src/service.ts";
 import {
-  FEED_IDLE_MS, SERVED_PENDING, feedWatch, loadAlerts, readPublicWatch, resetWatchState, servesFromFeeder, setScanQuotes, shortlineWatchAct,
+  BIGCAPS_PENDING, FEED_IDLE_MS, SERVED_PENDING, TURNOVER_PENDING, feedWatch, loadAlerts, readPublicWatch, resetWatchState, servesFromFeeder, setScanQuotes, shortlineWatchAct,
   type WQuote,
 } from "../src/finance/shortline/watch.ts";
 import { CURSOR_KIND, DETECT_HOLD, detectRunCount } from "../src/finance/shortline/watch_market.ts";
@@ -331,6 +331,57 @@ test("收盘后头一次打开:涨停家数还在路上时页面 3 秒来问一�
       await s.feed();
       const full = await s.poll();
       assert.deepEqual([full.poll_ms, full.live_now?.counts?.limit_up], [60_000, 40]);
+    } finally { s.close(); }
+  }
+});
+
+test("头一轮只等昨日梯队:「昨日成交额前十」要先下通达信的盘后包、大票名单要翻全市场,没到的写明正在取,到了连报价一起补上;没取到的照实写", async () => {
+  for (const how of ["到了", "没取到"] as const) {
+    const s = site();
+    const fetch = s.w.fetch;
+    const arrive: Record<string, () => void> = {};
+    s.w.fetch = async (ctx, req) => {
+      if (req.endpoint === "cn_shortline_turnover_top" || req.endpoint === "cn_shortline_bigcaps") {
+        await new Promise<void>((r) => { arrive[req.endpoint] = r; });
+        if (how === "没取到") throw new Error("下不动");
+      }
+      return fetch(ctx, req);
+    };
+    try {
+      for (const c of ["600825", "300750", "600100"]) s.w.prices[c] = { price: 10, time: "20261012150000" };
+      s.at("15:10:00");
+      await s.feed();
+      await new Promise((r) => setTimeout(r, 5));
+      s.at("15:10:03");
+      await s.feed();
+      const first = await s.poll();
+      assert.deepEqual([first.ladder?.rows[0]?.price, first.turnover, first.bigcap], [10, null, null], "梯队和报价先出来");
+      assert.deepEqual([TURNOVER_PENDING, BIGCAPS_PENDING].filter((n) => !first.notes.includes(n)), []);
+      assert.equal(first.poll_ms, FEED_IDLE_MS, "隔一会儿再来看,不等满一分钟");
+
+      // 先到一份:另一份照旧写着正在取
+      arrive.cn_shortline_turnover_top!();
+      await new Promise((r) => setTimeout(r, 5));
+      s.at("15:10:18");
+      await s.feed();
+      const one = await s.poll();
+      assert.deepEqual([one.notes.includes(TURNOVER_PENDING), one.notes.includes(BIGCAPS_PENDING), one.poll_ms], [false, true, FEED_IDLE_MS]);
+
+      arrive.cn_shortline_bigcaps!();
+      await new Promise((r) => setTimeout(r, 5));
+      s.at("15:10:33");
+      await s.feed();
+      const v = await s.poll();
+      assert.ok(!v.notes.some((n) => n.includes("正在取")), v.notes.join("|"));
+      assert.equal(v.poll_ms, 60_000);
+      if (how === "到了") {
+        assert.deepEqual(v.turnover?.rows.map((x) => [x.code, x.price]), [["300750", 10]], "到了连报价一起");
+        assert.equal(v.bigcap?.total, BIG.length);
+        assert.equal(v.bigcap?.top[0]?.code, "600100", "大票的报价也跟着取,不等下一轮大票刷新");
+      } else {
+        assert.deepEqual([v.turnover, v.bigcap], [null, null]);
+        assert.deepEqual(["昨日成交额前十没取到", "500 亿以上大票名单没取到"].filter((n) => !v.notes.includes(n)), [], "两份都照实写没取到");
+      }
     } finally { s.close(); }
   }
 });

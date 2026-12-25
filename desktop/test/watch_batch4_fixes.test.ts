@@ -107,6 +107,26 @@ test("(b) 异动来源一栏：英文键换成中文，认不出的原样，重�
   });
 });
 
+test("行情池：名单空着时，刚启动、还在路上的写正在取，取过没成的才写没取到", async () => {
+  await withRenderer(async r => {
+    const { PoolTile } = await r.load("/src/verticals/finance/shortline/LiveTab.tsx");
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const pool = (extra: object) => {
+      const data = { date: DAY, clock: "21:30:00", phase: "after", phase_label: "收盘后", trading_day: true, detecting: false, poll_ms: 15_000, quote_day: DAY,
+        holdings: [], watchlist: [], ladder: null, turnover: null, bigcap: null, alerts: [], notes: [], rules: { surge_pct: 1.5, window_min: 3, cooldown_min: 5 }, source: "", ...extra };
+      const poll = { data, error: null, live: true, receivedAt: null, refresh: () => {} };
+      return textOf(r.html(() => createElement(MemoryRouter, null, createElement(PoolTile, { poll })), {}));
+    };
+    const LISTS = ["昨日梯队", "大票名单", "昨日成交额前十"];
+    const starting = pool({ preparing: true });
+    for (const list of LISTS) assert.ok(starting.includes(`${list}正在取。`) && !starting.includes(`${list}这次没取到`), list);
+    const partly = pool({ notes: ["昨日成交额前十正在取"] });
+    assert.match(partly, /昨日成交额前十正在取。/);
+    assert.match(partly, /昨日梯队这次没取到，看「数据」里的说明。/);
+    assert.match(partly, /大票名单这次没取到。/);
+  });
+});
+
 test("(d) 出错回包是嵌套对象（{ error: { code, message } }）时落成文字，页面上不出现 [object Object]", async () => {
   await withRenderer(async r => {
     const { errorBodyOf } = await r.load("/src/verticals/finance/lib/backend.ts");
