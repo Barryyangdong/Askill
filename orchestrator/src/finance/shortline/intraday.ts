@@ -635,10 +635,10 @@ export async function shortlineIntraday(ctx: ServiceContext, query: Record<strin
     const { byDate } = itemsByDate((await ledgerList(ctx, LEDGER_KIND))[LEDGER_KIND] ?? []);
     const conds = byDate.get(setDate) ?? [];
     if (conds.length) {
-      const how = consistencyFor(setDate, retentionFloor(now), false);
+      const oldest = retentionFloor(now);
       const grab = async (endpoint: string) => {
         try {
-          const r = await fetch(ctx, { endpoint, args: { date: setDate }, consistency: how, signal });
+          const r = await fetch(ctx, { endpoint, args: { date: setDate }, consistency: consistencyFor(ctx, endpoint, setDate, oldest, false), signal });
           if (failed(r.envelope)) { gaps.push(`${setDate} 的${endpoint === "cn_shortline_daily" ? "每日读数" : "事实表"}没取到,对应条件没有基准值`); return undefined; }
           return r.envelope;
         } catch (e) {

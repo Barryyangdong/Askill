@@ -37,7 +37,8 @@ if ep=='tx_kline':
 if ep=='cn_shortline_daily':
   v=cfg.get('daily',{}).get(args.get('date'))
   if v is None: done({'status':'failed','reason':'东财池为空','evidence':[]},3)
-  done({'status':'ok','extra':{'settled':True,'date':args.get('date')},'evidence':evs(v)})
+  ths={'pools':[{'kind':'zt','source':'ths','scope':'hs','label':'涨停池','notes':[]}]} if args.get('date') in cfg.get('ths',[]) else {}
+  done({'status':'ok','extra':{'settled':True,'date':args.get('date'),**ths},'evidence':evs(v)})
 if ep=='cn_shortline_daily_tdx':
   v=cfg.get('tdx',{}).get(args.get('date'))
   if v is None: done({'status':'failed','reason':'没有通达信盘后包','evidence':[]},3)
@@ -45,7 +46,7 @@ if ep=='cn_shortline_daily_tdx':
 done({'status':'failed','reason':'unknown','evidence':[]},3)
 `;
 
-interface Cfg { klines?: string[]; daily?: Record<string, Record<string, number>>; tdx?: Record<string, Record<string, number>> }
+interface Cfg { klines?: string[]; daily?: Record<string, Record<string, number>>; tdx?: Record<string, Record<string, number>>; ths?: string[] }
 type Call = { ep: string; args: { date?: string } };
 
 function fakeCtx(): ServiceContext & { setCfg(c: Cfg): void; calls(): Call[] } {
@@ -79,9 +80,10 @@ test("补数任务已登记为后台服务;交易时段、收盘到盘后包发�
 });
 
 test("保留期以外刷新也只读缓存:源站早就不给了,现取只会拿回空的,不能盖掉存着的那份", () => {
-  assert.deepEqual(consistencyFor("2026-09-01", "2026-09-12", true), { mode: "cache_only" });
-  assert.deepEqual(consistencyFor("2026-09-20", "2026-09-12", true), { mode: "fresh" });
-  assert.deepEqual(consistencyFor("2026-09-20", "2026-09-12", false), { mode: "prefer_cache" });
+  const how = (d: string, fresh: boolean) => consistencyFor({ dataRoot: path.join(os.tmpdir(), "va-没有这个目录") }, "cn_shortline_daily", d, "2026-09-12", fresh);
+  assert.deepEqual(how("2026-09-01", true), { mode: "cache_only" });
+  assert.deepEqual(how("2026-09-20", true), { mode: "fresh" });
+  assert.deepEqual(how("2026-09-20", false), { mode: "prefer_cache" });
 });
 
 test("补上的日子:情绪历史读推算那份、标 tdx、说明口径;东财那边只读缓存不再白问;页面请求不现取推算", async () => {
@@ -129,6 +131,26 @@ test("不覆盖东财原生:东财有的日子不补;两份都有时用东财的
     assert.equal(row.origin, undefined);
     resetSnapshotMemory();
     assert.deepEqual(readSnapshot(ctx.dataRoot, snapshotKey("cn_shortline_daily", "", { date: "2026-09-01" }))?.fetched_at, native!.fetched_at);
+  } finally { cleanup(ctx); }
+});
+
+test("东财已经不给、只有同花顺名单的日子:不算东财原生,照样推算,历史中间不空一段;东财名单本机存着的,快照清掉了也按东财的重算", async () => {
+  const ctx = fakeCtx();
+  try {
+    // 09-14 还在名义保留期里,可东财已经不给,取数层用的同花顺名单;09-02 早过了保留期,但那天东财的三张名单存着
+    ctx.setCfg({ klines: K, daily: { "2026-09-02": day(77), "2026-09-14": day(50), "2026-10-09": day(60) }, ths: ["2026-09-14"], tdx: { "2026-09-14": day(52), "2026-09-02": day(1) } });
+    const dir = path.join(ctx.dataRoot, "shortline", "day-pools", "2026");
+    fs.mkdirSync(dir, { recursive: true });
+    for (const ep of ["getTopicZTPool", "getTopicZBPool", "getYesterdayZTPool"]) {
+      fs.writeFileSync(path.join(dir, `20260902-${ep}.json`), JSON.stringify({ version: 3, source: "em_push2ex", endpoint: ep, date: "20260902", pool: [] }));
+    }
+    await shortlineHistory(ctx, { date: "2026-10-09", days: "5" }, sig(), NOW);
+    assert.ok(daysToBackfill(ctx, K, "2026-10-10").includes("2026-09-14"), "同花顺的那份情绪历史不用,还得推算");
+    assert.equal(await backfillDays(ctx, ["2026-09-14", "2026-09-02"], sig(), { windowOpen: () => true, pauseMs: 0, now: () => NOW }), 2);
+    assert.deepEqual(callsOf(ctx, BACKFILL_ENDPOINT), ["2026-09-14"], "存着东财名单的那天不去推算");
+    const r = await shortlineHistory(ctx, { date: "2026-10-09", days: "6" }, sig(), NOW);
+    const by = Object.fromEntries(r.series.map((x) => [x.date, [x.values.limit_up, x.origin ?? ""]]));
+    assert.deepEqual([by["2026-09-02"], by["2026-09-14"], by["2026-10-09"]], [[77, ""], [52, "tdx"], [60, ""]]);
   } finally { cleanup(ctx); }
 });
 

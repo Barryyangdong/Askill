@@ -22,7 +22,7 @@ import { ServiceError, type FetchResult, type ServiceContext } from "../../servi
 import { klineBars } from "../abnormal.ts";
 import { backfillGaveUp, backfillPending, historyBackfillStatePath, loadHistoryBackfillState } from "./backfill_state.ts";
 import { dayFetch, daySnapshot, noteClock, noteFile, settledRow } from "./day_inputs.ts";
-import { handFetch, isFetching } from "../hand_fetch.ts";
+import { handFetch, isFetching, STILL_FETCHING } from "../hand_fetch.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
 import { indexDays } from "./index_days.ts";
 import { settledMaxAge } from "./settle_clock.ts";
@@ -214,21 +214,29 @@ export function retentionFloor(now: Date): string {
 
 /**
  * 取某天的取数方式:超过保留期的只读缓存(刷新也一样:源站早就不给了,现取只会拿回空的);
- * 但本机存过那天东财原生的定稿名单(`saved`,见 emPoolsSaved)就照常取,取数层从存档重算;显式刷新的那天现取;
+ * 但那天定稿的名单本机存着(poolsSaved)就照常取,取数层从存档重算;显式刷新的那天现取;
  * 其余优先缓存(没收盘的那天快照层本来就不存)。
+ * 🔴 存没存着在这里查,不靠调用方传:原来是个可以不写的参数,涨停样本、近 5 天、盯盘核对的基准三处都漏了,
+ *    日子一过 28 天、取数快照又被清掉,就当成取不到了(2026-12-26 查到涨停样本从 11 月 25 日算起,更早的名单其实都在)。
  */
-export function consistencyFor(d: string, oldest: string, fresh: boolean, saved = false) {
-  return d < oldest && !saved ? { mode: "cache_only" as const } : fresh ? { mode: "fresh" as const } : { mode: "prefer_cache" as const };
+export function consistencyFor(ctx: Pick<ServiceContext, "dataRoot">, endpoint: string, d: string, oldest: string, fresh: boolean) {
+  return d < oldest && !poolsSaved(ctx, endpoint, d) ? { mode: "cache_only" as const } : fresh ? { mode: "fresh" as const } : { mode: "prefer_cache" as const };
 }
 
-/** 本机存过这一天东财原生的定稿名单(涨停 / 炸板 / 昨日涨停池三份都在、来源是东财):过了东财保留期也能从存档重算 */
-export function emPoolsSaved(ctx: Pick<ServiceContext, "dataRoot">, d: string): boolean {
+/**
+ * 本机存着这一天定稿的名单:过了东财保留期也能从存档重算,不用问源站。
+ * 逐日比的读数(情绪历史、结构变化、事实表)要涨停 / 炸板 / 昨日涨停三张都在、都是东财原生的:同花顺的名单只有沪深、缺几列,不混进去。
+ * 涨停样本只用昨日涨停那一张,东财不给以后按同花顺名单加当天行情算出来定稿的也算:它把一段日子的票放在一起统计,不拿一天和一天比。
+ */
+export function poolsSaved(ctx: Pick<ServiceContext, "dataRoot">, endpoint: string, d: string): boolean {
   const d8 = d.replaceAll("-", "");
-  return ["getTopicZTPool", "getTopicZBPool", "getYesterdayZTPool"].every((ep) => {
+  const sourceOf = (ep: string): unknown => {
     const doc = readJsonIfExists<{ version?: unknown; source?: unknown; endpoint?: unknown; date?: unknown }>(
       path.join(ctx.dataRoot, "shortline", "day-pools", d8.slice(0, 4), `${d8}-${ep}.json`));
-    return !!doc && doc.endpoint === ep && doc.date === d8 && (doc.version === 1 || doc.source === "em_push2ex");
-  });
+    return doc && doc.endpoint === ep && doc.date === d8 ? doc.version === 1 ? "em_push2ex" : doc.source : undefined;
+  };
+  if (endpoint === "cn_shortline_settled") return typeof sourceOf("getYesterdayZTPool") === "string";
+  return ["getTopicZTPool", "getTopicZBPool", "getYesterdayZTPool"].every((ep) => sourceOf(ep) === "em_push2ex");
 }
 
 /**
@@ -311,7 +319,9 @@ export async function fetchPastDay(
     const d = k.slice(endpoint.length + 1);
     return d >= day && d < floor && t - at < OLD_MISS_MS;
   });
-  const how = gone || (missed !== undefined && t - missed < PAST_MISS_MS) ? { mode: "cache_only" as const } : consistency;
+  // 名单本机存着的日子从存档重算,和源站给不给无关:不认上面这些「最近没取到」
+  const saved = () => poolsSaved(ctx, endpoint, day);
+  const how = (gone || (missed !== undefined && t - missed < PAST_MISS_MS)) && !saved() ? { mode: "cache_only" as const } : consistency;
   const req = { endpoint, args: { date: day }, consistency: how };
   if (how !== consistency) {
     try { return await dayFetch(ctx, { ...req, signal }); }
@@ -324,14 +334,24 @@ export async function fetchPastDay(
     try {
       const r = await dayFetch(ctx, { ...req, ...(stop ? { signal: stop } : {}) });
       const failed = r.envelope.status === "failed";
-      if (past) { writeMiss(ctx, key, failed ? t : null, t); if (failed) noteMiss(key, failedNote(r.envelope) || "没取到"); }
+      if (past && !(failed && saved())) { writeMiss(ctx, key, failed ? t : null, t); if (failed) noteMiss(key, failedNote(r.envelope) || "没取到"); }
       return r;
     } catch (e) {
-      if (past && !stop?.aborted) { writeMiss(ctx, key, t, t); noteMiss(key, noteOf(e)); }
+      if (past && !stop?.aborted && !saved()) { writeMiss(ctx, key, t, t); noteMiss(key, noteOf(e)); }
       throw e;
     }
   };
-  return handFetch(ctx, req, { direct: () => ask(signal), run: () => ask() });
+  // 名单存着、这一次却没算出来(比如交易日历没连上):下一次再算就有。上面不记「没取到」(老日子记一笔,比它更早的一整周都不再取),
+  // 这里照「正在取」报:调用方不把它当「取不到了」,也不把缺着这天的结果当齐了永久存下
+  const again = () => new ServiceError("still_fetching", STILL_FETCHING);
+  let r: FetchResult;
+  try { r = await handFetch(ctx, req, { direct: () => ask(signal), run: () => ask() }); }
+  catch (e) {
+    if (past && !signal.aborted && !isFetching(e) && saved()) throw again();
+    throw e;
+  }
+  if (past && r.envelope.status === "failed" && saved()) throw again();
+  return r;
 }
 
 export const noteOf = (e: unknown) => e instanceof ServiceError && e.code === "no_snapshot" ? "超过东财保留期,当时也没缓存" : e instanceof Error ? e.message.slice(0, 60) : "没取到";
@@ -434,7 +454,7 @@ export async function dailySeries(ctx: ServiceContext, date: string, days: numbe
     const estimated = readEstimated(ctx, d);
     let native: DayRow;
     try {
-      const r = await fetchPastDay(ctx, "cn_shortline_daily", d, estimated || backfillGaveUp(state, d) ? { mode: "cache_only" } : consistencyFor(d, oldest, fresh, d < oldest && emPoolsSaved(ctx, d)), signal, now);
+      const r = await fetchPastDay(ctx, "cn_shortline_daily", d, estimated || backfillGaveUp(state, d) ? { mode: "cache_only" } : consistencyFor(ctx, "cn_shortline_daily", d, oldest, fresh), signal, now);
       native = rowOf(d, r);
     } catch (e) {
       if (signal.aborted) throw e;

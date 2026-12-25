@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { consistencyFor, emPoolsSaved, thsPoolsNote } from "../src/finance/shortline/history.ts";
+import { consistencyFor, poolsSaved, thsPoolsNote } from "../src/finance/shortline/history.ts";
 import { isBse, poolMeta } from "../src/finance/review_tiers.ts";
 
 const thsPool = { kind: "zt", date: "2026-12-09", source: "ths", complete: false, final: false, scope: "hs", missing_fields: ["hybk", "zbc"],
@@ -20,7 +20,7 @@ test("用了同花顺名单的读数:说出是哪张池、为什么,东财的不
   assert.equal(thsPoolsNote(null), null);
 });
 
-test("过了保留期的日子:本机存过东财原生的三份定稿就照常取,否则只读缓存;同花顺定稿的不算", () => {
+test("过了保留期的日子:名单本机存着就照常取(从存档重算),否则只读缓存;逐日比的读数不认同花顺定稿的,涨停样本只要昨日涨停那一张", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "vra-pools-"));
   try {
     const ctx = { dataRoot: root };
@@ -29,17 +29,23 @@ test("过了保留期的日子:本机存过东财原生的三份定稿就照常�
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, `20261103-${ep}.json`), JSON.stringify({ endpoint: ep, date: "20261103", pool: [], ...doc }));
     };
-    assert.equal(emPoolsSaved(ctx, "2026-11-03"), false);
+    const D = "2026-11-03", OLDEST = "2026-11-18", daily = "cn_shortline_daily", settled = "cn_shortline_settled";
+    assert.deepEqual([daily, settled].map((ep) => poolsSaved(ctx, ep, D)), [false, false]);
+    assert.deepEqual(consistencyFor(ctx, settled, D, OLDEST, false), { mode: "cache_only" });
     save("getTopicZTPool", { version: 2, source: "em_push2ex" });
     save("getTopicZBPool", { version: 1 });
-    assert.equal(emPoolsSaved(ctx, "2026-11-03"), false, "昨日涨停池还没存");
-    save("getYesterdayZTPool", { version: 2, source: "ths" });
-    assert.equal(emPoolsSaved(ctx, "2026-11-03"), false, "同花顺定稿的不算东财原生");
+    assert.deepEqual([daily, settled].map((ep) => poolsSaved(ctx, ep, D)), [false, false], "昨日涨停池还没存");
+    save("getYesterdayZTPool", { version: 2, source: "local" });
+    assert.equal(poolsSaved(ctx, daily, D), false, "按同花顺名单算出来的不算东财原生");
+    assert.equal(poolsSaved(ctx, settled, D), true, "涨停样本不逐日比,存着就能用");
+    assert.deepEqual(consistencyFor(ctx, daily, D, OLDEST, false), { mode: "cache_only" });
+    assert.deepEqual(consistencyFor(ctx, settled, D, OLDEST, false), { mode: "prefer_cache" });
     save("getYesterdayZTPool", { version: 3, source: "em_push2ex" });
-    assert.equal(emPoolsSaved(ctx, "2026-11-03"), true, "哪一版写法都认");
-    assert.deepEqual(consistencyFor("2026-11-03", "2026-11-18", false), { mode: "cache_only" });
-    assert.deepEqual(consistencyFor("2026-11-03", "2026-11-18", false, true), { mode: "prefer_cache" });
-    assert.deepEqual(consistencyFor("2026-11-03", "2026-11-18", true, true), { mode: "fresh" });
+    assert.deepEqual(["cn_shortline_daily", "cn_shortline_structure", "cn_shortline_facts", settled].map((ep) => poolsSaved(ctx, ep, D)), [true, true, true, true], "哪一版写法都认");
+    assert.deepEqual(consistencyFor(ctx, daily, D, OLDEST, false), { mode: "prefer_cache" });
+    assert.deepEqual(consistencyFor(ctx, daily, D, OLDEST, true), { mode: "fresh" });
+    save("getYesterdayZTPool", { version: 3, source: "em_push2ex", date: "20261104" });
+    assert.equal(poolsSaved(ctx, settled, D), false, "文件里写的不是这一天");
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

@@ -114,7 +114,7 @@ d=args.get('date','')
 un=d in cfg.get('unsettled',[])
 def fin(evs):
   if un: done({'status':'partial','extra':{'degraded':'这一天还没收盘：本次结果不缓存','settled':False},'evidence':evs},2)
-  done({'status':'ok','extra':{'settled':True},'evidence':evs})
+  done({'status':'ok','extra':{'settled':True,**({'pools':[{'kind':'yzt','source':'local','scope':'hs'}]} if d in cfg.get('hs',[]) else {})},'evidence':evs})
 if ep=='tx_kline':
   rows=cfg.get('klines',[])
   if not rows: done({'status':'failed','reason':'腾讯 K 线返回 0 根','evidence':[]})
@@ -138,7 +138,7 @@ if ep=='cn_shortline_settled':
 done({'status':'failed','reason':'unknown','evidence':[]},3)
 `;
 
-interface Cfg { klines?: string[]; daily?: Record<string, Record<string, number>>; settled?: Record<string, Partial<SampleRow>[]>; unsettled?: string[] }
+interface Cfg { klines?: string[]; daily?: Record<string, Record<string, number>>; settled?: Record<string, Partial<SampleRow>[]>; unsettled?: string[]; hs?: string[] }
 type Call = { ep: string; sym: string; args: { date?: string } };
 
 function fakeCtx(): ServiceContext & { setCfg(c: Cfg): void; calls(): Call[] } {
@@ -312,4 +312,39 @@ test("刷新只重取那一天;超过东财保留期的日子只读缓存、不�
     assert.equal(r.available, false);
     assert.equal(r.gaps[0], "2026-10-09 的涨停样本没取到(超过东财保留期,当时也没缓存)");
   } finally { cleanup(late); }
+});
+
+test("过了保留期、取数快照也清掉了:名单本机存着的日子从存档重算,不丢;用同花顺名单的那几天写明;一时没算出来的不当成取不到了", async () => {
+  const ctx = fakeCtx();
+  const LATE = "2026-11-20T08:00:00Z";
+  const savePool = (d: string, source: string) => {
+    const dir = path.join(ctx.dataRoot, "shortline", "day-pools", "2026"), d8 = d.replaceAll("-", "");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${d8}-getYesterdayZTPool.json`), JSON.stringify({ version: 3, source, endpoint: "getYesterdayZTPool", date: d8, pool: [] }));
+  };
+  try {
+    // 窗口 10 天(09-21 ~ 10-09)全在保留期以外:最早 2 天没存名单,接着 2 天按同花顺名单定的稿,其余是东财的;09-28 那天头一次没算出来
+    const window = K.slice(5), kept = window.slice(2), hs = kept.slice(0, 2);
+    kept.forEach((d) => savePool(d, hs.includes(d) ? "local" : "em_push2ex"));
+    const settled = Object.fromEntries(K.map((d) => [d, dayRows(d)]));
+    const { "2026-09-28": _later, ...first } = settled;
+    ctx.setCfg({ klines: K, daily: DAILY, settled: first, hs });
+    const a = await run(ctx, { date: "2026-10-09", days: "10" }, LATE);
+    assert.deepEqual(ctx.calls().filter((c) => c.ep === "cn_shortline_settled").map((c) => c.args.date).sort(), kept, "没存名单的两天不去白问");
+    assert.deepEqual([a.days_used, a.missing_days], [7, ["2026-09-21", "2026-09-22", "2026-09-28"]]);
+    assert.deepEqual(a.gaps.slice(0, 3), [
+      "9 月 23 日以前的涨停样本已经取不到了,当时也没存下:窗口里最早的 2 个交易日不算在内",
+      "1 个交易日的涨停样本正在补(9 月 28 日),补完就有",
+      "9 月 23 日到 9 月 24 日有 2 个交易日用的是同花顺名单:没有北交所的票,也没有行业,不进「首板·涨停数前二行业」",
+    ]);
+    assert.equal(a.complete, false, "名单还在、只是这次没算出来:不能当齐了永久存下");
+
+    ctx.setCfg({ klines: K, daily: DAILY, settled, hs });
+    const b = await run(ctx, { date: "2026-10-09", days: "10" }, LATE);
+    assert.deepEqual([b.days_used, b.date_from, b.missing_days], [8, "2026-09-23", ["2026-09-21", "2026-09-22"]]);
+    // 取数快照久不用会被清掉:再算一遍,一天都不少
+    for (const f of fs.readdirSync(path.join(ctx.dataRoot, "snapshots"))) if (f.startsWith("cn_shortline_settled-")) fs.unlinkSync(path.join(ctx.dataRoot, "snapshots", f));
+    const c = await run(ctx, { date: "2026-10-09", days: "10" }, LATE);
+    assert.deepEqual([c.days_used, c.date_from, c.strategies.map((x) => x.overall)], [8, "2026-09-23", b.strategies.map((x) => x.overall)]);
+  } finally { cleanup(ctx); }
 });

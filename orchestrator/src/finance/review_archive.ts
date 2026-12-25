@@ -114,8 +114,9 @@ function keyQuery(query: Record<string, string>): Record<string, string> {
  *  首封之前、标题就写到这个题材的消息优先。往日存下的没有这些,作废重算(review_dragon* 4、news_review 2)。
  * 2026-12-25:龙虎榜的席位重新分类(原来的「游资」里混着量化席位和东方财富拉萨各营业部),每行带全部买卖前五;
  *  明细齐不齐改成和汇总对账,一只票对不上不再把整天的游资、机构合计清空。往日存下的是旧分类,作废重算(review_dragon* 5)。
+ * 2026-12-26:涨停样本过了 28 天的日子,名单本机明明存着却当成取不到了,缺着这些天还按齐的存下,作废重算(shortline_samples 1)。
  */
-export const ID_VERSIONS: Readonly<Record<string, number>> = { review_dragon: 5, review_dragon_trend: 5, review_tiers: 1, news_review: 2 };
+export const ID_VERSIONS: Readonly<Record<string, number>> = { review_dragon: 5, review_dragon_trend: 5, review_tiers: 1, news_review: 2, shortline_samples: 1 };
 
 export function archiveFile(root: string, id: string, query: Record<string, string>): string | null {
   const day = query.date;
