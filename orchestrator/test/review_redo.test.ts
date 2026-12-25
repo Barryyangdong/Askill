@@ -11,7 +11,9 @@ import { snapshotFileOf } from "../src/service.ts";
 import { addFailure, archived, archivedComplete, FAILURES_MAX, noGaps, noteFailures, readArchive, readComplete, whyIncomplete, writeArchive, writePartial, type BlockFailure } from "../src/finance/review_archive.ts";
 import { makeReviewPageStore, pageKey } from "../src/finance/review_page_store.ts";
 import { blockName, dayTasks, prepareDay, prepareOnce, PUBLISHED_GAP_MS, refreshPublished } from "../src/finance/review_prepare.ts";
-import { blockId, onlyTasks, parseArgs, redoDay, redoPlan, tasksAfter, type RedoLine } from "../src/finance/review_redo.ts";
+import { blockId, onlyTasks, parseArgs, POOL_BLOCKS, poolTasks, redoDay, redoPlan, tasksAfter, type RedoLine } from "../src/finance/review_redo.ts";
+import { FINANCE_PAGE_QUERIES } from "../src/finance/page_queries.ts";
+import { endpointsById, loadRegistry } from "../src/registry.ts";
 import { TRACED_VIEWS, warmTodayRound } from "../src/finance/review_today_warm.ts";
 import { todayStatusFile } from "../src/finance/review_today.ts";
 
@@ -150,21 +152,21 @@ test("重算一天:每块都重取;齐了换掉旧的,没齐、失败的旧的�
   };
   const tasks = [...["good", "gap", "bad"].map((id) => ({ kind: "view" as const, id, query: {} })), { kind: "fetch" as const, endpoint: "cn_review_abnormal", args: (d: string) => ({ day: d }) }];
   const said: RedoLine[] = [];
-  const lines = await redoDay(ctx, DAY, tasks, true, signal, deps, (l) => said.push(l));
+  const lines = await redoDay(ctx, DAY, tasks, "redo", signal, deps, (l) => said.push(l));
   assert.deepEqual(lines, [{ block: "good", state: "redone" }, { block: "gap", state: "kept", why: "跌停池没取到" }, { block: "bad", state: "failed", why: "源站没给" }, { block: "cn_review_abnormal", state: "redone" }]);
   assert.deepEqual(said, lines, "做一块说一块");
   assert.ok(asked.every((q) => q.refresh === "1") && fresh[0] === true, "都带刷新");
   assert.equal((readComplete(ctx, "good", { date: DAY }) as { n: number }).n, 2);
   assert.equal((readComplete(ctx, "gap", { date: DAY }) as { n: number }).n, 1, "没齐:旧的留着");
   // 只重算、不重取(之后那些天):不带刷新,也不读存着的旧档
-  await redoDay(ctx, DAY, [tasks[0]!], false, signal, { view: (async (c: ServiceContext, id: string, q: Record<string, string>, s: AbortSignal) => {
+  await redoDay(ctx, DAY, [tasks[0]!], "redo_after", signal, { view: (async (c: ServiceContext, id: string, q: Record<string, string>, s: AbortSignal) => {
     assert.equal(q.refresh, undefined);
     return archived(id, async () => ({ date: DAY, n: 3, gaps: [] }), { ok: noGaps }, () => settled)(c, q, s);
   }) as never });
   assert.equal((readComplete(ctx, "good", { date: DAY }) as { n: number }).n, 3);
   // 进了交易时段:停,没轮到的写明
   let n = 0;
-  const cut = await redoDay(ctx, DAY, tasks, true, signal, { ...deps, windowOpen: () => ++n < 2 });
+  const cut = await redoDay(ctx, DAY, tasks, "redo", signal, { ...deps, windowOpen: () => ++n < 2 });
   assert.deepEqual(cut.map((l) => l.state), ["redone", "skipped", "skipped", "skipped"]);
 });
 
@@ -175,7 +177,7 @@ test("重算时没取全的逐日快照不顶掉原来的定稿", async () => {
   fs.mkdirSync(path.dirname(where.file), { recursive: true });
   fs.writeFileSync(where.file, snap("ok", 1));
   const task = { kind: "fetch" as const, endpoint: "cn_review_broken_pool", args: (d: string) => ({ day: d }) };
-  const run = (status: string, n: number) => redoDay(ctx, DAY, [task], true, signal, { fetch: (async () => {
+  const run = (status: string, n: number) => redoDay(ctx, DAY, [task], "redo", signal, { fetch: (async () => {
     fs.writeFileSync(where.file, snap(status, n));
     return { envelope: { status, evidence: [{ n }], missing: [{ reason: "少 3 只" }] } };
   }) as never });
@@ -266,4 +268,49 @@ test("补数、今天常备各记各的状态文件:哪一块、为什么", asyn
   await quiet(() => warmTodayRound(ctx, today, signal, { ...boom, now: () => at("2026-12-24T19:00:00") }));
   s = JSON.parse(fs.readFileSync(todayStatusFile(ctx.dataRoot), "utf8")).failures;
   assert.equal(s.find((f) => f.block === "page_review_trend")?.why, "趋势:成交额还没取到");
+});
+
+test("涨停名单换过的日子只重取读它的块:按注册表核对,不漏读名单的、也不带上不相干的", () => {
+  const eps = endpointsById(loadRegistry(REPO)!), picked = new Set(poolTasks().map(blockName));
+  // 读涨停类名单的端点,定稿时刻都跟着名单(17:00)
+  const readsPools = (id: string) => String((eps[id] as { cache_settles_at?: string }).cache_settles_at ?? "").startsWith("17:00");
+  for (const t of dayTasks()) {
+    if (t.kind === "view") continue;
+    const used = t.kind === "fetch" ? [t.endpoint] : FINANCE_PAGE_QUERIES[t.query]!.blocks.map((b) => b.endpoint);
+    assert.equal(picked.has(blockName(t)), used.some(readsPools), blockName(t));
+    if (t.kind === "dayPage") for (const b of FINANCE_PAGE_QUERIES[t.query]!.blocks) assert.equal(POOL_BLOCKS.has(b.id), readsPools(b.endpoint), `${t.query}.${b.id}`);
+  }
+  const left = dayTasks().filter((t) => t.kind === "view").map(blockName).filter((n) => !picked.has(n));
+  assert.deepEqual(left, ["review_dragon", "review_dragon_trend"], "整理结果里只有龙虎榜两块不读名单");
+});
+
+test("名单换过的盘面各屏:只重取读名单的那几块,资金、龙虎榜这些留着存下的;原来就没齐的换成新算的", async () => {
+  const ctx = ctxOf(), key = pageKey(DAY), asked: [string, unknown][] = [];
+  const old = (id: string, over: Partial<PageBlockResult> = {}) => block(id, { envelope: { status: "ok", evidence: [{ n: 1 }] }, ...over });
+  const deps = { fetch: (async (_c: ServiceContext, r: { endpoint: string; args: unknown; consistency: unknown }) => {
+    asked.push([r.endpoint, r.args]);
+    assert.deepEqual(r.consistency, { mode: "fresh" });
+    return { envelope: { status: "ok", evidence: [{ n: 2, period: DAY }] }, fetched_at: "2026-12-25T13:00:00Z", cached: false, exit_code: 0, out_dir: "", duration_ms: 1, stderr_tail: "" };
+  }) as never, page: (async () => { throw new Error("不该整屏重取"); }) as never };
+  const tasks = poolTasks().filter((t) => t.kind === "dayPage");
+  const n = (id: string) => ((readArchive(ctx, id, key) as PageResult).blocks).map((b) => [b.id, (b.envelope as { evidence: { n: number }[] }).evidence[0]!.n]);
+  writeArchive(ctx, "page_review_limits", key, pageOf("review_limits", [old("sentiment"), old("zt_pool")]));
+  writeArchive(ctx, "page_review_indicators", key, pageOf("review_indicators", [old("yzt"), old("margin")]));
+  // 整屏版原来就没齐(行业资金源站不给了)
+  writePartial(ctx, "page_review", key, pageOf("review", [old("sentiment"), old("board_flow", { status: "partial" }), old("dragon")]), Date.now() + 60_000);
+  const lines = await redoDay(ctx, DAY, tasks, "redo_pools", signal, deps);
+  assert.deepEqual(lines.map((l) => [l.block, l.state]), [["page_review_limits", "redone"], ["page_review_indicators", "redone"], ["page_review", "partial"]]);
+  assert.deepEqual(asked, [["em_limit_up_sentiment", { date: "20261222" }], ["em_zt_pool", { date: "20261222" }], ["em_yzt_pool", { date: "20261222" }], ["em_limit_up_sentiment", { date: "20261222" }]]);
+  assert.deepEqual([n("page_review_limits"), n("page_review_indicators"), n("page_review")],
+    [[["sentiment", 2], ["zt_pool", 2]], [["yzt", 2], ["margin", 1]], [["sentiment", 2], ["board_flow", 1], ["dragon", 1]]]);
+  assert.deepEqual([archivedComplete(ctx, "page_review_limits", key), archivedComplete(ctx, "page_review", key)], [true, false]);
+
+  // 名单没取全:原来齐的那份留着
+  const short = { ...deps, fetch: (async () => ({ envelope: { status: "partial", evidence: [{ n: 3 }] }, fetched_at: "", cached: false })) as never };
+  assert.deepEqual((await redoDay(ctx, DAY, [tasks[0]!], "redo_pools", signal, short)).map((l) => l.state), ["kept"]);
+  assert.deepEqual(n("page_review_limits"), [["sentiment", 2], ["zt_pool", 2]]);
+  // 没存过的:照常整屏取
+  const other = ctxOf(), pages: unknown[] = [];
+  await redoDay(other, DAY, [tasks[0]!], "redo_pools", signal, { page: (async (_c: ServiceContext, q: unknown) => { pages.push(q); return { blocks: [], archive_final: true }; }) as never });
+  assert.equal((pages[0] as { query: string }).query, "review_limits");
 });

@@ -70,6 +70,14 @@ test("dossierUsable:齐了且是那天涨停池定稿后算的一直能用;不�
   assert.equal(dossierUsable({ at: preFinal, complete: true, value: d }, "2026-12-08", bj("2026-12-08T15:39:00"), "/x"), true);
   assert.equal(dossierUsable({ at: preFinal, complete: true, value: d }, "2026-12-09", bj("2026-12-09T10:00:00"), "/x"), false, "定稿前算的到第二天要重拼");
   assert.equal(dossierUsable({ at: bj("2026-12-08T17:03:00").getTime(), complete: true, value: d }, "2026-12-09", bj("2026-12-09T10:00:00"), "/x"), true);
+  // 哪一天的涨停名单后来换过:一份档案带着近 20 天的涨停,换之前算的都要重拼
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "vra-usable-")), redone = path.join(root, "shortline", "day-pools", "redone");
+  const usable = () => dossierUsable({ at: after, complete: true, value: d }, "2026-12-12", bj("2026-12-12T10:00:00"), root);
+  assert.equal(usable(), true);
+  fs.mkdirSync(redone, { recursive: true });
+  fs.writeFileSync(path.join(redone, "20261201"), "2026-12-11T12:00:00.000Z");
+  assert.equal(usable(), false);
+  fs.rmSync(root, { recursive: true, force: true });
   assert.equal(dossierUsable({ at: after, complete: false, value: d }, "2026-12-08", bj("2026-12-08T19:09:00"), "/x"), true);
   assert.equal(dossierUsable({ at: after, complete: false, value: d }, "2026-12-08", bj("2026-12-08T19:11:00"), "/x"), false);
   const today = { date: "2026-12-09" };

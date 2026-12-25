@@ -227,7 +227,7 @@ export function emPoolsSaved(ctx: Pick<ServiceContext, "dataRoot">, d: string): 
   return ["getTopicZTPool", "getTopicZBPool", "getYesterdayZTPool"].every((ep) => {
     const doc = readJsonIfExists<{ version?: unknown; source?: unknown; endpoint?: unknown; date?: unknown }>(
       path.join(ctx.dataRoot, "shortline", "day-pools", d8.slice(0, 4), `${d8}-${ep}.json`));
-    return !!doc && doc.endpoint === ep && doc.date === d8 && (doc.version === 1 || (doc.version === 2 && doc.source === "em_push2ex"));
+    return !!doc && doc.endpoint === ep && doc.date === d8 && (doc.version === 1 || doc.source === "em_push2ex");
   });
 }
 

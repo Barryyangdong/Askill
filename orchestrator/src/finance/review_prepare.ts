@@ -11,6 +11,7 @@
  * - 一天连着 3 次没备齐就先放下,第二天再试(源站那天的数据可能就是缺的,不反复打)。没齐的结果先按「尽力版」存 3 天,
  *   页面照样秒开;这期间这一天不再重做,到期再来补(见 review_archive.ts)。
  * - 原来每 4 分钟热一次复盘「默认那天」的大盘读数;现在默认那天要么已进仓(往日)、要么由今天的常备算好(今天),不再单独热。
+ * - 都备齐了,再看往日的涨停名单有没有要换的、换过的日子跟着重算(pool_recheck.ts)。
  * - 两融余额 T+1 才公布、估值傍晚才公布:当晚存下的只到前一天,下一个交易日早上再取一次补上那天的(refreshPublished)。
  * - 只在独立的后台进程里跑(workerOnly);状态写在数据区 `review-archive/prepare.json`,哪一块没算出来、为什么也记在里面。
  * - 每一天在一个子进程里备(review_prepare_child.ts),堆上限 PREPARE_HEAP_MB:整理结果要把多天的原始数据读进内存,
@@ -24,12 +25,14 @@ import { fileURLToPath } from "node:url";
 
 import { registerBackgroundService } from "../background_services.ts";
 import { atomicWrite, readJsonIfExists } from "../fsutil.ts";
-import { blockStatusFromEnvelope, fetchEndpoint, pageQuery, type FetchResult, type PageResult, type ServiceContext } from "../service.ts";
+import type { PageBlockDef } from "../plugin.ts";
+import { blockStatusFromEnvelope, fetchEndpoint, pageQuery, type FetchResult, type PageBlockResult, type PageResult, type ServiceContext } from "../service.ts";
 import { runView } from "../views.ts";
 import { inHeavySlot } from "./heavy_slot.ts";
 import { afterFirstFeed } from "./shortline/monitor_state.ts";
 import { closedReviewBlock } from "./review_business_day.ts";
 import { FINANCE_PAGE_QUERIES } from "./page_queries.ts";
+import { recheckPools } from "./pool_recheck.ts";
 import { archivedComplete, type BlockFailure, daySettled, errorLine, ID_VERSIONS, LAST_SETTLE_HM, noteFailures, purgeArchived, purgeStale, readArchive, readComplete, whyIncomplete, writeArchive } from "./review_archive.ts";
 import { newerPublished, PAGE_ARCHIVE_IDS, pageKey } from "./review_page_store.ts";
 import { todayBusy, TODAY_END_HM, TODAY_START_HM } from "./review_today.ts";
@@ -210,6 +213,12 @@ export const PUBLISHED_GAP_MS = 90 * 60_000;
 /** 带两融、估值的整屏查询 */
 const PUBLISHED_PAGES = ["review_indicators", "review"];
 
+/** 盘面的一块:取到的东西按那个收盘日核对、截好(和整屏查询取的一样) */
+export function closedBlock(def: PageBlockDef, got: FetchResult, day: string): PageBlockResult {
+  return closedReviewBlock({ id: def.id, title: def.title, ...(def.note ? { note: def.note } : {}), status: blockStatusFromEnvelope(got.envelope), fetched_at: got.fetched_at, cached: got.cached, envelope: got.envelope },
+    { review_date: day, live: false, session_phase: "closed" });
+}
+
 /**
  * 两融、估值补成那天的数:当晚进仓的那份只截到前一天(两融 T+1 才公布),公布以后取一次,拿到那天的就换进存档,别的块不动。
  * - 两融逐日一行,近 20 天里截早了的都能一次补齐;估值源站只给最新一天,只有「下一个交易日就是今天」的那天还补得上。
@@ -251,8 +260,7 @@ export async function refreshPublished(ctx: ServiceContext, tradingDates: string
       continue;
     }
     for (const day of targets) {
-      const block = closedReviewBlock({ id, title: def.title, ...(def.note ? { note: def.note } : {}), status: blockStatusFromEnvelope(got.envelope), fetched_at: got.fetched_at, cached: got.cached, envelope: got.envelope },
-        { review_date: day, live: false, session_phase: "closed" });
+      const block = closedBlock(def, got, day);
       for (const q of PUBLISHED_PAGES) {
         const archive = PAGE_ARCHIVE_IDS[q]!;
         const page = readComplete(ctx, archive, pageKey(day)) as PageResult | undefined;
@@ -301,15 +309,19 @@ export async function prepareOnce(ctx: ServiceContext, signal: AbortSignal, deps
     });
     return BUSY_MS;
   }
-  return IDLE_MS;
+  const more = deps.inChild && await recheckPools(slowCtx(ctx), signal, {
+    tradingDates: dates, now: now(), windowOpen: open,
+    redo: (day, mode) => inHeavySlot(() => runDayInChild(ctx, day, signal, { mode, limitMs: DAY_LIMIT_MS }), ctx),
+  });
+  return more ? BUSY_MS : IDLE_MS;
 }
 
 const CHILD = path.join(path.dirname(fileURLToPath(import.meta.url)), "review_prepare_child.ts");
 
 export interface ChildOpts {
   heapMb?: number;
-  /** prepare = 备往日一天;today = 今天的常备算一轮;redo = 重算这一天;redo_after = 重算这一天的多日块(review_redo.ts) */
-  mode?: "prepare" | "today" | "redo" | "redo_after";
+  /** prepare = 备往日一天;today = 今天的常备算一轮;redo = 重算这一天;redo_pools = 只重算读涨停名单的块;redo_after = 重算这一天的多日块(review_redo.ts) */
+  mode?: "prepare" | "today" | "redo" | "redo_pools" | "redo_after";
   /** 子进程打印的结果直接显示出来(手动跑的命令用) */
   print?: boolean;
   limitMs?: number;

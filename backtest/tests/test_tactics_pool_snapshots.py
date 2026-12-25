@@ -6,9 +6,12 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
 
 from backtest.tactics import panel
+from backtest.tests.test_tactics_panel import fake_records
+from backtest.tests.test_tactics_support import business_days, row_of
 
 
 def _snap(root: Path, name: str, fetched_at: str, codes: list[str], day: str = "2026-12-09") -> None:
@@ -38,3 +41,34 @@ def test_after_pool_final_edges():
     assert panel._after_pool_final("2026-12-10T08:00:00+08:00", "2026-12-09"), "第二天取的当然是定稿"
     assert not panel._after_pool_final("2026-12-09T18:00:00", "2026-12-09"), "没时区认不出,不认"
     assert not panel._after_pool_final("", "2026-12-09")
+
+
+def test_day_is_derived_again_once_its_pool_was_corrected(tmp_path, monkeypatch):
+    """往日的涨停名单换对了、天梯快照跟着重取(编排器 pool_recheck.ts 做完记下时刻):从那天起重算一次,只算一次。"""
+    days = business_days(4, "2026-03-02")
+    d = days[2]
+    _snap(tmp_path, "a", f"{d}T17:05:00+08:00", ["600001"], d)
+    panel.build(days[0], days[-1], root=tmp_path, today=date(2026, 4, 1), fetcher=fake_records, sleep=lambda _s: None)
+    tags = lambda: row_of(panel.read_day(d, tmp_path), "600001")["tags"]
+    assert tags() == ["甲"]
+    asked: list[str] = []
+    derive = panel.derive_day
+    monkeypatch.setattr(panel, "derive_day", lambda data, *a, **k: asked.append(data["date"]) or derive(data, *a, **k))
+
+    _snap(tmp_path, "a", "2026-03-20T20:00:00+08:00", ["600001"], d)
+    path = tmp_path / "snapshots" / f"{panel.POOL_SNAPSHOT}-a.json"
+    path.write_text(path.read_text(encoding="utf-8").replace('["\\u7532"]', '["\\u4e59"]'), encoding="utf-8")
+    panel.rederive(root=tmp_path, incremental=True)
+    assert asked == [] and tags() == ["甲"], "快照只是又取了一遍,不重算"
+
+    mark = tmp_path / "shortline" / "day-pools" / "redone" / d.replace("-", "")
+    mark.parent.mkdir(parents=True)
+    mark.write_text("2026-03-20T12:30:00.000Z", encoding="utf-8")
+    (mark.parent / ".tmp-1.part").write_text("", encoding="utf-8")
+    panel.rederive(root=tmp_path, incremental=True)
+    assert asked == days[2:] and tags() == ["乙"]
+    panel.rederive(root=tmp_path, incremental=True)
+    assert asked == days[2:], "算过就不再算"
+    mark.write_text("2026-03-21T12:30:00.000Z", encoding="utf-8")
+    panel.rederive(root=tmp_path, incremental=True)
+    assert asked == days[2:] * 2, "又换过一次的再算"

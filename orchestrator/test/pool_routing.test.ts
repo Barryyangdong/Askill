@@ -35,8 +35,8 @@ test("过了保留期的日子:本机存过东财原生的三份定稿就照常�
     assert.equal(emPoolsSaved(ctx, "2026-11-03"), false, "昨日涨停池还没存");
     save("getYesterdayZTPool", { version: 2, source: "ths" });
     assert.equal(emPoolsSaved(ctx, "2026-11-03"), false, "同花顺定稿的不算东财原生");
-    save("getYesterdayZTPool", { version: 2, source: "em_push2ex" });
-    assert.equal(emPoolsSaved(ctx, "2026-11-03"), true);
+    save("getYesterdayZTPool", { version: 3, source: "em_push2ex" });
+    assert.equal(emPoolsSaved(ctx, "2026-11-03"), true, "哪一版写法都认");
     assert.deepEqual(consistencyFor("2026-11-03", "2026-11-18", false), { mode: "cache_only" });
     assert.deepEqual(consistencyFor("2026-11-03", "2026-11-18", false, true), { mode: "prefer_cache" });
     assert.deepEqual(consistencyFor("2026-11-03", "2026-11-18", true, true), { mode: "fresh" });

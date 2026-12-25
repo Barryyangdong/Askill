@@ -9,23 +9,25 @@
  *     只有一块的口径改了时用它:整天重算会把那天别的块也按现在源站给的重取一遍,没必要。
  *
  * - 一天一个子进程(堆上限同往日补数),和别的大活排队(heavy_slot.ts);只在非交易时段跑,做到一半进了交易时段就停,没轮到的写明。
- * - 每块打印一行结果:重算了 / 没齐,旧的留着 / 失败。
+ * - 每块打印一行结果:重算了 / 没齐,旧的留着 / 还是没齐(原来那份就没齐,换成新算的) / 失败。
  * 退出码:0 = 都重算了,2 = 有没齐或失败的,1 = 没开始(日期不对、时段不对、出错)。
  */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { closeFetchPools, fetchEndpoint, serviceContext, snapshotFileOf, type FetchResult, type ServiceContext } from "../service.ts";
+import { closeFetchPools, fetchEndpoint, serviceContext, snapshotFileOf, type FetchResult, type PageResult, type ServiceContext } from "../service.ts";
 import { readSnapshot, settledSnapshot } from "../snapshot.ts";
 import { inHeavySlot } from "./heavy_slot.ts";
-import { daySettled, errorLine, LAST_SETTLE_HM, recomputing, whyIncomplete } from "./review_archive.ts";
-import { archiveSlot, blockName, dayTasks, failedFetch, prepareWindowOpen, runDayInChild, runTask, slowCtx, type PrepareDeps, type Task } from "./review_prepare.ts";
+import { FINANCE_PAGE_QUERIES } from "./page_queries.ts";
+import { archivedComplete, daySettled, errorLine, final, LAST_SETTLE_HM, PARTIAL_PAST_MS, readArchive, recomputing, whyIncomplete, writeArchive, writePartial } from "./review_archive.ts";
+import { PAGE_ARCHIVE_IDS, pageFinal, pageKey } from "./review_page_store.ts";
+import { archiveSlot, blockName, closedBlock, dayTasks, failedFetch, prepareWindowOpen, runDayInChild, runTask, slowCtx, type PrepareDeps, type Task } from "./review_prepare.ts";
 import { TRACED_VIEWS } from "./review_today_warm.ts";
 import { cachedCalendar } from "./shortline/calendar_cache.ts";
 import { inTodayRound } from "./shortline/day_inputs.ts";
 import { clockOf, fetchTodayCalendar } from "./shortline/intraday.ts";
 
-export interface RedoLine { block: string; state: "redone" | "kept" | "failed" | "skipped"; why?: string }
+export interface RedoLine { block: string; state: "redone" | "kept" | "partial" | "failed" | "skipped"; why?: string }
 /** 重算一天给多久:每块都真取一遍源站,比补数慢 */
 const REDO_LIMIT_MS = 60 * 60_000;
 /** 一屏里也带着前几天读数的 */
@@ -33,6 +35,16 @@ const MULTI_DAY_PAGES = new Set(["shortline_cycle", "shortline_rotation"]);
 
 /** 之后那些天要跟着重算的块 */
 export const tasksAfter = (): Task[] => dayTasks().filter((t) => (t.kind === "view" && TRACED_VIEWS.has(t.id)) || (t.kind === "page" && MULTI_DAY_PAGES.has(t.query)));
+
+/** 不读涨停类名单的块:名单换了不用跟着重算(读的那些端点,注册表里都是 17:00 定稿) */
+const WITHOUT_POOLS: ReadonlySet<string> = new Set([
+  "page_review_breadth", "page_review_trend", "page_review_funds", "cn_market_breadth_history", "cn_review_industry_close", "cn_shortline_turnover_top",
+  "cn_review_abnormal", "cn_review_index_minutes", "cn_review_industry_members", "review_dragon", "review_dragon_trend",
+]);
+/** 那天的涨停名单换过以后要重取重算的块(pool_recheck.ts) */
+export const poolTasks = (): Task[] => dayTasks().filter((t) => !WITHOUT_POOLS.has(blockName(t)));
+/** 盘面各屏里读名单的那几块 */
+export const POOL_BLOCKS: ReadonlySet<string> = new Set(["sentiment", "zt_pool", "yzt"]);
 
 /** 块名去掉「(N 天)」:同一块的几个窗口算一块 */
 export const blockId = (t: Task): string => blockName(t).replace(/\(\d+ 天\)$/, "");
@@ -60,10 +72,28 @@ function putBack(kept: Kept[], day: string): void {
   }
 }
 
-/** 重算一天的这些块。`refresh` = 源站的数也重取(只重算之后那些天的多日块时不用) */
-export async function redoDay(ctx: ServiceContext, day: string, tasks: Task[], refresh: boolean, signal: AbortSignal,
+/** 名单换过以后的盘面一屏:只重取读名单的那几块,行业资金、龙虎榜、两融这些留着存下的(跟名单不相干,源站也未必还给) */
+async function redoPoolBlocks(ctx: ServiceContext, query: string, day: string, signal: AbortSignal, deps: Pick<PrepareDeps, "fetch">): Promise<PageResult | undefined> {
+  const id = PAGE_ARCHIVE_IDS[query]!, key = pageKey(day), was = readArchive(ctx, id, key) as PageResult | undefined;
+  if (!was) return undefined;
+  const dates: Record<string, string> = { date: day, date_compact: day.replaceAll("-", "") };
+  const blocks = await Promise.all(was.blocks.map(async (b) => {
+    const def = POOL_BLOCKS.has(b.id) ? FINANCE_PAGE_QUERIES[query]!.blocks.find((x) => x.id === b.id) : undefined;
+    if (!def) return b;
+    const args = { ...def.args, ...Object.fromEntries(Object.entries(def.injectAs ?? {}).map(([from, to]) => [to, dates[from]])) };
+    return closedBlock(def, await (deps.fetch ?? fetchEndpoint)(ctx, { endpoint: def.endpoint, args, consistency: { mode: "fresh" }, signal }), day);
+  }));
+  const page: PageResult = { ...was, blocks };
+  if (!pageFinal(query, page, day)) { writePartial(ctx, id, key, page, Date.now() + PARTIAL_PAST_MS); return page; }
+  writeArchive(ctx, id, key, page);
+  return final(page) as PageResult;
+}
+
+export type RedoMode = "redo" | "redo_pools" | "redo_after";
+/** 重算一天的这些块。redo / redo_pools 连源站的数也重取(后者在盘面各屏里只换读名单的块),redo_after 只重算 */
+export async function redoDay(ctx: ServiceContext, day: string, tasks: Task[], mode: RedoMode, signal: AbortSignal,
   deps: Pick<PrepareDeps, "page" | "fetch" | "view" | "windowOpen"> = {}, say: (line: RedoLine) => void = () => undefined): Promise<RedoLine[]> {
-  const slow = slowCtx(ctx), open = deps.windowOpen ?? (() => true);
+  const slow = slowCtx(ctx), open = deps.windowOpen ?? (() => true), refresh = mode !== "redo_after";
   const kept = refresh ? keepSettled(ctx, day) : [];
   const lines: RedoLine[] = [];
   const add = (line: RedoLine) => { lines.push(line); say(line); };
@@ -72,12 +102,14 @@ export async function redoDay(ctx: ServiceContext, day: string, tasks: Task[], r
       const block = blockName(t);
       if (signal.aborted || !open()) { add({ block, state: "skipped", why: signal.aborted ? "被叫停" : "到交易时段了" }); continue; }
       try {
-        const result = await runTask(slow, t, day, signal, deps, refresh || t.kind === "page");
+        const slot = archiveSlot(t, day);
+        const result = (mode === "redo_pools" && t.kind === "dayPage" ? await redoPoolBlocks(slow, t.query, day, signal, deps) : undefined)
+          ?? await runTask(slow, t, day, signal, deps, refresh || t.kind === "page");
         if (t.kind === "fetch") {
           const why = failedFetch(result as FetchResult) ?? ((result as FetchResult).envelope?.status === "partial" ? whyIncomplete({ blocks: [{ title: block, status: "partial", envelope: (result as FetchResult).envelope }] }) : null);
           add(why ? { block, state: "kept", why } : { block, state: "redone" });
-        } else if ((result as { archive_final?: unknown } | null)?.archive_final === true || !archiveSlot(t, day)) add({ block, state: "redone" });
-        else add({ block, state: "kept", why: whyIncomplete(result) });
+        } else if ((result as { archive_final?: unknown } | null)?.archive_final === true || !slot) add({ block, state: "redone" });
+        else add({ block, state: archivedComplete(ctx, slot.id, slot.query) ? "kept" : "partial", why: whyIncomplete(result) });
       } catch (e) {
         add(signal.aborted ? { block, state: "skipped", why: "被叫停" } : { block, state: "failed", why: errorLine(e) });
       } finally { putBack(kept, day); }
@@ -86,14 +118,15 @@ export async function redoDay(ctx: ServiceContext, day: string, tasks: Task[], r
   return lines;
 }
 
-const SAID = { redone: "重算了", kept: "没齐,旧的留着", failed: "失败,旧的留着", skipped: "没轮到" } as const;
+const SAID = { redone: "重算了", kept: "没齐,旧的留着", partial: "还是没齐", failed: "失败,旧的留着", skipped: "没轮到" } as const;
 export const lineText = (l: RedoLine): string => `  ${l.block}:${SAID[l.state]}${l.why ? `(${l.why})` : ""}`;
 
-/** 子进程里做一天(review_prepare_child.ts 调)。返回是不是每块都重算了 */
-export async function redoInChild(ctx: ServiceContext, day: string, after: boolean, signal: AbortSignal, only?: string): Promise<boolean> {
-  const lines = await redoDay(ctx, day, onlyTasks(after ? tasksAfter() : dayTasks(), only), !after, signal,
+/** 子进程里做一天(review_prepare_child.ts 调)。返回是不是每块都重算了;后台跟着名单重算的,原来就没齐的那几块不算数(源站早不给的日子,再做一遍也一样) */
+export async function redoInChild(ctx: ServiceContext, day: string, mode: RedoMode, signal: AbortSignal, only?: string): Promise<boolean> {
+  const tasks = mode === "redo" ? dayTasks() : mode === "redo_pools" ? poolTasks() : tasksAfter();
+  const lines = await redoDay(ctx, day, onlyTasks(tasks, only), mode, signal,
     { windowOpen: () => prepareWindowOpen(clockOf(new Date()).hm) }, (l) => console.log(lineText(l)));
-  return lines.every((l) => l.state === "redone");
+  return lines.every((l) => l.state === "redone" || (mode === "redo_pools" && l.state === "partial"));
 }
 
 export interface RedoPlan { day: string; after: string[] }
