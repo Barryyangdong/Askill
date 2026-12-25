@@ -6,7 +6,7 @@ import { withRenderer, textOf } from "./helpers/render.ts";
 import { STATS_CHAPTERS, STATS_PANELS, STATS_SCENES, statsBoardIssues } from "../src/verticals/finance/shortline/statsBoard.ts";
 import { statsConclusion, statsCore, statsReadouts } from "../src/verticals/finance/shortline/statsReadings.ts";
 import { TODAY_PANELS, TODAY_SCENES, todayBoardIssues } from "../src/verticals/finance/shortline/todayBoard.ts";
-import { nowReading, stageOf, todayChapterReadout, todayConclusion, todayCore } from "../src/verticals/finance/shortline/todayReadings.ts";
+import { nowReading, sessionSlots, stageOf, todayChapterReadout, todayConclusion, todayCore } from "../src/verticals/finance/shortline/todayReadings.ts";
 
 const views = JSON.parse(readFileSync(new URL("./fixtures/shortline-views-2026-10-09.json", import.meta.url), "utf8"));
 const statsData = { weekly: views.weekly, history: views.history, samples: views.samples, structure: views.structure };
@@ -179,6 +179,9 @@ test("休市日：家数和昨涨停都是上一个交易日收盘的，写明�
   assert.equal(nowReading({ ...v, quote_day: "2026-12-04" }, null).median, null);
   // 交易日照旧只认今天的报价
   assert.equal(nowReading({ ...v, date: "2026-12-04", clock: "09:40:00", phase: "morning", trading_day: true, live_now: null }, null).median, null);
+  // 时点快照：休市日用上一个交易日那份，还在取时不拿今天空的那份顶；平时就是今天的
+  const today = { date: "2026-12-05" } as any, last = { date: "2026-12-03" } as any;
+  assert.deepEqual([sessionSlots({ r: today }), sessionSlots({ r: today, session: null }), sessionSlots({ r: today, session: last })], [today, null, last]);
 });
 
 test("看板总览和信息流章节画出来的是读数本身；持仓不出现在今日看板总览里", async () => {

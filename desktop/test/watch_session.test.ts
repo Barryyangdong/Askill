@@ -67,3 +67,50 @@ test("昨日复盘那一格：第一次轮询没回来、此刻情绪还在取�
     for (const extra of shown) assert.match(draw({ data: { ...base, ...extra } }), /涨停.*63/);
   });
 });
+
+test("休市日的盯盘：时点快照跟着上一个交易日，还在取时说还在取；交易日和看往日都只问那一天", async () => {
+  await withRenderer(async r => {
+    const { useWatchSource } = await r.load("/src/verticals/finance/shortline/watch/WatchData.tsx");
+    const { sessionSlots } = await r.load("/src/verticals/finance/shortline/todayReadings.ts");
+    const { queryKeys } = await r.load("/src/verticals/finance/lib/query/keys.ts");
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const key = (day: string) => queryKeys.market.watch("intraday", day);
+    const slots = (date: string, today: boolean) => ({ date, today, trading_day: today, slots: [] });
+    const see = (poll: object | null, saved: Record<string, object>, date: string | null = null) => {
+      const client = r.queryClient() as any;
+      if (poll) client.setQueryData(queryKeys.market.watch("poll"), poll);
+      for (const [day, data] of Object.entries(saved)) client.setQueryData(key(day), data);
+      const Probe = () => { const { data } = useWatchSource({ date }); return createElement("i", {}, `${data.r?.date ?? "—"}|${sessionSlots(data)?.date ?? "—"}`); };
+      const text = textOf(r.html(() => createElement(MemoryRouter, {}, createElement(Probe)), {}, { client }));
+      const asked = client.getQueryCache().getAll().map((q: any) => q.queryKey).filter((k: string[]) => k.includes("intraday")).map((k: string[]) => k.at(-1)).sort();
+      client.clear();
+      return { text, asked };
+    };
+    const shut = { phase: "weekend", trading_day: false, date: "2026-10-10", quote_day: "2026-10-09" };
+    const today = slots("2026-10-10", false), last = slots("2026-10-09", false);
+    assert.deepEqual(see(shut, { today, "2026-10-09": last }), { text: "2026-10-10|2026-10-09", asked: ["2026-10-09", "today"] });
+    assert.equal(see(shut, { today }).text, "2026-10-10|—", "还在取：不拿今天空的那份顶");
+    // 交易日、行情还没回来、连上一场是哪天都不知道：就是今天那一份，不多问
+    for (const poll of [{ ...shut, phase: "morning", trading_day: true }, null, { ...shut, quote_day: null }]) assert.deepEqual(see(poll, { today }), { text: "2026-10-10|2026-10-10", asked: ["today"] });
+    assert.deepEqual(see(shut, { "2026-10-08": slots("2026-10-08", false) }, "2026-10-08").asked, ["2026-10-08"], "看往日只问那一天");
+    // 点「回放」：休市日放上一个交易日的（原来去找今天的，什么都没有），退出还是回到盯盘；交易日照旧放今天的
+    const { useReplayStore } = await r.load("/src/verticals/finance/shortline/watch/stores.ts");
+    // 服务端渲染读的是存储的初始状态，直接改它
+    const start = useReplayStore.getInitialState(), was = start.on;
+    start.on = true;
+    try {
+      const play = (poll: object, frames: string) => {
+        const client = r.queryClient() as any;
+        client.setQueryData(queryKeys.market.watch("poll"), poll);
+        client.setQueryData(key("today"), today); client.setQueryData(key("2026-10-09"), last);
+        client.setQueryData(queryKeys.market.watch("replay", frames), { date: frames, times: ["09:25", "09:26"], rebuilt: 0, reason: null });
+        const Probe = () => { const x = useWatchSource({ date: null }).data.replay; return createElement("i", {}, `${x?.date}|${x?.source?.kind}|${x?.source?.marks.length}|${x?.pinned}`); };
+        const text = textOf(r.html(() => createElement(MemoryRouter, {}, createElement(Probe)), {}, { client }));
+        client.clear();
+        return text;
+      };
+      assert.equal(play(shut, "2026-10-09"), "2026-10-09|minutes|2|false");
+      assert.equal(play({ ...shut, phase: "morning", trading_day: true }, "2026-10-10"), "2026-10-10|minutes|2|false");
+    } finally { start.on = was; }
+  });
+});

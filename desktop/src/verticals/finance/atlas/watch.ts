@@ -1,7 +1,7 @@
 import type { WatchData } from "../shortline/watch/WatchData";
 import type { SlotState, WatchView } from "../shortline/watchTypes.ts";
 import { publicPart } from "../shortline/watchPublic.ts";
-import { nowReading, sessionRows } from "../shortline/todayReadings.ts";
+import { nowReading, sessionRows, sessionSlots } from "../shortline/todayReadings.ts";
 import { minuteOf } from "../shortline/watch/replay.ts";
 import { TODAY_PANELS } from "../shortline/todayBoard.ts";
 import { FEEDBACK_LABELS, liveFeedback } from "../shortline/liveFeedback.ts";
@@ -127,7 +127,8 @@ export function watchMarket(d: WatchData): Market {
     for (const t of [up[i], down[i]])
       if (t) quotes.push({ stock: stock(t), label: t.name, note: t.code, value: signed(t.pct), tone: tone(t.pct) });
   }
-  const path = (r?.date === day ? r.slots : []).flatMap((s) =>
+  const slots = sessionSlots(d), saved = slots?.date === day ? slots.slots : null;
+  const path = (saved ?? []).flatMap((s) =>
     s.snapshot
       ? [
           {
@@ -367,10 +368,9 @@ export function watchMarket(d: WatchData): Market {
     ),
     close: table(
       "收盘定稿",
-      r?.date === day
-        ? [info("收盘快照", CLOSE_STATE[r.slots.find((s) => s.slot === "15:00")?.state ?? "upcoming"])]
+      saved
+        ? [info("收盘快照", CLOSE_STATE[saved.find((s) => s.slot === "15:00")?.state ?? "upcoming"])]
         : [],
-      !replay && raw?.trading_day === false ? "今天休市" : reason,
     ),
     pool: table(
       "行情池 · 昨板",

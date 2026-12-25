@@ -15,7 +15,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { Panel } from "@/components/ui/Panel";
 import { usePanelVariant } from "../../review/panelVariant";
 import { useIntraday, type IntradayState } from "../IntradayTab";
-import { stageOf } from "../todayReadings";
+import { marketShut, stageOf } from "../todayReadings";
 import { todayPanelMeta, type TodayStage, type WatchChannel } from "../todayBoard";
 import { useWatchBoard, type WatchBoard } from "../useWatchBoard";
 import { useWatchPoll, type WatchPoll } from "../useWatchPoll";
@@ -42,6 +42,8 @@ export interface WatchData {
   poll: WatchPoll;
   /** 时点快照；null = 还在取或没取到（看 intraday） */
   r: IntradayResult | null;
+  /** 只在休市日有：上一个交易日的时点快照（整页停在那天收盘），null = 还在取。面板经 sessionSlots 读 */
+  session?: IntradayResult | null;
   intraday: IntradayState;
   board: WatchBoard;
   /** 题材那一组读数（题材榜、资金流、题材天梯、龙头、风向标、开仓读数、竞价榜）；回放时由分钟帧拼出来 */
@@ -110,6 +112,11 @@ export function useWatchSource({ date, forcedStage, boardPoll = "always", onOpen
   const liveIntraday = useIntraday(date);
   const full = liveIntraday.st.state === "done" ? liveIntraday.st.r : null;
   const v = livePoll.data;
+  // 休市日整页停在上一个交易日收盘：各时点快照看那一天的，点「回放」也放那一天；平时和上面是同一个查询，不多发请求
+  const lastDay = !date && marketShut(v) ? v?.quote_day ?? null : null;
+  const shown = useIntraday(lastDay ?? date).st;
+  const shownFull = shown.state === "done" ? shown.r : null;
+  const session = lastDay && shown.state !== "failed" ? shownFull : undefined;
   const liveStage = forcedStage ?? (v ? stageOf(v.phase, v.trading_day) : null);
   const liveBoard = useWatchBoard(!date && (boardPoll === "always" || liveStage === "live" || liveStage === "closed"));
   const want = useMemo(() => panelWants(panels), [panels]);
@@ -117,25 +124,25 @@ export function useWatchSource({ date, forcedStage, boardPoll = "always", onOpen
   const liveThemes = useWatchThemes(true, want.parts, want.allThemes);
   // 持仓读数只在本机：只在看今天、屏上有持仓面板时问
   const livePositions = useWatchPositions(!date && !replayOn && want.positions);
-  const { source } = useReplaySource(date, full, replayOn, minute, liveThemes.view);
+  const { source } = useReplaySource(lastDay ?? date, shownFull, replayOn, minute, liveThemes.view);
 
   const data = useMemo<WatchData>(() => {
-    if (!replayOn) return { mode: "live", poll: livePoll, r: full, intraday: liveIntraday.st, board: liveBoard, themes: liveThemes, positions: livePositions, frame: null, stage: liveStage, replay: null, onOpenData };
+    if (!replayOn) return { mode: "live", poll: livePoll, r: full, ...(session === undefined ? {} : { session }), intraday: liveIntraday.st, board: liveBoard, themes: liveThemes, positions: livePositions, frame: null, stage: liveStage, replay: null, onOpenData };
     const frame = source?.frameAt(minute) ?? null;
     const r = frame?.intraday ?? null;
     return {
       mode: "replay",
       poll: { ...IDLE_POLL, data: frame?.poll ?? null },
-      r, intraday: r ? { state: "done", r } : liveIntraday.st.state === "done" ? { state: "loading" } : liveIntraday.st,
+      r, intraday: r ? { state: "done", r } : shown.state === "done" ? { state: "loading" } : shown,
       board: { view: frame?.board ?? null, error: null },
       themes: { view: frame?.themes ?? null, error: null },
       positions: NO_POSITIONS,
       frame: frame?.digest ?? null,
       stage: replayStage(minute),
-      replay: { date: date ?? source?.date ?? full?.date ?? null, minute, clock: clockOf(minute), source, channels: source?.channels ?? [], pinned: Boolean(date) },
+      replay: { date: date ?? lastDay ?? source?.date ?? full?.date ?? null, minute, clock: clockOf(minute), source, channels: source?.channels ?? [], pinned: Boolean(date) },
       onOpenData,
     };
-  }, [replayOn, livePoll, full, liveIntraday.st, liveBoard, liveThemes, livePositions, liveStage, source, minute, date, onOpenData]);
+  }, [replayOn, livePoll, full, session, lastDay, shown, liveIntraday.st, liveBoard, liveThemes, livePositions, liveStage, source, minute, date, onOpenData]);
   return { data, livePoll, liveIntraday };
 }
 

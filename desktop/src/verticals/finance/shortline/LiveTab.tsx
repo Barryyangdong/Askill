@@ -8,7 +8,7 @@
  * 表头可排序(记在本机),J/K 切行;不判断异动的时段不再占一整栏写「不判断」,一句话收进状态行;
  * 数据缺口、报价覆盖、时点快照收进「数据」抽屉(见 WatchDataDrawer.tsx)。
  */
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { JourneyLink } from "@/components/JourneyLink";
 import { SymbolSearch } from "@/components/SymbolSearch";
 import { StockLink } from "@/components/StockLink";
@@ -33,6 +33,7 @@ import type { WatchPoll } from "./useWatchPoll";
 import { BoardTip } from "./watchBoardBits";
 import { quoteCoverage, quoteEpoch } from "./quoteCoverage";
 import { sectorName } from "./sectorName";
+import { marketShut, sessionView } from "./todayReadings";
 import type { AlertKind, LadderWatchRow, WatchAlert, WatchEvent, WatchRow, WatchView } from "./watchTypes";
 import { ALERT_THRESHOLDS } from "./voiceAlerts";
 import { beijingText } from "../../../core/lib/beijingTime.ts";
@@ -68,13 +69,17 @@ export function ladderStats(rows: readonly LadderWatchRow[]) {
 const sealedParts = (ls: ReturnType<typeof ladderStats>): [string, number | null] => ls.sealed == null && ls.atLimit != null ? ["涨停价", ls.atLimit] : ["封住", ls.sealed];
 export const sealedText = (ls: ReturnType<typeof ladderStats>): string => { const [label, n] = sealedParts(ls); return `${label} ${n ?? "—"}`; };
 
-/** 梯队统计那一行;今天一只都没取到时说清楚下面是哪天的读数,不写「上涨 0 · 下跌 0」 */
+/** 取到的是哪一场的报价；休市日是上一个交易日收盘的 */
+const ladderHead = (v: WatchView): string => (marketShut(v) && v.quote_day ? `取到 ${v.quote_day} 收盘价` : "取到今天行情");
+
+/** 梯队统计那一行;一只都没取到时说清楚下面是哪天的读数,不写「上涨 0 · 下跌 0」 */
 function ladderLine(ls: ReturnType<typeof ladderStats>, v: WatchView): string {
   if (ls.sample === 0) {
+    if (marketShut(v)) return `这 ${ls.total} 只${v.quote_day ? ` ${v.quote_day} ` : ""}的收盘价还没取到`;
     const old = v.quote_day && v.quote_day !== v.date ? `,下面是 ${v.quote_day} 的读数(标「非今日」)` : "";
     return `今天还没取到这 ${ls.total} 只的行情${old}`;
   }
-  return `取到今天行情 ${ls.sample}/${ls.total} 只 · 上涨 ${ls.up} · 下跌 ${ls.down} · ${sealedText(ls)}`;
+  return `${ladderHead(v)} ${ls.sample}/${ls.total} 只 · 上涨 ${ls.up} · 下跌 ${ls.down} · ${sealedText(ls)}`;
 }
 
 /** 这一轮回包里所有名单的行(未去重),报价覆盖和「最后报价」都按它算 */
@@ -350,7 +355,7 @@ export function TodayStatusBar({ v, paused = false, error = null, onRetry, onOpe
   );
 }
 
-export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope, onLadderMin, error, paused = false, band, middle, onRetry, hideStatus = false, onOpenData, alerts = true }: {
+export function LiveView({ v: raw, threshold, scope, ladderMin, onThreshold, onScope, onLadderMin, error, paused = false, band, middle, onRetry, hideStatus = false, onOpenData, alerts = true }: {
   v: WatchView; threshold: number; scope: Scope; ladderMin: LadderFilter;
   onThreshold: (n: number) => void; onScope: (s: Scope) => void; onLadderMin: (n: LadderFilter) => void;
   error: string | null;
@@ -367,6 +372,7 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
   /** 异动流另放（看板里行情池、异动各占一格）时不画 */
   alerts?: boolean;
 }) {
+  const v = useMemo(() => sessionView(raw), [raw]);
   const [chosenPool, setPoolState] = useState<Pool | null>(() => {
     const saved = storageGet("Askill-watch-pool");
     return saved === "turnover" ? "bigcap" : saved && (POOLS as readonly string[]).includes(saved) ? saved as Pool : null;
@@ -382,8 +388,8 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
   const [coverageNow, setCoverageNow] = useState(Date.now);
   useEffect(() => { const timer = setInterval(() => setCoverageNow(Date.now()), 10000); return () => clearInterval(timer); }, []);
   const coverage = quoteCoverage(poolRows, coverageNow);
-  // 只在有问题时才说覆盖;全是一分钟内的报价就只写只数
-  const coverageNote = [coverage.old && `较早报价 ${coverage.old}`, coverage.missing && `缺价 ${coverage.missing}`, coverage.unknown && `时间未知 ${coverage.unknown}`].filter(Boolean).join(" · ");
+  // 只在有问题时才说覆盖;全是一分钟内的报价就只写只数。休市日本来就都是收盘价,不算「较早」
+  const coverageNote = [!marketShut(v) && coverage.old && `较早报价 ${coverage.old}`, coverage.missing && `缺价 ${coverage.missing}`, coverage.unknown && `时间未知 ${coverage.unknown}`].filter(Boolean).join(" · ");
   // 不判断异动又没有记下异动(盘前、休市):异动栏不占位置,原因写在状态行
   const showFeed = alerts && (v.detecting || v.alerts.length > 0);
   const cols = (middle ? 1 : 0) + (showFeed ? 1 : 0);
@@ -423,7 +429,7 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   {ls && <p className="text-caption text-2">
                     {ls.sample === 0 ? ladderLine(ls, v) : (
-                      <>取到今天行情 <b className="num font-medium text-1">{ls.sample}/{ls.total}</b> 只 · 上涨 <Num value={ls.up} digits={0} colorBy="up" flash /> · 下跌 <Num value={ls.down} digits={0} colorBy="down" flash /> · {sealedParts(ls)[0]} <b className={cn("num font-medium", sealedParts(ls)[1] === null ? "text-2" : "text-up")}>{sealedParts(ls)[1] ?? "—"}</b></>
+                      <>{ladderHead(v)} <b className="num font-medium text-1">{ls.sample}/{ls.total}</b> 只 · 上涨 <Num value={ls.up} digits={0} colorBy="up" flash /> · 下跌 <Num value={ls.down} digits={0} colorBy="down" flash /> · {sealedParts(ls)[0]} <b className={cn("num font-medium", sealedParts(ls)[1] === null ? "text-2" : "text-up")}>{sealedParts(ls)[1] ?? "—"}</b></>
                     )}
                   </p>}
                   <Tabs variant="chip" size="sm" label="梯队按板位筛" value={String(ladderMin)} onChange={k => onLadderMin(Number(k) as LadderFilter)}
@@ -467,7 +473,8 @@ const HOLDING_TAG = "持仓";
  * 给 AI 的页面上下文。🔴 持仓不发给 AI(沿用旧版「个人交易记录不接入任何 AI」):
  * 不列持仓和浮动盈亏;只因为在持仓里才进名单的异动整条不给,其余异动去掉「持仓」标签。
  */
-export function liveSummary(v: WatchView): string {
+export function liveSummary(raw: WatchView): string {
+  const v = sessionView(raw);
   const row = (r: WatchRow) => `${r.name}(${r.code}) ${finite(r.price) === null ? "没取到" : `${r.price} ${signed(r.pct)}${r.today ? "" : "(非今日行情)"}`}`;
   const alerts = v.alerts.flatMap((a) => {
     if (!a.sources.includes(HOLDING_TAG)) return [a];
@@ -475,6 +482,7 @@ export function liveSummary(v: WatchView): string {
     return sources.length ? [{ ...a, sources }] : [];
   });
   const out = [`盯盘 · 实时动态,北京时间 ${v.date} ${v.clock},${v.phase_label}${v.detecting ? ",正在判断异动" : ",不判断异动"}。`];
+  if (marketShut(v) && v.quote_day) out.push(`今天休市,以下都是 ${v.quote_day} 收盘的读数。`);
   out.push(`异动规则:${v.rules.window_min} 分钟内涨跌 ≥${v.rules.surge_pct}% 记急拉 / 急跌,碰到 / 离开涨停价记封板 / 开板,同一只同一类 ${v.rules.cooldown_min} 分钟不重复。`);
   out.push(alerts.length ? `今天记下的异动(新的在前,最多列 30 条):${alerts.slice(0, 30).map((a) => `${a.ts} ${a.kind} ${a.name}(${a.code}) ${a.msg}${a.sources.length ? ` [${a.sources.join("、")}]` : ""}`).join(";")}` : "今天还没记下异动。");
   out.push("用户的持仓按产品规则不发给 AI,这里不列;只因为在持仓里才盯的异动也不列。");

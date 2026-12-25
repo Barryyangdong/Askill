@@ -4,7 +4,7 @@
  * 🔴 持仓不进这里：读数只用全市场家数、昨日涨停股和异动条数，不碰持仓和浮动盈亏。
  */
 import { STAGE_TEXT, type TodayChapterId, type TodayStage } from "./todayBoard.ts";
-import type { IntradayResult, LadderWatchRow, LiveCounts, LiveNameSet, Snapshot, WatchView } from "./watchTypes.ts";
+import type { IntradayResult, LadderWatchRow, LiveCounts, LiveNameSet, Snapshot, WatchRow, WatchView } from "./watchTypes.ts";
 import { beijingText } from "../../../core/lib/beijingTime.ts";
 import { minuteOf, minuteToPos } from "./watch/replay.ts";
 import { hasLadderChange, ladderSession } from "./liveLadder.ts";
@@ -32,6 +32,23 @@ export function newestSnapshot(r: IntradayResult | null): Snapshot | null {
   const saved = (r?.slots ?? []).filter(s => s.snapshot).map(s => s.snapshot!);
   return saved.filter(s => s.live).at(-1) ?? saved.at(-1) ?? null;
 }
+
+/** 今天不开市：盯盘整页停在上一个交易日收盘 */
+export const marketShut = (v: Pick<WatchView, "phase" | "trading_day"> | null | undefined): boolean => v?.trading_day === false || v?.phase === "weekend";
+
+/** 各张名单的逐只报价：休市日那天（quote_day）的照样算数。页面写明了是哪天收盘，不再逐行标「非今日」 */
+export function sessionView(v: WatchView): WatchView {
+  if (!marketShut(v) || !v.quote_day) return v;
+  const day = v.quote_day.replaceAll("-", "");
+  const own = <R extends WatchRow>(rows: R[]): R[] => rows.map(r => (r.quote_time?.replaceAll("-", "").startsWith(day) ? { ...r, today: true } : r));
+  return { ...v, holdings: own(v.holdings), watchlist: own(v.watchlist),
+    ladder: v.ladder && { ...v.ladder, rows: own(v.ladder.rows) },
+    turnover: v.turnover && { ...v.turnover, rows: own(v.turnover.rows) },
+    bigcap: v.bigcap && { ...v.bigcap, top: own(v.bigcap.top), bottom: own(v.bigcap.bottom) } };
+}
+
+/** 这一场的时点快照：平时是今天的；休市日是上一个交易日的（WatchData 的 session，null = 还在取） */
+export const sessionSlots = (d: { r: IntradayResult | null; session?: IntradayResult | null }): IntradayResult | null => (d.session === undefined ? d.r : d.session);
 
 /** 昨日涨停股的逐只报价。休市日停在上一个交易日收盘：那天的报价照样算数，不因为不是今天的就整排空着 */
 export function sessionRows(v: WatchView | null): readonly LadderWatchRow[] | undefined {
@@ -95,7 +112,7 @@ export function nowReading(v: WatchView | null, r: IntradayResult | null): NowRe
   const live = useNow ? now!.counts : snap?.live ?? null;
   const nowAt = useNow ? beijingText(now!.at, "time") : "";
   // 休市日带来的是上一个交易日收盘的
-  const shut = v?.trading_day === false || v?.phase === "weekend";
+  const shut = marketShut(v);
   const past = useNow && shut ? beijingText(now!.at, "md") : null;
   const stale = !!past || (!!v && !!live && stuck(v, useNow ? nowAt : snap!.slot));
   // 隔一阵再打开，先摆上次的、新的正在来：不是没取到

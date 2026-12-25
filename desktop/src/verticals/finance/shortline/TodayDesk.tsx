@@ -24,7 +24,7 @@ import { sectorName } from "./sectorName";
 import { reading } from "./format";
 import type { IntradayResult, LadderWatchRow, LiveNameKind, ReplayFrame, WatchView } from "./watchTypes";
 import type { TodayStage } from "./todayBoard";
-import { nowReading, sessionRows, stageOf } from "./todayReadings";
+import { marketShut, nowReading, sessionRows, stageOf } from "./todayReadings";
 
 export type { TodayStage };
 export { stageOf };
@@ -92,11 +92,11 @@ export function PathChart({ r, onDetail }: { r: IntradayResult | null; onDetail?
     };
   }, [slots, palette]);
   return (
-    <Panel title="情绪路径" meta={<><span className="text-1">●</span> 昨涨停中位 <span className="ml-2 text-up">●</span> 涨停家数</>} dense
+    <Panel title="情绪路径" meta={<>{r && !r.today && <span className="num mr-2">{r.date.slice(5)}</span>}<span className="text-1">●</span> 昨涨停中位 <span className="ml-2 text-up">●</span> 涨停家数</>} dense
       actions={onDetail && r && <button type="button" onClick={onDetail} className="text-caption text-2 underline-offset-2 hover:text-1 hover:underline">
         各时点读数 <span className="num text-3">{slots.filter(s => s.snapshot).length}/{slots.length}</span></button>}>
       {!r ? <div className="p-3"><DataState loading skeleton="chart" /></div>
-        : !option ? <p className="p-3 text-body text-3">{r.today ? "还没有存到时点快照。后台在 09:25 / 09:35 / 10:00 / 11:30 / 14:00 / 15:00 自动存。" : "这一天没存到时点快照。"}</p>
+        : !option ? <p className="p-3 text-body text-3">{r.trading_day === false ? "今天休市，不存时点快照。" : r.today ? "还没有存到时点快照。后台在 09:25 / 09:35 / 10:00 / 11:30 / 14:00 / 15:00 自动存。" : "这一天没存到时点快照。"}</p>
         : <EChart option={option} height={180} />}
     </Panel>
   );
@@ -155,7 +155,7 @@ export function LadderNames({ v, sortByPct }: { v: WatchView | null; sortByPct?:
   if (!v || (v.preparing && !v.ladder)) return <Panel title="昨日梯队"><DataState loading rows={4} /></Panel>;
   if (!v.ladder) return <Panel title="昨日梯队"><DataState status="empty" emptyText="昨日梯队这次没取到。" /></Panel>;
   const groups = new Map<number, LadderWatchRow[]>();
-  for (const row of v.ladder.rows) groups.set(row.boards, [...(groups.get(row.boards) ?? []), row]);
+  for (const row of sessionRows(v)!) groups.set(row.boards, [...(groups.get(row.boards) ?? []), row]);
   const levels = [...groups.entries()].sort((a, b) => b[0] - a[0]);
   return (
     <Panel title="昨日梯队" meta={`${v.ladder.sample_date} 涨停 ${v.ladder.rows.length} 只 · 最高 ${v.ladder.highest} 板`} dense>
@@ -175,12 +175,13 @@ export function LadderNames({ v, sortByPct }: { v: WatchView | null; sortByPct?:
   );
 }
 
-/** 竞价：昨日梯队按竞价涨幅从高到低 */
+/** 竞价：昨日梯队按竞价涨幅从高到低；休市日按上一个交易日收盘涨幅 */
 export function AuctionTop({ v }: { v: WatchView | null }) {
-  const rows = (v?.ladder?.rows ?? []).filter(r => r.today && r.pct != null).sort((a, b) => b.pct! - a.pct!).slice(0, 10);
+  const shut = marketShut(v);
+  const rows = (sessionRows(v) ?? []).filter(r => r.today && r.pct != null).sort((a, b) => b.pct! - a.pct!).slice(0, 10);
   return (
-    <Panel title="竞价最强 10 只" meta="昨日涨停股 · 按此刻涨幅" dense>
-      {!v || (v.preparing && !v.ladder) ? <div className="p-3"><DataState loading rows={5} /></div> : !rows.length ? <p className="p-3 text-body text-3">竞价行情还没取到。</p> : (
+    <Panel title="竞价最强 10 只" meta={`昨日涨停股 · 按${shut && v?.quote_day ? ` ${v.quote_day.slice(5)} 收盘` : "此刻"}涨幅`} dense>
+      {!v || (v.preparing && !v.ladder) ? <div className="p-3"><DataState loading rows={5} /></div> : !rows.length ? <p className="p-3 text-body text-3">{shut ? "这几只的收盘价还没取到。" : "竞价行情还没取到。"}</p> : (
         <ol className="divide-y divide-line">{rows.map((r, i) => <li key={r.code} className="flex h-9 items-center gap-3 px-3 text-body">
           <span className="num w-4 text-caption text-3">{i + 1}</span>
           <MarketBadge kind="board" n={r.boards} />
@@ -198,11 +199,12 @@ type Step = { label: string; state: "done" | "pending" | "waiting"; note: string
 /** 收盘定稿进度：15:00 快照、涨停池定稿、盘后榜单（龙虎榜 / 两融通常 18:00 后齐） */
 export function closeSteps(v: WatchView | null, r: IntradayResult | null): Step[] {
   const close = r?.slots.find(s => s.slot === "15:00");
-  const clock = v?.clock ?? "";
-  const after = (hhmm: string) => clock >= hhmm;
+  const clock = v?.clock ?? "", shut = marketShut(v);
+  // 休市日看的是上一个交易日：那天的池子、榜单早定稿了
+  const after = (hhmm: string) => shut || clock >= hhmm;
   return [
-    { label: "15:00 收盘快照", state: close?.state === "saved" ? "done" : close?.state === "upcoming" ? "waiting" : "pending",
-      note: close?.state === "saved" ? `${close.snapshot?.clock ?? ""} 存好` : close?.reason ?? "等收盘后自动存" },
+    { label: "15:00 收盘快照", state: close?.state === "saved" ? "done" : shut || close?.state === "upcoming" ? "waiting" : "pending",
+      note: close?.state === "saved" ? `${close.snapshot?.clock ?? ""} 存好` : close?.reason ?? (!shut ? "等收盘后自动存" : r ? "那天没存上" : "正在取") },
     // 和后端涨停池定稿时刻同值（orchestrator settle_clock.ts 的 POOL_FINAL_HM）：之前上游还在改池子，各页读数可能差一两只
     { label: "涨停池与情绪四项", state: after("17:00") ? "done" : after("15:00") ? "pending" : "waiting", note: after("17:00") ? "已定稿，各页读同一份名单" : after("15:00") ? "收盘后池子还在变，17:00 定稿" : "收盘后 17:00 定稿" },
     { label: "龙虎榜、两融", state: after("18:00") ? "done" : "waiting", note: after("18:00") ? "已发布" : "通常 18:00 后齐，复盘里会标「还没出」" },

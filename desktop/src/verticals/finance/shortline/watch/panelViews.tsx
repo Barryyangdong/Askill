@@ -18,7 +18,7 @@ import { LiveFeedbackPanel } from "../LiveFeedbackPanel";
 import { TodayStatusBar } from "../LiveTab";
 import { AuctionTop, ClosedProgress, LadderNames, LiveBand, PathChart, PlanList, YesterdaySummary } from "../TodayDesk";
 import { todayPanelMeta, type WatchPanelIcon } from "../todayBoard";
-import { nowReading } from "../todayReadings";
+import { nowReading, sessionSlots } from "../todayReadings";
 import { ReplayUnsupported, replaySupport, useWatchData, type WatchData } from "./WatchData";
 import { KlinePanel, MinutePanel } from "./ChartPanels";
 import { GatePanel, PlanLivePanel, PositionsPanel, WatchStocksPanel } from "./DeskPanels";
@@ -63,13 +63,13 @@ export const PANEL_VIEWS: Record<string, View> = {
   auctionTop: d => <AuctionTop v={d.poll.data} />,
   ladderNames: d => <LadderNames v={d.poll.data} sortByPct={d.stage === "auction"} />,
   boardFeedback: d => <LiveFeedbackPanel v={d.poll.data} />,
-  close: d => <ClosedProgress v={d.poll.data} r={d.r} />,
+  close: d => <ClosedProgress v={d.poll.data} r={sessionSlots(d)} />,
   band: d => (d.poll.data || d.r ? <LiveBand v={d.poll.data} r={d.r} /> : waiting(d, "盘中读数")),
   liveLadder: d => <LinkedLiveLadder v={d.poll.data} />,
   breadth: d => <><MarketMoodStrip vane={d.themes.view?.vane?.data ?? null} /><BreadthPanel board={d.board} /></>,
-  path: d => (d.intraday.state === "failed" ? <DataState error={d.intraday.why} errorTitle="盘中读数没取到" /> : <PathChart r={d.r} />),
+  path: d => (d.intraday.state === "failed" ? <DataState error={d.intraday.why} errorTitle="盘中读数没取到" /> : <PathChart r={sessionSlots(d)} />),
   checks: d => (d.r ? <Checks checks={d.r.checks} date={d.r.date} closed={d.r.trading_day === false} today={d.r.today} /> : waiting(d, "验证条件")),
-  slots: d => (d.r ? <PathTable slots={d.r.slots} closed={d.r.trading_day === false} today={d.r.today} /> : waiting(d, "时点快照")),
+  slots: d => { const r = sessionSlots(d); return r ? <PathTable slots={r.slots} closed={r.trading_day === false} today={r.today} /> : waiting(d, "时点快照"); },
   status: d => (d.poll.data ? <TodayStatusBar v={d.poll.data} paused={!d.poll.live} error={d.poll.error} onRetry={d.poll.refresh} onOpenData={d.onOpenData} />
     : <DataState loading rows={1} source="行情池与报价" />),
   pool: d => <LinkedPool poll={d.poll} />,
