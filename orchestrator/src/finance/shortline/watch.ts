@@ -724,10 +724,13 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
   const bigRows = (lists.bigcaps?.stocks ?? []).map((s) => row(s.code, s.name)).filter((r) => r.pct !== null);
   const byPct = [...bigRows].sort((a, b) => b.pct! - a.pct!);
   if (tradingDay === null && phase !== "weekend") notes.push("交易日历没取到:今天是否开市以行情时间为准");
+  // 此刻情绪一次都还没到手的:在路上就隔几秒再来问,没取到的也不等满一分钟 —— 收盘后页面本来一分钟才来一次,数到了要空等着
+  const liveDue = tradingDay !== false && LIVE_NOW_PHASES.has(phase) && !st.liveNow?.counts;
+  const every = pollMsOf(phase, tradingDay);
 
   return {
     date: day, clock: hms, phase, phase_label: tradingDay === false && phase !== "weekend" ? "今天休市" : PHASE_LABELS[phase],
-    trading_day: tradingDay, detecting: live, poll_ms: pollMsOf(phase, tradingDay), quote_day: lists.quote_day,
+    trading_day: tradingDay, detecting: live, poll_ms: liveDue ? Math.min(every, st.liveBusy ? POLL_MS : FEED_IDLE_MS) : every, quote_day: lists.quote_day,
     holdings: lists.holdings.map((h) => { const r = row(h.code, h.name); return { ...r, pnl_pct: pnlPct(r.price, lists.costs.get(h.code)) }; }),
     watchlist: lists.watch.map((w) => row(w.code, w.name)),
     ladder,

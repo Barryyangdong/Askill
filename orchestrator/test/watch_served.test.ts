@@ -309,6 +309,32 @@ test("刚启动头一轮按「当场点开」的档取数,之后照常;名单和
   } finally { markLocalWarm(s.root, false); s.close(); }
 });
 
+test("收盘后头一次打开:涨停家数还在路上时页面 3 秒来问一次,没取到的 15 秒再问,到了才回到一分钟一次", async () => {
+  for (const how of ["在路上", "没取到"] as const) {
+    const s = site();
+    const fetch = s.w.fetch;
+    let arrive: () => void = () => {};
+    s.w.fetch = async (ctx, req) => {
+      if (req.endpoint === "cn_shortline_live") { if (how === "没取到") throw new Error("超时"); await new Promise<void>((r) => { arrive = r; }); }
+      return fetch(ctx, req);
+    };
+    try {
+      s.at("15:10:00");
+      const next = await s.feed();
+      const v = await s.poll();
+      assert.equal(v.ladder?.highest, 4, "名单和报价先出来");
+      assert.deepEqual([v.poll_ms, next, v.live_now?.counts ?? null], how === "在路上" ? [3_000, 3_000, null] : [15_000, 15_000, null], how);
+      if (how === "没取到") continue;
+      arrive();
+      await new Promise((r) => setTimeout(r, 5));
+      s.at("15:10:03");
+      await s.feed();
+      const full = await s.poll();
+      assert.deepEqual([full.poll_ms, full.live_now?.counts?.limit_up], [60_000, 40]);
+    } finally { s.close(); }
+  }
+});
+
 test("下午关掉、晚上再打开:收盘以后写的那一份照样先摆出来、写明几点的;盘中写的隔了半小时就不拿来当此刻", async () => {
   const s = site();
   try {
