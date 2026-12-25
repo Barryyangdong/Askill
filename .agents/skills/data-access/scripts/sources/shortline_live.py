@@ -1,9 +1,10 @@
 """盘中实时打板情绪:回答「此刻打板好不好做」,数字随盘变化。
 
-和复盘口径的分工:cn_shortline_emotion / cn_shortline_daily 算指定交易日(默认最近一个已收盘的),这里只算**今天此刻**。
+和复盘口径的分工:cn_shortline_emotion / cn_shortline_daily 算指定交易日(默认最近一个已收盘的),这里算**今天此刻**;
+给了往日的日期就回那一场收盘时的同一组数 —— 休市日的盯盘停在上一个交易日,顶上那排读数从这里来(名单早已定稿,读存档)。
 移植自 Vibe AStock v2.0.0 的 duanxian/live_emotion.py,改了几处:
 - 缓存交给取数服务(注册表 cache_max_age_sec = 15,比页面刷新略长,挡住叠加请求);VA 在进程里自己缓存。
-- 开盘前、集合竞价、收盘集合竞价、非交易日直接说明为什么没有,不拿上一交易日的池子冒充今天
+- 没给日期时,开盘前、集合竞价、收盘集合竞价、非交易日直接说明为什么没有,不拿上一交易日的池子冒充今天
   (东财对还没数据的日子会回上一交易日的池子,取数层已按 qdate 拦掉)。
 - 晋级率照 VA 给「昨日全部涨停股今天又封住」的比例,另给与复盘同口径的 1进2;再加昨日涨停股此刻的中位涨幅(赚钱效应)。
 - 炸板率另取炸板池:涨停池里的开板次数只说这一只炸过几次,答不了全市场炸了多少家。分母 = 封住 + 炸板未回封。
@@ -74,21 +75,26 @@ def _names(kind: str, rows: Optional[list[dict]], prev: Optional[dict[str, int]]
             "sectors": [{"name": n, "count": c} for n, c in count.most_common(SECTORS_MAX) if c >= 2], "rows": out[:NAMES_MAX]}
 
 
-def build_live() -> dict:
+def build_live(date: Optional[str] = None) -> dict:
     now = S.now_sh()
     today = now.strftime("%Y-%m-%d")
-    if not S.is_trade_day(today):
-        raise DataNotAvailable(f"今天（{today}）不是交易日，没有盘中情绪；最近一个已收盘交易日是 {S.latest_settled_session()}，看复盘")
-    phase, ok = session_phase(now)
+    day = S.review_day(date) if date else today
+    past = day != today
+    if past:
+        phase, ok = "已收盘", True
+    else:
+        if not S.is_trade_day(today):
+            raise DataNotAvailable(f"今天（{today}）不是交易日，没有盘中情绪；最近一个已收盘交易日是 {S.latest_settled_session()}，看复盘")
+        phase, ok = session_phase(now)
     if not ok:
         when = "15:00 收盘后更新" if phase == "收盘集合竞价" else "09:30 连续竞价开始后更新"
         raise DataNotAvailable(f"{phase}：盘中情绪{when}")
-    zt = S.zt_pool(today)
+    zt = S.zt_pool(day)
     if not zt:
-        raise DataNotAvailable("今天的涨停池没取到，或此刻还没有涨停股")
+        raise DataNotAvailable(f"{day} 的涨停池没取到" if past else "今天的涨停池没取到，或此刻还没有涨停股")
     reasons: dict[str, str] = {}
     # 炸板池 / 跌停池取不到时照 VA 只空出相关的数,涨停那几项照出
-    zb, dt = _side_pool("zb", today, "炸板池", reasons), _side_pool("dt", today, "跌停池", reasons)
+    zb, dt = _side_pool("zb", day, "炸板池", reasons), _side_pool("dt", day, "跌停池", reasons)
     boards = [int(r.get("boards") or 1) for r in zt]
     n_zt = len(zt)
     n_zb = len(zb) if zb is not None else None
@@ -99,7 +105,7 @@ def build_live() -> dict:
         "seal_rate": _rate(n_zt, tried), "broken_rate": _rate(n_zb or 0, tried),
     }
 
-    prev = S.prev_trade_date(today)
+    prev = S.prev_trade_date(day)
     prev_zt = S.zt_pool(prev) if prev else None
     prev_boards = {r["code"]: int(r.get("boards") or 1) for r in prev_zt} if prev_zt else None
     names = {"broken": _names("broken", zb, prev_boards), "limit_down": _names("limit_down", dt, prev_boards),
@@ -111,25 +117,25 @@ def build_live() -> dict:
     else:
         live.update(promotion_all=None, promotion_all_base=None, promotion_all_promoted=None)
         reasons["promotion"] = f"前一交易日（{prev}）涨停池没取到"
-    pr = promotion_rates(today, prev)
+    pr = promotion_rates(day, prev)
     first = pr["tiers"]["1进2"] if pr.get("available") else None
     if first and first["base"]:
         live.update(promotion_1to2=first["rate"], promotion_base=first["base"], promotion_promoted=first["promoted"])
     else:
         live.update(promotion_1to2=None, promotion_base=None, promotion_promoted=None)
 
-    rows = S.settled_pool(today)
+    rows, when = S.settled_pool(day), "当天" if past else "此刻"
     vals = [r["ret"] for r in rows or [] if r.get("ret") is not None]
     if vals:
         live.update(money_effect=round(median(vals), 2), deep_loss=sum(1 for v in vals if v <= -5), sample=len(vals))
-        cov = S.settled_cov(today, len(vals))
+        cov = S.settled_cov(day, len(vals))
         if cov["partial"]:
-            reasons["settled_partial"] = f"昨日涨停股有 {cov['expected_sample'] - len(vals)} 只此刻缺涨跌幅,样本 {len(vals)}/{cov['expected_sample']}"
+            reasons["settled_partial"] = f"昨日涨停股有 {cov['expected_sample'] - len(vals)} 只{when}缺涨跌幅,样本 {len(vals)}/{cov['expected_sample']}"
     else:
         live.update(money_effect=None, deep_loss=None, sample=None)
-        reasons["settled"] = "昨日涨停股此刻的表现（东财昨日涨停池）没取到"
-    return {"date": today, "as_of": now.strftime("%H:%M:%S"), "phase": phase, "settled": S.is_settled(today),
-            "prev_date": prev, "live": live, "names": names, "reasons": reasons}
+        reasons["settled"] = f"昨日涨停股{when}的表现（东财昨日涨停池）没取到"
+    return {"date": day, "as_of": "15:00:00" if past else now.strftime("%H:%M:%S"), "phase": phase, "settled": S.is_settled(day),
+            "past": past, "prev_date": prev, "live": live, "names": names, "reasons": reasons}
 
 
 def _pct(v: Optional[float]) -> str:
@@ -150,7 +156,7 @@ def render_live(r: dict) -> str:
     if v.get("promotion_1to2") is not None:
         seg.append(f"1进2 {_pct(v['promotion_1to2'])}")
     if v.get("money_effect") is not None:
-        seg.append(f"昨日涨停股此刻中位 {v['money_effect']:+.2f}%、跌超 5% {v['deep_loss']} 只")
+        seg.append(f"昨日涨停股{'当天' if r.get('past') else '此刻'}中位 {v['money_effect']:+.2f}%、跌超 5% {v['deep_loss']} 只")
     text = f"[盘中情绪 {r['date']} {r['as_of'][:5]}｜{r['phase']}] " + "；".join(seg)
     if r.get("reasons"):
         text += "（未取到：" + "；".join(r["reasons"].values()) + "）"

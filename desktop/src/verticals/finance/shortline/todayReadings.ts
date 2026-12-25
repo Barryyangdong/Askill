@@ -7,6 +7,7 @@ import { STAGE_TEXT, type TodayChapterId, type TodayStage } from "./todayBoard.t
 import type { IntradayResult, LadderWatchRow, LiveCounts, LiveNameSet, Snapshot, WatchView } from "./watchTypes.ts";
 import { beijingText } from "../../../core/lib/beijingTime.ts";
 import { minuteOf, minuteToPos } from "./watch/replay.ts";
+import { hasLadderChange, ladderSession } from "./liveLadder.ts";
 
 export interface TodayStat { label: string; text: string; tone?: "up" | "down"; title?: string }
 export interface TodayReadout { sentence: string; short: string; stats: TodayStat[] }
@@ -32,6 +33,12 @@ export function newestSnapshot(r: IntradayResult | null): Snapshot | null {
   return saved.filter(s => s.live).at(-1) ?? saved.at(-1) ?? null;
 }
 
+/** 昨日涨停股的逐只报价。休市日停在上一个交易日收盘：那天的报价照样算数，不因为不是今天的就整排空着 */
+export function sessionRows(v: WatchView | null): readonly LadderWatchRow[] | undefined {
+  const rows = v?.ladder?.rows, session = ladderSession(v);
+  return rows && session?.frozen ? rows.map(r => (hasLadderChange(r, session) ? { ...r, today: true } : r)) : rows;
+}
+
 /** 昨日涨停股此刻：取到今天行情的只数、红绿、封住 */
 export function ladderNow(rows: readonly LadderWatchRow[]) {
   const today = rows.filter(r => r.today && num(r.pct) != null);
@@ -54,9 +61,9 @@ export function ladderCohort(rows: readonly LadderWatchRow[] | undefined): { med
 export interface NowReading {
   /** 全市场涨停 / 炸板 / 跌停 / 最高板 / 1进2 */
   live: LiveCounts | null;
-  /** 全市场家数出自哪：「此刻 14:39」「14:00 快照」「14:20 的，正在换新」「停在 14:20，没更新上」，或者为什么还没有 */
+  /** 全市场家数出自哪：「此刻 14:39」「14:00 快照」「12-25 收盘」（休市日）「14:20 的，正在换新」「停在 14:20，没更新上」，或者为什么还没有 */
   label: string;
-  /** 全市场家数不是此刻的：源站停住了，或者手上只有更早的时点快照。写成一句话时要带上 label */
+  /** 全市场家数不是此刻的：源站停住了、手上只有更早的时点快照，或者今天休市。写成一句话时要带上 label */
   stale: boolean;
   /** 昨日涨停股中位涨幅、红盘占比 */
   median: number | null; up_rate: number | null;
@@ -87,17 +94,21 @@ export function nowReading(v: WatchView | null, r: IntradayResult | null): NowRe
   const useNow = !!now && (!snap?.live || !(Date.parse(now.at) <= Date.parse(snap.captured_at)));
   const live = useNow ? now!.counts : snap?.live ?? null;
   const nowAt = useNow ? beijingText(now!.at, "time") : "";
-  const stale = !!v && !!live && stuck(v, useNow ? nowAt : snap!.slot);
+  // 休市日带来的是上一个交易日收盘的
+  const shut = v?.trading_day === false || v?.phase === "weekend";
+  const past = useNow && shut ? beijingText(now!.at, "md") : null;
+  const stale = !!past || (!!v && !!live && stuck(v, useNow ? nowAt : snap!.slot));
   // 隔一阵再打开，先摆上次的、新的正在来：不是没取到
   const coming = v?.updating === true || ln?.waiting === true;
-  const label = useNow ? (!stale ? `此刻 ${nowAt}` : coming ? `${nowAt} 的，正在换新` : `停在 ${nowAt}，没更新上`)
+  const label = past ? `${past} 收盘` : useNow ? (!stale ? `此刻 ${nowAt}` : coming ? `${nowAt} 的，正在换新` : `停在 ${nowAt}，没更新上`)
     : snap?.live ? `${snap.slot} 快照`
     : !v ? "取数中"
-    : v.trading_day === false || v.phase === "weekend" ? "今天休市"
-    : v.phase === "pre_open" || v.phase === "auction" ? "开盘后出数"
+    // 知道上一个交易日是哪天的，正在取它收盘的数；连那天都不知道，才只写休市
+    : shut && !v.quote_day ? "今天休市"
+    : !shut && (v.phase === "pre_open" || v.phase === "auction") ? "开盘后出数"
     : ln?.reason ?? "取数中";
-  const pending = !!v && !live && v.trading_day !== false && !["weekend", "pre_open", "auction"].includes(v.phase) && !ln?.reason;
-  const c = ladderCohort(v?.ladder?.rows);
+  const pending = !!v && !live && (shut ? !!v.quote_day : !["pre_open", "auction"].includes(v.phase)) && !ln?.reason;
+  const c = ladderCohort(sessionRows(v));
   const median = c ? c.median : num(snap?.cohort?.median);
   const up_rate = c ? c.up_rate : num(snap?.cohort?.up_rate);
   return { live, label, stale, median, up_rate, names: (useNow && ln?.names) || null, at: nowAt || null, pending };
@@ -207,7 +218,7 @@ export function todayConclusion(stage: TodayStage, v: WatchView | null, r: Intra
 /** 吸顶条 / 看板读数带的核心读数 */
 export function todayCore(v: WatchView | null, r: IntradayResult | null): { key: string; label: string; text: string; tone?: "up" | "down" }[] {
   const { live, median } = nowReading(v, r);
-  const ls = v?.ladder ? ladderNow(v.ladder.rows) : null;
+  const ls = v?.ladder ? ladderNow(sessionRows(v)!) : null;
   return [
     { key: "limitUp", label: "涨停", text: num(live?.limit_up) == null ? "—" : String(live!.limit_up), tone: "up" },
     { key: "limitDown", label: "跌停", text: num(live?.limit_down) == null ? "—" : String(live!.limit_down), tone: "down" },

@@ -336,7 +336,10 @@ test("今天休市:不判断、间隔 60 秒、写明休市;行情时间不是�
   const ctx = tmpCtx();
   try {
     await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "000001", name: "甲" } });
-    const w = world({ fetch_trade_calendar: calEnv(false) });
+    const w = world({
+      fetch_trade_calendar: calEnv(false),
+      cn_shortline_live: { status: "ok", evidence: [], extra: { result: { date: PREV, live: { limit_up: 24, broken: 15, limit_down: 66, highest_board: 4, consec_count: 7, seal_rate: 0.615, broken_rate: 0.385, promotion_1to2: 0.074, promotion_all: 0.113 } } } },
+    });
     w.prices["000001"] = { price: 10, time: "20261009150003" };
     const c = dial("10:00:00");
     const v = await poll(ctx, w, c);
@@ -607,6 +610,45 @@ test("此刻盘中情绪:中途启动也有全市场家数;另起一路取,20 �
     await poll(pre, w, dial("09:05:00"));
     assert.equal(w.calls.filter((x) => x.endpoint === "cn_shortline_live").length, 0, "开盘前没有当天的涨停池");
   } finally { clean(pre); }
+});
+
+test("休市日:全市场家数给上一个交易日收盘的,取到一次就不再取;没取到隔 20 秒接着取,时限给足", async () => {
+  const ctx = tmpCtx();
+  try {
+    let arrive: () => void = () => {};
+    let ok = true;
+    const w = world({
+      fetch_trade_calendar: calEnv(false),
+      cn_shortline_live: (req: { args?: Record<string, unknown> }) => (ok
+        ? { status: "ok", evidence: [], extra: { result: { date: req.args!.date, live: { limit_up: 24, broken: 15, limit_down: 66, highest_board: 4, consec_count: 7, seal_rate: 0.615, broken_rate: 0.385, promotion_1to2: 0.074, promotion_all: 0.113 } } } }
+        : { status: "failed", evidence: [], errors: [{ source: "eastmoney", error: "2026-10-09 的涨停池没取到" }] }),
+    });
+    const fetch = w.fetch;
+    w.fetch = async (c, req) => { if (req.endpoint === "cn_shortline_live") await new Promise<void>((r) => { arrive = r; }); return fetch(c, req); };
+    const asked = () => w.calls.filter((x) => x.endpoint === "cn_shortline_live");
+    const settle = async () => { arrive(); await new Promise((r) => setTimeout(r, 10)); };
+
+    ok = false;
+    const c = dial("10:00:00");
+    assert.deepEqual([(await poll(ctx, w, c)).poll_ms, asked().length], [3000, 0], "还在路上:几秒后来问一次");
+    await settle();
+    c.set("10:00:15");
+    const missed = await poll(ctx, w, c);
+    assert.deepEqual([missed.poll_ms, missed.live_now?.counts, asked().length], [15000, null, 1], "没取到:十几秒后就来,不等满一分钟");
+    assert.match(missed.live_now!.reason!, /涨停池没取到/);
+
+    ok = true;
+    c.set("10:00:30");
+    await poll(ctx, w, c); await settle();
+    c.set("10:01:30");
+    const v = await poll(ctx, w, c);
+    assert.deepEqual([v.live_now?.counts?.limit_up, v.live_now?.counts?.limit_down, v.poll_ms], [24, 66, 60000]);
+    assert.equal(v.live_now!.at, sh("15:00", PREV).toISOString(), "时刻记的是那一天收盘,不是现在");
+    assert.deepEqual(asked().map((x) => x.args), [{ date: PREV }, { date: PREV }]);
+    assert.deepEqual(asked().map((x) => x.timeout_ms), [120_000, 120_000], "旧版存的名单要逐张核对着重取,45 秒不够");
+    for (const at of ["10:10:00", "11:30:00", "13:00:00"]) { c.set(at); await poll(ctx, w, c); await settle(); }
+    assert.equal(asked().length, 2, "收了盘的数不会变,不再取");
+  } finally { clean(ctx); }
 });
 
 test("此刻盘中情绪:隔一阵没人看、重新去取还没回来时标 waiting;一直取、一直没取到的不标", async () => {

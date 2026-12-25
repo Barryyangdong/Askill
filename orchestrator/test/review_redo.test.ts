@@ -282,6 +282,13 @@ test("涨停名单换过的日子只重取读它的块:按注册表核对,不漏
   }
   const left = dayTasks().filter((t) => t.kind === "view").map(blockName).filter((n) => !picked.has(n));
   assert.deepEqual(left, ["review_dragon", "review_dragon_trend"], "整理结果里只有龙虎榜两块不读名单");
+
+  // 反过来:读名单的端点一个都不能漏 —— 快照定稿后一直用,漏了的那个就停在换之前(2026-12-25:盯盘「昨日梯队」64 只、复盘 62 只)
+  const byPages = poolTasks().flatMap((t) => t.kind === "fetch" ? [t.endpoint] : t.kind === "view" ? [] : FINANCE_PAGE_QUERIES[t.query]!.blocks.map((b) => b.endpoint));
+  const byViews = ["cn_shortline_daily", "cn_shortline_settled", "cn_shortline_structure"];   // 情绪历史、样本、涨停结构这些整理结果里取的
+  const byRecheck = ["em_zt_pool", "em_zb_pool", "em_dt_pool", "em_yzt_pool"];                // 四张名单本身,pool_recheck.ts 逐张重取
+  const covered = new Set([...byPages, ...byViews, ...byRecheck]);
+  assert.deepEqual(Object.keys(eps).filter((id) => readsPools(id) && !covered.has(id)), []);
 });
 
 test("名单换过的盘面各屏:只重取读名单的那几块,资金、龙虎榜这些留着存下的;原来就没齐的换成新算的", async () => {

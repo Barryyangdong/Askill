@@ -243,3 +243,23 @@ test("聚焦曲线缺测断开，负值柱从零向下画", async () => {
     assert.match(bars, /y="8" height="44"/);
   });
 });
+
+test("休市日打开全屏：昨日梯队、连板天梯、行情池这几格是上一个交易日收盘的，不空着", () => {
+  const row = (code: string, boards: number, pct: number, limit: string | null, stamp = "20261210150003") =>
+    ({ code, name: `样本${code}`, boards, label: "", sector: "", price: 10, pct, quote_time: stamp, today: false, at_limit: null, limit });
+  const rows = [row("600001", 2, 10, "up"), row("600002", 1, 9.9, "up"), row("600003", 1, -3, null), row("600004", 1, 5, null, "20261209150003")];
+  const quote = { date: "2026-12-12", clock: "09:20:00", phase: "weekend", trading_day: false, quote_day: day, holdings: [], watchlist: [], alerts: [], events: [], notes: [],
+    ladder: { sample_date: "2026-12-09", quote_date: day, highest: 2, rows } };
+  const market = (over: object = {}) => watchMarket({ poll: { data: { ...quote, ...over } }, board: { view: null }, themes: { view: null } } as unknown as WatchData);
+  const cells = (m: ReturnType<typeof market>, id: string) => m.panels.find((p) => p.id === id)!;
+  const shut = market();
+  assert.deepEqual(cells(shut, "ladderNames").rows.map((x) => `${x.label} ${x.value}`), ["样本600001 +10.00%", "样本600002 +9.90%", "样本600003 -3.00%"], "那天没有报价的不列");
+  assert.deepEqual(cells(shut, "liveLadder").rows.map((x) => `${x.label} ${x.value}`), ["昨 2 板 1 / 1", "昨 1 板 1 / 2"]);
+  assert.deepEqual(cells(shut, "pool").rows.map((x) => `${x.label} ${x.value}`), ["有报价 3", "红盘 2", "绿盘 1"]);
+  assert.equal(cells(shut, "close").empty, "今天休市");
+  assert.equal(market({ ladder: null }).panels.find((x) => x.id === "ladderNames")!.empty, "等待对应交易日行情", "还没到手的不说成没有");
+  assert.equal(shut.stamp, "今天休市", "不写成「12-10 09:20」");
+  // 交易日里还没有今天的报价：照旧等，不拿旧的充数
+  const open = market({ date: day, phase: "morning", trading_day: true });
+  assert.deepEqual([cells(open, "ladderNames").rows.length, cells(open, "close").empty, open.stamp], [0, "等待对应交易日行情", "12-10 09:20:00"]);
+});

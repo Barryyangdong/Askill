@@ -538,6 +538,8 @@ export const LIVE_NOW_EVERY_MS = 20_000;
 const LIVE_NOW_CLOSED_MS = 120_000;
 /** 收盘后这一路取数的时限:收盘后、17:00 定稿前各池取三次合并(东财请求跨进程排队),一次约 20 秒,15 秒会次次超时 */
 const LIVE_NOW_CLOSED_TIMEOUT_MS = 45_000;
+/** 休市日取上一个交易日收盘的:平时读存档不到一秒;旧版存下的名单第一次用到要逐行核对着重取,几张加起来近一分钟,半路断了又得重来 */
+const LIVE_NOW_PAST_TIMEOUT_MS = 120_000;
 /** 东财三池只在这几个时段有当天的数:竞价和尾盘集合竞价没有,开盘前和休市日不取 */
 const LIVE_NOW_PHASES: ReadonlySet<Phase> = new Set(["morning", "lunch", "afternoon", "closing_auction", "closed"]);
 
@@ -556,18 +558,20 @@ const liveView = (st: State): WatchView["live_now"] => (st.liveNow
 /**
  * 另起一路取此刻盘中情绪,不阻塞这一轮轮询(取到的下一轮带出去)。
  * 尾盘集合竞价里数据源不给数:已有读数就留着,不拿失败盖掉。
+ * 休市日给上一个交易日收盘的(`lastDay`):下面的面板都停在那一天收盘,顶上这一排不能空着。名单早已定稿,取到一次就不再取。
  */
-function refreshLiveNow(ctx: ServiceContext, st: State, day: string, phase: Phase, tradingDay: boolean | null, nowMs: number, fetch: Fetch): void {
-  if (tradingDay === false || !LIVE_NOW_PHASES.has(phase)) return;
+function refreshLiveNow(ctx: ServiceContext, st: State, day: string, phase: Phase, tradingDay: boolean | null, lastDay: string | null, nowMs: number, fetch: Fetch): void {
+  const past = tradingDay === false ? lastDay : null;
+  if (!past && (tradingDay === false || !LIVE_NOW_PHASES.has(phase))) return;
   resumeLive(ctx, st, day, nowMs);
-  if (phase === "closing_auction" && st.liveNow?.counts) return;
+  if ((past || phase === "closing_auction") && st.liveNow?.counts) return;
   // 一次都还没取到的不等满收盘后那两分钟:上一次取到的几张池子已经存下了,接着取剩下的
   if (st.liveBusy || nowMs - st.liveAt < (st.liveNow?.counts ? liveEvery(phase) : LIVE_NOW_EVERY_MS)) return;
   st.liveWaiting = !!st.liveNow?.counts && nowMs - st.liveAt > 2 * liveEvery(phase);
   st.liveBusy = true; st.liveAt = nowMs;
-  const from = Date.now(), at = () => nowMs + Date.now() - from;
-  void fetch(ctx, { endpoint: "cn_shortline_live", timeout_ms: phase === "closed" ? LIVE_NOW_CLOSED_TIMEOUT_MS : 15_000, signal: new AbortController().signal })
-    .then((r) => liveOf(r.envelope, day))
+  const from = Date.now(), at = () => past ? Date.parse(`${past}T15:00:00+08:00`) : nowMs + Date.now() - from;
+  void fetch(ctx, { endpoint: "cn_shortline_live", ...(past ? { args: { date: past } } : {}), timeout_ms: past ? LIVE_NOW_PAST_TIMEOUT_MS : phase === "closed" ? LIVE_NOW_CLOSED_TIMEOUT_MS : 15_000, signal: new AbortController().signal })
+    .then((r) => liveOf(r.envelope, past ?? day))
     .catch((e: unknown): ReturnType<typeof liveOf> => ({ live: null, reason: `盘中情绪没取到(${e instanceof Error ? e.message.slice(0, 60) : ""})` }))
     .then(({ live, names, reason }) => {
       if (st.day !== day) return;
@@ -640,8 +644,8 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
   const tradingDay = cal ? cal.is_today_trading_day : phase === "weekend" ? false : null;
   const live = continuous(phase) && tradingDay !== false;
   // 头一轮先取三份名单(有了才出得了报价),取完再去取此刻情绪:都排东财那一条限速队,一起去的话名单要多等十来次请求
-  const opening = !st.lists, from = Date.now();
-  if (!opening) refreshLiveNow(ctx, st, day, phase, tradingDay, nowMs, fetch);
+  const opening = !st.lists, from = Date.now(), lastDay = cal?.last_trading_day ?? null;
+  if (!opening) refreshLiveNow(ctx, st, day, phase, tradingDay, lastDay, nowMs, fetch);
   const shared = watchSharedRoot(ctx, deps.sharedRoot);
 
   if (!st.lists || nowMs - st.lists.at >= LISTS_EVERY_MS || st.lists.quote_day !== (cal?.last_trading_day ?? null)) {
@@ -654,7 +658,7 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
       st.focusAt = 0; st.bigAt = 0;
     });
   }
-  if (opening) refreshLiveNow(ctx, st, day, phase, tradingDay, nowMs + Date.now() - from, fetch);
+  if (opening) refreshLiveNow(ctx, st, day, phase, tradingDay, lastDay, nowMs + Date.now() - from, fetch);
   const lists = st.lists;
   const tags = sourcesOf(lists);
   const bigSet = new Set((lists.bigcaps?.stocks ?? []).map((s) => s.code));
@@ -753,7 +757,7 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
   const byPct = [...bigRows].sort((a, b) => b.pct! - a.pct!);
   if (tradingDay === null && phase !== "weekend") notes.push("交易日历没取到:今天是否开市以行情时间为准");
   // 此刻情绪一次都还没到手的:在路上就隔几秒再来问,没取到的也不等满一分钟 —— 收盘后页面本来一分钟才来一次,数到了要空等着
-  const liveDue = tradingDay !== false && LIVE_NOW_PHASES.has(phase) && !st.liveNow?.counts;
+  const liveDue = !st.liveNow?.counts && (tradingDay === false ? lastDay !== null : LIVE_NOW_PHASES.has(phase));
   const every = pollMsOf(phase, tradingDay);
   const soon = liveDue ? (st.liveBusy ? POLL_MS : FEED_IDLE_MS) : notes.includes(TURNOVER_PENDING) || notes.includes(BIGCAPS_PENDING) ? FEED_IDLE_MS : every;
 

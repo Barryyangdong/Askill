@@ -474,7 +474,8 @@ def shortline_live_map(result: dict, ctx: dict) -> dict:
     day = result["date"]
     a = _Acc(ctx, day)
     v: dict = result.get("live") or {}
-    n = f"盘中快照 {result.get('as_of')}（{result.get('phase')}），随盘变化"
+    past = bool(result.get("past"))
+    n = f"{day} 收盘" if past else f"盘中快照 {result.get('as_of')}（{result.get('phase')}），随盘变化"
     a.num("limit_up_count", v.get("limit_up"), "只", note=n)
     a.num("break_board_count", v.get("broken"), "只", note=n + "；东财炸板池（炸板未回封）")
     a.num("limit_down_count", v.get("limit_down"), "只", note=n)
@@ -484,12 +485,12 @@ def shortline_live_map(result: dict, ctx: dict) -> dict:
     a.num("broken_rate", v.get("broken_rate"), "小数", note=n + "；炸板 ÷ (涨停 + 炸板)")
     prev = result.get("prev_date")
     a.num("promotion_base", v.get("promotion_all_base"), "只", key="昨日全部涨停", note=f"{prev} 涨停只数")
-    a.num("promotion_promoted", v.get("promotion_all_promoted"), "只", key="昨日全部涨停", note=n + "；此刻仍封住")
+    a.num("promotion_promoted", v.get("promotion_all_promoted"), "只", key="昨日全部涨停", note=n + ("；收盘封住" if past else "；此刻仍封住"))
     a.num("promotion_rate", v.get("promotion_all"), "小数", key="昨日全部涨停", note=n)
     a.num("promotion_base", v.get("promotion_base"), "只", key="1进2", note=f"{prev} 首板只数")
     a.num("promotion_promoted", v.get("promotion_promoted"), "只", key="1进2", note=n)
     a.num("promotion_rate", v.get("promotion_1to2"), "小数", key="1进2", note=n + "；与复盘同口径（以东财涨停池成员为准）")
-    m = f"{prev} 涨停股此刻的涨跌幅；{n}"
+    m = f"{prev} 涨停股{'当天' if past else '此刻'}的涨跌幅；{n}"
     a.num("money_effect_sample", v.get("sample"), "只", note=m)
     a.num("money_effect_median_ret", v.get("money_effect"), "%", note=m)
     a.num("loss_deep5_count", v.get("deep_loss"), "只", note=m + "；跌幅 ≥ 5%")
@@ -498,7 +499,7 @@ def shortline_live_map(result: dict, ctx: dict) -> dict:
     for k, why in (result.get("reasons") or {}).items():
         a.missing.extend({"field": f, "period": day, "reason": why} for f in fields.get(k, (k,)))
     extra = {"date": day, "as_of": result.get("as_of"), "phase": result.get("phase"), "prev_date": prev, "settled": result.get("settled"),
-             "text": render_live(result), "result": result, "computation": _computation("shortline_live.build_live", {})}
+             "text": render_live(result), "result": result, "computation": _computation("shortline_live.build_live", {"date": day} if past else {})}
     return a.finish(True, extra, "盘中情绪一项都没算出来")
 
 

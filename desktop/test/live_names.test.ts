@@ -62,6 +62,20 @@ test("1进2 是不是还会变：盘中写暂算，收盘后到 17:00 写还没�
   });
 });
 
+test("周末打开：顶上那一排是上一个交易日收盘的，不留一排「—」", async () => {
+  await withRenderer(async r => {
+    const { LiveBand } = await r.load("/src/verticals/finance/shortline/TodayDesk.tsx");
+    const ladder = (over: Record<string, unknown> = {}) => ({ sample_date: "2026-10-11", quote_date: "2026-10-12", highest: 2, rows: [["600040", 10, "up"], ["600041", 3, null], ["600042", -4, null]].map(([code, pct, limit]) =>
+      ({ code, name: "样本", boards: 1, label: "首板", sector: "", price: 10, pct, amount_wan: 1, quote_time: "20261012150003", today: false, at_limit: null, limit, ...over })) });
+    const v = { ...view({ ...LIVE, at: "2026-10-12T07:00:00.000Z" }), date: "2026-10-17", clock: "09:20:00", phase: "weekend", trading_day: false, quote_day: "2026-10-12", ladder: ladder() };
+    const html = r.html(LiveBand, { v, r: null });
+    assert.match(textOf(html), /^涨停 22 10-12 收盘 炸板 2 .*昨涨停 · 中位 \+3\.00% 红盘 67% 昨涨停 · 收盘 2 \/ 1 涨停价 1 · 取到 3\/3$/);
+    assert.deepEqual(labels(html), ["炸板，看是哪几只", "跌停，看是哪几只", "最高板，看是哪几只"], "名单照样点得开");
+    // 那天的报价一只都没取到：写没取到，不写成 0
+    assert.match(textOf(r.html(LiveBand, { v: { ...v, ladder: ladder({ pct: null }) }, r: null })), /昨涨停 · 收盘 — .*取到 0\/3$/);
+  });
+});
+
 test("名单里写清昨天几板、开过几次、连着跌停几天，太多时说明只列了前几只", async () => {
   await withRenderer(async r => {
     const { LiveNamesList } = await r.load("/src/verticals/finance/shortline/LiveNames.tsx");
