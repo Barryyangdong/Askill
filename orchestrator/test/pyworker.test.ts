@@ -308,6 +308,15 @@ test("pyworker:关闭后排队的请求被拒绝,子进程退出,不再接新请
   await assert.rejects(p.call({ op: "echo" }, { timeoutMs: 1_000 }), (e: unknown) => e instanceof PyWorkerError && e.code === "closed");
 });
 
+test("pyworker:还没起好就关闭:「起好了」那一句晚到,没人要就扔掉,不记成协议错误", async () => {
+  const { p, logs } = pool({ size: 1, killGraceMs: 5_000 });
+  const running = assert.rejects(p.call({ op: "echo" }, { timeoutMs: 10_000 }), (e: unknown) => e instanceof PyWorkerError && e.code === "closed");
+  await p.close();
+  await running;
+  assert.equal(p.stats.workers, 0);
+  assert.ok(!logs.some(l => l.includes("协议错误")), logs.join("|"));
+});
+
 test("pyworker:空闲的池不阻止本进程退出", async () => {
   const code = `
     import { PyWorkerPool } from ${JSON.stringify(path.resolve(import.meta.dirname, "../src/pyworker.ts"))};

@@ -368,6 +368,8 @@ export class PyWorkerPool {
   }
 
   #onStdout(w: Worker, chunk: Buffer): void {
+    // 已经在停它了:这时候才到的话没人要(还没起好就关了的,「起好了」那一句才到),不当协议错误
+    if (w.stopping) return;
     let start = 0;
     for (;;) {
       const nl = chunk.indexOf(10, start);
