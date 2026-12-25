@@ -68,6 +68,10 @@ test("量能：盘中按昨日同刻进度推算全天；进度太小、昨日�
   const noPrev = volumeRead({ ...base, prevFull: null, progress: { ratio: 0.5, clock: "11:30" }, closed: false });
   assert.deepEqual([noPrev.projected_yuan, noPrev.change_pct, noPrev.prev_same_time_yuan], [8000e8, null, null]);
   assert.match(noPrev.reason!, /昨日全天成交额没取到/);
+  assert.equal("prev_pending" in noPrev, false);
+  const coming = volumeRead({ ...base, prevDate: null, prevFull: null, prevPending: true, progress: { ratio: 0.5, clock: "11:30" }, closed: false });
+  assert.deepEqual([coming.prev_pending, coming.projected_yuan], [true, 8000e8]);
+  assert.match(coming.reason!, /正在取/, "头一次还在取，不说成没取到");
   const noMinutes = volumeRead({ ...base, progress: null, progressReason: "昨日分时正在取", closed: false });
   assert.deepEqual([noMinutes.projected_yuan, noMinutes.reason], [null, "昨日分时正在取"]);
   const closed = volumeRead({ ...base, amount: 17600e8, progress: null, closed: true });

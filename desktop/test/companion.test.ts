@@ -141,6 +141,10 @@ test('今日速览按时段排卡片：盘前先看提醒，竞价、盘中先�
   assert.deepEqual(titles('rest'),['此刻','这一周','下一个交易日','盘前提醒','和我的票有关']);
   const live=textOf(r.html(()=>createElement(MemoryRouter,null,createElement(GlanceView,props('live'))),{}));
   assert.match(live,/盘中 北京时间 10:01:32 进盯盘/);
+  // 刚启动、后台还在取第一份：昨日梯队画骨架，不说成没取到
+  const noLadder=(more:any)=>textOf(r.html(()=>createElement(MemoryRouter,null,createElement(GlanceView,{...props('live'),v:{...V,ladder:null,...more}})),{}));
+  assert.match(noLadder({}),/昨日梯队这次没取到/);
+  assert.doesNotMatch(noLadder({preparing:true}),/没取到/);
   assert.match(textOf(r.html(()=>createElement(MemoryRouter,null,createElement(GlanceView,{...props('live'),v:{...V,phase:'lunch',clock:'11:32:00'}})),{})),/午间休市 北京时间 11:32:00 进盯盘/);
   assert.match(live,/2 条里此刻 1 条满足（暂，以收盘为准）/);
   assert.match(live,/自选此刻 自选 比亚迪 \+2\.10% 宁德时代 -0\.80%/,'自选按涨幅从高到低');

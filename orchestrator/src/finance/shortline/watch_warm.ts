@@ -77,6 +77,13 @@ export const LANES_MAX = 8;
 const LANES = "watch/lanes";
 /** 还有块在「正在取」(刚重启、刚换日):隔这么久再看一眼,不等满一个节拍 */
 export const WARM_PENDING_MS = 2_000;
+/** 今天头一轮全市场扫描还在跑:隔这么久来看一次扫完没有 */
+export const WARM_SCANNING_MS = 5_000;
+/**
+ * 刚起来时盘中面板、题材等盯盘名单那一份(feedLoop)写完头一轮再开始,最多等这么久。取数进程只有几个:面板那几个慢的
+ * (涨跌家数、大盘、当天天梯)先占上,只要零点几秒的报价就得等它们一个个跑完,昨日梯队晚半分钟才有
+ */
+export const FEED_HEAD_START_MS = 30_000;
 
 export function warmDelay(phase: Phase, tradingDay: boolean | null): number {
   if (tradingDay === false || phase === "weekend") return WARM_CLOSED_DAY_MS;
@@ -155,12 +162,25 @@ export async function warmOnce(ctx: ServiceContext, signal: AbortSignal, deps: W
   const now = (deps.clock ?? (() => new Date()))();
   const phase = phaseOf(now);
   const trading = board.trading_day;
+  const cfg = cfgKeyOf(wcfg);
+  // 盘中面板算好就发布:指数、涨跌分布这些不靠下面的全市场扫描
+  await publishIfChanged(root, "board", cfg, board);
   // 全市场扫描(综合排名、题材读数都靠它):盘中 30 秒一轮,自己会去重;收盘后接着扫到有一轮定稿时刻以后才开扫的为止(closeScanWanted)
-  if (trading !== false && (SESSION.has(phase) || (phase === "closed" && closeScanWanted(ctx, now, deps)))) await (deps.tick ?? tickMarket)(ctx, signal).catch(() => {});
+  let scanning = firstScans.has(root);
+  if (!scanning && trading !== false && (SESSION.has(phase) || (phase === "closed" && closeScanWanted(ctx, now, deps)))) {
+    const from = deps.scannedFrom ? deps.scannedFrom(ctx) : marketScanMeta(ctx).completed_from;
+    let over = false;
+    const scan = (deps.tick ?? tickMarket)(ctx, signal).catch(() => {}).finally(() => { over = true; firstScans.delete(root); });
+    // 今天的头一轮要先取五千多只的名单(五十多页):不等它扫完,题材名单、涨停梯队先备着、先发出去,扫完再换上
+    if (from && clockOf(new Date(from)).day === clockOf(now).day) await scan;
+    else {
+      // 刚失败过、还没到再扫的时候,扫描那边马上就回:这一轮没在扫,照常节拍,不每隔几秒来问(收盘后的补扫有次数上限)
+      await new Promise((r) => setImmediate(r));
+      if (!over) { scanning = true; firstScans.add(root); }
+    }
+  }
   // 二级题材全给(themes_limit 0),页面要前 300 个时在读的时候裁(servedThemes)
   const themes = await (deps.themes ?? ((c, s) => shortlineWatchThemes(c, true, { themes_limit: 0 }, s, { cfg: wcfg })))(ctx, signal);
-  const cfg = cfgKeyOf(wcfg);
-  await publishIfChanged(root, "board", cfg, board);
   await publishIfChanged(root, "themes", cfg, themes);
   void Promise.resolve((deps.themeCharts ?? warmThemeCharts)(ctx, themes)).catch(() => {});
   await publishShared(root, "quotes", SHARED, sharedQuotes(ctx, board.date));
@@ -170,13 +190,15 @@ export async function warmOnce(ctx: ServiceContext, signal: AbortSignal, deps: W
   // 专属盯盘：有开着的计划才核对，沿用上面这一轮全市场扫描，不等它
   if (trading === true) schedulePersonalWatches(ctx, signal);
   const pending = hasPending(board) || hasPending(themes);
-  const delay = warmDelay(phase, trading);
+  const delay = scanning ? Math.min(warmDelay(phase, trading), WARM_SCANNING_MS) : warmDelay(phase, trading);
   // 连着「正在取」最多快看一分钟(题材名单这种要一两分钟才建好的,之后照常节拍,不一直空转算)
   const streak = pending ? (pendingStreak.get(root) ?? 0) + 1 : 0;
   pendingStreak.set(root, streak);
   return pending && streak <= WARM_PENDING_TRIES ? Math.min(delay, WARM_PENDING_MS) : delay;
 }
 const pendingStreak = new Map<string, number>();
+/** 今天头一轮全市场扫描还在跑的数据目录(warmOnce 没等它) */
+const firstScans = new Set<string>();
 const WARM_PENDING_TRIES = 30;
 
 /** 收盘后补扫:这个进程一天最多要这么多轮(60 秒一轮,约半小时;源站一直坏着就不整晚去试) */
@@ -271,16 +293,18 @@ async function warmLanes(ctx: ServiceContext, signal: AbortSignal, defaultKey: s
 // 页面打开盯盘直接读这里算好的快照 —— 等于有人在等:取数按「页面」档排队(fetch_priority.ts),不排在定时任务、资讯抓取后面
 registerBackgroundService("finance-watch-warm", (ctx) => withFetchPriority("user", () => {
   const root = ctx.dataRoot;
-  let closed = false, release: (() => void) | null = null, timer: ReturnType<typeof setTimeout> | undefined, told = false;
+  let closed = false, release: (() => void) | null = null, timer: ReturnType<typeof setTimeout> | undefined, told = false, first = true;
   const controller = new AbortController();
+  let fedOnce = () => {};
+  const fed = new Promise<void>((r) => { fedOnce = r; });
   const loop = async () => {
+    if (first) { first = false; await Promise.race([fed, new Promise<void>((r) => { setTimeout(r, FEED_HEAD_START_MS).unref(); })]); }
     if (closed) return;
     let next = WARM_SESSION_MS;
     try { next = await warmOnce(ctx, controller.signal); }
     catch (e) { if (!closed && !told) { console.error(`[warm] 盯盘读数这一轮没算完:${e instanceof Error ? e.message.slice(0, 120) : String(e)}`); told = true; } }
     if (!closed) { timer = setTimeout(loop, next); timer.unref(); }
   };
-  const stopFeed = feedLoop(ctx, controller.signal, () => release !== null);
   const attempt = () => {
     if (closed) return;
     try { release = tryAcquireOwnership(warmOwnerFile(root)); } catch { release = null; }
@@ -289,6 +313,8 @@ registerBackgroundService("finance-watch-warm", (ctx) => withFetchPriority("user
     timer = setTimeout(attempt, 5_000); timer.unref();
   };
   attempt();
+  // 锁拿到以后再起:马上就能取头一轮,不用隔一秒再看
+  const stopFeed = feedLoop(ctx, controller.signal, () => release !== null, { feed: (c, s) => feedWatch(c, s).finally(fedOnce) });
   return () => { closed = true; controller.abort(); clearTimeout(timer); stopFeed(); markLocalWarm(root, false); release?.(); };
 }), { workerOnly: true });
 

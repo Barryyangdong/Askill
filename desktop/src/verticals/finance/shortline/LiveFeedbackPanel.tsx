@@ -57,7 +57,7 @@ export function LiveFeedbackBody({ f, clock, compact = false }: { f: LiveFeedbac
 export function LiveFeedbackPanel({ v }: { v: WatchView | null }) {
   const f = useMemo(() => liveFeedback(v), [v]);
   const tip = <BoardTip label={LIVE_FEEDBACK_TITLE + "的口径"}>{LIVE_FEEDBACK_CALIBER}</BoardTip>;
-  if (!v) return <Panel title={LIVE_FEEDBACK_TITLE}><DataState loading rows={4} skeleton="table" /></Panel>;
+  if (!v || (v.preparing && !v.ladder)) return <Panel title={LIVE_FEEDBACK_TITLE}><DataState loading rows={4} skeleton="table" /></Panel>;
   if (!v.ladder) return <Panel title={LIVE_FEEDBACK_TITLE} actions={tip}><DataState status="empty" emptyText="昨日梯队这次没取到。" /></Panel>;
   if (!f) return <Panel title={LIVE_FEEDBACK_TITLE} actions={tip}><DataState status="empty" emptyText="梯队和行情不是同一个交易日的，暂不显示。" /></Panel>;
   if (!f.total) return <Panel title={LIVE_FEEDBACK_TITLE} actions={tip}><DataState status="empty" emptyText="上一交易日没有涨停股。" /></Panel>;

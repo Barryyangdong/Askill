@@ -12,6 +12,7 @@ import { registerBackgroundService } from "../../background_services.ts";
 import { tryAcquireOwnership } from "../../process_ownership.ts";
 import { registerView } from "../../views.ts";
 import { clockOf } from "../shortline/intraday.ts";
+import { afterFirstFeed } from "../shortline/monitor_state.ts";
 import { newsDesk, newsLoopDelay, newsOwnerFile, pullOnce, warmDesk } from "./desk.ts";
 import { newsReview, newsReviewComplete } from "./review.ts";
 import { archived } from "../review_archive.ts";
@@ -36,6 +37,9 @@ registerBackgroundService("finance-news", (ctx: ServiceContext) => {
       if (!release) release = tryAcquireOwnership(newsOwnerFile(ctx));
       if (release) {
         await pullOnce(ctx, controller.signal).catch(() => {});
+        // 配盘面要近 5 个交易日的涨停名单:刚起来时让盯盘先取完头一轮
+        await afterFirstFeed(ctx.dataRoot);
+        if (closed) return;
         // 快讯没取到这轮也照样算:盘面(涨停、涨跌)每分钟在变
         await warmDesk(ctx, controller.signal).catch(() => {});
         const { day, hm } = clockOf(new Date());

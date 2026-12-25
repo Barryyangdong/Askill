@@ -7,6 +7,8 @@ import type { HistoryResult } from "@/shortline/viewTypes";
 export type LimitPoint = Awaited<ReturnType<typeof limitsQuery.read>>[number];
 
 export const HISTORY_DAYS = 20;
+/** 只要那一天的读数、不用分位的（盯盘「昨日复盘」）：要这么多天就够，本机服务最少给 5 天 */
+export const RECENT_DAYS = 5;
 
 /** 一份按日查询的读法：value / error / done（回来了或失败了），retry 只重取没取到的 */
 function useDayRead<T>(options: { queryKey: readonly unknown[] }, enabled: boolean) {
@@ -23,8 +25,8 @@ function useDayRead<T>(options: { queryKey: readonly unknown[] }, enabled: boole
 }
 
 /** 情绪历史近 20 日：「较昨日」和分位都从这一份来。后台每天备好、定稿的日子在数据仓里，直接要整份 */
-export function useReviewHistory(day: string | null) {
-  return useDayRead<HistoryResult>(shortlineViewQuery.options({ id: "shortline_history", day: day ?? "", days: HISTORY_DAYS }), Boolean(day));
+export function useReviewHistory(day: string | null, days = HISTORY_DAYS) {
+  return useDayRead<HistoryResult>(shortlineViewQuery.options({ id: "shortline_history", day: day ?? "", days }), Boolean(day));
 }
 
 export function useLimitSeries(day: string | null) {

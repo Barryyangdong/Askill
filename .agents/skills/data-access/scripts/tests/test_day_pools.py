@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+import time
 from datetime import datetime
 
 import pytest
@@ -148,6 +150,56 @@ class TestFinalDayPools:
         _new_process()
         assert len(S.zt_pool(PREV) or []) == 5 and len(em.em_zt_pool(PREV.replace("-", ""))) == 5
         assert len(up.calls_for(PREV)) == n
+
+    def test_same_final_pool_is_fetched_by_one_process_at_a_time(self, world, monkeypatch, tmp_path):
+        """2026-12-25 收盘后第一次打开:两个后台进程各把近五天的涨停池取了一遍,东财那条全机的队长了一倍。
+        别的进程正在取的那张,等它存好直接用;它没取成的(进程没了、源站没给),轮到自己再取。"""
+        locks = tmp_path / "locks"
+        locks.mkdir()
+        monkeypatch.setenv("VRA_THROTTLE_DIR", str(locks))
+        up, clock = world
+        up.late_in = "zt"
+        clock.at(17, 5)
+        doc = LP.get("zt", "20261209")
+        path = em.day_pool_file("getTopicZTPool", DAY)
+        saved = open(path, "rb").read()
+        assert doc.final and not [f for f in os.listdir(locks) if "-pool-" in f], "用完不留锁文件"
+
+        def other_process(writes: bool, held: threading.Event) -> None:
+            with LP._only_one("zt", "20261209"):
+                held.set()
+                time.sleep(0.2)
+                if writes:
+                    open(path, "wb").write(saved)
+
+        for writes in (True, False):
+            os.remove(path)
+            _new_process()
+            held, before = threading.Event(), len(up.calls_for(DAY))
+            other = threading.Thread(target=other_process, args=(writes, held))
+            other.start()
+            assert held.wait(5)
+            pool = LP.get("zt", "20261209")
+            other.join()
+            assert pool.final and len(pool.rows) == 53
+            assert (len(up.calls_for(DAY)) == before) is writes
+
+    def test_pool_lock_unavailable_falls_back_to_plain_fetch(self, world, monkeypatch, tmp_path):
+        up, clock = world
+        clock.at(17, 5)
+        monkeypatch.setattr(LP, "throttle_dir", lambda: str(tmp_path / "没有这个目录"))
+        assert len(LP.get("zt", "20261209").rows) == 52
+
+    def test_pool_lock_unsupported_falls_back_to_plain_fetch(self, world, monkeypatch, tmp_path):
+        up, clock = world
+        clock.at(17, 5)
+        monkeypatch.setenv("VRA_THROTTLE_DIR", str(tmp_path))
+
+        def refuse(_f):
+            raise OSError("这块盘不支持文件锁")
+
+        monkeypatch.setattr(LP, "_lock_em_file", refuse)
+        assert len(LP.get("zt", "20261209").rows) == 52
 
     def test_empty_pools_are_not_frozen_as_final(self, world, monkeypatch):
         """涨停池空 = 非交易日或数据没出,不存;炸板 / 跌停池真可能空,只在当天涨停池已存过时才存空池。"""

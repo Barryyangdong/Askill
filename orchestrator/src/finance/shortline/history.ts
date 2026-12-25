@@ -424,7 +424,8 @@ export async function dailySeries(ctx: ServiceContext, date: string, days: numbe
   const state = loadHistoryBackfillState(ctx.dataRoot);
   noteFile(historyBackfillStatePath(ctx.dataRoot));
   const fetching = new Set<string>();
-  const series = await pool(window, CONCURRENCY, async (d): Promise<DayRow> => {
+  // 从近到远取:手上一天都没有时,最近的日子先到(「较昨日」、昨日复盘要的就是它们)
+  const newestFirst = await pool([...window].reverse(), CONCURRENCY, async (d): Promise<DayRow> => {
     const fresh = refresh && d === date;
     // 那天定稿的快照算出的那一行已经存着(往日读存档,和下面取快照再算逐字段一样):直接用,推算的那份也不用看(东财原生有就只用东财的)
     const kept = fresh ? undefined : settledRow(ctx, "cn_shortline_daily", d, "daily", (r) => rowOf(d, r), import.meta.url);
@@ -445,6 +446,7 @@ export async function dailySeries(ctx: ServiceContext, date: string, days: numbe
     if (row.status !== "missing") fetching.delete(d);
     return row.status === "missing" ? native : { ...row, origin: "tdx", note: ["通达信盘后包推算", row.note].filter(Boolean).join(";") };
   });
+  const series = newestFirst.reverse();
 
   // 窗口开头连着取不到、又都在保留期以外的那一段:写明从哪天起有数(「X 月 X 日以前的数据已经取不到了」),不让页面看成 0。
   // 这句话原样上页面:不带「源站」「缓存」这类内部词,这段补不回来,也不写成「稍后会重试」。

@@ -120,6 +120,8 @@ test("面板：竞价时列名是高开 / 平低开、最后一列高开率；09
     const pre = textOf(r.html(LiveFeedbackPanel, { v: view(ROWS.map(x => ({ ...x, today: false })), { phase: "pre_open", clock: "08:50:00" }) }));
     assert.match(pre, /09:15 集合竞价开始后，按竞价价位分档。 首板 5 只 2板 3 只 3板 1 只/);
     assert.match(textOf(r.html(LiveFeedbackPanel, { v: view(ROWS, { ladder: null }) })), /昨日梯队这次没取到/);
+    // 刚启动、后台还在取第一份：画骨架，不说成没取到
+    assert.doesNotMatch(textOf(r.html(LiveFeedbackPanel, { v: view(ROWS, { ladder: null, preparing: true }) })), /没取到/);
   });
 });
 

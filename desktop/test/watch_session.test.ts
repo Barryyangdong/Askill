@@ -33,6 +33,10 @@ test("盯盘时段依据交易日历和服务端时钟，解释盘前、竞价�
     assert.match(textOf(holiday), /今日休市.*2026-10-09.*下个交易日/);
     assert.doesNotMatch(holiday, /今日行情尚未开始/);
     assert.match(textOf(draw({ trading_day: null })), /无法确认交易日/);
+    // 刚启动、后台还在取第一份：写正在读取，不报「无法确认」
+    const opening = draw({ trading_day: null, preparing: true, ladder: null });
+    assert.match(textOf(opening), /正在读取盯盘行情/);
+    assert.doesNotMatch(textOf(opening), /无法|没取到/);
     assert.equal(draw({}, { mode: "replay" }), "");
     assert.match(textOf(draw({}, { poll: { error: "连接超时" } })), /暂时无法获取盯盘行情.*重新获取/);
     assert.match(textOf(draw({}, { poll: { error: "超时", data: base } })), /部分行情刷新失败/);

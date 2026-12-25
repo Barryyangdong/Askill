@@ -43,7 +43,9 @@ function sessionNotice(data: WatchData): Notice | null {
   if (trading_day === false || phase === "weekend") return {
     title: "今日休市", body: (quote_day ? `当前行情日为 ${quote_day}。` : "暂无最近交易日的行情。") + "下个交易日 09:15 起更新。", review: quote_day, slim: true,
   };
-  if (trading_day == null) return { title: "暂时无法确认交易日", body: "交易日历尚未返回，以下为常规交易时段。", warn: true, retry: true };
+  if (trading_day == null) return v?.preparing
+    ? { title: "正在读取盯盘行情", body: "正在确认交易日与行情时段…" }
+    : { title: "暂时无法确认交易日", body: "交易日历尚未返回，以下为常规交易时段。", warn: true, retry: true };
   if (phase === "pre_open") {
     const prev = v?.ladder?.sample_date;
     return { title: "盘前，今日行情尚未开始", body: "北京时间 09:15 起，各面板随报价到达陆续更新。", next: 0, review: prev && prev < date ? prev : null };
@@ -56,7 +58,7 @@ function sessionNotice(data: WatchData): Notice | null {
   if (phase === "closed") return { title: "今日已收盘", body: "保留当日行情，下个交易日 09:15 起更新。", review: quote_day, slim: true };
   if (v && board.view && !board.view.breadth.data && !board.view.ranks.data && !v.live_now?.counts &&
     !v.ladder?.rows.some(row => row.today && Number.isFinite(row.pct))) {
-    const busy = v.updating || board.view.updating;
+    const busy = v.updating || v.preparing || board.view.updating;
     return { title: busy ? "正在更新盘中行情" : "部分盘中数据尚未到达",
       body: "当前已开盘。收到有效报价后，各面板会陆续显示数据。", warn: !busy, retry: true };
   }

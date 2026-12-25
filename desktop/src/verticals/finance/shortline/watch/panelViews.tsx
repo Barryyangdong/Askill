@@ -18,6 +18,7 @@ import { LiveFeedbackPanel } from "../LiveFeedbackPanel";
 import { TodayStatusBar } from "../LiveTab";
 import { AuctionTop, ClosedProgress, LadderNames, LiveBand, PathChart, PlanList, YesterdaySummary } from "../TodayDesk";
 import { todayPanelMeta, type WatchPanelIcon } from "../todayBoard";
+import { nowReading } from "../todayReadings";
 import { ReplayUnsupported, replaySupport, useWatchData, type WatchData } from "./WatchData";
 import { KlinePanel, MinutePanel } from "./ChartPanels";
 import { GatePanel, PlanLivePanel, PositionsPanel, WatchStocksPanel } from "./DeskPanels";
@@ -52,7 +53,7 @@ const prevDay = (d: WatchData): string | null =>
 
 /** 面板 id → 画法。新面板在这里加一行 */
 export const PANEL_VIEWS: Record<string, View> = {
-  yesterday: d => <YesterdaySummary day={prevDay(d)} />,
+  yesterday: d => <YesterdaySummary day={prevDay(d)} hold={d.mode === "live" && nowReading(d.poll.data, d.r).pending} />,
   plan: d => (d.r || d.intraday.state === "loading" ? <PlanList r={d.r} /> : waiting(d, "验证条件")),
   auction: d => (d.r ? <Auction snap={d.r.auction} reason={d.r.auction_reason} basisLabel={d.r.basis_labels.open} /> : waiting(d, "昨日涨停股 · 竞价强弱")),
   auctionTop: d => <AuctionTop v={d.poll.data} />,

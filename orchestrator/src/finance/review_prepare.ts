@@ -27,6 +27,7 @@ import { atomicWrite, readJsonIfExists } from "../fsutil.ts";
 import { blockStatusFromEnvelope, fetchEndpoint, pageQuery, type FetchResult, type PageResult, type ServiceContext } from "../service.ts";
 import { runView } from "../views.ts";
 import { inHeavySlot } from "./heavy_slot.ts";
+import { afterFirstFeed } from "./shortline/monitor_state.ts";
 import { closedReviewBlock } from "./review_business_day.ts";
 import { FINANCE_PAGE_QUERIES } from "./page_queries.ts";
 import { archivedComplete, type BlockFailure, daySettled, errorLine, ID_VERSIONS, LAST_SETTLE_HM, noteFailures, purgeArchived, purgeStale, readArchive, readComplete, whyIncomplete, writeArchive } from "./review_archive.ts";
@@ -355,6 +356,8 @@ registerBackgroundService("finance-review-prepare", (ctx) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const loop = async () => {
     let next = IDLE_MS;
+    await afterFirstFeed(ctx.dataRoot);
+    if (closed) return;
     try { next = await prepareOnce(ctx, controller.signal, { inChild: true }); } catch { next = IDLE_MS; }
     if (!closed) { timer = setTimeout(() => void loop(), next); timer.unref(); }
   };

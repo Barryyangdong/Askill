@@ -25,6 +25,8 @@ export interface HandOptions {
   run?: () => Promise<FetchResult>;
   /** 这份能不能用(例:卖出那天收盘前取的日 K、盘中的涨停池都不能当定稿)。不能用的当作手上没有,不拿它顶 */
   accept?: (r: FetchResult) => boolean;
+  /** 后台进程自己会取这一份:这边只读手上的,没有就说正在取,不另起一份(两边各取一遍,东财那条全机的队就长一倍) */
+  elsewhere?: boolean;
 }
 /** `late` = 手上这份旧了、刚才后台去取又没取到的原因 */
 export type HandResult = FetchResult & { late?: string };
@@ -84,6 +86,11 @@ export async function handFetch(ctx: ServiceContext, req: HandRequest, opts: Han
   if (hit?.fresh) return hit.result;
   const recent = keptOf(id);
   if (recent && accept(recent)) return { ...recent, cached: true };
+  if (opts.elsewhere) {
+    noteStaleServed();
+    if (hit) return { ...hit.result, stale: true };
+    throw new ServiceError("still_fetching", STILL_FETCHING);
+  }
   const { signal: _signal, ...query } = req;
   const reason = behind(id, async () => {
     const r = await (opts.run ? opts.run() : fetchEndpoint(ctx, { ...query, consistency: { mode: "fresh" } }));

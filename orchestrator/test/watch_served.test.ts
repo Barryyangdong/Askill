@@ -17,7 +17,9 @@ import {
 } from "../src/finance/shortline/watch.ts";
 import { CURSOR_KIND, DETECT_HOLD, detectRunCount } from "../src/finance/shortline/watch_market.ts";
 import { LIVE_QUOTES_MAX, liveQuotes, stockCodeOf } from "../src/finance/shortline/live_quotes.ts";
-import { liveWatchFile, markLocalWarm, resetMonitorState } from "../src/finance/shortline/monitor_state.ts";
+import { afterFirstFeed, liveWatchFile, markLocalWarm, resetMonitorState } from "../src/finance/shortline/monitor_state.ts";
+import { rememberCalendar, resetCalendarCache } from "../src/finance/shortline/calendar_cache.ts";
+import { currentFetchPriority } from "../src/fetch_priority.ts";
 import { scanQuotesFromWarm, warmSnapshotName } from "../src/finance/shortline/watch_warm.ts";
 import { coordination } from "../src/coordination.ts";
 import { snapshots } from "../src/snapshots.ts";
@@ -252,6 +254,75 @@ test("后台那一份:休市时段刚加的自选不等一分钟一轮的名单,
     const pub = readPublicWatch(s.root, DAY, sh("16:00:50").getTime())!;
     assert.deepEqual([pub.quotes!["000002"], pub.rows!["000002"]], [undefined, undefined], "删掉的不再留");
     assert.ok(pub.quotes!["600825"], "公开名单的照常在");
+  } finally { s.close(); }
+});
+
+test("刚启动、后台第一份还没写出来:标明是正在准备;今天开不开市读本机记住的日历,不写成确认不了", async () => {
+  const s = site();
+  try {
+    assert.deepEqual([(await s.poll()).preparing, (await s.poll()).trading_day], [true, null], "日历也还没有");
+    resetWatchState();
+    rememberCalendar(s.root, DAY, { last_trading_day: DAY, previous_trading_day: PREV, is_today_trading_day: true, session_phase: "trading" }, [PREV, DAY]);
+    const cold = await s.poll();
+    assert.deepEqual([cold.preparing, cold.trading_day, cold.ladder, cold.poll_ms], [true, true, null, 3000]);
+    await s.feed();
+    s.at("10:00:03");
+    const v = await s.poll();
+    assert.deepEqual([v.preparing, v.trading_day, v.ladder?.highest], [undefined, true, 4], "写出来以后不再标");
+  } finally { resetCalendarCache(); s.close(); }
+});
+
+test("刚启动头一轮按「当场点开」的档取数,之后照常;名单和此刻情绪都写出来了,往日补数这些后台的活才开始", async () => {
+  const s = site();
+  const asked: string[] = [], fetch = s.w.fetch;
+  s.w.fetch = async (ctx, req) => { asked.push(`${req.endpoint}:${currentFetchPriority()}`); return fetch(ctx, req); };
+  try {
+    markLocalWarm(s.root, true);
+    let begun = false;
+    const other = afterFirstFeed(s.root).then(() => { begun = true; });
+    const rounds: number[] = [];
+    for (let i = 0; i < 5 && !begun; i++) {
+      s.at(`10:00:${String(i * 3).padStart(2, "0")}`);
+      rounds.push(await feedWatch(s.ctx, signal, { fetch: s.w.fetch, clock: () => sh(`10:00:${String(i * 3).padStart(2, "0")}`) }));
+      await new Promise((r) => setTimeout(r, 5));
+      if (i === 0) assert.ok(asked.length > 3 && asked.every((x) => x.endsWith(":interactive")), asked.join("、"));
+    }
+    await other;
+    assert.ok(rounds.every((ms) => ms <= 3_000));
+    assert.equal(readPublicWatch(s.root, DAY, sh("10:00:20").getTime())?.view.live_now?.counts?.limit_up, 40, "放行时此刻情绪已经在里面");
+    asked.length = 0;
+    s.at("10:01:30");
+    await feedWatch(s.ctx, signal, { fetch: s.w.fetch, clock: () => sh("10:01:30") });
+    assert.ok(asked.length > 0 && !asked.some((x) => x.endsWith(":interactive")), asked.join("、"));
+    await afterFirstFeed(s.root);
+    // 盯盘常备不在这个进程里:不等
+    markLocalWarm(s.root, false); resetMonitorState();
+    await afterFirstFeed(s.root);
+    // 一直写不出来:最多让这么久
+    markLocalWarm(s.root, true);
+    const t0 = Date.now();
+    await afterFirstFeed(s.root, 30);
+    assert.ok(Date.now() - t0 >= 25);
+  } finally { markLocalWarm(s.root, false); s.close(); }
+});
+
+test("下午关掉、晚上再打开:收盘以后写的那一份照样先摆出来、写明几点的;盘中写的隔了半小时就不拿来当此刻", async () => {
+  const s = site();
+  try {
+    s.w.prices["600825"] = { price: 10, time: "20261012150000" };
+    s.at("15:10:00");
+    await s.feed();
+    s.at("20:30:00");
+    const v = await s.poll();
+    assert.equal(v.ladder?.highest, 4);
+    assert.equal(v.preparing, undefined);
+    assert.ok(v.notes.some((n) => n.includes("先显示 15:10:00 的读数")), v.notes.join("|"));
+    fs.rmSync(liveWatchFile(s.root)); resetWatchState();
+    s.at("10:00:00");
+    await s.feed();
+    s.at("10:30:00");
+    const old = await s.poll();
+    assert.deepEqual([old.preparing, old.ladder], [true, null]);
   } finally { s.close(); }
 });
 

@@ -174,7 +174,7 @@ export function FeedbackCard({ v }: { v: WatchView }) {
   const f = useMemo(() => liveFeedback(v), [v]);
   return (
     <Card title={LIVE_FEEDBACK_TITLE} meta={f ? `${f.sample_date.slice(5)} 涨停 ${f.total} 只` : undefined} to="/watch" toLabel="盯盘">
-      {!v.ladder ? <Quiet>昨日梯队这次没取到。</Quiet>
+      {!v.ladder ? v.preparing ? <DataState loading rows={3} source="昨日梯队" /> : <Quiet>昨日梯队这次没取到。</Quiet>
         : !f ? <Quiet>梯队和行情不是同一个交易日的，暂不显示。</Quiet>
         : !f.total ? <Quiet>上一交易日没有涨停股。</Quiet>
         : <LiveFeedbackBody f={f} clock={v.clock} compact />}

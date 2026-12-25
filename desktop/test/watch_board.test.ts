@@ -69,6 +69,9 @@ test("量能：盘中四格（此刻、昨日同刻估算、推算全天、昨�
   assert.equal(early[2]!.value, "—", "不推算就不给数");
   assert.equal(early[2]!.sub, "开盘不到 5% 的进度，推算偏差太大，先不推算");
   assert.equal(early[2]!.tone, undefined);
+  const noPrev = { ...VOLUME, prev_date: null, prev_full_yuan: null };
+  assert.equal(volumeCells(noPrev).find((c) => c.key === "prev")!.sub, "没取到");
+  assert.equal(volumeCells({ ...noPrev, prev_pending: true }).find((c) => c.key === "prev")!.sub, "正在取", "头一次还在取");
   const closed = volumeCells({ ...VOLUME, amount_yuan: 1.6283e12, closed: true, progress: null, prev_same_time_yuan: null, projected_yuan: null, change_pct: -10.4 });
   assert.deepEqual(closed.map(c => c.label), ["全天成交额", "昨日全天", "较昨日"]);
   assert.equal(closed[2]!.value, "-10.4%");

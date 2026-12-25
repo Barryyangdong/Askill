@@ -124,5 +124,49 @@ export function marketDrivenElsewhere(marketRoot: string, now = Date.now(), env:
   return monitorLoopElsewhere(marketRoot, now) || warmElsewhere(marketRoot, now);
 }
 
+// ---------------------------------------------------------------- 起来头一阵先让盯盘
+
+/** 后台进程起来以后,往日补数、快讯配题材线这类活最多让盯盘这么久 */
+export const FIRST_FEED_WAIT_MS = 90_000;
+const fedRoots = new Set<string>();
+const fedWaiters = new Map<string, Set<() => void>>();
+const feedingSince = new Map<string, number>();
+/** 盯盘名单那一份(watch.ts 的 feedWatch)还在备头一轮:名单、报价、此刻情绪没写全。最多算 FIRST_FEED_WAIT_MS(源站一直不给的不算下去) */
+export function openingFeed(marketRoot: string, now = Date.now()): boolean {
+  const key = path.resolve(marketRoot);
+  if (fedRoots.has(key)) return false;
+  const since = feedingSince.get(key);
+  if (since === undefined) { feedingSince.set(key, now); return true; }
+  if (now - since < FIRST_FEED_WAIT_MS) return true;
+  markFed(marketRoot);
+  return false;
+}
+/** 头一轮写全了 */
+export function markFed(marketRoot: string): void {
+  const key = path.resolve(marketRoot);
+  if (fedRoots.has(key)) return;
+  fedRoots.add(key);
+  for (const go of fedWaiters.get(key) ?? []) go();
+  fedWaiters.delete(key);
+}
+/**
+ * 等盯盘头一轮写全再往下走(最多 maxMs)。东财的请求全机排一条队(取数层 common.py 的 _em_serial),刚起来时
+ * 快讯配近几天的题材线、复盘补数先排进去几十个,盯盘自己要的昨日梯队、涨停池就跟在后面:
+ * 2026-12-25 收盘后第一次打开,盯盘等了近 4 分钟才有数。
+ * 盯盘常备不在本进程里(单进程形态、测试、分角色部署里别的角色)不等。
+ */
+export function afterFirstFeed(marketRoot: string, maxMs = FIRST_FEED_WAIT_MS): Promise<void> {
+  const key = path.resolve(marketRoot);
+  if (fedRoots.has(key) || !localWarm.has(key)) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const waiters = fedWaiters.get(key) ?? new Set<() => void>();
+    fedWaiters.set(key, waiters);
+    const done = () => { clearTimeout(timer); waiters.delete(done); resolve(); };
+    const timer = setTimeout(done, maxMs);
+    timer.unref();
+    waiters.add(done);
+  });
+}
+
 /** 测试用 */
-export function resetMonitorState(): void { localLoops.clear(); elsewhereCache.clear(); localWarm.clear(); warmCache.clear(); }
+export function resetMonitorState(): void { localLoops.clear(); elsewhereCache.clear(); localWarm.clear(); warmCache.clear(); fedRoots.clear(); fedWaiters.clear(); feedingSince.clear(); }

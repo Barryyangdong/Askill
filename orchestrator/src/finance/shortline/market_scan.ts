@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {fetchEndpoint,type ServiceContext} from '../../service.ts';
+import {withFetchPriority} from '../../fetch_priority.ts';
 import {registerView} from '../../views.ts';
 import {failedNote,pool,rowsOf} from '../schedule.ts';
 import {clockOf,fetchTodayCalendar} from './intraday.ts';
@@ -165,8 +166,14 @@ export function tickMarket(ctx:ServiceContext,signal:AbortSignal,force=false):Pr
  const existing=active.get(ctx.dataRoot);if(existing)return existing;
  const s=state(ctx);if(!force&&s.started_at&&Date.now()-Date.parse(s.started_at)<(s.error?120000:MARKET_CADENCE_MS))return Promise.resolve();
  const controller=new AbortController();controllers.set(ctx.dataRoot,controller);
- const task=scan(ctx,AbortSignal.any([signal,controller.signal])).finally(()=>{active.delete(ctx.dataRoot);controllers.delete(ctx.dataRoot);});active.set(ctx.dataRoot,task);return task;
+ const run=()=>scan(ctx,AbortSignal.any([signal,controller.signal]));
+ // 今天还一轮都没扫成:打开盯盘的人正等着综合排名和题材,这一轮按「当场点开」的档取。五十多页名单、几十批报价每次只要零点几秒,
+ // 夹在一大批慢的取数中间等空位,一轮要拖过三分钟(2026-12-25 收盘后第一次打开)
+ const from=completedFrom(s),opening=!from||clockOf(new Date(from)).day!==clockOf(new Date()).day;
+ const task=(opening?withFetchPriority('interactive',run):run()).finally(()=>{active.delete(ctx.dataRoot);controllers.delete(ctx.dataRoot);});active.set(ctx.dataRoot,task);return task;
 }
+/** 等正在扫的这一轮扫完(没在扫就立即回):它会取全市场名单,要同一份名单的不用另取 */
+export const marketScanDone=(ctx:ServiceContext):Promise<void>=>active.get(ctx.dataRoot)??Promise.resolve();
 export function cancelMarket(ctx:ServiceContext){controllers.get(ctx.dataRoot)?.abort();}
 registerView({id:'market_scan',label:'全市场覆盖',run:async(ctx,q)=>view(ctx,q),act:async(ctx,body,signal)=>{
  if(body.action!=='refresh')throw Error('不支持的操作');

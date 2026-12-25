@@ -26,16 +26,20 @@ fbt 首封 / lbt 最后封板 / zbc 开板次数 / lbc 连板数 / hybk 行业 /
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from common import TZ_SH, UA, atomic_write_json  # noqa: E402
+from common import TZ_SH, UA, _lock_em_file, _unlock_em_file, atomic_write_json  # noqa: E402
+from shared_throttle import throttle_dir  # noqa: E402
 from sources import eastmoney as em  # noqa: E402
 from sources._http import DataNotAvailable, aside, current_capture, http_json, note_source  # noqa: E402
 
@@ -752,16 +756,54 @@ def _same_day_source(kind: str, d8: str) -> Optional[str]:
     return zt.source if zt is not None else None
 
 
+def _kept(kind: str, d8: str) -> Optional[Pool]:
+    """存下的定稿,或者刚核对过、还没到再核对时刻的那份。"""
+    return read_saved(kind, d8) or _from_pending(kind, d8)
+
+
+@contextmanager
+def _only_one(kind: str, d8: str) -> Iterator[None]:
+    """同一天同一张定稿的池子,同一时刻只有一个进程在取。
+    东财的请求全机排一条队(common._em_serial),一张要取 3 次:几个进程同时缺同一张,原来各排各的、各取一遍
+    (2026-12-25 收盘后第一次打开,近五天的池子两个后台进程各取一遍,盯盘自己要的排在后面近 4 分钟)。
+    用完就删掉锁文件;恰好有人在等的,最坏是多取一遍。锁文件打不开、这块盘不支持锁,就照旧各取各的。"""
+    key = hashlib.sha1(f"{em.day_pool_dir()}|{kind}|{d8}".encode("utf-8")).hexdigest()[:20]
+    path = os.path.join(throttle_dir(), f"vibe-research-agent-pool-{key}.lock")
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)   # 不跟随符号链接(同 shared_throttle)
+    except OSError:
+        yield
+        return
+    with os.fdopen(fd, "a+") as f:
+        try:
+            _lock_em_file(f)
+            locked = True
+        except OSError:
+            locked = False
+        try:
+            yield
+        finally:
+            if locked:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass   # Windows 上还开着的文件删不掉,留着下次用
+                _unlock_em_file(f)
+
+
 def _get(kind: str, d8: str) -> Pool:
+    if not em.pool_is_final(d8):
+        return _fetch(kind, d8, False)
+    kept = _kept(kind, d8)
+    if kept is not None:
+        return kept
+    with _only_one(kind, d8):
+        # 等着的工夫,别的进程可能刚存好
+        return _kept(kind, d8) or _fetch(kind, d8, True)
+
+
+def _fetch(kind: str, d8: str, final_now: bool) -> Pool:
     k = KINDS[kind]
-    final_now = em.pool_is_final(d8)
-    if final_now:
-        saved = read_saved(kind, d8)
-        if saved is not None:
-            return saved
-        pend = _from_pending(kind, d8)
-        if pend is not None:
-            return pend
     em_err: Optional[str] = None
     em_gone = False
     follow = _same_day_source(kind, d8) if final_now else None
