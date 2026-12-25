@@ -88,3 +88,26 @@ test("侧栏「模式」没指名时和页面看同一套：先自己正在记�
     assert.match(dock({ examples, modes: [idle, booked] }, "/modes?m=示例"), /模式内战法 示例里的战法/, "地址指名的照旧");
   });
 });
+
+test("侧栏「快讯」：后台还在取今天第一轮时写正在整理，不说这一天没有快讯；有了就列出来，真没有的照实说", async () => {
+  await withRenderer(async r => {
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const { PanelDock } = await r.load("/src/verticals/finance/components/layout/SidebarDock.tsx");
+    const { newsDeskQuery } = await r.load("/src/verticals/finance/lib/query/shared.ts");
+    const { watchPollKey } = await r.load("/src/verticals/finance/shortline/useWatchPoll.ts");
+    const dock = (desk: object) => {
+      const client = r.queryClient();
+      client.setQueryData(watchPollKey, { date: "2026-12-25", clock: "21:30:00", phase: "after", phase_label: "收盘后", trading_day: true, poll_ms: 60_000, alerts: [], notes: [] });
+      client.setQueryData(newsDeskQuery().queryKey, { day: "2026-12-25", items: [], notes: [], ...desk });
+      const html = r.html(() => createElement(MemoryRouter, { initialEntries: ["/watch"] },
+        createElement(PanelDock, { section: "今日", onPick: () => {} })), {}, { client });
+      client.clear();
+      return textOf(html);
+    };
+    const waiting = dock({ notes: ["今天的消息正在整理，整理好就补上"] });
+    assert.match(waiting, /快讯 · 12-25.*今天的消息正在整理，整理好就补上/);
+    assert.doesNotMatch(waiting, /这一天还没有快讯/);
+    assert.match(dock({ notes: ["这天没有存到快讯"] }), /这一天还没有快讯/);
+    assert.match(dock({ items: [{ id: "n1", title: "第一条快讯", content: "", time: "2026-12-25 21:00:00", themes: [], stocks: [] }] }), /第一条快讯 21:00/);
+  });
+});
