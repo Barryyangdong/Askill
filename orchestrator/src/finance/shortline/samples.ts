@@ -38,7 +38,7 @@ export const LATE_SEAL = "143000";
 const MAIN_SECTOR_TOP = 2;
 /** 涨跌幅到这个数的不是真跌,是停牌(和取数层 limit_pools.py 的 _drop_suspended 同一个数) */
 const SUSPENDED_RET = -99.99;
-export const SAMPLES_SOURCE = "东财昨日涨停池(每天一次 cn_shortline_settled)+ 入场日情绪读数(cn_shortline_daily),已收盘的日子读缓存";
+export const SAMPLES_SOURCE = "东财昨日涨停池(每天一次 cn_shortline_settled;东财已经不给的日子用同花顺涨停名单加当天行情)+ 入场日情绪读数(cn_shortline_daily),已收盘的日子读缓存";
 export const SAMPLE_CAVEAT = "样本 = 前一天收盘还封在涨停板上的票(事后名单)。包含一字板等未必买得进的票,没排除排队买不到的情况;冲板没封住的不在样本里。"
   + "收益按前一天收盘到当天收盘、等权计算,没有成交模拟,不能推出真实收益或打法期望。这是市场现象统计,不是策略回测。";
 
@@ -253,12 +253,13 @@ export interface ShortlineSamplesResult {
   source: string;
 }
 
-/** 一天的样本明细(那天的 cn_shortline_settled → 逐只明细、收没收盘、没取到的原因) */
-function sampleDay(d: string, r: FetchResult): { d: string; rows: SampleRow[] | null; settled: boolean; note: string } {
-  const env = r.envelope as { status?: string; extra?: { settled?: unknown } };
+/** 一天的样本明细(那天的 cn_shortline_settled → 逐只明细、收没收盘、没取到的原因);hs = 名单只有沪深(东财已经不给,按同花顺定的) */
+function sampleDay(d: string, r: FetchResult): { d: string; rows: SampleRow[] | null; settled: boolean; note: string; hs?: true } {
+  const env = r.envelope as { status?: string; extra?: { settled?: unknown; pools?: unknown } };
   if (env?.status === "failed") return { d, rows: null, settled: false, note: failedNote(env) || "没取到" };
   const rows = rowsOf(env);
-  return { d, rows: rows.length ? rows : null, settled: env?.extra?.settled === true, note: rows.length ? "" : "明细是空的" };
+  const hs = Array.isArray(env?.extra?.pools) && env.extra.pools.some((p: { scope?: unknown } | null) => p?.scope === "hs");
+  return { d, rows: rows.length ? rows : null, settled: env?.extra?.settled === true, note: rows.length ? "" : "明细是空的", ...(hs ? { hs } : {}) };
 }
 
 export async function shortlineSamples(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal, now = new Date()): Promise<ShortlineSamplesResult> {
@@ -284,7 +285,7 @@ export async function shortlineSamples(ctx: ServiceContext, query: Record<string
     const kept = fresh ? undefined : settledRow(ctx, "cn_shortline_settled", d, "samples", (r) => sampleDay(d, r), import.meta.url);
     if (kept) return kept;
     try {
-      return sampleDay(d, await fetchPastDay(ctx, "cn_shortline_settled", d, consistencyFor(d, oldest, fresh), signal, now));
+      return sampleDay(d, await fetchPastDay(ctx, "cn_shortline_settled", d, consistencyFor(ctx, "cn_shortline_settled", d, oldest, fresh), signal, now));
     } catch (e) {
       if (signal.aborted) throw e;
       return { d, rows: null, settled: false, note: noteOf(e), fetching: isFetching(e) };
@@ -312,6 +313,8 @@ export async function shortlineSamples(ctx: ServiceContext, query: Record<string
   for (const d of unsettled) gaps.push(`${d} 还没收盘,不进统计`);
 
   const used = [...perDay.keys()].sort();
+  const hs = fetched.filter((f) => f.hs && perDay.has(f.d)).map((f) => f.d).sort();
+  if (hs.length) gaps.push(`${monthDay(hs[0]!)}${hs.length > 1 ? `到 ${monthDay(hs[hs.length - 1]!)}` : ""}有 ${hs.length} 个交易日用的是同花顺名单:没有北交所的票,也没有行业,不进「首板·涨停数前二行业」`);
   const base = {
     date, days, layer: "market_phenomenon" as const, sample_caveat: SAMPLE_CAVEAT,
     days_used: used.length, date_from: used[0] ?? null, date_to: used[used.length - 1] ?? null,

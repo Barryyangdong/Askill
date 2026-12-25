@@ -29,7 +29,7 @@ import { failedNote } from "../schedule.ts";
 import { loadHistoryBackfillState, saveHistoryBackfillState } from "./backfill_state.ts";
 import { cachedCalendar } from "./calendar_cache.ts";
 import { backfillWindowOpen } from "./close_backfill.ts";
-import { BACKFILL_ENDPOINT, readEstimated, retentionFloor, tradeWindow } from "./history.ts";
+import { BACKFILL_ENDPOINT, poolsSaved, readEstimated, retentionFloor, thsPoolsNote, tradeWindow } from "./history.ts";
 import { clockOf, fetchTodayCalendar } from "./intraday.ts";
 
 export const BACKFILL_TRADING_DAYS = 100;
@@ -53,11 +53,11 @@ export function historyBackfillWindowOpen(hm: string): boolean {
 
 type Fetch = (ctx: ServiceContext, req: Parameters<typeof fetchEndpoint>[1]) => Promise<Pick<FetchResult, "envelope">>;
 
-/** 这一天有没有东财原生、收盘定稿的读数快照 */
+/** 这一天有没有东财原生、收盘定稿的读数快照。混着同花顺名单算的那份不算:情绪历史不拿它逐日比(thsPoolsNote),当成有了就永远不推算,历史中间空一段 */
 export function hasNative(ctx: Pick<ServiceContext, "dataRoot">, day: string): boolean {
   const env = readSnapshot<FetchResult>(ctx.dataRoot, snapshotKey("cn_shortline_daily", "", { date: day }))?.payload?.envelope as
     { status?: unknown; evidence?: unknown; extra?: { settled?: unknown } } | undefined;
-  return !!env && env.status !== "failed" && Array.isArray(env.evidence) && env.evidence.length > 0 && env.extra?.settled === true;
+  return !!env && env.status !== "failed" && Array.isArray(env.evidence) && env.evidence.length > 0 && env.extra?.settled === true && !thsPoolsNote(env);
 }
 
 /** 该补哪些日子(新的在前):范围里、已经过去、东财原生和推算的都没有、没确认补不回来、没试满 */
@@ -67,10 +67,10 @@ export function daysToBackfill(ctx: Pick<ServiceContext, "dataRoot">, window: st
     && !hasNative(ctx, d) && !readEstimated(ctx, d)).reverse();
 }
 
-/** 补一天:东财原生有就不补;还在名义保留期里的先问一次东财;都没有再用盘后包推算。返回补没补上和原因 */
+/** 补一天:东财原生有就不补;还在名义保留期里、或那天东财的定稿名单本机存着的,先按东财的算一次;都没有再用盘后包推算。返回补没补上和原因 */
 export async function backfillDay(ctx: ServiceContext, day: string, signal: AbortSignal, fetch: Fetch = fetchEndpoint, now = new Date()): Promise<{ ok: boolean; origin?: "eastmoney" | "tdx"; reason?: string }> {
   if (hasNative(ctx, day)) return { ok: true, origin: "eastmoney" };
-  if (day >= retentionFloor(now)) {
+  if (day >= retentionFloor(now) || poolsSaved(ctx, "cn_shortline_daily", day)) {
     try { await fetch(ctx, { endpoint: "cn_shortline_daily", args: { date: day }, consistency: { mode: "prefer_cache" }, signal }); }
     catch (e) { if (signal.aborted) throw e; }
     if (hasNative(ctx, day)) return { ok: true, origin: "eastmoney" };

@@ -120,7 +120,7 @@ export async function shortlineWeekly(ctx: ServiceContext, query: Record<string,
     const kept = fresh ? undefined : settledRow(ctx, "cn_shortline_structure", d, "leaders", leadersDay, import.meta.url);
     if (kept) return kept;
     try {
-      return leadersDay(await fetchPastDay(ctx, "cn_shortline_structure", d, consistencyFor(d, oldest, fresh), signal, now));
+      return leadersDay(await fetchPastDay(ctx, "cn_shortline_structure", d, consistencyFor(ctx, "cn_shortline_structure", d, oldest, fresh), signal, now));
     } catch (e) {
       if (signal.aborted) throw e;
       return { leaders: [], total: null, note: noteOf(e), fetching: isFetching(e) };

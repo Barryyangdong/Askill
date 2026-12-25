@@ -19,7 +19,7 @@ import { ledgerList, ServiceError, type FetchResult, type ServiceContext } from 
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
 import { settledRow } from "./day_inputs.ts";
 import { isFetching } from "../hand_fetch.ts";
-import { consistencyFor, emPoolsSaved, fetchingNote, thsPoolsNote, leadingUnreachable, monthDay, median, noteOf, onlyUnreachable, retentionFloor, roundTo, tradeWindow, validDate, fetchPastDay } from "./history.ts";
+import { consistencyFor, fetchingNote, thsPoolsNote, leadingUnreachable, monthDay, median, noteOf, onlyUnreachable, retentionFloor, roundTo, tradeWindow, validDate, fetchPastDay } from "./history.ts";
 
 export const RECENT = 10;
 export const PRIOR = 20;
@@ -251,7 +251,7 @@ export async function structureMarket(ctx: ServiceContext, query: Record<string,
     const kept = fresh ? undefined : settledRow(ctx, "cn_shortline_structure", d, "structure", (r) => structureDay(d, r), import.meta.url);
     if (kept) return kept;
     try {
-      return structureDay(d, await fetchPastDay(ctx, "cn_shortline_structure", d, consistencyFor(d, oldest, fresh, d < oldest && emPoolsSaved(ctx, d)), signal, now));
+      return structureDay(d, await fetchPastDay(ctx, "cn_shortline_structure", d, consistencyFor(ctx, "cn_shortline_structure", d, oldest, fresh), signal, now));
     } catch (e) {
       if (signal.aborted) throw e;
       return { d, day: null, settled: false, note: noteOf(e), fetching: isFetching(e) };

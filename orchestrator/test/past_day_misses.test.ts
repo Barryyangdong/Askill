@@ -85,3 +85,38 @@ test("老日子(三周以前)没取到:后台补数也不再反复重问;同一�
     cleanup(ctx);
   }
 });
+
+test("名单本机存着的日子:不受「最近没取到」的记录连累;这一次没算出来照「正在取」报,不记一笔、不当成取不到了", async () => {
+  const { fetchPastDay } = await import("../src/finance/shortline/history.ts");
+  const { isFetching } = await import("../src/finance/hand_fetch.ts");
+  const ctx = fakeCtx();
+  try {
+    ctx.setCfg({ daily: {} });
+    const bg = Object.assign(Object.create(ctx), { fetchTimeoutFloorMs: 120_000 }) as ServiceContext;
+    const NOW = new Date("2026-12-26T12:00:00Z");
+    const prefer = { mode: "prefer_cache" as const };
+    const asked = (d: string) => ctx.calls().filter((c) => c.args.date === d).length;
+    const ask = async (c: ServiceContext, d: string) => { try { return (await fetchPastDay(c, "cn_shortline_daily", d, prefer, sig, NOW)).envelope.status; } catch (e) { return isFetching(e) ? "正在取" : "没有"; } };
+    const dir = path.join(ctx.dataRoot, "shortline", "day-pools", "2026");
+    fs.mkdirSync(dir, { recursive: true });
+    for (const ep of ["getTopicZTPool", "getTopicZBPool", "getYesterdayZTPool"]) {
+      fs.writeFileSync(path.join(dir, `20261124-${ep}.json`), JSON.stringify({ version: 3, source: "em_push2ex", endpoint: ep, date: "20261124", pool: [] }));
+    }
+    const misses = () => { try { return Object.keys(JSON.parse(fs.readFileSync(path.join(ctx.dataRoot, "shortline", "source-miss.json"), "utf8")) as object); } catch { return []; } };
+    // 比它新的老日子(11-30)源站没给,记了一笔:没存名单的 11-20 跟着不问,存着名单的 11-24 照样去算
+    await ask(bg, "2026-11-30");
+    assert.deepEqual(misses(), ["cn_shortline_daily|2026-11-30"]);
+    await ask(bg, "2026-11-20");
+    assert.equal(asked("2026-11-20"), 0);
+    // 这一次没算出来(取数报错):后台、页面都照「正在取」报,没有记成「没取到」
+    assert.equal(await ask(bg, "2026-11-24"), "正在取");
+    assert.equal(await ask(ctx, "2026-11-24"), "正在取");
+    assert.equal(asked("2026-11-24"), 2);
+    assert.deepEqual(misses(), ["cn_shortline_daily|2026-11-30"]);
+    // 下一次算出来就有
+    ctx.setCfg({ daily: { "2026-11-24": day(55, 4, 0.55) } });
+    assert.equal(await ask(ctx, "2026-11-24"), "ok");
+  } finally {
+    cleanup(ctx);
+  }
+});
