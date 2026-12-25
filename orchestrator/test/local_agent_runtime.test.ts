@@ -1453,9 +1453,11 @@ setInterval(()=>{},1000);
     env: { ...PLATFORM_ENV, CLAUDE_BIN: bin, PATH: process.env.PATH },
   });
   try {
-    for (let i = 0; i < 100 && !fs.existsSync(pidFile); i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.ok(fs.existsSync(pidFile), "假 CLI 应已启动");
-    const pid = Number(fs.readFileSync(pidFile, "utf8"));
+    // 文件刚建好、还没写进去时读到的是空的(= 0),要等到读出进程号
+    const readPid = () => { try { return Number(fs.readFileSync(pidFile, "utf8")); } catch { return 0; } };
+    for (let i = 0; i < 100 && !readPid(); i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    const pid = readPid();
+    assert.ok(pid > 0, "假 CLI 应已启动");
     assert.equal(terminateActiveLocalAgentProcesses("SIGKILL"), 1);
     await assert.rejects(running, (e: unknown) => e instanceof LocalAgentError && e.code === "agent_failed");
     assert.throws(() => process.kill(pid, 0), /ESRCH/);
