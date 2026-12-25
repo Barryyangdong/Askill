@@ -186,11 +186,76 @@ def _unlock_em_file(lf) -> None:
         fcntl.flock(lf, fcntl.LOCK_UN)
 
 
+# 手上这件活是不是有人当场等着的(常驻取数进程一次只做一件,每件开始前由 fetch_endpoint.handle_request 定)
+em_urgent = False
+# 不急的最多让这么久(秒):当场要的一直不断,也不能把别人饿死
+EM_YIELD_MAX = 12.0
+# 急件刚走完一次的这么久之内(秒)也让着:一件活要连着请求好几次。两次请求本来就要隔 EM_MIN_INTERVAL,让这一下不多花时间
+EM_URGENT_GAP = 0.6
+
+
+def _em_next_file():
+    """「下一个」那把锁的文件。不带缓冲:要反复读别的进程刚写的内容,Windows 上锁也按文件当前位置算。"""
+    return open(EM_LOCK_PATH + ".next", "ab+", buffering=0)
+
+
+def _em_urgent_ahead(nf) -> bool:
+    """有没有急件排在前面:「下一个」那把锁有人占着,或者急件刚走完一次。只看一眼,不等。"""
+    nf.seek(0)
+    try:
+        if sys.platform != "win32":
+            fcntl.flock(nf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        else:
+            msvcrt.locking(nf.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        return True
+    try:
+        nf.seek(0)
+        return 0 <= time.time() - float(nf.read().strip() or 0) < EM_URGENT_GAP
+    except ValueError:
+        return False
+    finally:
+        _unlock_em_file(nf)
+
+
+def _em_note_urgent() -> None:
+    """急件走完一次,记下时刻。写不进(正被别人看着)就算了:只是这一次可能被插一回。"""
+    try:
+        with _em_next_file() as nf:
+            nf.truncate(0)
+            nf.write(str(time.time()).encode())
+    except OSError:
+        pass
+
+
+def _em_take_turn(lf) -> None:
+    """排到自己、拿着锁返回。锁不讲先来后到,谁先抢到算谁的:有人当场等着的那几次请求会被后台的插进来好几回。
+    所以当场要的先占住「下一个」(另一把锁)再等;不急的抢到了先看一眼,前面有急件就放开、让他先走。"""
+    try:
+        nf = _em_next_file()
+    except OSError:
+        return _lock_em_file(lf)
+    with nf:
+        if em_urgent:
+            _lock_em_file(nf)
+            try:
+                return _lock_em_file(lf)
+            finally:
+                _unlock_em_file(nf)
+        until = time.monotonic() + EM_YIELD_MAX
+        while True:
+            _lock_em_file(lf)
+            if time.monotonic() >= until or not _em_urgent_ahead(nf):
+                return
+            _unlock_em_file(lf)
+            time.sleep(random.uniform(0.1, 0.2))
+
+
 def _em_serial(fn):
     """跨进程**串行**执行一次东财请求:文件锁覆盖"等间隔 → 发请求 → 收响应 → 写时间戳"全程,
     并行启动的多个脚本在锁上排队,任一时刻最多一个东财请求在途(手册铁律:绝不对东财并发)。"""
     with open(EM_LOCK_PATH, "a+") as lf:
-        _lock_em_file(lf)
+        _em_take_turn(lf)
         try:
             lf.seek(0)
             try:
@@ -207,6 +272,8 @@ def _em_serial(fn):
                 lf.truncate()
                 lf.write(str(time.time()))
                 lf.flush()
+                if em_urgent:
+                    _em_note_urgent()
         finally:
             _unlock_em_file(lf)
 

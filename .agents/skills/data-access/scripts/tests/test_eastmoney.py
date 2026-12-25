@@ -84,6 +84,122 @@ Path(result_file).write_text(json.dumps(common._em_serial(critical)), encoding="
 
 
 
+def test_urgent_requests_go_ahead_in_the_cross_process_queue(tmp_path):
+    """有人当场等着的(em_urgent)在各进程共用的队里排前面:三个不急的各要 4 次,后到的急件 3 次连着走完,不被插进来。"""
+    script = '''
+import json
+from pathlib import Path
+import sys
+import time
+import common
+
+lock_file, name, times, go_file, log_file = sys.argv[1:]
+common.EM_LOCK_PATH = lock_file
+common.EM_MIN_INTERVAL = 0
+common.em_urgent = name == "urgent"
+while not Path(go_file).exists():
+    time.sleep(0.002)
+
+def critical():
+    time.sleep(0.25)
+    with open(log_file, "a", encoding="utf-8") as f:
+        f.write(name + "\\n")
+
+for _ in range(int(times)):
+    common._em_serial(critical)
+'''
+    lock_file, log_file = tmp_path / "eastmoney.lock", tmp_path / "order.log"
+    go_all, go_urgent = tmp_path / "go", tmp_path / "go-urgent"
+    env = {**os.environ, "PYTHONPATH": os.path.dirname(os.path.dirname(os.path.abspath(__file__)))}
+    start = lambda name, times, go: subprocess.Popen(  # noqa: E731
+        [sys.executable, "-c", script, str(lock_file), name, str(times), str(go), str(log_file)],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+    procs = [start(f"idle-{i}", 4, go_all) for i in range(3)] + [start("urgent", 3, go_urgent)]
+    time.sleep(1.0)
+    go_all.write_text("go", encoding="utf-8")
+    order = lambda: log_file.read_text(encoding="utf-8").split() if log_file.exists() else []  # noqa: E731
+    deadline = time.monotonic() + 10
+    while len(order()) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    go_urgent.write_text("go", encoding="utf-8")
+    for proc in procs:
+        stdout, stderr = proc.communicate(timeout=30)
+        assert proc.returncode == 0, f"stdout={stdout}\nstderr={stderr}"
+    got = order()
+    assert len(got) == 15 and got.count("urgent") == 3, got
+    # 急件到的时候手上那一次(和刚抢到、正要发的那一次)让它走完,之后三次急件连着走,中间不被插
+    at = [i for i, x in enumerate(got) if x == "urgent"]
+    assert at[0] <= 4 and at[-1] - at[0] == 2, got
+
+
+def test_urgent_flag_follows_each_request(monkeypatch):
+    """常驻取数进程一次只做一件:每件开始前按请求定急不急,做完收回,不带到下一件。"""
+    import common
+    import fetch_endpoint
+
+    seen = []
+    monkeypatch.setattr(fetch_endpoint, "run_request", lambda *_a, **_k: seen.append(common.em_urgent) or {"script": "x", "errors": [], "extra": {}})
+    registry = fetch_endpoint._RegistryCache(fetch_endpoint.REGISTRY_PATH)
+    for extra in ({"urgent": True}, {}, {"urgent": "yes"}, {"urgent": True}):
+        fetch_endpoint.handle_request(json.dumps({"id": 1, "endpoint": "x", **extra}), registry)
+        assert common.em_urgent is False
+    assert seen == [True, False, False, True]
+
+
+def test_waiting_politely_has_a_limit(tmp_path, monkeypatch):
+    """不急的最多让 EM_YIELD_MAX 秒;「下一个」那把锁的文件打不开时照旧排队,不报错。"""
+    import common
+
+    lock_file = tmp_path / "eastmoney.lock"
+    monkeypatch.setattr(common, "EM_LOCK_PATH", str(lock_file))
+    monkeypatch.setattr(common, "EM_MIN_INTERVAL", 0)
+    monkeypatch.setattr(common, "EM_YIELD_MAX", 0.6)
+    with open(str(lock_file) + ".next", "a+") as nf:
+        common._lock_em_file(nf)
+        started = time.monotonic()
+        assert common._em_serial(lambda: "ok") == "ok"
+        waited = time.monotonic() - started
+        common._unlock_em_file(nf)
+    assert 0.5 <= waited < 3, waited
+    os.remove(str(lock_file) + ".next")
+    os.mkdir(str(lock_file) + ".next")
+    assert common._em_serial(lambda: "ok") == "ok"
+
+
+def test_windows_queue_always_locks_the_first_byte(tmp_path, monkeypatch):
+    """Windows 的锁按文件当前位置算:「下一个」那把锁不管读没读过内容,上锁、试锁、放锁都在第 0 字节。"""
+    import common
+
+    lock_file = tmp_path / "eastmoney.lock"
+    calls, busy = [], [False]
+
+    class FakeMsvcrt:
+        LK_LOCK, LK_NBLCK, LK_UNLCK = 1, 2, 0
+
+        @staticmethod
+        def locking(fd, mode, nbytes):
+            calls.append((mode, os.lseek(fd, 0, os.SEEK_CUR)))
+            if mode == FakeMsvcrt.LK_NBLCK and busy[0]:
+                raise PermissionError("locked")
+
+    monkeypatch.setattr(common, "EM_LOCK_PATH", str(lock_file))
+    monkeypatch.setattr(common, "EM_MIN_INTERVAL", 0)
+    monkeypatch.setattr(common.sys, "platform", "win32")
+    monkeypatch.setattr(common, "msvcrt", FakeMsvcrt, raising=False)
+    monkeypatch.setattr(common, "em_urgent", True)
+    assert common._em_serial(lambda: "急件") == "急件"
+    monkeypatch.setattr(common, "em_urgent", False)
+    with common._em_next_file() as nf:
+        assert common._em_urgent_ahead(nf) is True      # 急件刚走完
+        monkeypatch.setattr(common, "EM_URGENT_GAP", 0)
+        assert common._em_urgent_ahead(nf) is False     # 过了那一阵
+        busy[0] = True
+        assert common._em_urgent_ahead(nf) is True      # 有人占着
+    busy[0] = False
+    assert common._em_serial(lambda: "不急") == "不急"
+    assert {pos for _, pos in calls} == {0}, calls
+
+
 def test_windows_eastmoney_lock_never_writes_before_locking(tmp_path, monkeypatch):
     """Windows 字节锁是强制的:上锁前往文件写东西,碰上别的进程正锁着就 PermissionError。空文件也要先锁、不补写。"""
     import common

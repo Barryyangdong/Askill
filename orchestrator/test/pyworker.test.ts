@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { PyWorkerError, PyWorkerPool, envDelta, type PyWorkerPoolOptions } from "../src/pyworker.ts";
+import { PyWorkerError, PyWorkerPool, envDelta, type PyWorkerPoolOptions, type PyWorkerPriority } from "../src/pyworker.ts";
 
 /**
  * 假的常驻进程(用 Node 写,不依赖 Python):按请求里的 op 决定行为。
@@ -31,7 +31,7 @@ rl.on("line", (line) => {
     case "env": done({ value: e[r.key] ?? null }); break;
     case "big": process.stdout.write("x".repeat(r.bytes)); break;
     case "fail": reply({ id: r.id, exit_code: 1, envelope: null, error: "RuntimeError: boom" }); break;
-    default: done({ echo: r.value });
+    default: done({ echo: r.value, ...(r.urgent !== undefined ? { urgent: r.urgent } : {}) });
   }
 });
 rl.on("close", () => process.exit(0));
@@ -410,6 +410,14 @@ test("pyworker now 档:进程都被页面批量请求占着时多起一个接点
     assert.equal(p.stats.spawned, 3, "多起的只有一个(size + 1)");
     await Promise.all(batch);
     assert.equal(p.stats.spawned, 3, "批量请求不拿多出来的名额再起进程");
+  } finally { await p.close(); }
+});
+
+test("pyworker now 档:带上急件记号给取数脚本(各进程共用的限速队里也排前面),high / low 不带", async () => {
+  const { p } = pool({ size: 1 });
+  try {
+    const flag = async (priority?: PyWorkerPriority) => env(await p.call({ op: "echo", value: 1 }, { timeoutMs: 5_000, ...(priority ? { priority } : {}) })).urgent;
+    assert.deepEqual([await flag("now"), await flag("high"), await flag("low"), await flag(), await flag("now")], [true, undefined, undefined, undefined, true]);
   } finally { await p.close(); }
 });
 

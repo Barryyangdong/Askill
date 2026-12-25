@@ -459,7 +459,8 @@ export class PyWorkerPool {
     if (job.ranLow) this.#lastLowAt = job.startedAt;
     this.#setRef(w, true);
     const env = envDelta(w.spawnEnv, job.env);
-    const line = JSON.stringify({ ...job.request, id: job.id, ...(env ? { env } : {}) }) + "\n";
+    // 当场要的带上记号:取数脚本在各进程共用的限速队里也让它排前面(common.py 的 _em_take_turn)
+    const line = JSON.stringify({ ...job.request, id: job.id, ...(job.ranNow ? { urgent: true } : {}), ...(env ? { env } : {}) }) + "\n";
     w.child.stdin?.write(line);
     job.onStart?.();
   }

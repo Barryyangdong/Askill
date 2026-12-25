@@ -618,12 +618,15 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
   const cal = await calendar(ctx, st, day, nowMs, fetch, signal);
   const tradingDay = cal ? cal.is_today_trading_day : phase === "weekend" ? false : null;
   const live = continuous(phase) && tradingDay !== false;
-  refreshLiveNow(ctx, st, day, phase, tradingDay, nowMs, fetch);
+  // 头一轮先取三份名单(有了才出得了报价),取完再去取此刻情绪:都排东财那一条限速队,一起去的话名单要多等十来次请求
+  const opening = !st.lists, from = Date.now();
+  if (!opening) refreshLiveNow(ctx, st, day, phase, tradingDay, nowMs, fetch);
   const shared = watchSharedRoot(ctx, deps.sharedRoot);
 
   if (!st.lists || nowMs - st.lists.at >= LISTS_EVERY_MS || st.lists.quote_day !== (cal?.last_trading_day ?? null)) {
     st.lists = { ...(await loadLists(ctx, cal, fetch, signal, deps.feeder === true)), at: nowMs };
   }
+  if (opening) refreshLiveNow(ctx, st, day, phase, tradingDay, nowMs + Date.now() - from, fetch);
   const lists = st.lists;
   const tags = sourcesOf(lists);
   const bigSet = new Set((lists.bigcaps?.stocks ?? []).map((s) => s.code));

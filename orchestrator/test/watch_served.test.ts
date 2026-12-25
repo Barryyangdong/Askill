@@ -286,6 +286,9 @@ test("刚启动头一轮按「当场点开」的档取数,之后照常;名单和
       rounds.push(await feedWatch(s.ctx, signal, { fetch: s.w.fetch, clock: () => sh(`10:00:${String(i * 3).padStart(2, "0")}`) }));
       await new Promise((r) => setTimeout(r, 5));
       if (i === 0) assert.ok(asked.length > 3 && asked.every((x) => x.endsWith(":interactive")), asked.join("、"));
+      // 都排东财那一条限速队:先名单(有了才出得了报价),后此刻情绪
+      const at = (id: string) => asked.findIndex((x) => x.startsWith(`${id}:`));
+      if (i === 0) assert.ok(["cn_shortline_ladder", "cn_shortline_turnover_top", "cn_shortline_bigcaps"].every((id) => at(id) >= 0 && at(id) < at("cn_shortline_live")), asked.join("、"));
     }
     await other;
     assert.ok(rounds.every((ms) => ms <= 3_000));

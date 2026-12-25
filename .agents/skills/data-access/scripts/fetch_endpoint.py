@@ -26,6 +26,7 @@ from typing import Any, Optional
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import common  # noqa: E402
 from common import atomic_write_json, current_code, dump_json, finish, lib_versions, norm_ticker, now_iso, record_error, redact_text, result_skeleton  # noqa: E402
 from sources._http import DataNotAvailable, NotYetPublished, assert_us_ticker, capture, norm_hk  # noqa: E402
 from core.stdio_utf8 import force_utf8_stdio  # noqa: E402
@@ -357,6 +358,7 @@ def handle_request(line: str, registry: _RegistryCache) -> dict:
         if not isinstance(req, dict):
             raise ValueError("请求必须是 JSON 对象")
         req_id = req.get("id")
+        common.em_urgent = req.get("urgent") is True
         if "tool" in req:
             saved = _apply_env(req.get("env"))
             with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
@@ -385,6 +387,7 @@ def handle_request(line: str, registry: _RegistryCache) -> dict:
         return {"id": req_id, "exit_code": 1, "envelope": None, "error": redact_text(f"{type(e).__name__}: {e}")[:500],
                 "stderr": redact_text((buf.getvalue()[-STDERR_TAIL:] + traceback.format_exc()[-600:]))}
     finally:
+        common.em_urgent = False
         _restore_env(saved)
 
 
