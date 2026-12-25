@@ -41,8 +41,10 @@ const WITHOUT_POOLS: ReadonlySet<string> = new Set([
   "page_review_breadth", "page_review_trend", "page_review_funds", "cn_market_breadth_history", "cn_review_industry_close", "cn_shortline_turnover_top",
   "cn_review_abnormal", "cn_review_index_minutes", "cn_review_industry_members", "review_dragon", "review_dragon_trend",
 ]);
+/** 盯盘的「昨日梯队」也从那天的名单来,不属于复盘的哪一块:它的快照定稿后一直用,不跟着换,盯盘和复盘的只数就对不上 */
+const WATCH_LADDER: Task = { kind: "fetch", endpoint: "cn_shortline_ladder", args: (d) => ({ date: d }) };
 /** 那天的涨停名单换过以后要重取重算的块(pool_recheck.ts) */
-export const poolTasks = (): Task[] => dayTasks().filter((t) => !WITHOUT_POOLS.has(blockName(t)));
+export const poolTasks = (): Task[] => [...dayTasks().filter((t) => !WITHOUT_POOLS.has(blockName(t))), WATCH_LADDER];
 /** 盘面各屏里读名单的那几块 */
 export const POOL_BLOCKS: ReadonlySet<string> = new Set(["sentiment", "zt_pool", "yzt"]);
 
