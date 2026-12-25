@@ -198,13 +198,17 @@ export function pairThemes(items: DeskItem[], market: Awaited<ReturnType<typeof 
   });
 }
 
+/** 一段时间里的快讯存档。存档一天一个文件,逐天读:周末、长假也有消息(消息解读也用这一个) */
+export function archiveBetween(ctx: Pick<ServiceContext, "dataRoot">, from: string, to: string): FlashItem[] {
+  const raw = [];
+  for (let d = from.slice(0, 10); d <= to.slice(0, 10); d = shift(d, 1)) raw.push(...readArchive(ctx, d));
+  return raw.filter((x) => x.time > from && x.time <= to);
+}
 const windowOf = (prev: string, day: string) => ({ from: `${prev} 15:00:00`, to: `${day} 15:00:00` });
 /** 窗口里的快讯(存档里上一个交易日 15:00 到当天 15:00 的条目) */
 function windowItems(ctx: Pick<ServiceContext, "dataRoot">, prev: string, day: string): FlashItem[] {
   const { from, to } = windowOf(prev, day);
-  const raw = [];
-  for (let d = prev; d <= day; d = shift(d, 1)) raw.push(...readArchive(ctx, d));
-  return raw.filter((x) => x.time > from && x.time <= to);
+  return archiveBetween(ctx, from, to);
 }
 registerDayValue("news_window", (ctx, a) => windowItems(ctx, String(a.prev), String(a.day)));
 // 日历没取到时记一个每次都不同的值:这份不能当「输入没变」一直续着,下一轮重算、日历取到了窗口就对

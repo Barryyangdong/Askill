@@ -428,9 +428,29 @@ test("打标签的词表:内容没变一直用同一份,变了才换;换多少�
   assert.ok(dictCount() <= 2);
 });
 
-test("窗口:上一个工作日 15:00 起;周一往回找到周五", () => {
+test("窗口:上一个交易日 15:00 起;交易日历没有的更早日子按工作日,周一往回找到周五", () => {
   assert.equal(prevWeekday("2026-12-07"), "2026-12-04");
-  assert.deepEqual(windowRange("2026-12-07", "pre", "x"), { from: "2026-12-04 15:00:00", to: "2026-12-07 09:30:00" });
+  assert.deepEqual(windowRange("2026-12-07", "pre", "x", "2026-12-04"), { from: "2026-12-04 15:00:00", to: "2026-12-07 09:30:00" });
+});
+
+test("消息解读:周一盘前带上周末的消息,长假后第一天从节前收盘算起", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "news-digest-window-"));
+  const ctx = { dataRoot: dir, repoRoot: path.resolve(".."), python: "/nonexistent" } as unknown as ServiceContext;
+  const put = (day: string, id: string, hm: string) => fs.writeFileSync(path.join(dir, "news", `flash-${day}.json`),
+    JSON.stringify({ schema: 1, day, updated_at: "", items: [item({ id, time: `${day} ${hm}`, title: `${id}这天的消息` })] }));
+  const packOf = async (day: string) => {
+    const turn = (() => ({ fingerprint: "f", brain: "测试", turn: async () => "- 有新消息 [消息:1]" })) as never;
+    return (await newsDigestAct(ctx, { action: "start", day, window: "pre" }, new AbortController().signal, turn)).pack.map((p) => p.id);
+  };
+  try {
+    resetCalendarCache();
+    fs.mkdirSync(path.join(dir, "news"), { recursive: true });
+    rememberCalendar(dir, clockOf(new Date()).day, { is_today_trading_day: true } as never, ["2026-09-29", "2026-09-30", "2026-10-08", "2026-12-04", "2026-12-07"]);
+    put("2026-12-04", "周五盘中", "10:00:00"); put("2026-12-05", "周六", "12:00:00"); put("2026-12-06", "周日", "20:00:00"); put("2026-12-07", "周一早上", "08:00:00");
+    assert.deepEqual(await packOf("2026-12-07"), ["周六", "周日", "周一早上"]);
+    put("2026-09-30", "节前晚上", "19:00:00"); put("2026-10-03", "假期中间", "12:00:00"); put("2026-10-08", "节后早上", "08:00:00");
+    assert.deepEqual(await packOf("2026-10-08"), ["节前晚上", "假期中间", "节后早上"]);
+  } finally { resetCalendarCache(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("消息解读核对:无引用、编号不存在、数字找不到、推荐类说法都不收", () => {

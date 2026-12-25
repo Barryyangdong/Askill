@@ -12,8 +12,8 @@ import crypto from "node:crypto";
 import { agentTurnFor, ServiceError, type ServiceContext } from "../../service.ts";
 import { renderPromptWithRef } from "../../prompt_catalog.ts";
 import { clockOf } from "../shortline/intraday.ts";
-import { decorate, dictOf, marketOf, readArchive, type DeskItem } from "./desk.ts";
-import { prevWeekday } from "./review.ts";
+import { decorate, dictOf, marketOf, type DeskItem } from "./desk.ts";
+import { archiveBetween, prevTradingDay } from "./review.ts";
 import type { DigestBullet, DigestVersion, DigestWindow } from "../contract/news.ts";
 import { dateFormat } from "../../intl_cache.ts";
 import { declareDocKind, userStore } from "../../user_store.ts";
@@ -29,11 +29,12 @@ const FORBIDDEN = /买入|卖出|加仓|减仓|建仓|清仓|仓位|目标价|�
 
 export interface PackLine { n: number; id: string; time: string; source: string; title: string; url: string; text: string }
 
-export function windowRange(day: string, w: DigestWindow, now: string): { from: string; to: string } {
-  const prev = `${prevWeekday(day)} 15:00:00`;
-  if (w === "pre") return { from: prev, to: `${day} 09:30:00` };
+/** `prev` 是上一个交易日(按交易日历数,长假不从中间切开;见 review.ts 的 prevTradingDay) */
+export function windowRange(day: string, w: DigestWindow, now: string, prev: string): { from: string; to: string } {
+  const since = `${prev} 15:00:00`;
+  if (w === "pre") return { from: since, to: `${day} 09:30:00` };
   if (w === "session") return { from: `${day} 09:30:00`, to: `${day} 15:00:00` };
-  return { from: prev, to: now };
+  return { from: since, to: now };
 }
 
 const stockText = (s: DeskItem["stocks"][number]) => `${s.name}${s.pct !== null ? `(${s.pct > 0 ? "+" : ""}${s.pct.toFixed(2)}%${s.limit_up ? " 涨停" : ""})` : s.limit_up ? "(涨停)" : ""}`;
@@ -107,8 +108,9 @@ export async function newsDigestAct(ctx: ServiceContext, body: unknown, signal: 
   // 没接 AI 就别白取一遍数
   const agent = await turnOf(ctx, { llm: b.llm, executionMode: b.executionMode });
   const now = day === clock.day ? `${day} ${dateFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(new Date())}` : `${day} 23:59:59`;
-  const { from, to } = windowRange(day, window, now);
-  const raw = [prevWeekday(day), day].flatMap((d) => readArchive(ctx, d)).filter((x) => x.time > from && x.time <= to);
+  const { prev } = await prevTradingDay(ctx, day, signal);
+  const { from, to } = windowRange(day, window, now, prev);
+  const raw = archiveBetween(ctx, from, to);
   if (!raw.length) throw new ServiceError("no_news", `${DIGEST_WINDOWS[window].label}这段时间没有快讯存档，没有可解读的`);
   const market = await marketOf(ctx, day, signal);
   const pack = buildPack(decorate(raw, dictOf(ctx, day, market), market));
