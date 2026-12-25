@@ -157,7 +157,7 @@ export function watchMarket(d: WatchData): Market {
       tone: tone(s.pct),
     })),
   );
-  const reason = replay ? "该时点没有留存这项读数" : raw?.trading_day === false ? "今天休市，没有这项读数" : "等待对应交易日行情";
+  const reason = replay ? "该时点没有留存这项读数" : "等待对应交易日行情";
   const auctionRows: Row[] = (auction?.rows ?? []).map((s) => ({
     label: s.name,
     note: signed(s.pct),
@@ -370,6 +370,7 @@ export function watchMarket(d: WatchData): Market {
       r?.date === day
         ? [info("收盘快照", CLOSE_STATE[r.slots.find((s) => s.slot === "15:00")?.state ?? "upcoming"])]
         : [],
+      !replay && raw?.trading_day === false ? "今天休市" : reason,
     ),
     pool: table(
       "行情池 · 昨板",

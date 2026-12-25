@@ -152,12 +152,13 @@ test("中途启动、当天一张时点快照都没有：全市场家数用此�
   assert.equal(nowReading({ ...WATCH, phase: "pre_open", ladder: null }, noSnap).label, "开盘后出数");
   assert.equal(nowReading({ ...WATCH, live_now: { counts: null, at: null, reason: "盘中情绪没取到(超时)" } }, noSnap).label, "盘中情绪没取到(超时)");
   assert.equal(nowReading({ ...WATCH, live_now: null }, noSnap).live, null);
-  // 「头一次还在取」：盘中、收盘后手上一份都没有、也没报过没取到。昨日复盘那一格等它先出（panelViews.tsx），盘前、休市和没取到都不等
+  // 「头一次还在取」：盘中、收盘后手上一份都没有、也没报过没取到。昨日复盘那一格等它先出（panelViews.tsx），盘前和没取到都不等；休市日等的是上一个交易日收盘的
   const pending = (extra: object, r: any = noSnap) => nowReading({ ...WATCH, live_now: null, ...extra } as any, r).pending;
   assert.equal(pending({}), true);
   assert.equal(pending({ phase: "closed" }), true);
-  assert.deepEqual([pending({ phase: "pre_open" }), pending({ phase: "auction" }), pending({ trading_day: false }), pending({ live_now: { counts: null, at: null, reason: "超时" } }), pending({}, INTRADAY),
-    nowReading(v, noSnap).pending, nowReading(null, null).pending], [false, false, false, false, false, false, false]);
+  assert.deepEqual([pending({ trading_day: false, quote_day: "2026-12-03" }), pending({ trading_day: false, quote_day: null })], [true, false]);
+  assert.deepEqual([pending({ phase: "pre_open" }), pending({ phase: "auction" }), pending({ live_now: { counts: null, at: null, reason: "超时" } }), pending({}, INTRADAY),
+    nowReading(v, noSnap).pending, nowReading(null, null).pending], [false, false, false, false, false, false]);
 });
 
 test("休市日：家数和昨涨停都是上一个交易日收盘的，写明是哪天，不说成此刻", () => {
@@ -171,7 +172,9 @@ test("休市日：家数和昨涨停都是上一个交易日收盘的，写明�
   assert.match(todayConclusion("closed", v, null).parts[1]!, /^12-03 收盘：涨停 24、炸板 15、跌停 66/, "写成一句话时带上是哪天的");
   // 家数没取到：昨涨停照出；那天没有报价的不算
   const bare = nowReading({ ...v, live_now: null }, null);
-  assert.deepEqual([bare.label, bare.live, bare.median], ["今天休市", null, 0.5]);
+  assert.deepEqual([bare.label, bare.live, bare.median], ["取数中", null, 0.5], "正在取那天收盘的，不写成休市没有");
+  assert.equal(nowReading({ ...v, live_now: { counts: null, at: null, reason: "盘中情绪没取到(超时)" } }, null).label, "盘中情绪没取到(超时)");
+  assert.equal(nowReading({ ...v, live_now: null, quote_day: null }, null).label, "今天休市", "连上一个交易日是哪天都不知道，没得取");
   // 报价和梯队对不上那一天：不拿来充数
   assert.equal(nowReading({ ...v, quote_day: "2026-12-04" }, null).median, null);
   // 交易日照旧只认今天的报价

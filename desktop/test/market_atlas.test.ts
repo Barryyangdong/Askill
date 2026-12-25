@@ -256,7 +256,8 @@ test("休市日打开全屏：昨日梯队、连板天梯、行情池这几格�
   assert.deepEqual(cells(shut, "ladderNames").rows.map((x) => `${x.label} ${x.value}`), ["样本600001 +10.00%", "样本600002 +9.90%", "样本600003 -3.00%"], "那天没有报价的不列");
   assert.deepEqual(cells(shut, "liveLadder").rows.map((x) => `${x.label} ${x.value}`), ["昨 2 板 1 / 1", "昨 1 板 1 / 2"]);
   assert.deepEqual(cells(shut, "pool").rows.map((x) => `${x.label} ${x.value}`), ["有报价 3", "红盘 2", "绿盘 1"]);
-  assert.equal(cells(shut, "close").empty, "今天休市，没有这项读数");
+  assert.equal(cells(shut, "close").empty, "今天休市");
+  assert.equal(market({ ladder: null }).panels.find((x) => x.id === "ladderNames")!.empty, "等待对应交易日行情", "还没到手的不说成没有");
   assert.equal(shut.stamp, "今天休市", "不写成「12-10 09:20」");
   // 交易日里还没有今天的报价：照旧等，不拿旧的充数
   const open = market({ date: day, phase: "morning", trading_day: true });

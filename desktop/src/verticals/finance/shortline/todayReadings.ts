@@ -95,17 +95,19 @@ export function nowReading(v: WatchView | null, r: IntradayResult | null): NowRe
   const live = useNow ? now!.counts : snap?.live ?? null;
   const nowAt = useNow ? beijingText(now!.at, "time") : "";
   // 休市日带来的是上一个交易日收盘的
-  const past = useNow && (v?.trading_day === false || v?.phase === "weekend") ? beijingText(now!.at, "md") : null;
+  const shut = v?.trading_day === false || v?.phase === "weekend";
+  const past = useNow && shut ? beijingText(now!.at, "md") : null;
   const stale = !!past || (!!v && !!live && stuck(v, useNow ? nowAt : snap!.slot));
   // 隔一阵再打开，先摆上次的、新的正在来：不是没取到
   const coming = v?.updating === true || ln?.waiting === true;
   const label = past ? `${past} 收盘` : useNow ? (!stale ? `此刻 ${nowAt}` : coming ? `${nowAt} 的，正在换新` : `停在 ${nowAt}，没更新上`)
     : snap?.live ? `${snap.slot} 快照`
     : !v ? "取数中"
-    : v.trading_day === false || v.phase === "weekend" ? "今天休市"
-    : v.phase === "pre_open" || v.phase === "auction" ? "开盘后出数"
+    // 知道上一个交易日是哪天的，正在取它收盘的数；连那天都不知道，才只写休市
+    : shut && !v.quote_day ? "今天休市"
+    : !shut && (v.phase === "pre_open" || v.phase === "auction") ? "开盘后出数"
     : ln?.reason ?? "取数中";
-  const pending = !!v && !live && v.trading_day !== false && !["weekend", "pre_open", "auction"].includes(v.phase) && !ln?.reason;
+  const pending = !!v && !live && (shut ? !!v.quote_day : !["pre_open", "auction"].includes(v.phase)) && !ln?.reason;
   const c = ladderCohort(sessionRows(v));
   const median = c ? c.median : num(snap?.cohort?.median);
   const up_rate = c ? c.up_rate : num(snap?.cohort?.up_rate);
