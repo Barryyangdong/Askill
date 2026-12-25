@@ -1,4 +1,8 @@
-"""按交易日整理炸板名单，并补入同日可核验的公开行情。"""
+"""按交易日整理炸板名单，并补入同花顺同日的近一年封板率。
+
+总市值取东财炸板池原文自带的那一列，和名单一起定稿存档，往日回看、重取都是同一个数。
+个别股票缺一列（同花顺名单不含北交所、两家名单差一两只）写在那一行的 lacks 里：再取一遍也不会有，不算整份没取全；
+整列没取到（同花顺连不上、名单用的候补）才进 gaps，整份标「部分」、过后重取。"""
 import math
 
 from requests import RequestException
@@ -7,7 +11,6 @@ from common import UA
 from sources import shortline as S
 from sources._http import DataNotAvailable, http_json, last_raw_ref
 from sources.mappers import ev, out
-from sources.tencent import tencent_quotes
 
 _SOURCE_ERRORS = (RequestException, RuntimeError, ValueError, KeyError, TypeError)
 
@@ -48,32 +51,28 @@ def broken_pool(day=None):
         ths_ref = last_raw_ref()
     except _SOURCE_ERRORS:
         ths, ths_ref = {}, None
-    quotes, quote_ref = {}, None
-    try:
-        if day == S.latest_settled_session():
-            quotes = tencent_quotes([row["code"] for row in rows])
-            quote_ref = last_raw_ref()
-    except _SOURCE_ERRORS:
-        pass
-    compact = day.replace("-", "")
     items = []
     for row in rows:
         code = row["code"]
         item = ths.get(code, {})
         rate = _number(item.get("limit_up_suc_rate"))
         topic = item.get("reason_type")
-        quote = quotes.get(code, {})
-        stamp = str(quote.get("quote_time") or "")
-        cap = _number(quote.get("mcap_yi"))
-        cap = (cap * 1e8 if cap and cap > 0 and not quote.get("is_stale") and len(stamp) >= 12 and stamp.isdigit()
-               and stamp[:8] == compact and stamp[8:12] >= "1500" and quote.get("price") == row["close"] else None)
+        if rate is not None and not 0 <= rate <= 1:
+            rate = None
+        cap = row["total_cap"] if row["total_cap"] and row["total_cap"] > 0 else None
+        lacks = {}
+        if cap is None:
+            lacks["total_cap"] = "炸板名单里没有这只的总市值"
+        if rate is None:
+            lacks["year_seal_rate"] = ("同花顺当日炸板名单没取到" if not ths else "同花顺炸板名单不含北交所" if row["board"] == "北交所"
+                                       else "同花顺没给这只的封板率" if item else "同花顺当日炸板名单里没有这只")
         items.append({
             "code": code, "name": row["name"], "board": row["board"], "sector": row["sector"],
             "topic": topic.strip() if isinstance(topic, str) else "",
             "stage": None if previous is None else "chain" if code in previous else "first",
             "close": row["close"], "pct": row["ret"], "turnover": row["turnover"],
-            "total_cap": cap, "year_seal_rate": rate if rate is not None and 0 <= rate <= 1 else None,
-            "breaks": row["broken_times"], "first_seal": row["first_seal"],
+            "total_cap": cap, "year_seal_rate": rate,
+            "breaks": row["broken_times"], "first_seal": row["first_seal"], "lacks": lacks,
         })
     gaps = []
     why = S.lacks("zb", day, "zbc", "hybk")
@@ -81,12 +80,12 @@ def broken_pool(day=None):
         gaps.append(f"{why}。")
     if previous is None:
         gaps.append("前一交易日涨停池缺失，板位暂未划分。")
-    if any(row["total_cap"] is None for row in items):
-        gaps.append("部分总市值缺少同日收盘行情。")
-    if any(row["year_seal_rate"] is None for row in items):
-        gaps.append("部分近一年封板率未取得同花顺同日记录。")
+    if all(row["total_cap"] is None for row in items):
+        gaps.append("这一天的炸板名单没有总市值这一列。")
+    if not ths:
+        gaps.append("近一年封板率：同花顺当日炸板名单没取到。")
     return {"date": day, "rows": items, "gaps": gaps,
-            "pool_ref": pool_ref, "ths_ref": ths_ref, "quote_ref": quote_ref}
+            "pool_ref": pool_ref, "ths_ref": ths_ref}
 
 
 def broken_pool_map(result, ctx):
@@ -98,8 +97,7 @@ def broken_pool_map(result, ctx):
                           ("total_cap", "元"), ("year_seal_rate", "小数")):
             if row[key] is None:
                 continue
-            source, ref = ("tencent", "quote_ref") if key == "total_cap" else (
-                ("ths", "ths_ref") if key == "year_seal_rate" else ("eastmoney", "pool_ref"))
+            source, ref = ("ths", "ths_ref") if key == "year_seal_rate" else ("eastmoney", "pool_ref")
             evidence.append(ev(ctx, f"review_broken_{key}", row[key], unit, day, as_of=day,
                                record_key=row["code"], source=source, raw_ref=result.get(ref)))
     return out(evidence, extra={k: result[k] for k in ("date", "rows", "gaps")},

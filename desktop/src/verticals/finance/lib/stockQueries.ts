@@ -8,7 +8,7 @@ import type { NewsDesk } from "../../../../../orchestrator/src/finance/contract/
 import type { StockDossier } from "../../../../../orchestrator/src/finance/contract/stock.ts";
 import { beijingToday } from "../../../core/lib/beijingTime.ts";
 import { api, type Announcement, type Quote } from "./api.ts";
-import { backend } from "./backend.ts";
+import { backend, withSignal } from "./backend.ts";
 import { chartRequest, type Adjust, type Period } from "./chartRequest.ts";
 import type { EarningsBriefResult } from "./earningsBrief.ts";
 import { parseKline, type KlineResult } from "./klineView.ts";
@@ -22,8 +22,8 @@ const always = () => true;
 export const quoteQuery = cachedQuery<Quote | null, string>({
   key: (symbol) => queryKeys.market.stock("quote", symbol),
   id: (symbol) => symbol,
-  fetch: async (symbol, { refresh }) => {
-    const m = await api.quote(symbol, refresh);
+  fetch: async (symbol, { signal, refresh }) => {
+    const m = await withSignal(signal, () => api.quote(symbol, refresh));
     return m[symbol] ?? Object.values(m)[0] ?? null;
   },
   ttl: (q) => (q ? 15_000 : 0),
@@ -66,7 +66,7 @@ export const dossierQuery = cachedQuery<StockDossier, { symbol: string; date?: s
 export const filingsQuery = cachedQuery<Announcement[], string>({
   key: (code) => queryKeys.market.stock("filings", code),
   id: (code) => code,
-  fetch: (code, { refresh }) => api.announcements(code, refresh),
+  fetch: (code, { signal, refresh }) => withSignal(signal, () => api.announcements(code, refresh)),
   ttl: () => 60 * MIN,
   acrossPeriods: true,
   remember: always,

@@ -12,6 +12,7 @@
  * - 汇总：持仓市值合计 = Σ 股数 × 现价；当日盈亏 = Σ 股数 ×（现价 − 昨收）；每只的占比是占持仓市值合计的比例（没有账户总资产，所以不是占总资产的仓位）。
  */
 import { ledgerSnapshot, ServiceError, type ServiceContext } from "../../service.ts";
+import { MY_STOCK_KINDS } from "../holdings.ts";
 import { roundTo } from "./history.ts";
 import { healthRead, type HealthRead } from "./open_gate.ts";
 import { limitStateOf, mainThemeOf, symbolOf, vwapOf } from "./theme_calc.ts";
@@ -53,7 +54,7 @@ export async function positionsRead(ctx: ServiceContext, now: Date = new Date(),
   const base = { local_only: true as const, privacy: POSITIONS_PRIVACY };
   const none = (reason: string, quoteDay: string | null = null): PositionsView => ({ ...base, quote_day: quoteDay, as_of: null, rows: [], summary: null, reason, notes: [] });
   let mine: ReturnType<typeof myStocks>;
-  try { const snap = await ledgerSnapshot(ctx); mine = myStocks(snap.records, snap.issues); } catch { return none("持仓没读出来（台账有问题，去「我的股票」看看）"); }
+  try { const snap = await ledgerSnapshot(ctx, MY_STOCK_KINDS); mine = myStocks(snap.records, snap.issues); } catch { return none("持仓没读出来（台账有问题，去「我的股票」看看）"); }
   if (!mine.holdings.length) return none("没有持仓");
   const snap = lookup === undefined ? themesSnapshot(ctx) : lookup;
   if (!snap) return none("还没有今天的题材读数（全市场扫描和题材名单都要先有）");

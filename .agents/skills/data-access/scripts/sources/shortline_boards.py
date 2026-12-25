@@ -52,7 +52,7 @@ def board_ladder(date: str, prev: Optional[str]) -> dict:
     """某一天的连板天梯。今天的池子取不到就整块不可用;前一天的池子取不到,只是「没接上的」和晋级数缺。"""
     p = S.pools(date)
     if p is None:
-        return {"available": False, "reason": f"{date} 涨停池或炸板 / 跌停池没取到(或当天涨停池为空)"}
+        return T.no_pools(date)
     zt, zb, dt = p["zt"], p["zb"], p["dt"]
     reasons, reason_note = T.limit_reasons(date)
     today = {r["code"]: r for r in zt}

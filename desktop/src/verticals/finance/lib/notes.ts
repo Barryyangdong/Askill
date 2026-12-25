@@ -14,7 +14,7 @@ import { recordSourceHref, recordSource, type RecordSource } from "./recordSourc
 
 export interface Note {
   id: string;
-  kind: string;    // 复盘 / 今日要点 / 问AI / 多空辩论 / 反思审计
+  kind: string;    // 显示名：复盘 / 问 AI / 多空辩论 / 资讯 …（由后端随台账下发）
   title: string;
   content: string; // markdown 正文
   ts: number;      // 保存时间戳(ms)
@@ -31,33 +31,19 @@ export const canSaveNoteSource = () => sourceSupported;
 export const canSaveResearchNote = () => categories.includes("research");
 
 /**
- * 界面上的分类叫法 → 台账枚举键。
- * ⚠️ 台账的 `category` 是**枚举**，不是自由文本。界面用的词（"问AI"）与
- *    垂类包给的显示名（"问 Agent"）不完全一样，所以要有这张别名表。
- * 🔴 映射不上时**抛错，不静默塞一个默认值** —— 悄悄归错类的记录，
- *    事后没人看得出它本来是什么。
+ * 页面上存记录时用的叫法 → 台账枚举键（`category` 是枚举，不是自由文本）。
+ * 🔴 只收这张表里的叫法，写错或漏登记类型检查就过不了：漏了的话按钮点了一直是「没存上」。
+ *    加一种要同时改垂类包的 note.category，`test/note_kinds.test.ts` 逐种核对本机服务收不收。
  */
-const KIND_TO_CATEGORY: Record<string, string> = {
+const KIND_TO_CATEGORY = {
   复盘: "review",
-  今日要点: "highlight",
-  问AI: "ask",
   "问 AI": "ask",
-  "问 Agent": "ask",
-  多空辩论: "debate",
   反思审计: "audit",
-  回测: "backtest",
   研究对比: "compare",
   研究报告: "research",
-};
-
-function toCategory(kind: string): string {
-  const direct = KIND_TO_CATEGORY[kind.trim()];
-  if (direct) return direct;
-  // 后端下发的显示名也认（垂类包改了措辞时不用回来改这里）
-  const byLabel = Object.entries(enumLabels).find(([, label]) => label === kind.trim())?.[0];
-  if (byLabel) return byLabel;
-  throw new Error(`研究记录的分类「${kind}」没有对应的台账枚举 —— 加分类要同时改垂类包的 note.category`);
-}
+  资讯解读: "news",
+} as const;
+export type NoteKind = keyof typeof KIND_TO_CATEGORY;
 
 const toNote = (r: LedgerRecord): Note => {
   const cat = String(r.category ?? "");
@@ -97,9 +83,9 @@ export function loadNotes(): Note[] {
 }
 
 /** 新记录置顶。返回更新后的完整列表。 */
-export async function addNote(kind: string, title: string, content: string, source?: RecordSource): Promise<Note[]> {
+export async function addNote(kind: NoteKind, title: string, content: string, source?: RecordSource): Promise<Note[]> {
   const safeSource = recordSource(recordSourceHref(source));
-  const saved = await backend.ledgerSave("note", { category: toCategory(kind), title, body: content, ...(safeSource?.symbol ? { symbol: safeSource.symbol } : {}), ...(sourceSupported && safeSource ? { workspace_source: safeSource } : {}) });
+  const saved = await backend.ledgerSave("note", { category: KIND_TO_CATEGORY[kind], title, body: content, ...(safeSource?.symbol ? { symbol: safeSource.symbol } : {}), ...(sourceSupported && safeSource ? { workspace_source: safeSource } : {}) });
   seq++;                       // 让在途的旧 hydrate 作废,别把这条新记录冲掉
   cache = [toNote(saved), ...cache];
   return [...cache];

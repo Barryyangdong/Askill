@@ -1,4 +1,7 @@
-"""按已收盘交易日统计沪深京 A 股，并读取同日留存的东财涨跌分布。"""
+"""按已收盘交易日统计沪深京 A 股的涨跌分布和三所家数、成交额，同出一份通达信盘后包（全部 A 股，含 ST）。
+
+盘后包没取到（当天傍晚前还没发布，或这一天的下载不到）时，分布才用东财的收盘分布顶上：它不含 ST，每天少约 190 只
+（2026-12-18 至 12-23 四天少 192、193 只），和家数不能直接比，信封 extra.distribution_scope 标 ex_st。"""
 from datetime import date as calendar_date, datetime
 from decimal import Decimal, ROUND_CEILING
 import json
@@ -49,7 +52,6 @@ def historical_breadth(date=None, out_dir=None):
     now = datetime.now(TZ_SH)
     if day > now.date().isoformat() or (day == now.date().isoformat() and now.hour < 15):
         raise DataNotAvailable(f"{day} 尚未收盘")
-    distribution = archived_distribution(day, out_dir)
     try:
         frame, sources = astock_ported.tdx_daily_package_unsaved(day)
         if set(frame["date"]) != {day}:
@@ -57,6 +59,7 @@ def historical_breadth(date=None, out_dir=None):
     except (ValueError, RuntimeError, DataNotAvailable):
         # The daily package can arrive hours after close. A same-day, dated distribution
         # is already usable, and the raw response is then also available to later visits.
+        distribution = archived_distribution(day, out_dir)
         if not distribution and out_dir and day == now.date().isoformat():
             outer = current_capture()
             with capture(out_dir, "eastmoney", "push2ex_push2_ulist_") as realtime:
@@ -100,8 +103,7 @@ def historical_breadth(date=None, out_dir=None):
     }), "json", url="tdx_daily_package", kind="extracted")
     for rec in exchanges.values():
         rec["_raw"] = ref
-    if not distribution:
-        distribution = [{"key": k, "label": ("涨超 9%" if k == 10 else "跌超 9%" if k == -10 else eastmoney._zdfb_label(k)),
-                         "count": bins[k], "source": "tdx", "_raw": ref} for k in range(10, -11, -1)]
+    distribution = [{"key": k, "label": ("涨超 9%" if k == 10 else "跌超 9%" if k == -10 else eastmoney._zdfb_label(k)),
+                     "count": bins[k], "source": "tdx", "_raw": ref} for k in range(10, -11, -1)]
     return {"date": day, "distribution_date": day, "buckets": distribution,
             "exchanges": list(exchanges.values()), "notes": []}

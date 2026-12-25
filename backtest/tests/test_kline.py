@@ -31,7 +31,7 @@ def _tx_rows(code="sh600519", n=70, adjust="none"):
 
 def _fake_fetch(calls, *, rows=None, unit="手", factors=None, factor_status="ok", yahoo=None):
     """按端点写一份 raw 文件并返回信封，记下每次调用的参数。"""
-    def fake(endpoint, symbol, args, out_dir, python, timeout):
+    def fake(endpoint, symbol, args, out_dir):
         calls.append((endpoint, symbol, dict(args)))
         raw = Path(out_dir) / "raw"
         raw.mkdir(parents=True, exist_ok=True)
@@ -53,7 +53,7 @@ def _fake_fetch(calls, *, rows=None, unit="手", factors=None, factor_status="ok
 
 def test_a_share_qfq_is_proportional_via_factors_and_volume_in_shares(monkeypatch, tmp_path):
     calls = []
-    monkeypatch.setattr(K, "_run_fetch", _fake_fetch(calls))
+    monkeypatch.setattr(K, "fetch_here", _fake_fetch(calls))
     r = K.build({"symbol": "600519", "period": "day", "adjust": "qfq", "charts": True}, tmp_path)
     tx = next(c for c in calls if c[0] == "tx_kline")
     assert tx[1] == "600519.SH" and tx[2]["adjust"] == "", "取腾讯不复权价，复权自己按因子换算"
@@ -67,22 +67,31 @@ def test_a_share_qfq_is_proportional_via_factors_and_volume_in_shares(monkeypatc
     assert "新浪复权因子" in r["source"] and r["market_label"] == "A 股"
 
 
+@pytest.mark.parametrize("typed", ["831832", "831832.BJ"])
+def test_retired_bse_code_draws_the_current_stock(monkeypatch, tmp_path, typed):
+    """北交所换代码以前的老代码画的是现在那只的走势：拿老代码去问，腾讯给的日 K 停在几年前。"""
+    calls = []
+    monkeypatch.setattr(K, "fetch_here", _fake_fetch(calls, rows=_tx_rows("bj920932")))
+    r = K.build({"symbol": typed, "adjust": "none", "charts": True}, tmp_path)
+    assert r["symbol"] == "920932.BJ" and {c[1] for c in calls} == {"920932.BJ"}
+
+
 def test_star_market_volume_is_already_shares(monkeypatch, tmp_path):
-    monkeypatch.setattr(K, "_run_fetch", _fake_fetch([], rows=_tx_rows("sh688981"), unit="股"))
+    monkeypatch.setattr(K, "fetch_here", _fake_fetch([], rows=_tx_rows("sh688981"), unit="股"))
     r = K.build({"symbol": "688981", "adjust": "none", "charts": True}, tmp_path)
     assert r["ui_only"]["series"]["volume"][0] == 1000, "科创板信封写的是股，不再乘 100"
     assert r["adjust"] == "none" and r["adjust_label"] == "不复权"
 
 
 def test_unknown_volume_unit_draws_no_volume(monkeypatch, tmp_path):
-    monkeypatch.setattr(K, "_run_fetch", _fake_fetch([], unit="张"))
+    monkeypatch.setattr(K, "fetch_here", _fake_fetch([], unit="张"))
     r = K.build({"symbol": "600519", "adjust": "none", "charts": True}, tmp_path)
     assert r["volume_unit"] is None and set(r["ui_only"]["series"]["volume"]) == {None}
     assert any("成交量单位没法确认" in n for n in r["notes"])
 
 
 def test_moving_averages_and_change(monkeypatch, tmp_path):
-    monkeypatch.setattr(K, "_run_fetch", _fake_fetch([]))
+    monkeypatch.setattr(K, "fetch_here", _fake_fetch([]))
     r = K.build({"symbol": "600519", "adjust": "none", "charts": True}, tmp_path)
     s = r["ui_only"]["series"]
     assert s["ma"]["5"][:4] == [None] * 4, "不够 5 根的位置是空，不拿更短的窗口凑"
@@ -96,7 +105,7 @@ def test_moving_averages_and_change(monkeypatch, tmp_path):
 
 def test_beijing_daily_is_drawn_with_factors(monkeypatch, tmp_path):
     calls = []
-    monkeypatch.setattr(K, "_run_fetch", _fake_fetch(calls, rows=_tx_rows("bj920819")))
+    monkeypatch.setattr(K, "fetch_here", _fake_fetch(calls, rows=_tx_rows("bj920819")))
     r = K.build({"symbol": "920819", "period": "day", "adjust": "qfq", "charts": True}, tmp_path)
     assert ("tx_kline", "920819.BJ") == next(c for c in calls if c[0] == "tx_kline")[:2]
     assert ("sina_adjust_factor", "920819.BJ", {"kind": "qfq"}) in calls
@@ -105,35 +114,35 @@ def test_beijing_daily_is_drawn_with_factors(monkeypatch, tmp_path):
 
 def test_beijing_minute_rejected_before_any_fetch(monkeypatch, tmp_path):
     calls = []
-    monkeypatch.setattr(K, "_run_fetch", _fake_fetch(calls))
+    monkeypatch.setattr(K, "fetch_here", _fake_fetch(calls))
     with pytest.raises(K.KlineError, match="北交所没有分钟"):
         K.build({"symbol": "920001", "period": "m5"}, tmp_path)
     assert calls == []
 
 
 def test_wrong_instrument_and_wrong_adjust_are_rejected(monkeypatch, tmp_path):
-    monkeypatch.setattr(K, "_run_fetch", _fake_fetch([], rows=_tx_rows("sz000001")))
+    monkeypatch.setattr(K, "fetch_here", _fake_fetch([], rows=_tx_rows("sz000001")))
     with pytest.raises(K.KlineError, match="不是同一只"):
         K.build({"symbol": "600519"}, tmp_path)
-    monkeypatch.setattr(K, "_run_fetch", _fake_fetch([], rows=_tx_rows(adjust="qfq")))
+    monkeypatch.setattr(K, "fetch_here", _fake_fetch([], rows=_tx_rows(adjust="qfq")))
     with pytest.raises(K.KlineError, match="不是不复权价"):
         K.build({"symbol": "600519"}, tmp_path)
 
 
 def test_missing_factors_fail_for_stocks_but_etf_shows_raw_with_label(monkeypatch, tmp_path):
-    monkeypatch.setattr(K, "_run_fetch", _fake_fetch([], factors=[]))
+    monkeypatch.setattr(K, "fetch_here", _fake_fetch([], factors=[]))
     with pytest.raises(K.KlineError, match="复权因子没有取到"):
         K.build({"symbol": "600519", "adjust": "qfq"}, tmp_path)
-    monkeypatch.setattr(K, "_run_fetch", _fake_fetch([], rows=_tx_rows("sh510300"), factors=[]))
+    monkeypatch.setattr(K, "fetch_here", _fake_fetch([], rows=_tx_rows("sh510300"), factors=[]))
     r = K.build({"symbol": "510300", "adjust": "qfq"}, tmp_path)
     assert r["adjust"] == "none" and "没有复权因子" in r["adjust_label"], "ETF 没因子时明说是原始价，不标成复权"
-    monkeypatch.setattr(K, "_run_fetch", _fake_fetch([], factor_status="failed"))
+    monkeypatch.setattr(K, "fetch_here", _fake_fetch([], factor_status="failed"))
     with pytest.raises(K.KlineError, match="复权因子没有取到"):
         K.build({"symbol": "600519", "adjust": "hfq"}, tmp_path)
 
 
 def test_factor_not_covering_early_bars_is_an_error_not_raw_prices(monkeypatch, tmp_path):
-    monkeypatch.setattr(K, "_run_fetch", _fake_fetch([], factors=[{"d": "2026-01-05", "f": "1.0"}]))
+    monkeypatch.setattr(K, "fetch_here", _fake_fetch([], factors=[{"d": "2026-01-05", "f": "1.0"}]))
     with pytest.raises(K.KlineError, match="换算失败"):
         K.build({"symbol": "600519", "adjust": "qfq"}, tmp_path)
 
@@ -145,13 +154,13 @@ def test_factor_not_covering_early_bars_is_an_error_not_raw_prices(monkeypatch, 
     ({"symbol": "EURUSD"}, "认不出"),
 ])
 def test_bad_requests(monkeypatch, tmp_path, req, msg):
-    monkeypatch.setattr(K, "_run_fetch", _fake_fetch([]))
+    monkeypatch.setattr(K, "fetch_here", _fake_fetch([]))
     with pytest.raises(K.KlineError, match=msg):
         K.build(req, tmp_path)
 
 
 def test_series_only_with_charts_flag(monkeypatch, tmp_path):
-    monkeypatch.setattr(K, "_run_fetch", _fake_fetch([]))
+    monkeypatch.setattr(K, "fetch_here", _fake_fetch([]))
     r = K.build({"symbol": "600519", "adjust": "none"}, tmp_path)
     assert "ui_only" not in r, "Agent 那条路不带整段序列"
     assert r["bars"] == 70 and r["first"] == "2025-12-01"
@@ -170,7 +179,7 @@ def _hk_weekly(symbol="0700.HK"):
 
 def test_yahoo_weekly_uses_local_dates_and_drops_trailing_snapshot(monkeypatch, tmp_path):
     calls = []
-    monkeypatch.setattr(K, "_run_fetch", _fake_fetch(calls, yahoo=_hk_weekly()))
+    monkeypatch.setattr(K, "fetch_here", _fake_fetch(calls, yahoo=_hk_weekly()))
     r = K.build({"symbol": "00700.HK", "period": "week", "adjust": "hfq", "charts": True}, tmp_path)
     assert calls == [("yahoo_kline", "00700.HK", {"interval": "1wk", "range_": "10y"})]
     s = r["ui_only"]["series"]
@@ -181,7 +190,7 @@ def test_yahoo_weekly_uses_local_dates_and_drops_trailing_snapshot(monkeypatch, 
 
 
 def test_yahoo_wrong_symbol_rejected(monkeypatch, tmp_path):
-    monkeypatch.setattr(K, "_run_fetch", _fake_fetch([], yahoo=_hk_weekly("9988.HK")))
+    monkeypatch.setattr(K, "fetch_here", _fake_fetch([], yahoo=_hk_weekly("9988.HK")))
     with pytest.raises(K.KlineError, match="不是同一只"):
         K.build({"symbol": "00700.HK", "period": "week"}, tmp_path)
 
@@ -216,8 +225,24 @@ def test_a_share_request_ends_on_beijing_today_whatever_the_local_timezone(monke
     monkeypatch.setattr(K, "date", LocalDate)
     monkeypatch.setattr(K, "datetime", Clock)
     calls = []
-    monkeypatch.setattr(K, "_run_fetch", _fake_fetch(calls))
+    monkeypatch.setattr(K, "fetch_here", _fake_fetch(calls))
     K.build({"symbol": "600519", "period": "day", "adjust": "qfq"}, tmp_path)
     args = next(c for c in calls if c[0] == "tx_kline")[2]
     assert args["end"] == "2026-03-03", args
     assert args["start"] == (date(2026, 3, 3) - timedelta(days=K.A_SHARE_SPAN_DAYS["day"])).isoformat()
+
+
+def test_resident_and_command_line_give_the_same_answer(monkeypatch, capsys):
+    """常驻取数进程里直接调 handle，和 python -m backtest.kline 打出来的是同一份。"""
+    import io
+    import sys
+    monkeypatch.syspath_prepend(str(K.REPO_ROOT / ".agents" / "skills" / "data-access" / "scripts"))
+    import fetch_endpoint
+    monkeypatch.setattr(K, "fetch_here", _fake_fetch([]))
+    req: object
+    for req in ({"symbol": "600519", "period": "day", "charts": True}, {"symbol": "920819", "period": "m5"}, {"action": "catalog"}, [1]):
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(req)))
+        K.main()
+        printed = json.loads(capsys.readouterr().out)
+        assert fetch_endpoint.run_tool("backtest.kline", req) == printed
+    assert printed == {"ok": False, "error": "入参必须是对象"}

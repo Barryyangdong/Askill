@@ -20,3 +20,13 @@ test("研究索引保留尚未完成阶段，按真实事件显示当前步骤�
     assert.equal(noEvent.filter((s: { status: string }) => s.status === "running").length, 0);
   });
 });
+
+test("开始前写明一般要多久：核心取数十分钟左右，不再吓人地说数十分钟", async () => {
+  await withRenderer(async r => {
+    const { ResearchPreview } = await r.load("/src/verticals/finance/components/ResearchProgress.tsx");
+    const show = (scope: string) => textOf(r.html(ResearchPreview, { labels: { profile: "公司画像" }, scope }));
+    assert.match(show("core"), /核心取数只取关键数据，一般十分钟左右，快慢也看接入的 AI。离开页面也会在后台做完。/);
+    assert.match(show("full"), /比核心取数更久。离开页面也会在后台做完。/);
+    assert.doesNotMatch(show("core") + show("full"), /数十分钟/);
+  });
+});

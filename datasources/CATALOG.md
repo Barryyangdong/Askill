@@ -83,7 +83,7 @@ symbol_kind:cn6 = A 股 6 位码;us = 美股 ticker;hk = 港股 5 位;global = �
 | `cn_review_industry_members` | 复盘日沪深 A 股证监会行业成分 | CN | baostock | cn-public | none | - | 按指定日期查询历史行业归属，剔除发布日期晚于所选日的记录。 |
 | `cn_review_industry_close` | 申万一级行业收盘资金净额高低各八 | CN | yyqyx | cn-public | none | - | 按申万一级汇总有数据成分股的大单和超大单净额，来源为大波浪收盘后二次统计，只收录净额最高与最低各八个行业。 |
 | `sina_board_flow` | 板块资金流·新浪(行业 / 概念,当日;东财板块资金流的备源) | CN | sina | cn-public | none | - | 口径是新浪的「流入 − 流出」、板块是新浪自己的分类(行业约 48 个),和东财「主力净额」不能互相比较或接起来画趋势;只有当日。 |
-| `cn_review_dragon` | 龙虎榜公开披露与席位明细 | CN | eastmoney | cn-public | none | - | 东财没取到时用深交所、上交所交易公开信息顶上(extra.via = exchange,extra.fallback_notes 写明用了候补):只有上榜名单、原因和个股成交额,席位明细、买卖额、涨跌幅写缺;不含北交所 |
+| `cn_review_dragon` | 龙虎榜公开披露与席位明细 | CN | eastmoney | cn-public | none | - | 每只股票的买卖前五全部保留,按席位对照表(sources/dragon_seats.py,先认东财营业部编号、再认全称)分成游资 hot、量化 quant、拉萨天团 retail、机构 institution、北向 northbound、没有标签的营业部 other 六组;席位买卖额和汇总对得上(seat_state = ok)才给各组合计,对不上只列席位;extra.seat_catalog 是对照表和每条的出处。东财没取到时用深交所、上交所交易公开信息顶上(extra.via = exchange,extra.fallback_notes 写明用了候补):只有上榜名单、原因和个股成交额,席位明细、买卖额、涨跌幅写缺;不含北交所 |
 | `em_daily_dragon_tiger` | 全市场龙虎榜 | CN | eastmoney | cn-public | none | - |  |
 | `ths_hot_reason` | 同花顺当日强势股 + 题材归因 | CN | ths | cn-public | none | - | --args {"date":"YYYY-MM-DD"} |
 | `ths_hsgt_realtime` | 沪深股通分钟累计净买入(亿元) | CN | ths | cn-public | none | - |  |
@@ -110,13 +110,13 @@ symbol_kind:cn6 = A 股 6 位码;us = 美股 ticker;hk = 港股 5 位;global = �
 
 | id | 标题 | 市场 | 源 | 合规 | symbol_kind | 阶段 | 鉴权 / 备注 |
 |---|---|---|---|---|---|---|---|
-| `cn_review_board_metrics` | 打板指标收盘汇总 | CN | eastmoney | cn-public | none | - |  |
+| `cn_review_board_metrics` | 打板指标收盘汇总 | CN | eastmoney | cn-public | none | - | 昨日涨停 / 昨日炸板溢价 = 前一交易日这批票在当天的平均收盘涨跌幅;当天停牌的不算进名单(total),另记只数(suspended)。sample 小于 total = 有票的涨跌幅没取到,这一天标 partial。 |
 | `em_zt_pool` | 东财涨停池 | CN | eastmoney | cn-public | none | - | --args {"date":"YYYYMMDD"} 指定交易日,默认北京时间当天 |
 | `em_zb_pool` | 东财炸板池 | CN | eastmoney | cn-public | none | - | --args {"date":"YYYYMMDD"} 指定交易日,默认北京时间当天 |
 | `em_dt_pool` | 东财跌停池 | CN | eastmoney | cn-public | none | - | --args {"date":"YYYYMMDD"} 指定交易日,默认北京时间当天 |
 | `em_yzt_pool` | 东财昨日涨停池(今日表现) | CN | eastmoney | cn-public | none | - | --args {"date":"YYYYMMDD"} 指定交易日,默认北京时间当天 |
 | `em_limit_up_sentiment` | 打板三池计数(涨停 / 炸板 / 跌停;炸板率等由 calc 算) | CN | eastmoney | cn-public | none | - |  |
-| `cn_review_abnormal` | 复盘严重异常波动与监控 | CN | eastmoney | cn-public | none | - |  |
+| `cn_review_abnormal` | 复盘严重异常波动与监控 | CN | eastmoney | cn-public | none | - | 三类里的 pct 都是 day 那天的收盘涨跌幅(日包没发布时最近一个交易日用腾讯报价);那天停牌的 pct 为空、suspended = true。接近度名单东财只给最近一个交易日的,更早的日子写进 gaps.near;整批涨跌幅没取到写进 gaps.pct。 |
 | `cn_review_broken_pool` | 复盘炸板池 | CN | eastmoney | cn-public | none | - |  |
 | `em_stock_monitor` | 东财重点监控池 | CN | eastmoney | cn-public | none | - |  |
 | `em_price_anomaly` | 日内严重异常波动明细 | CN | eastmoney | cn-public | none | - |  |
@@ -152,7 +152,7 @@ symbol_kind:cn6 = A 股 6 位码;us = 美股 ticker;hk = 港股 5 位;global = �
 | `ths_hot_list` | 同花顺热榜(人气 / 概念标签) | CN | ths | cn-public | none | - |  |
 | `cninfo_irm` | 互动易问答(投资者提问 + 公司回复) | CN | cninfo | cn-public | cn6 | risk:optional |  |
 | `em_turnover_rank` | 全市场成交额榜(沪深京 A 股) | SH/SZ/BJ | eastmoney+sina | cn-public | none | - | 客观公开榜单(东财行情中心同款),只做客观展示 —— 非推荐、非预测、不评分。东财连不上时改用新浪「沪深京 A 股」成交额榜:同样按当天成交额排,新浪不给行业、最多前 100 名,信封 extra.fallback_notes 写明用了候补。 |
-| `cn_market_breadth_history` | 交易日沪深京 A 股收盘涨跌分布与交易所统计 | SH/SZ/BJ | tdx | cn-public | none | - | 按 date 取沪深京有成交、有昨收的 A 股，按涨跌幅分 21 档。当地已有日期核验通过的东财盘后 23 档时，分布保留东财原口径，各交易所家数和成交额仍从日包计算。 |
+| `cn_market_breadth_history` | 交易日沪深京 A 股收盘涨跌分布与交易所统计 | SH/SZ/BJ | tdx | cn-public | none | - | 按 date 取沪深京有成交、有昨收的 A 股，按涨跌幅分 21 档，分布、三所家数和成交额同出一份盘后包（含 ST）。盘后包没取到时分布才用日期核验通过的东财收盘 23 档（不含 ST），家数和成交额写缺。信封 extra.distribution_scope 写明分布的范围：all = 全部 A 股，ex_st = 不含 ST。 |
 | `em_market_breadth` | 全市场涨跌分布 + 沪深京三所涨跌家数与成交额(当日) | SH/SZ/BJ | eastmoney+ths+sina+tencent | cn-public | none | - | 只有当日(盘中是实时快照),上游不认日期。分布 23 档:涨停 / 涨超 9% 未涨停 / 每 1% 一档 / 平盘 / … / 跌停;分布合计与三所家数合计口径不同,不互相凑。东财三所连不上时:沪深家数取同花顺、北交所取新浪,平盘含停牌(和东财差当天停牌的几只)。 |
 | `cn_shortline_emotion` | 短线情绪四项(赚钱效应 / 晋级率 / 连板溢价 / 梯队断层;按所选交易日与前一交易日的东财池子算) | CN | eastmoney+calc | cn-public | none | - | 计算型端点:取数层确定性计算(非 calc DAG),移植自 Vibe AStock v2.0.0 duanxian;信封 extra.result 是完整结构化结果、extra.text 是给模型读的文字版、extra.computation 记参数供复算。已收盘的日子结果不变可长期缓存;没收盘的那一天一律 partial(取数服务不缓存 partial,免得盘中的数被冻住)。约 8 次东财请求,串行限流下约 10–20 秒 |
 | `cn_shortline_cycle` | 短线情绪周期(近 N 个交易日涨停数 / 最高连板 / 炸板率合成的窗口内相对分、距低点天数与走向) | CN | eastmoney+calc | cn-public | none | - | 计算型端点:取数层确定性计算(非 calc DAG),移植自 Vibe AStock v2.0.0 duanxian;信封 extra.result 是完整结构化结果、extra.text 是给模型读的文字版、extra.computation 记参数供复算。已收盘的日子结果不变可长期缓存;没收盘的那一天一律 partial(取数服务不缓存 partial,免得盘中的数被冻住)。每个交易日 2 次东财请求(默认 10 天 ≈ 20 次),最慢,所以和当天四项分开;lookback 3–30 |

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { PageBlockResult } from "../src/service.ts";
-import { closedReviewBlock } from "../src/finance/review_business_day.ts";
+import { amountBehind, closedReviewBlock } from "../src/finance/review_business_day.ts";
 import { FINANCE_PAGE_QUERIES } from "../src/finance/page_queries.ts";
 
 const day = "2026-11-19";
@@ -51,4 +51,30 @@ test("趋势只保留当日指数和此前成交额，滚动指标保留已发�
     assert.deepEqual(lagged.envelope?.evidence, [observation]);
   }
   assert.equal(closedReviewBlock(block("margin", [{ period: day }, { period: next }]), ctx).status, "missing");
+});
+
+test("指数是当天的、两市成交额停在前一天:指数照给,这一块不算齐并写明截到哪天", () => {
+  const amount = (d: string) => ({ period: d, field: "market_amount_total", record_key: `amount|${d}` });
+  const index = { period: day, field: "index_close" }, ma = { period: "2026-11-18", field: "market_amount_ma20" };
+  const late = closedReviewBlock(block("trend", [index, amount("2026-11-18"), ma]), ctx);
+  assert.equal(late.status, "partial");
+  assert.equal(late.business_date, day);
+  assert.equal(late.error, `${day} 的两市成交额还没取到，成交额截到 2026-11-18；指数是当天收盘的。`);
+  assert.deepEqual(late.envelope?.evidence, [index, amount("2026-11-18"), ma]);
+  assert.match(closedReviewBlock(block("trend", [index]), ctx).error ?? "", /成交额还没取到；指数/);
+  const good = closedReviewBlock(block("trend", [index, amount("2026-11-18"), amount(day)]), ctx);
+  assert.equal(good.status, "ok");
+  assert.equal(amountBehind({ blocks: [good] }, day), false);
+  assert.equal(amountBehind({ blocks: [block("trend", [index, amount("2026-11-18")])] }, day), true, "以前存成 ok 的");
+});
+
+test("两融回看:逐日序列截到那天就是那天公布的数;那天的没有就不拿后面的顶", () => {
+  const row = (d: string) => ({ period: d, field: "margin_balance", record_key: `margin|${d}` });
+  const latest = { period: next, field: "margin_financing", record_key: "margin|latest" };
+  const got = closedReviewBlock(block("margin", [row("2026-11-18"), row(day), row(next), latest]), ctx);
+  assert.equal(got.status, "ok");
+  assert.equal(got.business_date, day);
+  assert.deepEqual(got.envelope?.evidence, [row("2026-11-18"), row(day)]);
+  assert.equal(((got.envelope?.missing ?? []) as unknown[]).length, 1, "只有最新一天才给的几项写明没有");
+  assert.equal(closedReviewBlock(block("margin", [row("2026-11-18"), row(next)]), ctx).status, "missing");
 });

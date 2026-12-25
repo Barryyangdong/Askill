@@ -30,11 +30,12 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from backtest.loader import (
-    REPO_ROOT, LoaderError, _a_lookup, _frame_from_yahoo, _read_raw, _run_fetch, _volume_unit, bare, canonical_code, market_of,
+    REPO_ROOT, LoaderError, _a_lookup, _frame_from_yahoo, _read_raw, _volume_unit, bare, canonical_code, fetch_here, market_of,
 )
 from backtest.stdio_utf8 import force_utf8_stdio
 
 sys.path.insert(0, str(REPO_ROOT / ".agents" / "skills" / "data-access" / "scripts"))
+from common import current_code  # noqa: E402
 from sources.sina import apply_adjust, parse_adjust_factor_js  # noqa: E402
 
 PERIODS = {"day": "日线", "week": "周线", "month": "月线", "m5": "5 分钟", "m15": "15 分钟", "m60": "60 分钟"}
@@ -47,7 +48,6 @@ A_SHARE_SPAN_DAYS: Dict[str, Optional[int]] = {"day": A_SHARE_DAY_SPAN_DAYS, "we
 A_SHARE_FIRST_DAY = "1990-12-01"
 YAHOO = {"day": ("1d", "5y"), "week": ("1wk", "10y"), "month": ("1mo", "max")}
 MARKET_TZ = {"a_share": "Asia/Shanghai", "hk_equity": "Asia/Hong_Kong", "us_equity": "America/New_York"}
-FETCH_TIMEOUT = 60
 
 
 class KlineError(ValueError):
@@ -87,7 +87,7 @@ def _a_share(code: str, period: str, adjust: str, out_dir: Path) -> Dict[str, An
     start = (today - timedelta(days=span)).isoformat() if span else A_SHARE_FIRST_DAY
     # 🔴 取**不复权**价，复权在下面用新浪因子做（原因见模块说明）
     args = {"period": period, "adjust": "", "count": 320} if minute else {"period": period, "adjust": "", "start": start, "end": today.isoformat()}
-    env = _run_fetch("tx_kline", code, args, out_dir, sys.executable, FETCH_TIMEOUT)
+    env = fetch_here("tx_kline", code, args, out_dir)
     _envelope_ok(env, "腾讯 K 线")
     refs = [r for r in (env.get("extra") or {}).get("raw_files") or [] if Path(r).name.startswith("extracted_")]
     if not refs:
@@ -123,7 +123,7 @@ def _a_share(code: str, period: str, adjust: str, out_dir: Path) -> Dict[str, An
 
     adjust_label, adjusted = ADJUSTS[adjust], False
     if adjust != "none":
-        fenv = _run_fetch("sina_adjust_factor", code, {"kind": adjust}, out_dir, sys.executable, FETCH_TIMEOUT)
+        fenv = fetch_here("sina_adjust_factor", code, {"kind": adjust}, out_dir)
         factors: List[Dict[str, Any]] = []
         if fenv.get("status") != "failed":
             frefs = list((fenv.get("extra") or {}).get("raw_files") or [])
@@ -153,7 +153,7 @@ def _a_share(code: str, period: str, adjust: str, out_dir: Path) -> Dict[str, An
 def _yahoo(code: str, market: str, period: str, adjust: str, out_dir: Path) -> Dict[str, Any]:
     interval, range_ = YAHOO[period]
     symbol = code if market == "hk_equity" else bare(code)
-    env = _run_fetch("yahoo_kline", symbol, {"interval": interval, "range_": range_}, out_dir, sys.executable, FETCH_TIMEOUT)
+    env = fetch_here("yahoo_kline", symbol, {"interval": interval, "range_": range_}, out_dir)
     _envelope_ok(env, "Yahoo K 线")
     refs = list((env.get("extra") or {}).get("raw_files") or [])
     payload = _read_raw(out_dir, refs[0]) if refs else {}
@@ -218,7 +218,7 @@ def build(req: Dict[str, Any], out_dir: Path) -> Dict[str, Any]:
     if adjust not in ADJUSTS:
         raise KlineError("adjust 只能是 qfq / hfq / none")
     try:
-        code = canonical_code(raw)
+        code = canonical_code(current_code(raw.strip()))   # 北交所老代码画的是停用前的旧线，先换成现在的
         market = market_of(code)
     except LoaderError as exc:
         raise KlineError(str(exc)) from exc
@@ -283,27 +283,27 @@ CATALOG = {
 }
 
 
+def handle(req: Any) -> Dict[str, Any]:
+    """一次请求 → 输出对象。命令行入口打成一行 JSON，常驻取数进程直接调。"""
+    if not isinstance(req, dict):
+        return {"ok": False, "error": "入参必须是对象"}
+    if req.get("action") == "catalog":
+        return {"ok": True, "catalog": CATALOG}
+    try:
+        with tempfile.TemporaryDirectory(prefix="vra-kline-") as scratch:
+            return {"ok": True, "result": build(req, Path(scratch))}
+    except KlineError as exc:
+        return {"ok": False, "error": str(exc)}
+
+
 def main() -> None:
     force_utf8_stdio()
     raw = sys.stdin.read()
     try:
-        req = json.loads(raw) if raw.strip() else {}
+        out = handle(json.loads(raw) if raw.strip() else {})
     except json.JSONDecodeError as exc:
-        print(json.dumps({"ok": False, "error": f"入参不是合法 JSON：{exc}"}, ensure_ascii=False))
-        return
-    if not isinstance(req, dict):
-        print(json.dumps({"ok": False, "error": "入参必须是对象"}, ensure_ascii=False))
-        return
-    if req.get("action") == "catalog":
-        print(json.dumps({"ok": True, "catalog": CATALOG}, ensure_ascii=False))
-        return
-    try:
-        with tempfile.TemporaryDirectory(prefix="vra-kline-") as scratch:
-            result = build(req, Path(scratch))
-    except KlineError as exc:
-        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
-        return
-    print(json.dumps({"ok": True, "result": result}, ensure_ascii=False, allow_nan=False))
+        out = {"ok": False, "error": f"入参不是合法 JSON：{exc}"}
+    print(json.dumps(out, ensure_ascii=False, allow_nan=False))
 
 
 if __name__ == "__main__":

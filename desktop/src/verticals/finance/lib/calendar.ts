@@ -15,7 +15,7 @@ export interface CalendarEvent {
   fetched_at: string | null;
   estimated?: boolean;
   ref?: string;
-  /** 宏观条目里程序按题材词表认出来的题材;limit_up = catalyst_date 那天这个题材的涨停只数(不在题材树里 = null) */
+  /** 宏观条目里程序按题材词表认出来的题材;limit_up = catalyst_date 那天这个题材的涨停只数(和题材页同一条线;那天没有涨停 = null) */
   themes?: { name: string; limit_up: number | null }[];
   /** 宏观条目是不是固定名单里的大事(国内数据、重要会议、美联储议息等);只按标题匹配,不打分 */
   major?: boolean;
@@ -28,8 +28,10 @@ export interface CalendarResult {
   events: CalendarEvent[];
   overdue: CalendarEvent[];
   gaps: string[];
-  /** 宏观条目题材热度看的是哪天的题材树;没取到 = null */
+  /** 宏观条目题材的涨停只数看的是哪天;没取到 = null */
   catalyst_date?: string | null;
+  /** 有的来源还在后台取（没取到过的先写「正在取」，过期的先用旧的）：过几秒再要一次 */
+  stale?: boolean;
 }
 
 /**
@@ -64,6 +66,10 @@ export function aiVisibleGaps(r: Pick<CalendarResult, "symbols" | "gaps">, sendH
   const dropped = r.gaps.length - kept.length;
   return dropped ? [...kept, `另有 ${dropped} 条来源没取到（涉及持仓，不列出）`] : kept;
 }
+
+/** 没有逐只事件来源的几只：基金、债券、港股。不是这次没取到，是本来就没有，和「没查到的」分开说 */
+export const uncoveredSymbols = (r: Pick<CalendarResult, "symbols">) =>
+  r.symbols.filter((s) => s.symbol.endsWith(".HK") || /^[15]\d{5}$/.test(s.symbol));
 
 export const KIND_META: Record<EventKind, { label: string; group: EventGroup }> = {
   disclosure: { label: "定期报告", group: "company" },

@@ -3,8 +3,10 @@ import { ArrowUpRight, X } from "lucide-react";
 import { useMarketSelection } from "@/components/MarketSelection";
 import { StockLink } from "@/components/StockLink";
 import { InfoTip } from "../review/blocks/InfoTip";
+import { themeCountText } from "../review/readingRules";
 import { hhmm, rate, signed, pctColor, safeArray, finite } from "./format";
 import type { FeedbackCell, FeedbackDetail, ThemeNode, ThemeTree } from "./types";
+import { sectorName } from "./sectorName";
 // 分板位反馈的格子样式（rd-*）：复盘和盯盘都用 FeedbackGrid，样式跟着组件走
 import "./reviewDetails.css";
 
@@ -45,8 +47,8 @@ export function FeedbackGrid({tiers, matrix, details, labels, rateLabel = "晋�
     {details.length > 0 && <div className="rd-individual">
       <header>{cell ? <button type="button" onClick={()=>set(null)}>{cell.tier} · {name(cell.group)} <X size={12}/></button> : "个股明细"}<span>{shown.length} 只 · 涨幅升序</span></header>
       <div tabIndex={0} aria-label="板位反馈明细">
-        {shown.map(d=><div className="rd-pair" key={d.code} title={[d.name,d.code,d.prev_tier,name(d.result),d.sector].join(" · ")}>
-          <StockLink code={d.code} name={d.name}/><span>{d.prev_tier}</span><b className={pctColor(d.ret)}>{signed(d.ret)}</b><span>{name(d.result)}</span><span>{d.sector}</span>
+        {shown.map(d=><div className="rd-pair" key={d.code} title={[d.name,d.code,d.prev_tier,name(d.result),sectorName(d.sector)].join(" · ")}>
+          <StockLink code={d.code} name={d.name}/><span>{d.prev_tier}</span><b className={pctColor(d.ret)}>{signed(d.ret)}</b><span>{name(d.result)}</span><span>{sectorName(d.sector)}</span>
         </div>)}
         {!shown.length && <small>该分组暂无个股明细</small>}
       </div>
@@ -65,7 +67,7 @@ export function TopicBreakdown({tree, rows, open}: {tree?:ThemeTree; rows:ThemeN
   const selected = rows.find(t=>t.tag===current?.theme) ?? sorted[0];
   const sort = (key:typeof order, label:string) => <button type="button" aria-pressed={order===key} onClick={()=>setOrder(key)}>{label}{order===key ? key==="first_seal"?" ↑":" ↓":""}</button>;
   return <div className="rd-topics">
-    <header><span>共 {tree?.tag_count ?? "—"} 个题材</span><span>覆盖 {tree?.covered ?? "—"}/{tree?.total_limit_up ?? "—"} 只</span>
+    <header><span>{themeCountText(tree?.tag_count, tree?.theme_count_today)}</span><span>覆盖 {tree?.covered ?? "—"}/{tree?.total_limit_up ?? "—"} 只</span>
       <span>头部 {rate(tree?.concentration)}</span>
       <InfoTip label="归因来源与口径">平台归因，非公司确认。深蓝表示首板，青色表示连板。{tree?.source_note}</InfoTip>
     </header>

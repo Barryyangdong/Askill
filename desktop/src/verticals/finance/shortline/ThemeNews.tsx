@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { backend, withSignal, type Envelope } from "@/lib/backend";
-import { cachedQuery } from "@/lib/query/cached";
+import { cachedQuery, keepStale, readReply, serverStale } from "@/lib/query/cached";
 import { queryKeys } from "@/lib/query/keys";
 
 type Member = { code: string; name?: string };
@@ -31,22 +31,28 @@ const newsQuery = cachedQuery<Article[], string>({
       const desk = await backend.newsDesk({ day }, signal);
       const rows = desk.items.filter(i => i.time.startsWith(day) && i.time <= day + " 15:00:00" && /^https:\/\//.test(i.url))
         .map(i => ({ date: i.time, title: i.title, link: i.url, source: i.also.length ? `${i.source}（另有 ${i.also.join("、")}）` : i.source }));
-      if (rows.length) return rows;
+      if (rows.length || serverStale(desk)) return keepStale(desk as { stale?: boolean }, rows);
     } catch (e) { if (signal?.aborted) throw e; }
     let cursor = Math.floor(Date.parse(day + "T15:00:01+08:00") / 1000);
     const rows: Article[] = [];
+    let stale = false;
     for (let page = 0; page < 3; page++) {
-      const { envelope } = await withSignal(signal, () => backend.fetch("wscn_lives", { args: { channel: "a-stock-channel", limit: 30, cursor } }));
-      if (envelope.status === "failed") throw new Error("A 股快讯暂不可用");
-      rows.push(...themeArticles(envelope, day));
-      const next = Number(envelope.extra?.next_cursor);
+      const reply = await withSignal(signal, () => backend.fetch("wscn_lives", { args: { channel: "a-stock-channel", limit: 30, cursor } }));
+      const { articles, next } = readReply(reply, ({ envelope }) => {
+        if (envelope.status === "failed") throw new Error("A 股快讯暂不可用");
+        return { articles: themeArticles(envelope, day), next: Number(envelope.extra?.next_cursor) };
+      });
+      stale ||= reply.stale === true;
+      rows.push(...articles);
       if (!Number.isFinite(next) || next <= 0 || next >= cursor || next < Date.parse(day + "T00:00:00+08:00") / 1000) break;
       cursor = next;
     }
-    return rows;
+    return keepStale({ stale }, rows);
   },
   ttl: () => 3600000,
   acrossPeriods: true,
+  remember: () => true,
+  rememberValue: rows => rows.length > 0,
 });
 
 /** 公告最多两路并发，免得一次几十个请求压在本机服务上 */
@@ -67,12 +73,15 @@ export const announcementsQuery = cachedQuery<Article[], { day: string; code: st
   key: ({ day, code }) => queryKeys.market.stock("announcements", day, code),
   id: ({ day, code }) => day + ":" + code,
   fetch: ({ day, code }, { signal, refresh }) => withSlot(async () => {
-    const { envelope } = await withSignal(signal, () => backend.fetch("cninfo_announcements", { symbol: code, args: { day, page_size: 30 }, refresh }));
-    if (envelope.status === "failed" || !Array.isArray(envelope.evidence)) throw new Error("公告暂不可用");
-    return themeArticles(envelope, day, code);
+    const reply = await withSignal(signal, () => backend.fetch("cninfo_announcements", { symbol: code, args: { day, page_size: 30 }, refresh }));
+    return readReply(reply, ({ envelope }) => {
+      if (envelope.status === "failed" || !Array.isArray(envelope.evidence)) throw new Error("公告暂不可用");
+      return themeArticles(envelope, day, code);
+    });
   }),
   ttl: () => 3600000,
   acrossPeriods: true,
+  remember: () => true,
 });
 
 /** 本机有没有这一天的题材快讯可以直接摆（题材页按它决定消息那一章要不要等滚到附近才挂） */

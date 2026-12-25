@@ -93,6 +93,14 @@ test("只连接上一交易日共同入选的股票，不用其他信号或补�
   assert.match(read().rows![0].right!, /待核实/);
   right.originals![three].plan = { based_on: three, candidates: [] };
   assert.equal(read().rows, null);
+  // 右边那天的计划和次日流水都是当时留下的一对：账本后来重算、原计划对不上了，也照样按当时的核对
+  const then = { version: 1, fingerprint: "old rules", engine: "old", recorded_at: four, snapshot: "market" };
+  right.originals![three] = { ...right.originals![three], ...then, source: "latest", plan: { based_on: three, candidates: [{ code: "000001", name: "样例甲", strategy: 0, event_date: three }] } };
+  right.kept = { [four]: { ...then, step: { date: four, buys_list: [{ code: "000001", strategy: 0, event_date: three, at: "收盘" }], skipped_list: [] } } };
+  assert.match(read().rows![0].right!, /已模拟成交.*收盘/);
+  // 不是同一套规则记的，不凑成一对
+  right.kept[four]!.fingerprint = "new rules";
+  assert.equal(read().rows, null);
   left.calendar = [one, two, four];
   assert.match(read().note, /日历不一致/);
 });

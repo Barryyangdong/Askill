@@ -398,7 +398,7 @@ export function MyReports({ infoOpen = false }: {
 
   useAiPage({
     key: "my-reports",
-    title: "研报资料",
+    title: "资料库",
     context: reports.length
       ? `我的研报（本地归档，共 ${reports.length} 份）：\n` +
         reports.slice(0, 60).map((r) => `- ${r.name}｜标的 ${r.symbols.join("/") || "未识别"}｜已提取 ${r.chars} 字`).join("\n")
@@ -422,7 +422,7 @@ export function MyReports({ infoOpen = false }: {
     <div onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDrag(true); } }}
       onDragLeave={(e) => { if (e.currentTarget === e.target) setDrag(false); }} onDrop={onDrop}>
       <PageHeader
-        title="研报资料"
+        title="资料库"
         status={loaded && <StatusChip tone="idle" detailLabel="资料库状态" text={`共 ${reports.length} 份`}>
           <p>共 <span className="num">{reports.length}</span> 份 · 按识别到的代码分组 · 可以把文件直接拖进页面</p>
           <p className="text-3">支持 PDF / DOCX / TXT / MD / CSV，单个 ≤ 25MB。</p>
@@ -433,7 +433,7 @@ export function MyReports({ infoOpen = false }: {
             模型只会收到本轮需要的已提取正文或命中片段，正式报告保存在本机。</p>
           <p>未识别出代码的文件仍可在对话中检索。识别出的 A 股、港股、美股代码会用于归档分组、对话检索和同一标的个股研究的自动召回。</p>
         </InfoButton>}
-        actionsLabel="研报资料工具"
+        actionsLabel="资料库工具"
         actions={<>
           <ToolbarGroup>
             <IconButton label="刷新" hint="重新读取资料列表" icon={<RefreshCw />} busy={reloading} disabled={reloading}

@@ -30,6 +30,26 @@ def test_merge_same_event_across_sources_keeps_earliest_and_unions_tags():
     assert m["also"] == ["东方财富"] and m["important"] is True and m["src_stocks"] == ["600000", "600001"] and m["time"] == "2026-12-04 14:05:00"
 
 
+def test_merge_keeps_ids_and_says_whose_content():
+    a = _it("财联社", "2026-12-24 21:40:10", "生态环境部：要加强一般工业固体废物污染防治监管", "财联社12月24日电，生态环境部部长主持召开会议。")
+    b = _it("东方财富", "2026-12-24 21:40:10", "生态环境部：要加强一般工业固体废物污染防治监管", "【生态环境部：要加强一般工业固体废物污染防治监管】据生态环境部消息，12月24日，部务会议在京召开，审议有关文件。")
+    out = news_flash.merge([a, b])
+    assert len(out) == 1, "正文开头写法不同、标题一样的是同一篇"
+    assert out[0]["related"] == [{"id": b["id"], "source": "东方财富", "url": "", "time": b["time"]}]
+    assert out[0]["content"] == b["content"] and out[0]["content_from"] == "东方财富"
+    # 自己的正文就是最长的,不标出处
+    alone = news_flash.merge([b, {**a, "content": a["content"] * 4}])[0]
+    assert "content_from" not in alone or alone["content_from"] == "财联社"
+
+
+def test_merge_template_reports_about_different_companies_stay_apart():
+    def stake(src, who, frm, to, head=""):
+        t = f"贝莱德在{who}H股的持股比例于12月18日从{frm}%升至{to}%"
+        return _it(src, "2026-12-23 17:07:00", head + t, head + t + "。", id=f"{src}:{who}")
+    out = news_flash.merge([stake("财联社", "中金公司", "5.84", "6.23", "香港交易所信息显示，"), stake("东方财富", "宁德时代", "5.95", "6.09"), stake("东方财富", "中金公司", "5.84", "6.23")])
+    assert sorted((x["id"], tuple(r["id"] for r in x.get("related", []))) for x in out) == [("东方财富:宁德时代", ()), ("财联社:中金公司", ("东方财富:中金公司",))]
+
+
 def test_merge_does_not_join_far_apart_or_same_source():
     a = _it("财联社", "2026-12-04 09:00:00", "央行开展逆回购操作")
     b = _it("东方财富", "2026-12-04 10:00:00", "央行开展逆回购操作")

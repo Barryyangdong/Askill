@@ -20,6 +20,15 @@
 .ws-actions :is(a,button):first-child:not(:only-child) { color:hsl(var(--accent)); background:hsl(var(--accent) / .1); }
 .ws-actions :is(a,button):hover { background:hsl(var(--text-2) / .1); }
 .ws-actions [aria-expanded="true"] svg { transform:rotate(180deg); }
+/* 细行：标题和说明排在一起，不带粗边和底色 */
+.watch-session[data-slim] { margin-bottom:8px; border-inline-start:0; background:transparent; }
+.watch-session[data-slim] .ws-head { padding:0 2px; background:none; }
+.watch-session[data-slim] .ws-line { gap:8px; }
+.watch-session[data-slim] .ws-line > svg { width:15px; height:15px; color:hsl(var(--text-3)); }
+.watch-session[data-slim] .ws-line > div { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 10px; }
+.watch-session[data-slim] .ws-line h2 { font-size:var(--fs-caption); font-weight:600; }
+.watch-session[data-slim] .ws-actions :is(a,button) { min-height:26px; padding-block:2px; }
+.watch-session[data-slim] .ws-guide { padding:8px 2px; }
 .ws-guide { padding:12px 16px; }
 .ws-guide dl { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); grid-template-rows:repeat(4, auto); grid-auto-flow:column; gap:6px 22px; margin-top:10px; }
 .ws-guide dl div { display:flex; gap:10px; }
@@ -37,4 +46,6 @@
   .ws-steps { gap:8px; }
   .ws-actions { justify-content:space-between; gap:0; }
   .ws-actions :is(a,button) { min-height:36px; }
+  .watch-session[data-slim] .ws-head { grid-template-columns:1fr auto; padding:0 2px; }
+  .watch-session[data-slim] .ws-actions { justify-content:flex-end; }
 }

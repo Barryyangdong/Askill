@@ -12,13 +12,14 @@ import type { FirstBoardResult, FirstBoardStock } from "./types";
 import { useState } from "react";
 import { useMarketSelection } from "@/components/MarketSelection";
 import { StockLink } from "@/components/StockLink";
+import { sectorName } from "./sectorName";
 
 /** 问 AI 这只票为什么涨停:只给已发生的客观数据,约束照 VA 原样(不预测个股、不给参与倾向) */
 export function firstBoardPrompt(date: string, s: FirstBoardStock): string {
   return `交易日(${date})A 股首板涨停股「${s.name}(${s.code})」的客观数据:\n` +
     `收盘价 ${finite(s.close) ?? "未知"} 元,当日涨幅 ${signed(s.ret)},首次封板时间 ${hhmm(s.first_seal)},` +
     `${s.broken_times === null ? "开板次数缺(用的候补来源没有这一列)" : `炸板 ${s.broken_times} 次`},成交额 ${yi(s.amount)},流通市值 ${yi(s.float_cap)},` +
-    `所属行业 ${s.sector || "未知"},涨停原因题材:${s.reason || "(暂缺,需要自查)"}。\n\n` +
+    `所属行业 ${sectorName(s.sector) || "未知"},涨停原因题材:${s.reason || "(暂缺,需要自查)"}。\n\n` +
     "请深入分析这只股票在该交易日涨停的原因:\n" +
     "1. 查询该交易日及之前的新闻研报,结合题材串说明可能驱动;源站归因不是公司确认事实,不得用之后的新闻倒推当天原因;没有查到就直接说「新闻研报尚未核实」。\n" +
     "2. 材料只有单股数据,不能据此判定整个题材板块强度、阶段、扩散或持续性。缺少同日板块广度、梯队和历史对照时写「板块证据不足」,不要猜测情绪性一日游或产业趋势。\n" +
@@ -39,7 +40,7 @@ export function FirstBoardPanel({ fb, embedded, stockNotes }: { fb: FirstBoardRe
   const linked = selected?.stock || selected?.theme;
   const term = query.trim().toLowerCase();
   const stocks = selected ? source.filter(s=>(!only || !linked || related(s)) &&
-    (!term || [s.code,s.name,s.reason,s.sector].some(text=>text?.toLowerCase().includes(term)))) : source;
+    (!term || [s.code,s.name,s.reason,sectorName(s.sector)].some(text=>text?.toLowerCase().includes(term)))) : source;
   if (selected && mode === "amount") stocks.sort((a,b)=>(b.amount ?? -1)-(a.amount ?? -1));
   if (selected && mode === "broken") stocks.sort((a,b)=>(b.broken_times ?? -1)-(a.broken_times ?? -1));
   const peak = Math.max(1,...source.map(s=>s.amount ?? 0));
@@ -107,7 +108,7 @@ export function FirstBoardPanel({ fb, embedded, stockNotes }: { fb: FirstBoardRe
                   }: undefined}>{yi(s.amount)}</td>
                   <td className="whitespace-nowrap px-2 py-1.5 num text-muted-foreground">{yi(s.float_cap)}</td>
                   <td className="max-w-56 px-2 py-1.5 text-micro">{s.reason || <span className="text-muted-foreground">—</span>}</td>
-                  <td className="whitespace-nowrap px-2 py-1.5 text-micro text-muted-foreground">{s.sector}</td>
+                  <td className="whitespace-nowrap px-2 py-1.5 text-micro text-muted-foreground">{sectorName(s.sector)}</td>
                   <td className="whitespace-nowrap px-2 py-1.5 text-right">
                     {draft && (
                       <button type="button" onClick={() => draft(firstBoardPrompt(fb.date, s))} aria-label={`问 AI:${s.name}为什么涨停`} title="把这只票的问题放进右侧 AI 输入框，看过再发"

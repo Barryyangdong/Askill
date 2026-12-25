@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { backend, type BackgroundJob, type DebateState, type RunListItem } from "../lib/backend";
-import { jobStatusLabel, taskRows } from "../lib/taskResults";
+import { jobNote, jobStatusLabel, jobTitle, stageReason, taskHistory, taskRows, unfinishedText } from "../lib/taskResults";
+import { useStockNames } from "../lib/useStockNames";
 import { pollWhileVisible } from "../lib/pollLoop";
-import { ArrowRight, CheckCircle2, ChevronRight, CircleAlert, CircleDashed, CircleSlash, RefreshCw } from "lucide-react";
-import { PageHeader } from "../components/ui/PageHeader";
+import { CheckCircle2, ChevronRight, CircleAlert, CircleDashed, CircleSlash, RefreshCw } from "lucide-react";
+import { TaskCenterHeader } from "../components/TaskCenterHeader";
 import { Button } from "../components/ui/Button";
 import { IconButton } from "../components/ui/IconButton";
 import { StatusChip } from "../components/ui/StatusChip";
@@ -16,20 +17,21 @@ import { MonitorStatus } from "../components/MonitorStatus";
 import { SourcePanel } from "../components/SourcePanel";
 import { hydrateNotes, loadNotes } from "../lib/notes";
 import { beijingText } from "../../../core/lib/beijingTime.ts";
-import { RUN_PAGE_SIZE, useTaskLists } from "../lib/taskLists";
+import { useTaskLists } from "../lib/taskLists";
+import { RUN_PAGE_SIZE } from "../lib/query/personal";
 import "./tasks.css";
 
 const START_TASKS = [
   { path: "/research", title: "深度研究", note: "选公司、核对证据、查看报告" },
   { path: "/debate", title: "多空辩论", note: "对照多空观点与反证" },
-  { path: "/backtest", title: "历史回测", note: "描述规则，用历史数据验证" },
+  { path: "/backtest", title: "AI 回测", note: "描述规则，用历史数据验证" },
 ] as const;
 
-/** 空状态只跳转入口，不替用户发起任何 AI 任务。 */
+/** 空状态先说这一页管什么，再给三个入口；只跳转，不替用户发起任何 AI 任务。 */
 export function TaskStart() {
   return <section className="ac-box ac-task-start">
-    <h2>暂无后台任务</h2>
-    <p>选一项开始，离开页面后也能回来查看进度和结果。</p>
+    <h2>还没有任务</h2>
+    <p>深度研究、多空辩论和 AI 回测要跑几分钟。发起后可以去看别的，进度和结果回这里找。</p>
     <div className="ac-task-options">
       {START_TASKS.map(({ path, title, note }) => <JourneyLink key={path} to={path}>
         <svg viewBox="0 0 164 70" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
@@ -46,7 +48,7 @@ export function TaskStart() {
             <path d="M24 37 44 18l18 11 13-10 19 13 9-12 14 5 18-16" strokeWidth="2"/>
           </>}
         </svg>
-        <strong>{title} <span aria-hidden="true">↗</span></strong>
+        <strong>{title}</strong>
         <span>{note}</span>
       </JourneyLink>)}
     </div>
@@ -55,12 +57,17 @@ export function TaskStart() {
 
 const STAGE_LABEL: Record<string, string> = { done:"已完成", pending:"待开始", running:"进行中", failed:"未完成", cancelled:"已中止", aborted:"已中止" };
 
-/** 只根据服务端返回的环节渲染，直接定位并展开所选环节。 */
-export function TaskStages({ stages }: { stages: DebateState["stages"] }) {
+/** 任务已经停下来以后，没轮到的那步写「没做」：它不会自己接着跑，写「待开始」会让人一直等 */
+const ENDED_LABEL: Record<string, string> = { pending:"没做", running:"没做完" };
+const stageWord = (status: string, live: boolean) => (!live && ENDED_LABEL[status]) || (STAGE_LABEL[status] ?? status);
+
+/** 只根据服务端返回的环节渲染，直接定位并展开所选环节。openable 是有内容可展开的那几步，其余的点不开。 */
+export function TaskStages({ stages, live = true, openable }: { stages: DebateState["stages"]; live?: boolean; openable?: ReadonlySet<string> }) {
   if (!stages.length) return null;
   return <ol className="ac-stages" aria-label="辩论阶段">
     {stages.map((stage,i) => <li key={stage.id}>
-      <button type="button" data-state={stage.status} aria-controls={`task-stage-${stage.id}`}
+      <button type="button" data-state={stage.status} disabled={openable && !openable.has(stage.id)}
+        aria-controls={openable && !openable.has(stage.id) ? undefined : `task-stage-${stage.id}`}
         onClick={() => {
           const target = document.getElementById(`task-stage-${stage.id}`);
           if (target instanceof HTMLDetailsElement) {
@@ -69,7 +76,7 @@ export function TaskStages({ stages }: { stages: DebateState["stages"] }) {
             target.scrollIntoView({ block: "nearest" });
           }
         }}>
-        <span>{String(i+1).padStart(2,"0")} · {STAGE_LABEL[stage.status] ?? stage.status}</span>
+        <span>{String(i+1).padStart(2,"0")} · {stageWord(stage.status, live)}</span>
         <b>{stage.label}</b>
       </button>
     </li>)}
@@ -96,8 +103,12 @@ export function latestTaskEvents(events: TaskEvents): TaskEvents {
   return [...latest.values()];
 }
 
+const useJobNames = (jobs: readonly BackgroundJob[]) => useStockNames(jobs.map(job => job.title.trim()));
+
 export function Tasks() {
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const fromList = (useLocation().state as { fromTaskList?: boolean } | null)?.fromTaskList === true;
   const selected = params.get("job") ?? "";
   const [preview, setPreview] = useState("");
   const id = selected || preview;
@@ -113,29 +124,28 @@ export function Tasks() {
     let after = 0;
     let events: TaskEvents = [];
     return pollWhileVisible(async signal => {
-      try {
-        const job = await backend.backgroundJob(id, after, signal);
-        if (signal.aborted) return null;
-        const fresh = (job.events ?? []).filter(row => row.seq > after);
-        after = fresh.at(-1)?.seq ?? after;
-        if (fresh.length) events = latestTaskEvents(events.concat(fresh));
-        setDetail({ ...job, events });
-        setDetailError("");
-        return running(job) ? 2500 : null;
-      } catch {
-        if (!signal.aborted) setDetailError("任务详情暂时无法更新，请重试。");
-        return 10000;
-      }
-    }, 10000);
+      const job = await backend.backgroundJob(id, after, signal);
+      if (signal.aborted) return null;
+      const fresh = (job.events ?? []).filter(row => row.seq > after);
+      after = fresh.at(-1)?.seq ?? after;
+      if (fresh.length) events = latestTaskEvents(events.concat(fresh));
+      setDetail({ ...job, events });
+      setDetailError("");
+      return running(job) ? 2500 : null;
+    }, 2500, { onFail: () => setDetailError("任务详情暂时无法更新，请重试。") });
   }, [id, refreshVersion]);
 
   return <TaskBoard selected={selected} detail={detail} detailError={detailError} preview={setPreview}
     reloadDetail={() => setRefreshVersion(n => n + 1)}
-    choose={job => setParams(previous => {
-      const next = new URLSearchParams(previous);
-      if (job) next.set("job", job); else next.delete("job");
-      return next;
-    }, { replace: true })} />;
+    choose={job => {
+      const step = taskHistory(selected, job, fromList);
+      if (step.back) { void navigate(-1); return; }
+      setParams(previous => {
+        const next = new URLSearchParams(previous);
+        if (job) next.set("job", job); else next.delete("job");
+        return next;
+      }, { replace: step.replace, state: step.fromList ? { fromTaskList: true } : null });
+    }} />;
 }
 
 function TaskBoard({ selected, detail, detailError, preview, choose, reloadDetail }: {
@@ -147,7 +157,8 @@ function TaskBoard({ selected, detail, detailError, preview, choose, reloadDetai
   const before = runPages.at(-1);
   const { jobs, runs } = useTaskLists(before);
   const page = (runs.data ?? []).slice(0, RUN_PAGE_SIZE);
-  const rows = taskRows(jobs.data ?? [], page).sort((a, b) =>
+  const nameOf = useJobNames(jobs.data ?? []);
+  const rows = taskRows(jobs.data ?? [], page, nameOf).sort((a, b) =>
     Number(b.group === "active") - Number(a.group === "active") || b.date.localeCompare(a.date));
   const pending = rows.filter(row => row.group === "attention").length;
   const active = rows.filter(row => row.group === "active").length;
@@ -161,8 +172,17 @@ function TaskBoard({ selected, detail, detailError, preview, choose, reloadDetai
   const refresh = () => { void jobs.refetch(); void runs.refetch(); reloadDetail(); };
   const updated = Math.max(jobs.dataUpdatedAt, runs.dataUpdatedAt);
 
+  // 窄屏上没点开任务时详情整块不显示（tasks.css 里列表、详情二选一），那时不替它取数，也不把第一条标成选中
+  const [panelShown, setPanelShown] = useState(true);
+  useEffect(() => {
+    const el = panel.current;
+    if (!el) return;
+    const watch = new ResizeObserver(() => setPanelShown(el.offsetWidth > 0));
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [empty]);
   // 未点选时优先展开最前面的活动任务。不自动读取历史报告或全量笔记。
-  const auto = !selected && first && !first.href && (first.group === "active" || first.id === detail?.id) ? first.id : "";
+  const auto = !selected && panelShown && first && !first.href && (first.group === "active" || first.id === detail?.id) ? first.id : "";
   useEffect(() => { preview(auto); }, [auto, preview]);
   const displayId = selected || auto;
   const shown = detail?.id === displayId ? detail : null;
@@ -187,9 +207,9 @@ function TaskBoard({ selected, detail, detailError, preview, choose, reloadDetai
   };
 
   return <div className="ac-center ac-tasks">
-    <PageHeader title="任务中心" description={active ? "离开页面后任务继续运行" : undefined}
+    <TaskCenterHeader tab="tasks"
       status={!error && !loading && !before && active > 0
-        ? <StatusChip tone="live" text={<><span className="num">{active}</span> 个进行中</>} /> : undefined}
+        ? <StatusChip tone="live" text={<><span className="num">{active}</span> 个进行中，离开也会继续</>} /> : undefined}
       actionsLabel="任务工具" actions={<ToolbarGroup>
         {updated > 0 && !error && <span className="task-sync num">{beijingText(updated, "time-sec")} 更新</span>}
         <IconButton label="刷新任务" icon={<RefreshCw />} busy={jobs.isFetching || runs.isFetching}
@@ -201,10 +221,10 @@ function TaskBoard({ selected, detail, detailError, preview, choose, reloadDetai
       {jobs.isError && "辩论和回测列表暂未更新。"}{runs.isError && "深度研究列表暂未更新。"}
       <Button variant="link" onClick={refresh}>重新读取</Button>
     </div>}
-    {empty ? <TaskStart /> : <div className="task-board">
+    {empty ? <TaskStart /> : <div className="task-board" data-open={selected ? "" : undefined}>
       <section aria-label="后台任务" className="task-list ac-box" ref={list} tabIndex={-1}>
         <Tabs variant="segment" label="任务状态筛选" value={filter} onChange={selectFilter}
-          options={[{key:"all",label:"全部"},{key:"active",label:"进行中"},{key:"attention",label:"待处理",badge: !loading && !error && pending ? pending : undefined},{key:"done",label:"已完成"}]} />
+          options={[{key:"all",label:"全部"},{key:"active",label:"进行中"},{key:"attention",label:"未完成",badge: !loading && !error && pending ? pending : undefined},{key:"done",label:"已完成"}]} />
         {loading && <p role="status" className="task-placeholder">正在读取任务列表…</p>}
         {!loading && !error && !visible.length && <div className="task-placeholder" role="status">
           <p>{rows.length ? "这个状态下没有任务。" : "没有找到任务记录。"}</p>
@@ -213,7 +233,7 @@ function TaskBoard({ selected, detail, detailError, preview, choose, reloadDetai
         <div className="task-scroll">
           {visible.map(row => <TaskEntry key={(row.href ? "run:" : "job:") + row.id}
             row={row} run={row.href ? page.find(run => run.run_id === row.id) : undefined}
-            current={selected ? !row.href && row.id === selected : row === first} onOpen={open} />)}
+            current={selected ? !row.href && row.id === selected : panelShown && row === first} onOpen={open} />)}
         </div>
         {(before || (runs.data?.length ?? 0) > RUN_PAGE_SIZE) && <div className="mt-3 flex flex-wrap justify-between gap-3 text-caption">
           {before && <Button variant="link" onClick={() => setRunPages(p => p.slice(0, -1))}>上一页深研</Button>}
@@ -222,7 +242,7 @@ function TaskBoard({ selected, detail, detailError, preview, choose, reloadDetai
       </section>
 
       <section aria-label="任务详情" className="task-panel ac-box" ref={panel} tabIndex={-1}>
-        <button type="button" className="task-back" onClick={() => { list.current?.focus(); list.current?.scrollIntoView({block:"start"}); }}>↑ 返回任务列表</button>
+        <button type="button" className="task-back" onClick={() => { choose(""); requestAnimationFrame(() => list.current?.focus({ preventScroll: true })); }}>返回任务列表</button>
         {displayId ? <>
           {detailError && <p role="alert" className="mb-3 text-sm text-warning">{detailError} <Button variant="link" onClick={reloadDetail}>重试</Button></p>}
           {shown ? <TaskDetail key={shown.id} detail={shown} explicit={!!selected} stale={!!detailError} refresh={refresh} />
@@ -254,6 +274,7 @@ function TaskEntry({ row, run, current, onOpen }: {
     <strong>{row.title}</strong>
     <ChevronRight size={16} aria-hidden="true" />
     {run && row.group === "active" && <StageCount done={run.stages_done} total={run.stages_total} />}
+    {row.note && <span className="task-entry-note">{row.note}</span>}
   </>;
   const style = { className: "task-entry", "data-group": row.group, "data-current": current || undefined };
   return row.href
@@ -272,7 +293,8 @@ function timing(date: string, live: boolean) {
 export function TaskOverview({ row, run, open }: { row: TaskRow; run?: RunListItem; open: (id: string) => void }) {
   const active = row.group === "active";
   const attention = row.group === "attention";
-  const action = active ? "查看研究进度" : attention ? "查看研究详情" : row.group === "done" ? "打开研究报告" : "查看本次研究";
+  const readable = row.group === "done" || run?.status === "incomplete";
+  const action = active ? "查看研究进度" : readable ? "打开研究报告" : "查看这次研究";
   return <>
     <div className="task-summary" data-group={row.group}>
       <span>{row.label}</span>
@@ -280,11 +302,9 @@ export function TaskOverview({ row, run, open }: { row: TaskRow; run?: RunListIt
       <p className="num">{timing(row.date, active)}</p>
       {run && <StageCount done={run.stages_done} total={run.stages_total} />}
     </div>
-    {run && attention && <p className="task-note">打开本次研究，核对已完成的阶段和资料缺口。</p>}
-    {!run && row.label === "等待补充参数" && <p className="task-note">这次回测需要补充参数，打开原对话即可继续。</p>}
-    {!run && row.label === "部分完成" && <p className="task-note">部分阶段未完成，可展开查看已有内容。</p>}
-    {row.href ? <JourneyLink className="task-action" context={{ symbol: "" }} to={row.href}>{action}<ArrowRight size={15} /></JourneyLink>
-      : <button type="button" className="task-action" onClick={() => open(row.id)}>查看任务详情<ArrowRight size={15} /></button>}
+    {attention && row.note && <p className="task-note">{row.note}</p>}
+    {row.href ? <JourneyLink className="task-action" context={{ symbol: "" }} to={row.href}>{action}</JourneyLink>
+      : <button type="button" className="task-action" onClick={() => open(row.id)}>查看任务详情</button>}
   </>;
 }
 
@@ -335,43 +355,51 @@ export function TaskDetail({ detail, refresh, explicit, stale }: {
   const backtest = detail.key.startsWith("guided:backtest:");
   const needsInput = detail.outcome === "needs_input";
   const id = encodeURIComponent(detail.id);
-  const partial = detail.outcome === "partial";
+  const code = detail.key.startsWith("debate:") ? encodeURIComponent(detail.key.slice(7)) : "";
   const label = jobStatusLabel(detail);
+  const note = jobNote(detail);
+  const nameOf = useJobNames([detail]);
+  // 有正文或有报错的阶段才展开得开；还没写出东西的、跟着整场一起中止的不留空折叠行
+  const bodies = stages.map(s => {
+    const preview = events.find(event => event.type === "preview" && event.stage === s.id);
+    return { s, text: s.text || (preview?.type === "preview" ? preview.text : "") };
+  }).filter(({ s, text }) => text || (s.error && s.status !== "cancelled"));
+  const unfinished = detail.status === "completed" && detail.outcome === "partial" ? unfinishedText(stages) : "";
+  const writing = stages.find(stage => stage.status === "running");
+  const reason = detail.error?.trim();
   return <>
     <div className="task-summary" data-group={taskRows([detail], [])[0]!.group}>
       <span>{label}</span>
-      <h2>{detail.title}</h2>
+      <h2>{jobTitle(detail, nameOf)}</h2>
       <p className="num">{timing(detail.created_at, live)}</p>
       {stages.length > 0 && <StageCount done={stages.filter(stage => stage.status === "done").length} total={stages.length} />}
     </div>
-    {detail.error && <p className="task-note text-warning" role="alert">{detail.error}</p>}
-    {detail.status === "failed" && !detail.error && <p className="task-note">任务未完成，打开原页面查看原因。本次没有自动重试。</p>}
-    {needsInput && <p className="task-note">回测需要补充参数，回到原对话即可继续。</p>}
-    {partial && <p className="task-note">部分阶段未完成，请先核对下方已有内容和错误信息。</p>}
+    {reason && (detail.status === "cancelled" ? <p className="task-note">{reason}</p> : <p className="task-note text-warning" role="alert">{reason}</p>)}
+    {note && <p className="task-note">{unfinished ? `没做完的阶段：${unfinished}。已经写出来的内容在下面。` : note}</p>}
     {detail.status === "running" && <p role="status" className="task-note">
-      {stages.find(stage => stage.status === "running")?.label ?? (backtest ? PHASES[phase ?? ""] ?? "正在准备回测"
+      {writing ? `正在写「${writing.label}」` : (backtest ? PHASES[phase ?? ""] ?? "正在准备回测"
         : dossier ? <>{dossier.title}{dossier.total > 0 && ` · ${dossier.loaded} / ${dossier.total}`}</> : "正在准备资料…")}
     </p>}
     <div className="task-actions">
-      {detail.key.startsWith("debate:") && <JourneyLink className="task-action" to={`/debate?job=${id}&symbol=${encodeURIComponent(detail.key.slice(7))}`}>打开辩论<ArrowRight size={15} /></JourneyLink>}
+      {/* 没做成的先给去重新发起的地方（只打开这只票的辩论页，不替用户发起）；那一场写出过东西的仍能打开看 */}
+      {code && detail.status === "failed" && <JourneyLink className="task-action" to={`/debate?symbol=${code}`}>去重新发起</JourneyLink>}
+      {code && (detail.status !== "failed" || bodies.length > 0) && <JourneyLink to={`/debate?job=${id}&symbol=${code}`}
+        className={detail.status === "failed" ? "text-caption text-2 hover:underline" : "task-action"}>{detail.status === "failed" ? "打开这一场" : "打开辩论"}</JourneyLink>}
       {backtest && <JourneyLink className="task-action" to={`/backtest?job=${id}`}>
-        {needsInput ? "继续补充参数" : detail.status === "completed" ? "查看回测结果" : "打开回测"}<ArrowRight size={15} />
+        {needsInput ? "继续补充参数" : detail.status === "completed" ? "查看回测结果" : "打开回测"}
       </JourneyLink>}
       {!live && <JourneyLink className="text-caption text-2 hover:underline" to={archive ? `/notes?id=${encodeURIComponent(archive)}` : "/notes"}>
         {archive ? "查看本轮记录" : "浏览全部记录"}
       </JourneyLink>}
       {detail.status === "running" && <StopTask id={detail.id} refresh={refresh} stale={stale} />}
     </div>
-    <TaskStages stages={stages} />
-    {stages.map(s => {
-      const preview = events.find(event => event.type === "preview" && event.stage === s.id);
-      const text = s.text || (preview?.type === "preview" ? preview.text : "");
-      return <details id={`task-stage-${s.id}`} key={s.id} className="mb-3 rounded-lg bg-layer p-3" open={s.id === "referee"}>
-        <summary className="cursor-pointer text-sm font-medium">{s.label} · {STAGE_LABEL[s.status] ?? s.status}</summary>
-        {s.error && <p className="task-note text-warning">{s.error}</p>}
-        {text && <div className="mt-3">{s.status === "running" && <p className="mb-2 text-xs text-muted-foreground">正在生成 · 尚未定稿</p>}
+    <TaskStages stages={stages} live={live} openable={new Set(bodies.map(({ s }) => s.id))} />
+    {bodies.map(({ s, text }) =>
+      <details id={`task-stage-${s.id}`} key={s.id} className="mb-3 rounded-lg bg-layer p-3" open={s.id === "referee"}>
+        <summary className="cursor-pointer text-sm font-medium">{s.label} · {stageWord(s.status, live)}</summary>
+        {s.error && s.status !== "cancelled" && <p className="task-note text-warning">{stageReason(s.error)}</p>}
+        {text && <div className="mt-3">{live && s.status === "running" && <p className="mb-2 text-xs text-muted-foreground">正在生成 · 尚未定稿</p>}
           <DebateReport content={text} /></div>}
-      </details>;
-    })}
+      </details>)}
   </>;
 }

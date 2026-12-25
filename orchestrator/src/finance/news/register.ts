@@ -35,7 +35,7 @@ registerBackgroundService("finance-news", (ctx: ServiceContext) => {
     try {
       if (!release) release = tryAcquireOwnership(newsOwnerFile(ctx));
       if (release) {
-        await pullOnce(ctx, controller.signal, true).catch(() => {});
+        await pullOnce(ctx, controller.signal).catch(() => {});
         // 快讯没取到这轮也照样算:盘面(涨停、涨跌)每分钟在变
         await warmDesk(ctx, controller.signal).catch(() => {});
         const { day, hm } = clockOf(new Date());

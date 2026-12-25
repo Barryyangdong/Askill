@@ -5,10 +5,11 @@ import { Button } from "@/components/ui/Button";
 import { DebateIntro, depthLabel } from "./debate/DebateIntro";
 import { DebateLive, type LiveStage } from "./debate/DebateLive";
 import { DebateResult } from "./debate/DebateResult";
-import { DebateReview } from "./debate/DebateReview";
+import { DebateFollowup } from "./debate/DebateFollowup";
 import { DebateHistory } from "./debate/DebateHistory";
 import { previousDebate } from "../lib/debateHistory";
-import { buildDebateView, type DebateSnapshot } from "../lib/debateModel";
+import { buildDebateView, debateMaterial, type DebateSnapshot } from "../lib/debateModel";
+import { useStockDossier } from "../stock/Dossier";
 import { debateStream, type DebateStage } from "@/lib/agents";
 import { backend, type DebateNumberAudit, type DebateState, type DebateStage as BackendStage } from "@/lib/backend";
 import { hydrateNotes, loadNotes, type Note } from "@/lib/notes";
@@ -41,7 +42,8 @@ const humanError = (message: string) => message.replace(/(^|：)[a-z_]+:/gi, "$1
 /**
  * 辩论本体：股票由外面选好传进来。
  * `active`：正在显示（藏起来时不登记 AI 上下文）；`onBusy`：告诉外面辩论在不在跑；`name`：股票名（结论区标题用）。
- * 三种样子：开始之前（说明 + 深度选项卡）→ 进行中（阶段线 + 两栏实时论点）→ 结果页（结论、关键数字、交锋、观察点）。
+ * 三种样子：开始之前（说明 + 这只票的短线材料）→ 进行中（阶段线 + 两栏实时论点）→ 结果页（结论、关键数字、交锋、观察点）。
+ * 最上面是「上一场的观察点」：程序拿下一个交易日的公开读数逐条核对，回来的人先看到上次要盯的结果怎样。
  */
 export function Debate({ symbol, active = true, onBusy, name }: { symbol: string; active?: boolean; onBusy?: (busy: boolean) => void; name?: string }) {
   const code = normalizeMarketSymbol(symbol) ?? "";
@@ -180,12 +182,12 @@ export function Debate({ symbol, active = true, onBusy, name }: { symbol: string
       }
     } catch (e) {
       if (abortRef.current === ctrl) {
-        if (e instanceof DOMException && e.name === "AbortError") setNotice("页面断开了，后台还在跑，可以到任务中心看");
+        if (e instanceof DOMException && e.name === "AbortError") setNotice("页面断开了，后台还在跑；跑完会存进下面的辩论记录，任务中心也能看进度");
         else setError(`${humanError(e instanceof Error ? e.message : String(e))} 可以到任务中心看后台结果。`);
       }
     } finally {
       if (abortRef.current === ctrl) {
-        if (ctrl.signal.aborted) setNotice("页面断开了，后台还在跑，可以到任务中心看");
+        if (ctrl.signal.aborted) setNotice("页面断开了，后台还在跑；跑完会存进下面的辩论记录，任务中心也能看进度");
         setNow(Date.now());
         setRunning(false);
         abortRef.current = null;
@@ -209,7 +211,8 @@ export function Debate({ symbol, active = true, onBusy, name }: { symbol: string
     if (!hasResult) return null;
     const base: DebateSnapshot = { id: snapshot?.id, symbol: runCode || code, gaps: snapshot?.gaps ?? [], outcome: snapshot?.outcome ?? "completed",
       stages: stages.map(s => ({ id: s.stage, label: s.label, text: s.content, status: s.status ?? (s.done ? "done" : "pending"), ...(s.audit ? { audit: s.audit } : {}), ...(s.error ? { error: s.error } : {}), ...(s.started_at ? { started_at: s.started_at } : {}), ...(s.finished_at ? { finished_at: s.finished_at } : {}) })),
-      ...(snapshot?.as_of ? { as_of: snapshot.as_of } : {}), ...(snapshot?.sources ? { sources: snapshot.sources } : {}),
+      ...(snapshot?.as_of ? { as_of: snapshot.as_of } : {}), ...(snapshot?.as_of_value !== undefined ? { as_of_value: snapshot.as_of_value } : {}),
+      ...(snapshot?.as_of_also ? { as_of_also: snapshot.as_of_also } : {}), ...(snapshot?.sources ? { sources: snapshot.sources } : {}),
       ...(snapshot && snapshot.verdict !== undefined ? { verdict: snapshot.verdict, verdict_notes: snapshot.verdict_notes ?? [] } : {}),
       ...(snapshot?.evidence ? { evidence: snapshot.evidence } : {}) };
     return buildDebateView(base);
@@ -228,6 +231,9 @@ export function Debate({ symbol, active = true, onBusy, name }: { symbol: string
 
   const canStart = market === "CN";
   const otherStock = Boolean(runCode && runCode !== code);
+  // 开始之前的一句「短线材料」：和个股页同一份个股短线档案（公开读数），不另取
+  const dossier = useStockDossier(market === "CN" ? code : "");
+  const material = useMemo(() => debateMaterial(dossier.data), [dossier.data]);
   const blockedNotice = <>
     {!code && <p className="dbt-note">先在页头选一只 A 股。</p>}
     {code && market !== "CN" && <p className="dbt-note">多空辩论目前只支持 A 股。{code} 是{market === "HK" ? "港股" : "美股"}，走势、财报和深度研究在同一页的其他栏目里。</p>}
@@ -239,19 +245,19 @@ export function Debate({ symbol, active = true, onBusy, name }: { symbol: string
         {error && <p role="alert" className="dbt-alert"><AlertTriangle aria-hidden strokeWidth={1.75} />{error}</p>}
         {notice && !error && <p role="status" className="dbt-note">{notice}</p>}
       </div>}
-      {!running&&code&&!otherStock&&<DebateReview symbol={code} notes={notes} current={!setup&&view?.session?view:undefined}/>}
+      {!running&&code&&!otherStock&&<DebateFollowup symbol={code} notes={notes} current={!setup&&view?.session?view:undefined}/>}
       {running ? <>
         {otherStock && <p className="dbt-note">{`还在跑的是 ${runCode} 的辩论，它结束后才能为当前这只开始。`}</p>}
         <DebateLive name={otherStock ? undefined : name} symbol={runCode} stages={liveStages} dossierReady={dossierReady} dossier={progress} depthLabel={depthLabel(runRounds)}
           startedAt={startedAt} now={now} quiet={now - lastActivity.current > 20000} onStop={() => void stop()} />
-        <p className="dbt-live-foot">正文还在生成，数字跑完才复核</p>
+        <p className="dbt-live-foot">正文还在生成，数字跑完才复核 · 可以先去看别的，跑完自动存进辩论记录，任务中心能看进度</p>
       </> : view && !setup ? <>
         {otherStock && <p className="dbt-note">{`下面是 ${runCode} 的辩论结果，不是 ${code || "当前选的股票"}。`}</p>}
         <DebateResult className="dbt-enter" view={view} name={otherStock ? undefined : name} depthLabel={depthLabel(runRounds)}
           action={<Button size="sm" variant="secondary" icon={<RotateCcw strokeWidth={1.75} />} onClick={() => setSetup(true)}>再辩一场</Button>} />
       </> : <>
         <DebateIntro name={otherStock ? undefined : name} symbol={code} rounds={rounds} onRounds={setRounds} onStart={() => void start()} canStart={canStart}
-          notice={blockedNotice}
+          notice={blockedNotice} material={market === "CN" && !otherStock ? material : null}
           {...(view ? { onBack: () => setSetup(false) } : {})} />
         <p className="dbt-dossier-hint">{DOSSIER_HINT}</p>
       </>}

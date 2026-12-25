@@ -37,7 +37,7 @@
 .rd-topic-row[aria-pressed=true] {background:hsl(var(--accent)/.09);box-shadow:inset 2px 0 hsl(var(--accent))}
 .rd-topic-row[aria-pressed=true] b {color:hsl(var(--accent))}
 .rd-stack {display:flex;gap:8px;align-items:center}
-.rd-stack>i,.rd-fraction,.rd-events,.rd-seals {display:flex;height:5px;overflow:hidden;border-radius:3px;background:hsl(var(--line)/.74)}
+.rd-stack>i,.rd-fraction,.rd-seals {display:flex;height:5px;overflow:hidden;border-radius:3px;background:hsl(var(--line)/.74)}
 .rd-stack>i {flex:1}
 .rd-stack>i>i:first-child {background:hsl(215 90% 64%)}
 .rd-stack>i>i:last-child {background:hsl(var(--accent))}
@@ -48,7 +48,7 @@
 .rd-member-list>div {grid-template-columns:1fr .84fr .64fr}
 .rd-member-list>div>:nth-child(2) {color:hsl(var(--up))}
 .rd-member-list>div>:last-child {text-align:right;color:hsl(var(--text-3))}
-.rd-events,.rd-seals {gap:2px;height:7px;margin:6px 0 10px}
+.rd-seals {gap:2px;height:7px;margin:6px 0 10px}
 .rd-seals i:first-child {background:hsl(var(--accent))}
 .rd-seals i:last-child {background:hsl(var(--warn))}
 .rd-fraction {margin:7px 0}

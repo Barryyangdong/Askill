@@ -5,7 +5,7 @@
  *    当纯文本贴出来就是一屏星号（看着像模型答坏了，其实是没渲染）；
  *    而用户打的字里出现 markdown 记号是巧合，不该被解释成格式。
  */
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import { AlertCircle, Loader2 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -20,6 +20,8 @@ export interface AiMessagesProps {
   msgs: AiMsg[];
   loading: boolean;
   progress?: string | null;
+  /** 在等的这一问是什么时候发出去的（毫秒时间戳）；不给就从这块出现时数起 */
+  waitingSince?: number | null;
   recoverableQuestion?: string | null;
   onRecover?: (question: string) => void;
   err: string | null;
@@ -47,7 +49,7 @@ export interface AiMessagesProps {
 }
 
 export function AiMessages({
-  msgs, loading, progress, recoverableQuestion, onRecover, err, info, renderReply, notice, suggestions = [], suggestionStyle = "pills", onPick, renderReplyActions, displayText, className,
+  msgs, loading, progress, waitingSince, recoverableQuestion, onRecover, err, info, renderReply, notice, suggestions = [], suggestionStyle = "pills", onPick, renderReplyActions, displayText, className,
   onAction, renderActionProgress,
 }: AiMessagesProps) {
   const show = displayText ?? ((t: string) => t);
@@ -55,6 +57,17 @@ export function AiMessages({
   useEffect(() => {
     ref.current?.scrollTo({ top: ref.current.scrollHeight, behavior: "smooth" });
   }, [msgs, loading]);
+  // 列表自己变矮（上面多出一行说明、输入框变高）时，原来贴着底的继续贴着底，不把最后几行挤到看不见
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let stuck = true;
+    const onScroll = () => { stuck = el.scrollHeight - el.scrollTop - el.clientHeight < 24; };
+    const watch = new ResizeObserver(() => { if (stuck) el.scrollTop = el.scrollHeight; });
+    el.addEventListener("scroll", onScroll, { passive: true });
+    watch.observe(el);
+    return () => { el.removeEventListener("scroll", onScroll); watch.disconnect(); };
+  }, []);
 
   return (
     <div ref={ref} className={cn("flex-1 space-y-3 overflow-auto p-4 text-sm", className)}>
@@ -64,6 +77,8 @@ export function AiMessages({
         </div>
       )}
       {msgs.map((m, i) => (
+        // 还在等的那条回答是空的：不画它（下面的等待提示说明进度），免得出现一格只有落款、没有正文的回答
+        m.role === "assistant" && !m.content && !m.actions?.length ? null :
         <div key={i} className={cn("flex", m.role === "user" ? "justify-end" : "justify-start")}>
           <div className={cn(
             "leading-relaxed",
@@ -85,7 +100,7 @@ export function AiMessages({
           </div>
         </div>
       ))}
-      {loading && <AiWaiting progress={progress} />}
+      {loading && <AiWaiting progress={progress} since={waitingSince} />}
       {info && <p role="status" className="rounded bg-layer p-2 text-xs text-muted-foreground">{info}</p>}
       {err && (
         <div role="alert" className="flex items-center gap-2 text-xs alert-error">
@@ -151,21 +166,32 @@ export function AiActionCard({ action, onAction, progress }: { action: AiAction;
   );
 }
 
-/** Wall-clock waiting only: do not infer model activity or invent completion percentages. */
-export function AiWaiting({ progress }: { progress?: string | null } = {}) {
-  const [seconds, setSeconds] = useState(0);
+/**
+ * Wall-clock waiting only: do not infer model activity or invent completion percentages.
+ * `since` = 这一问是什么时候发出去的（毫秒时间戳）：离开又回来时接着原来的秒数走，不从 0 重数。
+ */
+export function AiWaiting({ progress, since }: { progress?: string | null; since?: number | null } = {}) {
+  const elapsedOf = (started: number) => Math.max(0, Math.floor((Date.now() - started) / 1000));
+  const [seconds, setSeconds] = useState(() => (since ? elapsedOf(since) : 0));
+  const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const started = Date.now();
-    const timer = window.setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000);
+    const started = since ?? Date.now();
+    setSeconds(elapsedOf(started));
+    const timer = window.setInterval(() => setSeconds(elapsedOf(started)), 1000);
     return () => window.clearInterval(timer);
-  }, []);
-  return <WaitingStatus seconds={seconds} progress={progress} />;
+  }, [since]);
+  // 等久了多出一行说明：别让它掉到看不见的地方
+  const long = seconds >= 20;
+  useEffect(() => { if (long) box.current?.scrollIntoView?.({ block: "nearest" }); }, [long]);
+  return <WaitingStatus seconds={seconds} progress={progress} boxRef={box} />;
 }
 
-export function WaitingStatus({ seconds, progress }: { seconds: number; progress?: string | null }) {
+export function WaitingStatus({ seconds, progress, boxRef }: { seconds: number; progress?: string | null; boxRef?: Ref<HTMLDivElement> }) {
   const elapsed = seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`;
-  return <div className="rounded border border-border px-3 py-2 text-xs text-muted-foreground">
+  return <div ref={boxRef} className="rounded border border-border px-3 py-2 text-xs text-muted-foreground">
     <p className="flex items-center gap-2"><Loader2 className="h-3.5 w-3.5 animate-spin" />{progress || "请求已发送 · 等待结果"}<span aria-live="off"> · {elapsed}</span></p>
+    {/* 等多久、能不能走开，一开始就说：带查数的一问常要一两分钟，用户不知道就会以为卡住、或者点去别的页面以为白问了 */}
+    <p className="mt-1">要查数据的问题一般等一两分钟。可以先去看别的页面，回答好了会留在这里。</p>
     {seconds >= 20 && <p role="status" className="mt-1">{progress ? "执行状态来自本机服务。" : "结果尚未返回，暂时无法确认执行阶段。"}可用下方“停止”中止本轮等待。</p>}
   </div>;
 }

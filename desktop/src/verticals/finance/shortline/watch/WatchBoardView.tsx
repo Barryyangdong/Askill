@@ -215,7 +215,11 @@ export function TemplateBar({ live = false }: { live?: boolean } = {}) {
 }
 
 /** 看板本体：当前模版的格子，逐格画面板 */
-export function WatchBoardView({ template: given }: { template?: BoardTemplate } = {}) {
+export function WatchBoardView({ template: given, lead }: {
+  template?: BoardTemplate;
+  /** 盯盘页的资讯条和总览卡：内置看板里排在指标带之后，自己的模版里照旧排在看板之前 */
+  lead?: ReactNode;
+} = {}) {
   const store = useBoardStore.getState();
   const live = useBoardStore(s => templateOf(s.doc, s.activeId));
   const template = given ?? live;
@@ -227,10 +231,10 @@ export function WatchBoardView({ template: given }: { template?: BoardTemplate }
   const describe = useMemo(() => (it: BoardPanelItem) => todayPanelMeta(it.panel)?.title ?? it.panel, []);
   if (!template.items.length) {
     return (
-      <div className="watch-board-empty panel" role="status">
+      <>{lead}<div className="watch-board-empty panel" role="status">
         <p className="text-body text-1">这套模版里还没有面板。</p>
         <p className="mt-1 text-caption text-3">点「自定义面板」从面板库添加。</p>
-      </div>
+      </div></>
     );
   }
   const renderItem = (item: BoardPanelItem) => {
@@ -254,12 +258,12 @@ export function WatchBoardView({ template: given }: { template?: BoardTemplate }
     );
   };
   if (template.builtin) {
-    return <DetailGrid items={template.items} renderItem={renderItem} label={`看板 · ${template.name}`} />;
+    return <DetailGrid items={template.items} renderItem={renderItem} label={`看板 · ${template.name}`} lead={lead} />;
   }
   return (
-    <BoardGrid items={template.items} cols={BOARD_COLS} rowHeight={BOARD_ROW} gap={BOARD_GAP} editing={false}
+    <>{lead}<BoardGrid items={template.items} cols={BOARD_COLS} rowHeight={BOARD_ROW} gap={BOARD_GAP} editing={false}
       label={`看板 · ${template.name}`} describe={describe}
       onChange={store.setItems} onNudge={store.nudge} onRemove={store.remove}
-      renderItem={renderItem} />
+      renderItem={renderItem} /></>
   );
 }

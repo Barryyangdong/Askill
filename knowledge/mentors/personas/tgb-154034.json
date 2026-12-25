@@ -1,7 +1,7 @@
 {
  "id": "tgb-154034",
  "name": "赵老哥",
- "edition": "persona-2",
+ "edition": "persona-3",
  "card": {
   "tier": "classic",
   "glyph": "赵",
@@ -31,6 +31,7 @@
   "order": [
    {
     "step": "板好不好做",
+    "scope": "market",
     "ask": "这阵子板是好做还是难做？大盘是不是刚大跌完在反弹？",
     "pass": "好做期，或大跌后的反弹日，接手多。",
     "kill": "难做期挑着做或干脆休息；节奏踏错、分心、网速差时不追板。"

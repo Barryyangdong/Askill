@@ -1,7 +1,7 @@
 {
   "id": "zuoshouxinyi",
   "name": "作手新一",
-  "edition": "persona-2",
+  "edition": "persona-3",
   "card": {
     "tier": "hot",
     "glyph": "新",
@@ -58,6 +58,7 @@
       },
       {
         "step": "盈亏比和仓位",
+        "scope": "self",
         "ask": "对了能赚多少、错了亏多少？大盘趋势向上还是向下？",
         "pass": "盈亏比划算、趋势向上，按确定性给仓位。",
         "kill": "趋势向下：仓位不超过一成，等盘面反转动作再出手。"

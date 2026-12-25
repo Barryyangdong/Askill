@@ -4,8 +4,12 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import fs from "node:fs";
+import os from "node:os";
+
 import { apiEffort, apiRequestControls } from "../src/chat.ts";
 import { chatCompletion, controlParams } from "../src/engines/direct_transport.ts";
+import { agentTurnFor } from "../src/service.ts";
 import { apiCapabilityOf, loadProviderProfile, validateProfile, type ProviderProfileFile, type RequestControls } from "../src/providers.ts";
 
 /**
@@ -53,6 +57,36 @@ test("请求体：声明了才带；没声明时和以前一模一样", async ()
   assert.deepEqual(bodies[0], { model: "m", messages: base.messages, thinking: { type: "disabled" }, max_tokens: 1200 });
   assert.deepEqual(bodies[1], { model: "m", messages: base.messages }, "接口没有模板声明：不带任何额外参数");
   assert.deepEqual(bodies[2], { model: "m", messages: base.messages }, "调用方没说档位和上限：不带");
+});
+
+test("一份稿里单独一轮可以换档位和上限:给了就用这一轮的,没给用开工时定的", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const server = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => { raw += c; });
+    req.on("end", () => {
+      bodies.push(JSON.parse(raw) as Record<string, unknown>);
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: "写好了一段。" }, finish_reason: "stop" }] }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "va-turn-controls-"));
+  try {
+    const llm = { provider: "deepseek", apiKey: "sk-test-1234567890abcdefghij", model: "m", baseURL: `http://127.0.0.1:${(server.address() as { port: number }).port}/v1` };
+    const agent = await agentTurnFor({ repoRoot: REPO, dataRoot, python: "python3", node: process.execPath }, { llm, executionMode: "agent" }, { apiDefaults: { thinkingEnabled: false }, maxTokens: 3000, preambleText: "开场", skipGate: true });
+    await agent.turn("写一段", "s1");
+    await agent.turn("写一段", "s2", undefined, { apiDefaults: { thinkingEnabled: true, reasoningEffort: "low" }, maxTokens: 8000 });
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(dataRoot, { recursive: true, force: true });
+  }
+  const params = bodies.map(({ messages: _messages, model: _model, ...rest }) => rest);
+  assert.deepEqual(params, [
+    { thinking: { type: "disabled" }, max_tokens: 3000 },
+    { thinking: { type: "enabled" }, reasoning_effort: "low", max_tokens: 8000 },
+  ]);
+  assert.deepEqual(bodies[0]!.messages, bodies[1]!.messages, "只换这两项,开场和正文一字不变(吃得到模型那边的缓存)");
 });
 
 test("调用方的「不要思考 / 少想」换成档位", () => {

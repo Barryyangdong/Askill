@@ -100,7 +100,7 @@ export function DigestPanel({ day }: { day: string }) {
           <DigestView v={v} />
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-3">
             <span>{v.window_label} · 依据 {v.pack.length} 条快讯 · {v.brain}{v.attempts > 1 ? " · 第二稿通过核对" : ""}</span>
-            <SaveNoteButton kind="今日要点" title={`${v.day} 消息解读 · ${v.window_label}`}
+            <SaveNoteButton kind="资讯解读" title={`${v.day} 消息解读 · ${v.window_label}`}
               content={`${v.bullets.map((b) => `- ${b.text} ${b.cites.map((n) => `[${n}]`).join("")}`).join("\n")}\n\n引用：\n${v.pack.map((p) => `[${p.n}] ${p.time} ${p.source}｜${p.title}${p.url ? `｜${p.url}` : ""}`).join("\n")}`} />
           </div>
         </>

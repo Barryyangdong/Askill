@@ -18,7 +18,7 @@ import { MetricStrip, type Metric } from "./ui/MetricStrip";
 import { Disclaimer } from "./ui/Disclaimer";
 import { hhmm } from "../shortline/format";
 import type { BoardLadderResult, LadderStock } from "../shortline/types";
-import { useMarketPanel } from "../shortline/themeDeskData";
+import { useMarketPanel } from "../shortline/themeLineData";
 import { IconButton } from "./ui/IconButton";
 import { InfoButton } from "./ui/InfoButton";
 import { StatusChip } from "./ui/StatusChip";
@@ -46,10 +46,10 @@ import { hydrateNotes, loadNotes } from "../lib/notes";
 import { storageGet, storageSet } from "../lib/storage";
 import { earningsSummary, type EarningsBriefResult } from "../lib/earningsBrief";
 import { eventContextText } from "../lib/eventStudyView";
-import { TAB_KEYS, TAB_LABEL, landingSymbol, landingTab, latestRunOf, limitGap, readLastStock, type StockRoute, type StockTab } from "../lib/stockPage";
+import { TAB_KEYS, TAB_LABEL, dayReading, landingSymbol, landingTab, latestRunOf, limitGap, limitGapText, lookBackDay, priceDigits, readLastStock, type StockRoute, type StockTab } from "../lib/stockPage";
 import { latestClosedDay, sessionPhaseNow } from "../lib/tradingCalendar";
 import { StockTakesCard } from "../mentor/StockTakesCard";
-import { DossierChips, DossierSummary, DossierTab, useStockDossier } from "../stock/Dossier";
+import { DossierChips, DossierSummary, DossierTab, missingText, useStockDossier } from "../stock/Dossier";
 import { StockNews } from "../stock/StockNews";
 import { MyTrades } from "../stock/MyTrades";
 import { MinutePanel } from "../stock/MinutePanel";
@@ -180,7 +180,8 @@ export function StockPage({ route }: { route: StockRoute }) {
   const urlDate = readWorkspaceContext(JSON.stringify({ date: params.get("date") })).date;
   const invalidDate = params.has("date") && !urlDate;
   const today = beijingToday();
-  const asOf = urlDate ?? (td.pinned && !td.isLatest ? td.date : undefined);
+  // 带的就是此刻这个交易日（盯盘带着今天、收盘后当天的题材样本带着当天）不算回看，照常看此刻
+  const asOf = lookBackDay(urlDate ?? (td.pinned && !td.isLatest ? td.date : undefined), td.calendar);
   const futureDate = !!asOf && asOf > today;
   const backToLatest = () => { setQuery({ date: null }); td.goLatest(); };
   const dossier = useStockDossier(symbol, asOf);
@@ -204,6 +205,12 @@ export function StockPage({ route }: { route: StockRoute }) {
   // 轮询的第一轮回来之前，先摆抽屉 / 预取 / 上次记住的这只报价（只读缓存，不另发请求）
   const seeded = useQuery({ ...quoteQuery.options(symbol), enabled: false });
   const q = live ? (quotes.quotes[symbol] ?? seeded.data ?? undefined) : undefined;
+  // 回看日的收盘价：和下面那张不复权日线是同一份（同一个查询键，不另取）
+  const pastRead = useQuery({ ...klineQuery.options({ symbol, period: "day", adjust: "none" }), enabled: !!asOf && !futureDate && !!symbol });
+  const pastView = pastRead.data?.ok ? pastRead.data.view : null;
+  const past = useMemo(() => dayReading(pastView?.series.dates.map((date, i) => ({ date, close: pastView.series.close[i] ?? 0 })), asOf), [pastView, asOf]);
+  const pastDay = asOf ? dossier.data?.days.find(d => d.date === asOf) : undefined;
+  const pastBoards = pastDay?.boards ? `${pastDay.boards}板` : null;
   const name = q?.name || recents.find(r => r.kind === "stock" && r.id === symbol)?.label || "";
   const stockName = name && name !== symbol ? name : "";
   useEffect(() => { if (symbol) pushRecent({ kind: "stock", id: symbol, label: stockName || symbol, sub: symbol }); }, [symbol, stockName]);
@@ -222,7 +229,7 @@ export function StockPage({ route }: { route: StockRoute }) {
   // ── 研究和辩论的近况（指标带用）：研究归档一次取 30 条；辩论读本机已同步的记录
   const [researchBusy, setResearchBusy] = useState(false);
   const [debateBusy, setDebateBusy] = useState(false);
-  const runsRead = useQuery(runsQuery(30));
+  const runsRead = useQuery(runsQuery());
   // 研究跑完（busy 从真变假）再读一次归档
   const researchWas = useRef(researchBusy);
   useEffect(() => { if (researchWas.current !== researchBusy) { researchWas.current = researchBusy; void runsRead.refetch(); } }, [researchBusy, runsRead]);
@@ -265,16 +272,29 @@ export function StockPage({ route }: { route: StockRoute }) {
   const recentStocks = recents.filter(r => r.kind === "stock" && r.id !== symbol).slice(0, 6);
 
   const gap = limitGap(q);
+  const atLimit = limitGapText(gap);
   const sign = signClass(q?.change_pct);
   const diff = q?.price != null && q.last_close != null ? q.price - q.last_close : null;
+  const digits = priceDigits(q?.price);
   const band: Metric[] = [
-    ...(asOf ? [{ key: "day", label: "回看日", value: <span className="num">{asOf}</span>, delta: <button type="button" className="sp-link" onClick={backToLatest}>回到最新</button> }]
+    ...(asOf ? [
+        { key: "price", label: `${asOf.slice(5)} 收盘`, hint: "不复权，和下面的日线是同一份", value: <span className={`num ${signClass(past?.pct)}`}>{past ? formatNum(past.close, { digits: 2 }) : "—"}</span>,
+          delta: !past ? (pastRead.isPending ? "取数中" : "这天的收盘价没取到") : past.date !== asOf ? <>日线里没有这一天，是 <span className="num">{past.date.slice(5)}</span> 的收盘</>
+            : <span className={`num ${signClass(past.pct)}`}>{formatNum(past.pct, { signed: true, unit: "%" })}{past.prev != null && <span className="ml-2">{formatNum(past.close - past.prev, { signed: true, digits: 2 })}</span>}</span> },
+        ...(market === "CN" ? [{ key: "limit", label: "涨停", value: pastDay?.limit_up ? <span className="text-up">{pastBoards ?? "已涨停"}</span> : pastDay && !pastDay.missing ? "没涨停" : "—",
+          delta: pastDay?.limit_up ? <>{pastDay.label && pastDay.label !== pastBoards && `${pastDay.label}，`}首封 <span className="num">{pastDay.first_seal?.slice(0, 5) ?? "—"}</span>，开板 <span className="num">{pastDay.broken_times ?? "—"}</span> 次</>
+            : pastDay?.missing ? `这天的${missingText(pastDay)}` : dossier.data ? <>近 {dossier.data.window.length} 个交易日涨停 <span className="num">{dossier.data.limit_up_count}</span> 次</> : dossier.isError ? "短线档案没取到" : "取数中" }] : []),
+        { key: "day", label: "回看日", value: <span className="num">{asOf.slice(0, 4) === today.slice(0, 4) ? asOf.slice(5) : asOf}</span>, delta: <button type="button" className="sp-link" onClick={backToLatest}>回到最新</button> },
+      ]
       : [
-        { key: "price", label: "最新价", value: <span className={`num ${sign}`}>{q?.price != null ? q.price : "—"}</span>,
-          delta: <span className={`num ${sign}`}>{q?.change_pct != null ? <>{formatNum(q.change_pct, { signed: true, unit: "%" })}{diff != null && <span className="ml-2">{formatNum(diff, { signed: true, digits: 2 })}</span>}</> : quotes.error ? "没取到" : quotes.settled === quoteCodes.join(",") ? "没有报价" : "取数中"}</span> },
+        { key: "price", label: "最新价", value: <span className={`num ${sign}`}>{q?.price != null ? q.price.toFixed(digits) : "—"}</span>,
+          delta: <span className={`num ${sign}`}>{q?.change_pct != null ? <>{formatNum(q.change_pct, { signed: true, unit: "%" })}{diff != null && <span className="ml-2">{formatNum(diff, { signed: true, digits })}</span>}</> : quotes.error ? "没取到" : quotes.settled === quoteCodes.join(",") ? "没有报价" : "取数中"}</span> },
         { key: "amount", label: "成交额", value: <span className="num">{formatNum(q?.amount_yuan, { scale: "auto", digits: 2 })}</span>, delta: <span>换手 <span className="num">{formatNum(q?.turnover_pct, { unit: "%" })}</span></span> },
-        { key: "limit", label: "距涨停", hint: "涨停价 ÷ 现价 − 1；距跌停 = 1 − 跌停价 ÷ 现价", value: <span className="num">{formatNum(gap.up, { unit: "%" })}</span>,
-          delta: <span>距跌停 <span className="num">{formatNum(gap.down, { unit: "%" })}</span></span> },
+        // 已经封在涨停价 / 跌停价上就直说，不写「距涨停 0.00%」
+        atLimit.up ? { key: "limit", label: "涨跌停", value: <span className="text-up">{atLimit.up}</span>, delta: <span>涨停价 <span className="num">{formatNum(q?.limit_up, { digits: 2 })}</span></span> }
+          : atLimit.down ? { key: "limit", label: "涨跌停", value: <span className="text-down">{atLimit.down}</span>, delta: <span>跌停价 <span className="num">{formatNum(q?.limit_down, { digits: 2 })}</span></span> }
+          : { key: "limit", label: "距涨停", hint: "涨停价 ÷ 现价 − 1；距跌停 = 1 − 跌停价 ÷ 现价", value: <span className="num">{formatNum(gap.up, { unit: "%" })}</span>,
+            delta: <span>距跌停 <span className="num">{formatNum(gap.down, { unit: "%" })}</span></span> },
       ]),
   ];
   // 深度研究、多空辩论的近况写在栏目名旁边

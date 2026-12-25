@@ -47,6 +47,8 @@ EXIT_REASON = {"board_break": "断板卖出", "stop_loss": "止损", "take_profi
                "custom": "自定义条件卖出", "risk_intraday": "盘中风控卖出",
                "risk_clear": "风控清仓", "risk_reduce": "风控减仓", "risk_sell": "风控卖出（持仓条件满足）", "panel_gap": "面板缺口，按缺口前收盘价了结"}
 INTRADAY_REASONS = ("stop_loss", "take_profit", "trailing", "below_vwap", "risk_intraday")
+# 同一时刻、同一价格有几个卖点一起触发时，原因写排在前面的那个。只决定标签，不影响成交价。
+EXIT_PRIORITY = ("stop_loss", "trailing", "risk_intraday", "below_vwap", "take_profit")
 NEVER = "9999-12-31"
 
 
@@ -1103,11 +1105,13 @@ class Engine(Vector):
         self.open = keep
 
     def hold_values(self, s: Sample, leg: Leg, ctx: DayCtx, row: Mapping[str, Any]) -> dict[str, Optional[float]]:
-        """持仓层读数（当日收盘后）。价格都换回买入时的口径。"""
+        """持仓层读数（当日收盘后）。价格都换回买入时的口径。
+        买入当天只认建仓时记下的峰值：收盘买、盘中买的，当日最高价可能出现在买入之前。"""
         buy = s.buy_px or 0.0
         close = row["c"] * s.factor
-        peak = max(leg.peak, row["h"] * s.factor)
-        fresh = row["h"] * s.factor > leg.peak + EPS
+        high = row["h"] * s.factor if ctx.idx > s.buy_idx else leg.peak
+        peak = max(leg.peak, high)
+        fresh = high > leg.peak + EPS
         return {
             "hold_float_pct": (close / buy - 1) * 100 if buy > 0 else None,
             "hold_peak_pct": (peak / buy - 1) * 100 if buy > 0 else None,
@@ -1192,8 +1196,8 @@ class Engine(Vector):
         if unordered and (len({h[2] for h in unordered}) > 1 or len({bool(h[0]) for h in unordered}) > 1
                           or any(h not in lines for h in unordered)):
             leg.ambiguous = True
-        # 同一根内按向下优先；两条提前挂好的止损线由高到低穿越。
-        chosen = min(simultaneous, key=lambda h: (h[2], -h[3] if h[1] and not h[2] else h[3], h[4]))
+        # 同一根内按向下优先；两条提前挂好的止损线由高到低穿越；价格也一样的按 EXIT_PRIORITY 写原因。
+        chosen = min(simultaneous, key=lambda h: (h[2], -h[3] if h[1] and not h[2] else h[3], EXIT_PRIORITY.index(h[4])))
         return chosen[3], chosen[4], chosen[0] or None
 
     def _step(self, s: Sample, ctx: DayCtx) -> None:

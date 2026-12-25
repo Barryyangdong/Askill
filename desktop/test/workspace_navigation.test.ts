@@ -32,8 +32,8 @@ test('普通入口不再重复侧栏；个股入口携带股票直达公告', as
   const {MemoryRouter} = await r.load('react-router-dom');
   const render = (route:string) => r.html(() => createElement(MemoryRouter, {initialEntries:[route]}, createElement(WorkspaceNavigation)), {});
   for (const path of ['/watch','/shortline','/distillation','/intel','/calendar','/sectors/hbm']) assert.equal(textOf(render(path)), '');
-  // 资料库（研报资料 + 研究记录）在侧栏只占一个入口，两页之间靠这排子导航切换
-  assert.match(textOf(render('/notes')), /研报资料.*研究记录/);
+  // 研究记录是任务中心里的一个页签，资料库单独一页，两页都不挂这排子导航
+  for (const path of ['/notes','/my-reports']) assert.equal(textOf(render(path)), '');
   // 个股页自己有栏目（公告在「财报和事件」里）；从公告页回个股，链接带着股票
   assert.equal(textOf(render('/research?symbol=600825')), '');
   assert.match(render('/intel/filings?symbol=600825'), /href="\/workbench\?symbol=600825/);
@@ -62,5 +62,29 @@ test("侧栏直接打开模式中的指定战法版本，保留所在分页，�
     assert.ok(html.includes('href="/modes?m=m2&amp;tactic=t1&amp;version=3&amp;pane=rules"'));
     assert.doesNotMatch(html, /战法库|modes\/tactics|simulate=|new=1|tactic=old/);
     client.clear();
+  });
+});
+
+test("侧栏「模式」没指名时和页面看同一套：先自己正在记账的，其次自己的第一套，没有自己的才是系统示例", async () => {
+  await withRenderer(async r => {
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const { PanelDock } = await r.load("/src/verticals/finance/components/layout/SidebarDock.tsx");
+    const { tacticsViewQuery } = await r.load("/src/verticals/finance/lib/query/shared.ts");
+    const mode = (id: string, tactic: string, book: object | null = null) => ({ id, name: id, version: 1, book,
+      refs: [{ index: 0, kind: "tactic", id: tactic, name: tactic, version: 1, enabled: true }] });
+    const dock = (view: object, path = "/modes") => {
+      const client = r.queryClient();
+      client.setQueryData(tacticsViewQuery().queryKey, view);
+      const html = r.html(() => createElement(MemoryRouter, { initialEntries: [path] },
+        createElement(PanelDock, { section: "模式", onPick: () => {} })), {}, { client });
+      client.clear();
+      return textOf(html);
+    };
+    const examples = [mode("示例", "示例里的战法", { enabled: true })];
+    const idle = mode("闲着的", "闲着的战法"), booked = mode("在记账的", "记账的战法", { enabled: true });
+    assert.match(dock({ examples, modes: [idle, booked] }), /模式内战法 记账的战法/);
+    assert.match(dock({ examples, modes: [idle] }), /模式内战法 闲着的战法/);
+    assert.match(dock({ examples, modes: [] }), /模式内战法 示例里的战法/);
+    assert.match(dock({ examples, modes: [idle, booked] }, "/modes?m=示例"), /模式内战法 示例里的战法/, "地址指名的照旧");
   });
 });

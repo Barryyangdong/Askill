@@ -119,6 +119,31 @@ test("实时题材天梯：左逐日历史、右当日，写明「历史按今�
   });
 });
 
+test("龙头模式：涨停的是同一批票的几个题材只占一行，其余的名字写在「同一批票」里", async () => {
+  await withRenderer(async (r) => {
+    const leader = { code: "002101", name: "广东鸿图", roles: ["龙一"], facts: [], boards: 3, first_seal: "093500", pct: 10.01, limit: "up", prev_pct: 9.98 };
+    const theme = (name: string, same?: string[]) => ({ code: name, name, grade: 4, grade_label: "强势", limit_up: 14, limit_down: 0, highest: 3, pct: 1.2, new_entry: false, entered_at: null, leaders: [leader], tiers: [], ...(same ? { same } : {}) });
+    const view = themesView({ dragon: blk({ prev: { date: "2026-12-24", themes: [theme("汽车零部件概念", ["汽车零部件", "低空经济"])] }, prev_reason: null,
+      today: { date: "2026-12-25", themes: [theme("数据要素", ["大数据", "数据安全", "信创", "华为鲲鹏"]), theme("无人机")] }, notes: [] }) });
+    const t = textOf(await panel(r, "LeaderPanels.tsx", "DragonPanel", themesProp(view), { themes: view }));
+    assert.match(t, /主线 2 个/);
+    assert.match(t, /同一批票：\s*汽车零部件\s*、\s*低空经济/);
+    assert.match(t, /同一批票：\s*大数据\s*、\s*数据安全\s*、\s*信创\s*等 4 个题材/);
+    assert.equal(t.match(/同一批票：/g)?.length, 2, "没有同一批的不写这一行");
+  });
+});
+
+test("今日风向标：最强题材写清凭什么靠前（家数第几、涨幅第几），不写「名次 5+1」", async () => {
+  await withRenderer(async (r) => {
+    const row = { code: "ptV", name: "VPN", pct: 1.83, limit_up: 3, limit_down: 0, up: 9, down: 11, priced: 20, grade: 3, pullback_pct: -2, leaders: [], rank_limit_up: 5, rank_pct: 1, same: ["财税改革"] };
+    const view = themesView({ vane: blk({ strongest: [row], divergent: [], divergent_base_date: "2026-12-24", divergent_reason: null, market: null }) });
+    const t = textOf(await panel(r, "LeaderPanels.tsx", "VaneTodayPanel", themesProp(view), { themes: view })).replace(/\s+/g, "");
+    assert.match(t, /VPN\+1\.83%·涨停3·家数第5、涨幅第1/);
+    assert.match(t, /同一批票：财税改革/);
+    assert.doesNotMatch(t, /名次5/);
+  });
+});
+
 test("竞价榜：写明「无委买额，按竞价成交额」", async () => {
   await withRenderer(async (r) => {
     const t = textOf(await panel(r, "LeaderPanels.tsx", "AuctionRankPanel", themesProp()));
@@ -307,6 +332,19 @@ test("回放时综合排名跟着题材：只留帧里榜单中的成分股", as
     const out = lp.focusRanks(board, new Set(["a", "c"]));
     const b = out.view.ranks.data.boards.all;
     assert.deepEqual([b.gainers.map((x: { code: string }) => x.code), b.losers.map((x: { code: string }) => x.code), b.amount.map((x: { code: string }) => x.code), b.speed], [["a"], ["c"], ["a", "c"], null]);
+  });
+});
+
+test("没选题材时先看哪个：按地区、政策圈的大名单涨停再多也排后面；成分股、分时是同一个", async () => {
+  await withRenderer(async (r) => {
+    const base = themesView();
+    const view = { ...base, themes: { ...base.themes, data: { ...base.themes.data!, level2: [{ ...stat("gn9", "数字经济", 2, 15, -0.97, 5, "主线"), members: 382, wide: true }, ...base.themes.data!.level2] } } };
+    const { hottestThemes } = await r.load(`${DIR}/panelBits.tsx`);
+    assert.deepEqual(hottestThemes(view).map((x: { name: string }) => x.name), ["人形机器人", "光模块", "白酒", "数字经济"]);
+    assert.deepEqual(hottestThemes(null), []);
+    const go = async (file: string, name: string) => textOf(await panel(r, file, name, { themes: { view, error: null } }, { themes: view }));
+    assert.match(await go("ThemesPanels.tsx", "MembersPanel"), /在取「人形机器人」的成分股/);
+    assert.match(await go("ChartPanels.tsx", "MinutePanel"), /人形机器人\s*题材.*没选题材，默认看最热的/);
   });
 });
 

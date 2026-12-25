@@ -4,6 +4,7 @@
 引擎取值时问它。一次 CLI 调用只跑一个请求，所以用模块级的「当前 Extra」，不改引擎、模式的构造参数。
 
 - 自选：由服务端随请求带来（`context.watchlist`，只含 6 位代码），这里不读台账。没带就是缺数据。
+  自选里存着北交所老代码的，按现在的代码对（bse_codes.py）。
 - 指数成分：只取规则里点到的那几个指数（sources/indexes.py）。
 - 估值：规则里用到市盈率或市净率时，本机最近一份快照早于面板最后一天就取一轮新的（sources/valuation.py）。
 
@@ -17,6 +18,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Optional
 
+from backtest.tactics.bse_codes import current_code
 from backtest.tactics.sources import indexes as index_src
 from backtest.tactics.sources import valuation as val_src
 
@@ -200,7 +202,7 @@ def load(req: dict, *, root: Optional[Path] = None, today: Optional[date] = None
     watch: Optional[frozenset[str]] = None
     given = isinstance(context.get("watchlist"), list)
     if WATCH in inds and given:
-        watch = frozenset(str(c) for c in context["watchlist"][:MAX_WATCH] if isinstance(c, str) and CODE_RE.match(c))
+        watch = frozenset(current_code(c) for c in context["watchlist"][:MAX_WATCH] if isinstance(c, str) and CODE_RE.match(c))
     indexes = {i: index_members(i, root=root, today=today) for i in sorted(wanted)} if INDEX in inds else {}
     valuation: Optional[val_src.Valuation] = None
     info: Optional[dict] = None

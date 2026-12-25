@@ -1,7 +1,7 @@
 {
  "id": "ghzw",
  "name": "股海贼王",
- "edition": "persona-2",
+ "edition": "persona-3",
  "card": {
   "tier": "classic",
   "glyph": "贼",
@@ -55,6 +55,7 @@
    },
    {
     "step": "现在给几笔",
+    "scope": "market",
     "ask": "现在是冰点、上升、混沌还是退潮？账户回撤到线了吗？",
     "pass": "冰点试一笔；上升期确认是龙头再加到两笔以上。",
     "kill": "退潮期不开新仓；回撤到线先防守，轻仓慢慢磨回来。"

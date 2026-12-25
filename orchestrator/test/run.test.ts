@@ -85,8 +85,9 @@ test("makeConfig 默认值、run-id 形态、解释器根、取数子进程环�
   assert.equal(interpreterRoot("python3"), "");
   assert.match(defaultRunId("000001", new Date("2026-08-21T16:00:00Z")), /^20260822-000000-000001$/); // UTC 16:00 = 北京 次日 00:00
   // 取数子进程:白名单 + 调用方显式给的;密钥类变量一律不透传
-  const env = fetchEnv({ X: "1" }, { PATH: "/bin", HTTPS_PROXY: "http://p", AWS_SECRET_ACCESS_KEY: "leak", OPENAI_API_KEY: "sk-1" });
+  const env = fetchEnv({ X: "1" }, { PATH: "/bin", HTTPS_PROXY: "http://p", VRA_THROTTLE_DIR: "/shared", VRA_ACCESS_TOKEN: "leak", AWS_SECRET_ACCESS_KEY: "leak", OPENAI_API_KEY: "sk-1" });
   assert.equal(env.X, "1"); assert.equal(env.PATH, "/bin"); assert.equal(env.HTTPS_PROXY, "http://p");
+  assert.equal(env.VRA_THROTTLE_DIR, "/shared", "排队锁的目录要传到取数进程"); assert.ok(!("VRA_ACCESS_TOKEN" in env), "远程访问口令不传");
   assert.ok(!("AWS_SECRET_ACCESS_KEY" in env) && !("OPENAI_API_KEY" in env));
   // 日志脱敏清单:只有模型 API 的 key(从模板声明的变量取);本机订阅 Agent 没有
   const api = { provider: "fixture-api", label: "f", baseURL: "https://example.invalid/v1", model: "m", structuredOutput: "prompt" as const, verified: false, envKey: "VRA_TEST_RUN_KEY" };

@@ -4,8 +4,9 @@ from statistics import mean
 
 from requests import RequestException
 
-from sources import astock_ported, shortline as S
+from sources import limit_pools as LP, shortline as S
 from sources._http import DataNotAvailable
+from sources.day_closes import closing_returns
 from sources.mappers import ev, out
 
 
@@ -19,23 +20,13 @@ def _pool(kind, day):
         return None
 
 
-def _closing_returns(day, codes):
+def _suspended(day, codes):
     if not codes:
-        return {}
+        return frozenset()
     try:
-        frame = astock_ported.tdx_daily_package(day)
-        if set(frame["date"]) == {day}:
-            return {
-                str(row.code): (row.close / row.prev_close - 1) * 100
-                for row in frame.itertuples(index=False)
-                if str(row.code) in codes and row.close > 0 and row.prev_close > 0 and row.amount > 0
-            }
-    except (RequestException, RuntimeError, ValueError):
-        pass
-    try:
-        return S.batch_pct(list(codes), day) if S.live_quotes_are_close_of(day)[0] else {}
-    except (RequestException, RuntimeError, ValueError):
-        return {}
+        return LP.suspended_on(day, codes)
+    except (RequestException, RuntimeError, ValueError, KeyError, TypeError):
+        return frozenset()
 
 
 def _avg(values):
@@ -56,11 +47,14 @@ def _by_stage(rows, board, stage, streak):
     ]
 
 
-def _coverage(rows, returns):
+def _coverage(rows, returns, halted):
+    """前一交易日这批票在今天的平均涨跌幅。今天停牌的没有涨跌幅,不算进名单(另记只数);
+    其余没取到涨跌幅的仍算在 total 里,sample < total 就是没取全。"""
     if rows is None:
         return None
-    values = [returns[row["code"]] for row in rows if row["code"] in returns]
-    return {"value": _avg(values), "sample": len(values), "total": len(rows)}
+    trading = [row for row in rows if row["code"] not in halted]
+    values = [returns[row["code"]] for row in trading if row["code"] in returns]
+    return {"value": _avg(values), "sample": len(values), "total": len(trading), "suspended": len(rows) - len(trading)}
 
 
 def board_metrics(day=None, prev=None, earlier=None):
@@ -85,7 +79,7 @@ def board_metrics(day=None, prev=None, earlier=None):
     prior_heights = None if prior_up is None else {row["code"]: row["boards"] for row in prior_up}
     # 成功封板的板数由源直接披露；炸板没有当天板数，只能按上一场连续涨停判其尝试板位。
     current_heights = {row["code"]: row["boards"] - 1 for row in up}
-    returns = _closing_returns(day, {row["code"] for row in (prev_broken or [])})
+    returns, halted = closing_returns(day, {row["code"] for row in (prev_broken or [])})
     settled = S.settled_pool(day) or []
     for row in settled:
         returns.setdefault(row["code"], row["ret"])
@@ -94,6 +88,9 @@ def board_metrics(day=None, prev=None, earlier=None):
         {**row, "boards": row["prev_boards"]} for row in settled if row.get("prev_boards")
     ] or None
     premium_heights = {row["code"]: row["boards"] - 1 for row in premium_up or []}
+    # 昨天涨停、今天停牌的:东财的昨日涨停池不给这一行(或给 -100%,取数层已去掉),没有涨跌幅可算。
+    # 和连板天梯用同一个判断;原来它一直占着名单里的一格,这一天永远判不齐、进不了数据仓。
+    halted = set(halted) | set(_suspended(day, [row["code"] for row in premium_up or [] if row["code"] not in returns]))
     values = {}
     for board in ("main", "all"):
         for stage in ("all", "first", "chain"):
@@ -121,8 +118,8 @@ def board_metrics(day=None, prev=None, earlier=None):
                 "failure_rate": None if failed is None else _ratio(len(failed), len(failed) + len(selected)),
                 "drawdown": _avg(drawdowns), "drawdown_sample": len(drawdowns),
                 "highest": max((row["boards"] for row in selected), default=0),
-                "up_premium": _coverage(previous_up, returns),
-                "broken_premium": _coverage(previous_broken, returns), "ladder": ladder,
+                "up_premium": _coverage(previous_up, returns, halted),
+                "broken_premium": _coverage(previous_broken, returns, halted), "ladder": ladder,
             }
     aggregate = values["all:all"]
     samples = (aggregate["up_premium"], aggregate["broken_premium"])

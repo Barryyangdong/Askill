@@ -4,6 +4,7 @@ import {
   ArrowUpRight, Check, ChevronDown, ChevronUp, Copy, GripVertical, Library, LockKeyhole,
   Pencil, Play, Plus, Search, UserRound, X,
 } from "lucide-react";
+import { Notice } from "@/components/ui/Notice";
 import { MoveButtons } from "@/components/ui/SortTh";
 import {
   fmtPct, rangeLabel, tacticsApi, TACTIC_FOOTNOTE, toneOf,
@@ -11,7 +12,6 @@ import {
 } from "@/lib/tactics";
 import type { DeckAction } from "./DeckActions";
 import { detailCells } from "./Detail";
-import { dragOrder } from "./Library";
 import { TacticMark, TacticRules, UsageList } from "./ModeCombination";
 import { MODE_MAX_STRATEGIES, refKey } from "./modeModel";
 import { ReturnChart } from "./ReturnChart";
@@ -21,9 +21,21 @@ import { sameVersion } from "./runDesk";
 import { useResearch } from "./studio";
 import { cardsFor, defaultSearch, type DeckSearch } from "./TacticDeck";
 import { TacticComparison } from "./TacticComparison";
-import { TacticHistory } from "./TacticHistory";
+import { TacticHistory, comparisonRows } from "./TacticHistory";
+import { ReadingBasis, TacticReading } from "./TacticReading";
+import { tacticVerdict } from "./runVerdict";
+import { VerdictBlock } from "./VerdictBlock";
 import { TrashList } from "./Trash";
 import "./tacticWorkspace.css";
+
+/** 把 from 拖到 to 那一行的位置：往下拖落在它后面，往上拖落在它前面 */
+export function dragOrder(ids: readonly string[], from: string, to: string): string[] | null {
+  const i = ids.indexOf(from), j = ids.indexOf(to);
+  if (i < 0 || j < 0 || i === j) return null;
+  const next = ids.filter((x) => x !== from);
+  next.splice(j, 0, from);
+  return next;
+}
 
 type Card = ReturnType<typeof cardsFor>[number];
 type Props = {
@@ -72,7 +84,8 @@ function PersonalTools({ view, busy, onReorder, onRestore, onPurge }: Props) {
 }
 
 function Shelf({ props, cards, active }: { props: Props; cards: Card[]; active?: Card }) {
-  const { search, onSearch, refs, open, busy, onSelect } = props;
+  const { view, search, onSearch, refs, open, busy, onSelect, hide } = props;
+  const basis = useMemo(() => comparisonRows(view.presets), [view.presets]);
   const [expanded, setExpanded] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -92,7 +105,9 @@ function Shelf({ props, cards, active }: { props: Props; cards: Card[]; active?:
     return <section className="tw-group">
       <h3>{system ? <LockKeyhole size={15}/> : <UserRound size={15}/>}
         {system ? "系统战法" : "我的战法"}<small>{entries.length} 条</small></h3>
-      {entries.map(({ ast, ref, kind, valid }) => {
+      {system && !hide && <ReadingBasis rows={basis}/>}
+      {entries.map((card) => {
+        const { ast, ref, kind, status } = card;
         const key = refKey(ref);
         return <button type="button" className="tw-item" key={key} aria-pressed={activeKey === key}
           onClick={() => {
@@ -100,15 +115,16 @@ function Shelf({ props, cards, active }: { props: Props; cards: Card[]; active?:
             if (expanded) { setExpanded(false); toggle.current?.focus({ preventScroll: true }); }
           }}>
           <TacticMark strategy={ref}/><span>{ast.name}
-            {kind !== "预设" && <small>{ref.kind === "tactic" ? kind.replace("我的 ", "") : kind}</small>}
-            {!valid && <small>{system ? "不可用" : "已停用"}</small>}
+            {kind !== "预设" && <small>{kind.replace(/^(?:我的 |预设 · )/, "")}</small>}
+            {status && <small>{status}</small>}
+            <TacticReading card={card} hide={hide}/>
           </span>
           {activeKey === key && <Check size={16}/>}
         </button>;
       })}
     </section>;
   };
-  return <aside className="mw-shelf tw-shelf" aria-label="战法列表" id="trading-deck" data-tour="tactics">
+  return <aside className="mw-shelf tw-shelf" aria-label="战法列表" id="trading-deck">
     <button className="tw-mobile tw-button" ref={toggle} type="button" aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>
       <Library size={16}/>{expanded ? "收起战法列表" : "切换战法"} · {cards.length}
       {expanded ? <ChevronUp size={16}/> : <ChevronDown size={16}/>}
@@ -181,25 +197,29 @@ function RecentPlot({ points }: { points: ReturnPoint[] }) {
   </div>;
 }
 
-function RecentRun({ run, hide, origin }: { run: RunSummary; hide: boolean; origin?: string }) {
+function RecentRun({ run, hide, origin, onAdd }: { run: RunSummary; hide: boolean; origin?: string; onAdd?: () => void }) {
   const ready = run.status === "done";
+  const report = "/modes/report/" + encodeURIComponent(run.run_id) + (origin ? "?" + origin : "");
   const record = useResearch(!hide && ready && run.stats?.nav_return_pct != null ? run.run_id : null,
     signal => tacticsApi.runGet(run.run_id, signal, { samples: false }));
   const nav = record.data && sameVersion(record.data.owner, run.owner) ? record.data.report?.nav : undefined;
+  const verdict = tacticVerdict(run, nav);
   const execution = run.provenance?.execution ?? run.settings.execution;
   const scope = run.forward ? "前向验证" : execution === "explore" ? "历史探索" : execution === "strict" ? "严格执行" : "旧版口径";
   return <div className="tw-recent">
     <header><strong>我的最近回测</strong>
       <span>{scope} · {rangeLabel(run.range ?? run.settings.range)}</span>
-      {ready && <a className="tw-link" target="_blank" rel="noopener noreferrer"
-        href={"/modes/report/" + encodeURIComponent(run.run_id) + (origin ? "?" + origin : "")}>
+      {ready && <a className="tw-link" target="_blank" rel="noopener noreferrer" href={report}>
         完整报告<ArrowUpRight size={15}/>
       </a>}
     </header>
     {ready && run.stats ? <>
       <dl className="num">{detailCells(run).map(cell =>
         <div key={cell.label}><dt>{cell.label}</dt><dd className={cell.tone}>{cell.value}</dd></div>)}</dl>
-      {run.stats.low_sample && <p className="text-warn">{run.stats.low_sample_reason || "平仓样本少，结果可能波动较大"}</p>}
+      {verdict ? <VerdictBlock verdict={verdict}>
+        <a target="_blank" rel="noopener noreferrer" href={report + "#tactic-samples"}>逐笔样本<ArrowUpRight size={13}/></a>
+        {onAdd && <button type="button" onClick={onAdd}>加入模式</button>}
+      </VerdictBlock> : run.stats.low_sample && <p className="text-warn">{run.stats.low_sample_reason || "平仓样本少，结果可能波动较大"}</p>}
       {!hide && (record.loading ? <p role="status">正在读取回测曲线…</p> :
         record.error ? <p role="alert">曲线读取失败 · {record.error} <button className="tw-link" type="button" onClick={record.retry}>重试</button></p> :
         nav?.available && nav.points.length ? <>
@@ -211,7 +231,7 @@ function RecentRun({ run, hide, origin }: { run: RunSummary; hide: boolean; orig
   </div>;
 }
 
-function IndependentRuns({ card, view, open, hide, origin, busy }: Pick<Props, "view" | "open" | "hide" | "origin" | "busy"> & { card: Card }) {
+function IndependentRuns({ card, view, open, hide, origin, busy, onJoin }: Pick<Props, "view" | "open" | "hide" | "origin" | "busy"> & { card: Card; onJoin?: () => void }) {
   const { ref, fixed } = card;
   const [comparing, setComparing] = useState(false);
   const preset = ref.kind === "preset" && view.presets.find(p => p.id === ref.id);
@@ -232,7 +252,7 @@ function IndependentRuns({ card, view, open, hide, origin, busy }: Pick<Props, "
     </header>
     {comparing && <TacticComparison view={view} onClose={() => setComparing(false)}/>}
     {fixed && preset && !hide && <TacticHistory result={fixed} experimental={preset.experimental} note={preset.note}/>}
-    {latest ? <RecentRun run={latest} hide={hide} origin={origin}/> :
+    {latest ? <RecentRun run={latest} hide={hide} origin={origin} onAdd={onJoin}/> :
       running ? <p role="status">正在回测…</p> :
       history.loading ? <p role="status">正在核对当前版本的回测…</p> :
       history.error ? <p role="alert">{history.error} <button type="button" className="tw-link" onClick={history.retry}>重试</button></p> :
@@ -244,19 +264,20 @@ function IndependentRuns({ card, view, open, hide, origin, busy }: Pick<Props, "
 
 function TacticPane({ card, props }: { card: Card; props: Props }) {
   const { refs, view, draftName, busy, full, open, onAdd, onResume, onUse } = props;
-  const { ref, ast, valid, rules = [] } = card;
+  const { ref, ast, valid, status, problem, rules = [] } = card;
   const [targeting, setTargeting] = useState(false);
+  const head = useRef<HTMLElement>(null);
   const draft = draftName !== undefined;
   const included = refs.some(item => refKey(item) === refKey(ref));
   const filled = refs.length >= MODE_MAX_STRATEGIES;
   const preset = ref.kind === "preset" ? view.presets.find(p => p.id === ref.id) : null;
   const editable = ref.kind === "tactic" && view.tactics.some(t => t.id === ref.id && t.version === ref.version);
   const label = ref.kind === "preset" ? (preset?.archived ? "旧版系统战法" : "系统战法") : card.kind;
-  const blocked = !valid ? (ref.kind === "preset" ? "战法不可用" : "战法已停用")
+  const blocked = !valid ? "战法" + status
     : draft && included ? "已在草稿" : draft && filled ? "草稿已满" : "";
   const summary = ruleSummaries(ast, rules.map(splitRuleText)).filter(Boolean).join(" · ");
   return <div className="tw-pane">
-    <header className="tw-head">
+    <header className="tw-head" ref={head}>
       <div><TacticMark strategy={ref}/><div>
         <div className="tw-title"><h2>{ast.name}</h2><span>{label}</span></div>
         <p>{summary}</p>
@@ -274,6 +295,7 @@ function TacticPane({ card, props }: { card: Card; props: Props }) {
     </div>}
     {targeting && !draft && valid && <TacticTargets strategy={ref} modes={view.modes ?? []} busy={busy} full={full}
       onAdd={onAdd} close={() => setTargeting(false)}/>}
+    {problem && <Notice>要先改规则才能用。{problem}。</Notice>}
     <div className="tw-rules">
       <div className="tw-actions">
         <button type="button" className="tw-link" onClick={() => open({ kind: "inspect", ref })}>完整详情</button>
@@ -285,7 +307,9 @@ function TacticPane({ card, props }: { card: Card; props: Props }) {
       {preset?.explore && <p className="text-warn">样本极少，仅供探索。</p>}
     </div>
     <UsageList strategy={ref} view={view} onViewMode={draft ? undefined : (mode, strategy) => onUse(mode.id, strategy)}/>
-    <IndependentRuns {...props} card={card}/>
+    <IndependentRuns {...props} card={card} onJoin={blocked ? undefined : () => {
+      if (draft) onAdd(ref, "draft"); else { setTargeting(true); head.current?.scrollIntoView?.({ block: "start" }); }
+    }}/>
     <small>{TACTIC_FOOTNOTE}。</small>
   </div>;
 }

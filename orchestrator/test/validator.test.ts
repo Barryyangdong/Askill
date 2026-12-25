@@ -593,6 +593,13 @@ test("🔴 取数层的契约违约要能被认出来 —— agent 改不了它,
   // 真跑里出现过的原文(宏观概率端点把完整时间戳写进 as_of),连补跑三次都必然失败
   assert.ok(isUpstreamContractError('fetch/macro_probability.json 不符契约:/evidence/0/as_of must match pattern "^\\d{4}-\\d{2}-\\d{2}$"'));
   assert.ok(isUpstreamContractError("fetch/fetch_quote.json 不符契约:x"));
+  // 文件整个读不出来(写进了 NaN 的取数文件):2026-12-21 有一次研究因此白跑了 43 分钟
+  const d = tmpRun();
+  const file = path.join(d, "fetch", "fetch_financials.json");
+  fs.writeFileSync(file, '{"script": "fetch_financials", "evidence": [{"value": NaN}]}');
+  saveLedger(d, { fetch_financials: { script: "fetch_financials", argv: [], exit_code: 0, duration_ms: 1, status: "ok", file: "fetch/fetch_financials.json", sha256: sha256File(file), raw_files: {}, started_at: "", finished_at: "", stage: "financials" } });
+  const { errors } = validateFetchIntegrity(loadRun(d));
+  assert.equal(errors.filter(isUpstreamContractError).length, 1, errors.join("\n"));
   // agent 自己能改的那些不算 —— 它们该继续补跑
   for (const e of [
     "缺少 stages/profile.json",

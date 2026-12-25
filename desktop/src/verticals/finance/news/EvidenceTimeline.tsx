@@ -2,9 +2,9 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import type { DeskItem, FlashVersion } from "../../../../../orchestrator/src/finance/contract/news";
-import { api } from "../lib/api";
 import { backend } from "../lib/backend";
 import { queryKeys } from "../lib/query/keys";
+import { filingsQuery } from "../lib/stockQueries";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { ObservationDraftButton } from "../components/ui/ObservationDraftButton";
 import { beijingText } from "../../../core/lib/beijingTime";
@@ -19,7 +19,7 @@ function Version({v,label}:{v:FlashVersion;label:string}){
 }
 function Checks({code,day}:{code:string;day:string}){
  const checks=useQuery({queryKey:queryKeys.own.any("evidence-observations"),queryFn:()=>backend.publicObservations(),retry:false});
- const filings=useQuery({queryKey:queryKeys.own.any("evidence-filings",code),queryFn:()=>api.announcements(code,false),retry:false,staleTime:60_000});
+ const filings=useQuery({...filingsQuery.options(code),retry:false});
  const announcements=(filings.data??[]).filter(a=>/^\d{4}-\d{2}-\d{2}/.test(a.date)&&a.date.slice(0,10)<=day);
  const items=(checks.data?.thesis??[]).filter(r=>String(r.symbol??"").replace(/\D/g,"")===code);
  return <div className="trace-split my-2">

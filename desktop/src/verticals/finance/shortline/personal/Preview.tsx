@@ -1,32 +1,53 @@
 import { useState } from "react";
-import { BellRing, ChevronRight } from "lucide-react";
 
-const moments=[
-  ["09:40","等待","2 家","4 / 6 只","名单已达到条件，题材还差 3 家。暂不提醒。"],
-  ["10:12","首次满足","5 家","4 / 6 只","两个条件首次同时满足，收到一条提醒。"],
-  ["10:31","首次失效","7 家","2 / 6 只","封板从 5 家增到 7 家，名单中高于昨收的却从 4 只降到 2 只。收到失效提醒。"],
-  ["15:00","收盘复核","8 家","2 / 6 只","收盘未同时满足。可点回首次满足与失效的时刻，核对当时的名单。"],
+/** 示例里的四个时刻。数字是编的，只为说明什么时候提醒、什么时候不提醒 */
+const moments = [
+  { time: "09:40", label: "还差一点", sealed: 2, up: 4, text: "名单里 4 只在涨，够了；题材里只有 2 家涨停，还差 3 家。不提醒。" },
+  { time: "10:12", label: "条件满足", sealed: 5, up: 4, text: "题材涨停到了 5 家，名单 4 只在涨：两个数第一次同时达到，马上提醒你。" },
+  { time: "10:31", label: "不再满足", sealed: 7, up: 2, text: "题材更热了（7 家），可名单里只剩 2 只在涨：题材在走，你的票没跟。再提醒一次。" },
+  { time: "15:00", label: "收盘结果", sealed: 8, up: 2, text: "收盘没同时满足。回头可以点回 10:12 和 10:31，看当时名单里各只的价。" },
 ] as const;
+const GOAL = { sealed: 5, up: 4, total: 6 };
 
-export function Preview({create}:{create:()=>void}) {
-  const [idx,set]=useState(2);
-  const m=moments[idx]!;
-  return <div className="pw-box pw-preview">
-    <div className="pw-stack">
-      <div className="pw-kicker"><BellRing size={16}/>观察计划示例 · 虚构数据</div>
-      <h2>题材越来越热，昨晚选的 6 只跟上了吗？</h2>
-      <p>把一组股票固定下来，和整个题材分别统计。每天首次同时满足、首次失效和收盘时各收到一条提醒。</p>
-      <div className="pw-points" role="group" aria-label="切换示例时刻">
-        {moments.map(([time,label],i)=><button type="button" key={time} aria-pressed={i===idx} onClick={()=>set(i)}><span>{label}</span><b>{time}</b></button>)}
-      </div>
-      <div aria-live="polite">
-        <div className="pw-stats">
-          <div className="pw-metric"><h3>题材内封板 ≥ 5 家</h3><div className="pw-value">{m[2]}</div></div>
-          <div className="pw-metric"><h3>名单中高于昨收 ≥ 4 只</h3><div className="pw-value">{m[3]}</div></div>
-        </div>
-        <div className="pw-example">{m[4]}</div>
+function Meter({ label, value, goal, unit }: { label: string; value: number; goal: number; unit: string }) {
+  return <div className="pw-metric" data-ok={value >= goal}>
+    <h3>{label}</h3>
+    <div className="pw-value">{value}<small>{unit} · 要 {goal} {unit}</small></div>
+    <div className="pw-meter" aria-hidden="true"><i style={{ width: Math.min(100, 100 * value / goal) + "%" }} /></div>
+  </div>;
+}
+
+/** 四个时刻的可点示例 */
+function WatchDemo() {
+  const [idx, set] = useState(1);
+  const m = moments[idx]!;
+  return <div className="pw-example">
+    <div className="pw-line"><span>示例 · 数字是编的</span>
+      <div className="pw-story" role="group" aria-label="切换示例时刻">
+        {moments.map((x, i) => <button type="button" key={x.time} aria-pressed={i === idx} onClick={() => set(i)}><b>{x.time}</b>{x.label}</button>)}
       </div>
     </div>
-    <div className="pw-foot"><button type="button" className="pw-button pw-primary" onClick={create}>新建我的观察计划<ChevronRight size={15}/></button></div>
+    <div className="pw-stats" aria-live="polite">
+      <Meter label="题材里涨停" value={m.sealed} goal={GOAL.sealed} unit="家" />
+      <Meter label={`名单 ${GOAL.total} 只里高于昨收`} value={m.up} goal={GOAL.up} unit="只" />
+    </div>
+    <p>{m.text}</p>
+  </div>;
+}
+
+/** 还没有规则时：说清这一页盯什么、什么时候提醒，给一个「新建规则」 */
+export function Preview({ create, disabled }: { create: () => void; disabled?: boolean }) {
+  return <div className="pw-box pw-intro">
+    <div className="pw-stack">
+      <h2>题材起来了，我的票跟上没有？</h2>
+      <p>挑一个题材，定一组自己的票，再设两个数：题材里涨停达到几家、名单里几只跟上（高于昨收、涨 3% 或 5% 以上、涨停，四档任选）。09:25 竞价结果出来先核对一次，交易时段约每半分钟核对一次，两个数同时达到的那一刻提醒你；之后不再满足、收盘结果也各说一声。</p>
+      <WatchDemo />
+      <ul className="pw-facts">
+        <li>在短线王任何页面都会弹出提示，可以打开出声和系统通知；也可以接到微信、飞书群、企业微信群或钉钉群，短线王开着就能收到，不用守着页面。</li>
+        <li>名单最多 50 只。每条规则每天最多提醒三次（首次满足、之后不再满足、收盘结果），几条一起变时合成一条，不会刷屏。</li>
+        <li>只按你设的条件核对行情，不读你的持仓和成交，不给买卖建议。</li>
+      </ul>
+    </div>
+    <div className="pw-foot"><button type="button" className="pw-button pw-primary" disabled={disabled} onClick={create}>新建规则</button></div>
   </div>;
 }

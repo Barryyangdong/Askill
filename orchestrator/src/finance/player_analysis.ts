@@ -42,13 +42,15 @@ async function savePreview(ctx:ServiceContext, id:string, p:Preview):Promise<voi
   const docs=userStore(ctx.dataRoot).docs;
   const now=Date.now();
   const kept:{id:string;at:number}[]=[];
-  for (const m of await docs.list(PREVIEW_KIND)) {
-    const old=parsePreview((await docs.get(PREVIEW_KIND,m.id))?.body);
-    if (!old || old.expires<=now) await docs.remove(PREVIEW_KIND,m.id);
-    else kept.push({id:m.id,at:typeof old.created==="number"?old.created:m.updatedAt});
+  const doomed:string[]=[];
+  for (const d of await docs.readAll(PREVIEW_KIND)) {
+    const old=parsePreview(d.body);
+    if (!old || old.expires<=now) doomed.push(d.id);
+    else kept.push({id:d.id,at:typeof old.created==="number"?old.created:d.updatedAt});
   }
   kept.sort((a,b)=>a.at-b.at);
-  while (kept.length>=MAX_PREVIEWS) await docs.remove(PREVIEW_KIND,kept.shift()!.id);
+  while (kept.length>=MAX_PREVIEWS) doomed.push(kept.shift()!.id);
+  if (doomed.length) await docs.removeMany(PREVIEW_KIND,doomed);
   await docs.put(PREVIEW_KIND,id,JSON.stringify(p));
 }
 // Cache one immutable analysis only; the grant and current watch/follow lists are read on every request.

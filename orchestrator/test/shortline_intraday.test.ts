@@ -43,7 +43,8 @@ const calEnv = (isToday = true, period = DAY) => ({
   evidence: Object.entries({ last_trading_day: isToday ? period : PREV, previous_trading_day: PREV, is_today_trading_day: isToday, session_phase: "continuous" })
     .map(([field, value]) => ({ field, value, period })),
 });
-const liveEnv = (date = DAY) => ({ status: "ok", evidence: [], extra: { result: { date, live: { limit_up: 52, broken: 13, limit_down: 4, highest_board: 5, consec_count: 9, seal_rate: 0.8, broken_rate: 0.2, promotion_1to2: 0.25, promotion_all: 0.3 } } } });
+const liveEnv = (date = DAY) => ({ status: "ok", evidence: [], extra: { result: { date, live: { limit_up: 52, broken: 13, limit_down: 4, highest_board: 5, consec_count: 9, seal_rate: 0.8, broken_rate: 0.2, promotion_1to2: 0.25, promotion_all: 0.3 },
+  names: { broken: null, limit_down: null, consec: { total: 1, prev_limit: null, sectors: [], rows: [{ code: "600825", name: "新华传媒", boards: 5 }] } } } } });
 
 /** 假取数:按端点回;记下调用 */
 function fakeFetch(over: Partial<Record<string, unknown>> = {}) {
@@ -172,6 +173,7 @@ test("盘中时点:最新价口径 + 盘中情绪;盘中情绪没取到照样存
     let s = (r as { snapshot: Snapshot }).snapshot;
     assert.equal(s.basis, "latest");
     assert.equal(s.live!.limit_up, 52);
+    assert.ok(!JSON.stringify(s).includes("names"), "时点快照只记家数,不把名单也存进去");
     assert.equal(s.cohort.top_boards[0]!.at_limit, true);
 
     f = fakeFetch({ tx_quotes_batch: intraday, cn_shortline_live: { status: "failed", errors: [{ source: "eastmoney", error: "timed out" }] } });
@@ -260,17 +262,13 @@ test("视图:周末 / 节假日各时点标「休市」,竞价说没有;日历�
       assert.match(g.slots[1]!.reason!, /昨日梯队没取到/);
       assert.equal(g.slots[2]!.reason, "休市");
     } finally { clean(ctx2); }
-    // 日历没取到(断网 / 日期对不上):不猜,照常「没存到 / 待存」;一分钟内不重复查
+    // 日历没取到(断网 / 日期对不上):不猜,照常「没存到 / 待存」
     const ctx3 = tmpCtx();
     try {
       const bad = fakeFetch({ fetch_trade_calendar: calEnv(true, PREV) });
       const u = await shortlineIntraday(ctx3, {}, signal, sh("09:40"), bad.fetch);
       assert.equal(u.trading_day, null);
       assert.deepEqual(u.slots.map((s) => s.state), ["missing", "upcoming", "upcoming", "upcoming", "upcoming", "upcoming"]);
-      await shortlineIntraday(ctx3, {}, signal, sh("09:40:30"), bad.fetch);
-      assert.equal(bad.calls.filter((c) => c.endpoint === "fetch_trade_calendar").length, 1, "没取到的结果缓存一分钟");
-      await shortlineIntraday(ctx3, {}, signal, sh("09:41:30"), bad.fetch);
-      assert.equal(bad.calls.filter((c) => c.endpoint === "fetch_trade_calendar").length, 2);
       const down = await shortlineIntraday(ctx3, {}, signal, sh("09:50"), fakeFetch({ fetch_trade_calendar: new Error("断网") }).fetch);
       assert.equal(down.trading_day, null);
     } finally { clean(ctx3); }
@@ -301,7 +299,9 @@ test("视图:各时点状态如实分开(存了 / 没存原因 / 还没到);竞�
     assert.equal(r.trading_day, true);
     assert.deepEqual(r.slots.map((s) => s.state), ["missing", "missing", "saved", "failed", "upcoming", "upcoming"]);
     assert.match(r.slots[3]!.reason!, /昨日梯队没取到/);
-    assert.match(r.auction_reason!, /补不回来/);
+    // 知道今天是交易日:原因里不提「不开市」
+    assert.equal(r.auction_reason, "09:25 的竞价结果当时没存上，过后补不回来");
+    assert.equal(r.slots[0]!.reason, "这个时点的读数当时没存上，过后补不回来");
     assert.equal(r.checks.set_date, PREV);
     assert.deepEqual(r.checks.items.map((i) => i.metric), ["limit_up_count", "money_effect_median", "theme_concentration"], "只看前一晚写的,按读数顺序");
     const [lu, me, th] = r.checks.items;
@@ -314,6 +314,7 @@ test("视图:各时点状态如实分开(存了 / 没存原因 / 还没到);竞�
     const past = await shortlineIntraday(ctx, { date: "2026-10-09" }, signal, sh("11:45"), v.fetch);
     assert.ok(past.slots.every((s) => s.state === "missing"), "过去的日子没存就是没存");
     assert.equal(past.trading_day, null, "过去的工作日不另查日历");
+    assert.match(past.auction_reason!, /没有存下（那天不开市，或者当时没存上）/, "不知道那天开不开市就两种可能都写");
     await assert.rejects(shortlineIntraday(ctx, { date: "2026-10-13" }, signal, sh("11:45"), v.fetch), /还没到/);
     await assert.rejects(shortlineIntraday(ctx, { date: "10-12" }, signal, sh("11:45"), v.fetch), /YYYY-MM-DD/);
   } finally { clean(ctx); }
@@ -376,7 +377,7 @@ test("🔴 同一个时点同时存:只取一次数;先存的那张不被换掉;
   } finally { clean(ctx); }
 });
 
-test("收盘取数:逐个现取当天数据和下一场题材样本;取到一部分照实写;全没取到重试", async () => {
+test("收盘取数:逐个现取当天数据;取到一部分照实写;全没取到重试", async () => {
   const ctx = tmpCtx();
   try {
     const job = (day: string) => ({ ctx, day, now: sh("15:35", day), signal, state: undefined, manual: false }) as JobContext;
@@ -386,10 +387,10 @@ test("收盘取数:逐个现取当天数据和下一场题材样本;取到一部
       if (req.endpoint === "cn_shortline_structure") return { envelope: { status: "failed", errors: [{ source: "eastmoney", error: "connection reset" }] } };
       return { envelope: { status: req.endpoint === "cn_shortline_facts" ? "partial" : "ok" } };
     });
-    assert.deepEqual(calls.map((c) => c.endpoint), ["cn_shortline_daily", "cn_shortline_settled", "cn_shortline_structure", "cn_shortline_facts", "cn_shortline_board_ladder", "cn_shortline_themes"]);
+    assert.deepEqual(calls.map((c) => c.endpoint), ["cn_shortline_daily", "cn_shortline_settled", "cn_shortline_structure", "cn_shortline_facts", "cn_shortline_board_ladder"]);
     assert.ok(calls.every((c) => (c.args as { date: string }).date === DAY && (c.consistency as { mode: string }).mode === "fresh"));
     assert.deepEqual(r.messages, [], "不推送");
-    assert.equal(r.note, `${DAY} 已取好:每日情绪读数、昨日涨停股今日表现、事实表(部分)、连板天梯、题材收盘样本;没取到:涨停结构(eastmoney 连不上)`);
+    assert.equal(r.note, `${DAY} 已取好:每日情绪读数、昨日涨停股今日表现、事实表(部分)、连板天梯;没取到:涨停结构(eastmoney 连不上)`);
     await assert.rejects(shortlineCloseFetch(job(DAY), async () => { throw new Error("断网"); }), /都没取到/);
   } finally { clean(ctx); }
 });

@@ -4,6 +4,7 @@
  */
 import { create } from "zustand";
 
+import { currentCode } from "./marketSymbol.ts";
 import { pushRecent } from "./recents.ts";
 import type { JourneyContext } from "./workspaceJourney";
 
@@ -38,11 +39,14 @@ interface StockDrawerStore {
 export const useStockDrawer = create<StockDrawerStore>((set, get) => ({
   current: null,
   seq: 0,
-  open: (symbol, meta = {}) => {
+  // 往日的名单、AI 写的正文里可能还是北交所换代码以前的老代码：进门先换成现在的，拿老代码问不到真行情
+  open: (code, meta = {}) => {
+    const symbol = currentCode(code);
     set({ current: { symbol, meta }, seq: get().seq + 1 });
     pushRecent({ kind: "stock", id: symbol, label: meta.name || symbol, sub: symbol });
   },
-  follow: (symbol, meta = {}) => {
+  follow: (code, meta = {}) => {
+    const symbol = currentCode(code);
     if (get().current && get().current?.symbol !== symbol) set({ current: { symbol, meta }, seq: get().seq + 1 });
   },
   close: () => set({ current: null }),

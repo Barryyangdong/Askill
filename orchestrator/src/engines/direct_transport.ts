@@ -179,7 +179,7 @@ const KEY_MASK = "[已移除:你的 API key]";
 
 /**
  * 成功回复里回显的本次 key 一律抹掉(Codex 审计 2026-10-09 A3)。
- * 回复会显示在页面、写进研究产物与资料草稿,也能被「存入沉淀」写进台账 —— 所有模型 API 调用都经过这里,在这里守一次。
+ * 回复会显示在页面、写进研究产物与资料草稿,也能被「存进研究记录」写进台账 —— 所有模型 API 调用都经过这里,在这里守一次。
  * 短 key 只抹独立出现的整段(maskKnownSecret 的整词规则),不在正常文字里误伤。
  */
 function scrubReply(message: ChatMessage, apiKey: string): ChatMessage {

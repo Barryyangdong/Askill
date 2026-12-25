@@ -32,6 +32,7 @@ from typing import Any, Dict, List, Optional
 from backtest.stdio_utf8 import force_utf8_stdio
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".agents" / "skills" / "data-access" / "scripts"))
+from common import current_code  # noqa: E402
 
 MAX_QUERY_LEN = 30
 MAX_BATCH = 30
@@ -53,8 +54,8 @@ class SearchError(ValueError):
 
 
 def normalize_code(text: str) -> Optional[str]:
-    """把一段文字按「代码」理解成规范形；认不出返回 None。和前端 normalizeMarketSymbol 同一套规则。"""
-    raw = text.strip()
+    """把一段文字按「代码」理解成规范形；认不出返回 None。和前端 normalizeMarketSymbol 同一套规则：北交所老代码给现在的代码。"""
+    raw = current_code(text.strip())
     if not raw:
         return None
     m = re.match(r"^(?:sh|sz|bj)(\d{6})$", raw, re.I) or re.match(r"^(\d{6})\.(?:sh|sz|bj)$", raw, re.I)
@@ -155,13 +156,14 @@ def _failure(source: str, exc: BaseException) -> Dict[str, str]:
 
 def _search(query: str, limit: int, attempts: Optional[List[Dict[str, str]]] = None) -> tuple[List[Dict[str, Any]], str]:
     from sources.eastmoney import suggest_rows   # 延迟导入：入参校验不需要联网层
+    ask = current_code(query)   # 北交所老代码换成现在的再问，别的原样
     tried: List[Dict[str, str]] = []
     rows, source, primary_ok = [], "东财搜索联想", False
     primary_error: Optional[BaseException] = None
     # 东财偶尔一次请求失败；先重试一次再换腾讯 —— 腾讯联想不收北交所，能用东财就用东财
     for _ in range(2):
         try:
-            rows = suggest_rows(query, FETCH_COUNT)
+            rows = suggest_rows(ask, FETCH_COUNT)
             primary_ok = True
             break
         except Exception as exc:  # noqa: BLE001 — 单源异常交给独立备用源，不向用户暴露解析异常。
@@ -172,7 +174,7 @@ def _search(query: str, limit: int, attempts: Optional[List[Dict[str, str]]] = N
     try:
         if not rows:
             try:
-                rows, source = tencent_suggest_rows(query), "腾讯搜索联想"
+                rows, source = tencent_suggest_rows(ask), "腾讯搜索联想"
             except Exception as exc:  # noqa: BLE001
                 tried.append(_failure("tencent", exc))
                 if primary_ok:
@@ -215,8 +217,11 @@ def resolve(query: str, matches: List[Dict[str, Any]]) -> Dict[str, Any]:
     """
     code = normalize_code(query)
     upper = query.upper()
+    # 写的是北交所老代码：给的是现在的代码，说清楚换了号
+    typed = re.search(r"\d{6}", query)
+    renamed = f"代码已变更：{typed[0]} → {code}" if typed and code and typed[0] not in code else ""
     rules = (
-        ("代码一致", lambda m: code is not None and m["symbol"] == code),
+        (renamed or "代码一致", lambda m: code is not None and m["symbol"] == code),
         ("名称一致", lambda m: m["name"] == query),
         ("拼音一致", lambda m: bool(m["pinyin"]) and m["pinyin"] == upper),
     )
@@ -230,12 +235,9 @@ def resolve(query: str, matches: List[Dict[str, Any]]) -> Dict[str, Any]:
         # 搜索索引里偶尔没有（如 BRK.B），但长得明确就是代码（6 位数字 / 港股 / 带股份类别的美股），按原样用
         market = "HK" if code.endswith(".HK") else "CN" if re.fullmatch(r"\d{6}", code) else "US"
         return {"pick": {"symbol": code, "name": "", "market": market, "kind": "", "board": "", "pinyin": ""},
-                "reason": "搜索里没有，按代码原样使用，请核对"}
+                "reason": renamed or "搜索里没有，按代码原样使用，请核对"}
     if len(matches) == 1:
-        m = matches[0]
-        # 北交所老代码（43/83/87 开头）搜出来是迁移后的 920 号段，说清楚换了号
-        moved = code is not None and re.fullmatch(r"\d{6}", code) and m["market"] == "CN" and m["symbol"] != code
-        return {"pick": m, "reason": f"代码已变更：{code} → {m['symbol']}" if moved else "只有一个候选"}
+        return {"pick": matches[0], "reason": "只有一个候选"}
     if not matches:
         return {"pick": None, "reason": "没找到"}
     return {"pick": None, "reason": f"有 {len(matches)} 个可能，请选一个"}

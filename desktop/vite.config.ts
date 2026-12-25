@@ -177,6 +177,10 @@ export default defineConfig({
   // 🔴 `@` 指向**垂类包**而不是 src:上游 UI 里写的是 `@/components`、`@/lib`、`@/data`,
   //    我们把它整套放进 verticals/finance/,别名这么指,上游代码一行都不用改。
   resolve: { alias: { "@": path.resolve(here, "src/verticals/finance") } },
+  build: { rollupOptions: { output: {
+    // 路由、查询库和几处共用的小模块合在一块；不改名的话，打包工具会随手拿其中一个小文件的名字当它的名字，看体积时认错
+    chunkFileNames: (chunk) => !chunk.isDynamicEntry && chunk.moduleIds.some((id) => id.includes("/node_modules/react-router/")) ? "assets/base-[hash].js" : "assets/[name]-[hash].js",
+  } } },
   // 原帖 HTML 是静态史料，首次启动只需从工作台入口发现前端依赖。
   optimizeDeps: { entries: ["index.html"] },
   server: {

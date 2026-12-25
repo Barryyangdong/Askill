@@ -39,16 +39,30 @@ const BOARD_FLOW_FALLBACK = {
 type PageStore = NonNullable<PageContextDef["store"]>;
 let pageStore: PageStore | null = null;
 export function bindReviewPageStore(store: PageStore | null): void { pageStore = store; }
+/**
+ * 明确要看的日子能不能看:还没到的、不是交易日的直接拒绝,不悄悄换成默认那天。
+ * 日历取到了的范围按日历判;更早的、日历没取到的只认周末 —— 拿不准就放行,由各数据源和存档自己核对。
+ * 今天还没收盘不在这里拦:照旧显示上一个交易日,并写明原因。
+ */
+async function checkAskedDay(ctx: Parameters<NonNullable<PageContextDef["guard"]>>[0], day: string): Promise<void> {
+  // 用时再加载,原因同下面的 probe
+  const [{ ServiceError }, { clockOf, isWeekend }, { cachedCalendar }] =
+    await Promise.all([import("../service.ts"), import("./shortline/intraday.ts"), import("./shortline/calendar_cache.ts")]);
+  const { day: today, hm } = clockOf(new Date());
+  if (day > today) throw new ServiceError("bad_query", `${day} 还没到`);
+  const known = cachedCalendar(ctx.dataRoot, today, hm)?.tradingDates ?? [];
+  if (known.length && day >= known[0]! ? !known.includes(day) : isWeekend(day)) throw new ServiceError("bad_query", `${day} 不是交易日`);
+}
 
 export const FINANCE_PAGE_CONTEXT: PageContextDef = {
   verifyBusinessDate: closedReviewBlock,
+  guard: async (ctx, req) => { if (req.requestedDay && req.mode === undefined) await checkAskedDay(ctx, req.requestedDay); },
   store: {
     read: (ctx, req) => pageStore?.read(ctx, req),
     write: (ctx, req, result) => (pageStore ? pageStore.write(ctx, req, result) : result),
   },
   endpoint: "fetch_trade_calendar",
-  // 交易日历当天不变,按天缓存;此刻的时段按北京时间本地现算(规则与取数器一致,见 calendar_cache.ts)。
-  // 复盘每一页都先解析这个,原来每次现取一次日历(冷启动一个 Python 进程,约 1 秒)
+  // 复盘每一页都先解析这个:读存着的当天日历,此刻的时段按北京时间本地现算(见 calendar_cache.ts)
   probe: async (ctx, signal) => {
     // 用时再加载:这两个模块经插件注册表绕回本文件,顶层导入会让插件在初始化前被读
     const [{ fetchEndpoint }, { clockOf, fetchTodayCalendar }] = await Promise.all([import("../service.ts"), import("./shortline/intraday.ts")]);

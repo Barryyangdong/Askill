@@ -1,7 +1,7 @@
 // 游资板块各栏目共用的小件：标签、色块面板、带数字和股票名的句子、模拟视角标签。
 import { useId, type ReactNode } from 'react';
-import { Check, CircleDashed, EyeOff, Minus } from 'lucide-react';
-import { ATTITUDE_WORD, proseParts, type Attitude, type ScriptVerdict } from '@/lib/mentorHall';
+import { Check, CircleDashed, EyeOff, Minus, Shield } from 'lucide-react';
+import { ATTITUDE_WHY, ATTITUDE_WORD, proseParts, type Attitude, type ScriptVerdict } from '@/lib/mentorHall';
 import { StockLink } from './StockLink';
 import '../pages/mentorHall.css';
 
@@ -27,20 +27,21 @@ export function SimulatedTag() {
   </span>;
 }
 
-const ATTITUDE: Record<Attitude, {tone: Tone; Icon: typeof Check; tip: string}> = {
-  '可出手': {tone: 'solid', Icon: Check, tip: '有常用打法的条件齐了'},
-  '等信号': {tone: 'warn', Icon: CircleDashed, tip: '有常用打法只差一步，等条件出现'},
-  '不做': {tone: 'plain', Icon: Minus, tip: '所有常用打法都不适用'},
-  '未看盘': {tone: 'ghost', Icon: EyeOff, tip: '这个交易日还没有他的手记'},
+const ATTITUDE: Record<Attitude, {tone: Tone; Icon: typeof Check}> = {
+  '可出手': {tone: 'solid', Icon: Check},
+  '等信号': {tone: 'warn', Icon: CircleDashed},
+  '在防守': {tone: 'plain', Icon: Shield},
+  '不做': {tone: 'plain', Icon: Minus},
+  '未看盘': {tone: 'ghost', Icon: EyeOff},
 };
 /** 态度标签：由程序从模式适配推出。文字 + 图形，不只靠颜色 */
 export function AttitudeTag({attitude}: {attitude: Attitude}) {
-  const {tone, Icon, tip} = ATTITUDE[attitude];
-  return <span className="mh-tag" data-tone={tone} title={tip}><Icon size={11} strokeWidth={2} aria-hidden="true"/>{ATTITUDE_WORD[attitude]}</span>;
+  const {tone, Icon} = ATTITUDE[attitude];
+  return <span className="mh-tag" data-tone={tone} title={ATTITUDE_WHY[attitude]}><Icon size={11} strokeWidth={2} aria-hidden="true"/>{ATTITUDE_WORD[attitude]}</span>;
 }
 
 const VERDICT: Record<ScriptVerdict, {tone: Tone; Icon: typeof Check | null}> = {
-  '应验': {tone: 'solid', Icon: Check}, '落空': {tone: 'warn', Icon: Minus}, '还在走': {tone: 'accent', Icon: CircleDashed}, '待对账': {tone: 'ghost', Icon: null},
+  '应验': {tone: 'solid', Icon: Check}, '落空': {tone: 'warn', Icon: Minus}, '没走这套': {tone: 'ghost', Icon: null}, '还在走': {tone: 'accent', Icon: CircleDashed}, '待对账': {tone: 'ghost', Icon: null},
 };
 export function VerdictTag({verdict}: {verdict: ScriptVerdict}) {
   const {tone, Icon} = VERDICT[verdict];

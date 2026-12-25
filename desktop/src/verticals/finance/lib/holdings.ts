@@ -88,8 +88,8 @@ export function tradeRecord(f: TradeForm): { record: Record<string, unknown> } |
   const symbol = normalizeMarketSymbol(f.symbol);
   if (!symbol) return { error: "请输入 A 股、港股或美股代码" };
   // 与后端重放同一句话：B 股按美元、港元计价，当人民币算会混进合计（第四轮审计 C1）
-  if (/^(?:900|200)\d{3}$/.test(symbol)) return { error: "B 股(900、200 开头)暂不支持:按美元、港元计价,并进人民币合计会算错" };
-  if (!isRealDay(f.date)) return { error: "请填写有效日期,格式 YYYY-MM-DD,或用旁边的日历选择" };
+  if (/^(?:900|200)\d{3}$/.test(symbol)) return { error: "B 股（900、200 开头）暂不支持：按美元、港元计价，并进人民币合计会算错" };
+  if (!isRealDay(f.date)) return { error: "请填写有效日期，格式 YYYY-MM-DD，或用旁边的日历选择" };
   const v = { shares: numOrNull(f.shares), price: numOrNull(f.price), fee: numOrNull(f.fee), amount: numOrNull(f.amount), ratio: numOrNull(f.ratio) };
   const label = TRADE_TYPE_LABELS[f.type];
   const pos = (x: number | null) => x !== null && Number.isFinite(x) && x > 0;
@@ -98,17 +98,17 @@ export function tradeRecord(f: TradeForm): { record: Record<string, unknown> } |
     case "sell":
       if (!pos(v.shares)) return { error: `${label}数量要大于 0` };
       if (!pos(v.price)) return { error: `${label}成交价要大于 0` };
-      if (v.fee !== null && !(Number.isFinite(v.fee) && v.fee >= 0)) return { error: "费用不能是负数(没有就留空)" };
+      if (v.fee !== null && !(Number.isFinite(v.fee) && v.fee >= 0)) return { error: "费用不能是负数（没有就留空）" };
       break;
     case "opening":
       if (!pos(v.shares)) return { error: "期初持仓数量要大于 0" };
-      if (v.price === null || !Number.isFinite(v.price)) return { error: "期初持仓要写每股成本(可以是负数)" };
+      if (v.price === null || !Number.isFinite(v.price)) return { error: "期初持仓要写每股成本（可以是负数）" };
       break;
     case "dividend":
       if (!pos(v.amount)) return { error: "现金分红要写大于 0 的到账金额" };
       break;
     case "split":
-      if (!pos(v.ratio)) return { error: "送转拆股要写大于 0 的比例:每 1 股变成几股,如 10 转 5 写 1.5" };
+      if (!pos(v.ratio)) return { error: "送转拆股要写大于 0 的比例：每 1 股变成几股，如 10 转 5 写 1.5" };
       break;
   }
   const record: Record<string, unknown> = { symbol, type: f.type, date: f.date };
@@ -121,8 +121,8 @@ export function tradeRecord(f: TradeForm): { record: Record<string, unknown> } |
 /** 流水一行的数字说明(列表用) */
 export function tradeDetail(t: Trade): string {
   switch (t.type) {
-    case "buy": case "sell": return `${t.shares ?? "?"} 股 × ${t.price ?? "?"}${t.fee ? `,费用 ${t.fee}` : ""}`;
-    case "opening": return `${t.shares ?? "?"} 股,每股成本 ${t.price ?? "?"}`;
+    case "buy": case "sell": return `${t.shares ?? "?"} 股 × ${t.price ?? "?"}${t.fee ? `，费用 ${t.fee}` : ""}`;
+    case "opening": return `${t.shares ?? "?"} 股，每股成本 ${t.price ?? "?"}`;
     case "dividend": return `到账 ${t.amount ?? "?"}`;
     case "split": return `每 1 股变 ${t.ratio ?? "?"} 股`;
     default: return "";

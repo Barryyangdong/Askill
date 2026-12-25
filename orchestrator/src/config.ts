@@ -203,9 +203,9 @@ export const HOME_PREFIXES = ["/Users/", "/home/", "/root/", "C:\\Users\\"];
 /** 基础环境(取数与本机 Agent 子进程共用)。 */
 const BASE_ENV_KEYS = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TZ", "PYTHONDONTWRITEBYTECODE", "PYTHONNOUSERSITE",
   "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "APPDATA", "LOCALAPPDATA"];
-/** 取数脚本(联网进程)的最小环境:只加代理与证书;**不含任何模型密钥 / Agent 配置目录** */
+/** 取数脚本(联网进程)的最小环境:只加代理与证书、排队锁的目录(VRA_THROTTLE_DIR,不是密钥);**不含任何模型密钥 / Agent 配置目录** */
 export const FETCH_ENV_KEYS = [...BASE_ENV_KEYS, "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "ALL_PROXY", "all_proxy",
-  "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"];
+  "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "VRA_THROTTLE_DIR"];
 
 export function makeConfig(partial: Partial<RunConfig> & { symbol: string; repoRoot: string }): RunConfig {
   const runId = partial.runId ?? defaultRunId(partial.symbol);

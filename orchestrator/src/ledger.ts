@@ -266,8 +266,10 @@ function dbError(e: unknown): never {
 
 /** 一个数据目录的台账存在哪:不登记时用本机数据库(默认);登记后由它决定 */
 export interface LedgerBackend {
-  /** 读一种台账的现状 */
+  /** 读一种台账的现状,带幂等登记 */
   read(kind: string): Promise<LedgerFile>;
+  /** 一次读几种台账的记录(给的每一种都有,没有记录的是空数组),不含幂等登记。只读的地方都走它 */
+  records(kinds: readonly string[]): Promise<Map<string, LedgerRecord[]>>;
   /** 读-改-写:在排他事务里读出现状交给 fn(同步,直接改传入的对象),fn 抛错整段回滚、一行不写 */
   update<T>(kind: string, fn: (data: LedgerFile) => T): Promise<T>;
 }
@@ -307,6 +309,14 @@ async function readState(dataRoot: string, kind: string): Promise<LedgerFile> {
   const backend = backendOf?.(dataRoot);
   if (backend) return backend.read(kind);
   return readLocalState(dataRoot, kind);
+}
+
+/** 一次读几种台账的记录。登记了后端的一次取回;本机数据库就在进程里,逐种读 */
+async function readRecords(dataRoot: string, names: readonly string[]): Promise<Map<string, LedgerRecord[]>> {
+  for (const k of names) fileOf(dataRoot, k);
+  const backend = backendOf?.(dataRoot);
+  if (backend) return backend.records(names);
+  return new Map(names.map((k) => [k, readLocalState(dataRoot, k).records]));
 }
 
 function readLocalState(dataRoot: string, kind: string): LedgerFile {
@@ -525,8 +535,16 @@ function newId(kind: string): string {
  *    而且他连进界面把字段补上的机会都没有。比原来的 bug 更糟。
  */
 export async function listRecordsChecked(dataRoot: string, kind: string): Promise<{ records: LedgerRecord[]; issues: LedgerIssue[] }> {
-  fileOf(dataRoot, kind);
-  const records = (await readState(dataRoot, kind)).records;
+  return (await listKindsChecked(dataRoot, [kind])).get(kind)!;
+}
+
+/** 一次读几种,逐种复核(口径同上)。要几种就一起要:存在远端库里时,逐种读就是逐次往返 */
+export async function listKindsChecked(dataRoot: string, names: readonly string[]): Promise<Map<string, { records: LedgerRecord[]; issues: LedgerIssue[] }>> {
+  const read = await readRecords(dataRoot, names);
+  return new Map([...read].map(([kind, records]) => [kind, { records, issues: issuesOf(kind, records) }]));
+}
+
+function issuesOf(kind: string, records: readonly LedgerRecord[]): LedgerIssue[] {
   const fn = validatorFor(kind);
   const issues: LedgerIssue[] = [];
   for (const r of records) {
@@ -534,7 +552,7 @@ export async function listRecordsChecked(dataRoot: string, kind: string): Promis
     for (const k of ENVELOPE_KEYS) delete rest[k];
     if (!fn(rest)) issues.push({ id: r.id, why: explain(fn) });
   }
-  return { records, issues };
+  return issues;
 }
 
 export async function listRecords(dataRoot: string, kind: string): Promise<LedgerRecord[]> {
@@ -745,17 +763,14 @@ export async function listAll(dataRoot: string): Promise<Record<string, LedgerRe
   // 用无原型对象:种类名由插件给,普通 `{}` 上写 `constructor` / `__proto__` 这类键会碰到原型
   // (前者虽能建自有属性但读起来歧义,后者会触发 setter)。注册期已挡住多数,这里再断一次根。
   const out = Object.create(null) as Record<string, LedgerRecord[]>;
-  for (const k of Object.keys(kinds())) out[k] = await listRecords(dataRoot, k);
+  for (const [k, v] of await listKindsChecked(dataRoot, Object.keys(kinds()))) out[k] = v.records;
   return out;
 }
 
 /** 全部种类里不合契约的记录(界面据此提示"这几条要修",而不是装作没看见) */
 export async function listAllIssues(dataRoot: string): Promise<Record<string, LedgerIssue[]>> {
   const out = Object.create(null) as Record<string, LedgerIssue[]>;
-  for (const k of Object.keys(kinds())) {
-    const issues = (await listRecordsChecked(dataRoot, k)).issues;
-    if (issues.length) out[k] = issues;
-  }
+  for (const [k, { issues }] of await listKindsChecked(dataRoot, Object.keys(kinds()))) if (issues.length) out[k] = issues;
   return out;
 }
 

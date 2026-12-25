@@ -91,7 +91,8 @@ test("人工验证失败时反馈页面查询编号；继续等待同一窗口�
     const waiting=identify(context,"m",true,msg=>{if(msg.includes("验证失败"))seen=msg;});
     void waiting.catch(()=>{});
     await page.waitForURL(login);
-    for(let i=0;i<30&&!seen;i++)await delay(100);
+    // 产品那边 650 毫秒轮询一次；机器忙的时候 3 秒里一轮都转不完，上限放到 20 秒，看到了照样立刻往下走
+    for(let i=0;i<200&&!seen;i++)await delay(100);
     assert.match(seen,/验证失败.*CertifyId：sample-42/);
     assert.ok(!seen.includes("private-fixture"));
     assert.equal(visits,1);
@@ -137,8 +138,9 @@ test("官网再次将比赛带回首页时停止自动跳转",{skip:!chrome},asy
       return route.fulfill({contentType:"text/html",body:"Home"});
     });
     const waiting=assert.rejects(identify(context,"m",true),/窗口已关闭/);
-    for(let i=0;i<50 && visits<2;i++)await delay(100);
-    await page.waitForURL(home,{timeout:3000});
+    // 同上：等第二次打开比赛页的上限放到 20 秒，回到首页的上限放到 15 秒
+    for(let i=0;i<200 && visits<2;i++)await delay(100);
+    await page.waitForURL(home,{timeout:15000});
     await delay(1400);
     assert.equal(visits,2);
     await context.close();

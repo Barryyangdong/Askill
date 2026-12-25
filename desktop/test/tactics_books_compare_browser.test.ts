@@ -24,7 +24,7 @@ const modes = ["原方案 · 五个名额","改版 · 三个名额","更新后�
  ({ id: String(i+1), name, version: 1, versions: i === 2 ? [] : [{ version:1, name,
     spec:{ max_holdings:i ? 3 : 5, max_per_theme:null, max_per_stock:2, pick_cap:8, default_tier:6,
       take_order:"by_order", strategies:[{enabled:true, lot:"equal"}] },
-    rules:[{ section:"仓位档位", text:"固定 6 成" }]
+    rules:[{ section:"仓位档位", text:"固定 60%" }]
   }], book: { enabled:true } }));
 function Panel() {
   const [open, toggle] = React.useState(true);
@@ -38,13 +38,14 @@ createRoot(document.getElementById("root")).render(React.createElement(Panel));
 </script></html>`;
 
 const dates = ["2026-12-01","2026-12-02","2026-12-03"];
+// reason 故意留着 2026-12-25 之前存下的写法（「6 成」）：页面读到时换成百分比
 function response(date = dates[2]) {
-  const side = { version:1, asOf:dates[2], start:dates[0], source:"首存 v1 · 按当时最新行情生成", metrics:{gain:0.4,drawdown:0.8}, reason:"仓位上限 6 成", screening:[] };
+  const side = { version:1, asOf:dates[2], start:dates[0], source:"留存 v1 · 按当时最新行情生成", metrics:{gain:0.4,drawdown:0.8}, reason:"仓位上限 6 成", screening:[] };
   const row = { code:"000001", name:"样例甲", left:"买入 · 开盘 · 100 股", right:"未成交 · 持股名额已满", different:true };
   const count = dates.indexOf(date)+1;
   return { date, dates, start:dates[0], count, warnings:[], left:side, right:{...side,metrics:{gain:0.2,drawdown:0.6}},
     comparedTrades:count, comparedPlans:count, changes:dates.slice(0,count).map(d=>({date:d,trades:1,candidates:1})),
-    first:{date:dates[0],scope:"当日模拟流水",row}, prior:{note:"按首存计划核对",rows:[row]},
+    first:{date:dates[0],scope:"当日模拟流水",row}, prior:{note:"按当时留存的计划核对",rows:[row]},
     trades:[row], candidates:[
       {...row,code:"000002",name:"共同样例",left:"第 1 位",right:"第 1 位",different:false},
       {...row,code:"000003",name:"单边样例",left:"第 2 位",right:null},
@@ -87,6 +88,8 @@ test("双账对照可切换日期和模式，回原账时带选中日期，窄�
     const panel = page.getByRole("region",{name:"多模式持续验证"});
     await panel.getByText(/按名额等分/).waitFor();
     await panel.getByText("其中 1 只处理不同").waitFor();
+    await panel.getByText("仓位上限 60%").first().waitFor();
+    assert.equal(await panel.getByText(/\d ?成(?!交|本)/).count(), 0, "旧存档里的「几成」读出来换成百分比");
     for (const width of [1400, 390, 320]) {
       await page.setViewportSize({width,height:900});
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "页面越界 "+width);

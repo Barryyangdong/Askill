@@ -13,8 +13,9 @@
  */
 import { ServiceError, fetchEndpoint, type ServiceContext } from "../../service.ts";
 import { failedNote } from "../schedule.ts";
+import { fetchBehind } from "./behind.ts";
 import { roundTo } from "./history.ts";
-import { gradeOf, rolesOf, strongestThemes } from "./theme_calc.ts";
+import { gradeOf, isWideTheme, rolesOf, STRONG_MIN_LIMIT_UPS, strongestThemes } from "./theme_calc.ts";
 import { latestUniverse, resultOf, type RankResult, type ThemeDef, type Universe } from "./theme_universe.ts";
 import { watchConfig } from "./watch_config.ts";
 import { appendFrame, framesOf, type ReplayFrame, type ReplayThemeRow } from "./watch_replay.ts";
@@ -70,7 +71,8 @@ export function rebuildFrames(inp: BackfillInput, cfg: Awaited<ReturnType<typeof
     const tags = new Map<string, { tag: string; limit_up: number; highest: number }>();
     for (const s of up) for (const tag of s.tags) { const g = tags.get(tag) ?? { tag, limit_up: 0, highest: 0 }; g.limit_up++; g.highest = Math.max(g.highest, s.boards); tags.set(tag, g); }
     const flows = rows.filter((r) => r.level === 2 && r.net !== null).map((r) => ({ code: r.code, name: r.def.name, net_yuan: r.net! }));
-    const main = rows.filter((r) => r.level === 2 && r.limit_up > 0).sort((a, b) => b.grade - a.grade || b.limit_up - a.limit_up || a.code.localeCompare(b.code)).slice(0, 6);
+    const shown = rows.filter((r) => !isWideTheme(r.def.name, cfg.grades));
+    const main = shown.filter((r) => r.level === 2 && r.limit_up > 0).sort((a, b) => b.grade - a.grade || b.limit_up - a.limit_up || a.code.localeCompare(b.code)).slice(0, 6);
     return {
       t: hm, at: inp.builtAt, rebuilt: true, approx,
       indices: INDICES.map((i) => { const ser = inp.indices.get(i.symbol)?.minute; const p = ser ? at(ser.points, hm) : null; const prev = ser?.prev_close ?? null;
@@ -80,7 +82,7 @@ export function rebuildFrames(inp: BackfillInput, cfg: Awaited<ReturnType<typeof
       ranks: null,
       flow: flows.length ? { net_in: flows.filter((f) => f.net_yuan > 0).sort((a, b) => b.net_yuan - a.net_yuan).slice(0, 10), net_out: flows.filter((f) => f.net_yuan < 0).sort((a, b) => a.net_yuan - b.net_yuan).slice(0, 10) } : null,
       gate: null,
-      vane: { strongest: strongestThemes(rows, cfg.vane.strongest_top).map((x) => row(x.theme)), divergent: [] },
+      vane: { strongest: strongestThemes(shown, cfg.vane.strongest_top, STRONG_MIN_LIMIT_UPS).map((x) => row(x.theme)), divergent: [] },
       dragon: main.map((r) => {
         const roles = rolesOf(r.mine.map((s) => ({ code: s.code, pct: null, zt: true, boards: s.boards, first_seal: s.first_seal, recent: 0, amount: null })), cfg.roles.recent_days);
         return { code: r.code, name: r.def.name, limit_up: r.limit_up, leaders: r.mine.flatMap((s) => { const ro = roles.get(s.code)!; return ro.roles.length ? [{ code: s.code, name: s.name, roles: ro.roles, boards: s.boards, pct: null }] : []; }) };
@@ -159,3 +161,26 @@ export async function replayBackfill(ctx: ServiceContext, body: Record<string, u
   for (const f of frames) if (appendFrame(ctx.dataRoot, day, f, cfg.replay.keep_days)) written++;
   return { date: day, written, kept: before, themes: themes.length, limit_ups: stocks.length, notes: [...notes, "回填的帧是近似的，每帧的 approx 里写了哪些读数怎么来的；已经有帧的分钟没有覆盖"] };
 }
+
+/** 页面拿到的:`pending` = 正在后台回填,过一会儿再要一次就有结果 */
+export type BackfillAnswer = { pending: true; note: string } | ({ pending: false } & BackfillResult);
+export const BACKFILL_KEEP_MS = 10 * 60_000;
+const finished = new Map<string, { at: number; result: BackfillResult }>();
+
+/**
+ * 页面点「回填」:要逐批取几百个题材的分钟线,约一分钟,请求不等它 —— 在后台做(排在页面自己的取数后面),马上回「正在回填」;
+ * 再来问:做完了回结果(留 10 分钟),没成回原因(一分钟内不重试)。同一天同时只做一份,点几次也是这一份。
+ */
+export async function replayBackfillAct(ctx: ServiceContext, body: Record<string, unknown>, deps: BackfillDeps = {}): Promise<BackfillAnswer> {
+  if (body.action !== "backfill") throw new ServiceError("bad_request", "action 只能是 backfill");
+  if (body.date !== undefined && (typeof body.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(body.date))) throw new ServiceError("bad_request", "date 要写成 YYYY-MM-DD");
+  const key = `replay-backfill|${ctx.dataRoot}|${body.date ?? "latest"}`;
+  for (const [k, v] of finished) if (Date.now() - v.at >= BACKFILL_KEEP_MS) finished.delete(k);
+  const done = finished.get(key);
+  if (done) return { pending: false, ...done.result };
+  const got = fetchBehind(key, async () => { finished.set(key, { at: Date.now(), result: await replayBackfill(ctx, body, new AbortController().signal, deps) }); });
+  if (!got.pending) throw new ServiceError("fetch_failed", got.reason);
+  return { pending: true, note: "正在后台回填，大约一分钟，过一会儿再看" };
+}
+/** 测试用 */
+export function resetBackfill(): void { finished.clear(); }

@@ -33,6 +33,24 @@ test("progress is scoped by data root and request, contains only actual executio
   assert.equal((await readChatProgress(a, id))?.phase, "complete");
 });
 
+test("进度带上正在调的工具名：只在调工具时有，等模型时去掉；别的进程也读得到；形状不对的名字不收", async (t) => {
+  const root = tmpRoot(t);
+  const id = randomUUID();
+  const update = await beginChatProgress(root, id);
+  update("tool", "market_lookup");
+  assert.deepEqual(await readChatProgress(root, id), { phase: "tool", completed: 0, tool: "market_lookup" });
+  update("waiting");
+  assert.deepEqual(await readChatProgress(root, id), { phase: "waiting", completed: 1 }, "回到等模型时不留着上一个工具名");
+  update("tool", "<script>alert(1)</script>");
+  assert.deepEqual(await readChatProgress(root, id), { phase: "tool", completed: 1 }, "名字会原样回给页面，只收小写字母、数字、下划线");
+  update("waiting");
+  update("tool", "search_web");
+  await new Promise((r) => setTimeout(r, 500));
+  resetChatProgressForTest(); // 换成「另一个进程」:只能从共享存储读
+  assert.deepEqual(await readChatProgress(root, id), { phase: "tool", completed: 2, tool: "search_web" });
+  await update("complete");
+});
+
 test("another process reads the progress from shared storage; frequent updates are throttled, the end state always lands", async (t) => {
   const root = tmpRoot(t);
   const id = randomUUID();

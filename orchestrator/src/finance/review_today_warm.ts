@@ -15,6 +15,7 @@
  * - 20:00 以后、开盘前、休市日:不算。今天还有没齐的块,由往日补数在夜里接着补。
  * - 取数都走原来的端点缓存(prefer_cache):源站请求数跟端点自己的缓存期走,不随打开次数增长;
  *   逐日取数的那几块(炸板池、异动、分时……,页面直接按端点取)常备每 5 分钟最多刷新一次快照,页面来取时总有现成的。
+ * - 哪一块没算出来(取数出错,或到了定稿时刻还没齐)、为什么,记在 `review-today/status.json`,新出现的打一行日志。
  * - 只在独立的后台进程里跑(workerOnly),且只跑一份(内核锁 review-today.owner);API 进程看到锁在别人手里才读常备区。
  *
  * 内存:常驻的后台进程里只多一个定时器和盘中两屏的临时结果(一屏几百 KB,算完即丢);收盘后的大整理都在子进程里。
@@ -24,10 +25,10 @@ import { tryAcquireOwnershipIn } from "../process_ownership.ts";
 import { fetchEndpoint, pageQuery, type PageResult, type ServiceContext } from "../service.ts";
 import { runView } from "../views.ts";
 import { inHeavySlot } from "./heavy_slot.ts";
-import { archivedComplete, daySettled, PARTIAL_TODAY_MS, readArchive, settleHmOf } from "./review_archive.ts";
+import { archivedComplete, daySettled, errorLine, noteFailures, PARTIAL_TODAY_MS, readArchive, settleHmOf, whyIncomplete } from "./review_archive.ts";
 import { LIVE_MODE, liveKey, PAGE_LIVE_IDS } from "./review_page_store.ts";
-import { archiveSlot, dayArchived, dayTasks, PREPARE_HEAP_MB, PREPARE_TIMEOUT_FLOOR_MS, runDayInChild } from "./review_prepare.ts";
-import { markTodayLocal, pruneToday, readTodayFile, setTodayBusy, TODAY_END_HM, TODAY_START_HM, todayOwnerFile, writeToday } from "./review_today.ts";
+import { archiveSlot, blockName, dayArchived, dayTasks, failedFetch, slowCtx, PREPARE_HEAP_MB, runDayInChild } from "./review_prepare.ts";
+import { markTodayLocal, pruneToday, readTodayFile, setTodayBusy, TODAY_END_HM, TODAY_START_HM, todayOwnerFile, todayStatusFile, writeToday } from "./review_today.ts";
 import { inTodayRound, probesHold, traceBlock } from "./shortline/day_inputs.ts";
 import { clockOf, fetchTodayCalendar } from "./shortline/intraday.ts";
 import { STRUCTURE_ARCHIVE_ID } from "./shortline/structure.ts";
@@ -94,11 +95,18 @@ export function warmTodayRound(ctx: ServiceContext, day: string, signal: AbortSi
 }
 
 async function todayRound(ctx: ServiceContext, day: string, signal: AbortSignal, deps: TodayDeps): Promise<boolean> {
-  const slow: ServiceContext = { ...ctx, fetchTimeoutFloorMs: Math.max(ctx.fetchTimeoutFloorMs ?? 0, PREPARE_TIMEOUT_FLOOR_MS) };
+  const failed: { block: string; why: string }[] = [];
+  const note = (block: string, why: string) => { failed.push({ block, why }); };
+  try { await todayBlocks(ctx, day, signal, deps, note); } finally { noteFailures(todayStatusFile(ctx.dataRoot), day, failed, "review-today", deps.now?.()); }
+  return !signal.aborted && dayArchived(ctx, day);
+}
+
+async function todayBlocks(ctx: ServiceContext, day: string, signal: AbortSignal, deps: TodayDeps, note: (block: string, why: string) => void): Promise<void> {
+  const slow = slowCtx(ctx);
   const page = deps.page ?? pageQuery, fetch = deps.fetch ?? fetchEndpoint, view = deps.view ?? runView;
   const now = deps.now ?? (() => new Date());
   for (const t of dayTasks()) {
-    if (signal.aborted) return false;
+    if (signal.aborted) return;
     const slot = archiveSlot(t, day);
     if (slot) {
       if (archivedComplete(ctx, slot.id, slot.query)) continue;
@@ -110,7 +118,12 @@ async function todayRound(ctx: ServiceContext, day: string, signal: AbortSignal,
       let result: unknown, probes: unknown[] | undefined;
       if (t.kind === "page") result = await page(slow, { query: t.query, blockArgs: Object.fromEntries(t.ids.map((id) => [id, { date: day }])), signal });
       else if (t.kind === "dayPage") result = await page(slow, { query: t.query, day, signal });
-      else if (t.kind === "fetch") { await fetch(slow, { endpoint: t.endpoint, args: t.args(day), consistency: { mode: "prefer_cache", max_age_ms: TODAY_FETCH_REFRESH_MS }, signal }); continue; }
+      else if (t.kind === "fetch") {
+        const why = failedFetch(await fetch(slow, { endpoint: t.endpoint, args: t.args(day), consistency: { mode: "prefer_cache", max_age_ms: TODAY_FETCH_REFRESH_MS }, signal }));
+        // 傍晚以前没取到多半是源站还没发布,不算失败
+        if (why && daySettled(day, now())) note(blockName(t), why);
+        continue;
+      }
       else if (slot && TRACED_VIEWS.has(t.id) && !daySettled(day, now(), settleHmOf(slot.id))) {
         // 定稿前:上一轮记下的输入(往日的文件、今天的取数内容)都没变就不重算,常备区那份续上时间
         const prev = readTodayFile(ctx, slot.id, slot.query);
@@ -119,13 +132,16 @@ async function todayRound(ctx: ServiceContext, day: string, signal: AbortSignal,
       }
       else result = await view(slow, t.id, { ...t.query, date: day }, signal);
       // 定稿进仓的那份(带定稿标记)不必再放常备区;其余的(包括整屏查询解析出的日子不是今天的 —— 不会命中,也无害)写进去
-      if (slot && !(result && typeof result === "object" && (result as { archive_final?: unknown }).archive_final === true)) writeToday(ctx, slot.id, slot.query, result, now().getTime(), probes);
+      if (slot && !(result && typeof result === "object" && (result as { archive_final?: unknown }).archive_final === true)) {
+        writeToday(ctx, slot.id, slot.query, result, now().getTime(), probes);
+        if (daySettled(day, now(), settleHmOf(slot.id))) note(blockName(t), whyIncomplete(result));
+      }
     } catch (e) {
       if (signal.aborted) throw e;
       // 这一块没取到:不挡别的块,下一轮再试(常备区里上一轮的那份留着)
+      note(blockName(t), errorLine(e));
     }
   }
-  return dayArchived(ctx, day);
 }
 
 /** 输入核对过没变、沿用上一轮结果时,「取于几点」写成这次核对的时刻:数字没变,但这一刻刚确认过仍是最新的 */
@@ -188,7 +204,7 @@ registerBackgroundService("finance-review-today", (ctx) => {
   const loop = async () => {
     if (closed) return;
     let next = TODAY_IDLE_MS;
-    try { next = await todayOnce(ctx, controller.signal); }
+    try { next = await todayOnce(ctx, controller.signal); told = false; }
     catch (e) { if (!closed && !told) { console.error(`[review-today] 今天的复盘常备这一轮没算完:${e instanceof Error ? e.message.slice(0, 120) : String(e)}`); told = true; } }
     if (!closed) { timer = setTimeout(() => void loop(), next); timer.unref(); }
   };

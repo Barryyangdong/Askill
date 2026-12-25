@@ -6,7 +6,7 @@ import type test from "node:test";
 import { fileURLToPath } from "node:url";
 import type { DailyBar } from "../../src/finance/contract/stock.ts";
 import type { JournalEntry } from "../../src/finance/mentor_journal.ts";
-import type { MentorPersona } from "../../src/finance/mentor_persona.ts";
+import { stockSteps, type MentorPersona } from "../../src/finance/mentor_persona.ts";
 import type { StockFactsDeps } from "../../src/finance/mentor_stock_facts.ts";
 import type { readMentorViewFrames, ViewFrame } from "../../src/finance/mentor_view_frames.ts";
 import type { lightChatTurn } from "../../src/light_chat.ts";
@@ -47,10 +47,10 @@ export const journalDraft = (persona: MentorPersona, extra: Record<string, unkno
   ...extra,
 });
 
-/** 能过校验、口气干净的看票稿 */
+/** 能过校验、口气干净的看票稿：只判看票本身的那几步（看大盘、看自己仓位的步骤不在看票里判） */
 export const stockDraft = (persona: MentorPersona) => ({
-  line: "位置不低了，先看承接再说。",
-  eyes: persona.look.order.slice(0, 2).map(o => ({ step: o.step, see: "最近几天一直在收涨。", say: "走得顺，但没人带队。", ok: "存疑" })),
+  line: "位置不低了，先看承接再说。", role: "跟风的后排",
+  eyes: stockSteps(persona).slice(0, 2).map(o => ({ step: o.step, see: "最近几天一直在收涨。", say: "走得顺，但没人带队。", ok: "存疑" })),
   modes: [{ modeId: persona.modes[0]!.id, fit: "差一步", why: "还缺一个确认的信号。" }],
   want: "明天开盘有人接，量能跟得上，我才认。",
   drop: "开盘没人接、往下走，就不看了。",

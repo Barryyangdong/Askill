@@ -53,7 +53,7 @@ test("涨停次日跟踪允许直接核对历史题材与板位，名单缺失�
   };
   const text = render(archive);
   assert.match(text, /带到专属盯盘/);
-  assert.match(text, /复盘日 2026-12-10.*题材或板位.*涨停 1 只.*无需先保存.*查看次日结果/);
+  assert.match(text, /复盘日 2026-12-10.*题材或板位.*涨停 1 只.*不用先保存.*查看次日结果/);
   assert.match(text, /甲 000001 2 板.*观察理由.*锁定.*09:15 前.*09:15 起.*保存名单和理由/);
   assert.match(text, /题材新增涨停/);
   assert.doesNotMatch(render(archive, level.id), /题材新增涨停/);
@@ -68,6 +68,15 @@ test("涨停次日跟踪允许直接核对历史题材与板位，名单缺失�
   const managed = render(archive, custom.id, custom);
   assert.match(managed, /自建名单 · 1 只.*自建题材请先保存/);
   assert.doesNotMatch(managed, /未涨停样本|查看次日结果/);
+  // 一屏一个主按钮：下一交易日收了盘，「查看次日结果」是主按钮；还没收盘，「保存名单和理由」才是
+  const solid = (d: string) => {
+    const client = r.queryClient();
+    client.setQueryData(["shortline_cohorts", d], { ...archive, date: d });
+    const html = r.html(ReviewGroups, { day: d, prior() {} }, { client });
+    return [...html.matchAll(/<button[^>]*class="co-button"[^>]*>(.*?)<\/button>/g)].map(m => textOf(m[1]!));
+  };
+  assert.deepEqual(solid(day), ["查看次日结果"]);
+  assert.deepEqual(solid("2999-12-31"), ["保存名单和理由"]);
 }));
 
 test("已保存的名单和理由不被后来的题材更新覆盖，等待次日定稿时保留核对入口", () => withRenderer(async r => {

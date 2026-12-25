@@ -333,7 +333,7 @@ test("新建可快速套入整条战法，也能自行设置。已有版本可�
   });
 });
 
-test("摘要随草稿更新，严格成交说明和探索口径分开，预设原件不变", () => {
+test("摘要随草稿更新，严格执行说明和探索口径分开，预设原件不变", () => {
   const original = { ...TACTIC, exits: [{ type: "board_break", when: "same_day" }] } as TacticAst;
   const f = astToForm(original);
   f.rank.top = "2";
@@ -400,5 +400,15 @@ test("时刻类指标：显示和输入都是 09:25，限在交易时段；存�
     const list = textOf(r.html(() => createElement("div", null, createElement(IndicatorList, { indicators: intra, layer: "intraday", q: "当前", onPick: () => undefined })), {}));
     assert.match(list, /当前时间 时刻/);
     assert.doesNotMatch(list, /HHMM/);
+  });
+});
+
+test("战法回测的默认区间是近 12 个月，和清单上系统回测的区间一样长；没记过设置时读到的就是它", async () => {
+  const { withRenderer } = await import("./helpers/render.ts");
+  await withRenderer(async (r) => {
+    const { DEFAULT_RUN_SETTINGS } = await r.load("/src/verticals/finance/lib/tactics.ts");
+    assert.deepEqual(DEFAULT_RUN_SETTINGS.range, { months: 12 });
+    const { readTacticSettings } = await r.load("/src/verticals/finance/tactics/tacticSubmission.ts");
+    assert.deepEqual(readTacticSettings().range, { months: 12 });
   });
 });

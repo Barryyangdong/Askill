@@ -2,7 +2,10 @@
 
 东财数据中心是主用；东财没取到（出错或当天还没有）时用深交所、上交所的交易公开信息顶上（sources/exchange.py）：
 2026-12-09 至 12-15 五个交易日逐只核对过，沪深上榜股票、每只的上榜条数和成交额与东财一致（东财多出的只有可转债）。
-交易所名单只有上榜名单、原因和个股成交额，席位明细、买卖额、涨跌幅写缺，不拿别家补；不含北交所。"""
+交易所名单只有上榜名单、原因和个股成交额，席位明细、买卖额、涨跌幅写缺，不拿别家补；不含北交所。
+
+每只股票的席位按对照表（sources/dragon_seats.py）分成游资、量化、拉萨天团、机构、北向和没有标签的营业部六组，
+买卖前五全部保留；席位明细齐不齐按金额和汇总对账（_reconciled），不按家数。"""
 import math
 import re
 from collections import Counter, defaultdict
@@ -13,6 +16,7 @@ from requests import RequestException
 from common import TZ_SH
 from sources import exchange
 from sources._http import DataNotAvailable, em_json, last_raw_ref, note_source
+from sources.dragon_seats import GROUPS, INVESTOR_ROWS, SEATS_VERSION, catalog, classify
 from sources.eastmoney import DATACENTER_URL
 from sources.mappers import ev, out
 from sources.shortline import review_day
@@ -29,64 +33,8 @@ _PAGE_SIZE = 500
 # 2026-12-14 17:31 上交所还差两只 *ST 的十日偏离榜）。
 _SETTLE = time(18, 30)
 _EXCHANGES = (("SH", "上交所"), ("SZ", "深交所"))
-# 行的格式版本：编排器见到旧版本的快照会重取。2 = 游资标签换新名录；3 = 行里加了个股成交额 amount、候补来源 via。
-LABELS_VERSION = 3
-# 营业部全称匹配。Tushare 游资名录公开示例，属于来源标签，不是交易所披露的账户身份。
-# https://tushare.pro/document/2?doc_id=311
-_HOT_LABELS = {
-    "中国银河证券股份有限公司大连黄河路证券营业部": "陈小群",
-    "中国银河证券股份有限公司大连金马路证券营业部": "陈小群",
-    "华鑫证券有限责任公司上海分公司": "量化打板",
-    "华创证券有限责任公司上海第二分公司": "量化打板",
-    "华泰证券股份有限公司总部": "量化基金",
-    "中国国际金融股份有限公司上海分公司": "量化基金",
-    "中国国际金融股份有限公司上海黄浦区湖滨路证券营业部": "量化基金",
-    "中国中金财富证券有限公司北京宋庄路证券营业部": "量化基金",
-    "东北证券股份有限公司绍兴金柯桥大道证券营业部": "量化基金",
-    "长江证券股份有限公司佛山普澜二路证券营业部": "佛山系",
-    "光大证券股份有限公司佛山绿景路证券营业部": "佛山系",
-    "光大证券股份有限公司佛山季华六路证券营业部": "佛山系",
-    "财通证券股份有限公司杭州上塘路证券营业部": "上塘路",
-    "中信证券股份有限公司上海溧阳路证券营业部": "上海溧阳路",
-    "中信证券股份有限公司上海虹口区溧阳路证券营业部": "上海溧阳路",
-    "国泰海通证券股份有限公司南京太平南路证券营业部": "作手新一",
-    "国盛证券股份有限公司宁波桑田路证券营业部": "宁波桑田路",
-    "中信证券股份有限公司西安朱雀大街证券营业部": "方新侠",
-    "国泰海通证券股份有限公司上海长宁区江苏路证券营业部": "章盟主",
-    "国泰海通证券股份有限公司长宁区江苏路证券营业部": "章盟主",
-    "东方证券股份有限公司上海浦东新区源深路证券营业部": "小鳄鱼",
-    "国泰海通证券股份有限公司上海静安区新闸路证券营业部": "上海超短帮",
-    "华鑫证券有限责任公司杭州飞云江路证券营业部": "飞云江路",
-    "华鑫证券有限责任公司杭州隐秀路证券营业部": "隐秀路",
-    "申万宏源证券有限公司上海闵行区东川路证券营业部": "上海超短帮",
-    "东方证券股份有限公司无锡新生路证券营业部": "上海超短帮",
-    "东方证券股份有限公司上海浦东新区银城中路证券营业部": "上海超短帮",
-    "中国银河证券股份有限公司绍兴证券营业部": "赵老哥",
-    "浙商证券股份有限公司绍兴分公司": "赵老哥",
-    "东吴证券股份有限公司苏州西北街证券营业部": "苏州帮",
-    "招商证券股份有限公司深圳蛇口工业三路证券营业部": "乔帮主",
-    "华泰证券股份有限公司天津东丽开发区二纬路证券营业部": "交易猿",
-    "申港证券股份有限公司浙江分公司": "余哥",
-    "甬兴证券有限公司青岛同安路证券营业部": "余哥",
-    "东莞证券股份有限公司厦门分公司": "首板挖掘",
-    "东莞证券股份有限公司四川分公司": "苏南帮",
-    "东亚前海证券有限责任公司深圳分公司": "粉葛",
-    "中国银河证券股份有限公司宜昌新世纪证券营业部": "瑞鹤仙",
-    "东莞证券股份有限公司南京分公司": "玉兰路",
-    "华泰证券股份有限公司北京月坛南街证券营业部": "独股一剑",
-    "华泰证券股份有限公司北京雍和宫证券营业部": "牛散唐汉若",
-    "平安证券股份有限公司深圳金田路证券营业部": "欢乐海岸",
-    "招商证券股份有限公司深圳深南东路证券营业部": "招商深南东",
-    "东亚前海证券有限责任公司上海分公司": "思明南路",
-    "广发证券股份有限公司荣成石岛证券营业部": "山东帮",
-    "东方证券股份有限公司厦门仙岳路证券营业部": "山东帮",
-    "甬兴证券有限公司宁波和源路证券营业部": "宁波和源路",
-    "东方财富证券股份有限公司拉萨团结路第二证券营业部": "T王",
-    "东方财富证券股份有限公司拉萨团结路第一证券营业部": "T王",
-    "东方财富证券股份有限公司拉萨东环路第二证券营业部": "T王",
-    "东方财富证券股份有限公司拉萨东环路第一证券营业部": "T王",
-    "东方财富证券股份有限公司山南香曲东路证券营业部": "T王",
-}
+# 行的格式版本：编排器见到旧版本的快照会重取。跟着席位对照表走（dragon_seats.py 的 SEATS_VERSION）。
+LABELS_VERSION = SEATS_VERSION
 
 
 def _report(kind: str, day: str) -> list[dict]:
@@ -120,6 +68,21 @@ def _report(kind: str, day: str) -> list[dict]:
     return records
 
 
+def _seat_tables(day: str) -> tuple[list[dict], list[dict], str]:
+    """买入、卖出两张席位表和没取到的说明。东财偶尔单张表超时，失败的那张再取一次；还缺就两张都不给：
+    只有一边的席位对不上账，还会把「没有游资」「没有机构」说错（2026-12-25 实测：缺买方表时 59 只里只剩 6 只认得出游资，实际 15 只）。"""
+    tables = []
+    for kind, label in (("buy", "买入"), ("sell", "卖出")):
+        for last in (False, True):
+            try:
+                tables.append(_report(kind, day))
+                break
+            except (RequestException, RuntimeError, ValueError):
+                if last:
+                    return [], [], f"{label}席位表暂未取得"
+    return tables[0], tables[1], ""
+
+
 def _num(value):
     return value if type(value) in (int, float) and math.isfinite(value) else None
 
@@ -148,8 +111,56 @@ def _group(seats: list[dict], complete: bool) -> dict:
     return {**_amounts(*(sum_field(key) for key in ("buy", "sell", "net"))), "seats": seats}
 
 
+def _empty_groups() -> dict:
+    return {group: _group([], False) for group in GROUPS}
+
+
+def _reconciled(disclosure: dict, seats: list[dict]) -> bool:
+    """席位明细齐不齐，看钱对不对得上：并集去重后的买入额、卖出额分别加起来，要等于汇总表这条披露的买入额、卖出额
+    （相差不超过 1 元）。不看家数：交易所本来就可能只披露三四家（那一侧只有这几家成交），明细没补齐时则一定对不上。
+    2026-11-12 至 12-24 共 31 个交易日 2485 条营业部披露逐条核过，全部对得上，其中 4 条不满五家。
+    汇总是整百元的，每家再多容 50 元：2024-01-25 至 02-21 科创板的汇总是各家先按百元取整再相加的，席位一家不缺也差几十到二百来元；
+    真缺一家席位差的是几千元以上。"""
+    for key, field in (("BUY", "buy"), ("SELL", "sell")):
+        target = _num(disclosure.get(f"BILLBOARD_{key}_AMT"))
+        if target is None or any(seat[field] is None for seat in seats):
+            return False
+        if abs(sum(seat[field] for seat in seats) - target) > (50 * len(seats) if target and target % 100 == 0 else 1):
+            return False
+    return bool(seats)
+
+
+def _merge_shanghai(seats: list[dict]) -> list[dict]:
+    """上交所的买方榜只给买入额、卖方榜只给卖出额：同一家营业部两边都上榜时源站给成两条，这里并成一条，买入、卖出、净额都有
+    （2026-11-12 至 12-24 有 1920 次，沪股通专用、国泰海通总部最多）。「机构专用」没有编号，分不清是不是同一家，不并。
+    深交所、北交所两张榜给的是同一组买卖额，按整条去重时已经合上。"""
+    def one_sided(seat: dict, side: str, missing: str) -> bool:
+        return seat["side"] == side and seat["kind"] != "institution" and seat["net"] is not None and not seat[missing]
+
+    sold = {(seat["code"], seat["seat"]): seat for seat in seats if one_sided(seat, "sell", "buy")}
+    for seat in seats:
+        other = sold.pop((seat["code"], seat["seat"]), None) if one_sided(seat, "buy", "sell") else None
+        if other:
+            seat.update(side="both", sell=other["sell"], net=round(seat["buy"] - other["sell"], 2))
+            other["side"] = "merged"
+    return [seat for seat in seats if seat["side"] != "merged"]
+
+
+def _hide_undisclosed(seats: list[dict]) -> None:
+    """只在一边上榜的沪市席位，另一边的金额交易所没有公布（不是 0）：合计算完之后写成缺。"""
+    for seat in seats:
+        if seat["side"] in ("buy", "sell") and seat["net"] is not None:
+            seat["sell" if seat["side"] == "buy" else "buy"] = None
+
+
 def combine_dragon(total: list[dict], buys: list[dict], sells: list[dict]) -> list[dict]:
-    """每只股票选一个披露事件，买卖榜重合的席位以多重集并集去重。"""
+    """每只股票选一个披露事件，买卖榜重合的席位以多重集并集去重（沪市按营业部并成一条），再按席位对照表分到各类。
+
+    每行的席位情况 seat_state：
+    - ok：营业部明细和汇总对得上，各类合计可用（seat_complete 为真）；
+    - incomplete：有明细但和汇总对不上（当天还没补齐，或源站的明细有毛病），各类合计不算；
+    - by_investor：这条披露按投资者类别给合计（自然人、机构、沪深股通……，严重异常波动等多日榜），没有营业部席位；
+    - none：没有明细（席位表没取到，或用的交易所原文）。"""
     events = defaultdict(list)
     for disclosure in total:
         code = str(disclosure.get("SECUCODE") or "")
@@ -174,26 +185,40 @@ def combine_dragon(total: list[dict], buys: list[dict], sells: list[dict]) -> li
             entry[1] == 1, _num(entry[0].get("BILLBOARD_DEAL_AMT")) or 0, str(entry[0].get("TRADE_ID")),
         ))
         buy_seats, sell_seats = sides[(code, str(disclosure.get("TRADE_ID")))]
-        complete = sum(buy_seats.values()) == 5 and sum(sell_seats.values()) == 5
-        hot: list[dict] = []
-        inst: list[dict] = []
-        for (_, label, buy, sell, net), multiplicity in (buy_seats | sell_seats).items():
-            alias = _HOT_LABELS.get(label)
-            if label != "机构专用" and alias is None:
+        seats: list[dict] = []
+        by_investor = False
+        for identity in buy_seats | sell_seats:
+            seat_code, label, buy, sell, net = identity
+            label = str(label or "")
+            if label in INVESTOR_ROWS:
+                by_investor = True
                 continue
             # 对手侧缺值只有在东方财富提供的 NET 验证等式成立时才按 0 处理。
             buy, sell, net = _num(buy), _num(sell), _num(net)
             if net is not None and (buy is not None or sell is not None) and math.isclose((buy or 0) - (sell or 0), net, rel_tol=0, abs_tol=0.02):
                 buy, sell = buy or 0, sell or 0
-            target = inst if alias is None else hot
-            target.extend({"name": alias or label, "seat": label, "buy": buy, "sell": sell, "net": net} for _ in range(multiplicity))
+            kind, name = classify(seat_code, label)
+            # 同一家、金额也一样的行在买榜出现 b 次、卖榜出现 s 次：两边都有的算 min(b, s) 家，多出来的只在多的那一边
+            in_buy, in_sell = buy_seats[identity], sell_seats[identity]
+            where = ["both"] * min(in_buy, in_sell) + ["buy" if in_buy > in_sell else "sell"] * abs(in_buy - in_sell)
+            seats.extend({"name": name, "seat": label, "code": str(seat_code or ""), "kind": kind, "side": side,
+                          "buy": buy, "sell": sell, "net": net} for side in where)
+        shanghai = code.endswith(".SH")
+        if shanghai:
+            seats = _merge_shanghai(seats)
+        complete = not by_investor and _reconciled(disclosure, seats)
+        state = "by_investor" if by_investor else "ok" if complete else "incomplete" if seats else "none"
+        groups = {group: _group([{key: value for key, value in seat.items() if key != "kind"} for seat in seats if seat["kind"] == group], complete)
+                  for group in GROUPS}
+        if shanghai:
+            for group in groups.values():
+                _hide_undisclosed(group["seats"])
         result.append({
             "symbol": code.split(".")[0], "board": code.split(".")[1],
             "name": str(disclosure.get("SECURITY_NAME_ABBR") or ""), "pct": _num(disclosure.get("CHANGE_RATE")),
             "span": span, "reason": reason, "amount": _num(disclosure.get("ACCUM_AMOUNT")),
             "total": _amounts(*(_num(disclosure.get("BILLBOARD_" + key + "_AMT")) for key in ("BUY", "SELL", "NET"))),
-            "hot": _group(hot, complete), "institution": _group(inst, complete),
-            "seat_complete": complete, "_raw": disclosure.get("_raw"),
+            **groups, "seat_complete": complete, "seat_state": state, "_raw": disclosure.get("_raw"),
         })
     return sorted(result, key=lambda row: -(row["total"]["net"] or 0))
 
@@ -213,20 +238,14 @@ def review_dragon(day: str | None = None) -> dict:
         note_source("em_datacenter", "dragon", "not_available", "东财这一天还没有龙虎榜")
         return _from_exchanges(day, None, waiting)
     note_source("em_datacenter", "dragon", "ok")
-    gaps = []
-    seats = []
-    for kind, label in (("buy", "买入"), ("sell", "卖出")):
-        try:
-            seats.append(_report(kind, day))
-        except (RequestException, RuntimeError, ValueError):
-            seats.append([])
-            gaps.append(f"{label}席位表暂未取得")
-    rows = combine_dragon(total, *seats)
+    buys, sells, missing = _seat_tables(day)
+    rows = combine_dragon(total, buys, sells)
     if not rows:
         raise DataNotAvailable("该日暂未取得可核验的 A 股龙虎榜")
     later = dragon_gaps(day, rows, now)
     # 缺的只有「还没公布」(席位表都取到了)、又还没到 18:30:到点就齐,不是源站坏了
-    return {"date": day, "rows": rows, "gaps": gaps + later, **({"not_yet": True} if later and not gaps and waiting else {})}
+    return {"date": day, "rows": rows, "gaps": ([missing] if missing else []) + later, **({"seats_missing": True} if missing else {}),
+            **({"not_yet": True} if later and not missing and waiting else {})}
 
 
 def exchange_rows(disclosures: list[dict]) -> list[dict]:
@@ -242,8 +261,8 @@ def exchange_rows(disclosures: list[dict]) -> list[dict]:
         rows.append({
             "symbol": symbol, "board": board, "name": best["name"], "pct": None,
             "span": _span(best["reason"]), "reason": best["reason"], "amount": best["amount"],
-            "total": _amounts(None, None, None), "hot": _group([], False), "institution": _group([], False),
-            "seat_complete": False, "_raw": best["_raw"],
+            "total": _amounts(None, None, None), **_empty_groups(),
+            "seat_complete": False, "seat_state": "none", "_raw": best["_raw"],
         })
     return sorted(rows, key=lambda row: -(row["amount"] or 0))
 
@@ -273,11 +292,12 @@ def dragon_waiting(day: str, now: datetime) -> bool:
 
 def dragon_gaps(day: str, rows: list[dict], now: datetime) -> list[str]:
     """这张榜还缺什么：沪市或深市一只都没有 = 那个交易所还没公布（每个交易日两市都有上榜，只有半张榜就不能当全天的）；
-    北交所上榜少，没有不算缺。席位明细少于五家：当天出全之前多半是明细还没补齐；出全之后就是交易所本来只披露了这几家
-    （2026-11-30 603398 只有三家买方），不再算缺口，那一行仍标席位不全、游资和机构合计不算。"""
+    北交所上榜少，没有不算缺。席位明细和汇总对不上（seat_state = incomplete / none）：当天出全之前多半是明细还没补齐，算缺口；
+    出全之后不再算缺口（不然这一天永远进不了复盘数据仓），那几行仍标着对不上、各类合计不算它们，页面写明有几只。
+    按投资者类别披露的（by_investor）本来就没有营业部席位，什么时候都不算缺。"""
     boards = {row["board"] for row in rows}
     gaps = [f"{name}龙虎榜还没公布" for board, name in _EXCHANGES if board not in boards]
-    if dragon_waiting(day, now) and any(not row["seat_complete"] for row in rows):
+    if dragon_waiting(day, now) and any(not row["seat_complete"] and row.get("seat_state") != "by_investor" for row in rows):
         gaps.append("部分股票的买卖席位明细还没公布全")
     return gaps
 
@@ -297,9 +317,11 @@ def review_dragon_map(result: dict, ctx: dict) -> dict:
         for row in result["rows"] if row.get("amount") is not None
     ]
     rows = [{key: value for key, value in row.items() if key != "_raw"} for row in result["rows"]]
-    extra = {"date": day, "rows": rows, "gaps": result["gaps"], "seat_labels_version": LABELS_VERSION}
+    extra = {"date": day, "rows": rows, "gaps": result["gaps"], "seat_labels_version": LABELS_VERSION, "seat_catalog": catalog()}
     if result.get("not_yet") and result["gaps"]:
         extra["not_yet_published"] = True   # 缺的都是 18:30 前还没公布的:来源健康不算故障(到点就齐)
+    if result.get("seats_missing"):
+        extra["seats_missing"] = True   # 席位表没取全:这一天只有总榜,编排器过一会儿重取
     if via:
         extra["via"] = via
         extra["fallback_notes"] = [result["fallback_note"]]

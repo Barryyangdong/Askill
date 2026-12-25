@@ -173,7 +173,7 @@ test("🔴 清空对话：新的线程编号存下了才算清空；存储满了
   const hook = readFileSync(new URL("../src/core/ai/useAiChat.ts", import.meta.url), "utf8");
   const clear = hook.slice(hook.indexOf("const clear = useCallback"), hook.indexOf("const session = useMemo"));
   const guard = clear.indexOf("if (!clearChatStorage(keyRef.current, next))");
-  assert.ok(guard > 0 && guard < clear.indexOf("abort();"), "先确认存下了再中止、清界面");
+  assert.ok(guard > 0 && guard < clear.indexOf("stopFlight(keyRef.current);"), "先确认存下了再中止、清界面");
   assert.ok(!clear.includes("writeText(EPOCH_KEY"), "不再忽略写入结果");
 });
 

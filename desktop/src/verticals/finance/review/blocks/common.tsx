@@ -26,13 +26,18 @@ export function blockWhy(b: PageBlock | undefined): string {
 }
 
 /** 一块数据的小标题行:标题 + 数据日 / 此刻快照 / 备用来源 */
-export function BlockHead({ title, page, id, date, extra }: { title: string; page: PageResult | null; id: ReviewBlockId; date: string | null; extra?: ReactNode }) {
+export function BlockHead({ title, page, id, date, note, extra }: {
+  title: string; page: PageResult | null; id: ReviewBlockId; date: string | null; extra?: ReactNode;
+  /** 数据日比复盘日早是正常情况（两融 T+1 这类）：写这一句说明，不标警示 */
+  note?: string;
+}) {
   const b = blockOf(page, id);
-  const stale = staleNote(page, id, date);
+  const stale = note ? "" : staleNote(page, id, date);
   return <div className="mb-2">
     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
       <h3 className="text-body font-semibold text-1">{title}</h3>
-      {date && !stale && <span className="num text-caption text-3">{date}</span>}
+      {note && <span className="text-caption text-3">{note}</span>}
+      {date && !stale && !note && <span className="num text-caption text-3">{date}</span>}
       {stale && <span className="text-caption text-warn">{stale}</span>}
       {extra}
     </div>

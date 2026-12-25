@@ -15,7 +15,7 @@ import { nextSort, sortRows, type SortState } from "@/lib/tableSort";
 import { isImeComposing } from "../../../../core/lib/hotkeys";
 import { sealText } from "../watchBoard";
 import type { MemberRow, ThemeStat } from "../watchTypes";
-import { BoardTip, LiteMark, LinkFocusBar, ThemesFoot, ThemesPending, findTheme, useLinkFocus, NOT_IN_UNIVERSE } from "./panelBits";
+import { BoardTip, LiteMark, LinkFocusBar, ThemesFoot, ThemesPending, findTheme, hottestThemes, useLinkFocus, NOT_IN_UNIVERSE } from "./panelBits";
 import { PICKS_MAX, useThemeDetail, useThemePicks, type WatchThemes } from "./themesData";
 import { ThemeTag, useWatchData, useWatchLink } from "./WatchData";
 
@@ -71,7 +71,7 @@ export function AllThemesPanel({ themes }: { themes: WatchThemes }) {
   return (
     <Panel title="全部题材" dense actions={actions}
       meta={<span className="num">{data.date} · {level === "1" ? "一级" : "二级"} {total} 个{data.truncated && level === "2" ? `，列出 ${data.level2.length} 个` : ""}<LiteMark on={data.lite} /></span>}>
-      <div className="wp-col">
+      <div className="wp-col wp-narrow">
         <div className="wp-tools">
           <input className="wp-select" style={{ width: 120 }} aria-label="按名称找题材" placeholder="找题材" value={q} onChange={e => setQ(e.target.value)} />
           {data.lite && <span className="wp-sub">回放的精简帧：只留了一部分题材，没有股数</span>}
@@ -82,16 +82,17 @@ export function AllThemesPanel({ themes }: { themes: WatchThemes }) {
             <thead><tr>
               <th className="no" aria-label="自选" />
               <SortTh label="题材" k="name" sort={sort} onSort={onSort} firstDir="asc" className="name" />
-              <SortTh label="股数" k="members" sort={sort} onSort={onSort} right className="w-[56px]" />
-              <SortTh label="涨停" k="up" sort={sort} onSort={onSort} right className="w-[56px]" />
-              <SortTh label="跌停" k="down" sort={sort} onSort={onSort} right className="w-[56px]" />
-              <SortTh label="加权涨跌" k="pct" sort={sort} onSort={onSort} right className="w-[84px]" />
+              {/* 窄面板（默认看板一行四格）里先让出股数：题材名被截成「数字…」就分不清是数字经济还是数字中国 */}
+              <SortTh label="股数" k="members" sort={sort} onSort={onSort} right className="w-[56px] opt" />
+              <SortTh label="涨停" k="up" sort={sort} onSort={onSort} right className="w-[52px]" />
+              <SortTh label="跌停" k="down" sort={sort} onSort={onSort} right className="w-[52px]" />
+              <SortTh label="加权涨跌" k="pct" sort={sort} onSort={onSort} right className="w-[80px]" />
             </tr></thead>
             <tbody>
               {rows.slice(0, limit).map(t => <tr key={t.code} data-picked={focus.stat?.code === t.code ? "true" : undefined}>
                 <td className="no"><PickStar code={t.code} name={t.name} /></td>
                 <td className="name" title={`${t.name}${t.parent_name ? ` · 属于${t.parent_name}` : ""}${t.cross ? " · 跨行业" : ""} · ${t.grade_label}`}><ThemeTag tag={t.name} /></td>
-                <td className="r num text-2">{data.lite ? "—" : t.members}</td>
+                <td className="r num text-2 opt">{data.lite ? "—" : t.members}</td>
                 <td className="r"><Num value={t.limit_up} digits={0} colorBy={t.limit_up ? "up" : "none"} /></td>
                 <td className="r"><Num value={t.limit_down} digits={0} colorBy={t.limit_down ? "down" : "none"} /></td>
                 <td className="r wd-weight">
@@ -136,10 +137,6 @@ function MemberRows({ rows, label, facts }: { rows: MemberRow[]; label: string; 
   </>;
 }
 
-/** 没选题材时显示哪个：涨停家数最多的二级题材 */
-const defaultTheme = (themes: WatchThemes): ThemeStat | null =>
-  [...(themes.view?.themes?.data?.level2 ?? [])].sort((a, b) => b.limit_up - a.limit_up || (b.pct ?? -99) - (a.pct ?? -99))[0] ?? null;
-
 export function MembersPanel({ themes }: { themes: WatchThemes }) {
   const link = useWatchLink();
   const d = useWatchData();
@@ -147,7 +144,7 @@ export function MembersPanel({ themes }: { themes: WatchThemes }) {
   const linked = link.group || link.deck ? link.selection.theme : null;
   const linkedStat = findTheme(themes.view, linked);
   const ownStat = own ? [...(themes.view?.themes?.data?.level2 ?? []), ...(themes.view?.themes?.data?.level1 ?? [])].find(t => t.code === own) ?? null : null;
-  const stat = linked ? linkedStat : ownStat ?? defaultTheme(themes);
+  const stat = linked ? linkedStat : ownStat ?? hottestThemes(themes.view)[0] ?? null;
   const detail = useThemeDetail(stat?.code ?? null, Boolean(stat), d.mode === "live", d.replay);
   const tip = <BoardTip label="题材成分股的口径">{MEMBERS_CALIBER}</BoardTip>;
   const options = themes.view?.themes?.data?.level2.slice(0, 60) ?? [];
@@ -187,7 +184,7 @@ export function MembersPanel({ themes }: { themes: WatchThemes }) {
   }
   return (
     <Panel title="题材成分股" dense actions={tip} meta={detail.data ? <span className="num">{detail.data.name} · 取到报价 {detail.data.members?.priced ?? 0}/{detail.data.members?.total ?? 0} 只</span> : undefined}>
-      <div className="wp-col">{head}{body}<p className="watch-board-foot">{linked ? "跟着联动选中的题材换；" : "没选题材时显示涨停家数最多的二级题材；"}{d.replay ? "按当时留存的题材名单，行情仅含当时记录的天梯与龙头。" : "交易时段约每 30 秒重取一次。"}</p></div>
+      <div className="wp-col">{head}{body}<p className="watch-board-foot">{linked ? "跟着联动选中的题材换；" : "没选题材时显示最热的二级题材（涨停最多，按地区、政策圈的大名单不算）；"}{d.replay ? "按当时留存的题材名单，行情仅含当时记录的天梯与龙头。" : `交易时段约每 30 秒重取一次。${detail.note ? `${detail.note}。` : ""}`}</p></div>
     </Panel>
   );
 }
@@ -293,13 +290,13 @@ function OverviewColumn({ code, name, stat, linked, tag }: { code: string; name:
         : detail.error ? <p className="wp-note" role="alert">成分股没取到：{detail.error}</p>
         : !detail.data ? <p className="wp-note" role="status">在取成分股…</p>
         : !members ? <p className="wp-note">成分股没取到：{detail.data.members_reason ?? "原因不明"}</p>
-        : <ol aria-label={`${name}成分股按涨幅`}>
+        : <>{detail.note && <p className="wp-note" role="status">{detail.note}</p>}<ol aria-label={`${name}成分股按涨幅`}>
             {members.slice(0, OVERVIEW_ROWS).map(m => <li key={m.code}>
               <span className="min-w-0 truncate"><StockLink code={m.code} name={m.name} />{m.roles[0] && <span className="wp-role" data-role={m.roles[0]}>{m.roles[0]}</span>}</span>
               <Num value={m.pct} unit="%" signed colorBy="sign" />
             </li>)}
             {members.length > OVERVIEW_ROWS && <li className="text-caption text-3"><span>另有 <span className="num">{members.length - OVERVIEW_ROWS}</span> 只</span><span /></li>}
-          </ol>}
+          </ol></>}
     </section>
   );
 }
@@ -314,8 +311,8 @@ export function ThemeOverviewPanel({ themes }: { themes: WatchThemes }) {
   const extra = focus.stat && !s.themes.some(p => p.code === focus.stat!.code) ? focus.stat : null;
   const picked = [...(extra ? [{ code: extra.code, name: extra.name, linked: true }] : []), ...s.themes.map(p => ({ ...p, linked: false }))].slice(0, OVERVIEW_MAX);
   // 还没有自选题材：先并排涨停家数最多的几个二级题材（标「涨停最多」），加了自选就换成自选
-  const fallback = !s.themes.length ? [...(themes.view?.themes?.data?.level2 ?? [])].filter(t => t.limit_up > 0 && t.code !== extra?.code)
-    .sort((a, b) => b.limit_up - a.limit_up || (b.pct ?? -99) - (a.pct ?? -99)).slice(0, OVERVIEW_FALLBACK - picked.length).map(t => ({ code: t.code, name: t.name, linked: false, top: true })) : [];
+  const fallback = !s.themes.length ? hottestThemes(themes.view).filter(t => t.limit_up > 0 && t.code !== extra?.code)
+    .slice(0, OVERVIEW_FALLBACK - picked.length).map(t => ({ code: t.code, name: t.name, linked: false, top: true })) : [];
   const cols: { code: string; name: string; linked: boolean; top?: boolean }[] = [...picked, ...fallback];
   return (
     <Panel title="题材全览" dense actions={<BoardTip label="题材全览的口径">自选题材（最多并排 {OVERVIEW_MAX} 个）各一格（还没有自选题材时先排涨停家数最多的 {OVERVIEW_FALLBACK} 个二级题材）：加权涨跌、涨停跌停家数，下面是成分股按此刻涨幅排的前 {OVERVIEW_ROWS} 只。联动选中的题材不在自选里时排在最前面。{ALL_THEMES_CALIBER}</BoardTip>}

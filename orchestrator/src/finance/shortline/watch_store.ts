@@ -33,7 +33,6 @@
 import crypto from "node:crypto";
 
 import { ServiceError, fetchEndpoint, type FetchResult, type ServiceContext } from "../../service.ts";
-import { cachedCalendar } from "./calendar_cache.ts";
 import { fetchTodayCalendar } from "./intraday.ts";
 import { dateFormat } from "../../intl_cache.ts";
 import { declareDocKind, userStore } from "../../user_store.ts";
@@ -129,33 +128,17 @@ export function segmentEnd(c: LockConfig, min: number): number {
 export interface TradingDay { is: boolean; basis: "calendar" | "weekday"; note?: string | null }
 type Fetch = (ctx: ServiceContext, req: Parameters<typeof fetchEndpoint>[1]) => Promise<Pick<FetchResult, "envelope">>;
 export const CALENDAR_UNKNOWN_NOTE = "交易日历没取到，先按周一到周五算；今天如果是节假日休市，会被当成交易日";
-const CAL_RETRY_MS = 60_000, CAL_WAIT_MS = 8_000;
-const calAsk = new Map<string, { day: string; failedAt: number; flight: Promise<boolean | null> | null }>();
-export function resetLockCalendar(): void { calAsk.clear(); }
 
 /**
- * 没有当天的日历缓存时主动去取一次（同一天同时只取一次；最多等 8 秒，等不到这次先按星期几、取数照常在后台走完并进缓存；
- * 没取到的 1 分钟内不再问）。周末不用问：交易所周末不开市。
+ * 今天开不开市按 `fetchTodayCalendar`:有缓存直接用;后台在别的进程里时只读、不等;只有一个进程时同时来的共用一次取数,
+ * 没取到的隔几分钟才再试 —— 都由它管,这里不再另设一层等待。周末不用问:交易所周末不开市。
  */
 async function tradingDayOf(ctx: ServiceContext, now: Date, fetch: Fetch, signal: AbortSignal): Promise<TradingDay> {
-  const { day, hm, weekend } = shClock(now);
-  try { const c = cachedCalendar(ctx.dataRoot, day, hm); if (c) return { is: c.facts.is_today_trading_day, basis: "calendar", note: null }; } catch { /* 没有缓存：去取 */ }
+  const { day, weekend } = shClock(now);
   if (weekend) return { is: false, basis: "weekday", note: null };
-  let ask = calAsk.get(ctx.dataRoot);
-  if (!ask || ask.day !== day) calAsk.set(ctx.dataRoot, ask = { day, failedAt: 0, flight: null });
-  const slot = ask;
-  if (!slot.flight && now.getTime() - slot.failedAt >= CAL_RETRY_MS) {
-    // 取数用自己的信号：页面这一次请求断了，日历照样取完进缓存
-    slot.flight = fetchTodayCalendar(ctx, day, fetch, new AbortController().signal).then((f) => (f ? f.is_today_trading_day : null), () => null)
-      .then((is) => { slot.flight = null; if (is === null) slot.failedAt = now.getTime(); return is; });
-  }
-  let is: boolean | null = null;
-  if (slot.flight) {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const waited = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), CAL_WAIT_MS); signal.addEventListener("abort", () => resolve(null), { once: true }); });
-    try { is = await Promise.race([slot.flight, waited]); } finally { clearTimeout(timer); }
-  }
-  return is === null ? { is: true, basis: "weekday", note: CALENDAR_UNKNOWN_NOTE } : { is, basis: "calendar", note: null };
+  let facts: Awaited<ReturnType<typeof fetchTodayCalendar>> = null;
+  try { facts = await fetchTodayCalendar(ctx, day, fetch, signal); } catch (e) { if (signal.aborted) throw e; }
+  return facts ? { is: facts.is_today_trading_day, basis: "calendar", note: null } : { is: true, basis: "weekday", note: CALENDAR_UNKNOWN_NOTE };
 }
 
 export function lockStateOf(f: Pick<LockFile, "config" | "temp" | "unlocked_until">, now: Date, td: TradingDay = { is: !shClock(now).weekend, basis: "weekday" }): LockState {

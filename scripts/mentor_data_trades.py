@@ -862,7 +862,7 @@ def group_identical_seqs(official: dict) -> list[list[str]]:
 
 # ---------------- 持仓差分推算 ----------------
 
-def infer_from_official(official: dict, labeled: list, cal: Calendar, resolver) -> list[dict]:
+def infer_from_official(official: dict, labeled: list, cal: Calendar, names, resolver) -> list[dict]:
     out = []
     for lab in labeled:
         out.append(inferred_row(lab["date"], lab["code"], lab["name_on_image"], lab["name_that_day"], lab["side"], None, "B",
@@ -881,7 +881,7 @@ def infer_from_official(official: dict, labeled: list, cal: Calendar, resolver) 
             for name in hold[a] - hold[b] - sold[b]:
                 n_b = income.get(b, {}).get("n_stocks")
                 code, _, _ = resolver.resolve(name, b)
-                out.append(inferred_row(b, code, name, None, "sell", None, "C",
+                out.append(inferred_row(b, code, name, names.name_on(code, b) if code else None, "sell", None, "C",
                                         {"basis": "前一交易日在持仓表、当日既不在持仓也无卖出标签", "prev_day": a, "official_n_stocks_that_day": n_b},
                                         "、".join(f"spmatch-{s}" for s in seqs)))
     return out
@@ -1004,7 +1004,7 @@ def main() -> None:
     positions = sorted(off_pos + list(dedup.values()), key=lambda r: (r["date"] or "", r["code"] or "", r["source"]))
 
     real_rows = [trade_row(t) for t in trades if t["business"] == "stock" or t["verify"] != "A"]
-    inferred = infer_from_official(official, labeled, cal, resolver) + infer_from_snapshots(snapshots, cal)
+    inferred = infer_from_official(official, labeled, cal, names, resolver) + infer_from_snapshots(snapshots, cal)
     xc = cross_check(real_rows, inferred)
     all_trades = sorted(real_rows + inferred, key=lambda r: (r["date"] or "", r["time"] or "", r["code"] or ""))
 

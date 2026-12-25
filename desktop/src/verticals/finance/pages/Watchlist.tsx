@@ -31,7 +31,8 @@ import { useTableSort } from "@/hooks/useTableSort";
 import { currencyRank, sortRows, type SortDir, type SortValue } from "@/lib/tableSort";
 import { abnormalContext, type AbnormalResult } from "@/lib/abnormal";
 import { cn } from "@/lib/utils";
-import { signClass } from "@/components/ui/numFormat";
+import { formatNum, signClass } from "@/components/ui/numFormat";
+import { limitMark } from "@/lib/myStocks";
 import { isImeComposing } from "../../../core/lib/hotkeys";
 import { beijingText } from "../../../core/lib/beijingTime.ts";
 
@@ -44,17 +45,17 @@ const LIVE_KEY = "vr-watchlist-live";
 
 type WatchQuote = ReturnType<typeof useLiveQuotes>["quotes"][string] | undefined;
 /** 自选总览的列：现价不同币种分开排（100 港元和 100 元不比大小），其余直接比 */
-const WATCH_COLS: { key: string; label: string; firstDir?: SortDir; right?: boolean; byCurrency?: boolean; value: (c: string, q: WatchQuote) => SortValue }[] = [
+const WATCH_COLS: { key: string; label: string; firstDir?: SortDir; right?: boolean; byCurrency?: boolean; className?: string; value: (c: string, q: WatchQuote) => SortValue }[] = [
   { key: "name", label: "名称", firstDir: "asc", value: (c, q) => watchDisplayName(c, q?.name) },
-  { key: "code", label: "代码", firstDir: "asc", value: (c) => c },
+  { key: "code", label: "代码", firstDir: "asc", className: "max-sm:hidden", value: (c) => c },
   { key: "price", label: "现价", right: true, byCurrency: true, value: (_c, q) => q?.price },
   { key: "change_pct", label: "涨跌%", right: true, value: (_c, q) => q?.change_pct },
-  { key: "pe", label: "PE(TTM)", right: true, value: (_c, q) => q?.pe_ttm },
-  { key: "pb", label: "PB", right: true, value: (_c, q) => q?.pb },
+  { key: "amount", label: "成交额", right: true, value: (_c, q) => q?.amount_yuan },
   { key: "turnover", label: "换手%", right: true, value: (_c, q) => q?.turnover_pct },
+  { key: "pe", label: "市盈率", right: true, className: "max-sm:hidden", value: (_c, q) => q?.pe_ttm },
 ];
 const WATCH_KEYS = WATCH_COLS.map((c) => c.key);
-const NUM = "whitespace-nowrap px-2 py-2.5 text-right num tabular-nums";
+const NUM = "whitespace-nowrap px-2 max-sm:px-1 py-2.5 text-right num tabular-nums";
 
 // localStorage 在隐私模式 / 嵌入式浏览器里可能直接抛异常。读写都要兜底，
 // 否则初始化时一抛整个自选股页就白屏（与 lib/watchlist.ts 的处理保持一致）。
@@ -83,6 +84,7 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
   const [input, setInput] = useState("");
   const [hint, setHint] = useState<string | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
+  const [dual, setDual] = useState<string[]>([]);   // 两地上市、取了 A 股的
   const [pending, setPending] = useState<BatchItem[]>([]);
   const [busy, setBusy] = useState(0);   // 正在按名称搜的个数
   const ctl = useRef<AbortController | null>(null);
@@ -111,6 +113,8 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
   const hasTarget = !!target && codes.includes(target);
   const located = useRef<string | null>(null);
   const quotesSettled = settled !== null;
+  /** 眼前这份名单取过一轮了没有：刚加的那只还在取，不能先写「没取到」 */
+  const listSettled = settled === codes.join(",");
   const [previewOpen, setPreviewOpen] = useState(false);
   const current = picked && codes.includes(picked) ? picked : quotesSettled || !sort ? shown[0] ?? null : null;
   useEffect(() => { if (quotesSettled && current && current !== picked) setPicked(current); }, [quotesSettled, current, picked]);
@@ -156,7 +160,7 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
     if (busy || writing.current) return;
     const plan = planBatch(input);
     if (!plan.direct.length && !plan.search.length) {
-      setNotes([]);
+      setNotes([]); setDual([]);
       setHint(plan.skipped.length ? `跳过 ${plan.skipped.length} 段太长的文字（不像代码也不像名称）` : null);
       return;
     }
@@ -179,13 +183,13 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
         if (!c.signal.aborted) setBusy(0);
       }
     }
-    const { picks, notes: seen, pending: unsure } = collectPicks(plan.direct, items);
+    const { picks, notes: seen, dual: both, pending: unsure } = collectPicks(plan.direct, items);
     const added = picks.length ? await persist(() => addWatchBatch(picks)) : 0;
     if (added === undefined) return;
     setInput(current => current === input ? plan.rest.join(" ") : current);
     // 同一个词再粘一次：用新结果替换旧的待确认条目
     setPending((old) => [...unsure, ...old.filter((o) => !unsure.some((u) => u.query === o.query) && !items.some((i) => i.pick && i.query === o.query))]);
-    setNotes(seen);
+    setNotes(seen); setDual(both);
     const parts: string[] = [];
     if (added) parts.push(`已添加 ${added} 只`);
     if (picks.length > added) parts.push(`${picks.length - added} 只已在自选里`);
@@ -230,7 +234,7 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
     key: "watchlist",
     title: "自选股",
     context: aiContext,
-    suggestions: ["这几只里哪些估值偏高", "帮我按赛道分组看看", "各自最大的风险点是什么"],
+    suggestions: ["这几只今天谁强谁弱、量有没有放大", "帮我按题材分组看看", "哪几只离异动标准比较近"],
   });
 
   return (
@@ -293,6 +297,7 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
         {!busy && notes.length > 0 && (
           <p className="mt-1 text-micro leading-5 text-3">识别为：{notes.join(" · ")}</p>
         )}
+        {!busy && dual.length > 0 && <p className="mt-1 text-micro leading-5 text-3">{dual.join("、")}：在别的市场也上市，加的是 A 股；要加另一只请直接输代码。</p>}
         {pending.length > 0 && (
           <div className="mt-3 space-y-1.5">
             <p className="text-xs text-muted-foreground">请选择匹配的股票</p>
@@ -326,7 +331,7 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
         )}
       </GlassCard>
 
-      <div className={cn("stock-list-detail", current && previewOpen && "stock-list-detail-open")}>
+      <div className={cn("stock-list-detail grid-cols-1", current && previewOpen && "stock-list-detail-open")}>
       <GlassCard className="mb-4">
         <div className="mb-2 flex items-center justify-between">
           <h3 className="flex items-center gap-1.5 text-body font-semibold text-1">
@@ -344,9 +349,9 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
                 <tr className="border-b border-line text-left text-micro text-3">
                   {WATCH_COLS.map((x) => (
                     <SortTh key={x.key} label={x.label} k={x.key} firstDir={x.firstDir} right={x.right} sort={sort} onSort={onSort}
-                      title={x.byCurrency ? `按${x.label}排序，不同币种分开排` : undefined} className="px-2 py-2 font-normal" />
+                      title={x.byCurrency ? `按${x.label}排序，不同币种分开排` : x.key === "pe" ? "滚动市盈率（TTM）" : undefined} className={cn("px-2 max-sm:px-1 py-2 font-normal", x.className)} />
                   ))}
-                  <th className="px-2 py-2"><span className="sr-only">移除</span></th>
+                  <th className="px-2 max-sm:px-0 py-2"><span className="sr-only">移除</span></th>
                 </tr>
               </thead>
               <tbody {...rowNav.containerProps}>
@@ -354,6 +359,8 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
                   const q = quotes[c];
                   const sel = c === current;
                   const index = shown.indexOf(c);
+                  const limit = limitMark(q);
+                  const limitTone = color(limit === "涨停" ? 1 : -1);
                   // 整行可点：点哪行，下面的 K 线换成哪只。名称是个真按钮，键盘和读屏都能用（读屏会念出「已按下」）
                   return (
                     <tr key={c} data-watch-symbol={c} aria-current={sel ? "true" : undefined}
@@ -361,24 +368,27 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
                       onClick={() => { setPicked(c); setPreviewOpen(true); }}
                       className={cn("cursor-pointer border-b border-border/30 transition-colors hover:bg-muted/40",
                         sel && "bg-selected shadow-[inset_2px_0_0_hsl(var(--accent))]")}>
-                      <td className="px-2 py-2.5 font-medium">
+                      <td className="px-2 max-sm:px-1 py-2.5 font-medium">
                         {/* 骨架接线：名称点开个股抽屉（⌘ 点击开完整页）；点行的其它地方照旧在下面看走势 */}
                         <StockLink code={c} name={watchDisplayName(c, q?.name)} />
-                        {held?.has(c) && <span className="ml-1.5 rounded bg-selected px-1 py-0.5 text-micro font-normal text-1">持有</span>}
+                        {/* 手机上名称格窄：涨停 / 跌停、持有都放到代码那一行，不单占一行 */}
+                        {limit && <span className={cn("ml-1.5 whitespace-nowrap text-micro font-normal max-sm:hidden", limitTone)}>{limit}</span>}
+                        {held?.has(c) && <span className="ml-1.5 whitespace-nowrap rounded bg-selected px-1 py-0.5 text-micro font-normal text-1 max-sm:hidden">持有</span>}
+                        <span className="block whitespace-nowrap font-mono text-micro font-normal text-3 sm:hidden">{c}{limit && <span className={cn("ml-1.5 font-sans", limitTone)}>{limit}</span>}{held?.has(c) && <span className="ml-1.5 rounded bg-selected px-1 font-sans text-1">持有</span>}</span>
                       </td>
-                      <td className="whitespace-nowrap px-2 py-2.5 font-mono text-xs text-muted-foreground">
+                      <td className="whitespace-nowrap px-2 py-2.5 font-mono text-xs text-muted-foreground max-sm:hidden">
                         {c}
-                        {q && <span className="ml-1.5 rounded border border-border px-1 py-0.5 text-micro">{q.currency}</span>}
+                        {q && q.currency !== "CNY" && <span className="ml-1.5 rounded border border-border px-1 py-0.5 text-micro">{q.currency}</span>}
                       </td>
-                      <td className={cn(NUM, color(q?.change_pct))}>{q?.price ?? (quotesSettled ? <span className="text-caption text-3" title={error ?? "行情接口没给这只的现价"}>没取到</span> : "—")}</td>
+                      <td className={cn(NUM, color(q?.change_pct))}>{q?.price ?? (listSettled ? <span className="text-caption text-3" title={error ?? "行情接口没给这只的现价"}>没取到</span> : "—")}</td>
                       <td className={cn(NUM, color(q?.change_pct))}>{q ? pct(q.change_pct) : "—"}</td>
-                      <td className={cn(NUM, "text-muted-foreground")}>{q?.pe_ttm ?? "—"}</td>
-                      <td className={cn(NUM, "text-muted-foreground")}>{q?.pb ?? "—"}</td>
+                      <td className={cn(NUM, "text-2")}>{formatNum(q?.amount_yuan, { scale: "auto", digits: (q?.amount_yuan ?? 0) >= 1e8 ? 1 : 0, grouping: false })}</td>
                       <td className={cn(NUM, "text-muted-foreground")}>{q?.turnover_pct ?? "—"}</td>
-                      <td className="px-2 py-2.5 text-right">
+                      <td className={cn(NUM, "text-muted-foreground max-sm:hidden")}>{q?.pe_ttm ?? "—"}</td>
+                      <td className="px-2 max-sm:px-0 py-2.5 text-right">
                         <button
                           disabled={saving || !!busy} onClick={(e) => { e.stopPropagation(); void remove(c); }}
-                          className="text-3 hover:text-destructive"
+                          className="text-3 hover:text-destructive max-sm:-my-2 max-sm:-ml-2 max-sm:py-2 max-sm:pl-2"
                           title="移除"
                           aria-label={`从自选移除 ${watchDisplayName(c, q?.name)}`}
                         >

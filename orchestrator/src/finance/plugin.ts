@@ -12,6 +12,7 @@ import { FINANCE_DEBATE } from "./debate_policy.ts";
 import type { Plugin } from "../plugin.ts";
 import { FINANCE_GATE } from "./gate_rules.ts";
 import { FINANCE_ENUM_LABELS, FINANCE_FIELD_LABELS, FINANCE_LEDGER_KINDS } from "./ledger_kinds.ts";
+import { readFinanceRecord } from "./ledger_read.ts";
 import { FINANCE_PAGE_CONTEXT, FINANCE_PAGE_QUERIES } from "./page_queries.ts";
 import { FINANCE_LEXICON } from "./lexicon.ts";
 import { financeQuoteDecision } from "./quote_freshness.ts";
@@ -308,6 +309,8 @@ export const FINANCE_PLUGIN: Plugin = {
   pageContext: FINANCE_PAGE_CONTEXT,
   /** 用户自有台账的记录种类(Core 只管存储与校验,种类在 ledger_kinds.ts) */
   ledger: { kinds: FINANCE_LEDGER_KINDS, fieldLabels: FINANCE_FIELD_LABELS, enumLabels: FINANCE_ENUM_LABELS },
+  /** 北交所换过代码的股票:记录里的老代码读出来是现在的代码,存着的不改 */
+  readLedgerRecord: readFinanceRecord,
   /**
    * 本垂类自带的工具。Core 只知道"起进程、喂 stdin、读 stdout 的 JSON",
    * 这些工具各自是干什么的**只有这里知道**。
@@ -322,10 +325,14 @@ export const FINANCE_PLUGIN: Plugin = {
     //    最典型的后果：calc 的正式口径是**四情景**消化年数（30/25/22/18 倍锚），
     //    界面却写死 30 倍出一个数，把最乐观那一档当成了既定事实。
     //    ⚠️ 纯计算、不联网、不落盘，所以超时给得短 —— 它要是跑几秒，说明调错了东西。
-    calc: { label: "确定性计算", module: "calc.tool", requiresAgent: false, timeoutMs: 20_000 },
+    //    算一次只要几毫秒，财报速览一页要算十来次：交给常驻取数进程，不每次起一个 Python。
+    calc: { label: "确定性计算", module: "calc.tool", requiresAgent: false, timeoutMs: 20_000, resident: { priority: "user", timeoutMs: 20_000 } },
     // 个股页的 K 线：只经取数层读公开行情、不写用户数据、不用模型 ⇒ 没接 AI 也能看。
     // 界面传 charts:true 拿整段序列（放 result.ui_only）；Agent 不传，只拿最新值和区间高低。
-    kline: { label: "K 线", module: "backtest.kline", requiresAgent: false, timeoutMs: 90_000 },
+    // 分钟线、港美股走到这里（A 股日周月线走 kline_chart.ts）。A 股是一两个境内请求，人点开图在等 ⇒ 交给常驻取数进程的最高一档；
+    // 港美股走境外来源，量到过一次 18 秒（2026-12 三个交易日 23 次里 1 次），放进去会占住页面取数的进程 ⇒ 照旧一次一进程。
+    kline: { label: "K 线", module: "backtest.kline", requiresAgent: false, timeoutMs: 90_000,
+      resident: { priority: "interactive", timeoutMs: 20_000, when: { field: "symbol", pattern: "^(?:\\d{6}(?:\\.(?:SH|SZ|BJ|sh|sz|bj))?|(?:SH|SZ|BJ|sh|sz|bj)\\.\\d{6})$" } } },
     // 持仓体检：输入是页面传来的代码和市值，只读公开行情和申万分类、不落盘、不用模型 ⇒ 没接 AI 也能用。
     xray: { label: "持仓体检", module: "backtest.portfolio_xray", requiresAgent: false, timeoutMs: 180_000 },
     // 历史情景回放：输入和持仓体检一样是代码和市值；A 股要逐只取 2015 年以来的日线（baostock 不能同时开多个会话），持仓多时要一两分钟

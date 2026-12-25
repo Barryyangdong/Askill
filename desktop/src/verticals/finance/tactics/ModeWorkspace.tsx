@@ -17,9 +17,10 @@ export function WorkspaceHeader({ library, draft, onSwitch, onNew, full, busy, t
         <Library aria-hidden size={20}/><span>战法库<i aria-hidden>新</i></span>
       </button>
     </nav>
+    {/* 草稿开着时按钮留在原位、灰着：拿掉的话右边的说明按钮会滑到鼠标底下，说明浮层自己弹出来，盖住草稿右上角的关闭键 */}
     <div className="mw-tools">{tools}
-      {!draft && <button type="button" className="mw-create" onClick={onNew} disabled={full || busy}
-        title={full ? "已达到个人模式数量上限" : undefined}><Plus aria-hidden size={17}/>新建模式</button>}
+      <button type="button" className="mw-create" onClick={onNew} disabled={draft || full || busy}
+        title={draft ? "先保存或关掉正在编辑的草稿" : full ? "已达到个人模式数量上限" : undefined}><Plus aria-hidden size={17}/>新建模式</button>
     </div>
   </header>;
 }

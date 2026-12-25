@@ -39,6 +39,7 @@ from typing import Any, Dict, Iterable, List, Optional
 import pandas as pd
 
 from backtest.engines._market_hooks import _detect_market
+from backtest.tactics.bse_codes import current_code
 
 # 仓库根 = 本文件的上两级（backtest/loader.py → backtest/ → 仓库根）
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -280,6 +281,29 @@ def _child_env(endpoint: str) -> Dict[str, str]:
     return env
 
 
+def _fetch_failed(endpoint: str, symbol: str, code: int, envelope: Any, tail: List[str]) -> LoaderError:
+    errors = envelope.get("errors") if isinstance(envelope, dict) else None
+    reasons = [e["error"] for e in errors if isinstance(e, dict) and isinstance(e.get("error"), str) and e["error"].strip()] if isinstance(errors, list) else []
+    return LoaderError(f"{endpoint} 取 {symbol} 退出码 {code}：{' / '.join(reasons or tail) or '未返回可读错误原因'}")
+
+
+def fetch_here(endpoint: str, symbol: str, args: Dict[str, Any], out_dir: Path) -> Dict[str, Any]:
+    """在本进程里取一次端点，返回信封；失败、取不全的报错和 ``_run_fetch`` 一字不差，只是不另起 Python。
+
+    给只发几个 HTTP 请求的端点用（K 线、复权因子）：原文落在 out_dir，和命令行取数一样；可以几个线程同时调。
+    要登录的（baostock）、要单独给凭据的端点仍走 ``_run_fetch``。
+    """
+    scripts = str(FETCH_SCRIPT.parent)
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    from fetch_endpoint import exit_code_of, run_request
+    env = run_request(endpoint, symbol, json.dumps(args, ensure_ascii=False), str(out_dir))
+    code = exit_code_of(env)
+    if code != 0:
+        raise _fetch_failed(endpoint, symbol, code, env, [])
+    return env
+
+
 def _run_fetch(endpoint: str, symbol: str, args: Dict[str, Any], out_dir: Path,
                python: str, timeout: int, allow_partial: bool = False) -> Dict[str, Any]:
     """跑一次端点，返回信封。
@@ -308,11 +332,7 @@ def _run_fetch(endpoint: str, symbol: str, args: Dict[str, Any], out_dir: Path,
             failed = None
         if allow_partial and p.returncode == 2 and isinstance(failed, dict) and failed.get("status") == "partial":
             return failed
-        errors = failed.get("errors") if isinstance(failed, dict) else None
-        reasons = [e["error"] for e in errors if isinstance(e, dict) and isinstance(e.get("error"), str) and e["error"].strip()] if isinstance(errors, list) else []
-        tail = (p.stderr or "").strip().splitlines()[-3:]
-        reason = " / ".join(reasons or tail) or "未返回可读错误原因"
-        raise LoaderError(f"{endpoint} 取 {symbol} 退出码 {p.returncode}：{reason}")
+        raise _fetch_failed(endpoint, symbol, p.returncode, failed, (p.stderr or "").strip().splitlines()[-3:])
     try:
         return json.loads(p.stdout)
     except json.JSONDecodeError as exc:
@@ -790,17 +810,14 @@ class VibeLoader:
         """
         mkt = "a_share"
         six = bare(code)
+        if current_code(six) != six:
+            raise LoaderError(f"{six} 是北交所换代码以前的老代码。北交所股票已经换成 920 开头的新代码："
+                              f"2025-05-06 先换了 6 只，2025-10-09 换完其余。这只现在是 {current_code(six)}，请用新代码回测")
         lead = (date.fromisoformat(start_date) - timedelta(days=_BSE_LEAD_DAYS)).isoformat()
-        try:
-            env = _run_fetch("tx_kline", code, {"period": "day", "adjust": "", "start": lead, "end": end_date},
-                             self.out_dir, self.python, self.timeout)
-            if env.get("status") == "failed":
-                raise LoaderError(f"tx_kline 返回 failed：{env.get('note') or '未说明原因'}")
-        except LoaderError as exc:
-            if six.startswith(("43", "83", "87", "88")):
-                raise LoaderError(f"{exc}（{six} 是北交所老代码：2024 年起北交所股票都换成了 920 开头的新代码，"
-                                  "腾讯只认新代码，请用新代码回测）") from exc
-            raise
+        env = _run_fetch("tx_kline", code, {"period": "day", "adjust": "", "start": lead, "end": end_date},
+                         self.out_dir, self.python, self.timeout)
+        if env.get("status") == "failed":
+            raise LoaderError(f"tx_kline 返回 failed：{env.get('note') or '未说明原因'}")
         refs = list((env.get("extra") or {}).get("raw_files") or [])
         picked = [r for r in refs if Path(r).name.startswith("extracted_")]
         if not picked:

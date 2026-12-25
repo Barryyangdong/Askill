@@ -1,7 +1,7 @@
 {
   "id": "tgb-134434",
   "name": "炒股养家",
-  "edition": "persona-2",
+  "edition": "persona-3",
   "card": {
     "tier": "classic",
     "glyph": "养",
@@ -31,6 +31,7 @@
     "order": [
       {
         "step": "现在什么阶段",
+        "scope": "market",
         "ask": "市场是赚钱效应还是恐慌效应？弱势初段、中段还是末段？",
         "pass": "说得清阶段，也知道这个阶段该用哪种买法。",
         "kill": "说不清阶段就不出手，最多小仓试一笔感受情绪。"

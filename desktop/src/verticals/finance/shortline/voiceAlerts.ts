@@ -32,6 +32,8 @@ export interface VoiceEvent {
   type: string;
   /** 发生时刻 HH:MM:SS */
   ts: string;
+  /** 没在看的时候发生的，打开后补上的 */
+  before?: boolean;
   code?: string;
   name?: string;
   /** 题材名 */
@@ -177,7 +179,7 @@ export const VOICE_EVENT_TYPES: VoiceEventType[] = [
       return change === null ? { speech: `${name}，${state}`, text: `${name} ${state}` }
         : { speech: `${name}，${state}${spokenPct(change)}`, text: `${name} ${state} ${Math.abs(change).toFixed(1)}%` };
     } },
-  { key: "theme_level", name: "题材等级升降", group: "题材", desc: "题材在题材天梯里升了或降了一级。", defaultOn: true, defaultCooldownMin: 10,
+  { key: "theme_level", name: "题材等级升降", group: "题材", desc: "题材升到强势、主线，或稳住以后掉出来；来回跳的不播。", defaultOn: true, defaultCooldownMin: 10,
     subject: e => e.tag ?? "",
     line: e => {
       const tag = cleanTag(e.tag);
@@ -238,7 +240,7 @@ export function parseVoiceSettings(raw: string | null): VoiceSettings {
 }
 
 /** 异动 → 事件 */
-export const alertEvent = (a: WatchAlert): VoiceEvent => ({ type: a.kind, ts: a.ts, code: a.code, name: a.name, change_pct: a.change_pct, sources: a.sources });
+export const alertEvent = (a: WatchAlert): VoiceEvent => ({ type: a.kind, ts: a.ts, code: a.code, name: a.name, change_pct: a.change_pct, sources: a.sources, ...(a.before && { before: true }) });
 
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 /**
@@ -335,7 +337,8 @@ export function ingestAlerts(state: VoiceState, view: { date: string; clock: str
     const id = eventId(view.date, e, subject);
     if (state.seen.has(id)) continue;
     state.seen.add(id);
-    fresh.push({ e, id, subject });
+    // 没在看的时候发生的，打开后补上的：只记见过，不念，也不往文字记录里堆「过时未播」
+    if (!e.before) fresh.push({ e, id, subject });
   }
   if (first || !settings.on) return [];
   const now = secondsOfDay(view.clock);

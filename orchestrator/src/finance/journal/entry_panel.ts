@@ -19,6 +19,12 @@ type PanelDay = DayMeta & {
   zt: Int8Array; zb: Int8Array; lb: Int16Array;
 };
 export type EntryDays = { day: PanelDay; past: PanelDay[] };
+export interface EntryPanel {
+  /** 面板现在能读的第一天、最后一天(重算中的那一截不算) */
+  first: string; last: string;
+  /** @param depth 连同入场日一共读几天(默认 6:入场日加前五个交易日) */
+  at(date: string, depth?: number): Promise<EntryDays | null>;
+}
 
 const unzip = promisify(gunzip), compress = promisify(deflateRaw), expand = promisify(inflateRaw);
 // 每个代码 5 项 32 位数值、1 项 16 位数值和两个标志。缓存压缩后的公共列，不在 API 堆上保留数百万个对象。
@@ -103,7 +109,7 @@ async function readDay(ctx: ServiceContext, date: string, info: DayInfo): Promis
 }
 
 /** 从入场日沿真实交易日链回溯。缺档、重算中、链断、停牌均不跳日填补。 */
-export async function entryPanel(ctx: ServiceContext, signal: AbortSignal) {
+export async function entryPanel(ctx: ServiceContext, signal: AbortSignal): Promise<EntryPanel | null> {
   let meta: { day_info?: Record<string, DayInfo>; deriving?: { since?: string } };
   try { meta = JSON.parse(await fs.readFile(safePath(ctx, "tactics", "panel", "meta.json"), "utf8")); }
   catch { return null; }
@@ -113,11 +119,11 @@ export async function entryPanel(ctx: ServiceContext, signal: AbortSignal) {
   if (!days.length) return null;
   const before = new Map(days.map((d, i) => [d, days[i - 1]]));
   let window = new Map<string, PanelDay | null>();
-  return async (date: string): Promise<EntryDays | null> => {
+  const at = async (date: string, depth = 6): Promise<EntryDays | null> => {
     const next = new Map<string, PanelDay | null>();
     const chain: PanelDay[] = [];
     let cursor: string | null = date;
-    while (cursor && chain.length < 6 && before.has(cursor) && info[cursor]) {
+    while (cursor && chain.length < depth && before.has(cursor) && info[cursor]) {
       signal.throwIfAborted();
       const day: PanelDay | null = window.has(cursor) ? window.get(cursor)! : await readDay(ctx, cursor, info[cursor]);
       next.set(cursor, day);
@@ -130,11 +136,13 @@ export async function entryPanel(ctx: ServiceContext, signal: AbortSignal) {
     window = next;
     return chain.length ? { day: chain[0], past: chain.slice(1) } : null;
   };
+  return { first: days[0]!, last: days.at(-1)!, at };
 }
 
+/** 按代码取一行。面板里一律是现在的代码，成交读进来也是（holdings.ts 的 tradeOf） */
 export function quote(day: PanelDay, symbol: string) {
-  const i = day.code.indexOf(Number(symbol));
-  if (i < 0 || day.code.indexOf(Number(symbol), i + 1) !== -1) return null;
+  const code = Number(symbol), i = day.code.indexOf(code);
+  if (i < 0 || day.code.indexOf(code, i + 1) !== -1) return null;
   const price = (v: number) => v > 0 ? v / 10000 : null;
   const flag = (v: number) => v === -1 ? null : !!v;
   return {

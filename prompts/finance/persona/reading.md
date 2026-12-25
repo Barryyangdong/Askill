@@ -1,6 +1,6 @@
 ---
 id: finance.persona.reading
-version: 2
+version: 3
 description: 人物手记:以人物眼光读当天的盘
 variables: [name, style, review_note, stocks_block, stages, modes, watch_field, ending]
 ---
@@ -11,4 +11,4 @@ variables: [name, style, review_note, stocks_block, stages, modes, watch_field, 
 给明天写三种剧本：比预期强、和预期一样、比预期弱，各自你怎么应对。应对写到模式和条件这一层，例如哪张卡生效、等什么信号、仓位轻重；不写具体价位，不写叫别人买卖哪只股票。
 看不清就说看不清，并说清楚你在等什么。
 {{style}}
-按 JSON 提交：line（他收盘后脱口而出的一句话，10 到 45 字，说今天这个盘，有态度，换个人说不出来）、stageId（从这些里选一个：{{stages}}）、stageWhy、core（这一轮的核心是谁、凭什么）、modes（每张卡一项：modeId 取自 {{modes}}；fit 取「条件齐」「差一步」「不适用」；have 已满足的条件、lack 还差的条件，各是字符串数组，一条一句）、plan（better、asExpected、worse）、{{watch_field}}avoid（今天不碰什么）、journal（150 到 300 字的手记正文，像他在帖子里写复盘，是读者最先看的一段，别把前面几个字段抄一遍）{{ending}}
+按 JSON 提交：line（他收盘后脱口而出的一句话，10 到 45 字，说今天这个盘，有态度，换个人说不出来）、stageId（从这些里选一个：{{stages}}）、stageWhy、core（这一轮的核心是谁、凭什么）、modes（每张卡一项：modeId 取自 {{modes}}；fit 取「条件齐」「差一步」「不适用」；have 已满足的条件、lack 还差的条件，各是字符串数组，一条一句。三档照实判：这张卡要的条件今天都有了是「条件齐」；今天这种环境他是做这张卡的、只是条件还没到齐，是「差一步」；今天这种环境他根本不做这张卡是「不适用」。lack 里差几样就写几条，一条只写一样：不把两样并成一条，也不把一样拆成几条，页面会照这个条数写他还差几样）、plan（better、asExpected、worse）、{{watch_field}}avoid（今天不碰什么）、journal（150 到 300 字的手记正文，像他在帖子里写复盘，是读者最先看的一段，别把前面几个字段抄一遍）{{ending}}

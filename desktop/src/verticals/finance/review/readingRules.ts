@@ -5,11 +5,12 @@
  *   · 每章的一句话读数与 2–4 个关键读数（程序按固定规则拼，规则原文见 CHAPTER_RULES）。
  *     这些规则挂在面板注册表的章节上（review/panelRegistry.ts 的 REVIEW_SECTION_META.readout），
  *     界面一律经注册表的 sectionReadout() 取，不直接引这里的规则表。
- *   · 吸顶条的 4 个核心读数、结论区副句、光晕强弱。
+ *   · 吸顶条的 4 个核心读数、光晕强弱。
  * 面板的优先级、放哪一列、默认折不折，不在这里：在面板注册表（PANEL_META / FEED_UNITS）。
  *
  * 规则沿用 conclusion.ts 的做法：只陈述读数，不判断、不预测；缺数的段整段省略，不用 0 顶上。
  */
+import { yiText } from "../lib/marketReview.ts";
 import { CONCLUSION_EPS, breadthLabelOf } from "./conclusion.ts";
 
 export type FeedSectionId = "market" | "emotion" | "relay" | "themes" | "risk" | "background";
@@ -35,22 +36,36 @@ export interface FeedReadings {
   deepLoss: number | null; deepLossPrev: number | null;
   /* 涨停与接力 */
   highest: number | null; highestPrev: number | null; highestName: string | null;
+  /** 最高板那一层有几只票（名字最多列两只） */
+  highestCount: number | null;
   consecCount: number | null; firstCount: number | null;
   promotion12: number | null; promotion12Prev: number | null;
   promotion12Base: number | null; promotion12Promoted: number | null;
   brokenRate: number | null; brokenRatePrev: number | null;
   sealRate: number | null; brokenCount: number | null;
   /* 题材与资金 */
-  topTheme: string | null; topThemeCount: number | null; themeCount: number | null;
+  topTheme: string | null; topThemeCount: number | null;
+  /** 涨停最多的那个题材在题材树里的状态（今日新出现、扩散中、延续……） */
+  topThemeState: string | null;
+  /** 这个题材前一交易日的涨停家数 */
+  topThemePrev: number | null;
+  /** 题材数：含昨日有涨停、今天一只没有的 */
+  themeCount: number | null;
+  /** 其中当天有涨停的；后端没给（旧存档）时为空 */
+  themeCountToday?: number | null;
   /** 头部题材占全市场涨停的比例 0~1 */
   themeConcentration: number | null;
   turnoverTopName: string | null; turnoverTopAmount: number | null;
   /* 风险与验证 */
+  /** 看点名单各类的条数。名单每类有名额上限（炸板最多 6、跌停最多 5……），不是当天发生了几次：只能说「挑出 N 条」 */
   eventsLoss: number | null; eventsSplit: number | null; eventsGain: number | null;
   /** 昨日涨停今天跌停的只数 */
   yztLimitDown: number | null;
   /* 市场背景 */
+  /** 沪深两市成交额比 20 日均量高低 %；成交额没到复盘日那天时为空 */
   volVsMa20: number | null;
+  /** 沪深两市成交额的数据日 */
+  amountDate?: string | null;
   aboveMa20: number | null; aboveMa60: number | null; aboveMa250: number | null; indexTotal: number | null;
   indexR20: number | null;
 }
@@ -59,12 +74,12 @@ export const EMPTY_READINGS: FeedReadings = {
   day: null, up: null, down: null, upShare: null, breadthLabel: null, amount: null, amountCmp: null, amountPrev: null,
   indexName: null, indexPct: null, limitUp: null, limitUpPrev: null, limitDown: null, limitDownPrev: null,
   moneyMedian: null, moneyMedianPrev: null, moneyRedRate: null, premiumMedian: null, cycleDay: null, cycleRising: null,
-  deepLoss: null, deepLossPrev: null, highest: null, highestPrev: null, highestName: null, consecCount: null, firstCount: null,
+  deepLoss: null, deepLossPrev: null, highest: null, highestPrev: null, highestName: null, highestCount: null, consecCount: null, firstCount: null,
   promotion12: null, promotion12Prev: null, promotion12Base: null, promotion12Promoted: null,
   brokenRate: null, brokenRatePrev: null, sealRate: null, brokenCount: null,
-  topTheme: null, topThemeCount: null, themeCount: null, themeConcentration: null, turnoverTopName: null, turnoverTopAmount: null,
+  topTheme: null, topThemeCount: null, topThemeState: null, topThemePrev: null, themeCount: null, themeCountToday: null, themeConcentration: null, turnoverTopName: null, turnoverTopAmount: null,
   eventsLoss: null, eventsSplit: null, eventsGain: null, yztLimitDown: null,
-  volVsMa20: null, aboveMa20: null, aboveMa60: null, aboveMa250: null, indexTotal: null, indexR20: null,
+  volVsMa20: null, amountDate: null, aboveMa20: null, aboveMa60: null, aboveMa250: null, indexTotal: null, indexR20: null,
 };
 
 /* ---------- 和前一交易日比：显著变化的判定 ---------- */
@@ -151,19 +166,15 @@ export interface ChapterReadout {
 const pctOf = (v: number, digits = 0) => `${(v * 100).toFixed(digits)}%`;
 const signedPct = (v: number, digits = 2) => `${v > 0 ? "+" : ""}${v.toFixed(digits)}%`;
 const toneOfSign = (v: number | null): Tone | undefined => (v == null ? undefined : v > 0 ? "up" : v < 0 ? "down" : "flat");
-const yiText = (v: number) => {
-  const n = v / 1e8;
-  return n >= 10000 ? `${(n / 10000).toFixed(2)} 万亿` : `${Math.round(n).toLocaleString("en-US")} 亿`;
-};
 const join = (parts: (string | null | false | undefined)[]) => parts.filter(Boolean).join("，");
 
 export const CHAPTER_RULES: Record<FeedSectionId, string> = {
   market: "涨跌面标签按上涨 ÷（上涨 + 下跌）分档（同结论行）；成交额和前一交易日比（两市口径），差 10% 以上才写「放量 / 缩量」。",
   emotion: "昨日涨停今日中位数为正写「接力有溢价」，为负写「接力亏钱」；红盘比例、涨停池周期第几天照实写。",
   relay: "最高板、连板只数、1进2 晋级率、炸板率照实写；晋级率和炸板率比前一交易日变化 5 个百分点以上才标方向。",
-  themes: "按涨停只数排第一的题材和它的只数；头部题材占全市场涨停的比例。",
-  risk: "关键盘面事件按亏钱 / 分歧 / 赚钱三类计数；昨日涨停今天跌停的只数。",
-  background: "主要指数站上 20 / 60 / 250 日线的个数；成交额比 20 日均量高低多少。",
+  themes: "按涨停只数排第一的题材线和它的只数（同一条线的几种叫法并在一起数，和题材页同一份排行）；它占全市场涨停的比例。",
+  risk: "炸板、跌停是当天全市场的只数（不含 ST）；后面是昨日涨停的票今天跌超 5% 和跌停的只数。看点名单每类有名额上限，条数不代表发生了几次。",
+  background: "主要指数站上 20 / 60 / 250 日线的个数；沪深两市成交额比 20 日均量高低多少，成交额没到这一天时不比。",
 };
 
 export type ChapterRule = (r: FeedReadings) => ChapterReadout;
@@ -208,14 +219,14 @@ const relay: Rule = r => {
     r.highest != null && `最高 ${r.highest} 板${r.highestName ? `（${r.highestName}）` : ""}`,
     r.consecCount != null && `连板 ${r.consecCount} 只`,
     r.promotion12 != null && `1进2 ${pctOf(r.promotion12)}${r.promotion12Base ? `（${r.promotion12Promoted ?? "—"}/${r.promotion12Base}）` : ""}${arrow(p12)}`,
-    r.brokenRate != null && `炸板率 ${pctOf(r.brokenRate)}${arrow(br)}`,
+    r.brokenRate != null && `炸板率 ${pctOf(r.brokenRate, 1)}${arrow(br)}`,
   ]);
   const stats: ChapterStat[] = [];
   if (r.highest != null) stats.push({ label: "最高板", text: `${r.highest} 板`, change: "highest" });
   if (r.consecCount != null) stats.push({ label: "连板", text: `${r.consecCount} 只` });
   if (r.promotion12 != null) stats.push({ label: "1进2", text: pctOf(r.promotion12), change: "promotion12" });
-  if (r.brokenRate != null) stats.push({ label: "炸板率", text: pctOf(r.brokenRate), change: "brokenRate" });
-  else if (r.sealRate != null) stats.push({ label: "封板率", text: pctOf(r.sealRate) });
+  if (r.brokenRate != null) stats.push({ label: "炸板率", text: pctOf(r.brokenRate, 1), change: "brokenRate" });
+  else if (r.sealRate != null) stats.push({ label: "封板率", text: pctOf(r.sealRate, 1) });
   return { sentence, short: r.highest == null ? "" : `最高 ${r.highest} 板`, stats };
 };
 
@@ -229,38 +240,60 @@ const themes: Rule = r => {
   if (r.topTheme) stats.push({ label: "第一题材", text: r.topTheme });
   if (r.topThemeCount != null) stats.push({ label: "涨停只数", text: String(r.topThemeCount), tone: "up" });
   if (r.themeConcentration != null) stats.push({ label: "头部占比", text: pctOf(r.themeConcentration) });
-  if (r.themeCount != null) stats.push({ label: "题材数", text: String(r.themeCount) });
+  if (r.themeCountToday != null) stats.push({ label: "有涨停的题材", text: `${r.themeCountToday} 个` });
+  else if (r.themeCount != null) stats.push({ label: "题材数（含昨日）", text: String(r.themeCount) });
   return { sentence, short: r.topTheme ? `${r.topTheme}${r.topThemeCount == null ? "" : ` ${r.topThemeCount}`}` : "", stats };
 };
 
 const risk: Rule = r => {
   const any = r.eventsLoss != null || r.eventsSplit != null || r.eventsGain != null;
-  const total = (r.eventsLoss ?? 0) + (r.eventsSplit ?? 0) + (r.eventsGain ?? 0);
+  const picked = (r.eventsLoss ?? 0) + (r.eventsSplit ?? 0) + (r.eventsGain ?? 0);
+  const yzt = join([
+    r.deepLoss != null && `跌超 5% 的 ${r.deepLoss} 只`,
+    r.yztLimitDown != null && `跌停 ${r.yztLimitDown} 只`,
+  ]);
   const sentence = join([
-    any && (total === 0 ? "没有关键盘面事件" : `关键事件 ${total} 起：亏钱 ${r.eventsLoss ?? 0} · 分歧 ${r.eventsSplit ?? 0} · 赚钱 ${r.eventsGain ?? 0}`),
-    r.yztLimitDown != null && (r.yztLimitDown > 0 ? `昨日涨停今天 ${r.yztLimitDown} 只跌停` : "昨日涨停今天没有跌停"),
-    r.limitDown != null && `全市场跌停 ${r.limitDown} 家`,
+    r.brokenCount != null && `炸板 ${r.brokenCount} 只`,
+    r.limitDown != null && `跌停 ${r.limitDown} 只`,
+    yzt && `昨日涨停今天${yzt}`,
+    any && (picked === 0 ? "没有挑出看点" : `挑出 ${picked} 条看点`),
   ]);
   const stats: ChapterStat[] = [];
-  if (r.eventsLoss != null) stats.push({ label: "亏钱事件", text: String(r.eventsLoss), tone: r.eventsLoss > 0 ? "down" : "flat" });
-  if (r.eventsSplit != null) stats.push({ label: "分歧", text: String(r.eventsSplit) });
+  if (r.brokenCount != null) stats.push({ label: "炸板", text: `${r.brokenCount} 只` });
+  if (r.limitDown != null) stats.push({ label: "跌停", text: `${r.limitDown} 只`, tone: "down", change: "limitDown" });
+  if (r.deepLoss != null) stats.push({ label: "昨涨停跌超 5%", text: `${r.deepLoss} 只`, tone: r.deepLoss > 0 ? "down" : "flat", change: "deepLoss" });
   if (r.yztLimitDown != null) stats.push({ label: "昨涨停跌停", text: `${r.yztLimitDown} 只`, tone: r.yztLimitDown > 0 ? "down" : "flat" });
-  if (r.limitDown != null) stats.push({ label: "跌停", text: String(r.limitDown), tone: "down", change: "limitDown" });
-  return { sentence, short: any ? `事件 ${total} 起` : r.limitDown == null ? "" : `跌停 ${r.limitDown}`, stats };
+  return { sentence, short: r.limitDown != null ? `跌停 ${r.limitDown} 只` : r.brokenCount != null ? `炸板 ${r.brokenCount} 只` : "", stats };
 };
 
+/** 题材数的写法：当天有涨停的单说，总数里还有昨日涨停、今天一只没有的 */
+export function themeCountText(total: number | null | undefined, today: number | null | undefined): string {
+  if (today != null) return `当天 ${today} 个题材有涨停${total == null ? "" : `，含昨日共 ${total} 个`}`;
+  return `共 ${total ?? "—"} 个题材（含昨日有涨停的）`;
+}
+
+/** 沪深两市成交额停在复盘日之前的哪天（MM-DD）；就是当天的、或没有数，为空串 */
+export const amountLag = (r: Pick<FeedReadings, "day" | "amountDate">): string =>
+  r.day && r.amountDate && r.amountDate !== r.day ? r.amountDate.slice(5) : "";
+/** 量能的一句话：当天的写比 20 日均量高低多少；停在前一天的写截到哪天，不给量比 */
+export function amountPhrase(r: FeedReadings): string {
+  const lag = amountLag(r);
+  if (lag) return `沪深两市成交额截到 ${lag}，当天的还没取到`;
+  return r.volVsMa20 == null ? "" : `沪深两市成交额比 20 日均量${r.volVsMa20 >= 0 ? "高" : "低"} ${Math.abs(r.volVsMa20).toFixed(1)}%`;
+}
+
 const background: Rule = r => {
-  const n = r.indexTotal;
+  const n = r.indexTotal, lag = amountLag(r);
   const sentence = join([
     n != null && r.aboveMa20 != null && `${n} 条主要指数站上 20 / 60 / 250 日线的有 ${r.aboveMa20} / ${r.aboveMa60 ?? "—"} / ${r.aboveMa250 ?? "—"} 条`,
-    r.volVsMa20 != null && `成交额比 20 日均量${r.volVsMa20 >= 0 ? "高" : "低"} ${Math.abs(r.volVsMa20).toFixed(1)}%`,
+    amountPhrase(r),
   ]);
   const stats: ChapterStat[] = [];
   if (r.indexName && r.indexR20 != null) stats.push({ label: `${r.indexName} 20 日`, text: signedPct(r.indexR20, 1), tone: toneOfSign(r.indexR20) });
   if (n != null && r.aboveMa20 != null) stats.push({ label: "站上 20 日线", text: `${r.aboveMa20}/${n}` });
   if (n != null && r.aboveMa250 != null) stats.push({ label: "站上年线", text: `${r.aboveMa250}/${n}` });
-  if (r.volVsMa20 != null) stats.push({ label: "量比 20 日均", text: signedPct(r.volVsMa20, 1), tone: toneOfSign(r.volVsMa20) });
-  return { sentence, short: r.volVsMa20 == null ? "" : `量 ${signedPct(r.volVsMa20, 0)}`, stats };
+  if (!lag && r.volVsMa20 != null) stats.push({ label: "沪深两市量比 20 日均", text: signedPct(r.volVsMa20, 1), tone: toneOfSign(r.volVsMa20) });
+  return { sentence, short: lag ? `成交额到 ${lag}` : r.volVsMa20 == null ? "" : `量 ${signedPct(r.volVsMa20, 0)}`, stats };
 };
 
 /** 每章的读数规则；由面板注册表挂到章节上（REVIEW_SECTION_META.readout），界面经 sectionReadout() 取 */
@@ -281,20 +314,8 @@ export function coreReadings(r: FeedReadings): CoreReading[] {
     { key: "limitUp", label: "涨停", text: r.limitUp == null ? "—" : String(r.limitUp), tone: "up" as Tone, change: c("limitUp") },
     { key: "limitDown", label: "跌停", text: r.limitDown == null ? "—" : String(r.limitDown), tone: "down" as Tone, change: c("limitDown") },
     { key: "highest", label: "最高", text: r.highest == null ? "—" : `${r.highest} 板`, change: c("highest") },
-    { key: "brokenRate", label: "炸板率", text: r.brokenRate == null ? "—" : pctOf(r.brokenRate), change: c("brokenRate") },
+    { key: "brokenRate", label: "炸板率", text: r.brokenRate == null ? "—" : pctOf(r.brokenRate, 1), change: c("brokenRate") },
   ];
-}
-
-/**
- * 结论区的副句：把「较昨日」里显著的变化挑出来说一句（最多三项），没有显著变化就说没有。
- * 例：「较昨日：涨停 +118，炸板率 −17.0点，1进2 +11.0点。」
- */
-export function changeSentence(r: FeedReadings): string {
-  const keys: ChangeKey[] = ["limitUp", "limitDown", "brokenRate", "promotion12", "moneyMedian", "highest", "amount"];
-  const all = keys.map(k => readingChange(k, r));
-  if (all.every(c => c.delta == null)) return "";
-  const hit = all.filter(c => c.significant).slice(0, 3);
-  return hit.length ? `较昨日：${hit.map(c => `${c.label} ${c.text}`).join("，")}。` : "较昨日各项读数没有显著变化。";
 }
 
 /** 结论区光晕的强弱色：强 = 涨色、弱 = 跌色、其余中性（按上涨占比分档，同涨跌面标签） */

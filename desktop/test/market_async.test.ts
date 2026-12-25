@@ -4,7 +4,6 @@ import {readFileSync} from "node:fs";
 import {runInNewContext} from "node:vm";
 import ts from "typescript";
 import { chartRequest, ChartCache, currentChart, looksLikeAShare } from "../src/verticals/finance/lib/chartRequest.ts";
-import { mergePolledQuotes, quoteFailure, quoteSnapshotTime } from "../src/verticals/finance/lib/quoteSnapshot.ts";
 
 function deferred(){ let resolve:any, reject:any; const promise=new Promise((a,b)=>{resolve=a;reject=b;}); return {promise,resolve,reject}; }
 function harness(path:string, dependencies:Record<string,any>) {
@@ -26,27 +25,6 @@ function harness(path:string, dependencies:Record<string,any>) {
 }
 const tick=async()=>{for(let i=0;i<5;i++)await Promise.resolve();};
 
-test('实际报价 hook：名单立即替换在途请求，旧完成不改状态，时间仅取可见报价',async()=>{
- const calls:any[]=[];
- const h=harness('../src/verticals/finance/hooks/useLiveQuotes.ts',{
-  '@/lib/api':{api:{quote:(codes:string)=>{const d=deferred();calls.push({codes,...d});return d.promise;}}},
-  '@/lib/marketSymbol':{isAnyMarketTrading:()=>false,tradingMarketSymbols:(x:any)=>x},
-  '@/lib/pollLoop':{startPollLoop:()=>({stop(){},kick(){}})},
-  '@/lib/quoteSnapshot':{mergePolledQuotes,quoteFailure,quoteSnapshotTime},
- });
- const use=h.exports.useLiveQuotes; const a=['600519','AAPL']; const b=['600519'];
- h.render(use,a,false); assert.equal(calls.length,1);
- calls[0].resolve({'600519':{price:1,fetched_at:'2026-01-02T00:00:00Z'},AAPL:{price:2,fetched_at:'2026-01-01T00:00:00Z'}}); await tick();
- let v=h.render(use,a,false); assert.equal(v.updatedAt,Date.parse('2026-01-01T00:00:00Z'));
- v.refresh(); assert.equal(calls.length,2);
- v=h.render(use,b,false); assert.equal(calls.length,3); assert.equal(v.updatedAt,Date.parse('2026-01-02T00:00:00Z'));
- v=h.render(use,b,false); assert.equal(v.loading,true);
- calls[1].resolve({'600519':{price:99,fetched_at:'2026-01-03T00:00:00Z'}}); await tick();
- v=h.render(use,b,false); assert.equal(v.loading,true); assert.notEqual(v.settled,'600519'); assert.equal(v.quotes['600519'].price,1);
- calls[2].resolve({'600519':{price:3,fetched_at:'2026-01-04T00:00:00Z'}}); await tick();
- v=h.render(use,b,false); assert.equal(v.loading,false); assert.equal(v.settled,'600519'); assert.equal(v.quotes['600519'].price,3);
- v.refresh(); v.refresh(); assert.equal(calls.length,4); calls[3].resolve({}); await tick(); assert.equal(calls.length,5); calls[4].resolve({}); await tick();
-});
 
 test('实际 K 线组件：回看切美股周线再回 A 股可操作且请求一致',async()=>{
  const calls:any[]=[];

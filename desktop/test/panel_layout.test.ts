@@ -118,3 +118,16 @@ test("市场复盘跨章穿插后，同章相邻面板合并，重复出现的�
   assert.match(textOf(noLadder), /连板梯队/);
   assert.doesNotMatch(noLadder, /href="#review-ladder"|id="review-ladder"|完整天梯/);
 }));
+
+test("市场复盘还不知道看哪一天时，图表区先占住位置，章节不会先露出来再被顶下去", () => withRenderer(async r => {
+  const { ReviewBoard } = await r.load("/src/verticals/finance/shortline/ReviewBoard.tsx");
+  const { AiPageProvider } = await r.load("/src/core/ai/pageContext.tsx");
+  const { MemoryRouter } = await r.load("react-router-dom");
+  const panels = Object.fromEntries(["emotion", "facts", "themes", "firstboard", "cycle", "ladder"].map(key => [key, { state: "loading" }]));
+  const render = (day: string | null, overview = true) => r.html(() => createElement(MemoryRouter, {}, createElement(AiPageProvider, {},
+    createElement(ReviewBoard, { day, recentDay: day, panels, panelLayout: { order: ["emotion.money"], overview, band: true, wide: [] }, onThemes() {}, onVerify() {} }))), {});
+  const waiting = render(null);
+  assert.ok(waiting.indexOf("mo-hold") > 0 && waiting.indexOf("mo-hold") < waiting.indexOf('id="review-emotion"'), "占位在章节前面");
+  assert.doesNotMatch(render("2026-10-09"), /mo-hold/);
+  assert.doesNotMatch(render(null, false), /mo-hold/, "自己收起了总览的不占位");
+}));

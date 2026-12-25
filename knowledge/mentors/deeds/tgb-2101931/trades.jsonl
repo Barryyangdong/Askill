@@ -1347,7 +1347,7 @@
 {"date":"2021-04-14","code":"002993","name_that_day":"奥海科技","side":"sell","qty":44400.0,"business":"stock","source":"inferred-from-positions","verify":"C","checks":{"note":"数量差是两张快照之间的净变化，可能含多笔或日内回转"}}
 {"date":"2021-04-15","code":"002382","name_that_day":"蓝帆医疗","side":"buy","qty":103600.0,"business":"stock","source":"inferred-from-positions","verify":"C","checks":{"note":"数量差是两张快照之间的净变化，可能含多笔或日内回转"}}
 {"date":"2021-04-15","code":"002699","name_that_day":"美盛文化","side":"buy","qty":389200.0,"business":"stock","source":"inferred-from-positions","verify":"C","checks":{"note":"数量差是两张快照之间的净变化，可能含多笔或日内回转"}}
-{"date":"2021-04-15","code":"300973","name_on_image":"立高食品","side":"sell","qty":500.0,"business":"stock","source":"inferred-from-positions","verify":"C","checks":{"note":"数量差是两张快照之间的净变化，可能含多笔或日内回转"}}
+{"date":"2021-04-15","code":"300973","name_that_day":"N立高","name_on_image":"立高食品","side":"sell","qty":500.0,"business":"stock","source":"inferred-from-positions","verify":"C","checks":{"note":"数量差是两张快照之间的净变化，可能含多笔或日内回转"}}
 {"date":"2021-04-16","code":"000625","name_that_day":"长安汽车","side":"buy","qty":177600.0,"business":"stock","source":"inferred-from-positions","verify":"C","checks":{"note":"数量差是两张快照之间的净变化，可能含多笔或日内回转"}}
 {"date":"2021-04-16","code":"002084","name_that_day":"海鸥住工","side":"buy","qty":294800.0,"business":"stock","source":"inferred-from-positions","verify":"C","checks":{"note":"数量差是两张快照之间的净变化，可能含多笔或日内回转"}}
 {"date":"2021-04-16","code":"002152","name_that_day":"广电运通","side":"buy","qty":171500.0,"business":"stock","source":"inferred-from-positions","verify":"C","checks":{"note":"数量差是两张快照之间的净变化，可能含多笔或日内回转"}}

@@ -65,7 +65,7 @@ test("隐私模式接到了持仓、导入预览、对话、研究记录和顶�
     "signed(h.realized_pnl)", "fmt(h.dividends)", "tradeDetail(t)", "signed(x.realized_pnl)", "fmt(x.dividends)", "fmt(x.fees)", "fmt(l.shares)", "fmtPx(l.cost)"]) {
     assert.ok(portfolio.includes(`p(${field})`), `持仓页的 ${field} 没有经过隐私模式`);
   }
-  assert.equal((portfolio.match(/\{p\(`\$\{/g) ?? []).length, 3, "持仓浮盈、旧清仓逐条与合计三处盈亏金额都要遮");
+  assert.equal((portfolio.match(/\{p\(`\$\{/g) ?? []).length, 4, "持仓浮盈、手机上名称下面的股数和成本、旧清仓逐条与合计，四处都要遮");
   for (const why of ["show(i.why)", "show(l.why)", "show(f.why)"]) assert.ok(portfolio.includes(why), `说明文字 ${why} 里的股数要按措辞遮`);
   assert.match(portfolio, /hide \? maskPrivateText\(text\) : text/);
   assert.match(portfolio, /: fmtPx\(h\.price\)\}/, "现价是公开行情，不遮");
@@ -91,7 +91,7 @@ test("隐私模式接到了持仓、导入预览、对话、研究记录和顶�
   assert.match(src("core/ai/AiConsole.tsx"), /displayText\(t\.title\)/);
 
   const notes = src("verticals/finance/pages/Notes.tsx");
-  for (const v of ["n.title", "n.content", "reflectText"]) assert.ok(notes.includes(`shown(${v})`), `研究记录的 ${v} 没有经过隐私模式`);
+  for (const v of ["noteTitle(n, nameOf)", "n.content", "reflectText"]) assert.ok(notes.includes(`shown(${v})`), `研究记录的 ${v} 没有经过隐私模式`);
 
   const layout = src("verticals/finance/components/layout/Layout.tsx");
   assert.match(layout, /aria-pressed=\{privacy\.on\}/);

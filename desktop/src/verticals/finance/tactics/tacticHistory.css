@@ -1,30 +1,14 @@
 /* 固定样本与个人回测保持独立，列表短线和大图都保留零线。 */
-.tch-list, .tch-mine {
-  position:relative; min-width:0; max-height:max(22rem, calc(100dvh - 19rem));
-  overflow:auto; scrollbar-width:thin;
-}
-.tch-list .tc-row[data-active=true] {
-  background:hsl(var(--accent) / .08); border-left-color:hsl(var(--accent));
-}
-.tch-list .tc-row[data-active=true] .tch-row b.text-body { color:hsl(var(--accent)); }
-.tch-compare, .tch-history, .tch-action {
+.tch-history {
   font-size:var(--fs-caption); color:hsl(var(--text-2)); line-height:1.65;
 }
-.tch-compare { padding:.25rem .75rem .4rem; border-bottom:1px solid hsl(var(--line)); }
-.tch-compare > span { display:block; color:hsl(var(--text-3)); }
-.tch-row, .tch-range, .tch-dates, .tch-heading, .tch-action {
+.tch-range, .tch-dates, .tch-heading {
   display:flex; align-items:center; justify-content:space-between; gap:.3rem .625rem;
 }
-.tch-heading, .tch-action { flex-wrap:wrap; }
-.tch-action a { color:hsl(var(--accent)); font-weight:500; }
-.tch-action a:hover { text-decoration:underline; text-underline-offset:3px; }
-.tch-row > span:first-child { display:grid; gap:.1rem; min-width:0; }
-.tch-row small { font-size:var(--fs-micro); color:hsl(var(--text-3)); }
-.tch-spark { display:flex; align-items:center; gap:.375rem; }
+.tch-heading { flex-wrap:wrap; }
+.tch-spark { display:flex; align-items:center; gap:.375rem; color:hsl(var(--text-2)); }
 .tch-spark svg { width:clamp(2.5rem, 4.5vw, 4.75rem); height:1.6rem; }
-.tch-spark b { width:4.25rem; text-align:right; font-size:var(--fs-body); font-weight:600; }
-.tc-detail .td-head h3 { font-size:clamp(1rem, 1.4vw, 1.35rem); line-height:1.35; }
-.tch-description { margin-top:.55rem; font-size:var(--fs-body); line-height:1.75; color:hsl(var(--text-2)); }
+.tch-spark b { width:4.25rem; text-align:right; font-size:var(--fs-body); font-weight:500; }
 .tch-history { container-type:inline-size; margin-top:.875rem; border-top:1px solid hsl(var(--line)); padding-top:.875rem; }
 .tch-heading { color:hsl(var(--text-3)); }
 .tch-heading strong { color:hsl(var(--text-1)); font-size:var(--fs-body); font-weight:600; }
@@ -64,11 +48,6 @@
 .tch-method { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:.25rem .5rem; }
 .tch-method button { color:hsl(var(--accent)); min-height:1.75rem; }
 .tch-method button:disabled { color:hsl(var(--text-3)); }
-.tch-action {
-  margin-top:.75rem; padding:.5rem .75rem; border-radius:var(--radius-control);
-  background:hsl(var(--accent) / .055);
-}
-.tch-action a { display:inline-flex; align-items:center; gap:.25rem; min-height:1.625rem; }
 @container (max-width:360px) {
   .tch-stats { gap:.4rem; margin:.4rem 0 .625rem; }
   .tch-split { gap:.25rem .5rem; }
@@ -76,21 +55,8 @@
 @container (max-width:305px) {
   .tch-stats { grid-template-columns:1fr 1fr; }
 }
-@media (max-width:1023px) {
-  .tch-list { display:flex; gap:.35rem; max-height:11rem; scroll-snap-type:x proximity; }
-  .tch-list .tc-row { flex:0 0 min(17rem,86%); scroll-snap-align:start; border-top:none; }
-  .tch-list .tc-row + .tc-row { border-top:none; }
-  .tch-list .tc-row:not([data-active=true]) { background:hsl(var(--bg-2)); }
-  .tch-mine { max-height:28dvh; }
-  .tch-compare { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:0 .625rem; }
-  .tch-compare > div { flex:1 1 13rem; }
-}
 @media (max-width:520px) {
-  .tch-compare { padding:.125rem .75rem .25rem; }
-  .tch-list .tc-row > button { padding:.15rem 0; }
   .tch-history { margin-top:.625rem; padding-top:.625rem; }
-  .tch-description { line-height:1.55; }
-  .tch-row small { line-height:1.3; }
 }
 
 /* 对照线共享收益刻度，按钮兼作图例。 */

@@ -10,8 +10,9 @@ import { ledgerUpsert, type ServiceContext } from "../src/service.ts";
 import { listViews, runView } from "../src/views.ts";
 import {
   CN_MAX, addDays, disclosureEvents, dividendEvents, earningsEvents, eventCalendar, isCnFundOrBond, ledgerEvents, lockupEvents, macroEvents, quoteNames, reportName,
-  MACRO_THEMES_MAX, isMajorMacro, latestThemeTree, macroDict, tagMacroEvents, themeAliases,
+  MACRO_THEMES_MAX, isMajorMacro, latestThemeHeat, macroDict, tagMacroEvents, themeAliases,
 } from "../src/finance/events.ts";
+import { until } from "./helpers/fake_upstream.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const name = (s: string) => ({ "600519": "贵州茅台", "300308": "中际旭创", AAPL: "苹果" } as Record<string, string>)[s] ?? "";
@@ -113,18 +114,14 @@ test("宏观:重大条目按国家分开的固定关键词标出;别国同名数
   assert.equal(isMajorMacro("日本", "11月CPI同比"), false);
 });
 
-test("宏观题材:板块全称去后缀当别名,泛词和国名不收,涨停家数取题材树里那天的", () => {
+test("宏观题材:板块全称去后缀当别名,泛词和国名不收,涨停只数取那天题材线的", () => {
   assert.deepEqual(themeAliases("液冷概念"), ["液冷概念", "液冷"]);
   assert.deepEqual(themeAliases("航天装备Ⅱ"), ["航天装备Ⅱ", "航天装备", "航天"]);
   assert.deepEqual(themeAliases("BIPV概念(光伏建筑一体化)"), ["BIPV概念(光伏建筑一体化)", "BIPV概念", "BIPV"]);
   assert.deepEqual(themeAliases("专用设备"), ["专用设备"]);
   assert.deepEqual(themeAliases("贸易Ⅱ"), ["贸易Ⅱ"]);
-  const tree = [
-    { tag: "液冷服务器", limit_up: 5, highest: 3, state: null, members: [] },
-    { tag: "光伏", limit_up: 2, highest: 1, state: null, members: [] },
-    { tag: "华为概念", limit_up: 3, highest: 2, state: null, members: [] },
-  ];
-  const dict = macroDict(["液冷概念", "光伏设备", "专用设备", "贸易Ⅱ", "一般零售", "数据要素", "固态电池", "电池", "英伟达概念", "苹果概念", "博通概念", "中国"], tree);
+  const up = [{ tag: "液冷服务器", limit_up: 5 }, { tag: "光伏", limit_up: 2 }, { tag: "华为概念", limit_up: 3 }];
+  const dict = macroDict(["液冷概念", "光伏设备", "专用设备", "贸易Ⅱ", "一般零售", "数据要素", "固态电池", "电池", "英伟达概念", "苹果概念", "博通概念", "中国"], up);
   const mk = (title: string, detail: string[] = []) => ({ date: "2026-10-10", kind: "macro" as const, symbol: null, name: "中国", title, detail, source: "s", fetched_at: null, themes: [], major: false });
   const out = tagMacroEvents([
     mk("2026AIDC液冷发展大会12月9日在北京举行"),
@@ -134,7 +131,7 @@ test("宏观题材:板块全称去后缀当别名,泛词和国名不收,涨停�
     mk("专用通道开放;中国数据"),
     mk("英伟达、苹果、博通、华为、光伏、液冷一起开会"),
     { ...mk("不是宏观"), kind: "action" as const, themes: undefined, major: undefined },
-  ], dict, tree);
+  ], dict, up);
   assert.deepEqual(out.map((e) => e.themes), [
     [{ name: "液冷", limit_up: null }],
     [{ name: "光伏", limit_up: 2 }],
@@ -144,7 +141,7 @@ test("宏观题材:板块全称去后缀当别名,泛词和国名不收,涨停�
     undefined,
   ]);
   assert.equal(out[5]!.themes!.length, MACRO_THEMES_MAX, "每条最多 4 个题材");
-  // 题材树没取到:题材照样配,涨停家数都是 null
+  // 名单没取到:题材照样配,都不带数
   assert.deepEqual(tagMacroEvents([mk("光伏行业年度大会")], dict, null)[0]!.themes, [{ name: "光伏", limit_up: null }]);
 });
 
@@ -200,21 +197,29 @@ test("整合:来源全取不到时每一项都进 gaps,台账照常出;港股如
     await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "510300", name: "沪深300ETF" } });
     await ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "300308", type: "decision_point", statement: "800G 过半", due: "2026-10-20", status: "pending" } });
     const now = new Date("2026-10-08T09:00:00Z");
-    const r = await eventCalendar(ctx, { days: "999" }, new AbortController().signal, now);
+    // 第一次:不等取数,写「正在取」;后台试过、确实取不到以后才写「没取到」
+    const first = await eventCalendar(ctx, { days: "999" }, new AbortController().signal, now);
+    assert.equal(first.stale, true);
+    assert.ok(first.gaps.includes("还有 1 只股票的预约披露、解禁、分红正在取,取到就补上"), first.gaps.join("\n"));
+    assert.ok(!first.gaps.some((g) => g.includes("没取到")));
+    let r = first;
+    await until(async () => !(r = await eventCalendar(ctx, { days: "999" }, new AbortController().signal, now)).stale, "后台试完");
     // days 超上限按 90 天算
     assert.deepEqual(r.window, { from: "2026-10-08", to: "2027-01-06", days: 90 });
     assert.deepEqual(r.symbols.map((s) => [s.symbol, s.name, s.origin]), [["300308", "中际旭创", ["持有", "自选"]], ["AAPL", "苹果", ["自选"]], ["00700.HK", "腾讯控股", ["自选"]], ["510300", "沪深300ETF", ["自选"]]]);
     assert.deepEqual(r.events.map((e) => [e.date, e.kind, e.name]), [["2026-10-20", "criterion", "中际旭创"]]);
-    for (const g of ["中际旭创 300308 预约披露:没取到", "中际旭创 300308 限售解禁:没取到", "中际旭创 300308 分红送转:没取到", "美股财报日:没取到", "宏观日历:没取到", "港股 腾讯控股 00700.HK:目前没有可用的逐只事件来源,没查", "基金 / 债券 沪深300ETF 510300:预约披露、解禁、分红这几个来源只有股票,没查"]) {
+    for (const g of ["中际旭创 300308 预约披露:没取到", "中际旭创 300308 限售解禁:没取到", "中际旭创 300308 分红送转:没取到", "美股财报日:没取到", "宏观日历:没取到"]) {
       assert.ok(r.gaps.some((x) => x.startsWith(g)), `缺少 gap:${g}\n${r.gaps.join("\n")}`);
     }
-    assert.ok(!r.gaps.some((g) => /510300 (预约披露|限售解禁|分红送转)/.test(g)), "基金不去查股票的表");
-    assert.equal(r.catalyst_date, null, "宏观没取到就不查题材树");
-    // 题材树取不到:不报错,写一条缺口,日期为 null
-    const heat = await latestThemeTree(ctx, "2026-10-08", new AbortController().signal);
+    assert.ok(!r.gaps.some((g) => /510300|00700/.test(g)), "基金、港股本来就没有逐只事件来源:不去查,也不算没取到");
+    assert.equal(r.catalyst_date, null, "宏观没取到就不查题材的涨停只数");
+    // 涨停名单取不到:不报错,写一条缺口,日期为 null
+    let heat = await latestThemeHeat(ctx, "2026-10-08", new AbortController().signal);
+    assert.match(heat.gap ?? "", /^题材的涨停只数:正在取/);
+    await until(async () => !(heat = await latestThemeHeat(ctx, "2026-10-08", new AbortController().signal)).pending, "涨停名单试完");
     assert.equal(heat.date, null);
-    assert.equal(heat.tree, null);
-    assert.match(heat.gap ?? "", /^题材树:没取到.*宏观条目提到的题材不显示涨停家数$/);
+    assert.equal(heat.up, null);
+    assert.match(heat.gap ?? "", /^题材的涨停只数:没取到.*宏观条目提到的题材不带数$/);
     // 不传 days 用 30;macro=0 不查宏观
     const r2 = await eventCalendar(ctx, { macro: "0" }, new AbortController().signal, now);
     assert.equal(r2.window.days, 30);
@@ -222,8 +227,9 @@ test("整合:来源全取不到时每一项都进 gaps,台账照常出;港股如
 
     for (let i = 0; i < CN_MAX + 2; i++) await ledgerUpsert(ctx, { kind: "watch", record: { symbol: String(600000 + i * 3).padStart(6, "0") } });
     const r3 = await eventCalendar(ctx, { macro: "0" }, new AbortController().signal, now);
-    assert.ok(r3.gaps.includes(`A 股只查了前 ${CN_MAX} 只(持有优先),另有 3 只没查`), r3.gaps.filter((g) => g.startsWith("A 股")).join());
+    assert.ok(r3.gaps.includes(`A 股只查了前 ${CN_MAX} 只（持有优先），另有 3 只没查`), r3.gaps.filter((g) => g.startsWith("A 股")).join());
     assert.ok(r3.gaps.some((g) => g.startsWith("中际旭创 300308 预约披露")), "持有的排在前面,一定被查到");
+    assert.ok(r3.gaps.includes(`还有 ${CN_MAX - 1} 只股票的预约披露、解禁、分红正在取,取到就补上`), "其余 29 只正在取,只写只数");
   } finally {
     fs.rmSync(dataRoot, { recursive: true, force: true });
   }

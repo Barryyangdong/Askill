@@ -90,13 +90,16 @@ test("collectPicks：选中的并入、交代换号和原样使用、其余待�
     item("430047", { code: "430047", matches: [M("920047", "诺思兰德", "CN", "京A")], pick: M("920047", "诺思兰德", "CN", "京A"), reason: "代码已变更：430047 → 920047" }),
     item("BRK.B", { code: "BRK.B", pick: M("BRK.B", "", "US", ""), reason: "搜索里没有，按代码原样使用，请核对" }),
     item("中国平安", { matches: [M("601318", "中国平安"), M("02318.HK", "中国平安", "HK", "港股")], reason: "名称一致的有 2 个，请选一个" }),
+    item("payh", { matches: [M("000001", "平安银行"), M("600000", "浦发银行")], reason: "拼音一致的有 2 个，请选一个" }),
+    item("样本", { matches: [M("00001.HK", "样本", "HK", "港股"), M("SAMP", "样本", "US", "美股")], reason: "名称一致的有 2 个，请选一个" }),
     item("gzmt2", { code: "GZMT2", reason: "没找到" }),
   ];
   const r = collectPicks(["600519", "00700.HK"], items);
-  assert.deepEqual(r.picks, ["600519", "00700.HK", "AAPL", "920047", "BRK.B"]);
+  assert.deepEqual(r.picks, ["600519", "00700.HK", "AAPL", "920047", "BRK.B", "601318"], "两地上市的取 A 股，不用再点一次");
   // 输入本身就是规范代码的（AAPL / BRK.B）不再重复列出
-  assert.deepEqual(r.notes, ["茅台 → 贵州茅台 600519", "430047 → 诺思兰德 920047（代码已变更）"]);
-  assert.deepEqual(r.pending.map((p) => p.query), ["中国平安", "gzmt2"]);
+  assert.deepEqual(r.notes, ["茅台 → 贵州茅台 600519", "430047 → 诺思兰德 920047（代码已变更）"], "写的就是完整名称的也不重复列");
+  assert.deepEqual(r.dual, ["中国平安"], "两地上市取了 A 股的单独给名字，页面上合成一句");
+  assert.deepEqual(r.pending.map((p) => p.query), ["payh", "样本", "gzmt2"], "名字不同的、没有 A 股的照旧让用户选");
 });
 
 test("按代码加只在一个候选都没搜到时给，避免把拼音当美股代码", () => {
@@ -104,7 +107,7 @@ test("按代码加只在一个候选都没搜到时给，避免把拼音当美�
   assert.equal(codeFallback(item("ndsd", { code: "NDSD", matches: [M("300750", "宁德时代", "CN", "创业板")] })), null);
   assert.equal(codeFallback(item("茅台")), null);
   const off = offlineItems(["AAPL", "茅台", "430047"], "名称搜索不通");
-  assert.deepEqual(off.map(codeFallback), ["AAPL", null, "430047"]);
+  assert.deepEqual(off.map(codeFallback), ["AAPL", null, "920047"], "北交所老代码按现在的代码加");
   assert.ok(off.every((o) => o.reason === "名称搜索不通" && o.pick === null));
 });
 

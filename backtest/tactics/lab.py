@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from . import ast, panel, report, today
+from .bse_codes import current_code
 from .sources import minute, store
 
 
@@ -16,6 +17,7 @@ def replay(req: dict, *, root: Optional[Path] = None) -> dict:
         raise report.Refused("股票代码或交易日不在可回放范围", "从已公布的样本选择日期和股票")
     if until and not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", until):
         raise report.Refused("回放时间无效", "使用 09:31 这样的时间")
+    code = current_code(code)      # 旧报告里的北交所老代码
     data = panel.read_day(day, root)
     row = next((dict(zip(data["cols"], r)) for r in data["rows"] if r[0] == code), None)
     if not row:

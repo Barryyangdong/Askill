@@ -34,8 +34,8 @@ export async function savePreference(root: string, key: string, value: unknown, 
 }
 
 export async function preferenceBackup(root: string) {
-  const preferences: Record<string, Entry> = {};
-  for (const key of KEYS) preferences[key] = await preference(root, key);
+  const docs = await userStore(root).docs.getMany("preference", [...KEYS]);
+  const preferences: Record<string, Entry> = Object.fromEntries([...KEYS].map((key) => [key, parse(docs.get(key)?.body ?? null)]));
   return { version: 1, created_at: new Date().toISOString(), preferences };
 }
 export async function restorePreferences(root: string, input: unknown) {

@@ -234,7 +234,7 @@
 {"date":"2016-12-27","code":"000506","name_that_day":"中润资源","business":"stock","source":"deal-image","verify":"C","checks":{"notes":["缺字段：side、price、qty"]}}
 {"date":"2016-12-27","code":"000506","name_that_day":"中润资源","name_on_image":"招金黄金","side":"buy","business":"stock","source":"inferred-from-positions","verify":"B"}
 {"date":"2016-12-27","code":"300331","name_that_day":"苏大维格","business":"stock","source":"deal-image","verify":"C","checks":{"notes":["缺字段：side、price、qty"]}}
-{"date":"2016-12-27","code":"300331","name_on_image":"苏大维格","side":"sell","business":"stock","source":"inferred-from-positions","verify":"C"}
+{"date":"2016-12-27","code":"300331","name_that_day":"苏大维格","side":"sell","business":"stock","source":"inferred-from-positions","verify":"C"}
 {"date":"2016-12-27","code":"603878","name_that_day":"武进不锈","business":"stock","source":"deal-image","verify":"C","checks":{"notes":["缺字段：side、price、qty"]}}
 {"date":"2016-12-27","code":"603878","name_that_day":"武进不锈","side":"buy","business":"stock","source":"inferred-from-positions","verify":"B"}
 {"date":"2016-12-28","name_on_image":"标准券","business":"unknown","source":"deal-image","verify":"C","checks":{"notes":["缺字段：side、price、qty"]}}
@@ -242,7 +242,7 @@
 {"date":"2016-12-28","code":"600099","name_that_day":"林海股份","business":"stock","source":"deal-image","verify":"C","checks":{"notes":["缺字段：side、price、qty"]}}
 {"date":"2016-12-28","code":"600099","name_that_day":"林海股份","side":"buy","business":"stock","source":"inferred-from-positions","verify":"B"}
 {"date":"2016-12-28","code":"603878","name_that_day":"武进不锈","business":"stock","source":"deal-image","verify":"C","checks":{"notes":["缺字段：side、price、qty"]}}
-{"date":"2016-12-28","code":"603878","name_on_image":"武进不锈","side":"sell","business":"stock","source":"inferred-from-positions","verify":"C"}
+{"date":"2016-12-28","code":"603878","name_that_day":"武进不锈","side":"sell","business":"stock","source":"inferred-from-positions","verify":"C"}
 {"date":"2016-12-29","name_on_image":"沪新股额","business":"unknown","source":"deal-image","verify":"C","checks":{"notes":["缺字段：side、price、qty"]}}
 {"date":"2016-12-29","code":"000506","name_that_day":"中润资源","business":"stock","source":"deal-image","verify":"C","checks":{"notes":["缺字段：side、price、qty"]}}
 {"date":"2016-12-29","code":"600099","name_that_day":"林海股份","business":"stock","source":"deal-image","verify":"C","checks":{"notes":["缺字段：side、price、qty"]}}

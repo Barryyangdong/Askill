@@ -44,11 +44,11 @@ function StockLinkView({ code, name, meta, showCode, className, children, naviga
   // 带着来源的日子去完整页（历史样本看那一天的走势），/s/:symbol 会把查询参数转给个股页
   const href = stockPageHref(code) + (date ? `?date=${encodeURIComponent(date)}` : "");
   // 鼠标停一下 / 键盘移上来就先取分时和日 K：点开抽屉时多半已经到了
-  const warm = () => warmStock(queryClient, code);
+  const warm = () => warmStock(queryClient, code, date ?? undefined);
   const cool = coolStock;
   const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
     cool();
-    prefetchStockCharts(queryClient, code);
+    prefetchStockCharts(queryClient, code, date ?? undefined);
     if (e.button !== 0 || e.altKey || e.shiftKey || ((e.metaKey || e.ctrlKey) && !navigate)) return;
     e.preventDefault();
     e.stopPropagation();
@@ -58,7 +58,7 @@ function StockLinkView({ code, name, meta, showCode, className, children, naviga
   };
   return (
     <span className="stock-link-wrap inline-flex min-w-0 items-baseline gap-1 whitespace-nowrap">
-      <a href={href} onClick={onClick} onPointerEnter={warm} onPointerLeave={cool} onFocus={warm} onBlur={cool} data-stock-link={code} data-market-hit={mark} aria-current={active ? "true" : undefined}
+      <a href={href} onClick={onClick} onPointerEnter={warm} onPointerLeave={cool} onFocus={warm} onBlur={cool} data-stock-link={code} data-stock-day={date ?? undefined} data-market-hit={mark} aria-current={active ? "true" : undefined}
         title={`${name || code} ${code} · 点击看个股抽屉，⌘ 点击打开完整页`}
         className={cn("stock-link min-w-0 truncate", className)}>
         {label}

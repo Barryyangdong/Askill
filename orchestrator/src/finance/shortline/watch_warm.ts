@@ -4,6 +4,9 @@
  *
  * - 发布什么:盘中面板(shortline_watch_board)和题材面板(shortline_watch_themes,全部分块)的完整读数,
  *   快照名 `watch/board`、`watch/themes`,范围是共用数据目录;正文是 WarmFile 的 JSON。
+ * - 另有一条自己的循环(feedLoop)跑盯盘名单那一份(watch.ts 的 feedWatch):昨日梯队、成交额前十、大票、此刻盘中情绪,
+ *   加上本机台账里持仓自选的报价,判异动,写进 watch-live.json。本机 API 进程的盯盘轮询只读它(watch.ts 的 servedPoll)。
+ *   它不排在上面那一轮后面(题材、全市场扫描一轮要几秒到十几秒):连续竞价 3 秒一轮,和页面的轮询一个节拍。
  * - 多久一轮:集合竞价、连续竞价、尾盘 5 秒(各块按自己的间隔取数,见 watch_board.ts 文件头,这里只是把算好的写出去);
  *   午休 30 秒;开盘前、收盘后 1 分钟;休市日 10 分钟。读数没变就不重新发布。
  * - 重启:快照还在,API 进程照常先回上一次的结果(每块带着取到的时刻),后台几秒内补上新的。
@@ -29,16 +32,18 @@ import { tryAcquireOwnership } from "../../process_ownership.ts";
 import type { ServiceContext } from "../../service.ts";
 import { snapshots } from "../../snapshots.ts";
 import { clockOf } from "./intraday.ts";
-import { tickMarket } from "./market_scan.ts";
+import { closeScanDue, marketScanMeta, tickMarket } from "./market_scan.ts";
 import { schedulePersonalWatches } from "./personal_watch.ts";
 import { markLocalWarm, warmElsewhere, warmIsLocal, warmOwnerFile } from "./monitor_state.ts";
-import { phaseOf, type Phase } from "./watch.ts";
+import { FEED_IDLE_MS, feedWatch, phaseOf, setScanQuotes, type Phase, type ScanQuotes, type WQuote } from "./watch.ts";
+import { symbolOf } from "./theme_calc.ts";
 import { shortlineWatchBoard, type WatchBoardView } from "./watch_board.ts";
-import { watchConfig, type WatchConfig } from "./watch_config.ts";
+import { DEFAULT_WATCH_CONFIG, mergeConfig, watchConfig, type WatchConfig } from "./watch_config.ts";
 import {
   keepLanes, sharedLookup, sharedQuotes, sharedThemeDays, shortlineWatchThemes, THEMES_LIMIT, THEMES_PARTS,
   type SharedPiece, type SharedQuotes, type SharedThemeDays, type ThemesLookup, type ThemesOpts, type ThemesPart, type WatchThemesView,
 } from "./watch_themes.ts";
+import { warmThemeCharts } from "./theme_detail_warm.ts";
 
 export interface WarmFile<T> {
   /** 写下的时刻(毫秒) */
@@ -132,8 +137,12 @@ export interface WarmDeps {
   board?: (ctx: ServiceContext, signal: AbortSignal) => Promise<WatchBoardView>;
   themes?: (ctx: ServiceContext, signal: AbortSignal) => Promise<WatchThemesView>;
   tick?: (ctx: ServiceContext, signal: AbortSignal) => Promise<void>;
+  /** 最近扫完的那一轮全市场扫描是几点开扫的(测试用;默认读 market_scan.ts) */
+  scannedFrom?: (ctx: ServiceContext) => string | null;
   /** 按改过的盯盘规则另算的那份;false = 这一轮不算(测试用) */
   lanes?: false | ((ctx: ServiceContext, cfg: WatchConfig, lane: string, signal: AbortSignal) => Promise<WatchThemesView>);
+  /** 头部题材和有人在看的题材的走势常备(theme_detail_warm.ts) */
+  themeCharts?: (ctx: ServiceContext, themes: WatchThemesView) => unknown;
   clock?: () => Date;
 }
 
@@ -143,15 +152,17 @@ export async function warmOnce(ctx: ServiceContext, signal: AbortSignal, deps: W
   // 这一轮只读一次盯盘规则:算题材和写文件用同一份
   const wcfg = await watchConfig(ctx);
   const board = await (deps.board ?? ((c, s) => shortlineWatchBoard(c, true, s)))(ctx, signal);
-  const phase = phaseOf((deps.clock ?? (() => new Date()))());
+  const now = (deps.clock ?? (() => new Date()))();
+  const phase = phaseOf(now);
   const trading = board.trading_day;
-  // 全市场扫描(综合排名、题材读数都靠它):盘中 30 秒一轮,自己会去重
-  if (trading !== false && SESSION.has(phase)) await (deps.tick ?? tickMarket)(ctx, signal).catch(() => {});
+  // 全市场扫描(综合排名、题材读数都靠它):盘中 30 秒一轮,自己会去重;收盘后接着扫到有一轮定稿时刻以后才开扫的为止(closeScanWanted)
+  if (trading !== false && (SESSION.has(phase) || (phase === "closed" && closeScanWanted(ctx, now, deps)))) await (deps.tick ?? tickMarket)(ctx, signal).catch(() => {});
   // 二级题材全给(themes_limit 0),页面要前 300 个时在读的时候裁(servedThemes)
   const themes = await (deps.themes ?? ((c, s) => shortlineWatchThemes(c, true, { themes_limit: 0 }, s, { cfg: wcfg })))(ctx, signal);
   const cfg = cfgKeyOf(wcfg);
   await publishIfChanged(root, "board", cfg, board);
   await publishIfChanged(root, "themes", cfg, themes);
+  void Promise.resolve((deps.themeCharts ?? warmThemeCharts)(ctx, themes)).catch(() => {});
   await publishShared(root, "quotes", SHARED, sharedQuotes(ctx, board.date));
   await publishShared(root, "theme-days", cfg, sharedThemeDays(ctx, board.date));
   // 改过盯盘规则的用户:按各自的规则另算一份(只读不取、不落盘,取到的数据和上面那份共用)
@@ -167,6 +178,25 @@ export async function warmOnce(ctx: ServiceContext, signal: AbortSignal, deps: W
 }
 const pendingStreak = new Map<string, number>();
 const WARM_PENDING_TRIES = 30;
+
+/** 收盘后补扫:这个进程一天最多要这么多轮(60 秒一轮,约半小时;源站一直坏着就不整晚去试) */
+export const CLOSE_SCAN_TRIES = 30;
+const closeTries = new Map<string, { day: string; n: number }>();
+/**
+ * 收盘后这一轮要不要扫全市场:还没有一轮「定稿时刻以后才开扫」的就扫(market_scan.ts 的 closeScanDue)。
+ * 原来只在交易时段扫,最后一轮落在 14:59:收盘后各面板停在收盘集合竞价之前的价上,题材的收盘记录也只有那一轮恰好拖过 15:00 的日子才存得上
+ * (网站版 2026-12-11 到 12-24 的 10 个交易日只存上 5 天,同一套节拍)。
+ */
+function closeScanWanted(ctx: ServiceContext, now: Date, deps: WarmDeps): boolean {
+  const from = deps.scannedFrom ? deps.scannedFrom(ctx) : marketScanMeta(ctx).completed_from;
+  if (!closeScanDue(from, now)) return false;
+  const root = ctx.dataRoot, day = clockOf(now).day;
+  const was = closeTries.get(root);
+  const n = was?.day === day ? was.n : 0;
+  if (n >= CLOSE_SCAN_TRIES) return false;
+  closeTries.set(root, { day, n: n + 1 });
+  return true;
+}
 
 /** 共用报价的口径(和盯盘规则无关) */
 const SHARED = "shared";
@@ -211,6 +241,8 @@ const touched = new Map<string, number>();
 export async function wantLane(root: string, key: string, cfg: WatchConfig, now = Date.now()): Promise<void> {
   const at = `${root}\0${key}`;
   if (now - (touched.get(at) ?? 0) < LANE_TOUCH_MS) return;
+  // 规则改一次就多一个键:过了登记有效期的不留
+  if (touched.size > 500) for (const [k, t] of touched) if (now - t >= LANE_TTL_MS) touched.delete(k);
   touched.set(at, now);
   const book = await readLanes(root);
   const next: LaneBook = Object.fromEntries(liveLanes(book, now).slice(0, LANES_MAX * 4));
@@ -228,7 +260,8 @@ async function warmLanes(ctx: ServiceContext, signal: AbortSignal, defaultKey: s
   for (const [key, req] of live) {
     if (signal.aborted) return;
     try {
-      await publishIfChanged(root, `themes-${key}`, key, await run(ctx, req.cfg, key, signal));
+      // 登记的可能还是上一个版本的 API 进程（一键更新先换后台进程，那几分钟新旧并存）：它不认识的新规则按默认值补上，不然这一套整段算不出来
+      await publishIfChanged(root, `themes-${key}`, key, await run(ctx, mergeConfig(DEFAULT_WATCH_CONFIG, req.cfg), key, signal));
       await publishShared(root, `theme-days-${key}`, key, sharedThemeDays(ctx, date, key));
     }
     catch (e) { if (signal.aborted) return; console.error(`[warm] 按改过的盯盘规则(${key})算题材读数没算完:${e instanceof Error ? e.message.slice(0, 120) : String(e)}`); }
@@ -247,6 +280,7 @@ registerBackgroundService("finance-watch-warm", (ctx) => withFetchPriority("user
     catch (e) { if (!closed && !told) { console.error(`[warm] 盯盘读数这一轮没算完:${e instanceof Error ? e.message.slice(0, 120) : String(e)}`); told = true; } }
     if (!closed) { timer = setTimeout(loop, next); timer.unref(); }
   };
+  const stopFeed = feedLoop(ctx, controller.signal, () => release !== null);
   const attempt = () => {
     if (closed) return;
     try { release = tryAcquireOwnership(warmOwnerFile(root)); } catch { release = null; }
@@ -255,8 +289,59 @@ registerBackgroundService("finance-watch-warm", (ctx) => withFetchPriority("user
     timer = setTimeout(attempt, 5_000); timer.unref();
   };
   attempt();
-  return () => { closed = true; controller.abort(); clearTimeout(timer); markLocalWarm(root, false); release?.(); };
+  return () => { closed = true; controller.abort(); clearTimeout(timer); stopFeed(); markLocalWarm(root, false); release?.(); };
 }), { workerOnly: true });
+
+/**
+ * 盯盘名单那一份的循环(每轮 watch.ts 的 feedWatch:取报价、判异动、发布 watch-live.json)。
+ * 自己一条循环:上面那一轮(题材、全市场扫描)要几秒到十几秒,排在它后面的话持仓自选的行情也跟着十几秒才换一次。
+ * `owning` 为假(常备的锁还没拿到:上一个后台进程正在退出)时不跑,免得两个进程同时取、同时判。
+ * 一轮从开始算起隔 `feedWatch` 给的间隔再跑下一轮(连续竞价 3 秒),最少歇半秒。返回停掉它的函数。
+ */
+export function feedLoop(ctx: ServiceContext, signal: AbortSignal, owning: () => boolean, deps: {
+  feed?: (ctx: ServiceContext, signal: AbortSignal) => Promise<number>; clock?: () => number;
+  /** 过 ms 毫秒后跑 fn,返回取消它的函数(测试里换成马上跑) */
+  later?: (fn: () => void, ms: number) => () => void;
+} = {}): () => void {
+  let stopped = false, cancel: (() => void) | undefined, told = false;
+  const clock = deps.clock ?? Date.now;
+  const later = deps.later ?? ((fn, ms) => { const t = setTimeout(fn, ms); t.unref(); return () => clearTimeout(t); });
+  const round = async () => {
+    if (stopped || signal.aborted) return;
+    const started = clock();
+    let next = FEED_IDLE_MS;
+    if (owning()) {
+      try { next = await (deps.feed ?? feedWatch)(ctx, signal); told = false; }
+      catch (e) { if (!stopped && !told) { console.error(`[warm] 盯盘名单这一轮没算完:${e instanceof Error ? e.message.slice(0, 120) : String(e)}`); told = true; } }
+      next = Math.max(500, next - (clock() - started));
+    } else next = 1_000;
+    if (stopped || signal.aborted) return;
+    cancel = later(() => { void round(); }, next);
+  };
+  void round();
+  return () => { stopped = true; cancel?.(); };
+}
+
+// 本机 API 进程拼盯盘时,后台那一份还没取到的代码(刚加的自选)先用全市场共用报价垫着(watch.ts 的 servedPoll)
+export const scanQuotesFromWarm: ScanQuotes = async (ctx, codes, nowMs) => {
+  const out = new Map<string, WQuote>();
+  const got = await servable<SharedQuotes>(ctx.dataRoot, "quotes", nowMs);
+  if (!got) return out;
+  const q = got.file.view;
+  const at = (k: string) => q.cols.indexOf(k);
+  const iName = at("name"), iPrice = at("price"), iPct = at("pct"), iAmount = at("amount"), iUp = at("limit_up"), iDown = at("limit_down"), iTime = at("quote_time");
+  for (const code of codes) {
+    const sym = symbolOf(code);
+    const r = sym ? (q.quotes[sym] as readonly unknown[] | undefined) : undefined;
+    if (!r) continue;
+    const n = (i: number) => { const v = i >= 0 ? r[i] : null; return typeof v === "number" && Number.isFinite(v) ? v : null; };
+    const amount = n(iAmount);   // 扫描给的是万元
+    out.set(code, { name: typeof r[iName] === "string" ? r[iName] as string : "", price: n(iPrice), pct: n(iPct), amount_yuan: amount === null ? null : amount * 1e4,
+      limit_up: n(iUp), limit_down: n(iDown), quote_time: typeof r[iTime] === "string" ? r[iTime] as string : "" });
+  }
+  return out;
+};
+setScanQuotes(scanQuotesFromWarm);
 
 // ---------------------------------------------------------------- 读(本机 API 进程)
 

@@ -21,18 +21,27 @@ export class UserStoreError extends Error {
 }
 
 export interface Doc { body: string; version: number; updatedAt: number }
-export interface DocMeta { id: string; version: number; updatedAt: number; size: number }
+export interface DocMeta { id: string; version: number; updatedAt: number }
+export interface DocRow extends Doc { id: string }
 export interface StreamRow { seq: number; body: string }
 
 export interface UserDocs {
   get(kind: string, id: string): Promise<Doc | null>;
+  /** 一次取同一种类的好几份(编号 → 内容);没有的不在结果里 */
+  getMany(kind: string, ids: readonly string[]): Promise<Map<string, Doc>>;
   /** 写入并返回新版本号。`ifVersion`:现有版本等于它才写(0 = 必须还不存在),对不上抛 conflict;不给 = 直接覆盖 */
   put(kind: string, id: string, body: string, opts?: { ifVersion?: number }): Promise<number>;
   /** 原子的读-改-写:`fn` 同步,拿到现有正文(没有是 null),返回新正文(null = 删除、undefined = 不改)和要带出去的结果 */
   update<T>(kind: string, id: string, fn: (cur: string | null) => { body?: string | null; result: T }): Promise<T>;
-  /** 按编号升序列出一层:不给 `prefix` = 编号不带层级的那些;给了 = 正好在「prefix/」下一层的 */
+  /** 按编号升序列出一层(不带正文):不给 `prefix` = 编号不带层级的那些;给了 = 正好在「prefix/」下一层的 */
   list(kind: string, prefix?: string): Promise<DocMeta[]>;
+  /** 同 `list`,连正文一次读回来:要看每一份内容时用它,别列出来再一份一份 `get` */
+  readAll(kind: string, prefix?: string): Promise<DocRow[]>;
+  /** 一次列出几个种类各有哪些不带层级的编号(升序);每个要的种类都在结果里 */
+  ids(kinds: readonly string[]): Promise<Map<string, string[]>>;
   remove(kind: string, id: string): Promise<boolean>;
+  /** 一次删好几份,返回实际删了几份 */
+  removeMany(kind: string, ids: readonly string[]): Promise<number>;
 }
 
 export interface UserStreams {
@@ -41,6 +50,8 @@ export interface UserStreams {
   appendWith(kind: string, part: string, fn: (last: string | null, count: number) => readonly string[]): Promise<void>;
   /** 按写入先后返回;`last` = 只要最后 N 条 */
   read(kind: string, part: string, opts?: { last?: number }): Promise<StreamRow[]>;
+  /** 一次读几段(近 20 天这种按日分段的窗口):每段里按写入先后;结果里每个要的分段都有,没有记录的是空数组 */
+  readMany(kind: string, parts: readonly string[]): Promise<Map<string, StreamRow[]>>;
   /** 这个种类现有的分段,按名字升序 */
   parts(kind: string): Promise<string[]>;
   /** 删掉名字排在 `before` 之前的分段,返回删了几段 */
@@ -184,6 +195,11 @@ function fileStore(dataRoot: string): UserStore {
       const body = readText(file);
       return body === null ? null : { body, version: versionOf(body), updatedAt: mtime(file) };
     },
+    async getMany(kind, ids) {
+      const out = new Map<string, Doc>();
+      for (const id of ids) { const doc = await docs.get(kind, id); if (doc) out.set(id, doc); }
+      return out;
+    },
     async put(kind, id, body, opts = {}) {
       const file = docFile(kind, id);
       const def = docKind(kind);
@@ -207,10 +223,13 @@ function fileStore(dataRoot: string): UserStore {
       });
     },
     async list(kind, prefix) {
+      return (await docs.readAll(kind, prefix)).map(({ id, version, updatedAt }) => ({ id, version, updatedAt }));
+    },
+    async readAll(kind, prefix) {
       const def = docKind(kind);
       const ext = def.ext ?? ".json";
       const base = dirOf(def, kind);
-      const out: DocMeta[] = [];
+      const out: DocRow[] = [];
       // 只列这一层:不给前缀 = 不带层级的那些;给了前缀 = 正好在「prefix/」下一层的
       const rel = prefix === undefined ? "" : `${checkDocId(prefix)}/`;
       const dir = prefix === undefined ? base : path.join(base, ...prefix.split("/"));
@@ -221,15 +240,32 @@ function fileStore(dataRoot: string): UserStore {
         const name = e.name.slice(0, -ext.length);
         if (!NAME.test(name)) continue;
         const body = readText(path.join(dir, e.name));
-        if (body !== null) out.push({ id: `${rel}${name}`, version: versionOf(body), updatedAt: mtime(path.join(dir, e.name)), size: Buffer.byteLength(body, "utf8") });
+        if (body !== null) out.push({ id: `${rel}${name}`, body, version: versionOf(body), updatedAt: mtime(path.join(dir, e.name)) });
       }
       return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    },
+    async ids(kinds) {
+      const out = new Map<string, string[]>();
+      for (const kind of kinds) {
+        const def = docKind(kind), ext = def.ext ?? ".json";
+        let entries: fs.Dirent[] = [];
+        try { entries = fs.readdirSync(dirOf(def, kind), { withFileTypes: true }); } catch { /* 还没存过 */ }
+        out.set(kind, entries.filter((e) => e.isFile() && e.name.endsWith(ext)).map((e) => e.name.slice(0, -ext.length)).filter((n) => NAME.test(n)).sort());
+      }
+      return out;
     },
     async remove(kind, id) {
       const file = docFile(kind, id);
       if (!fs.existsSync(file)) return false;
       fs.rmSync(file, { force: true });
       return true;
+    },
+    async removeMany(kind, ids) {
+      docKind(kind);
+      for (const id of ids) checkDocId(id);
+      let n = 0;
+      for (const id of new Set(ids)) if (await docs.remove(kind, id)) n++;
+      return n;
     },
   };
 
@@ -261,6 +297,11 @@ function fileStore(dataRoot: string): UserStore {
     async read(kind, part, opts = {}) {
       const all = lines(partFile(kind, part)).map((body, i) => ({ seq: i + 1, body }));
       return opts.last !== undefined ? all.slice(-Math.max(0, opts.last)) : all;
+    },
+    async readMany(kind, parts) {
+      const out = new Map<string, StreamRow[]>();
+      for (const part of parts) if (!out.has(part)) out.set(part, await streams.read(kind, part));
+      return out;
     },
     async parts(kind) {
       const def = streamKind(kind);

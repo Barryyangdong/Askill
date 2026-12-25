@@ -33,13 +33,14 @@ test("页面放进 AI 输入框的文字：只填当前这一页放的；输入�
 
 test("AI 入口收件：先收走再判断；填进输入框、打开面板，但不替用户发送；输入框里的字按页记", () => {
   const dock = read("core/ai/AiDock.tsx");
-  const eff = dock.slice(dock.indexOf("const [draft, takeDraft] = useAiDraftInbox();"), dock.indexOf("}, [draft, pageKey, takeDraft]);"));
+  const eff = dock.slice(dock.indexOf("const [draft, takeDraft] = useAiDraftInbox();"), dock.indexOf("}, [draft, page.key, takeDraft, setHold]);"));
   assert.ok(eff.length > 0, "找不到收件的那段");
-  assert.ok(eff.indexOf("takeDraft(draft.seq)") >= 0 && eff.indexOf("takeDraft(draft.seq)") < eff.indexOf("draftFor(draft, pageKey)"),
+  assert.ok(eff.indexOf("takeDraft(draft.seq)") >= 0 && eff.indexOf("takeDraft(draft.seq)") < eff.indexOf("draftFor(draft, page.key)"),
     "丢掉的也要先收走，不然留在那里，换到别的页面又被拿出来判断");
   assert.match(eff, /setOpen\(true\)/);
   assert.doesNotMatch(eff, /submit|send\(/, "不替用户发送：发出去会用掉用户 AI 的额度");
-  assert.match(dock, /const text = input\.key === pageKey \? input\.text : "";/, "换页不显示上一页没发出去的字");
+  assert.doesNotMatch(eff, /setInput\(\{ key: (?!page\.key)/, "页面放进来的字只进这一页自己的对话：不能填进侧栏留着的、在别处问的那份（会接错对话，回到本页字也没了）");
+  assert.match(dock, /const text = input\.key === pageKey \? input\.text : readDraft\(dockDraftKey\(pageKey\)\);/, "换页不显示上一页没发出去的字，只带出这一页自己的草稿");
   assert.match(dock, /value=\{text\}\s*onValueChange=\{setText\}/);
   const ctx = read("core/ai/pageContext.tsx");
   assert.match(ctx, /setDraft\(\{ text, seq: seq\.current, key: pageKey \}\)/, "放的时候记下是哪一页放的");

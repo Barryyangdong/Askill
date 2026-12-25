@@ -2,9 +2,10 @@
  * 模式报告页 `/modes/mode-report/:runId`：按 runId 取一次模式回测的完整记录；还在跑就隔一会儿再取，跑完画报告。
  * 被拒绝（面板是空的、区间在未来……）原样写出原因和怎么办；出错写原因。不把样本登记给 AI。
  */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { X } from "lucide-react";
+import "./tactics.css";
 
 import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
@@ -15,13 +16,16 @@ import { ReportTrail } from "./ModeReturn";
 import { rangeLabel, tacticsApi, type ModeRunRecord } from "@/lib/tactics";
 import { ModeReportView } from "./ModeReportView";
 import { MODE_FOOTNOTE } from "./modeModel";
+import { useRunRecord, type RunLoad } from "./reportLoad";
 
 const POLL_MS = 1500;
 
-export type ModeReportLoad =
-  | { state: "loading" }
-  | { state: "missing"; why: string }
-  | { state: "ready"; record: ModeRunRecord };
+export type ModeReportLoad = RunLoad<ModeRunRecord>;
+
+/** 没跑成、出错、取消的报告：回到这个模式的回测页重新来一次 */
+function Rerun({ modeId }: { modeId: string }) {
+  return <Link className="ts-jump" to={"/modes?" + new URLSearchParams({ m: modeId, pane: "history" })}>回到模式回测，重新回测</Link>;
+}
 
 export interface ReportCancel { onCancel: () => void; busy: boolean; error: string }
 
@@ -35,6 +39,18 @@ export function ModeReportBody({ load, onRetry, cancel, hide }: { load: ModeRepo
   );
   if (load.state === "loading") {
     return <Panel title="模式报告"><p role="status" className="text-caption text-3">正在读取…</p><div className="skeleton mt-2 h-4 w-1/2" /><div className="skeleton mt-2 h-4 w-2/3" /></Panel>;
+  }
+  if (load.state === "offline") {
+    return (
+      <Panel title="模式报告">
+        <p role="status" className="text-body text-2">暂时没读到这份模式回测：{load.why}</p>
+        <p className="mt-1 text-caption text-3">正在自动重试，连上后这里自己显示。回测记录不会因为这次没读到而丢。</p>
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <ReportTrail kind="mode" />
+          {onRetry && <Button size="sm" onClick={onRetry}>现在再读一次</Button>}
+        </div>
+      </Panel>
+    );
   }
   if (load.state === "missing") {
     return (
@@ -60,6 +76,7 @@ export function ModeReportBody({ load, onRetry, cancel, hide }: { load: ModeRepo
             {cancel && <Button size="sm" variant="ghost" icon={<X />} loading={cancel.busy} disabled={cancel.busy} title="停掉这次回测；不留半截的统计" onClick={cancel.onCancel}>取消</Button>}
           </p>
           <p className="num mt-1 text-caption text-3"><When iso={r.started_at} zone /> 开始 · {rangeLabel(r.settings.range)} · 跑完这页自己会更新，一般几秒到一两分钟。</p>
+          {load.stale && <p role="status" className="mt-1 text-caption text-2">暂时没读到进度，正在重新连接。回测在后台照常跑，不用重新提交。</p>}
           {cancel?.error && <Notice tone="error" role="alert" className="mt-2 text-caption text-2">没取消成：{cancel.error}</Notice>}
         </Panel>
       </div>
@@ -72,6 +89,7 @@ export function ModeReportBody({ load, onRetry, cancel, hide }: { load: ModeRepo
         <Panel title={title} meta={<span className="num"><When iso={r.started_at} zone /> · {rangeLabel(r.settings.range)}</span>}>
           <p className="text-body font-medium text-1">这次回测已取消，没有生成统计。</p>
           <p className="mt-1 text-caption text-2">{r.finished_at ? <><When iso={r.finished_at} zone className="num" /> 停下的。</> : null}取消的回测不留半截结果；要看统计，回去重新回测一次。</p>
+          <p className="mt-2 text-caption"><Rerun modeId={r.mode_id} /></p>
           <p className="mt-3 border-t border-line pt-2 text-caption text-3">{MODE_FOOTNOTE}。</p>
         </Panel>
       </div>
@@ -94,6 +112,7 @@ export function ModeReportBody({ load, onRetry, cancel, hide }: { load: ModeRepo
               <Notice tone="error" role="alert" className="mt-2 text-body text-1">{r.error || "没有留下原因"}</Notice>
             </>
           )}
+          <p className="mt-2 text-caption"><Rerun modeId={r.mode_id} /></p>
           <p className="mt-3 border-t border-line pt-2 text-caption text-3">{MODE_FOOTNOTE}。</p>
         </Panel>
       </div>
@@ -116,34 +135,13 @@ export function ModeReportPage() {
 }
 
 function VisibleModeReport({ runId }: { runId: string }) {
-  const [load, setLoad] = useState<ModeReportLoad>({ state: "loading" });
-  const [tick, setTick] = useState(0);
+  // 首屏不带样本明细：明细是报告里最大的一块，由样本明细那一节自己一页一页取
+  const { load, retry } = useRunRecord(runId, (id, signal) => tacticsApi.modeRunGet(id, { samples: false }, signal), POLL_MS);
   const [cancel, setCancel] = useState({ busy: false, error: "" });
-  useEffect(() => {
-    if (!runId) { setLoad({ state: "missing", why: "地址里没有回测编号" }); return; }
-    const ctl = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let alive = true;
-    const pull = async () => {
-      try {
-        // 首屏不带样本明细：明细是报告里最大的一块，由样本明细那一节自己一页一页取
-        const record = await tacticsApi.modeRunGet(runId, { samples: false }, ctl.signal);
-        if (!alive) return;
-        setLoad({ state: "ready", record });
-        if (record.status === "running") timer = setTimeout(() => void pull(), POLL_MS);
-      } catch (e) {
-        if (!alive || ctl.signal.aborted) return;
-        setLoad({ state: "missing", why: e instanceof Error ? e.message : "没读到" });
-      }
-    };
-    setLoad({ state: "loading" });
-    void pull();
-    return () => { alive = false; ctl.abort(); if (timer) clearTimeout(timer); };
-  }, [runId, tick]);
   const onCancel = async () => {
     setCancel({ busy: true, error: "" });
-    try { await tacticsApi.modeRunCancel(runId); setCancel({ busy: false, error: "" }); setTick((n) => n + 1); }
+    try { await tacticsApi.modeRunCancel(runId); setCancel({ busy: false, error: "" }); retry(); }
     catch (e) { setCancel({ busy: false, error: e instanceof Error ? e.message : "原因不明" }); }
   };
-  return <ModeReportBody load={load} onRetry={() => setTick((n) => n + 1)} cancel={{ onCancel: () => void onCancel(), ...cancel }} />;
+  return <ModeReportBody load={load} onRetry={retry} cancel={{ onCancel: () => void onCancel(), ...cancel }} />;
 }

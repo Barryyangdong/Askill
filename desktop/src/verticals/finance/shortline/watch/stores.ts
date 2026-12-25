@@ -465,7 +465,8 @@ export interface LockStore {
   error: string | null;
   busy: boolean;
   hydrate: () => Promise<void>;
-  refresh: () => Promise<void>;
+  /** 问一次服务端；没取到时返回错误（轮询按它决定隔多久再问），取到返回 null */
+  refresh: () => Promise<unknown>;
   configure: (config: LockConfig) => Promise<boolean>;
   tempLock: (arg: LockTempArg, reason?: string) => Promise<boolean>;
   unlock: (confirm: string, reason: string) => Promise<boolean>;
@@ -488,11 +489,12 @@ export function createLockStore({ remote, storage, now = () => new Date() }: { r
       try { take(await remote.act(body)); return true; } catch (e) { set({ error: errorText(e) }); return false; } finally { set({ busy: false }); }
     };
     const refresh = async () => {
-      try { take(await remote.read()); } catch (e) {
+      try { take(await remote.read()); return null; } catch (e) {
         const view = get().view;
         set(view
           ? { state: staleState(view, now()), source: "cache", notice: `封盘状态没从服务端取到（${errorText(e)}），先按 ${beijingClock(view.now)} 取到的那一份判定。` }
           : { state: null, source: "cache", notice: `封盘状态没从服务端取到（${errorText(e)}），这次判定不了封不封，先不遮。` });
+        return e;
       }
     };
     return {

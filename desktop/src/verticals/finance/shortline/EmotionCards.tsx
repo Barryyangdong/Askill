@@ -92,7 +92,10 @@ export function PromotionCard({ pr }: { pr: Promotion }) {
         "「3板以上」是合并档 —— 4进5 和 6进7 难度不同，样本太少才合并，别当成同一件事。"}
       available={pr.available} reason={pr.reason}
     >
-      <Stat label="整体晋级率" value={rate(pr.overall?.rate)} />
+      <div className="flex items-start gap-2">
+        <Stat label="整体晋级率" value={rate(pr.overall?.rate)} />
+        {finite(pr.overall?.base) != null && <span className="num pt-1 text-caption text-3">{pr.overall!.promoted}/{pr.overall!.base}</span>}
+      </div>
       <div className="mt-3 space-y-1.5 border-t border-line pt-2">
         {tiers.map(([name, t]) => (
           <div key={name} className="flex items-center gap-2 text-xs">

@@ -8,6 +8,8 @@ type Selection = {
   day?: string;
   stock: Pick | null;
   theme: string | null;
+  /** 这条题材线并了哪些涨停原因标签（含它自己）：只写着单个标签的名单靠它对上 */
+  topics: ReadonlySet<string>;
   related: ReadonlySet<string>;
   chooseStock: (stock: Pick) => void;
   chooseTheme: (theme: string) => void;
@@ -28,6 +30,7 @@ export function ReviewSelection({ day, themes, children }: {
     const theme = (stock ? matches : themes).find(t => t.tag === current?.theme) ?? matches[0];
     return {
       day, stock, theme: theme?.tag ?? null,
+      topics: new Set(theme && [theme.tag, ...theme.tags ?? []]),
       related: new Set(theme?.members?.map(m => m.code)),
       chooseStock: next => set({day, theme: theme?.tag, stock: next}),
       chooseTheme: tag => set({day, theme:tag}),

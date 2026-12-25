@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from functools import partial
 from typing import Any
 
 import pytest
 
 from backtest.tactics import columnar, panel
 from backtest.tactics.sources import backfill, capital, lhb, store, themes
+from backtest.tests.test_tactics_support import lhb_get as lhb_board
 
 
 class Frame:
@@ -127,15 +129,7 @@ def test_capital_refresh_still_fetches_everything(tmp_path):
 
 
 def lhb_get(published: set[str], codes: tuple[str, ...] = ("600001", "000001"), asked: list | None = None):
-    def get(_url: str, params: dict) -> dict:
-        day = params["filter"].split("'")[1]
-        if asked is not None and params["reportName"] == lhb.REPORTS["total"][0]:
-            asked.append(day)
-        if day not in published:
-            return {"code": 9201, "success": False, "result": None}
-        return {"success": True, "result": {"pages": 1, "data": [
-            {"SECURITY_CODE": code, "EXPLANATION": "日涨幅偏离值达7%", "BILLBOARD_NET_AMT": 100.0, "OPERATEDEPT_NAME": "机构专用"} for code in codes]}}
-    return get
+    return lhb_board({day: {code: {"seats": [("0", "机构专用", 100, 40)]} for code in codes} for day in published}, asked)
 
 
 LATE = lambda: datetime(2026, 12, 15, 20, 0, tzinfo=lhb.TZ_SH)   # noqa: E731 - 出全以后
@@ -147,7 +141,7 @@ def test_lhb_does_not_store_empty_board_for_recent_days(tmp_path):
     # 12-03 是今天、查到空榜：当成还没发布，不落盘；11-30 是老日子，空榜照落（查过，没有）
     assert out["pending"] == ["2026-12-03"] and out["fetched"] == 2
     assert store.list_days("lhb", tmp_path) == ["2026-11-30", "2026-12-02"]
-    assert store.read_day("lhb", "2026-11-30", tmp_path)["stocks"] == {}
+    assert lhb.load("2026-11-30", tmp_path) == {} and lhb.load("2026-12-03", tmp_path) is None
     later = lhb.backfill(days, root=tmp_path, pause=0, get=lhb_get({"2026-12-02", "2026-12-03"}), sleep=lambda _s: None, today="2026-12-03", now=LATE)
     assert later["pending"] == [] and store.list_days("lhb", tmp_path)[-1] == "2026-12-03"
 
@@ -189,19 +183,6 @@ def test_lhb_taken_before_settle_is_rechecked_without_touching_an_unchanged_file
                  now=lambda: datetime(2026, 12, 11, 17, 31, tzinfo=lhb.TZ_SH))
     out = lhb.backfill([other], root=tmp_path, pause=0, get=lhb_get({other}, codes=("600001", "603359", "000001")), sleep=lambda _s: None, today="2026-12-15", now=LATE)
     assert out["fetched"] == 1 and set(lhb.load(other, tmp_path)) == {"600001", "603359", "000001"} and lhb.final(other, tmp_path)
-
-
-def test_lhb_legacy_file_without_fetch_time_goes_by_file_time(tmp_path):
-    import os
-    day = "2026-12-14"
-    path = store.day_file("lhb", day, tmp_path)
-    store.write_json(path, {"date": day, "stocks": {"600001": {}, "000001": {}}})
-    before = datetime(2026, 12, 14, 17, 31, tzinfo=lhb.TZ_SH).timestamp()
-    os.utime(path, (before, before))
-    assert not lhb.final(day, tmp_path)
-    after = datetime(2026, 12, 14, 18, 31, tzinfo=lhb.TZ_SH).timestamp()
-    os.utime(path, (after, after))
-    assert lhb.final(day, tmp_path)
 
 
 def raw_rows(prev_close: dict[str, float]) -> list[dict]:
@@ -380,6 +361,15 @@ def test_derive_version_change_never_mixes_old_and_new_days(tmp_path, monkeypatc
     assert night["columnar"]["ok"] and night["sweep"]["ok"]
 
 
+def quiet_night(monkeypatch, published: tuple[str, ...] = ()) -> list[str]:
+    """夜里那趟联网的都换成替身：股本逐只取的不停顿，龙虎榜只有 published 这几天有人上榜。返回问过东财的日子。"""
+    asked: list[str] = []
+    monkeypatch.setattr(capital.tdx, "connect", lambda *a, **k: Client())
+    monkeypatch.setattr(capital.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(backfill.lhb, "backfill", partial(lhb.backfill, pause=0, get=lhb_get(set(published), asked=asked), sleep=lambda _s: None))
+    return asked
+
+
 def test_nightly_still_does_the_full_rederive_when_the_evening_run_did_not(tmp_path, monkeypatch):
     days = ["2026-03-02", "2026-03-03"]
     panel.build(days[0], days[1], root=tmp_path, today=date(2026, 3, 10), sleep=lambda _s: None, fetcher=lambda day: raw_rows({}))
@@ -388,7 +378,83 @@ def test_nightly_still_does_the_full_rederive_when_the_evening_run_did_not(tmp_p
     meta = panel.read_meta(tmp_path)
     meta["day_info"][days[1]]["v"] = panel.DERIVE_VERSION - 1
     panel.write_meta(meta, tmp_path)
-    monkeypatch.setattr(capital.tdx, "connect", lambda *a, **k: Client())
-    monkeypatch.setattr(capital.time, "sleep", lambda _s: None)
+    quiet_night(monkeypatch)
+    monkeypatch.setattr(backfill.lhb, "backfill", lambda days, **k: {"fetched": 0, "stopped": None, "pending": [], "days": 0})
     night = backfill.run("nightly", root=tmp_path)
     assert night["panel"]["rederived_since"] == days[1] and panel.rederive_due(tmp_path) is None
+
+
+def seat_panel(tmp_path) -> list[str]:
+    """三天的面板，股本表已经对上指纹；龙虎榜还一天都没有。"""
+    days = ["2026-03-02", "2026-03-03", "2026-03-04"]
+    panel.build(days[0], days[-1], root=tmp_path, today=date(2026, 3, 10), sleep=lambda _s: None, fetcher=lambda day: raw_rows({}))
+    seed(tmp_path, at="2026-03-10", full_at="2026-03-10", codes=backfill.all_codes(tmp_path))
+    panel.rederive(root=tmp_path)
+    return days
+
+
+def old_lhb(tmp_path, day: str) -> None:
+    """2026-12-25 以前落的那种文件：只有旧名单分出来的结果。"""
+    store.write_json(store.day_file("lhb", day, tmp_path), {"date": day, "stocks": {
+        code: {"reasons": ["x"], "seats": ["hot"], "hot": ["T王"], "net": 1.0} for code in ("600001", "000001")}})
+
+
+def seat_of(tmp_path, day: str, code: str = "600001") -> tuple:
+    row = panel.rows_as_dicts(panel.read_day(day, tmp_path))[code]
+    return row["lhb"], row["seat"], row["hot"]
+
+
+def starts(tmp_path) -> tuple:
+    st = panel.status(tmp_path)
+    assert (st["columns"]["seat"]["start"], st["columns"]["seat"]["days"]) == (next(iter(st["coverage"]["seat"]), None), len(st["coverage"]["seat"]))
+    return st["columns"]["lhb"]["start"], st["columns"]["seat"]["start"]
+
+
+def test_old_seat_files_are_never_mixed_with_the_new_table(tmp_path, monkeypatch):
+    """🔴 旧文件里「T王」也算游资：重取之前，用到席位的条件在那些日子按缺数据，是否上龙虎榜照算；
+    取到一天、席位条件的起点就往前挪一天，新旧两张表分出来的不会拼在一起。"""
+    days = seat_panel(tmp_path)
+    for day in days:
+        old_lhb(tmp_path, day)
+    panel.rederive(root=tmp_path)
+    assert starts(tmp_path) == (days[0], None) and seat_of(tmp_path, days[2]) == (True, None, None)
+
+    # 夜里从新到旧接着取，这一趟时间只够取到最后两天
+    asked = quiet_night(monkeypatch, tuple(days))
+    real = backfill.lhb.backfill
+    monkeypatch.setattr(backfill.lhb, "backfill", lambda wanted, **k: {**real(wanted[-2:], **k), "left": 1})
+    out = backfill.run("nightly", root=tmp_path)
+    assert asked == [days[2], days[1]] and out["lhb"]["left"] == 1 and out["panel"]["rederived_since"] == days[1]
+    assert starts(tmp_path) == (days[0], days[1])
+    assert seat_of(tmp_path, days[0]) == (True, None, None) and seat_of(tmp_path, days[1]) == (True, ["inst"], [])
+
+    # 下一个夜里接着取剩下的那天；全取到了再跑就没活了
+    monkeypatch.setattr(backfill.lhb, "backfill", real)
+    out = backfill.run("nightly", root=tmp_path)
+    assert asked[2:] == [days[0]] and out["panel"]["rederived_since"] == days[0] and starts(tmp_path) == (days[0], days[0])
+    again = backfill.run("nightly", root=tmp_path)
+    assert len(asked) == 3 and again["panel"] == {"rederived_since": None}
+
+
+def test_a_new_seat_table_is_reapplied_at_night_without_asking_the_source_again(tmp_path, monkeypatch):
+    """对照表换了版：原文就在本机，夜里整条重分一遍，不重取；重分之前旧版分出来的席位不能用；白天的增量不动它。"""
+    days = seat_panel(tmp_path)
+    asked = quiet_night(monkeypatch, tuple(days))
+    backfill.run("nightly", root=tmp_path)
+    assert len(asked) == 3 and starts(tmp_path) == (days[0], days[0])
+    now = lhb.seats_version()
+    monkeypatch.setattr(lhb, "seats_version", lambda: now + 1)
+    assert starts(tmp_path) == (days[0], None)
+    assert backfill.stale_since(tmp_path) is None and backfill.stale_since(tmp_path, full=True) == days[0]
+    out = backfill.run("nightly", root=tmp_path)
+    assert len(asked) == 3 and out["lhb"]["fetched"] == 0 and out["panel"]["rederived_since"] == days[0]
+    assert starts(tmp_path) == (days[0], days[0])
+    assert {panel.read_day(d, tmp_path)["side"]["seats"] for d in days} == {now + 1}
+
+
+def test_a_day_nobody_was_listed_keeps_the_seat_history_whole(tmp_path):
+    """查过、没有人上榜的日子（空文件）：席位是「没有」，不是缺数据，起点不因此断开。"""
+    days = seat_panel(tmp_path)
+    lhb.backfill(days, root=tmp_path, pause=0, get=lhb_get({days[0], days[2]}), sleep=lambda _s: None, today="2026-12-20", now=LATE)
+    panel.rederive(root=tmp_path)
+    assert starts(tmp_path) == (days[0], days[0]) and seat_of(tmp_path, days[1]) == (False, [], [])

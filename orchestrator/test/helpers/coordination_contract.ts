@@ -10,6 +10,8 @@ export async function coordinationContract(make: () => Promise<[Coordination, Co
   assert.ok(r1);
   assert.equal(await b.tryHold("loop"), null);
   assert.deepEqual([await a.held("loop"), await b.held("loop")], [true, true]);
+  assert.deepEqual([...await b.heldAmong(["jobs/x/run", "loop", "nobody"])], ["loop"]);
+  assert.equal((await b.heldAmong([])).size, 0);
   const r2 = await b.tryHold("jobs/x/run");   // 不同名字互不影响
   assert.ok(r2);
   await r1();

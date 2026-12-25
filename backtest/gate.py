@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional, Sequence
 
+from backtest.engines.cn_first_days import table_as_of
 from backtest.loader import INDEX_BENCHMARKS, LoaderError, assert_a_share_stock, canonical_code, market_of, price_basis
 
 # ── 市场规则表：这是「限制是什么」的事实来源 ──
@@ -281,7 +282,7 @@ def plan_backtest(
         f"计价币种：{rules.currency}",
     ]
     if rules.price_limit:
-        limits.append(f"涨跌停：{rules.price_limit}；创业板 2020-08-24 前按 ±10%（ST ±5%）。用不复权前收按交易所规则取到分算涨跌停价（沪深四舍五入，北交所涨停价向下、跌停价向上取），开盘就在涨跌停价视为封板、不成交；取不到不复权价时按复权价近似。主板 ST 按当天 isST 在 2026-07-06 前取 ±5%；新股上市前 5 日（科创板、2020-08-24 起的创业板、2023-04-10 起的主板）不设涨跌幅，北交所首日不设，更早上市的主板 / 创业板首日 +44% / −36%；上市两周内数不清第几个交易日时保守不成交；取不到 ST 标记或上市日时按普通涨跌幅。退市整理期等例外未建模，不等于真实撮合。")
+        limits.append(f"涨跌停：{rules.price_limit}；创业板 2020-08-24 前按 ±10%（ST ±5%）。用不复权前收按交易所规则取到分算涨跌停价（沪深四舍五入，北交所涨停价向下、跌停价向上取），开盘就在涨跌停价视为封板、不成交；取不到不复权价时按复权价近似。主板 ST 按当天 isST 在 2026-07-06 前取 ±5%；新股上市前 5 日（科创板、2020-08-24 起的创业板、2023-04-10 起的主板）不设涨跌幅，北交所首日不设，更早上市的主板 / 创业板首日 +44% / −36%；上市两周内数不清第几个交易日时保守不成交；取不到 ST 标记或上市日时按普通涨跌幅。进退市整理期、恢复上市、重新上市的第一天不设涨跌幅，第二天起照常（退市整理期的名单收到 {table_as_of()}，之后才进整理期的，第一天仍按普通涨跌幅）；股改复牌首日、2006 年 7 月以前的恢复上市等例外未建模，不等于真实撮合。")
 
     notes = [
         f"口径：{st.label}（{st.holding}）",

@@ -116,3 +116,89 @@ test("保存后只回测服务端返回的版本，预检阻塞或提交超时�
     assert.equal(jobs, 1);
   });
 });
+
+// ------------------------------------------------------------------ 2026-12-24：按钮灰着说原因、提交和排队有字、跑完给小结
+
+test("「开始回测」灰着时原因写在按钮旁：正在核对数据、设置有问题各写各的", async () => {
+  await withRenderer(async r => {
+    const { DeckActions } = await r.load(path + "DeckActions.tsx");
+    const action = { kind: "run", ref };
+    const checking = r.html(DeckActions, { action, view });
+    assert.match(checking, /<span class="deck-why" role="status">正在核对数据，核对完就能开始<\/span>/);
+    assert.match(textOf(checking), /正在核对数据，核对完就能开始 开始回测/);
+    const bad = r.html(DeckActions, { action, view: { ...view, presets: [{ ...preset, valid: false }] } });
+    assert.match(bad, /<span class="deck-why" role="status">预设当前无法使用。<\/span>/);
+    assert.doesNotMatch(r.html(DeckActions, { action, view: { ...view, running: [run] } }), /deck-why/, "已经在跑时不再解释按钮");
+  });
+});
+
+test("回测进度：刚点下去写「正在提交」，等了几秒写「正在排队」和不用再点，开跑后写「正在回测」，都带时间", async () => {
+  await withRenderer(async r => {
+    const { Progress } = await r.load(path + "runDesk.tsx");
+    const show = (props: object) => textOf(r.html(Progress, props as any));
+    assert.match(show({ since: Date.now() }), /正在提交回测 00:0[01] 正在核对规则和可用计算资源，请勿重复提交。/);
+    assert.match(show({ since: Date.now() - 9000 }), /正在排队 00:(09|1\d) 前面有回测在跑，轮到就开始，不用再点（最长约半分钟）。/);
+    const job = { run_id: "x", owner: { ...ref, version: null }, started_at: new Date(Date.now() - 65_000).toISOString() };
+    assert.match(show({ job }), /正在回测.*开始 01:0[5-9] 后台按交易日模拟买卖和仓位。完成后在这里展示结果/);
+    assert.match(show({ job, retrying: true }), /正在重新连接.*暂时没读到进度。恢复连接后自动核对这次回测，无需重新提交。/);
+    assert.match(show({ job: { ...job, started_at: new Date(Date.now() - 3725_000).toISOString() } }), /1 小时 02 分/, "卡了很久也不写成一长串分钟数");
+  });
+});
+
+test("战法弹层里最近一次回测带小结；早先没有买入笔数的记录按已平仓笔数写，不写成一笔都没买成", async () => {
+  await withRenderer(async r => {
+    const { DeckActions } = await r.load(path + "DeckActions.tsx");
+    const text = textOf(r.html(DeckActions, { action: { kind: "inspect", ref }, view }));
+    assert.match(text, /近 6 个月每个选股日等额买入入选的票，累计 -5\.21%，期间最深回撤 8\.50%。 22 笔已平仓。/);
+    assert.match(text, /程序按这次回测的数字写成，没有经过模型 逐笔样本/);
+    assert.doesNotMatch(text, /一笔都没买成/);
+  });
+});
+
+test("战法弹层：最近一次回测没跑成、出错、已取消、样本不足各写原因，不显示成 0；探索类预设写明样本极少", async () => {
+  await withRenderer(async r => {
+    const { DeckActions } = await r.load(path + "DeckActions.tsx");
+    const show = (last: object, over: object = {}) => textOf(r.html(DeckActions, { action: { kind: "inspect", ref },
+      view: { ...view, presets: [{ ...preset, ...over, last_run: { ...run, stats: null, ...last } }] } }));
+    const refused = show({ status: "refused", refused: { reason: "面板 2026-08-07 还没有算派生列", remedy: "先补面板" } });
+    assert.match(refused, /我的最近回测.*面板 2026-08-07 还没有算派生列 先补面板/);
+    assert.doesNotMatch(refused, /完整报告|累计收益率/);
+    assert.match(show({ status: "failed", error: "回测超过 300 秒" }), /我的最近回测.*回测超过 300 秒/);
+    const cancelled = show({ status: "cancelled" });
+    assert.match(cancelled, /我的最近回测.*回测已取消/);
+    assert.doesNotMatch(cancelled, /没跑成|出错|完整报告/);
+    const low = show({ stats: { n: 7, win_rate: 42.86, profit_loss_ratio: null, avg_return: null, max_gain: 60.05, max_loss: -5, low_sample: true, low_sample_reason: "只有 7 笔，少于 20 笔，不给均值类读数" } });
+    assert.match(low, /笔数 7 胜率 42\.9% 盈亏比 样本不足 20 笔 平均收益 样本不足 20 笔/);
+    // 最近一次带一段结论：样本少的提醒由结论按笔数写，不再另外重复一句
+    assert.match(low, /近 6 个月共 7 笔样本。 赚钱的占 42\.9%。 只有 7 笔样本，不到 20 笔，样本太少，这些数说明不了什么。/);
+    assert.doesNotMatch(low, /不给均值类读数/);
+    assert.doesNotMatch(low, /样本极少/);
+    assert.match(show({}, { explore: true }), /样本极少，仅供探索。/);
+  });
+});
+
+test("战法弹层的规则按执行口径展示：默认用严格口径的文字，选过历史探索时用原始规则", async () => {
+  await withRenderer(async r => {
+    const { DeckActions } = await r.load(path + "DeckActions.tsx");
+    const { rememberTacticSettings } = await r.load(path + "tacticSubmission.ts");
+    const strictView = { ...view, presets: [{ ...preset, rules_text: ["【择时】原始规则文字"], strict_rules_text: ["【择时】严格口径文字"] }] };
+    const show = () => textOf(r.html(DeckActions, { action: { kind: "inspect", ref }, view: strictView }));
+    const strict = show();
+    assert.match(strict, /严格执行.*严格口径文字/);
+    assert.doesNotMatch(strict, /原始规则文字/);
+    const kept = new Map<string, string>();
+    const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+      getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v); }, removeItem: (k: string) => { kept.delete(k); },
+    } });
+    try {
+      rememberTacticSettings({ ...settings, execution: "explore" });
+      const explore = show();
+      assert.match(explore, /历史探索.*原始规则文字/);
+      assert.doesNotMatch(explore, /严格口径文字/);
+    } finally {
+      if (before) Object.defineProperty(globalThis, "localStorage", before);
+      else delete (globalThis as { localStorage?: unknown }).localStorage;
+    }
+  });
+});

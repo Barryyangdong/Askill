@@ -61,9 +61,8 @@ test("七项主导航与设置归属正确，保留真实 AI 入口", () => {
   assert.match(layout, /workspace-topbar flex h-11/, "顶栏 44px");
   // 2026-11 交互骨架：AI 入口是顶栏里的普通按钮（不再浮在右上角、外壳也不用给它让位）；侧栏非模态并排
   assert.doesNotMatch(layout, /--ai-trigger-space/);
-  assert.match(layout, /<FinanceAiTrigger \/>/);
+  assert.match(layout, /<AiDockTrigger label="AI"/);
   const dock = read("core/ai/AiDock.tsx");
-  assert.match(dock, /export function AiDockTrigger/);
   assert.doesNotMatch(dock, /showModal|backdrop:/, "AI 侧栏不再是模态框、没有遮罩");
   assert.match(layout, /<FinanceAiDock/);
   assert.match(layout, /workspace-sidebar/);

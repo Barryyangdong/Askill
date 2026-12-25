@@ -24,39 +24,43 @@ export function chapterState(desk: StatsDesk, chapter: StatsChapterId): ViewStat
   return desk[chapter] as ViewState<unknown>;
 }
 
-function slot<T>(desk: StatsDesk, chapter: StatsChapterId, render: (d: T) => ReactNode): ReactNode {
+/** 一章的取数状态 + 取到以后的样子（看板的紧凑画法也走它，见 immersive/statsTiles.tsx） */
+export function statsSlot<T>(desk: StatsDesk, chapter: StatsChapterId, render: (d: T) => ReactNode): ReactNode {
   return <ViewSlot st={desk[chapter] as ViewState<T>} label={LABEL[chapter]} slow={SLOW[chapter]}>{render}</ViewSlot>;
 }
 
 /** 面板 id → 画法 */
 export const STATS_VIEWS: Record<string, (desk: StatsDesk) => ReactNode> = {
-  heat: desk => slot<WeeklyResult>(desk, "weekly", r => <WeeklyHeat r={r} />),
-  lineage: desk => slot<WeeklyResult>(desk, "weekly", r => <WeeklyLineage r={r} />),
-  position: desk => slot<HistoryResult>(desk, "history", r => <StatsView c={r.context} />),
-  diff: desk => slot<HistoryResult>(desk, "history", r => <DiffView d={r.diff} />),
-  trends: desk => slot<HistoryResult>(desk, "history", r => <HistoryTrends r={r} />),
-  series: desk => slot<HistoryResult>(desk, "history", r => <SeriesTable r={r} />),
+  heat: desk => statsSlot<WeeklyResult>(desk, "weekly", r => <WeeklyHeat r={r} />),
+  lineage: desk => statsSlot<WeeklyResult>(desk, "weekly", r => <WeeklyLineage r={r} />),
+  position: desk => statsSlot<HistoryResult>(desk, "history", r => <StatsView c={r.context} />),
+  diff: desk => statsSlot<HistoryResult>(desk, "history", r => <DiffView d={r.diff} />),
+  trends: desk => statsSlot<HistoryResult>(desk, "history", r => <HistoryTrends r={r} />),
+  series: desk => statsSlot<HistoryResult>(desk, "history", r => <SeriesTable r={r} />),
   caveat: desk => <SampleCaveat text={desk.data.samples?.sample_caveat} />,
-  seal: desk => slot<SamplesResult>(desk, "samples", r => r.available
+  seal: desk => statsSlot<SamplesResult>(desk, "samples", r => r.available
     ? <div className="space-y-2"><SamplesWindow r={r} /><SealCurve curve={safeArray<SealBucket>(r.seal_curve)} /></div>
     : <div className="panel p-4 text-body text-2">这个窗口统计不了：{r.reason || "原因不明"}</div>),
-  strategies: desk => slot<SamplesResult>(desk, "samples", r => r.available
+  strategies: desk => statsSlot<SamplesResult>(desk, "samples", r => r.available
     ? <div className="space-y-2"><StrategyGrid r={r} /><SamplesExcluded r={r} /></div>
     : <SamplesExcluded r={r} />),
-  verdict: desk => slot<StructureResult>(desk, "structure", r => <StructureVerdict r={r} />),
-  shift: desk => slot<StructureResult>(desk, "structure", r => <ShiftView r={r} />),
-  drift: desk => slot<StructureResult>(desk, "structure", r => <DriftView r={r} />),
-  regime: desk => slot<StructureResult>(desk, "structure", r => <RegimeView r={r} onChanged={desk.reloadStructure} />),
+  verdict: desk => statsSlot<StructureResult>(desk, "structure", r => <StructureVerdict r={r} />),
+  shift: desk => statsSlot<StructureResult>(desk, "structure", r => <ShiftView r={r} />),
+  drift: desk => statsSlot<StructureResult>(desk, "structure", r => <DriftView r={r} />),
+  regime: desk => statsSlot<StructureResult>(desk, "structure", r => <RegimeView r={r} onChanged={desk.reloadStructure} />),
 };
 
-/** 每章最后的缺口与来源（看板里放在这一章最后一个面板的底部） */
+/** 每章最后的缺口与来源（看板里挂在这一章用到这个窗口的那一格底部） */
 export function ChapterGaps({ desk, chapter }: { desk: StatsDesk; chapter: StatsChapterId }) {
   const r = desk.data[chapter];
   if (!r) return null;
   return <GapsAndSource gaps={safeArray<string>(r.gaps)} source={r.source} />;
 }
-/** 看板里放缺口与来源的那一格（每章一格） */
-export const GAPS_TILE: Record<string, StatsChapterId> = { lineage: "weekly", series: "history", strategies: "samples", regime: "structure" };
+/**
+ * 看板里放缺口与来源的那一格（每章一格）。结构变化的缺口说的是「窗口里哪几天不算在内」，挂在用这个窗口算的「市场结构有没有移位」上；
+ * 原来挂在这一章最后一格「制度事件」底下，看着像制度事件没取到，而制度事件是自己登记的、不取数。
+ */
+export const GAPS_TILE: Record<string, StatsChapterId> = { lineage: "weekly", series: "history", strategies: "samples", shift: "structure" };
 
 /** 章节头右侧的窗口选择（情绪历史、涨停样本）：两章同一个时间窗，换哪边两章一起换 */
 export function ChapterTools({ desk, chapter }: { desk: StatsDesk; chapter: StatsChapterId }) {

@@ -42,6 +42,19 @@ test("快讯栏：筛选、今日涨停题材、新到提示；没有快讯和�
   });
 });
 
+test("快讯记住上次选的筛选；没选过、存了认不出的值、读不到都是全部", async () => {
+  await withRenderer(async (r) => {
+    const { savedMode } = await r.load("/src/verticals/finance/news/NewsFlash.tsx");
+    const real = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    const set = (getItem: (k: string) => string | null) => Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem, setItem: () => {} } });
+    try {
+      set((k) => (k.includes("news-flash-mode") ? "important" : null)); assert.equal(savedMode(), "important");
+      set((k) => (k.includes("news-flash-mode") ? "2" : null)); assert.equal(savedMode(), "all");
+      set(() => { throw new Error("读不到"); }); assert.equal(savedMode(), "all");
+    } finally { if (real) Object.defineProperty(globalThis, "localStorage", real); else delete (globalThis as { localStorage?: unknown }).localStorage; }
+  });
+});
+
 test("快讯筛选在本机做：重要 = 源站标重或多源同发；我的票按代码比对；强势题材看题材有没有涨停", async () => {
   await withRenderer(async (r) => {
     const { filterFlash, newerThan, annCategory } = await r.load("/src/verticals/finance/lib/newsDesk/filters.ts");
@@ -80,6 +93,15 @@ test("政策与外围：新闻联播、外围快讯从信封里读；事件概�
     const text = routed(EventsSection, { today: "2026-12-04", ev: ev({ items, how_to_read: ["**概率**不是预测"], updated: "2026-12-04T08:00", partial: false }) });
     for (const s of ["12 月议息降息 25 基点", "62.0%", "已到结算日的 1 份不列", "其他类 1 份不列", "概率不是预测"]) assert.ok(text.includes(s), s);
     assert.ok(!text.includes("11 月失业率") && !text.includes("某选举"));
+    // 合约标题认得的写成中文、认不出的摆原文；中文那行不再缀一个「（Yes）」
+    const english = [
+      { topic: "货币政策", title: "Will the Fed decrease interest rates by 50+ bps after the January 2027 meeting?", leg: "Yes", prob: 0.0045, settle: "2027-01-27", volume: 54616 },
+      { topic: "宏观经济", title: "Some brand new question nobody has a template for?", leg: "Yes", prob: 0.5, settle: "2027-01-27", volume: 1 },
+    ];
+    const zh = routed(EventsSection, { today: "2026-12-04", ev: ev({ items: english, how_to_read: [], updated: "2026-12-04T08:00", partial: false }) });
+    assert.ok(zh.includes("美联储 2027 年 1 月会议降息 50 个基点以上") && !zh.includes("Will the Fed"), zh);
+    assert.match(zh, /Some brand new question nobody has a template for\?.*（Yes）/);
+    assert.equal(zh.split("（Yes）").length - 1, 1);
     assert.match(routed(EventsSection, { today: "2026-12-04", ev: ev(null, "离线") }), /离线/);
     assert.match(routed(EventsSection, { today: "2026-12-04", ev: ev({ items: [], how_to_read: [], updated: "t", partial: true }) }), /没取全，不能确定没有相关合约/);
     assert.match(routed(EventsSection, { today: "2026-12-04", ev: ev({ items: [], how_to_read: [], updated: "t", partial: false }) }), /目前没有未到结算日的合约/);
@@ -96,13 +118,41 @@ test("收盘消息复盘：题材、涨停数、首封、最早一条对应消�
       themes: [
         { name: "固态电池", limit_up: 5, first_seal: "09:45:00", members: [], news: news("2026-12-04 08:30:00"), earliest: "2026-12-04 08:30:00", lead_min: 75 },
         { name: "机器人", limit_up: 3, first_seal: "09:31:00", members: [], news: news("2026-12-04 10:00:00"), earliest: "2026-12-04 10:00:00", lead_min: null },
+        { name: "量子密码", limit_up: 4, first_seal: "09:25:00", members: [], news: news("2026-12-03 23:05:00"), earliest: "2026-12-03 23:05:00", lead_min: 620 },
+        { name: "黄金", limit_up: 1, first_seal: "09:31:00", members: [], news: news("2026-12-01 09:31:00"), earliest: "2026-12-01 09:31:00", lead_min: 4320 },
+        { name: "白酒", limit_up: 1, first_seal: "09:40:00", members: [], news: news("2026-12-03 17:28:00"), earliest: "2026-12-03 17:28:00", lead_min: null },
+        { name: "煤炭", limit_up: 1, first_seal: null, members: [], news: news("2026-12-04 09:00:00"), earliest: "2026-12-04 09:00:00", lead_min: null },
         { name: "军工", limit_up: 2, first_seal: "10:02:00", members: [], news: [], earliest: null, lead_min: null },
       ],
       notes: ["存档从 12-03 15:02 起"],
     };
     const text = routed(NewsReviewView, { r: review });
-    for (const s of ["3 个涨停题材里 2 个", "固态电池", "09:45", "08:30", "早 1 小时 15 分", "消息在首板之后", "未找到对应消息", "存档从 12-03 15:02 起", "不代表是它带动的"]) assert.ok(text.includes(s), s);
+    for (const s of ["7 个涨停题材里 2 个", "固态电池", "09:45", "08:30", "早 1 小时 15 分", "10:00 · 在首封之后", "前一日 23:05 已有 · 早 10 小时 20 分", "12-01 09:31 已有 · 早 3 天 0 小时", "09:00 · 首封时间没取到", "未找到对应消息", "存档从 12-03 15:02 起", "不代表是它带动的"]) assert.ok(text.includes(s), s);
+    assert.doesNotMatch(text, /17:28 已有 · 在首封之后/, "旧存档没给提前量：不写成在首封之后");
     assert.match(routed(NewsReviewView, { r: { ...review, themes: [], matched: 0 } }), /没有可配对的涨停题材/);
+  });
+});
+
+test("收盘消息复盘：标题里没提到这个题材的那条，显示正文里提到它的那一句，完整标题留在悬停里", async () => {
+  await withRenderer(async (r) => {
+    const { NewsReviewView } = await r.load("/src/verticals/finance/news/NewsReviewPanel.tsx");
+    const digest = { id: "d", time: "2026-12-03 17:28:00", title: "【研报】创新药放量正在转化为上游耗材采购", source: "财联社", url: "https://x/2", via: "题材", quote: "AI算力+人形机器人共同支撑市场空间" };
+    const plain = { id: "p", time: "2026-12-04 08:30:00", title: "固态电池量产线投产", source: "财联社", url: "", via: "题材" };
+    const review = {
+      day: "2026-12-04", window: { from: "2026-12-03 15:00", to: "2026-12-04 15:00" }, coverage_from: "2026-12-03 15:02:00", matched: 2, notes: [],
+      themes: [
+        { name: "人形机器人", limit_up: 19, first_seal: "09:37:00", members: [], news: [digest], earliest: digest.time, lead_min: 969 },
+        { name: "固态电池", limit_up: 5, first_seal: "09:45:00", members: [], news: [plain], earliest: plain.time, lead_min: 75 },
+      ],
+    };
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const html = r.html(() => createElement(MemoryRouter, {}, createElement(NewsReviewView, { r: review })), {});
+    const text = textOf(html);
+    assert.ok(text.includes("AI算力+人形机器人共同支撑市场空间"), "显示正文里那一句");
+    assert.ok(!text.includes("创新药放量"), "不相干的标题不摆在这一行");
+    assert.match(html, /title="财联社｜【研报】创新药放量正在转化为上游耗材采购"/, "完整标题在悬停里");
+    assert.match(html, /class="[^"]*max-sm:line-clamp-2[^"]*sm:truncate[^"]*"[^>]*title="财联社｜【研报】/, "窄屏上消息另起一行、最多两行，宽屏才截成一行");
+    assert.ok(text.includes("固态电池量产线投产"), "标题里有题材的照常显示标题");
   });
 });
 
@@ -137,4 +187,20 @@ test("收盘消息复盘的缓存：服务器标了定稿（进了复盘数据�
     await newsReviewQuery.read("2026-12-09");
     assert.equal(calls.mock.callCount(), 3, "定稿了：几小时后照样用缓存");
   });
+});
+
+test("事件概率的合约标题：几种固定写法按模板写成中文，单位、方向、日期都不许错；认不出的回 null", async () => {
+  const { contractText } = await import("../src/verticals/finance/lib/newsDesk/events.ts");
+  for (const [en, zh] of [
+    ["Will the Fed increase interest rates by 25 bps after the January 2027 meeting?", "美联储 2027 年 1 月会议加息 25 个基点"],
+    ["Will the Fed decrease interest rates by 50+ bps after the January 2027 meeting?", "美联储 2027 年 1 月会议降息 50 个基点以上"],
+    ["Will there be no change in Fed interest rates after the January 2027 meeting?", "美联储 2027 年 1 月会议不动利率"],
+    ["US recession by end of 2026?", "美国 2026 年内陷入衰退"],
+    ["Will the U.K.’s September 2026–November 2026 unemployment rate be 4.9%?", "英国 2026 年 9 月至 11 月失业率为 4.9%"],
+    ["Will the U.K.’s November 2026–January 2027 unemployment rate be 5%?", "英国 2026 年 11 月至 2027 年 1 月失业率为 5%"],
+    ["Will S&P 500 (SPX) hit $4,500 (LOW) in December?", "标普 500 12 月内跌到 4500 点"],
+    ["Will Gold (GC) hit $5,000 (HIGH) in December?", "黄金 12 月内涨到 5000 美元"],
+    ["Will Apple be the largest company in the world by market cap on December 31?", "12 月 31 日全球市值第一是苹果"],
+  ] as const) assert.equal(contractText(en), zh);
+  for (const en of ["Will Trump veto the chip export bill?", "Will Uranium (UX) hit $90 (HIGH) in December?", "Will the Atlantis’s May 2026–July 2026 unemployment rate be 4%?", ""]) assert.equal(contractText(en), null, en);
 });

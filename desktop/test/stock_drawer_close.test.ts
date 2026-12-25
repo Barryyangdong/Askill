@@ -23,22 +23,23 @@ test("不关抽屉的地方：股票行、股票名链接、AI 侧栏、弹窗�
   });
 });
 
-test("服务端回的是旧的（stale）就 1.5 秒后再要；新的按平常节奏", async () => {
+test("服务端回的是旧的（stale）就 1.5 秒后再要、没补好越隔越久；新的按平常节奏", async () => {
   await withRenderer(async (r) => {
-    const { nextPoll, minuteQuery, dailyQuery, STALE_RETRY_MS, minuteStreamId } = await r.load("/src/verticals/finance/lib/stockCharts.ts");
-    assert.equal(STALE_RETRY_MS, 1_500);
+    const { minuteQuery, dailyQuery, minuteStreamId } = await r.load("/src/verticals/finance/lib/stockCharts.ts");
+    const { noteStale } = await r.load("/src/verticals/finance/lib/query/cached.ts");
+    const at = (data: unknown) => ({ queryHash: "poll-probe", state: { status: "success", data } });
     assert.equal(minuteStreamId("600000"), "stock_minute:600000");
-    assert.equal(nextPoll({ stale: true }, false), 1_500);
-    assert.equal(nextPoll({ stale: false }, 30_000), 30_000);
-    assert.equal(nextPoll(undefined, false), false);
     const live = minuteQuery("600000", true).refetchInterval;
-    assert.equal(live({ state: { data: { stale: true } } }), 1_500);
-    assert.equal(live({ state: { data: {} } }), 30_000);
-    assert.equal(minuteQuery("600000").refetchInterval({ state: { data: {} } }), false);
-    assert.equal(minuteQuery("600000", true, true).refetchInterval({ state: { data: {} } }), 60_000, "有推送时轮询只当兜底");
-    assert.equal(minuteQuery("600000", true, true).refetchInterval({ state: { data: { stale: true } } }), 1_500);
-    assert.equal(dailyQuery("600000").refetchInterval({ state: { data: { stale: true } } }), 1_500);
-    assert.equal(dailyQuery("600000").refetchInterval({ state: { data: {} } }), false);
+    assert.equal(live(at({ stale: true })), 1_500);
+    assert.equal(live(at({})), 30_000);
+    assert.equal(minuteQuery("600000").refetchInterval(at({})), false);
+    assert.equal(minuteQuery("600000", true, true).refetchInterval(at({})), 60_000, "有推送时轮询只当兜底");
+    assert.equal(minuteQuery("600000", true, true).refetchInterval(at({ stale: true })), 1_500);
+    assert.equal(dailyQuery("600000").refetchInterval(at({ stale: true })), 1_500);
+    assert.equal(dailyQuery("600000").refetchInterval(at({})), false);
+    const waits = Array.from({ length: 5 }, () => { noteStale("poll-probe", { stale: true }); return dailyQuery("600000").refetchInterval(at({ stale: true })); });
+    assert.deepEqual(waits, [1_500, 3_000, 6_000, 12_000, 12_000]);
+    noteStale("poll-probe", {});
   });
 });
 
@@ -71,7 +72,7 @@ test("脚注的「更新中」：服务端回的旧的，或记着的那份（�
 
 test("所属题材：点进来带的、近期涨停时的、我的题材、题材全集合在一起，同名只留一条", async () => {
   await withRenderer(async (r) => {
-    const { drawerThemes, THEMES_SHOWN } = await r.load("/src/verticals/finance/components/StockDrawer.tsx");
+    const { drawerThemes, THEMES_SHOWN } = await r.load("/src/verticals/finance/components/StockDrawerBody.tsx");
     const rows = drawerThemes({
       context: ["餐饮"], recent: ["中华老字号", "餐饮"], own: ["我的西安"],
       all: [{ name: "预制菜", level: 2, parent: "食品饮料" }, { name: "中华老字号", level: 2, parent: "商贸零售" }, { name: "社会服务", level: 1, parent: null }],
@@ -84,12 +85,12 @@ test("所属题材：点进来带的、近期涨停时的、我的题材、题�
   });
 });
 
-test("档案也会回 stale：一两秒后再要；悬停预取把档案和所属题材一起取上", async () => {
+test("悬停预取把档案和所属题材一起取上", async () => {
   await withRenderer(async (r) => {
-    const { dossierQuery, themesQuery, prefetchStockCharts } = await r.load("/src/verticals/finance/lib/stockCharts.ts");
-    assert.equal(dossierQuery("600000").refetchInterval({ state: { data: { stale: true } } }), 1_500);
-    assert.equal(dossierQuery("600000").refetchInterval({ state: { data: {} } }), false);
-    assert.deepEqual(dossierQuery("600000").queryKey.slice(-3), ["dossier", "600000", "latest"]);
+    // 档案查询在统一查询层（stockQueries.ts）；stale 时隔多久再要和分时、日 K 同一套
+    const { themesQuery, prefetchStockCharts } = await r.load("/src/verticals/finance/lib/stockCharts.ts");
+    const { dossierQuery } = await r.load("/src/verticals/finance/lib/stockQueries.ts");
+    assert.deepEqual(dossierQuery.options({ symbol: "600000" }).queryKey.slice(2, 5), ["dossier", "600000", "latest"]);
     const keys: string[] = [];
     prefetchStockCharts({ prefetchQuery: (o: { queryKey: unknown[] }) => { keys.push(String(o.queryKey[2])); return Promise.resolve(); } }, "600000");
     assert.deepEqual(keys.sort(), ["daily", "dossier", "minute", "themes"]);
@@ -99,7 +100,7 @@ test("档案也会回 stale：一两秒后再要；悬停预取把档案和所�
 
 test("抽屉里的「游资怎么看」：没带日期和复盘当天都有，往日没有", () =>
   withRenderer(async (r) => {
-    const { takesShown } = await r.load("/src/verticals/finance/components/StockDrawer.tsx");
+    const { takesShown } = await r.load("/src/verticals/finance/components/StockDrawerBody.tsx");
     assert.equal(takesShown(undefined, "2026-12-17"), true);
     assert.equal(takesShown("2026-12-17", "2026-12-17"), true);
     assert.equal(takesShown("2026-12-16", "2026-12-17"), false);

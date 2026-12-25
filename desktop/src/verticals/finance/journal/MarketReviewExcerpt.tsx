@@ -3,7 +3,7 @@ import { ChevronDown } from "lucide-react";
 import { beijingText } from "../../../core/lib/beijingTime.ts";
 import { backend } from "../lib/backend";
 import { isRealDay } from "../lib/holdings";
-import { digestStage, stripCites } from "../shortline/reviewDigest";
+import { digestStage, plainLine } from "../shortline/reviewDigest";
 import type { ReviewResult, ReviewStage } from "../shortline/viewTypes";
 
 // 与日复盘的 SHARED_SECTIONS 一致。汇总段含自选和个人验证，不能拿来做市场背景。
@@ -37,7 +37,7 @@ function verifiedParagraph(stage: ReviewStage): Paragraph | null {
     if (!line) return null;
     sources.push({ id: source.id, line });
   }
-  const headline = stripCites(digestStage(stage.text).headline);
+  const headline = plainLine(digestStage(stage.text).headline);
   return headline ? { title, headline, sources } : null;
 }
 

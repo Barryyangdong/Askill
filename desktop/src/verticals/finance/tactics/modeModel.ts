@@ -1,10 +1,10 @@
 /**
  * 模式页的纯函数：表单和模式规则互转、校验错误归位、九格统计、切换条摘要、账本和次日计划的文字。
- * 「成」= 总资产的十分之一。数字全部来自程序按规则算的回测和模拟账本，这里只排版，不改写。
+ * 配置里的仓位以总资产的十分之一为单位（5 = 50%），页面上一律显示成百分比。数字全部来自程序按规则算的回测和模拟账本，这里只排版，不改写。
  */
 import {
   LOW_SAMPLE_N, fmtMoney, fmtNum, fmtPct, listedPresets, toneOf,
-  type CatalogLayer, type Condition, type GateCriterion, type GateItem, type Indicator, type ModeBookSummary, type ModeRefInfo, type ModeRisk, type ModeRunSettings, type ModeRunSummary, type ModeSpec, type ModeStrategy, type ModeView,
+  type CatalogLayer, type Condition, type GateCriterion, type GateItem, type Indicator, type ModeRefInfo, type ModeRisk, type ModeRunSettings, type ModeRunSummary, type ModeSpec, type ModeStrategy, type ModeView,
   type MyTactic, type OpenGateConfig, type OpenGateReading, type PlanHolding, type PresetTactic, type RiskAction, type StrategyRef, type TacticError, type TacticOp,
 } from "../lib/tactics";
 import { INTRADAY_ACCOUNT, conditionToForm, formToCondition, hhmmText, hhmmValue, type Catalog, type CondForm } from "./editorModel";
@@ -49,6 +49,7 @@ export const GATE_STATEMENT = "这是按固定公式把当日读数折算成的�
 export const SIM_TAG = "模拟盘";
 export const SIM_NOTE = "程序按这套规则记的虚拟账户，不是你的真实持仓";
 export const MODE_FOOTNOTE = "历史统计不代表未来收益，不构成投资建议";
+
 /** 「回撤达到 X 后 N 天不开新仓」这类规则的提醒：空仓后净值不动，回撤不会自己变小 */
 export const RISK_TRAP_NOTE = "提醒：「回撤达到 X% 后 N 天不开新仓」这类规则，空仓以后总资产不再变化，回撤不会自己变小，规则会一直满足、一直不开新仓，不会自己恢复。要恢复只能改规则，或换一个开始记账日重新记。";
 export const THEME_LIMIT_NOTE = "同题材上限只在本机有涨停原因快照的日子生效；没有快照的日子入选的股票没有题材，这一条不生效。";
@@ -195,11 +196,13 @@ export function gateLines(g: OpenGateReading): GateLine[] {
   const e = g.emotion, ls = g.long_short, sc = g.score;
   const lack = (items: { missing: boolean }[]) => `有数的分项不到一半（${items.filter((x) => !x.missing).length}/${items.length} 项有数），不出分`;
   const index = score1(e.index), value = score1(sc.value);
+  // 绝对规则有一条缺数据就不出分（剩下的分项再齐也不算），原因照实写，不说成分项不够
+  const unchecked = g.rules.some((x) => x.hit === null);
   return [
     { label: "情绪指数", value: index === null ? "没算出来" : `${index} 分`, sub: index === null ? lack(e.items) : `${e.tier_label ?? "—"}（五档：${e.tier_labels.join(" / ")}，分界 ${e.tiers.join(" / ")}）`, missing: index === null },
     { label: "多空日", value: ls.label ?? "判不出", sub: ls.label ? `${ls.total} 条判据满足 ${ls.met} 条${ls.unknown ? `，${ls.unknown} 条缺数据` : ""}（满足 ${ls.long_min} 条以上记多头日，${ls.short_max} 条以下记空头日）` : `${ls.unknown} 条判据缺数据，足以改变结论`, missing: !ls.label },
-    { label: "开仓打分", value: value === null ? "没算出来" : `${value} 分`, sub: value === null ? lack(sc.items) : "0 到 100，越高表示当天的盘面读数越强", missing: value === null },
-    { label: "风险档", value: g.risk_label ? `${g.risk_label}风险` : "判不出", sub: g.blocked ? `绝对规则触发：${g.blocked_text ?? ""}` : g.risk_label ? "按开仓打分和绝对规则分的档" : "开仓打分没算出来", missing: !g.risk_label },
+    { label: "开仓打分", value: value === null ? "没算出来" : `${value} 分`, sub: value === null ? (unchecked ? "绝对规则缺数据，没有核验，不出分" : lack(sc.items)) : "0 到 100，越高表示当天的盘面读数越强", missing: value === null },
+    { label: "风险档", value: g.risk ? `${g.risk_label}风险` : "判不出", sub: g.blocked_text ?? (g.risk ? "按开仓打分和绝对规则分的档" : "开仓打分没算出来"), missing: !g.risk },
   ];
 }
 
@@ -227,24 +230,30 @@ export function bookGateEnforce(mode: Pick<ModeView, "versions">, version: numbe
   return !!v.spec.open_gate?.enforce;
 }
 
-/** 新建模式的起点：一条战法都没有，仓位 5 成、最多 5 只、单票 2 成 */
+/** 新建模式的起点：一条战法都没有，仓位 50%、最多 5 只、单票 20%（配置里的仓位以总资产的十分之一为单位） */
 export function emptyMode(): ModeSpec {
   return { name: "", strategies: [], tiers: [], default_tier: 5, max_holdings: 5, max_per_stock: 2, max_per_theme: null, pick_cap: 10, take_order: "by_order", risk: [], open_gate: null };
 }
 
 /** 只从可运行的版本起步，避免把已停用或版本缺失的战法带入新模式。 */
 export function firstModeRef(tactics: readonly MyTactic[], presets: readonly PresetTactic[]): StrategyRef | null {
-  const mine = tactics.find(t => t.enabled && t.versions.some(v => v.version === t.version));
+  const mine = tactics.find(t => t.enabled && t.versions.some(v => v.version === t.version && !v.problems?.length));
   if (mine) return { kind: "tactic", id: mine.id, version: mine.version };
   const preset = listedPresets(presets).find(p => p.valid);
   return preset ? { kind: "preset", id: preset.id } : null;
+}
+
+/** 引用的那个版本规则要改了才能用（条件的可选项变了等）：给出战法名；其余情况是 null */
+export function brokenRef(ref: StrategyRef | null, tactics: readonly MyTactic[]): string | null {
+  const v = ref?.kind === "tactic" ? tactics.find(t => t.id === ref.id)?.versions.find(x => x.version === ref.version) : null;
+  return v?.problems?.length ? v.name : null;
 }
 
 export function modeSource(ref: StrategyRef | null, tactics: readonly MyTactic[], presets: readonly PresetTactic[]) {
   if (!ref) return null;
   const preset = ref.kind === "preset" ? presets.find(p => p.id === ref.id && p.valid) : null;
   const version = ref.kind === "tactic"
-    ? tactics.find(t => t.id === ref.id && t.enabled)?.versions.find(v => v.version === ref.version) : null;
+    ? tactics.find(t => t.id === ref.id && t.enabled)?.versions.find(v => v.version === ref.version && !v.problems?.length) : null;
   const tactic = preset?.tactic ?? version?.tactic;
   if (!tactic) return null;
   const label = version?.name ?? tactic.name;
@@ -362,7 +371,7 @@ export const refKey = (ref: StrategyRef | null): string => (!ref ? "" : ref.kind
 export function refChoices(tactics: readonly MyTactic[], presets: readonly PresetTactic[], current: StrategyRef | null): { mine: RefChoice[]; presets: RefChoice[] } {
   const mine: RefChoice[] = [];
   for (const t of tactics) {
-    mine.push({ key: `tactic:${t.id}@${t.version}`, ref: { kind: "tactic", id: t.id, version: t.version }, label: `${t.name} v${t.version}${t.enabled ? "" : "（已停用）"}`, disabled: false, note: "" });
+    mine.push({ key: `tactic:${t.id}@${t.version}`, ref: { kind: "tactic", id: t.id, version: t.version }, label: `${t.name} v${t.version}${brokenRef({ kind: "tactic", id: t.id, version: t.version }, tactics) ? "（规则要改）" : t.enabled ? "" : "（已停用）"}`, disabled: false, note: "" });
     if (current?.kind === "tactic" && current.id === t.id && current.version !== t.version) {
       const old = t.versions.find((v) => v.version === current.version);
       mine.push({ key: refKey(current), ref: current, label: `${old?.name ?? t.name} v${current.version}（旧版本）`, disabled: false, note: "" });
@@ -379,6 +388,7 @@ export function refStateText(r: ModeRefInfo): { text: string; warn: boolean } {
   if (r.state === "deleted") return { text: r.in_trash ? "战法在回收区，恢复它才能跑" : "战法已删除，模式跑不了", warn: true };
   if (r.state === "missing_version") return { text: `没有 v${r.version} 这个版本`, warn: true };
   if (r.state === "disabled") return { text: "战法已停用，不参与", warn: true };
+  if (r.state === "invalid") return { text: r.fixed ? `v${r.version} 的规则要改，战法库里已有改好的 v${r.latest_version}` : "规则要改了才能用", warn: true };
   if (r.state === "stale") return { text: `战法已有 v${r.latest_version}，模式还用 v${r.version}`, warn: true };
   if (!r.enabled) return { text: "模式里没启用", warn: false };
   return { text: "", warn: false };
@@ -423,14 +433,6 @@ export function modeBrief(m: Pick<ModeView, "last_run" | "running">): { text: st
   if (run.status !== "done" || !run.stats) return { text: "上次没跑成", winRate: null, ratio: null };
   if (run.stats.n === 0) return { text: "没有成交", winRate: null, ratio: null };
   return { text: "", winRate: run.stats.win_rate === null ? null : fmtPct(run.stats.win_rate, 1), ratio: run.stats.profit_loss_ratio === null ? null : fmtNum(run.stats.profit_loss_ratio) };
-}
-
-/** 记账状态的一句话 */
-export function bookBrief(book: ModeBookSummary | null): string {
-  if (!book || !book.enabled) return "没在记账";
-  if (book.updating) return "记账中，正在更新";
-  if (!book.as_of) return "记账中，还没记出第一天";
-  return `记账中，记到 ${book.as_of}`;
 }
 
 /** 这个模式的风控规则里有没有「按账户回撤判」的：有就要提醒空仓后不会自己恢复 */
@@ -500,7 +502,7 @@ export function singleModeDraft(params: URLSearchParams, tactics: readonly MyTac
     : { kind: "tactic", id, version: Number(version) };
   const selected = modeSource(ref, tactics, presets);
   if (!selected || (ref.kind === "tactic" && String(ref.version) !== version)) {
-    return { error: ref.kind === "preset" ? "预设不存在或尚未通过校验，请重新选择战法。" : "该版本不存在或战法已停用，请重新选择战法。" } as const;
+    return { error: ref.kind === "preset" ? "预设不存在或尚未通过校验，请重新选择战法。" : "这个版本不存在、已停用，或规则要改了才能用，请重新选择战法。" } as const;
   }
   const months = Number(params.get("months"));
   const start = params.get("start"), end = params.get("end");
@@ -516,7 +518,7 @@ export function singleModeDraft(params: URLSearchParams, tactics: readonly MyTac
   const initial: ModeSpec = { ...emptyMode(), name: selected.name, strategies: [
     { ref, enabled: true, pick_cap: "auto", lot: "equal", gate: { mode: "always", items: [] }, reserve: 0 },
   ] };
-  return { initial, settings, title: "新建模式 · 严格撮合 · 复权" } as const;
+  return { initial, settings, title: "新建模式 · 严格执行 · 复权" } as const;
 }
 
 /** 加回来源模式只会打开草稿。引用明确的战法版本，并保留原模式资金、优先顺序和风控。 */

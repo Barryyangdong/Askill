@@ -21,6 +21,8 @@ export interface Coordination {
   tryHold(name: string, opts?: { limit?: number }): Promise<Release | null>;
   /** 现在有没有人占着(`limit` 大于 1 的:有没有至少一个) */
   held(name: string): Promise<boolean>;
+  /** 一次看好几个名字,返回其中有人占着的 */
+  heldAmong(names: readonly string[]): Promise<Set<string>>;
   /** 留一个标记;`ttlMs` 到了自动消失(默认实现不支持有效期,靠调用方清) */
   setFlag(name: string, value?: string, ttlMs?: number): Promise<void>;
   /** 只在还没有这个标记时留下;留成了返回 true(几方同时来只有一方成) */
@@ -45,7 +47,7 @@ function fileCoordination(scope: string): Coordination {
   const base = (name: string) => path.join(root, ...checkCoordName(name).split("/"));
   const slot = (name: string, i: number, limit: number) => (limit === 1 ? `${base(name)}.owner` : `${base(name)}.slot-${i}.owner`);
   const flag = (name: string) => `${base(name)}.flag`;
-  return {
+  const self: Coordination = {
     async tryHold(name, opts = {}) {
       const limit = Math.max(1, Math.floor(opts.limit ?? 1));
       for (let i = 0; i < limit; i++) {
@@ -63,6 +65,11 @@ function fileCoordination(scope: string): Coordination {
       try { names = fs.readdirSync(dir); } catch { return false; }
       return names.some((n) => n.startsWith(prefix) && n.endsWith(".owner") && ownershipHeld(path.join(dir, n)));
     },
+    async heldAmong(names) {
+      const out = new Set<string>();
+      for (const n of names) if (await self.held(n)) out.add(n);
+      return out;
+    },
     async setFlag(name, value = "1") {
       fs.mkdirSync(path.dirname(flag(name)), { recursive: true });
       fs.writeFileSync(flag(name), value, { mode: 0o600 });
@@ -77,6 +84,7 @@ function fileCoordination(scope: string): Coordination {
     },
     async clearFlag(name) { fs.rmSync(flag(name), { force: true }); },
   };
+  return self;
 }
 
 let resolveBackend: ((scope: string) => Coordination | null) | null = null;

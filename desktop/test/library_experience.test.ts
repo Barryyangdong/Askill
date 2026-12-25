@@ -23,3 +23,13 @@ test('资料与研究记录首屏显示读取状态而不是错误空态',async(
   assert.match(notes,/正在同步研究记录/);assert.doesNotMatch(notes,/还没有记录。在/);
  });
 });
+test('研究记录一条都没有时：写明记录从哪来，去处是真会产生记录的多空辩论',async()=>{
+ await withRenderer(async r=>{
+  const {MemoryRouter}=await r.load('react-router-dom');
+  const {NotesEmpty}=await r.load('/src/verticals/finance/pages/Notes.tsx');
+  const html=r.html(()=>createElement(MemoryRouter,{},createElement(NotesEmpty)),{});
+  assert.match(textOf(html),/还没有研究记录 多空辩论做完会自动存到这里；AI 回答、资讯解读下面点「存进研究记录」的也在这里。.*做一场多空辩论/);
+  assert.match(html,/<a[^>]*href="\/debate"[^>]*>做一场多空辩论<\/a>/);
+  assert.doesNotMatch(textOf(html),/浏览产业链|→/);
+ });
+});

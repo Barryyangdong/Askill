@@ -9,8 +9,8 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { test } from "node:test";
 
-import { POOL_APPROX, closeOf, minutePoolFile, panelDayFile, readPanelDay, poolDaysBefore, poolEnrich, poolQuote, priceAt, readMinutePool, resetPoolCache, type MinutePool } from "../src/finance/shortline/replay_minute_pool.ts";
-import type { LadderDay } from "../src/finance/shortline/watch_board.ts";
+import { POOL_APPROX, closeOf, enrichRebuilt, minutePoolFile, panelDayFile, readPanelDay, poolDaysBefore, poolEnrich, poolQuote, priceAt, readMinutePool, resetPoolCache, type MinutePool } from "../src/finance/shortline/replay_minute_pool.ts";
+import { resetWatchBoard, type BoardFetch, type LadderDay } from "../src/finance/shortline/watch_board.ts";
 import type { ReplayFrame } from "../src/finance/shortline/watch_replay.ts";
 
 const DAY = "2026-12-03", PREV = "2026-12-02", PREV2 = "2026-12-01", PREV3 = "2026-11-28";
@@ -110,4 +110,33 @@ test("读分钟池文件：<数据根>/tactics/side/minute/<年>/<日期>.json.g
     assert.deepEqual(readPanelDay(root, DAY)!.get("600004"), { pc: 8, up: 8.8, dn: 7.2, c: 8.8 });
     assert.equal(readPanelDay(root, PREV), null);
   } finally { fs.rmSync(root, { recursive: true, force: true }); resetPoolCache(); }
+});
+
+test("看一帧时天梯还没取到：到点就回这一帧、写明还在取，后台接着取；取到以后再看就带上，不重复取", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "va-pool-late-"));
+  resetPoolCache(); resetWatchBoard();
+  try {
+    for (const p of [today, prevPool]) { const f = minutePoolFile(root, p.date); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, zlib.gzipSync(JSON.stringify(p))); }
+    const ctx = { repoRoot: root, dataRoot: root, python: "python3", node: "node" };
+    const asked: string[] = [];
+    let open!: () => void;
+    const gate = new Promise<void>((r) => { open = r; });
+    const fetch: BoardFetch = async (_ctx, req) => {
+      const day = String((req.args as { date: string }).date);
+      asked.push(day);
+      await gate;
+      const l = day === DAY ? todayLadder : prevLadder;
+      return { envelope: { status: "ok", extra: { result: { date: day, prev_date: l.prev_date, settled: true, ladder: { available: true, reason_available: true, total_limit_up: l.total, reason_covered: l.covered,
+        levels: l.levels.map((v) => ({ boards: v.boards, stocks: v.stocks })) } } } } };
+    };
+    const first = await enrichRebuilt(ctx, frame("10:30"), DAY, fetch, 20);
+    assert.equal(first.cohort ?? null, null);
+    assert.match(first.approx!.at(-1)!, /还在取/);
+    open();
+    await new Promise((r) => setTimeout(r, 20));
+    const again = await enrichRebuilt(ctx, frame("10:30"), DAY, fetch, 20);
+    assert.deepEqual([again.cohort?.sample_date, again.cohort?.rows.length], [PREV, 2]);
+    assert.ok(!again.approx!.some((x) => /还在取/.test(x)));
+    assert.deepEqual([...asked].sort(), [PREV, DAY], "每天只取一次");
+  } finally { resetPoolCache(); resetWatchBoard(); fs.rmSync(root, { recursive: true, force: true }); }
 });

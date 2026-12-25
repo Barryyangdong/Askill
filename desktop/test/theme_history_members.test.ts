@@ -1,31 +1,28 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { historyDates, reduceThemeHistory } from "../src/verticals/finance/shortline/themeHistoryMembers.ts";
-import type { ReviewTiersResult, TierStock } from "../src/verticals/finance/lib/reviewTiers.ts";
+import { reduceThemeHistory } from "../src/verticals/finance/shortline/themeHistoryMembers.ts";
+import type { LineDay } from "../../orchestrator/src/finance/shortline/theme_lines.ts";
 
-const stock = (symbol: string, tags = ["芯片"], boards: number | null = null): TierStock => ({ symbol, name: symbol, industry: "科技", boards, tags });
-const day = (date: string, stocks: TierStock[], gaps: string[] = []): ReviewTiersResult => ({ date, total: stocks.length, prev_dates: [null, null], groups: [{ industry: "科技", tier: "single", today: stocks.length, prev: [null, null], stocks, tags: [], note: "" }], tiers: [], fetched_at: null, cached: false, generated_at: "", gaps, source: "" });
+const day = (date: string, stocks: [string, string[], number?][], over: Partial<LineDay> = {}): LineDay => ({ date, available: true, unknown: 0, total: stocks.length,
+  stocks: stocks.map(([code, tags, boards = 1]) => ({ code, name: `股${code}`, boards, first: null, tags })), ...over });
 
-test("historical members deduplicate each day, require exact tag and reject mismatched data", () => {
-  const dates = ["2026-11-19", "2026-11-18", "2026-11-17", "2026-11-18"];
-  const data = new Map<string, ReviewTiersResult | null>([
-    ["2026-11-19", day("2026-11-19", [stock("SH600000", ["芯片"], 2), stock("600000", ["芯片"], 3), stock("600001", ["芯片材料"])])],
-    ["2026-11-18", day("2026-11-18", [stock("600000"), stock("000001")], ["题材缺口"])],
-    ["2026-11-17", day("2026-11-20", [stock("600002")])],
+test("历史活跃股：整条线的标签都算，按代码合并，最近涨停的在前", () => {
+  const result = reduceThemeHistory(["机器人", "人形机器人"], [
+    day("2026-12-21", [["600000", ["机器人"]], ["000001", ["人形机器人"], 2]]),
+    day("2026-12-22", [["600000", ["人形机器人", "机器人"], 2], ["600001", ["机器人零部件"]]]),
+    day("2026-12-23", [["600000", ["机器人"], 3]]),
   ]);
-  const result = reduceThemeHistory("芯片", dates, data);
-  assert.deepEqual(result.members.map(({code, lastHit, hitDays, maxBoards}) => ({code, lastHit, hitDays, maxBoards})), [
-    {code: "600000", lastHit: "2026-11-19", hitDays: 2, maxBoards: 3},
-    {code: "000001", lastHit: "2026-11-18", hitDays: 1, maxBoards: null},
+  assert.deepEqual(result.members, [
+    { code: "600000", name: "股600000", lastHit: "2026-12-23", hitDays: 3, maxBoards: 3 },
+    { code: "000001", name: "股000001", lastHit: "2026-12-21", hitDays: 1, maxBoards: 2 },
   ]);
-  assert.deepEqual(result.availableDays, ["2026-11-19", "2026-11-18"]);
-  assert.deepEqual(result.missingDays, ["2026-11-18", "2026-11-17"]);
+  assert.deepEqual(result.availableDays, ["2026-12-23", "2026-12-22", "2026-12-21"]);
+  assert.deepEqual(result.missingDays, []);
 });
 
-test("only passed valid dates are used, newest first and capped at ten", () => {
-  const dates = Array.from({length: 12}, (_, i) => `2026-11-${String(i + 1).padStart(2, "0")}`);
-  assert.deepEqual(historyDates([...dates, "2026-02-30", dates[0]]), dates.slice(2).reverse());
-  const result = reduceThemeHistory("芯片", ["2026-11-10"], new Map([["2026-11-11", day("2026-11-11", [stock("600000")])]]));
-  assert.deepEqual(result.members, []);
-  assert.deepEqual(result.missingDays, ["2026-11-10"]);
+test("没取到的日子、有涨停股缺原因的日子都写成有缺口", () => {
+  const result = reduceThemeHistory(["机器人"], [day("2026-12-22", [], { available: false }), day("2026-12-23", [["600000", ["机器人"]]], { unknown: 1 })]);
+  assert.deepEqual(result.missingDays, ["2026-12-23", "2026-12-22"]);
+  assert.deepEqual(result.availableDays, ["2026-12-23"]);
+  assert.equal(result.members.length, 1);
 });

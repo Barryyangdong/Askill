@@ -110,11 +110,17 @@ def test_wrong_instrument_is_refused(tmp_path, monkeypatch):
     assert "新浪复权因子是 bj920118 的" in ld.failures["920819.BJ"]
 
 
-def test_old_bse_code_gets_a_new_code_hint(tmp_path, monkeypatch):
+def test_old_bse_code_names_both_switch_dates_and_the_new_code(tmp_path, monkeypatch):
+    seen = _serve(monkeypatch, tmp_path)
+    ld = VibeLoader(out_dir=tmp_path)
+    assert ld.fetch(["831832.BJ"], "2024-12-02", "2024-12-06") == {}
+    why = ld.failures["831832.BJ"]
+    assert all(part in why for part in ("920 开头的新代码", "2025-05-06", "2025-10-09", "920932")), why
+    assert seen == [], "不拿停用的代码去问行情"
     _serve(monkeypatch, tmp_path, kline_failed=True)
     ld = VibeLoader(out_dir=tmp_path)
-    assert ld.fetch(["833819.BJ"], "2024-12-02", "2024-12-06") == {}
-    assert "920 开头的新代码" in ld.failures["833819.BJ"]
+    assert ld.fetch(["833994.BJ"], "2024-12-02", "2024-12-06") == {}
+    assert ld.failures["833994.BJ"] == "tx_kline 返回 failed：腾讯 K 线没有数据", "换代码以前就转板的没有新代码，照实说取数的原因"
 
 
 def test_calendar_missing_says_halts_are_unknown(tmp_path, monkeypatch):

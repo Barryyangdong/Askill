@@ -6,6 +6,7 @@ import { Link } from "react-router-dom";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { formatNum } from "@/components/ui/numFormat";
 import { useJournal } from "@/journal/useJournal";
+import { holdText } from "@/lib/journal";
 import { stockTrades } from "@/lib/stockPage";
 import { cn } from "@/lib/utils";
 
@@ -24,7 +25,7 @@ export function MyTrades({ symbol }: { symbol: string }) {
           : <ul className="divide-y divide-line">{rows.slice(0, 6).map((r) => (
               <li key={r.key} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 py-1.5">
                 <span className="min-w-0 text-2"><span className="num">{r.from.slice(2)}</span> → {r.closed && r.to ? <span className="num">{r.to.slice(2)}</span> : "持有中"}
-                  {r.hold_days != null && <span className="ml-1 text-3">{r.hold_days} 天</span>}
+                  {r.hold_days != null && <span className="ml-1 text-3">{holdText(r.hold_days)}</span>}
                   {r.playbook && <span className="ml-1 text-3">· {r.playbook}</span>}
                   {r.as_planned === false && <span className="ml-1 text-warn">· 没按计划</span>}</span>
                 <span className="text-right">

@@ -68,7 +68,8 @@ export default function Toolbox({task, source, close: unmount}: {task?: StockTas
     close();
     if (access.guest) return access.login("AI 对话");
     useStockDrawer.getState().close();
-    useAiDockState.getState().setOpen(true);
+    // 入口上写的是「问当前页」：回到这一页自己的对话，不停在别处问过的那份上
+    useAiDockState.getState().openForPage();
   }
   function open(which: StockTask, chosen = code) {
     if (replay) return warn("回放期间只展示当时的资料，请先退出回放。");
@@ -143,7 +144,7 @@ export default function Toolbox({task, source, close: unmount}: {task?: StockTas
       </section>
       <footer>
         <span>{access.note}</span>
-        {!access.guest && <div><button type="button" onClick={() => go("tasks", "/tasks")}><Activity size={14} />任务进度</button>
+        {!access.guest && <div><button type="button" onClick={() => go("tasks", "/tasks")}><Activity size={14} />任务中心</button>
           <button type="button" onClick={() => go("reports", "/notes")}><Files size={14} />研究记录</button></div>}
       </footer>
     </div>

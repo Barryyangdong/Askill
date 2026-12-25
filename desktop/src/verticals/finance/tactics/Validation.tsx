@@ -61,13 +61,13 @@ export function Frozen({ target, record }: { target: TodayTarget; record?: RunRe
     {saved.data?.items.map(item=><article key={item.id} className="ts-change">
       <div className="ts-row"><strong>{item.name} {item.version==null?"预设":"v"+item.version}</strong>
         <span className="ts-tip"><When iso={item.at} zone/> 冻结</span>
-        <ReportLink className="ts-link" id={item.run_id} version={item.version}>原始报告</ReportLink>
+        <ReportLink className="ts-link" id={item.run_id}>原始报告</ReportLink>
       </div>
       <p>{item.question}</p>
       <div className="ts-row num"><span>{item.after} 之后</span><span>可验证 {item.forward_days} 日</span>
         <span className="ts-tip">冻结时已有 {item.seen} 次试验</span>
         <Button size="sm" disabled={action.busy || !(item.forward_days>0)}
-          onClick={()=>void action.start(signal=>labApi.forward(item.id,signal),r=>open(r.run_id,{version:item.version,started:r.status==="running"}))}>
+          onClick={()=>void action.start(signal=>labApi.forward(item.id,signal),r=>open(r.run_id))}>
           {item.forward_days>0 ? "查看前向验证" : "等待新增交易日"}</Button>
       </div>
       {ending === item.id ? <div className="ts-row">

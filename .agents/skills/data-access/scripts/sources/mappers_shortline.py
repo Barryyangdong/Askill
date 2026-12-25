@@ -400,6 +400,7 @@ def shortline_themes_map(result: dict, ctx: dict) -> dict:
     if a.block("tree", tree):
         src = tree.get("source_note") or ""
         a.num("topic_count", tree.get("tag_count"), "个", note="当天有涨停或昨日有涨停的事件题材个数（已滤掉国企改革、破净等属性词）")
+        a.num("theme_count_today", tree.get("theme_count_today"), "个", note="其中当天有涨停的事件题材个数")
         a.num("topic_concentration", tree.get("concentration"), "小数", note="第一题材涨停 ÷ 全部涨停")
         a.num("reason_covered", tree.get("covered"), "只", note="涨停原因对上当天东财涨停池的只数；" + src)
         a.num("reason_coverage_rate", tree.get("coverage_rate"), "小数", note="涨停原因覆盖 ÷ 东财涨停只数")
@@ -563,8 +564,11 @@ def shortline_board_ladder_map(result: dict, ctx: dict) -> dict:
     day, prev = result["date"], result.get("prev_date")
     a = _Acc(ctx, day)
     lad: dict = result.get("ladder") or {}
-    waiting: list[dict] = []   # 当天、池子还没定稿时同花顺还没写的涨停原因
-    if a.block("board_ladder", lad):
+    waiting: list[dict] = []   # 当天、池子还没定稿时同花顺还没写的涨停原因;开盘头一阵还没有涨停
+    if not a.block("board_ladder", lad):
+        if lad.get("not_yet"):
+            waiting.append(a.missing[-1])
+    else:
         a.num("limit_up_count", lad.get("total_limit_up"), "只", note="东财涨停池只数")
         a.num("ladder_highest", lad.get("highest"), "板")
         a.num("consec_count", lad.get("consec_count"), "只", note="东财连板数 ≥ 2")

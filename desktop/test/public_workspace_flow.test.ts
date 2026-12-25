@@ -26,14 +26,6 @@ const tick=async()=>{for(let i=0;i<5;i++)await Promise.resolve();};
 function nodes(x:any):any[]{if(!x)return [];if(Array.isArray(x))return x.flatMap(nodes);if(typeof x!=='object')return [];return [x,...nodes(x.props?.children),...nodes(x.props?.actions)];}
 function words(x:any):string{if(x==null)return '';if(Array.isArray(x))return x.map(words).join(' ');if(typeof x==='object')return words(x.props?.children);return String(x);}
 
-test('慢存档不能覆盖手动成功，离开不再刷新',async()=>{
- const archive=deferred(), fresh=deferred();let calls:boolean[]=[];const h=harness('../src/core/data/useArchiveThenRefresh.ts',{});const load=(refresh:boolean)=>{calls.push(refresh);return refresh?fresh.promise:archive.promise;};
- let out=h.render(h.exports.useArchiveThenRefresh,load,[]);out.refresh();fresh.resolve({value:'new'});await tick();archive.resolve({value:'old'});await tick();out=h.render(h.exports.useArchiveThenRefresh,load,[]);assert.equal(out.data.value,'new');assert.deepEqual(calls,[false,true]);h.dispose();
- const pending=deferred();calls=[];const h2=harness('../src/core/data/useArchiveThenRefresh.ts',{});h2.render(h2.exports.useArchiveThenRefresh,(r:boolean)=>{calls.push(r);return pending.promise;},[]);h2.dispose();pending.resolve({});await tick();assert.deepEqual(calls,[false]);
-});
-test('手动失败后迟到存档显示过时提示',async()=>{
- const archive=deferred(),fresh=deferred();const h=harness('../src/core/data/useArchiveThenRefresh.ts',{});const load=(r:boolean)=>r?fresh.promise:archive.promise;let out=h.render(h.exports.useArchiveThenRefresh,load,[]);out.refresh();fresh.reject(Error('offline'));await tick();archive.resolve({value:'old'});await tick();out=h.render(h.exports.useArchiveThenRefresh,load,[]);assert.equal(out.data.value,'old');assert.match(out.staleNote,/刷新没成功/);assert.equal(out.err,null);h.dispose();
-});
 test('复制完成迟到不显示到另一提示词',async()=>{
  const pending=deferred();const h=harness('../src/verticals/finance/pages/SectorDetail.tsx',{__navigator:{clipboard:{writeText:()=>pending.promise}}});
  // navigator is provided by the harness below.

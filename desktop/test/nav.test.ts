@@ -12,7 +12,7 @@ test('old routes retain task ownership and specific child titles',()=>{
  for(const path of ['/','/watch','/watch/intraday','/intel/news','/companion'])assert.equal(navPageOf(path)?.section.label,'今日');
  for(const path of ['/workbench','/s/600519','/research','/debate'])assert.equal(navPageOf(path)?.section.label,'个股');
  for(const path of ['/modes','/modes/tactics','/modes/report/r1','/modes/mode-report/r1','/candidates'])assert.equal(navPageOf(path)?.section.label,'模式',path);
- for(const path of ['/sectors','/signals','/backtest','/my-reports','/notes'])assert.equal(navPageOf(path)?.section.label,'研究',path);
+ for(const path of ['/sectors','/signals','/backtest','/my-reports'])assert.equal(navPageOf(path)?.section.label,'研究',path);
  assert.equal(navPageOf('/observations')?.section.label,'我的');
  assert.equal(navPageOf('/distillation')?.section.label,'游资');
  assert.equal(navPageOf('/player-analysis')?.section.label,'游资');
@@ -25,7 +25,7 @@ test('old routes retain task ownership and specific child titles',()=>{
  assert.equal(navPageOf('/modes/report/r1')?.page.to,'/modes','战法报告高亮交易模式');
  assert.equal(navPageOf('/modes/mode-report/r1')?.page.to,'/modes','模式报告高亮我的模式');
  assert.equal(navTitle('/backtest'),'AI 回测');
- assert.equal(navPageOf('/notes')?.page.to,'/my-reports','研究记录在资料库里');
+ for(const path of ['/tasks','/notes'])assert.equal(navPageOf(path),null,'任务中心（含研究记录页签）从顶栏进，不属于哪个栏目');
  assert.equal(navPageOf('/sectors/humanoid')?.section.label,'研究');
  assert.equal(navPageOf('/journal')?.section.label,'我的');
  assert.equal(navPageOf('/intelx'),null);

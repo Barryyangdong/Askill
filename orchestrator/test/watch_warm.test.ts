@@ -10,10 +10,11 @@ import "../src/finance/register_tasks.ts";
 import type { ServiceContext } from "../src/service.ts";
 import { runView, runViewAction, viewPrepared } from "../src/views.ts";
 import { clockOf } from "../src/finance/shortline/intraday.ts";
+import { closeScanDue, scanDeps, settledScan } from "../src/finance/shortline/market_scan.ts";
 import { watchConfig, type WatchConfig } from "../src/finance/shortline/watch_config.ts";
 import { resetMonitorState, warmOwnerFile, marketDrivenElsewhere } from "../src/finance/shortline/monitor_state.ts";
 import { snapshots } from "../src/snapshots.ts";
-import { cfgKeyOf, LANE_PENDING, LANE_TTL_MS, RECOVERING, servedBoard, servedThemes, warmDelay, warmOnce, WARM_CLOSED_DAY_MS, WARM_IDLE_MS, WARM_LUNCH_MS, WARM_MAX_AGE_MS, WARM_SESSION_MS, WARM_PENDING_MS } from "../src/finance/shortline/watch_warm.ts";
+import { feedLoop, cfgKeyOf, CLOSE_SCAN_TRIES, LANE_PENDING, LANE_TTL_MS, RECOVERING, servedBoard, servedThemes, warmDelay, warmOnce, WARM_CLOSED_DAY_MS, WARM_IDLE_MS, WARM_LUNCH_MS, WARM_MAX_AGE_MS, WARM_SESSION_MS, WARM_PENDING_MS } from "../src/finance/shortline/watch_warm.ts";
 import type { WatchBoardView } from "../src/finance/shortline/watch_board.ts";
 import { themesQueryOpts, type ThemesOpts, type WatchThemesView } from "../src/finance/shortline/watch_themes.ts";
 
@@ -66,6 +67,78 @@ test("常备节奏:盘中 5 秒、午休 30 秒、开盘前和收盘后 1 分钟
   assert.equal(warmDelay("weekend", null), WARM_CLOSED_DAY_MS);
 });
 
+/** 2026-12-09(周三)北京时间某一刻 */
+const bj = (hms: string, day = "2026-12-09") => new Date(`${day}T${hms}+08:00`);
+
+test("收盘后要不要再扫一轮:还没有一轮 15:05 以后才开扫的就要;收盘记录也只认这样的一轮", () => {
+  assert.equal(closeScanDue(bj("14:59:40").toISOString(), bj("14:59:59")), false, "还没收盘:归盘中那一套管");
+  assert.equal(closeScanDue(bj("14:59:40").toISOString(), bj("15:00:05")), true, "盘中最后一轮是 14:59 开扫的");
+  assert.equal(closeScanDue(bj("15:02:00").toISOString(), bj("15:03:00")), true, "15:05 之前开扫的还不算定稿");
+  assert.equal(closeScanDue(bj("15:05:10").toISOString(), bj("15:06:00")), false);
+  assert.equal(closeScanDue(bj("15:05:10").toISOString(), bj("23:30:00")), false, "有了就整晚不再扫");
+  assert.equal(closeScanDue(null, bj("16:00:00")), true, "一轮都没扫过(收盘后才启动)");
+  assert.equal(closeScanDue(bj("15:06:00", "2026-12-08").toISOString(), bj("15:10:00")), true, "只有昨天的:今天的还没扫");
+  assert.equal(settledScan(bj("14:59:40").toISOString(), "2026-12-09"), false);
+  assert.equal(settledScan(bj("15:05:00").toISOString(), "2026-12-09"), true);
+  assert.equal(settledScan(bj("10:00:00", "2026-12-12").toISOString(), "2026-12-11"), true, "周六扫到的还是周五的收盘价");
+  assert.equal(settledScan(bj("15:30:00", "2026-12-08").toISOString(), "2026-12-09"), false);
+  assert.equal(settledScan(null, "2026-12-09"), false);
+});
+
+test("收盘后接着扫全市场,到有一轮 15:05 以后开扫的为止;休市日不扫;一直扫不成也有上限", async () => {
+  const { worker } = roots();
+  let ticks = 0, from: string | null = bj("14:59:40").toISOString(), now = bj("15:00:20");
+  const deps = {
+    board: async () => board({ phase: "closed" }), themes: async () => themes({ phase: "closed" } as never),
+    tick: async () => { ticks++; }, scannedFrom: () => from, clock: () => now, lanes: false as const,
+  };
+  assert.equal(await warmOnce(worker, signal, deps), WARM_IDLE_MS);
+  assert.equal(ticks, 1, "15:00 刚过:盘中最后一轮是收盘集合竞价之前的价,接着扫");
+  from = bj("15:01:30").toISOString(); now = bj("15:02:30");
+  await warmOnce(worker, signal, deps);
+  assert.equal(ticks, 2, "15:05 之前开扫的还不算");
+  from = bj("15:05:20").toISOString(); now = bj("15:06:30");
+  await warmOnce(worker, signal, deps);
+  now = bj("20:00:00");
+  await warmOnce(worker, signal, deps);
+  assert.equal(ticks, 2, "有了定稿时刻以后开扫的一轮:不再扫");
+
+  const off = roots().worker;
+  from = null; now = bj("15:10:00");
+  await warmOnce(off, signal, { ...deps, board: async () => board({ phase: "closed", trading_day: false }) });
+  assert.equal(ticks, 2, "休市日不扫");
+  await warmOnce(off, signal, { ...deps, clock: () => bj("16:00:00", "2026-12-12") });
+  assert.equal(ticks, 2, "周末不扫");
+
+  // 源站一直坏着(一轮都扫不成):这个进程当天最多要这么多轮
+  const down = roots().worker;
+  for (let i = 0; i < CLOSE_SCAN_TRIES + 5; i++) await warmOnce(down, signal, deps);
+  assert.equal(ticks, 2 + CLOSE_SCAN_TRIES);
+  // 第二天收盘后重新算
+  now = bj("15:10:00", "2026-12-10");
+  await warmOnce(down, signal, deps);
+  assert.equal(ticks, 3 + CLOSE_SCAN_TRIES);
+});
+
+test("点「刷新」全市场覆盖:后台在扫的时候只重读它扫好的,不在 API 进程里再扫一遍", async () => {
+  const { market, user } = roots();
+  const was = scanDeps.fetch;
+  let asked = 0;
+  scanDeps.fetch = (async () => { asked++; throw new Error("不该去取"); }) as typeof scanDeps.fetch;
+  const child = await holdInOtherProcess(warmOwnerFile(market));
+  try {
+    resetMonitorState();
+    fs.writeFileSync(path.join(market, "market-scan.json"), JSON.stringify({ day: today(), expected: 1, stocks: [{ symbol: "sh600001", name: "甲" }], quotes: [], completed_at: "2026-12-25T02:40:00.000Z", duration_ms: 3000, running: false, error: null, failed_batches: 0, repaired: 0, cycle: 7 }));
+    const got = await runViewAction(user, "market_scan", { action: "refresh" }, signal) as { completed_at: string | null };
+    assert.equal(got.completed_at, "2026-12-25T02:40:00.000Z", "给的是后台扫好的那一轮");
+    assert.equal(asked, 0, "API 进程没有自己去取");
+  } finally { await kill(child); }
+  // 没有别的进程在扫(单进程形态):照常自己扫
+  resetMonitorState();
+  try { await runViewAction(user, "market_scan", { action: "refresh" }, signal); assert.ok(asked > 0); }
+  finally { scanDeps.fetch = was; resetMonitorState(); }
+});
+
 test("推一轮:写下盘中面板和题材面板;读数没变(只有时刻变了)不重写", async () => {
   const { market, worker } = roots();
   let ticks = 0, n = 0;
@@ -92,6 +165,34 @@ test("推一轮:写下盘中面板和题材面板;读数没变(只有时刻变�
   const next = await warmOnce(worker, signal, { ...deps, board: async () => board({ trading_day: false }) });
   assert.equal(next, WARM_CLOSED_DAY_MS);
   assert.equal(ticks, 3);
+});
+
+test("盯盘名单那一份自己一条循环:按它给的间隔一轮接一轮(扣掉这一轮花的时间、最少歇半秒);常备的锁没拿到时不跑;出错不断;停得下来", async () => {
+  const { worker } = roots();
+  const waits: number[] = [];
+  let owning = false, rounds = 0, now = 0, pending: (() => void) | null = null;
+  const stop = feedLoop(worker, signal, () => owning, {
+    clock: () => now,
+    later: (fn, ms) => { waits.push(ms); pending = fn; return () => { pending = null; }; },
+    feed: async () => {
+      rounds++;
+      if (rounds === 1) { now += 1_200; return 3_000; }      // 这一轮花了 1.2 秒:再等 1.8 秒
+      if (rounds === 2) { now += 5_000; return 3_000; }      // 花得比间隔还久:只歇半秒
+      if (rounds === 3) throw new Error("取数挂了");          // 出错不断:按空闲间隔再来
+      return 15_000;
+    },
+  });
+  const tick = async () => { const fn = pending; pending = null; fn?.(); await new Promise((r) => setImmediate(r)); };
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual([rounds, waits], [0, [1_000]], "锁还没拿到:不跑,1 秒后再看");
+  owning = true;
+  await tick(); await tick(); await tick(); await tick();
+  assert.equal(rounds, 4);
+  assert.deepEqual(waits, [1_000, 1_800, 500, 15_000, 15_000]);
+  stop();
+  assert.equal(pending, null, "停掉时取消了排着的下一轮");
+  await tick();
+  assert.equal(rounds, 4, "停掉以后不再跑");
 });
 
 test("刚重启那一轮各块都「正在取」:不盖掉上次写好的读数,2 秒后再看;取到了照常节拍", async () => {
@@ -228,9 +329,15 @@ test("双进程形态的本机 API 进程只读快照:后台进程不在也回�
     await warmOnce(worker, signal, { ...base, lanes });
     assert.deepEqual(ran, [otherKey]);
     assert.deepEqual((await servedThemes(user, {}, other))!.flow!.data, block("按另一套规则").data);
+    // 一键更新那几分钟,登记的可能还是旧版本的 API 进程:规则里没有新加的项,按默认值补上照算,不整段报错
+    const { wide_names: _new, ...oldGrades } = other.grades;
+    const oldCfg = { ...other, grades: oldGrades } as unknown as WatchConfig, oldKey = cfgKeyOf(oldCfg);
+    await snapshots(market).publish("watch/lanes", JSON.stringify({ [oldKey]: { cfg: oldCfg, at: Date.now() } }));
+    const got: unknown[] = [];
+    await warmOnce(worker, signal, { ...base, lanes: async (_c, cfg, l) => { got.push([l, cfg.grades.wide_names.length > 0, cfg.universe.concept_min_members]); return themes(); } });
+    assert.deepEqual(got, [[oldKey, true, 9]]);
     // 5 分钟没人再用:后台不再替它算
-    const book2 = JSON.parse((await snapshots(market).read("watch/lanes"))!.body) as Record<string, { at: number; cfg: unknown }>;
-    await snapshots(market).publish("watch/lanes", JSON.stringify({ [otherKey]: { ...book2[otherKey], at: Date.now() - LANE_TTL_MS - 1000 } }));
+    await snapshots(market).publish("watch/lanes", JSON.stringify({ [otherKey]: { cfg: other, at: Date.now() - LANE_TTL_MS - 1000 } }));
     ran.length = 0;
     await warmOnce(worker, signal, { ...base, lanes });
     assert.deepEqual(ran, []);

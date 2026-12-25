@@ -146,6 +146,25 @@ def test_two_downward_lines_on_daily_bars_are_not_a_conflict():
     assert out["audit"]["ambiguous"] == 1 and out["samples"][0]["sell_price"] == 10.45
 
 
+def test_exits_at_the_same_moment_and_price_are_labelled_by_fixed_priority():
+    stop, trail = {"type": "stop_loss", "pct": 5}, {"type": "trailing", "pct": 5}
+    base = {1: "zt", 2: (11.0, 11.0, 11.0, 11.0)}
+    # 开盘 10.2 同时跳过两条线；盘中下行时两条线都在 10.45。写止损，和规则里谁写在前无关
+    for bar3, price in (((10.2, 10.3, 10.1, 10.2), 10.2), ((10.9, 10.9, 10.1, 10.2), 10.45)):
+        days = build(7, {**FILL, A: {**base, 3: bar3}})
+        for exits in ([stop, trail], [trail, stop]):
+            out = run_days(tactic(hold_days=[5], default_hold=5, exits=exits), days, D[1], D[1], config=FREE)
+            s = out["samples"][0]
+            assert (s["sell_price"], s["exit_reason"], out["audit"]["ambiguous"]) == (price, "止损", 0)
+    # 09:36 开盘 10.4：上一分钟跌破均价的卖单和止损线同一刻、同一价。写止损，先后冲突照旧计数
+    days = build(7, {**FILL, A: {**base, 3: (11.0, 11.0, 10.4, 10.4)}})
+    days[3]["minute"] = {A: bars([(931, 11.0), (935, 10.9), (936, 10.4), (1455, 10.4)])}
+    vwap = {"type": "below_vwap", "pct": 0, "after": 935}
+    out = run_days(tactic(hold_days=[5], default_hold=5, exits=[vwap, stop]), days, D[1], D[1], config=FREE)
+    s = out["samples"][0]
+    assert (s["sell_price"], s["sell_time"], s["exit_reason"], out["audit"]["ambiguous"]) == (10.4, 936, "止损", 1)
+
+
 # ── 报告：按信号日的对照口径 ──
 
 def _spread(n_days: int, per_day: int, hold: int, win_every: int) -> tuple[list[dict], dict]:

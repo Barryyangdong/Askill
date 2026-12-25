@@ -60,7 +60,7 @@ def engines_for(prep: report.Prepared, history: dict) -> dict[str, Engine]:
         if (rule["fill"]["at"] not in {"open", "intraday"} or rule["fill"]["defer_days"]
                 or (rule["fill"]["at"] == "intraday") != bool(triggers)
                 or any(c.spec["group"] not in {"daily", "prev", "lb", "cap"} for _, c in conditions)
-                or report.rejected_conditions(conditions, prep.in_range[:-1])):
+                or report.rejected_conditions(conditions, prep.in_range[:-1], prep)):
             raise ValueError(f"{key} 无法用公开日线完整对照")
         engines[key] = engine
     if not engines or engines.keys() != history["presets"].keys():

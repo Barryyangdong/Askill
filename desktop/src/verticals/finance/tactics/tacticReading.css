@@ -1,0 +1,9 @@
+/* 战法清单行内的表现读数：一行小字，迷你曲线在最前 */
+.trd { display:flex; flex-wrap:wrap; align-items:center; gap:.05rem .5rem; margin-top:.15rem; font-size:12px; font-weight:400; line-height:1.5; color:var(--mw-muted,hsl(var(--text-3))); white-space:normal; }
+.trd b { font-weight:600; }
+.trd .tch-spark { gap:.3rem; color:inherit; }
+.trd .tch-spark svg { width:2.5rem; height:.95rem; }
+.trd .tch-spark b { width:auto; font-size:12px; font-weight:500; color:hsl(var(--text-1)); }
+/* 系统读数的来历：第一行是区间，第二行是「照历史挑过条件」 */
+.trd-basis { font-size:12px; line-height:1.6; color:var(--mw-muted,hsl(var(--text-3))); }
+.trd-basis .info-btn { vertical-align:-.2em; }

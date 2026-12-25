@@ -481,7 +481,7 @@ def _audit(engine: Engine, t: dict, trades: list[dict], samples: list[dict], cro
                                   "竞价成交额只有分钟池里的股票（近三个交易日触及过涨停）有。"}}
 
 
-def build(engine: Engine, t: dict, oos_ratio: float, *, consume: bool = False) -> dict:
+def build(engine: Engine, t: dict, oos_ratio: float, *, prep: Optional[Prepared] = None, consume: bool = False) -> dict:
     default_hold = t["default_hold"]
     event_days = engine.event_days
     total_days = len(event_days)
@@ -600,7 +600,7 @@ def build(engine: Engine, t: dict, oos_ratio: float, *, consume: bool = False) -
         },
         "samples": samples_out,
         "event_days": total_days,
-        "rejected_conditions": rejected_conditions(engine.conditions(), event_days),
+        "rejected_conditions": rejected_conditions(engine.conditions(), event_days, prep),
         "minute": {"used": engine.needs_minute, "missing_hold_days": engine.minute_missing_days,
                    "note": "missing_hold_days = 要用分钟线判「跌破分时均价」、而那天这只持仓没有分钟线的持仓·日数（那天这个卖点不判）；"
                            "没有分钟线的买入日记在样本去向的「缺分钟数据」"} if engine.needs_minute else None,
@@ -690,25 +690,56 @@ def effective_starts(status: dict) -> dict[str, Optional[str]]:
     return out
 
 
-GROUPS = ("daily", "prev", "lb", "pool", "cap", "lhb", "minute", "theme", "roll", "algo")
+GROUPS = ("daily", "prev", "lb", "pool", "cap", "lhb", "seat", "minute", "theme", "roll", "algo")
 
 
-def rejected_conditions(engine_conditions: list, event_days: list[str]) -> list[dict]:
+def absent_days(status: dict) -> dict[str, set[str]]:
+    """按天取的几类数据，算好的日子里哪几天整天没有：当天的还没取到、取数失败，或在起点以前。引擎在这些日子读到的都是空值。"""
+    coverage, days = status.get("coverage") or {}, set(status.get("sessions") or [])
+    out = {group: days - set(coverage[group]) for group in ("lhb", "seat", "minute", "pool") if group in coverage}
+    if "minute" in out and "pool" in out:
+        out["seal"] = out["minute"] & out["pool"]             # 首封时间、开板次数：两样都没有的那天才算没有
+    return out
+
+
+def _missing_handling(where: str, intraday: bool) -> str:
+    """缺数据的条件，程序实际是怎么处理的。"""
+    if where == "排序依据":
+        return "排序值缺失的不入榜，记为条件缺数据"
+    if where == "自定义卖出条件":
+        return "这些交易日里这条卖出条件按没满足算，不会因为它卖出"
+    if intraday:
+        return "买入那天判不了：这一笔记入样本去向的「缺分钟数据」，不计入统计"
+    return "这些交易日里该条件不参与判定，按缺数据处理：受影响的股票记入样本去向的「条件缺数据」，不计入统计"
+
+
+def rejected_conditions(engine_conditions: list, event_days: list[str], prep: Optional[Prepared] = None) -> list[dict]:
+    """哪些条件在哪些信号日没有数据可判，和引擎一个口径：看这条条件当时读的是哪一天（写了「上个交易日」就是上个交易日，
+    盘中买点是信号日的下一个交易日），那天早于这类数据的起点，或者起点之后那天整天没取到，都算。
+    prep 是读磁盘面板时的准备结果；内存里的小段数据没有，只按起点算。"""
+    days = prep.days if prep else event_days
+    absent = absent_days(prep.status) if prep else {}
+    at = {d: i for i, d in enumerate(days)}
     out = []
     for where, c in engine_conditions:
-        if not event_days:
+        nowhere, intraday = c.valid_from == NEVER, c.spec["layer"] == "intraday"
+        shift = int(intraday) - c.back
+        # 面板第一天再往前没有交易日，按第一天算；盘中买点的买入日还没有行情的，另记在「买入日还没有行情」里
+        read = [days[max(at[d] + shift, 0)] for d in event_days if at[d] + shift < len(days)]
+        early = len(event_days) if nowhere else sum(1 for d in read if d < c.valid_from)
+        gone = [] if nowhere else [d for d in read if d >= c.valid_from and d in absent.get(c.spec["group"], ())]
+        if not early and not gone:
             continue
-        affected = len(event_days) if c.valid_from == NEVER else sum(1 for d in event_days if d < c.valid_from)
-        if affected == 0:
-            continue
-        nowhere = c.valid_from == NEVER
+        reasons = ["本机面板里完全没有这个指标的数据"] if nowhere else []
+        if early and not nowhere:
+            reasons.append(f"这个指标本机从 {c.valid_from} 起才有，回测区间里有 {early} 个交易日" + ("要看的日子" if shift else "") + "早于它")
+        if gone:
+            reasons.append(f"有 {len(gone)} 个交易日的数据没取到（{'、'.join(gone[-3:])}{' 等' if len(gone) > 3 else ''}）")
         out.append({
             "where": where, "indicator": c.ind, "condition": c.spec["label"] if where == "排序依据" else c.text,
-            "data_start": None if nowhere else c.valid_from, "affected_days": affected, "total_days": len(event_days),
-            "reason": ("本机面板里完全没有这个指标的数据" if nowhere else
-                       f"这个指标本机从 {c.valid_from} 起才有，回测区间里有 {affected} 个交易日早于它"),
-            "handling": ("排序值缺失的不入榜，记为条件缺数据" if where == "排序依据" else
-                         "这些交易日里该条件不参与判定，按缺数据处理：受影响的股票记入样本去向的「条件缺数据」，不计入统计"),
+            "data_start": None if nowhere else c.valid_from, "affected_days": early + len(gone), "total_days": len(event_days),
+            "reason": "；".join(reasons),
+            "handling": _missing_handling(where, intraday),
         })
     return out
 
@@ -834,6 +865,33 @@ def header_of(prep: Prepared, costs: dict) -> dict:
     }
 
 
+def method_notes(exits: Iterable[str], samples: list[dict], last_day: str, valued: int) -> list[str]:
+    """这次回测真的碰到了才写的口径说明（单战法和模式共用）。
+    exits 用到的卖点类型；last_day 样本跟踪到的最后一天；valued 仍持有的里面，浮动盈亏进了累计收益的笔数。"""
+    notes = []
+    no_minute = sum(s["status"] == "no_minute" for s in samples)
+    if no_minute:
+        bias = "已计入的样本偏强，结果偏乐观。" if any(s["buy_date"] for s in samples) else ""
+        # no_minute 有两种来历：买入日这只股票没有分钟线；有分钟线、但盘中条件要用的读数（比如排名范围里别的股票的分钟线）不全，判不出来
+        notes.append(f"有 {no_minute} 笔买入因分钟数据不够被剔除：分钟线只覆盖当日或前两日触及涨停的沪深股票，没触板的买入日没有分钟线；"
+                     f"有分钟线、但盘中条件要用的读数算不出来的也在内。{bias}")
+    held = sum(s["status"] == "holding" for s in samples)
+    if held:
+        where = ("它们的浮动盈亏计入累计收益，" if valued == held else
+                 f"其中 {valued} 笔的浮动盈亏计入累计收益，" if valued else "它们的浮动盈亏")
+        notes.append(f"截至 {last_day} 仍持有 {held} 笔（含停牌），{where}不计入胜率和单笔平均。")
+    if {"stop_loss", "trailing", "take_profit"} & set(exits):
+        notes.append("盘中止损、移动止损、止盈按触发价成交，实盘触线后的成交价可能更差。")
+    return notes
+
+
+def valued_holdings(body: dict) -> int:
+    """仍持有的样本里，浮动盈亏进了累计收益的笔数：净值那本账里还没卖的那些。
+    累计收益算不出来（净值作废）时那本账是空的，一笔也不算，说明里就不会写「计入累计收益」。"""
+    open_lots = {(x["event_date"], x["code"]) for x in body["nav"]["trades"] if x["sell_date"] is None}
+    return sum(s["status"] == "holding" and (s["event_date"], s["code"]) in open_lots for s in body["samples"])
+
+
 def cost_settings(req: dict) -> tuple[float, float]:
     return (_num(req, "commission_bps", 2.5, 0, 30, "佣金（万分之）"), _num(req, "slippage_pct", 0.1, 0, 2, "滑点（%）"))
 
@@ -875,7 +933,7 @@ def run_backtest(req: dict, *, root: Optional[Path] = None, today: Optional[date
         engine.hist.clear()
         engine.cum.clear()
         engine.theme_hist.clear()
-        result = build(engine, t, oos_ratio, consume=True)
+        result = build(engine, t, oos_ratio, prep=prep, consume=True)
         pacer.tick(flush=True)
         if os.environ.get("VRA_TACTICS_TRACE"):
             print(f"[tactics] {engine.stats}", file=sys.stderr, flush=True)
@@ -890,6 +948,7 @@ def run_backtest(req: dict, *, root: Optional[Path] = None, today: Optional[date
             prep.notes.append("没有可结算样本，存在数据缺口。请核对样本去向和指标覆盖，不能据此认定规则从未触发。")
     prep.notes.append("严格执行，涨停不追价、跌停顺延，收盘后才确认的卖点次日开盘执行。" if cfg.strict else
                       "探索口径，可含不可成交价格或收盘确认同价成交，仅供敏感性分析。")
+    prep.notes += method_notes((x["type"] for x in t["exits"]), body["samples"], prep.days[-1], valued_holdings(body))
     header = header_of(prep, {
         "execution": execution,
         "commission_bps": commission_bps, "slippage_pct": slippage_pct, "ex_right": ex_right,

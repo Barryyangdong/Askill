@@ -36,7 +36,7 @@ test('Notes 失效记录清除筛选后恢复全部，同时保留来源且不�
  const h=harness('../src/verticals/finance/pages/Notes.tsx',{
   'react-router-dom':{useSearchParams:()=>[params,(update:any)=>{params=typeof update==='function'?update(params):update;}],Link:()=>null},
   '@/lib/notes':{hydrateNotes:async()=>{},loadNotes:()=>records},
-  '@/hooks/usePrivacyMode':{usePrivacyMode:()=>({on:false})},'../../../core/ai/pageContext':{useAiPage:()=>{}},
+  '@/hooks/usePrivacyMode':{usePrivacyMode:()=>({on:false})},'@/lib/useStockNames':{useStockNames:()=>()=>undefined},'../../../core/ai/pageContext':{useAiPage:()=>{}},
   '../lib/workspaceJourney':{workspaceReturn},'../lib/recordSource':{recordSourceHref},
  });
  h.render(h.exports.Notes);await tick();let tree=h.render(h.exports.Notes);
@@ -57,7 +57,7 @@ test('Notes 行动以记录日期为目标，保留当前记录作为返回来�
  const h=harness('../src/verticals/finance/pages/Notes.tsx',{
   'react-router-dom':{useSearchParams:()=>[params,()=>{}],Link:()=>null},
   '@/lib/notes':{hydrateNotes:async()=>{},loadNotes:()=>[record]},
-  '@/hooks/usePrivacyMode':{usePrivacyMode:()=>({on:false})},'../../../core/ai/pageContext':{useAiPage:()=>{}},
+  '@/hooks/usePrivacyMode':{usePrivacyMode:()=>({on:false})},'@/lib/useStockNames':{useStockNames:()=>()=>undefined},'../../../core/ai/pageContext':{useAiPage:()=>{}},
   '../lib/workspaceJourney':{workspaceReturn},'../lib/recordSource':{recordSourceHref},
  });
  h.render(h.exports.Notes);await tick();let tree=h.render(h.exports.Notes);tree=h.render(h.exports.Notes);

@@ -50,6 +50,9 @@ export function todayFile(root: string, id: string, query: Record<string, string
 
 export const todayOwnerFile = (root: string) => path.join(root, "review-today.owner");
 
+/** 今天常备的状态文件:各块没算出来的原因(review_archive.ts 的 noteFailures) */
+export const todayStatusFile = (root: string) => path.join(root, "review-today", "status.json");
+
 const localOwner = new Set<string>();
 /** 本进程拿着常备锁(后台进程自己不读自己写的文件,免得拿旧的顶着新的) */
 export function markTodayLocal(root: string, on: boolean): void {

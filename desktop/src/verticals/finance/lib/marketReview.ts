@@ -7,7 +7,7 @@
  * 🔴 各块的「数据日」各自算、各自显示:涨跌分布 / 板块资金 / 成交额榜三个源只给当天,
  *    盘中看上一个交易日时它们是今天此刻的快照 —— 和业务日不是同一天,页面要标出来。
  */
-import { num, rows, scalar, str, type Envelope, type PageBlock, type PageResult, type Row } from "./backend.ts";
+import { num, rows, scalar, str, type Envelope, type PageBlock, type PageResult } from "./backend.ts";
 
 export type ReviewBlockId =
   | "sentiment" | "zt_pool" | "yzt" | "reason" | "dragon"
@@ -15,6 +15,13 @@ export type ReviewBlockId =
   | "trend" | "margin" | "valuation" | "bond";
 
 export const allowsPublishedHistory = (id: string) => ["trend", "margin", "valuation", "bond"].includes(id);
+
+/**
+ * 按自己的节奏公布、比复盘日晚一步的块（两融 T+1，估值和国债各有各的日子）：停在前面的日子是正常情况，
+ * 不算「没取全」，在各自的面板上写一行是哪天的。
+ */
+export const publishesLater = (b: Pick<PageBlock, "id" | "status" | "business_date">, day: string | null | undefined): boolean =>
+  ["margin", "valuation", "bond"].includes(b.id) && b.status === "partial" && Boolean(day && b.business_date && b.business_date < day);
 
 /** 只给当天、不认日期的块 */
 export const REALTIME_BLOCKS: readonly ReviewBlockId[] = ["breadth", "board_flow", "turnover"];
@@ -95,6 +102,8 @@ export interface Breadth {
   exchanges: ExchangeBreadth[];
   /** 沪深京三所成交额合计(元);任一所没取到就不合计 */
   amount: number | null;
+  /** 分布数的是哪些票：all = 全部 A 股（和三所家数同一范围）；ex_st = 不含 ST。后端没写 = null */
+  scope: "all" | "ex_st" | null;
 }
 const EX_NAME = { SH: "沪市", SZ: "深市", BJ: "北交所" } as const;
 
@@ -148,6 +157,7 @@ export function parseBreadth(env: Envelope | undefined): Breadth | null {
     label: breadthLabel(up, down),
     exchanges,
     amount: sum(exchanges.map((x) => x.amount)),
+    scope: env.extra?.distribution_scope === "ex_st" ? "ex_st" : env.extra?.distribution_scope === "all" ? "all" : null,
   };
 }
 
@@ -340,7 +350,7 @@ export interface Trend {
   amountDate: string | null;
   lastAmount: number | null;
   ma20: number | null; ma60: number | null;
-  /** 最新一天成交额比 20 / 60 日均值高(+)低(−)多少 %;最新一根是盘中没收完的时为 null(半天的量不和整天比) */
+  /** 最新一天成交额比 20 / 60 日均值高(+)低(−)多少 %;最新一根是盘中没收完的(半天的量不和整天比)、或不是复盘日那天的,为 null */
   vsMa20: number | null; vsMa60: number | null;
   /** 最新一根是今天盘中、还没收完 —— 这时 ma20 / ma60 是截至上一个交易日、不含它的 */
   partial: boolean;
@@ -351,8 +361,11 @@ export interface Trend {
 const IDX_NOTE = /^(.+?)\((\d{6})\)/;
 const AT_DATE = /日期=(\d{4}-\d{2}-\d{2})/;
 
-/** `partialDay`:盘中看今天时传今天的日期 —— 最新一根是那天就当没收完 */
-export function parseTrend(env: Envelope | undefined, partialDay: string | null = null): Trend | null {
+/**
+ * `partialDay`:盘中看今天时传今天的日期 —— 最新一根是那天就当没收完。
+ * `reviewDay`:复盘日。成交额停在更早的一天时量比不给:那是前一天的量和均值,不能当成这一天的放量、缩量。
+ */
+export function parseTrend(env: Envelope | undefined, partialDay: string | null = null, reviewDay: string | null = null): Trend | null {
   if (!env) return null;
   const all = rows(env);
   const indices: IndexTrend[] = all.filter((r) => r.key.startsWith("index|")).map((r) => {
@@ -381,7 +394,7 @@ export function parseTrend(env: Envelope | undefined, partialDay: string | null 
     ?? (amounts.length - 1 >= n ? amounts.slice(-n - 1, -1).reduce((s, x) => s + x.total, 0) / n : null);
   const ma20 = partial ? prior(20) : num(avg?.fields.market_amount_ma20);
   const ma60 = partial ? prior(60) : num(avg?.fields.market_amount_ma60);
-  const pctVs = (ma: number | null) => (!partial && last && ma ? r2((last.total / ma - 1) * 100) : null);
+  const pctVs = (ma: number | null) => (!partial && last && (!reviewDay || last.date === reviewDay) && ma ? r2((last.total / ma - 1) * 100) : null);
   const prev = partial ? amounts.at(-2) ?? null : null;
   return {
     date: indices.map((x) => x.date).filter(Boolean).sort().at(-1) ?? null,
@@ -470,7 +483,7 @@ export function parseValuation(val: Envelope | undefined, bond: Envelope | undef
   };
 }
 
-/* ---------- 资金:板块资金 / 成交额榜 / 龙虎榜 ---------- */
+/* ---------- 资金:板块资金 / 成交额榜 ---------- */
 
 export interface BoardFlowRow { name: string; pct: number | null; net: number | null; leader: string }
 export interface BoardFlow { source: "东财" | "新浪" | "大波浪·申万一级"; date: string | null; rows: BoardFlowRow[] }
@@ -515,34 +528,6 @@ export function parseTurnover(env: Envelope | undefined): { date: string | null;
   return { date: dataDay(env), rows: out };
 }
 
-export interface DragonRow { code: string; name: string; reason: string; net: number | null; pct: number | null }
-export interface Dragon { date: string | null; stocks: number; buy: DragonRow[]; sell: DragonRow[] }
-const DRAGON_NOTE = /^(\d{6})\s+([^:]+):(.*)$/;
-/**
- * 龙虎榜日榜:同一只可能因几条上榜理由各出现一次(每条的统计区间不同,净额不能相加)⇒ 不合计,
- * 净买入榜 / 净卖出榜里每只只留净额最大 / 最小的那一条。净买额上游是万元,这里换成元。
- * 上榜只数用取数层按全量去重的 `dragon_tiger_market_stocks`:记录多时逐条只列净买额两头,从逐条数会少算。
- */
-export function parseDragon(env: Envelope | undefined, top = 8): Dragon | null {
-  if (!env) return null;
-  const all: DragonRow[] = rows(env).map((r: Row) => {
-    const m = DRAGON_NOTE.exec(r.note);
-    const net = num(r.fields.dragon_tiger_market_net_buy);
-    return { code: m?.[1] ?? r.key.split("|")[0]!, name: m?.[2]?.trim() ?? "", reason: m?.[3]?.trim() ?? r.key.split("|")[1] ?? "", net: net === null ? null : net * 1e4, pct: num(r.fields.dragon_tiger_market_change_pct) };
-  });
-  const firstPer = (xs: DragonRow[]) => {
-    const seen = new Set<string>();
-    return xs.filter((x) => (seen.has(x.code) ? false : (seen.add(x.code), true)));
-  };
-  const known = all.filter((x) => x.net !== null);
-  return {
-    date: dataDay(env),
-    stocks: num(scalar(env, "dragon_tiger_market_stocks")) ?? new Set(all.map((x) => x.code)).size,
-    buy: firstPer([...known].sort((a, b) => b.net! - a.net!)).filter((x) => x.net! > 0).slice(0, top),
-    sell: firstPer([...known].sort((a, b) => a.net! - b.net!)).filter((x) => x.net! < 0).slice(0, top),
-  };
-}
-
 /* ---------- 整屏 ---------- */
 
 export interface MarketReview {
@@ -553,19 +538,17 @@ export interface MarketReview {
   valuation: Valuation | null;
   flow: BoardFlow | null;
   turnover: { date: string | null; rows: TurnoverRow[] } | null;
-  dragon: Dragon | null;
 }
 export function parseReview(page: PageResult | null): MarketReview {
   const reasons = parseReasons(blockEnv(page, "reason"));
   return {
     breadth: parseBreadth(blockEnv(page, "breadth")),
     short: parseShortTerm(page, reasons),
-    trend: parseTrend(blockEnv(page, "trend"), page?.context.live ? page.context.review_date ?? null : null),
+    trend: parseTrend(blockEnv(page, "trend"), page?.context.live ? page.context.review_date ?? null : null, page?.context.review_date ?? null),
     margin: parseMargin(blockEnv(page, "margin")),
     valuation: parseValuation(blockEnv(page, "valuation"), blockEnv(page, "bond")),
     flow: parseBoardFlow(blockEnv(page, "board_flow")),
     turnover: parseTurnover(blockEnv(page, "turnover")),
-    dragon: parseDragon(blockEnv(page, "dragon")),
   };
 }
 
@@ -639,6 +622,7 @@ export function reviewLines(page: PageResult | null, r: MarketReview): string[] 
     }
     if (t.lastAmount !== null && t.partial) L.push(`【两市成交额·${t.amountDate}·盘中累计,还没收完】${yiText(t.lastAmount)};半天的量不和整天的均值比。`
       + `上一个交易日(${t.prevAmountDate ?? "—"})${yiText(t.prevAmount)};截至上一个交易日的 20 日均值 ${yiText(t.ma20)} · 60 日均值 ${yiText(t.ma60)}`);
+    else if (t.lastAmount !== null && page?.context.review_date && t.amountDate !== page.context.review_date) L.push(`【两市成交额】截到 ${t.amountDate}(${yiText(t.lastAmount)}),${page.context.review_date} 当天的还没取到,不要拿它说当天放量还是缩量`);
     else if (t.lastAmount !== null) L.push(`【两市成交额·${t.amountDate}】${yiText(t.lastAmount)};20 日均值 ${yiText(t.ma20)}(${pct(t.vsMa20, 1)})· 60 日均值 ${yiText(t.ma60)}(${pct(t.vsMa60, 1)})`);
     for (const m of t.missing) L.push(`【缺口·中长线】${m}`);
   } else gap("trend", "主要指数中长线");
@@ -663,10 +647,6 @@ export function reviewLines(page: PageResult | null, r: MarketReview): string[] 
   const tv = r.turnover;
   if (tv && tv.rows.length) L.push(`【成交额居前${tag("turnover", tv.date)}】${tv.rows.slice(0, 10).map((x) => `${x.name || x.code} ${yiText(x.amount)}(${pct(x.pct)})`).join("、")}`);
   else gap("turnover", "成交额榜");
-
-  const d = r.dragon;
-  if (d && (d.buy.length || d.sell.length)) L.push(`【龙虎榜${d.date ? `·${d.date}` : ""}】${d.stocks} 只上榜;净买入居前:${d.buy.slice(0, 5).map((x) => `${x.name || x.code} ${yiText(x.net)}`).join("、") || "无"};净卖出居前:${d.sell.slice(0, 5).map((x) => `${x.name || x.code} ${yiText(x.net)}`).join("、") || "无"}`);
-  else gap("dragon", "龙虎榜");
   return L;
 }
 

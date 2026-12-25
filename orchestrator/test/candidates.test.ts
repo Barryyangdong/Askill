@@ -179,7 +179,7 @@ if ep=='index_constituents':
   ev+=[{'field':'index_member','value':c+' '+n,'period':'2026-09-30','raw_ref':ref} for c,n in ms[:30]]
   done({'status':'ok','evidence':ev})
 if ep=='tx_quotes_batch':
-  codes=args['codes']
+  codes=[c[2:] if c[:2] in ('sh','sz','bj') and len(c)==8 else c for c in args['codes']]   # 000 开头的带着深市前缀来
   if any(c in cfg.get('fail_codes',[]) for c in codes): done({'status':'failed','evidence':[],'errors':[{'source':'tencent','error':'HTTP 502 Bad Gateway'}]})
   ev=[]
   for c in codes:

@@ -57,7 +57,8 @@ errors[]    — 每次失败:source / endpoint / error / at
 ## 4. 字段口径与已知坑(全部来自实测,别凭印象改)
 
 - 腾讯字段索引:**44 = 流通市值,45 = 总市值**(网上很多写反);43 是振幅不是 PB,PB 在 46;39 = PE_TTM;52 = PE 静态。
-- 腾讯"僵尸报价疑似":成交额 0 且现价 == 昨收 → `is_stale=true`,是停牌 / 已迁移废码(北交所 43/83/87 老号段)/ 盘前之一;**非盘前不得用于估值**,盘前按 SOP 用交易日历判定。
+- 腾讯"僵尸报价疑似":成交额 0 且现价 == 昨收 → `is_stale=true`,是停牌 / 废码 / 盘前之一;**非盘前不得用于估值**,盘前按 SOP 用交易日历判定。
+- 北交所 2025 年换过代码(43/83/87 开头 → 920 开头):给老代码的,脚本一进门就换成现在的代码再问源。拿老代码去问,腾讯会回一个停用前的价、时间写着今天。
 - 财务摘要给的是**报告期累计值(YTD)**:Q1 即单季;H1 − Q1 = Q2……拆分用 `calc.quarterize`,不手算。
 - 同花顺一致预期:`period` 写成 `FY2026` 形式;均值 = 一致预期 EPS;**必须同时报机构数与 min/max**;机构数 < 3 脚本会在 `extra.warnings` 提示。无机构覆盖时页面无表 → 走东财逐篇备源,只能称"逐篇预测"。
 - 东财:`push2.eastmoney.com` 在部分网络(含本项目开发机)断连,`push2delay` 同字段可用,脚本自动轮询;东财 `f116/f117` 总/流通市值方向与腾讯 44/45 相反,脚本已各自处理,勿混用。
@@ -80,7 +81,7 @@ errors[]    — 每次失败:source / endpoint / error / at
 
 Phase 0 的 8 个独立脚本保留不变(上表),其余数据源**不再一端点一脚本**,统一走:
 
-- **注册表** `datasources/registry.json`(供 Python / TS 双方读取):每个端点一条——`id`(= `fetch/<id>.json` 文件名)/ `layer` / `market`(CN / US / HK)/ `source` / `compliance`(cn-public 国内公开接口 · S 官方 · B 非官方个人研究 · C 仅个人研究 · rss-public)/ `module.function`(`legacy` = 既有脚本)/ `symbol_kind`(cn6 / us / hk / global / raw / none)/ `mapper`(+ `mapper_module`)/ `stages`(研究阶段计划 required|optional)/ `args`(默认参数,`null` 为占位)/ `auth_env`(需要的环境变量,缺失即 failed 并明示)/ `enabled` / `critical` / `notes`。目录 `datasources/CATALOG.md` 由 `datasources/gen_catalog.py` 生成(改注册表后重跑)。
+- **注册表** `datasources/registry.json`(供 Python / TS 双方读取):每个端点一条——`id`(= `fetch/<id>.json` 文件名)/ `layer` / `market`(CN / US / HK)/ `source` / `compliance`(cn-public 国内公开接口 · S 官方 · B 非官方个人研究 · C 仅个人研究 · rss-public)/ `module.function`(`legacy` = 既有脚本;其中带 `resident: true` 的有 `run` 函数,页面取数交给常驻进程)/ `symbol_kind`(cn6 / us / hk / global / raw / none)/ `mapper`(+ `mapper_module`)/ `stages`(研究阶段计划 required|optional)/ `args`(默认参数,`null` 为占位)/ `auth_env`(需要的环境变量,缺失即 failed 并明示)/ `enabled` / `critical` / `notes`。目录 `datasources/CATALOG.md` 由 `datasources/gen_catalog.py` 生成(改注册表后重跑)。
 - **通用取数器** `scripts/fetch_endpoint.py --endpoint <id> --symbol <代码> [--args '<JSON>'] --out-dir <运行目录>`:读注册表 → 按 `symbol_kind` 归一化代码 → 导入 `scripts/sources/<module>.<function>` 在 `capture()` 上下文里调用(源函数内部所有 `_http.http_get / em / official_get / yahoo_get` 请求的响应原文自动落 `raw/`,SDK/TCP 结果以 `extracted_` 前缀落盘)→ `sources/<mapper_module>.<mapper>(result, ctx)` 产出 evidence / extra / missing → 与 8 脚本相同的信封与退出码(0 ok / 2 partial / 3 failed)。`--args` 覆盖注册表默认参数。
 - **源模块** `scripts/sources/`:`_http.py`(raw 捕获、东财串行锁复用、官方源限流 + SEC UA(环境变量 `VRA_SEC_CONTACT`;桌面版在「接入 AI」页填的由后台按端点 / 工具声明交给取数进程)、Yahoo crumb 会话、DataNotAvailable)、`eastmoney / ths / tencent / baidu / sina / cls / cninfo / sw / macro / exchange / iwencai / baostock_src / mootdx_src / indicators / yahoo / cboe / sec / finra / macro_us / rss`,移植自 simonlin1212/**a-stock-data v3.7.0** 与 **global-stock-data v2.0.3** 的代码块;a-stock-data **v3.10.1** 新增的 33 个入口由 `datasources/port_astock.py` 原样生成为 `astock_ported.py`(勿手改,与上游只差联网入口落盘),默认日期与按代码筛选在 `astock_defaults.py`,证据在 `mappers_astock.py`;这批端点 `stages: {}`,不进研究计划、按需调用(移植版本与上游漂移情况见 [datasources/UPSTREAM.md](../../../datasources/UPSTREAM.md)),函数只返回结构化结果,**单位按源原样不换算**;证据的单位 / 币种 / 口径由 mapper 明示(例:新浪三表同比是比率不是百分数;东财分钟资金流是当日累计值;东财三表同一报告日有单季与累计两种口径,record_key 带 REPORT)。
 - **健康巡检** `datasources/health.py [--only id,id] [--layer 前缀]`:按示例标的逐端点实跑,写 `.local/health/<时间>/health_report.{json,md}`(只反映本机网络 / 该时刻源状态,不作证据)。

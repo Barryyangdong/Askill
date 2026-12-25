@@ -84,6 +84,8 @@ export interface VerifyResult {
   date: string;
   metrics: VerifyMetric[];
   directions: { key: Direction; label: string }[];
+  /** 每个读数这一天是多少、三个方向历史上各多常见(写新条件时看);这天没取的读数 base_value 是 null */
+  readings: { metric: string; base_value: number | null; baselines: Record<Direction, Pick<ItemResult, "baseline" | "baseline_samples" | "baseline_reason" | "baseline_note">> }[];
   check: Check;
   /** locked:下一场已开盘竞价(09:15 起),这晚的条件不能再写或改;next = 下一场(说不准时 null)。旧后端不给这两项 */
   plan: { date: string; items: PlanItem[]; locked?: boolean; next?: string | null };

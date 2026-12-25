@@ -21,10 +21,10 @@ const SAVED = {
   id: "w2", date: "2026-10-09", week_start: "2026-10-05", days: ["2026-10-08", "2026-10-09"], settled: true, ai: "Claude订阅",
   started_at: "2026-10-10T10:40:00.000Z", finished_at: "2026-10-10T10:46:00.000Z", created_at: "2026-10-10T10:46:00.000Z",
   sections: [
-    stage("trend", { text: `涨停从 43 只到 69 只[${A}]。`, audit: audit(), cited: [{ id: A, line: "limit_up_count = 69只 (2026-10-09) [ev-aaaaaaaaaaaa]" }] }),
+    stage("trend", { text: `涨停从 43 只到 69 只[${A}]。`, audit: audit(), cited: [{ id: A, line: "涨停家数 = 69只 (2026-10-09) [ev-aaaaaaaaaaaa]" }] }),
     stage("themes", { text: "算力连续两天排第一。", audit: audit({ total: 0, bound: 0 }) }),
     stage("verify", { status: "skipped", error: "本周没有要对账的明日验证条件", evidence_count: 0 }),
-    stage("summary", { text: `这一周情绪回暖[${A}]。下周看:如果涨停家数继续增加,说明延续。`, audit: audit(), cited: [{ id: A, line: "limit_up_count = 69只" }] }),
+    stage("summary", { text: `这一周情绪回暖[${A}]。下周看:如果涨停家数继续增加,说明延续。`, audit: audit(), cited: [{ id: A, line: "涨停家数 = 69只" }] }),
   ],
   gaps: ["题材 2026-10-08:共 9 条记录,资料包只放了前 6 条和后 2 条,其余 1 条没放进来"],
 };
@@ -105,11 +105,11 @@ test("写好的周报:汇总在前;写的 AI、时间、算进来的交易日;�
     assert.ok(t.indexOf("【我的交易卡】") > t.indexOf("再写一版") && t.indexOf("【我的交易卡】") < t.indexOf("本周定性"));
     assert.ok(t.indexOf("本周定性") < t.indexOf("情绪走势 涨停从"), "汇总当头条排第一");
     // 旧格式(没有「定性:」行)的汇总:标题取第一句,原文照样放在下面
-    assert.match(t, /本周定性 数字已核对 这一周情绪回暖 这一周情绪回暖/);
+    assert.match(t, /本周定性 数字已核对 这一周情绪回 ?暖 .*这一周情绪回 ?暖/);
     assert.match(t, /情绪走势 涨停从 43 只到 69 只/, "分项折叠行上是一句结论");
-    assert.match(html, /title="\[1\] limit_up_count = 69只 \(2026-10-09\) \[ev-aaaaaaaaaaaa\]"[^>]*>69 只</, "数悬停看依据");
+    assert.match(html, /title="涨停家数：69只（2026-10-09）"[^>]*>69 只</, "数悬停、点一下看依据");
     assert.match(t, /验证回看 跳过 本周没有要对账的明日验证条件/);
-    assert.match(t, /题材 2026-10-08:共 9 条记录.*来源：AI 按这一周每天的情绪读数、题材、最高标和明日验证对账写.*不含个人交易/);
+    assert.match(t, /题材 2026-10-08：共 9 条记录.*来源：AI 按这一周每天的情绪读数、题材、最高标和明日验证对账写.*不含个人交易/);
   });
 });
 
@@ -118,15 +118,18 @@ test("没写过 / 正在写(进度、停止) / 旧版没收盘要说 / 刚才那
     const { WeeklyReviewView, WeeklyBody } = await r.load(FILE);
     const none = textOf(r.html(WeeklyReviewView, { r: base, onChanged: noop }));
     assert.match(none, /让 AI 写 10-05 这一周的周报/);
-    assert.match(none, /2026-10-05 起这一周还没写过 AI 周报。/);
+    assert.match(none, /10-05 起这一周（到 10-09 为止）还没写过 AI 周报。/);
+    assert.match(none, /情绪走势 .*题材轮动 .*验证回看 .*下周看点 .*点得开出处/);
 
     const run = { id: "run1", date: "2026-10-09", settled: true, ai: "Claude订阅", started_at: "2026-10-10T10:40:00.000Z", done: false, saved_id: null, error: null, gaps: [],
       stages: [stage("trend", { text: "写完了一段" }), stage("themes", { status: "running" }), stage("verify", { status: "pending" }), stage("summary", { status: "pending" })] };
-    const t = textOf(r.html(WeeklyReviewView, { r: { ...base, versions: [SAVED], runs: [run] }, onChanged: noop }));
+    const t = textOf(r.html(WeeklyReviewView, { r: { ...base, runs: [run] }, onChanged: noop }));
     assert.match(t, /正在写 1\/4 段 停止/);
     assert.doesNotMatch(t, /再写一版/);
-    assert.match(t, /Claude订阅 写 · 10-10 18:40 开始/, "正在写时显示这一次,不显示存过的版本");
-    assert.doesNotMatch(t, /算力连续两天/);
+    assert.match(t, /Claude订阅 写 · 10-10 18:40 开始/, "第一次写:显示写到一半的这一次");
+    const again = textOf(r.html(WeeklyReviewView, { r: { ...base, versions: [SAVED], runs: [run] }, onChanged: noop }));
+    assert.match(again, /新的一版正在写，写完自动换上来。下面是上一版。 情绪走势 写好了 题材轮动 在写…/);
+    assert.match(again, /Claude订阅 写 · 10-10 18:46 写完/, "重写时旧版留着");
 
     const old = textOf(r.html(WeeklyBody, { v: { ...OLDER, stages: OLDER.sections, when: "x" } }));
     assert.match(old, /写的时候 2026-10-08 还没收盘，那天的数字后来可能变了/);
@@ -134,7 +137,7 @@ test("没写过 / 正在写(进度、停止) / 旧版没收盘要说 / 刚才那
     const failed = { ...run, done: true, error: "AI 没写成", stages: run.stages.map((s) => ({ ...s, status: "failed" })) };
     const f = textOf(r.html(WeeklyReviewView, { r: { ...base, runs: [failed] }, onChanged: noop }));
     assert.match(f, /让 AI 写 10-05 这一周的周报/);
-    assert.match(f, /18:40 开始的那次一段都没写成,没存。/);
+    assert.match(f, /18:40 开始的那次一段都没写成，没存。/);
     assert.match(f, /还没写过 AI 周报/);
   });
 });
@@ -150,7 +153,8 @@ test("给 AI 面板的页面上下文只有周报正文;没写过时说没写过
       "2026-10-05 起这一周的 AI 周报(截至 2026-10-08,10-09 17:00 写完;这一周写过 2 版,这是用户选的较早一版,不是最新):\n【情绪走势】旧版:涨停 50 只。");
     const writing = { id: "r9", date: "2026-10-09", settled: true, ai: "x", started_at: "2026-10-10T11:00:00.000Z", finished_at: null, done: false, outcome: "running", saved_id: null, save_error: null,
       stages: [stage("trend", { text: "新写的。" })], gaps: [], conditions: [], conditions_note: "" };
-    assert.match(weeklySummary({ ...base, versions: [SAVED, old], runs: [writing] }, "w1"), /正在写\(10-10 19:00 开始\),页面上是写到一半的这一版:\n【情绪走势】新写的。$/);
+    assert.match(weeklySummary({ ...base, versions: [SAVED, old], runs: [writing] }, "w1"), /不是最新;新的一版正在写,页面上还是这一版\):\n【情绪走势】旧版/);
+    assert.match(weeklySummary({ ...base, runs: [writing] }), /正在写\(10-10 19:00 开始\),页面上是写到一半的这一版:\n【情绪走势】新写的。$/);
     assert.match(ctx, /【情绪走势】涨停从 43 只到 69 只/);
     assert.match(ctx, /【验证回看】跳过/);
     assert.match(ctx, /【本周汇总】这一周情绪回暖/);

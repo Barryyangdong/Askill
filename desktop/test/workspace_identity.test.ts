@@ -9,6 +9,7 @@ import {workspaceReturn,journeyHref} from '../src/verticals/finance/lib/workspac
 import {normalizeMarketSymbol} from '../src/verticals/finance/lib/marketSymbol.ts';
 import {taskRows} from '../src/verticals/finance/lib/taskResults.ts';
 import * as stockPage from '../src/verticals/finance/lib/stockPage.ts';
+import {beijingToday} from '../src/core/lib/beijingTime.ts';
 function harness(path:string, dependencies:Record<string,any>) {
   let interval:any; let slots:any[]=[], i=0, effects:any[]=[], pending:any[]=[];
   const react = {
@@ -39,7 +40,7 @@ test('stock page handlers → stock navigation and observation link → return k
   '../lib/marketSymbol':{normalizeMarketSymbol,marketOfSymbol:()=>'CN'},
   '../lib/workspaceContext':{readWorkspaceContext:(raw:string)=>{const d=JSON.parse(raw).date;return {date:/^\d{4}-\d{2}-\d{2}$/.test(d??'')?d:undefined};}},
   '../lib/workspaceJourney':{workspaceReturn},
-  '../lib/tradingDay':{useTradingDay:()=>({date:'2026-11-20',pinned:false,isLatest:true,goLatest(){}})},
+  '../lib/tradingDay':{useTradingDay:()=>({date:'2026-11-20',pinned:false,isLatest:true,calendar:{tradingDates:['2026-11-16','2026-11-20'],latest:'2026-11-20',phase:null},goLatest(){}})},
   '../lib/recents':{useRecents:()=>[],pushRecent(){}},
   '../lib/storage':{storageGet:()=>null,storageSet(){}},
   '../lib/notes':{loadNotes:()=>[],hydrateNotes:()=>new Promise(()=>{})},
@@ -52,6 +53,7 @@ test('stock page handlers → stock navigation and observation link → return k
   '../lib/stockPage':stockPage,
   '../stock/Dossier':{useStockDossier:()=>({data:undefined,isLoading:false}),DossierChips:'DossierChips',DossierSummary:'DossierSummary',DossierTab:'DossierTab'},
   '../lib/tradingCalendar':{sessionPhaseNow:()=>'closed'},
+  '../../../core/lib/beijingTime.ts':{beijingToday},
   // 自选、研究归档、页头报价走统一查询层：这里一律停在「还在取」
   '@tanstack/react-query':{useQuery:()=>({data:undefined,isLoading:true,isFetching:true,isError:false,refetch:async()=>{}}),useQueryClient:()=>({})},
   '../lib/stockQueries':{quoteQuery:{options:()=>({})},klineQuery:{options:()=>({})},dossierQuery:{options:()=>({})}},
@@ -133,7 +135,7 @@ test('task A return drives actual task detail lookup for A',()=>{
  const calls:string[]=[];
  const never=()=>new Promise(()=>{});
  const h=harness('../src/verticals/finance/pages/Tasks.tsx',{
-  'react-router-dom':{useSearchParams:()=>[new URL(back,'https://test.invalid').searchParams,()=>{}]},
+  'react-router-dom':{useSearchParams:()=>[new URL(back,'https://test.invalid').searchParams,()=>{}],useNavigate:()=>()=>{},useLocation:()=>({state:null})},
   '../lib/backend':{backend:{backgroundJobs:never,backgroundJob:(id:string)=>{calls.push(id);return never();}}},
   '../lib/taskResults':{taskRows},
   '../lib/pollLoop':{pollWhileVisible:(tick:any)=>{const ctrl=new AbortController();void tick(ctrl.signal);return ()=>ctrl.abort();}},
@@ -154,7 +156,8 @@ test('辩论中切换股票时保留原任务，结束后恢复当前股票的�
       version: 1, startedAt: 1, savedAt: 2, state: { symbol: '600009', outcome: 'completed',
         stages: [{ id: 'bull', label: '多方', status: 'done', text: '第二只股票的依据' }] },
     }) },
-    '../lib/debateModel': { buildDebateView: (input: any) => input },
+    '../lib/debateModel': { buildDebateView: (input: any) => input, debateMaterial: () => null },
+    '../stock/Dossier': { useStockDossier: () => ({ data: undefined }) },
     '../../../core/ai/pageContext': { useAiPage: (p: any, active: boolean) => { context = active ? p.context : ''; } },
   });
   const draw = (symbol: string) => h.render(h.exports.Debate, { symbol });

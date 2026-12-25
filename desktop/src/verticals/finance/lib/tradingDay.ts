@@ -4,16 +4,17 @@
  * - 顶栏的交易日条、命令面板、快捷键 [ ] I 都改这里；页面读 `useTradingDay()`，或者照旧读地址里的 `?date=`。
  * - 和地址双向同步（`TradingDayUrlSync` 挂在外壳里）：旧书签 `?date=2026-11-20` 打开就是那天；在条上换日子，地址跟着换。
  *   🔴 只在「认交易日」的页面上写地址（复盘、盯盘）：选手分析的 `?date=` 是比赛日，回测的 `?mode=` 是另一回事，不能碰。
- * - 交易日历复用 `fetch_trade_calendar`（后端默认读快照，按天缓存）；这里再按北京日期缓存一份，同一天只取一次。
+ * - 交易日历读 `trade_calendar` 视图（本机服务每天取一次、各页共用的那份）；这里再按北京日期缓存一份，同一天只取一次。
  *   每次只返回近 30 天；取到的窗口在本机（localStorage）接成一段已核对历史，核对范围随使用一天天往前延，
- *   不为此多发请求、不加大窗口。断开一个多月的空档不补（没核对就是没核对），存储不可用时退回只有这次的窗口。
+ *   不为此多发请求、不加大窗口。没取到隔一阵再试、越隔越久；被拒了就停下，等权限回来（calendarGate）。断开一个多月的空档不补（没核对就是没核对），存储不可用时退回只有这次的窗口。
  */
 import { useCallback, useEffect, useRef } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { create } from "zustand";
 
+import { deniedByServer, waitForAccess } from "./accessGate.ts";
 import {
-  EMPTY_CALENDAR, ISO_DAY, addDays, beijingToday, calendarForMode, calendarFromEnvelope, dayStatus, defaultMode, isWeekend, latestClosedDay, mergeCalendarHistory, sessionPhaseNow, snapToTradingDay, stepTradingDay,
+  EMPTY_CALENDAR, ISO_DAY, addDays, beijingToday, calendarForMode, calendarFromView, dayStatus, defaultMode, isWeekend, latestClosedDay, mergeCalendarHistory, sessionPhaseNow, snapToTradingDay, stepTradingDay,
   type CalendarFacts, type CalendarHistory, type TradingMode,
 } from "./tradingCalendar.ts";
 
@@ -113,48 +114,79 @@ function writeHistory(h: CalendarHistory | null) {
 }
 let inflight: Promise<void> | null = null;
 
-type CalendarFetcher = (refresh: boolean) => Promise<{ envelope: unknown }>;
-const defaultFetcher: CalendarFetcher = (refresh) =>
-  import("./backend.ts").then(({ backend }) => backend.fetch("fetch_trade_calendar", { symbol: "300308", refresh }));
+type CalendarFetcher = () => Promise<unknown>;
+const defaultFetcher: CalendarFetcher = () =>
+  import("./backend.ts").then(({ callBackend }) => callBackend("/view/trade_calendar"));
 
-/** 取交易日历（同一个北京日只取一次；失败了下次再试；北京日期变了视同没有缓存） */
-export function loadTradingCalendar(refresh = false, deps: { today?: string; fetchCalendar?: CalendarFetcher } = {}): Promise<void> {
+/** 没取到以后隔多久再试：半分钟起，每次翻倍，最多一刻钟 */
+export const calendarRetryDelay = (failures: number): number => Math.min(15 * 60_000, 30_000 * 2 ** Math.max(0, failures - 1));
+
+/**
+ * 什么时候可以再发一次。全站只有一份日历，页面上每个用交易日的地方挂上来都会来要，
+ * 所以「没取到先等等」「被拒了别再问」记在这里，不记在各处。
+ */
+const calendarGate = {
+  failures: 0,
+  nextAt: 0,
+  /** 被拒了在等权限回来（或窗口重新获得焦点）：取消等待的函数；null = 没被拒 */
+  waiting: null as (() => void) | null,
+  open(now: number): boolean { return !this.waiting && now >= this.nextAt; },
+  reset() { this.waiting?.(); this.waiting = null; this.failures = 0; this.nextAt = 0; },
+};
+/** 测试用：当作刚打开页面 */
+export function resetCalendarGate(): void { calendarGate.reset(); }
+
+interface CalendarDeps { today?: string; now?: number; fetchCalendar?: CalendarFetcher }
+/** 取交易日历（同一个北京日只取一次；没取到隔一阵再试，被拒了等权限回来；北京日期变了视同没有缓存） */
+export function loadTradingCalendar(deps: CalendarDeps = {}): Promise<void> {
   const store = useTradingDayStore.getState();
   const today = deps.today ?? beijingToday();
-  if (!refresh && store.calendarState === "ready" && store.calendarDay === today) return Promise.resolve();
-  if (!refresh) {
-    const saved = readCachedCalendar(today);
-    if (saved) {
-      useTradingDayStore.setState({ calendar: saved, calendarState: "ready", calendarError: null, calendarDay: today });
-      return Promise.resolve();
-    }
+  if (store.calendarState === "ready" && store.calendarDay === today) return Promise.resolve();
+  const saved = readCachedCalendar(today);
+  if (saved) {
+    calendarGate.reset();
+    useTradingDayStore.setState({ calendar: saved, calendarState: "ready", calendarError: null, calendarDay: today });
+    return Promise.resolve();
   }
   if (inflight) return inflight;
+  const clock = () => deps.now ?? Date.now();
+  if (!calendarGate.open(clock())) return Promise.resolve();
+  const later = () => { calendarGate.failures += 1; calendarGate.nextAt = clock() + calendarRetryDelay(calendarGate.failures); };
   useTradingDayStore.setState({ calendarState: "loading" });
-  inflight = (deps.fetchCalendar ?? defaultFetcher)(refresh)
-    .then((r) => {
-      const fetched = calendarFromEnvelope(r.envelope);
+  inflight = (deps.fetchCalendar ?? defaultFetcher)()
+    .then((view) => {
+      const fetched = calendarFromView(view);
       if (!fetched) throw new Error("交易日历的返回里没有交易日");
       const { facts, history } = mergeCalendarHistory(fetched, readHistory());
       writeHistory(history);
-      useTradingDayStore.setState({ calendar: facts, calendarState: "ready", calendarError: null, calendarDay: today });
+      // 本机服务那份是哪天的就记哪天：零点刚过它还没取到今天的，拿到的是昨天那份，不能当成今天的存一整天
+      const day = (view as { day?: unknown }).day;
+      const calendarDay = typeof day === "string" && ISO_DAY.test(day) ? day : today;
+      useTradingDayStore.setState({ calendar: facts, calendarState: "ready", calendarError: null, calendarDay });
+      if (calendarDay !== today) { later(); return; }
+      calendarGate.reset();
       writeCachedCalendar(today, facts);
     })
     .catch((e: unknown) => {
       useTradingDayStore.setState({ calendarState: "failed", calendarError: e instanceof Error ? e.message : String(e) });
+      if (deniedByServer(e)) {
+        calendarGate.waiting = waitForAccess(() => { calendarGate.waiting = null; void loadTradingCalendar({ fetchCalendar: deps.fetchCalendar }); });
+      } else later();
     })
     .finally(() => { inflight = null; });
   return inflight;
 }
 
+const pageHidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
 /**
- * 页面开过夜：北京日期和日历取的那天不一样了就重取（每 30 秒的时段检查顺带调用）。
- * 返回是否发起了重取。
+ * 定时检查（每 30 秒、标签页重新露出来时）：今天的日历还没有 —— 页面开过夜、日子变了，或者一直没取到 —— 就去取。
+ * 标签页藏着、正在取、还没到重试的时候、被拒了在等权限，都不发。返回这次发起的取数，没发起是 null。
  */
-export function refreshCalendarIfStale(today = beijingToday(), deps: { fetchCalendar?: CalendarFetcher } = {}): Promise<void> | null {
+export function refreshCalendarIfStale(deps: CalendarDeps & { hidden?: boolean } = {}): Promise<void> | null {
   const st = useTradingDayStore.getState();
-  if (st.calendarState === "loading" || !st.calendarDay || st.calendarDay === today) return null;
-  return loadTradingCalendar(false, { today, ...deps });
+  const today = deps.today ?? beijingToday();
+  if ((deps.hidden ?? pageHidden()) || inflight || (st.calendarState === "ready" && st.calendarDay === today)) return null;
+  return calendarGate.open(deps.now ?? Date.now()) ? loadTradingCalendar(deps) : null;
 }
 
 /** 当前生效的日历：没取到就用兜底 */
@@ -386,7 +418,7 @@ export function TradingDayUrlSync() {
 
   useEffect(() => { void loadTradingCalendar(); }, []);
   // 每 30 秒看一眼交易时段：跨过 09:30 / 15:00 时让各页按新口径重算（收盘后「最新已收盘」变成今天）；
-  // 过了零点（北京时间）还要重取日历，开过夜的页面才认得今天
+  // 过了零点（北京时间）还要重取日历，开过夜的页面才认得今天；标签页藏着时不取，露出来马上看一眼
   useEffect(() => {
     const tick = () => {
       void refreshCalendarIfStale();
@@ -396,7 +428,8 @@ export function TradingDayUrlSync() {
     };
     tick();
     const id = window.setInterval(tick, 30_000);
-    return () => window.clearInterval(id);
+    document.addEventListener("visibilitychange", tick);
+    return () => { window.clearInterval(id); document.removeEventListener("visibilitychange", tick); };
   }, []);
 
   useEffect(() => {

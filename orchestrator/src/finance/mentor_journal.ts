@@ -7,13 +7,15 @@ import { z } from "zod";
 import { sha256Text } from "../fsutil.ts";
 import { userStore } from "../user_store.ts";
 import { addSharedJournal,sharedJournalDates,sharedJournals } from "./mentor_shared.ts";
-import { readJsonDoc } from "./mentor_store.ts";
+// 只为登记「mentor-journal」这种文档：少了它，单独用到手记的进程读不了以前按用户存的那些
+import "./mentor_store.ts";
 import { aiOnce,onceName } from "./mentor_once.ts";
 import { lightChatTurn } from "../light_chat.ts";
 import { localClock } from "../notify.ts";
 import { brainLabelOf, checkLlmShape, fetchEndpoint, ServiceError, type ServiceContext } from "../service.ts";
 import { readMentorPersona,type MentorPersona } from "./mentor_persona.ts";
 import { PERSONA_PROMPT_REFS,buildPersonaReadingPrompt,checkPersonaReading,personaReadingSchema,readingText as spokenReading,type PersonaReading,type PersonaReadingInput } from "./mentor_persona_reading.ts";
+import { rotationText,savedLines } from "./mentor_theme_lines.ts";
 import { parseJson,speak,type Llm } from "./mentor_voice.ts";
 import { readMentorViewFrames,type ViewFrame } from "./mentor_view_frames.ts";
 import { dailySeries,READINGS,validDate } from "./shortline/history.ts";
@@ -40,7 +42,7 @@ export interface JournalDeps {
 const DAYS_LISTED = 20;
 const RECENT_DAYS = 10;
 const EARLIER_DAYS = 3;
-const SECOND_BOARD_LIMIT = 20;
+const SECOND_BOARD_LIMIT = 20, FIRST_BOARD_LIMIT = 16;
 /** 一篇手记最多写多少 token：成品 JSON 约 2 千 token（各字段上限加起来约 4 千字），留足余量 */
 export const JOURNAL_MAX_TOKENS = 5000;
 const pending = new Map<string, Promise<{ entry: JournalEntry; versions: number }>>();
@@ -62,24 +64,31 @@ const JOURNAL = "mentor-journal";
 const dayKey = (mentorId: string, date: string) => `${mentorId}/${date}`;
 const validRows = (rows: unknown, mentorId: string, date: string): JournalEntry[] =>
   Array.isArray(rows) ? (rows as JournalEntry[]).filter(r => r && r.date === date && r.mentorId === mentorId && !!r.reading) : [];
-export async function versionsOf(ctx: ServiceContext, mentorId: string, date: string): Promise<JournalEntry[]> {
-  const own = validRows(await readJsonDoc<unknown>(ctx, JOURNAL, dayKey(mentorId, date)), mentorId, date);
-  return [...own, ...validRows(sharedJournals(ctx, mentorId, date), mentorId, date)].sort((a, b) => a.generatedAt.localeCompare(b.generatedAt));
+/** 按用户存的那些一次读齐：日期 → 正文。要看好几天的先读这一份，别一天查一次库 */
+export async function ownJournals(ctx: ServiceContext, mentorId: string): Promise<Map<string, string>> {
+  const docs = await userStore(ctx.dataRoot).docs.readAll(JOURNAL, mentorId);
+  return new Map(docs.map(d => [d.id.slice(mentorId.length + 1), d.body] as const).filter(([date]) => validDate(date)));
+}
+/** 某天的各版，先写的在前。`own` = 已经读齐的 `ownJournals`，不给就只查这一天 */
+export async function versionsOf(ctx: ServiceContext, mentorId: string, date: string, own?: ReadonlyMap<string, string>): Promise<JournalEntry[]> {
+  const body = own ? own.get(date) : (await userStore(ctx.dataRoot).docs.get(JOURNAL, dayKey(mentorId, date)))?.body;
+  const mine = validRows(body === undefined ? null : JSON.parse(body), mentorId, date);
+  return [...mine, ...validRows(sharedJournals(ctx, mentorId, date), mentorId, date)].sort((a, b) => a.generatedAt.localeCompare(b.generatedAt));
 }
 /** 有手记的交易日，新的在前。 */
-export async function savedDates(ctx: ServiceContext, mentorId: string): Promise<string[]> {
-  const own = (await userStore(ctx.dataRoot).docs.list(JOURNAL, mentorId)).map(d => d.id.slice(mentorId.length + 1)).filter(n => validDate(n));
-  return [...new Set([...own, ...sharedJournalDates(ctx, mentorId)])].sort().reverse();
+export async function savedDates(ctx: ServiceContext, mentorId: string, own?: ReadonlyMap<string, string>): Promise<string[]> {
+  const mine = own ? [...own.keys()] : (await userStore(ctx.dataRoot).docs.list(JOURNAL, mentorId)).map(d => d.id.slice(mentorId.length + 1)).filter(n => validDate(n));
+  return [...new Set([...mine, ...sharedJournalDates(ctx, mentorId)])].sort().reverse();
 }
 
 /** 某人物的手记：按日期倒序，最近 20 个有手记的交易日，每天给最新一版和版数。 */
 export async function listMentorJournal(ctx: ServiceContext, mentorId: string) {
   const persona = personaOf(ctx, mentorId);
   if (!persona) return { available: false as const };
-  const days: { date: string; versions: number; latest: JournalEntry }[] = [];
-  for (const date of await savedDates(ctx, mentorId)) {
+  const days: { date: string; versions: number; latest: JournalEntry }[] = [], own = await ownJournals(ctx, mentorId);
+  for (const date of await savedDates(ctx, mentorId, own)) {
     if (days.length >= DAYS_LISTED) break;
-    const all = await versionsOf(ctx, mentorId, date);
+    const all = await versionsOf(ctx, mentorId, date, own);
     if (all.length) days.push({ date, versions: all.length, latest: all[all.length - 1]! });
   }
   return {
@@ -88,6 +97,8 @@ export async function listMentorJournal(ctx: ServiceContext, mentorId: string) {
       name: persona.name, edition: persona.edition,
       stages: persona.cycle.stages.map(s => ({ id: s.id, name: s.name })),
       modes: persona.modes.map(m => ({ id: m.id, title: m.title })),
+      // 止损、减仓、空仓等待这类防守打法的编号：页面按它算态度（条件齐的只有防守打法 = 在防守）
+      defend: persona.modes.filter(m => m.side === "defend").map(m => m.id),
     },
     days,
   };
@@ -123,8 +134,10 @@ function fellLine(f: LadderFell): string {
 }
 
 /**
- * 天梯结果 → 一只一行。3 板及以上全收（连同没接上的）；2 板只收 09:35 前首封且全天没开过板的，
- * 按封单与成交之比取前 20 只，并在这批前面说明筛法。
+ * 天梯结果 → 一只一行。3 板及以上全收（连同没接上的）；2 板不超过 20 只就全收，更多时只收 09:35 前首封且全天没开过板的、
+ * 按封单与成交之比取前 20 只；首板按首封从早到晚取前 16 只。筛过的那一批前面说明筛法。
+ * 原来 2 板一律只收早盘封死的、首板一只不收：2026-12-24 候选只剩三只（一只 3 板、两只一字 2 板，换手的 2 板和 54 只首板都不在），
+ * 二十三位「盯着的票」全是这三只，做首板、做换手板的人没有自己那一类票可盯。
  */
 export function ladderStockLines(result: unknown): { lines: string[]; reason: string } {
   const ladder = (result as { ladder?: { available?: unknown; reason?: unknown; levels?: unknown } } | undefined)?.ladder;
@@ -138,17 +151,23 @@ export function ladderStockLines(result: unknown): { lines: string[]; reason: st
     if (boards >= 3) {
       for (const s of stocks) lines.push(stockLine(s, finite(s.boards) ? s.boards : boards));
       for (const f of (Array.isArray(level.fell) ? level.fell : []) as LadderFell[]) lines.push(fellLine(f));
-    } else if (boards === 2) {
-      const ratio = (s: LadderStock) => finite(s.seal_fund) && finite(s.amount) && s.amount > 0 ? s.seal_fund / s.amount : -1;
-      const picked = stocks.filter(s => typeof s.first_seal === "string" && /^\d{6}$/.test(s.first_seal) && s.first_seal < "093500" && s.broken_times === 0)
-        .sort((a, b) => ratio(b) - ratio(a)).slice(0, SECOND_BOARD_LIMIT);
+    } else if (boards === 2 && stocks.length > SECOND_BOARD_LIMIT) {
+      const picked = stocks.filter(s => sealedAt(s) < "093500" && s.broken_times === 0).sort((a, b) => sealRatio(b) - sealRatio(a)).slice(0, SECOND_BOARD_LIMIT);
       if (!picked.length) continue;
       lines.push(`以下是 2 板共 ${stocks.length} 只里的一部分：09:35 前首封且全天没开过板的，按封单与成交之比取前 ${picked.length} 只`);
       for (const s of picked) lines.push(stockLine(s, 2));
+    } else if (boards === 2 || boards === 1) {
+      const picked = [...stocks].sort(earliestSeal).slice(0, boards === 1 ? FIRST_BOARD_LIMIT : SECOND_BOARD_LIMIT);
+      if (picked.length < stocks.length) lines.push(`以下是${boards === 1 ? "首板" : "2 板"}共 ${stocks.length} 只里的一部分：按首封从早到晚取前 ${picked.length} 只`);
+      for (const s of picked) lines.push(stockLine(s, boards));
     }
   }
-  return { lines, reason: lines.length ? "" : "当天没有 3 板及以上的股票，2 板里也没有早盘封死的" };
+  return { lines, reason: lines.length ? "" : "当天的连板天梯里没有个股" };
 }
+const sealRatio = (s: LadderStock) => finite(s.seal_fund) && finite(s.amount) && s.amount > 0 ? s.seal_fund / s.amount : -1;
+/** 首封时刻（HHMMSS）；缺的排在最后 */
+const sealedAt = (s: LadderStock) => typeof s.first_seal === "string" && /^\d{6}$/.test(s.first_seal) ? s.first_seal : "999999";
+const earliestSeal = (a: LadderStock, b: LadderStock) => sealedAt(a).localeCompare(sealedAt(b)) || sealRatio(b) - sealRatio(a);
 
 // ---------------------------------------------------------------- 取数（都走现有端点，只认当天的收盘定稿）
 
@@ -197,18 +216,17 @@ async function gather(ctx: ServiceContext, mentorId: string, persona: MentorPers
   const input: PersonaReadingInput = { persona, date, slot: frame.slot, facts: frame.facts.map(f => f.label + "：" + f.text) };
 
   if (frame.kind === "close") {
-    // 三份资料顺着取，不并发：它们共用同一批上游。
     const ladder = await closeExtra(ctx, "cn_shortline_board_ladder", date, fetch, signal);
-    if (typeof ladder === "string") gaps.push(`连板天梯没取到（${ladder}），这篇不落到个股。`);
+    if (typeof ladder === "string") gaps.push(`连板天梯没取到（${ladder}），这篇不落到个股，也缺题材多日演变。`);
     else {
       const { lines, reason } = ladderStockLines(ladder.result);
       if (lines.length) input.stocks = lines;
       else gaps.push(`连板天梯里没有可用的个股明细（${reason}），这篇不落到个股。`);
+      const lineup = savedLines(ctx.dataRoot, date, ladder.result);
+      if ("why" in lineup) gaps.push(`题材没排出来（${lineup.why}），缺题材多日演变。`);
+      else if (lineup.days.length < 2) gaps.push("前几个交易日的涨停名单没有，缺题材多日演变。");
+      else input.themeRotation = rotationText(lineup);
     }
-    const rotation = await closeExtra(ctx, "cn_shortline_theme_rotation", date, fetch, signal);
-    if (typeof rotation === "string") gaps.push(`题材轮动没取到（${rotation}），缺题材多日演变。`);
-    else if (typeof rotation.text === "string" && rotation.text.trim()) input.themeRotation = rotation.text.trim();
-    else gaps.push("题材轮动没有文字表，缺题材多日演变。");
   } else if (date === localClock(now, "Asia/Shanghai").day) {
     // 当天盘中写的：名单取写的这一刻的，没有未来数据；往日的盘中截面不补，补了就带进截面之后的事。
     const ladder = await closeExtra(ctx, "cn_shortline_board_ladder", date, fetch, signal, true);

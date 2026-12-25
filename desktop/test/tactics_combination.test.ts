@@ -44,6 +44,9 @@ test("组合按真实行情阈值显示参与资格，组合贡献按位置和�
       const hidden = r.html(ModeCombination, {...props, contributions, detail, hide:true});
       assert.match(textOf(hidden), /买入 12 笔 ••••/);
       assert.doesNotMatch(hidden, /1,?234 元/);
+      // 系统示例的回测金额只陈述、不标红绿；复制成自己的照常标
+      assert.doesNotMatch(r.html(ModeCombination, {...props, contributions, detail}), /text-up|text-down/);
+      assert.match(r.html(ModeCombination, {...props, mode:{...mode, example:undefined}, contributions, detail}), /text-up/);
     }
   });
 });
@@ -129,5 +132,25 @@ test("草稿内可收起选择器，暂时移出的旧版仍可重选，停用�
     assert.match(textOf(full), /已选满 10 条.*原始条件 旧版 v1 · 已停用/);
     assert.equal(full.match(/<button[^>]*aria-pressed="true"[^>]*disabled/g)?.length ?? 0, 0);
     assert.match(full, /aria-pressed="false" disabled=""/);
+  });
+});
+
+// ------------------------------------------------------------------ 2026-12-24：挑战法时卡片上直接有表现读数
+
+test("挑战法的卡片上直接看表现：系统战法是同一区间的系统回测，自己的战法是最近一次回测；隐私模式不显示", async () => {
+  await withRenderer(async r => {
+    const { StrategyPicker } = await r.load(path + "ModeCombination.tsx");
+    const ran = [{ ...tactics[0], run_count: 1, last_run: {
+      run_id: "mine-v2", owner: latest, status: "done", settings: { range: { months: 12 } },
+      stats: { n: 41, nav_return_pct: 8.4, nav_closed: 41, nav_trades: 43 },
+    } }];
+    const picker = { view: { ...view, tactics: ran }, expanded: true, refs: [first], previousRefs: [] };
+    const text = textOf(r.html(StrategyPicker, picker));
+    assert.match(text, /系统回测 \d{4}-\d\d-\d\d 至 \d{4}-\d\d-\d\d \d+ 条照这段行情挑过条件，收益偏高；没挑过的首板同期 [+-]\d+\.\d\d%。/);
+    assert.match(text, /首板 预设 · 原始规则/);
+    assert.ok((text.match(/[+-]\d+\.\d\d% 平仓 \d+ 笔/g)?.length ?? 0) >= 5, "系统战法逐张带累计收益和平仓笔数");
+    assert.match(text, /新版条件 我的 v2.*\+8\.40% 近 12 个月 平仓 41 笔/);
+    const hidden = textOf(r.html(StrategyPicker, { ...picker, hide: true }));
+    assert.doesNotMatch(hidden, /系统回测 \d|挑过条件|平仓 \d+ 笔|8\.40/);
   });
 });

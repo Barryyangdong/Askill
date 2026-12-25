@@ -36,6 +36,15 @@
 }
 :is(.review-feed,.am-native) :is(.rv-stats,.rv-dragon-stat)>div:nth-child(3n+1) {border:0;padding-left:0}
 :is(.review-feed,.am-native) :is(.rv-stats,.rv-dragon-stat) :is(.text-base,dd) {font-size:15px;line-height:1.25;margin-top:3px}
+/* 龙虎榜读数是四格（总榜、游资、机构、北向）：卡片窄时两列两行，够宽时一行四格 */
+:is(.review-feed,.am-native) .rv-dragon-stat {grid-template-columns:repeat(2,minmax(0,1fr))}
+:is(.review-feed,.am-native) .rv-dragon-stat>div:nth-child(n) {border-left:1px solid hsl(var(--line));padding-left:8px}
+:is(.review-feed,.am-native) .rv-dragon-stat>div:nth-child(2n+1) {border-left:0;padding-left:0}
+@container rv-card (min-width:480px) {
+  :is(.review-feed,.am-native) .rv-dragon-stat {grid-template-columns:repeat(4,minmax(0,1fr))}
+  :is(.review-feed,.am-native) .rv-dragon-stat>div:nth-child(2n+1) {border-left:1px solid hsl(var(--line));padding-left:8px}
+  :is(.review-feed,.am-native) .rv-dragon-stat>div:nth-child(4n+1) {border-left:0;padding-left:0}
+}
 :is(.review-feed,.am-native) .rv-tiers>div {position:relative;gap:2px 7px;border:0;border-radius:3px;background:hsl(var(--bg-2)/.56);padding:4px 7px 6px}
 .rv-tiers i {display:none}
 :is(.review-feed,.am-native) .rv-tiers i {display:block;position:absolute;bottom:0;left:0;height:2px;background:hsl(var(--accent));border-radius:3px}
@@ -50,6 +59,21 @@
 .rv-flow li>span:first-child {font-size:11px;color:hsl(var(--text-3))}
 .rv-flow li>span:last-child {text-align:right;position:relative;padding:2px 6px}
 .rv-flow li i,.rv-scale>i {display:block;position:absolute;right:0;top:0;bottom:0;pointer-events:none;border-right:2px solid currentColor;background:color-mix(in srgb,currentColor 15%,transparent)}
+/* 展开的全部席位：表格横向滚动时它贴着卡片左边、宽度跟卡片走（不跟着被撑宽的表格跑到屏幕外） */
+.rv-rank-table {container:rv-rank / inline-size}
+.rv-seat-detail {position:sticky;left:0;width:100cqw;max-width:100cqw;box-sizing:border-box;background:hsl(var(--bg-2)/.45)}
+/* 每只股票下面的席位行：同样按卡片宽度走，手机上不用横着滚就看得到是谁在买 */
+.rv-seat-line {position:sticky;left:0;width:100cqw;max-width:100cqw;box-sizing:border-box;display:flex;flex-wrap:wrap;gap:4px 14px;padding:0 8px 7px 40px;white-space:normal}
+.rv-dragon-group:hover {background:hsl(var(--accent)/.065)}
+/* 卡片窄（手机）时收起几列：不列序号，游资、机构各自的净买看席位行，成交额、买入额、卖出额挪到下面一行，不用横着滚 */
+.rv-narrow {display:none}
+@container rv-rank (max-width:460px) {
+  .rv-dragon-table .rv-wide {display:none}
+  .rv-dragon-table .rv-narrow {display:table-row}
+  .rv-dragon-table td>p {max-width:9.5em}
+  .rv-dragon-table>:is(thead,tbody)>tr>:is(th,td) {padding-inline:3px}
+  .rv-seat-line {padding-inline:3px}
+}
 .rv-scale {position:relative;isolation:isolate}
 .rv-scale>i {z-index:-1;color:hsl(215 91% 65%)}
 .rv-scale>i[data-sign="1"] {color:hsl(var(--up))}
@@ -76,8 +100,10 @@
 .rv-single li {padding:3px 5px}
 .rv-single li:hover {background:hsl(var(--accent)/.06)}
 .review-feed .rv-rank-table {overflow:auto;max-height:clamp(248px,36vh,400px);scrollbar-width:thin;scrollbar-color:hsl(var(--line-strong)) transparent}
-.review-feed .rv-rank-table thead {position:sticky;top:0;background:hsl(var(--bg-1));z-index:1}
-.review-feed .rv-rank-table tbody tr:hover {background:hsl(var(--accent)/.065)}
+/* 点开了某只股票的全部席位：滚动区放高，买卖两张小表一眼看完 */
+.review-feed .rv-rank-table.rv-opened {max-height:clamp(420px,62vh,640px)}
+.review-feed .rv-rank-table>table>thead {position:sticky;top:0;background:hsl(var(--bg-1));z-index:1}
+.review-feed .rv-rank-table>table>tbody:not(.rv-dragon-group)>tr:hover {background:hsl(var(--accent)/.065)}
 .review-feed .rv-macro {margin-top:5px}
 .review-feed .rv-macro .metric-strip-cell {padding:2px 8px}
 .review-feed .rv-macro .metric-strip-cell p {margin:0}
@@ -86,10 +112,7 @@
 .review-feed .rv-index :is(th,td) {padding-block:3px}
 
 .review-feed .rv-dragon-detail>.grid {gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,222px),1fr))}
-.review-feed .rv-dragon-detail ul {max-height:190px;overflow:auto;scrollbar-width:thin;scrollbar-color:hsl(var(--line-strong)) transparent}
 .review-feed .rv-dragon-detail li {padding-block:3px}
-.review-feed .rv-dragon-detail .w-24 {width:5em}
-.review-feed .rv-dragon-detail .gap-2 {gap:4px}
-.review-feed .rv-dragon-detail p.mt-2 {margin:5px 0}
 .review-feed .rv-dragon .skeleton.h-40 {background:repeating-linear-gradient(to top,hsl(var(--line)/.55) 0 1px,transparent 1px 36px);height:142px}
-.review-feed [data-panel="themes.funds"] .rv-rank-table {max-height:clamp(340px,45vh,460px)}
+/* 成交额前 20 列全，不在面板里再套一层滚动 */
+.review-feed [data-panel="themes.funds"] .rv-rank-table {max-height:none}

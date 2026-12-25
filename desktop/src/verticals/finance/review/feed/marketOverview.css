@@ -1,11 +1,6 @@
 /* 普通复盘页。容器宽度随研究侧栏、个股抽屉变化。 */
 .review-feed .feed-hero { grid-template-columns:minmax(0,1fr); gap:14px }
 :is(.review-feed,.market-heading) .feed-hero-top { justify-content:flex-start; font-size:var(--fs-caption); color:hsl(var(--text-2)) }
-:is(.review-feed,.market-heading) .feed-hero-top summary { display:inline-flex; align-items:center; gap:5px; cursor:pointer; list-style:none; padding:2px 0 }
-:is(.review-feed,.market-heading) .feed-hero-top summary:hover { color:hsl(var(--accent)) }
-:is(.review-feed,.market-heading) .feed-hero-top details[open] { flex-basis:100% }
-:is(.review-feed,.market-heading) .feed-hero-top details[open] summary svg { transform:rotate(180deg) }
-:is(.review-feed,.market-heading) .feed-hero-top .feed-hero-line { font-size:var(--fs-body) }
 .review-feed .review-band.metric-strip { gap:12px 0; background:transparent; border:none; box-shadow:none; padding:2px 0 6px }
 .review-feed .review-band.metric-strip > .metric-strip-cell {
   border:none; border-left:1px solid hsl(var(--line)); background:transparent; border-radius:0; box-shadow:none; padding:2px 12px 12px;
@@ -29,6 +24,7 @@
   display:grid; grid-template-columns:minmax(0,1.55fr) minmax(370px,1fr); gap:14px;
   color:hsl(var(--text-1)); font-variant-numeric:tabular-nums;
 }
+.mo-hold { height:max(26rem, calc(100vh - 12rem)); border-radius:var(--radius-panel) }
 .mo-panel { min-width:0; padding:16px 20px; background:hsl(var(--bg-1)); border:1px solid hsl(var(--line) / .65); border-radius:var(--radius-panel); }
 .mo-panel small { display:block; margin-top:12px; color:hsl(var(--text-3)); font-size:var(--fs-caption) }
 .mo-head, .mo-head h3, .mo-tool, .mo-topic, .mo-legend, .mo-level > div, .mo-bar { display:flex; align-items:center; gap:8px }

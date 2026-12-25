@@ -13,6 +13,7 @@ test('result overview uses returned metrics and does not turn missing values int
   const {BacktestOutcome}=await r.load('/src/verticals/finance/components/BacktestOutcome.tsx');
   const html=r.html(BacktestOutcome,{hide:true,result:{ok:true,result:{metrics:{total_return:.1,max_drawdown:-.2,execution_fees:1234.56,unsettled_positions:{'sample':'blocked'}}}}});
   const text=textOf(html);assert.match(text,/总收益 10.00%/);assert.match(text,/年化 —/);assert.match(text,/最大回撤 -20.00%/);assert.match(text,/期末未平仓 1/);assert.doesNotMatch(html,/1234.56/);
+  assert.match(text,/历史统计不代表未来收益，不构成投资建议/,'结果旁边就要有免责，不只在页面最底下');
   assert.equal(r.html(BacktestOutcome,{result:{ok:false}}),'');
  });
 });

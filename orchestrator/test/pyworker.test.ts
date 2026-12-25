@@ -92,22 +92,70 @@ test("pyworker:执行中超时 → timeout,杀掉那个进程,下一次自动换
   } finally { await p.close(); }
 });
 
-test("pyworker:取消 —— 排队中的直接移出,执行中的杀进程", async () => {
+const cancelled = (e: unknown) => e instanceof PyWorkerError && e.code === "cancelled";
+const waitFor = async (cond: () => boolean) => { const end = Date.now() + 5_000; while (!cond()) { if (Date.now() > end) throw new Error("等不到"); await new Promise(r => setTimeout(r, 10)); } };
+
+test("pyworker:取消 —— 排队中的直接移出;执行中的马上回给调用方、进程不杀,跑完接着处理下一个", async () => {
   const { p } = pool({ size: 1 });
   try {
     const running = new AbortController(), queued = new AbortController();
-    const a = p.call({ op: "sleep", ms: 5_000 }, { timeoutMs: 10_000, signal: running.signal });
-    const b = p.call({ op: "echo" }, { timeoutMs: 10_000, signal: queued.signal });
-    for (let i = 0; i < 200 && p.stats.queued !== 1; i++) await new Promise(r => setTimeout(r, 10));   // 等 worker 起来、第一个派出去
+    const { pid } = await p.call({ op: "echo" }, { timeoutMs: 5_000 });
+    let started = 0;
+    const a = p.call({ op: "sleep", ms: 300 }, { timeoutMs: 10_000, signal: running.signal, onStart: () => { started++; } });
+    const b = p.call({ op: "echo" }, { timeoutMs: 10_000, signal: queued.signal, onStart: () => { started++; } });
+    assert.equal(started, 1, "排着队的不算开始");
     assert.equal(p.stats.queued, 1);
     queued.abort();
-    await assert.rejects(b, (e: unknown) => e instanceof PyWorkerError && e.code === "cancelled");
+    await assert.rejects(b, cancelled);
     assert.equal(p.stats.queued, 0);
+    const t0 = Date.now();
     running.abort();
-    await assert.rejects(a, (e: unknown) => e instanceof PyWorkerError && e.code === "cancelled");
-    assert.equal(env(await p.call({ op: "echo", value: "ok" }, { timeoutMs: 5_000 })).echo, "ok");
+    await assert.rejects(a, cancelled);
+    assert.ok(Date.now() - t0 < 150, "调用方不用等它跑完");
+    const next = await p.call({ op: "echo", value: "ok" }, { timeoutMs: 5_000 });
+    assert.deepEqual([env(next).echo, next.pid], ["ok", pid], "同一个进程,上一个的应答没有串过来");
+    assert.deepEqual([p.stats.spawned, p.stats.crashes], [1, 0]);
     const pre = new AbortController(); pre.abort();
-    await assert.rejects(p.call({ op: "echo" }, { timeoutMs: 1_000, signal: pre.signal }), (e: unknown) => e instanceof PyWorkerError && e.code === "cancelled");
+    await assert.rejects(p.call({ op: "echo" }, { timeoutMs: 1_000, signal: pre.signal }), cancelled);
+  } finally { await p.close(); }
+});
+
+test("pyworker:取消后迟迟跑不完(卡死)的照样回收:满时限杀掉、换新进程;请求自己的超时更早就按超时", async () => {
+  for (const [cancelledRunMs, timeoutMs] of [[200, 60_000], [60_000, 250]] as const) {
+    const { p } = pool({ size: 1, cancelledRunMs });
+    try {
+      const { pid } = await p.call({ op: "echo" }, { timeoutMs: 5_000 });
+      const ac = new AbortController();
+      const stuck = p.call({ op: "sleep", ms: 60_000 }, { timeoutMs, signal: ac.signal });
+      ac.abort();
+      await assert.rejects(stuck, cancelled);
+      const t0 = Date.now();
+      const next = await p.call({ op: "echo" }, { timeoutMs: 5_000 });
+      assert.notEqual(next.pid, pid);
+      assert.ok(Date.now() - t0 >= 100, "没到时限不杀");
+      assert.equal(p.stats.crashes, 0);
+    } finally { await p.close(); }
+  }
+});
+
+test("pyworker:取消时已经跑过了时限的马上杀;取消后进程自己崩了照常退避重启", async () => {
+  const { p } = pool({ size: 1, cancelledRunMs: 50 });
+  try {
+    await p.call({ op: "echo" }, { timeoutMs: 5_000 });
+    const ac = new AbortController();
+    const long = p.call({ op: "sleep", ms: 60_000 }, { timeoutMs: 60_000, signal: ac.signal });
+    await new Promise(r => setTimeout(r, 100));
+    ac.abort();
+    await assert.rejects(long, cancelled);
+    await p.call({ op: "echo" }, { timeoutMs: 5_000 });
+    assert.equal(p.stats.spawned, 2);
+    const ac2 = new AbortController();
+    const crash = p.call({ op: "crash" }, { timeoutMs: 5_000, signal: ac2.signal });
+    ac2.abort();
+    await assert.rejects(crash, cancelled);
+    await waitFor(() => p.stats.crashes === 1);
+    await new Promise(r => setTimeout(r, 80));
+    assert.equal(env(await p.call({ op: "echo", value: 1 }, { timeoutMs: 5_000 })).echo, 1);
   } finally { await p.close(); }
 });
 
@@ -316,6 +364,18 @@ test("pyworker 两档:low 排太久就插到 high 前面,不会被一直来的�
     const highs = [1, 2, 3].map((i) => p.call({ op: "sleep", ms: 30 }, { timeoutMs: 5_000 }).then(() => order.push(`high${i}`)));
     await Promise.all([first, low, ...highs]);
     assert.equal(order[0], "low", "排了 200 毫秒的 low(上限 150)先派");
+  } finally { await p.close(); }
+});
+
+test("pyworker 两档:只有一个进程时,排太久的 low 每段时间只插一个,不会一个接一个全跑在 high 前面", async () => {
+  const { p } = pool({ size: 1, lowMaxWaitMs: 400 });
+  try {
+    const order: string[] = [];
+    const first = p.call({ op: "sleep", ms: 500 }, { timeoutMs: 5_000 });
+    const lows = [1, 2, 3].map((i) => p.call({ op: "echo" }, { timeoutMs: 5_000, priority: "low" }).then(() => order.push(`low${i}`)));
+    const highs = [1, 2, 3].map((i) => p.call({ op: "echo" }, { timeoutMs: 5_000 }).then(() => order.push(`high${i}`)));
+    await Promise.all([first, ...lows, ...highs]);
+    assert.deepEqual(order, ["low1", "high1", "high2", "high3", "low2", "low3"]);
   } finally { await p.close(); }
 });
 

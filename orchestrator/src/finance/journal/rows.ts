@@ -100,7 +100,7 @@ export function buildRows(
   const manual: JournalRow[] = [];
 
   for (const t of tags) {
-    if (!isJournalSymbol(t.symbol)) { orphans.push({ id: t.id, symbol: t.symbol, why: "交易日志只管 A 股股票(ETF、基金、债券不记)" }); continue; }
+    if (!isJournalSymbol(t.symbol)) { orphans.push({ id: t.id, symbol: t.symbol, why: "交易日志只管 A 股股票（ETF、基金、债券不记）" }); continue; }
     if (!t.trade_id) {
       if (!realDay(t.date)) { orphans.push({ id: t.id, symbol: t.symbol, why: "没有成交明细的补记要写日期" }); continue; }
       manual.push({
@@ -115,16 +115,16 @@ export function buildRows(
       const why = skippedTradeIds.get(t.trade_id);
       orphans.push({
         id: t.id, symbol: t.symbol,
-        why: why !== undefined ? `对应的那笔流水不参与计算(${why})` : knownTradeIds.has(t.trade_id) ? "对应的流水不是 A 股买卖" : "对应的流水已经删了",
+        why: why !== undefined ? `对应的那笔流水不参与计算（${why}）` : knownTradeIds.has(t.trade_id) ? "对应的流水不是 A 股买卖" : "对应的流水已经删了",
       });
       continue;
     }
-    if (ep.symbol !== t.symbol) { orphans.push({ id: t.id, symbol: t.symbol, why: `代码和对应流水(${ep.symbol})对不上` }); continue; }
+    if (ep.symbol !== t.symbol) { orphans.push({ id: t.id, symbol: t.symbol, why: `代码和对应流水（${ep.symbol}）对不上` }); continue; }
     const cur = winner.get(ep.id);
     if (!cur) { winner.set(ep.id, t); continue; }
     const [keep, drop] = newer(t, cur) ? [t, cur] : [cur, t];
     winner.set(ep.id, keep);
-    conflicts.push({ id: drop.id, symbol: drop.symbol, why: "同一笔交易有多条标注,只认最后修改的那条" });
+    conflicts.push({ id: drop.id, symbol: drop.symbol, why: "同一笔交易有多条标注，只认最后修改的那条" });
   }
 
   const rows: JournalRow[] = episodes.map((ep) => {

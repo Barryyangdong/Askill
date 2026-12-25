@@ -78,16 +78,25 @@ const sizeText = (bytes: number) => (Number.isFinite(bytes) && bytes >= 1024 * 1
  * 分发节点对同一份大文件反复的区间请求会封掉这个地址(实测 403、带禁止码),越试封得越久;记下来直接说没读,不再白等。
  */
 const refused = new Map<string, number>();
+/** 地址由取来的公告决定,没有上限;存到这么多就清掉过期的,还满就丢最早记的 */
+export const REFUSED_MAX = 500;
+export const refusedCount = (): number => refused.size;
 export const REFUSED_MS = 6 * 3600_000;
 export function resetRefusedDocuments(): void { refused.clear(); }
-function wasRefused(url: string): boolean {
+export function wasRefused(url: string): boolean {
   const at = refused.get(url);
   if (at === undefined) return false;
   if (Date.now() - at < REFUSED_MS) return true;
   refused.delete(url);
   return false;
 }
-function noteRefused(url: string, status: number): void { if (status === 403) refused.set(url, Date.now()); }
+export function noteRefused(url: string, status: number, now = Date.now()): void {
+  if (status !== 403) return;
+  refused.delete(url);
+  if (refused.size >= REFUSED_MAX) for (const [k, at] of refused) if (now - at >= REFUSED_MS) refused.delete(k);
+  while (refused.size >= REFUSED_MAX) refused.delete(refused.keys().next().value!);
+  refused.set(url, now);
+}
 
 /** 按字节区间取:只认 206 + 合法 Content-Range;总下载量有上限,超了就停 */
 async function rangeBytes(url: string, begin: number, end: number, signal: AbortSignal, spent: { bytes: number }) {

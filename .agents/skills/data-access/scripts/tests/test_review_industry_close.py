@@ -31,6 +31,16 @@ def test_reads_only_dated_closed_public_rankings():
             parse_industry_close(invalid, "2026-11-19")
 
 
+def test_reads_page_after_title_gained_a_word():
+    """2026-12-22 以后标题从「12-21 主力资金流向」改成「12-21 A股主力资金流向」,正文没变:照样读;别的日期、别的榜单照样不认。"""
+    page = daily_page("2026-12-21").replace("<h1>2026-12-21 主力资金流向", "<h1>2026-12-21 A股主力资金流向")
+    assert len(parse_industry_close(page, "2026-12-21")["rows"]) == 16
+    for invalid in (page.replace("<h1>2026-12-21", "<h1>2026-12-18"), page.replace("A股主力资金流向", "A股龙虎榜"),
+                    page.replace("数据日 2026-12-21", "数据日 2026-12-18")):
+        with pytest.raises(DataNotAvailable):
+            parse_industry_close(invalid, "2026-12-21")
+
+
 class _Resp:
     def __init__(self, status, text=""):
         self.status_code, self.text = status, text

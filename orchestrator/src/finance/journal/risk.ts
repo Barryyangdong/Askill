@@ -134,7 +134,7 @@ export function rolling(rows: readonly JournalRow[]) {
   const out: Record<string, unknown> = { available: true, windows, lifetime };
   if (w10.enough && w10.win_rate != null && lifetime.win_rate != null) out.win_rate_drift = pyRound(w10.win_rate - lifetime.win_rate, 3);
   if (w10.enough && w10.profit_factor != null && lifetime.profit_factor != null) out.profit_factor_drift = pyRound(w10.profit_factor - lifetime.profit_factor, 2);
-  out.note = "10 笔看状态、20 笔看节奏、50 笔看打法是否还成立。终身统计会把最近的退化藏起来 —— 前面赚够了,最近一直亏,终身数字照样漂亮。";
+  out.note = "10 笔看状态、20 笔看节奏、50 笔看打法是否还成立。终身统计会把最近的退化藏起来 —— 前面赚够了，最近一直亏，终身数字照样漂亮。";
   return out as { available: true; windows: typeof windows; lifetime: WindowStats; win_rate_drift?: number; profit_factor_drift?: number; note: string };
 }
 
@@ -169,12 +169,13 @@ export function discipline(rows: readonly JournalRow[]) {
       planned_only_net: plannedMoney.length ? pyRound(sum(plannedMoney), 2) : null,
       cost_of_indiscipline: allMoney.length && plannedMoney.length ? pyRound(sum(allMoney) - sum(plannedMoney), 2) : null,
     },
-    note: "「计划外」要你自己在记录时标 —— 没标的归到未标注,不猜。这不是市场分析,是你自己的行为统计。",
+    note: "「计划外」要你自己在记录时标 —— 没标的归到未标注，不猜。这不是市场分析，是你自己的行为统计。",
   };
 }
 
 /* ---------------- 规矩逐条检查 ---------------- */
 
+/** detail 里不写日期：日期是单独一列，写两遍手机上一行放不下 */
 export interface Violation { date: string; rule: string; label: string; limit: number; actual: number; detail: string }
 
 export function violations(rows: readonly JournalRow[], rules: Rules, rulesDefault: boolean, equityBase: number | null) {
@@ -188,14 +189,14 @@ export function violations(rows: readonly JournalRow[], rules: Rules, rulesDefau
     const by = r.episode?.realized_by_date;
     if (by && Object.keys(by).length) for (const [d, v] of Object.entries(by)) dayPnl.set(d, (dayPnl.get(d) ?? 0) + v);
   }
-  if (!dayPnl.size) checked.max_loss_per_day_pct = "unavailable:没有带成交明细的已平仓交易,算不出单日盈亏";
-  else if (!equityBase) checked.max_loss_per_day_pct = "unavailable:没填账户规模,单日亏损占比没有分母";
+  if (!dayPnl.size) checked.max_loss_per_day_pct = "unavailable:没有带成交明细的已平仓交易，算不出单日盈亏";
+  else if (!equityBase) checked.max_loss_per_day_pct = "unavailable:没填账户规模，单日亏损占比没有分母";
   else {
     checked.max_loss_per_day_pct = "checked";
     const cap = Math.abs(rules.max_loss_per_day_pct);
     for (const [day, pnl] of [...dayPnl.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
       const pct = (pnl / equityBase) * 100;
-      if (pct < -cap) found.push({ date: day, rule: "max_loss_per_day_pct", label: RULE_LABELS.max_loss_per_day_pct, limit: -cap, actual: pyRound(pct, 2), detail: `${day} 当日净亏 ${pyRound(pnl, 2)} 元,占账户 ${pyRound(pct, 2)}%` });
+      if (pct < -cap) found.push({ date: day, rule: "max_loss_per_day_pct", label: RULE_LABELS.max_loss_per_day_pct, limit: -cap, actual: pyRound(pct, 2), detail: `当日净亏 ${pyRound(pnl, 2)} 元，占账户 ${pyRound(pct, 2)}%` });
     }
   }
 
@@ -214,15 +215,15 @@ export function violations(rows: readonly JournalRow[], rules: Rules, rulesDefau
     const days = [...new Set(spans.flatMap((s) => [s.start, s.end]).filter((d): d is string => !!d))].sort();
     for (const day of days) {
       const holding = new Set(spans.filter((s) => s.start <= day && (s.end === null || day < s.end)).map((s) => s.code));
-      if (holding.size > capN) found.push({ date: day, rule: "max_positions", label: RULE_LABELS.max_positions, limit: capN, actual: holding.size, detail: `${day} 同时持有 ${holding.size} 只` });
+      if (holding.size > capN) found.push({ date: day, rule: "max_positions", label: RULE_LABELS.max_positions, limit: capN, actual: holding.size, detail: `同时持有 ${holding.size} 只` });
     }
   }
-  if (undated) checked.max_positions = "unavailable:有没有成交明细的补记(缺买入、卖出日期),未能完整核对历史持仓上限;已确认的超限仍展示,结果可能漏计";
+  if (undated) checked.max_positions = "unavailable:有没有成交明细的补记（缺买入、卖出日期），未能完整核对历史持仓上限；已确认的超限仍展示，结果可能漏计";
 
   const byDay = new Map<string, JournalRow[]>();
   for (const r of rows) byDay.set(r.date, [...(byDay.get(r.date) ?? []), r]);
   for (const [day, rs] of [...byDay.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
-    if (rs.length > rules.max_trades_per_day) found.push({ date: day, rule: "max_trades_per_day", label: RULE_LABELS.max_trades_per_day, limit: rules.max_trades_per_day, actual: rs.length, detail: `${day} 开仓 ${rs.length} 笔` });
+    if (rs.length > rules.max_trades_per_day) found.push({ date: day, rule: "max_trades_per_day", label: RULE_LABELS.max_trades_per_day, limit: rules.max_trades_per_day, actual: rs.length, detail: `开仓 ${rs.length} 笔` });
     for (const r of rs) {
       const p = r.pnl_pct;
       if (p !== null && p < -Math.abs(rules.max_loss_per_trade_pct)) found.push({ date: day, rule: "max_loss_per_trade_pct", label: RULE_LABELS.max_loss_per_trade_pct, limit: -Math.abs(rules.max_loss_per_trade_pct), actual: p, detail: `${r.name || r.symbol} 亏 ${p}%` });
@@ -231,7 +232,7 @@ export function violations(rows: readonly JournalRow[], rules: Rules, rulesDefau
     if (tagged.length) {
       const un = tagged.filter((r) => r.as_planned === false).length;
       const ratio = un / tagged.length;
-      if (ratio > rules.max_unplanned_ratio) found.push({ date: day, rule: "max_unplanned_ratio", label: RULE_LABELS.max_unplanned_ratio, limit: rules.max_unplanned_ratio, actual: pyRound(ratio, 3), detail: `${day} 计划外 ${un}/${tagged.length} 笔` });
+      if (ratio > rules.max_unplanned_ratio) found.push({ date: day, rule: "max_unplanned_ratio", label: RULE_LABELS.max_unplanned_ratio, limit: rules.max_unplanned_ratio, actual: pyRound(ratio, 3), detail: `计划外 ${un}/${tagged.length} 笔` });
     }
   }
 
@@ -331,9 +332,9 @@ export function atRisk(rows: readonly JournalRow[], rules: Rules, rulesDefault: 
   if (codes > Math.trunc(rules.max_positions)) out.over_position_limit = { actual: codes, limit: Math.trunc(rules.max_positions) };
   if (unbounded.length) {
     const stale = unbounded.filter((p) => p.stop_before_split).length;
-    const what = stale === unbounded.length ? "的止损是送转之前写的(价位对不上送转后的成本)"
-      : stale ? `没写计划止损或止损是送转之前写的(${stale} 笔)` : "没写计划止损";
-    out.unbounded_note = `另有 ${unbounded.length} 笔${what}、占用本金 ${money0(unboundedCapital)} 元,最坏情况无从估计 —— 它们没算进上面的总在险,所以那个数是下限。`;
+    const what = stale === unbounded.length ? "的止损是送转之前写的（价位对不上送转后的成本）"
+      : stale ? `没写计划止损或止损是送转之前写的（${stale} 笔）` : "没写计划止损";
+    out.unbounded_note = `另有 ${unbounded.length} 笔${what}、占用本金 ${money0(unboundedCapital)} 元，最坏情况无从估计 —— 它们没算进上面的总在险，所以那个数是下限。`;
   }
   return out;
 }

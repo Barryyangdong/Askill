@@ -207,6 +207,19 @@ def test_shared_deadlines_visible_to_other_process(tmp_path):
     assert d.get("https://a.example.invalid", 0) == 0 and len(d) == 1
 
 
+def test_all_locks_live_in_the_shared_dir(tmp_path):
+    """指了 VRA_THROTTLE_DIR,东财、baostock 两把锁也跟着去(目录没有就建);不指就都在系统临时目录。"""
+    shared = tmp_path / "shared" / "locks"
+    code = ("import sys; sys.path.insert(0, %r); import common, os;"
+            "print(os.path.dirname(common.EM_LOCK_PATH), os.path.dirname(common.BS_LOCK_PATH), os.path.isdir(common.LOCK_DIR))") % SCRIPTS
+    env = {**os.environ, "VRA_THROTTLE_DIR": str(shared)}
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30, env=env).stdout.split()
+    assert out == [str(shared), str(shared), "True"]
+    bare = {k: v for k, v in env.items() if k != "VRA_THROTTLE_DIR"}
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30, env=bare).stdout.split()
+    assert out[0] == out[1] != str(shared)
+
+
 def test_shared_state_falls_back_to_memory_when_dir_unusable(tmp_path, monkeypatch):
     monkeypatch.setenv("VRA_THROTTLE_DIR", str(tmp_path / "missing" / "dir"))
     d = shared_throttle.SharedDeadlines("x")
@@ -250,3 +263,116 @@ def test_real_upstream_state_names_still_exist():
     from sources import astock_ported
     for attr in shared_throttle._SHARED_ATTRS["sources.astock_ported"]:
         assert hasattr(astock_ported, attr), attr
+
+
+def test_serve_runs_a_tool_module_without_registry(tmp_path):
+    """工具请求:调模块的 handle(input),结果放在 envelope;和取数请求共用一个进程,出错不让进程退出"""
+    rp, out_dir, env = _fake_pkg(tmp_path)
+    (tmp_path / "vra_serve_pkg" / "tool.py").write_text(
+        "import os\n"
+        "def handle(req):\n"
+        "    print('noise')\n"
+        "    if req.get('boom'):\n"
+        "        raise RuntimeError('boom')\n"
+        "    if req.get('odd'):\n"
+        "        return [1]\n"
+        "    return {'ok': True, 'got': req, 'auth': os.environ.get('VRA_FAKE_AUTH', 'unset'), 'pid': os.getpid()}\n")
+    w = Worker(rp, env)
+    try:
+        r = w.call({"id": 1, "tool": "vra_serve_pkg.tool", "input": {"query": "茅台"}, "env": {"VRA_FAKE_AUTH": "k"}})
+        assert r["id"] == 1 and r["exit_code"] == 0
+        assert r["envelope"] == {"ok": True, "got": {"query": "茅台"}, "auth": "k", "pid": w.p.pid}
+        assert "noise" in r["stderr"], "工具里的 print 不混进协议行"
+        assert w.call({"id": 2, "tool": "vra_serve_pkg.tool"})["envelope"]["auth"] == "unset", "环境变量只在那一次有效"
+        for bad, why in [({"tool": "vra_serve_pkg.tool", "input": {"boom": 1}}, "boom"), ({"tool": "vra_serve_pkg.tool", "input": {"odd": 1}}, "不是对象"),
+                         ({"tool": "vra_serve_pkg.src"}, "没有 handle"), ({"tool": "../evil"}, "模块名"), ({"tool": "os"}, "模块名"), ({"tool": None}, "模块名")]:
+            r = w.call({"id": 3, **bad})
+            assert r["exit_code"] == 1 and r["envelope"] is None and why in r["error"], r
+        assert w.call({"id": 4, "endpoint": "fake_ep", "symbol": "sz300308", "out_dir": str(out_dir)})["exit_code"] == 0
+    finally:
+        assert w.close() == 0
+
+
+def test_resident_legacy_script_matches_its_own_command_line(monkeypatch, tmp_path, capsys):
+    """标了 resident 的老脚本:常驻进程里取的信封、退出码、落盘和直接跑脚本一样。"""
+    import fetch_endpoint
+    import fetch_kline
+    row = ["2026-09-04", "10", "10", "10", "10", "5"]
+    seen = []
+
+    def fake(digits, market, out_dir, bars, timeout, res):
+        seen.append((digits, market, bars, timeout))
+        return [row], {"raw_ref": "raw/kline.json"}, "tencent", "fixture"
+    monkeypatch.setattr(fetch_kline, "src_tencent", fake)
+    a_dir, b_dir = tmp_path / "a", tmp_path / "b"
+    for d in (a_dir, b_dir):
+        (d / "fetch").mkdir(parents=True)
+    monkeypatch.setattr(sys, "argv", ["fetch_kline.py", "--symbol", "sz300308", "--out-dir", str(a_dir)])
+    with pytest.raises(SystemExit) as stop:
+        fetch_kline.main()
+    capsys.readouterr()
+    reg = fetch_endpoint._RegistryCache(fetch_endpoint.REGISTRY_PATH)
+    r = fetch_endpoint.handle_request(json.dumps({"id": 1, "endpoint": "fetch_kline", "symbol": "sz300308", "args": {}, "out_dir": str(b_dir)}), reg)
+    a, b = (json.loads((d / "fetch" / "fetch_kline.json").read_text(encoding="utf-8")) for d in (a_dir, b_dir))
+
+    def strip(v):
+        if isinstance(v, dict):
+            return {k: strip(x) for k, x in v.items() if k != "fetched_at"}
+        return [strip(x) for x in v] if isinstance(v, list) else v
+    assert strip(a) == strip(b) == strip(r["envelope"])
+    assert r["exit_code"] == stop.value.code == 0
+    assert seen == [("300308", "SZ", 250, 15)] * 2
+
+
+def test_resident_financials_matches_its_own_command_line(monkeypatch, tmp_path, capsys):
+    """季度财务交给常驻进程取:主源缺项、备源补齐的那条路,和直接跑脚本出的信封、退出码、落盘一样。"""
+    import fetch_endpoint
+    import fetch_financials as F
+    days = ["2026-09-30", "2026-06-30", "2026-03-31", "2025-12-31", "2025-09-30", "2025-06-30", "2025-03-31", "2024-12-31"]
+    seen = []
+
+    def add(res, field, period, source):
+        res["evidence"].append(F.evidence(script=F.SCRIPT, symbol="300308", market="SZ", field=field, value=1.0, unit="元", period=period,
+                                          source=source, endpoint="fixture", raw_ref="raw/f.json", note="x"))
+
+    def abstract(digits, market, out_dir, periods, timeout, res):
+        seen.append(("abstract", digits, market, periods))
+        for f in F.REQUIRED_FIELDS:
+            for d in days:
+                if (f, d) != ("revenue_cum", days[0]):
+                    add(res, f, d, "sina_abstract")
+        res["used_sources"].append("sina_abstract")
+        return days
+
+    def lrb(digits, market, out_dir, periods, timeout, res):
+        seen.append(("lrb", digits, market, periods))
+        for d in days:
+            add(res, "revenue_cum", d, "sina_report")
+        return days
+    monkeypatch.setattr(F, "src_akshare_abstract", abstract)
+    monkeypatch.setattr(F, "src_sina_lrb", lrb)
+    a_dir, b_dir = tmp_path / "a", tmp_path / "b"
+    for d in (a_dir, b_dir):
+        (d / "fetch").mkdir(parents=True)
+    monkeypatch.setattr(sys, "argv", ["fetch_financials.py", "--symbol", "sz300308", "--out-dir", str(a_dir)])
+    with pytest.raises(SystemExit) as stop:
+        F.main()
+    capsys.readouterr()
+    reg = fetch_endpoint._RegistryCache(fetch_endpoint.REGISTRY_PATH)
+    r = fetch_endpoint.handle_request(json.dumps({"id": 1, "endpoint": "fetch_financials", "symbol": "sz300308", "args": {}, "out_dir": str(b_dir)}), reg)
+    a, b = (json.loads((d / "fetch" / "fetch_financials.json").read_text(encoding="utf-8")) for d in (a_dir, b_dir))
+
+    def strip(v):
+        if isinstance(v, dict):
+            return {k: strip(x) for k, x in v.items() if k != "fetched_at"}
+        return [strip(x) for x in v] if isinstance(v, list) else v
+    assert strip(a) == strip(b) == strip(r["envelope"])
+    assert r["exit_code"] == stop.value.code == 2 and a["extra"]["backfilled"] == 1 and not a["missing"]
+    assert seen == [("abstract", "300308", "SZ", 12), ("lrb", "300308", "SZ", 12)] * 2
+
+
+def test_serve_calc_tool():
+    import fetch_endpoint
+    ok = fetch_endpoint.run_tool("calc.tool", {"fn": "growth_rate", "args": {"current": 120, "base": 100}})
+    assert ok["ok"] is True and ok["fn"] == "growth_rate"
+    assert fetch_endpoint.run_tool("calc.tool", {"fn": "nope"})["ok"] is False

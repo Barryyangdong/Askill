@@ -1,5 +1,5 @@
 /* 单战法研究，沿用全站面板、字号、色阶与涨跌配色。 */
-.ts-pre, .ts-study, .ts-change, .ts-draft, .ts-why, .ts-search {
+.ts-pre, .ts-study, .ts-change, .ts-draft, .ts-why {
   display: grid; grid-template-columns: minmax(0, 1fr); gap:.55rem; min-width:0;
   font-size:var(--fs-caption); line-height:1.6; color:hsl(var(--text-2)); overflow-wrap:anywhere;
 }
@@ -12,8 +12,8 @@
 .ts-change b, .ts-row strong:not([class]), .ts-row b { font-weight:600; color:hsl(var(--text-1)); }
 .ts-change table :is(td,th) { font-size:var(--fs-caption); padding-block:.3rem; text-align:right; }
 .ts-change table :is(td,th):first-child { text-align:left; }
-.ts-row, .ts-availability summary, .ts-search { display:flex; flex-wrap:wrap; align-items:center; gap:.35rem .8rem; min-width:0; }
-.ts-row > *, .ts-search > * { max-width:100%; }
+.ts-row, .ts-availability summary { display:flex; flex-wrap:wrap; align-items:center; gap:.35rem .8rem; min-width:0; }
+.ts-row > * { max-width:100%; }
 .ts-row strong { font-size:var(--fs-body); }
 .ts-tip, .ts-provenance { color:hsl(var(--text-3)); font-size:var(--fs-caption); line-height:1.6; font-weight:400; }
 .ts-provenance { display:grid; gap:.35rem; overflow-wrap:anywhere; }
@@ -59,9 +59,6 @@
 .ts-replay { margin-top:.4rem; padding:.5rem; background:hsl(var(--bg-2)/.56); border-radius:var(--radius-control); }
 .ts-replay svg { width:100%; max-height:17rem; margin-top:.75rem; fill:currentColor; font-size:11px; }
 .ts-slider { flex:1 1 7rem; min-width:5rem; accent-color:hsl(var(--accent)); }
-.ts-search { margin:0 0 .55rem; gap:.35rem; }
-.ts-search input { flex:1 1 7rem; }
-.ts-search select { max-width:8.4rem; }
 @container tactic-study (max-width: 710px) {
   .ts-signal { grid-template-columns:1fr auto; gap:.28rem .6rem; padding:.32rem 0; }
   .ts-signal .ts-tip { text-align:right; }

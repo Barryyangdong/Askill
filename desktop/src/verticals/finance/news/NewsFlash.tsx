@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, AlertCircle, Search } from "lucide-react";
 import type { NewsDesk } from "../../../../../orchestrator/src/finance/contract/news.ts";
-import { refreshQueries, staleRefetch } from "@/lib/query/cached";
+import { refreshQueries, staleOr, staleRefetch } from "@/lib/query/cached";
+import { pollEvery } from "@/lib/query/pollRules";
 import { loadWatch } from "@/lib/watchlist";
 import { IconButton } from "@/components/ui/IconButton";
 import { StatusChip } from "@/components/ui/StatusChip";
@@ -17,6 +18,13 @@ import { beijingText } from "../../../core/lib/beijingTime.ts";
 
 const POLL_MS = 60_000;
 const PAGE = 120;
+const MODE_KEY = "askill-news-flash-mode";
+
+/** 上次选的筛选，下次进来接着用；没选过、存了认不出的值、读不到都是全部 */
+export function savedMode(): FlashMode {
+  const v = storageGet(MODE_KEY);
+  return FLASH_MODES.find((m) => m.key === v)?.key ?? "all";
+}
 
 /** 自选 + 持仓代码只用于本机筛「和我的票有关」，不发给服务端；持仓取不到就只看自选 */
 function useMyCodes(): Set<string> {
@@ -122,17 +130,16 @@ export function FlashStatusRow({ desk, day, loading = false, refreshing = false,
  */
 export function NewsFlash({ day, isToday,initial }: { day: string; isToday: boolean;initial?:string }) {
   const client = useQueryClient();
-  const [mode, setMode] = useState<FlashMode>("all");
+  // 带着关键词来找某一条的，不套上次选的筛选，免得那条被挡在外面
+  const [mode, setMode] = useState<FlashMode>(() => (initial ? "all" : savedMode()));
+  const pickMode = (m: FlashMode) => { setMode(m); storageSet(MODE_KEY, m); };
   const [theme, setTheme] = useState<string | null>(null);
   const [q, setQ] = useState(initial??"");
   const mine = useMyCodes();
-  // 统一查询层：记住的上一份先摆出来（首帧就有），同时去取新的；看今天时每分钟再拉一次（页面在后台时不拉）
+  // 统一查询层：记住的上一份先摆出来（首帧就有），同时去取新的；看今天时每分钟再拉一次（页面在后台时不拉，连着失败会拉长间隔）
   const read = useQuery({
     ...newsDeskQuery.options(day),
-    refetchInterval: (query) => {
-      const own = isToday ? POLL_MS : false, retry = staleRefetch(query);
-      return own === false ? retry : retry === false ? own : Math.min(own, retry);
-    },
+    refetchInterval: pollEvery<NewsDesk>((query) => staleOr(isToday ? POLL_MS : false, staleRefetch(query))),
   });
   const desk: NewsDesk | null = read.data?.day === day ? read.data : null;
   const loading = !desk && read.isFetching;
@@ -155,7 +162,7 @@ export function NewsFlash({ day, isToday,initial }: { day: string; isToday: bool
       <FlashStatusRow desk={desk} day={day} loading={loading} refreshing={refreshing} onRefresh={refresh} />
       {err && <div className="mb-3 flex items-center gap-2 text-sm alert-error"><AlertCircle className="h-4 w-4 shrink-0" /> {err}</div>}
       {desk && (
-        <NewsFlashView desk={desk} mode={mode} setMode={setMode} theme={theme} setTheme={setTheme} q={q} setQ={setQ} mine={mine}
+        <NewsFlashView desk={desk} mode={mode} setMode={pickMode} theme={theme} setTheme={setTheme} q={q} setQ={setQ} mine={mine}
           seen={seenAt} onSeeAll={() => setSeen({ day, at: desk.items[0]?.time ?? seenAt ?? `${day} 00:00:00` })} />
       )}
     </div>

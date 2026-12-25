@@ -118,13 +118,12 @@ def src_em_reports(digits, market, out_dir, timeout, res, max_reports: int = 20)
     res["used_sources"].append("eastmoney_reportapi")
 
 
-def main() -> None:
-    args = base_parser("机构一致预期 EPS(同花顺主源 / 东财研报逐篇备源)").parse_args()
-    digits, market = parse_symbol_or_exit(args.symbol, SCRIPT, args.out_dir)
+def run(digits: str, market: str, out_dir: str | None = None, timeout: int = 15) -> dict:
+    """取一次,返回信封(不打印、不退出);命令行和常驻取数进程共用。"""
     res = result_skeleton(SCRIPT, digits, market)
     for name, fn in (("ths", src_ths), ("eastmoney_reportapi", src_em_reports)):
         try:
-            fn(digits, market, args.out_dir, args.timeout, res)
+            fn(digits, market, out_dir, timeout, res)
             res["primary_source"] = name
             if name == "ths":
                 res["status"] = "ok" if not res["missing"] else "partial"
@@ -137,7 +136,13 @@ def main() -> None:
         except Exception as e:  # noqa: BLE001
             record_error(res, name, "estimates", e)
     res["extra"]["provenance"] = lib_versions("pandas", "lxml")
-    finish(res, args.out_dir)
+    return res
+
+
+def main() -> None:
+    args = base_parser("机构一致预期 EPS(同花顺主源 / 东财研报逐篇备源)").parse_args()
+    digits, market = parse_symbol_or_exit(args.symbol, SCRIPT, args.out_dir)
+    finish(run(digits, market, args.out_dir, args.timeout), args.out_dir)
 
 
 if __name__ == "__main__":

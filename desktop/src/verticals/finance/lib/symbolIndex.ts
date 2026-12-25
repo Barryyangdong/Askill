@@ -3,7 +3,7 @@
  *
  * 名单由 `symbol_index` 视图给（后端 finance/symbol_index.ts：全市场扫描的名单 + 场内基金名单，按成交额从大到小排）；
  * 拼音在本机按字算（lib/pinyin.ts）。能这样找：
- *   - 代码：600519、6005、sh600519、600519.SH
+ *   - 代码：600519、6005、sh600519、600519.SH；北交所换代码以前的老代码（831832）也找得到现在的那只
  *   - 名称：茅台、贵州茅台、st田野
  *   - 拼音：首字母 gzmt、全拼 guizhoumaotai、混着输 gzmaotai、只拼到一半 guizh
  *   - 输错了也尽量找到：同音字（贵洲茅台）、漏字（贵茅）、错一个字或字母（贵州茅苔 / gzmy）
@@ -14,7 +14,7 @@
  *    不是推荐，也不代表任何判断。
  * 🔴 港股、美股不在名单里，由联网搜索补（lib/useSymbolSuggest.ts）；搜到过的会记在本机，下次当场出。
  */
-import type { MarketCode } from "./marketSymbol.ts";
+import { currentCode, type MarketCode } from "./marketSymbol.ts";
 import { foldText, initialsOf, matchPinyin, unitsOf, type Spell, type Unit } from "./pinyin.ts";
 import type { SymbolMatch } from "./symbolSearch.ts";
 
@@ -165,7 +165,7 @@ export function searchLocal(index: SymbolIndex, query: string, opts: SuggestOpti
   const q = foldText(query);
   if (!q) return { matches: [], loose: false, whole: false };
   const code = /^(?:sh|sz|bj)?(\d{1,6})(?:\.(?:sh|sz|bj))?$/.exec(q);
-  const digits = code ? code[1]! : null;
+  const digits = code ? currentCode(code[1]!) : null;
   const han = HAN.test(q);
   const letters = /^[a-z0-9]+$/.test(q) && digits === null;
   // 纯数字只按代码和名称里的数字找；其余只要有字母就按拼音试

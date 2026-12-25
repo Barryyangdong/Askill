@@ -76,12 +76,12 @@ export interface StatsOverviewTile { key: string; panel: string | null; title: s
 export const STATS_OVERVIEW: StatsOverviewTile[] = [
   { key: "ov-hero", panel: null, title: "统计结论", column: "1 / span 5", row: "1", bare: true, flush: true },
   { key: "ov-band", panel: null, title: "关键读数", column: "6 / span 7", row: "1", bare: true, flush: true },
-  { key: "ov-heat", panel: "heat", title: "近 5 天情绪热度", column: "1 / span 6", row: "2" },
-  { key: "ov-position", panel: "position", title: "历史统计位置", column: "7 / span 3", row: "2" },
+  { key: "ov-heat", panel: "heat", title: "近 5 天情绪热度", column: "1 / span 5", row: "2" },
+  { key: "ov-position", panel: "position", title: "历史统计位置", column: "6 / span 4", row: "2" },
   { key: "ov-diff", panel: "diff", title: "复盘日 vs 前一交易日", column: "10 / span 3", row: "2" },
-  { key: "ov-seal", panel: "seal", title: "首板封板时间曲线", column: "1 / span 5", row: "3" },
-  { key: "ov-lineage", panel: "lineage", title: "龙头谱系", column: "6 / span 4", row: "3" },
-  { key: "ov-shift", panel: "shift", title: "市场结构有没有移位", column: "10 / span 3", row: "3" },
+  { key: "ov-seal", panel: "seal", title: "首板封板时间曲线", column: "1 / span 4", row: "3" },
+  { key: "ov-lineage", panel: "lineage", title: "龙头谱系", column: "5 / span 4", row: "3" },
+  { key: "ov-shift", panel: "shift", title: "市场结构有没有移位", column: "9 / span 4", row: "3" },
 ];
 
 /** 注册表自检：重复 id、越界、同场景格子重叠、章节没有面板、总览指向不存在的面板。返回问题列表（空 = 没问题） */

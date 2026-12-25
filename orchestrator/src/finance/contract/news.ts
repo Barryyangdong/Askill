@@ -6,6 +6,8 @@ export interface FlashVersion { time:string;title:string;content:string;url:stri
 export interface FlashItem {
   captured_at?:string; revised_at?:string; original_time?:string; revision_count?:number;
   previous?:FlashVersion; original?:FlashVersion; related?:{id:string;source:string;url:string;time:string}[];
+  /** 正文出自并进来的哪一家(那家写得更长);没有就是 source 自己的 */
+  content_from?:string;
   id: string; source: string; also: string[]; time: string; title: string; content: string; url: string;
   important: boolean; src_themes: string[]; src_stocks: string[];
 }
@@ -42,9 +44,10 @@ export interface ThemePairing {
   /** 题材里最早一只的首次封板时间 HH:MM:SS */
   first_seal: string | null;
   members: { code: string; name: string; first_seal: string | null }[];
-  news: { id: string; time: string; title: string; source: string; url: string; via: "题材" | "个股" }[];
+  /** 首封之前、标题就写到这个题材(或点名了它今天涨停的票)的优先,没有才用正文里提到的;从早到晚,最多 5 条。quote = 标题开头没提到这个题材(按个股配的:没提到那只票)时,标题后半句或正文里提到它的那一句;页面拿它代替标题显示 */
+  news: { id: string; time: string; title: string; source: string; url: string; via: "题材" | "个股"; quote?: string }[];
   earliest: string | null;
-  /** 最早一条消息到题材首板隔了几分钟;消息在首板之后或不在当天 = null */
+  /** `news` 里最早一条比题材首封早几分钟(前一晚、周末的消息也算);在首封之后、没有消息或首封时间没取到 = null */
   lead_min: number | null;
 }
 export interface NewsReview {

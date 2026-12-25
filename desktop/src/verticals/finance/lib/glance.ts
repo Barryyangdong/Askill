@@ -6,8 +6,9 @@
  */
 import type { CalendarEvent } from "./calendar.ts";
 import type { DeskItem } from "../../../../../orchestrator/src/finance/contract/news.ts";
-import type { GateData, IntradayResult, WatchAlert, WatchView } from "../shortline/watchTypes.ts";
+import type { GateData, IntradayResult, LiveNameKind, LiveNames, WatchAlert, WatchView } from "../shortline/watchTypes.ts";
 import { nowReading } from "../shortline/todayReadings.ts";
+import { topBoardText } from "../shortline/nameLists.ts";
 import { feedbackTotals, liveFeedback } from "../shortline/liveFeedback.ts";
 
 export type GlanceStage = "pre" | "auction" | "live" | "closed" | "rest";
@@ -23,7 +24,11 @@ export function glanceStage(v: Pick<WatchView, "phase" | "trading_day"> | null |
   return "live";
 }
 
-export interface HeroCell { label: string; text: string; tone?: "up" | "down" }
+export interface HeroCell {
+  label: string; text: string; tone?: "up" | "down";
+  /** 点开看是哪几只：和盯盘页指标带同一份名单 */
+  names?: { kind: LiveNameKind; list: LiveNames; at: string | null };
+}
 export interface GlanceHero {
   /** 一句话：这一段最该知道的事 */
   sentence: string;
@@ -51,6 +56,11 @@ export interface HeroInput {
   gateDay: string | null;
   /** 上一个交易日收盘定稿的涨停池读数（近 5 日统计里那一天）：盘前、休市优先用它，和「这一周」对得上 */
   settled?: { date: string; limit_up: number | null; highest_board: number | null; broken_rate: number | null; settled?: boolean | null } | null;
+  /**
+   * 日历上的上一个交易日。交易日 00:00–09:15 题材读数带来的行情日就是今天、开仓读数还没有（gate 是空的），
+   * 光靠 gateDay 认不出上一个交易日，首屏会是四个「—」；这时按它对上 settled。
+   */
+  prevDay?: string | null;
 }
 
 const median = (xs: number[]): number | null => {
@@ -84,18 +94,25 @@ export function auctionNow(v: WatchView | null): GlanceHero | null {
 }
 
 /** 首屏：一句话 + 三四个读数。都是盯盘那几份读数里取的，取不到写「—」并在句子里说清楚 */
-export function glanceHero({ stage, v, r, gate, gateDay, settled }: HeroInput): GlanceHero {
+export function glanceHero({ stage, v, r, gate, gateDay, settled, prevDay }: HeroInput): GlanceHero {
   const today = v?.date ?? null;
   const b = gate?.breadth ?? null;
   const prev = gate?.prev_limit_up ?? null;
-  // 全市场家数：此刻的盘中情绪或更新的时点快照（中途启动、当天还没快照时也有）
-  const live = nowReading(v, r).live;
-  const highest = fin(live?.highest_board) ? `${live!.highest_board} 板` : "—";
+  // 全市场家数：此刻的盘中情绪或更新的时点快照（中途启动、当天还没快照时也有），和盯盘页指标带同一个数（东财涨停、跌停池，不含 ST）。
+  // 开仓读数里的家数按全市场报价数、跌停含 ST，只在上面那份没取到时垫着：
+  // 2026-12-25 10:46 同一分钟，盯盘页写跌停 26、这里写 43，多出来的全是 ST
+  const now = nowReading(v, r), live = now.live;
+  const limitUp = count(live?.limit_up ?? b?.limit_up), limitDown = count(live?.limit_down ?? b?.limit_down);
+  const top = topBoardText(now.names?.consec, live?.highest_board);
+  const highest = fin(live?.highest_board) ? `${live!.highest_board} 板${top && `（${top}）`}` : "—";
+  const downNames = now.names?.limit_down;
+  // 昨日涨停股今天的中位涨幅：盘中、收盘后和盯盘页同一份逐只报价；盘前、休市看的是上一个交易日，取那天的开仓读数
+  const prevMedian = (stage === "live" || stage === "closed" ? now.median : null) ?? prev?.median_pct ?? null;
   const marketCells: HeroCell[] = [
-    { label: "涨停", text: count(b?.limit_up ?? live?.limit_up), tone: "up" },
-    { label: "跌停", text: count(b?.limit_down ?? live?.limit_down), tone: "down" },
+    { label: "涨停", text: limitUp, tone: "up" },
+    { label: "跌停", text: limitDown, tone: "down", ...(downNames?.rows.length ? { names: { kind: "limit_down" as const, list: downNames, at: now.at ?? null } } : {}) },
     { label: "情绪指数", text: moodText(gate) },
-    { label: "昨涨停今天", text: signed(prev?.avg_pct), tone: tone(prev?.avg_pct) },
+    { label: "昨涨停中位", text: signed(prevMedian), tone: tone(prevMedian) },
   ];
   const otherDay = gateDay && today && gateDay !== today ? gateDay : null;
 
@@ -123,23 +140,24 @@ export function glanceHero({ stage, v, r, gate, gateDay, settled }: HeroInput): 
   // 盘前、休市看上一个交易日：涨停家数、最高板、炸板率用收盘定稿的涨停池（和复盘、「这一周」同一个数）。
   // 有定稿时不写跌停：开仓读数里的跌停是按报价数的，和收盘摘要里东财跌停池的家数对不上
 
-  const lastDay = otherDay ?? (stage === "rest" ? gateDay : null);
+  const lastDay = otherDay ?? (stage === "rest" ? gateDay : stage === "pre" ? prevDay ?? null : null);
   const fixed = settled && lastDay && settled.date === lastDay ? settled : null;
   const lastCells: HeroCell[] = [
     { label: "涨停", text: count(fixed ? fixed.limit_up : b?.limit_up), tone: "up" },
     ...(fixed ? [] : [{ label: "跌停", text: count(b?.limit_down), tone: "down" as const }]),
     ...(fixed ? [{ label: "最高板", text: fin(fixed.highest_board) ? `${fixed.highest_board} 板` : "—" }, { label: "炸板率", text: pct(fixed.broken_rate) }] : []),
-    marketCells[2]!,
-    marketCells[3]!,
+    // 有定稿读数、开仓读数却没有（交易日开盘前）时，不再摆两个「—」
+    ...(gate || !fixed ? [marketCells[2]!, marketCells[3]!] : []),
   ];
   const lastUp = count(fixed ? fixed.limit_up : b?.limit_up);
 
   if (stage === "pre") {
-    const n = r?.checks.items.length ?? null;
+    const n = r?.checks?.items.length ?? null;
     const parts = [`盘前 ${v?.clock?.slice(0, 5) ?? ""}`.trim()];
-    if (otherDay) parts.push(`上个交易日 ${otherDay}：涨停 ${lastUp}，情绪 ${moodText(gate)}`);
+    const shown = otherDay ?? (fixed ? lastDay : null);
+    if (shown) parts.push(`上个交易日 ${shown}：涨停 ${lastUp}${gate ? `，情绪 ${moodText(gate)}` : fixed ? `，最高 ${fin(fixed.highest_board) ? `${fixed.highest_board} 板` : "—"}，炸板率 ${pct(fixed.broken_rate)}` : ""}`);
     parts.push(n === null ? "验证条件还没读到" : n ? `今天要验证 ${n} 条` : "昨晚没写验证条件");
-    return { sentence: parts.join(" · "), dateNote: otherDay, cells: lastCells };
+    return { sentence: parts.join(" · "), dateNote: shown, cells: lastCells };
   }
 
   if (stage === "rest") {
@@ -153,8 +171,11 @@ export function glanceHero({ stage, v, r, gate, gateDay, settled }: HeroInput): 
   }
 
   // 盘中、收盘后
-  const verdict = gate?.read.verdict_label || null;
-  const tail = [`情绪 ${moodText(gate)}`, ...(verdict ? [`开仓判定「${verdict}」`] : [])];
+  const read = gate?.read;
+  // 命中绝对规则的，把命中的那条写出来：只写「绝对规则触发」看不出是为什么
+  const hit = read?.blocked ? (read.rules ?? []).filter(x => x.hit).map(x => x.label) : [];
+  const why = hit.length ? `（${hit[0]}${hit.length > 1 ? ` 等 ${hit.length} 条` : ""}）` : "";
+  const tail = [`情绪 ${moodText(gate)}`, ...(read?.verdict_label ? [`开仓判定「${read.verdict_label}」${why}`] : [])];
   // 收盘后涨停池定稿了(约 15:30):涨停、最高板、炸板率用定稿的数,和复盘盘面、「这一周」同一个数。
   // 不写跌停和 1进2:开仓读数里的家数按报价数(含 ST 等),盘中情绪那份是东财实时池,都和定稿的口径对不上
   const closedFixed = stage === "closed" && settled && today && settled.date === today && settled.settled !== false ? settled : null;
@@ -172,11 +193,12 @@ export function glanceHero({ stage, v, r, gate, gateDay, settled }: HeroInput): 
       ],
     };
   }
-  const head = stage === "closed" ? "收盘" : `盘中 ${v?.clock?.slice(0, 5) ?? ""}`.trim();
-  const facts = [`涨停 ${count(b?.limit_up ?? live?.limit_up)}`, `跌停 ${count(b?.limit_down ?? live?.limit_down)}`];
+  const head = stage === "closed" ? "收盘" : v?.phase === "lunch" ? "上午收盘" : `盘中 ${v?.clock?.slice(0, 5) ?? ""}`.trim();
+  const facts = [`涨停 ${limitUp}`, `跌停 ${limitDown}`];
   if (highest !== "—") facts.push(`最高 ${highest}`);
   return {
-    sentence: `${head} · ${facts.join("，")} · ${tail.join("，")}`,
+    // 源站停住、或者手上只有更早的时点快照：写明这几个数是几点的，不当成此刻
+    sentence: `${head} · ${facts.join("，")}${now.stale ? `（${now.label}）` : ""} · ${tail.join("，")}`,
     dateNote: otherDay,
     cells: [
       ...marketCells.slice(0, 2),
@@ -205,10 +227,18 @@ export interface MineRow {
 
 /**
  * 把我的票的盘中异动、点名它们的快讯、它们的公告合成一条流，新的在前。
+ * - 异动一只票只占一行；公告一只票一天只占一行（写最要紧的那份）；快讯逐条列
  * - 自选、持仓都算「我的票」；隐私模式下只在持仓里、不在自选里的不列（和盯盘同一条规矩）
  * - since：只要这一刻之后的（盘前看「上一个交易日收盘以后」）
  */
 const KIND_ORDER: Record<MineRow["kind"], number> = { 异动: 0, 快讯: 1, 公告: 2 };
+
+/** 同一天好几份公告时先写哪一份：按标题里的事由从要紧到一般排，都没碰上就写第一份。重组复牌那天一次能发十几份，多半是「符合某某规定的说明」 */
+const FILING_FIRST = [/复牌|停牌(?!前)/, /立案|处罚|退市/, /业绩|快报/, /减持|增持|回购/, /预案|重组|收购/, /中标|重大合同/, /风险提示|异常波动/];
+const filingRank = (title: string) => {
+  const at = /说明$|意见(?:书)?$|决议公告$/.test(title) ? -1 : FILING_FIRST.findIndex(r => r.test(title));
+  return at < 0 ? FILING_FIRST.length : at;
+};
 
 export function mineStream(input: {
   day: string; alerts: WatchAlert[]; news: DeskItem[]; filings: MineFiling[];
@@ -217,18 +247,31 @@ export function mineStream(input: {
   const { day, watch, held, hide } = input;
   const mine = (code: string) => watch.has(code) || (!hide && held.has(code));
   const rows: MineRow[] = [];
+  // 异动一只票一行：写最近那条，后面带今天一共几条。逐条列会把整页刷满（活跃的票一天二三十条），全部的在盯盘页「盘中异动」
+  const last = new Map<string, { a: WatchAlert; n: number }>();
   for (const a of input.alerts) {
     if (!mine(a.code)) continue;
-    rows.push({ at: `${day} ${a.ts.slice(0, 5)}`, kind: "异动", code: a.code, name: a.name, text: a.msg || `${a.kind}${fin(a.pct) ? ` ${signed(a.pct)}` : ""}`, url: null, held: held.has(a.code) });
+    const had = last.get(a.code);
+    last.set(a.code, { a: had && had.a.ts >= a.ts ? had.a : a, n: (had?.n ?? 0) + 1 });
+  }
+  for (const { a, n } of last.values()) {
+    const text = (a.msg || `${a.kind}${fin(a.pct) ? ` ${signed(a.pct)}` : ""}`) + (n > 1 ? ` · 今天 ${n} 条` : "");
+    rows.push({ at: `${day} ${a.ts.slice(0, 5)}`, kind: "异动", code: a.code, name: a.name, text, url: null, held: held.has(a.code) });
   }
   for (const it of input.news) {
     const hit = it.stocks.find((s) => mine(s.code));
     if (!hit) continue;
     rows.push({ at: it.time.slice(0, 16), kind: "快讯", code: hit.code, name: hit.name, text: it.title, url: it.url || null, held: held.has(hit.code) });
   }
+  const filed = new Map<string, MineFiling[]>();
   for (const f of input.filings) {
     if (!mine(f.code)) continue;
-    rows.push({ at: `${f.date.slice(0, 10)} 00:00`, kind: "公告", code: f.code, name: f.name, text: f.title, url: f.url || null, held: held.has(f.code) });
+    const k = `${f.code}|${f.date.slice(0, 10)}`, had = filed.get(k) ?? [];
+    if (!had.some((x) => x.title === f.title)) filed.set(k, [...had, f]);
+  }
+  for (const list of filed.values()) {
+    const f = list.reduce((best, x) => filingRank(x.title) < filingRank(best.title) ? x : best);
+    rows.push({ at: `${f.date.slice(0, 10)} 00:00`, kind: "公告", code: f.code, name: f.name, text: f.title + (list.length > 1 ? ` · 同日 ${list.length} 份` : ""), url: f.url || null, held: held.has(f.code) });
   }
   const seen = new Set<string>();
   return rows

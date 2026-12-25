@@ -52,7 +52,11 @@ const fin = (x: number | null | undefined): x is number => typeof x === "number"
 const fmtPx = (x: number) => (Math.abs(x) < 10 ? x.toFixed(3) : x.toFixed(2));
 const fmtMoney = (x: number | null | undefined, signed = false) =>
   formatNum(x, { scale: "auto", digits: fin(x) && Math.abs(x) >= 1e8 ? 2 : 0, signed });
-const fmtPct = (x: number) => `${x > 0 ? "+" : ""}${(x * 100).toFixed(2)}%`;
+/** 四舍五入后是 0 的写「0.00%」：昨收那条线的刻度是算出来的，会差一点点，不能写成「-0.00%」 */
+const fmtPct = (x: number) => {
+  const v = Math.abs(x) < 5e-5 ? 0 : x;
+  return `${v > 0 ? "+" : ""}${(v * 100).toFixed(2)}%`;
+};
 
 /** 分时图纵轴半幅可取的涨跌幅档 */
 const NICE_HALF = [0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.1, 0.12, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.8, 1];
@@ -97,7 +101,8 @@ export function minuteOption(data: StockMinute, t: MinuteChartTokens, opts: { co
     ].join("");
   };
 
-  const xBase = { type: "category", data: SLOTS, boundaryGap: false, axisTick: { show: false }, axisLine: { lineStyle: { color: t.line } }, splitLine: { show: false } };
+  // containShape 关掉：不然画柱子的那块会往里收半根柱子，又和上面的价格线错开
+  const xBase = { type: "category", data: SLOTS, boundaryGap: false, containShape: false, axisTick: { show: false }, axisLine: { lineStyle: { color: t.line } }, splitLine: { show: false } };
   const tickLabel = {
     ...axisLabel,
     interval: (_: number, v: string) => AXIS_TICKS.has(v),
@@ -142,8 +147,9 @@ export function minuteOption(data: StockMinute, t: MinuteChartTokens, opts: { co
       backgroundColor: t.bg2, borderColor: t.lineStrong, textStyle: { color: t.text1, fontSize: 12 },
     },
     grid: (() => {
-      // 抽屉里窄：两边轴字留 44 / 52，上下贴边
-      const side = opts.compact ? { left: 44, right: 52 } : { left: 56, right: 56 };
+      // 上下两块用同一组固定边距，按最长的刻度字留（「-3,000万」「+12.00%」；翻倍的新股是「+100.00%」）。
+      // 主题默认按各自的刻度字让位（containLabel），两块会缩得不一样宽，价格线就对不上下面的时间
+      const side = { left: 62, right: priceRange && prev && priceRange.max / prev > 1.99 ? 70 : 62, containLabel: false };
       return hasNet
         ? [{ ...side, top: 8, height: opts.compact ? "64%" : "60%" }, { ...side, top: opts.compact ? "76%" : "70%", height: opts.compact ? "16%" : "24%" }]
         : [{ ...side, top: 8, bottom: 24 }];

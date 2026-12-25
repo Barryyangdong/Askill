@@ -539,3 +539,24 @@ def test_close_only_callers_skip_the_unadjusted_fetch(tmp_path, monkeypatch):
     assert len(seen) == 1 and "raw_open" not in df.columns
     src = (pathlib.Path(__file__).resolve().parents[1] / "scenario_replay.py").read_text()
     assert "limit_prices=False" in src, "持仓回放只要收盘价"
+
+
+def test_fetch_here_says_the_same_thing_as_a_separate_process(monkeypatch, tmp_path):
+    """在本进程里取：成功给信封；失败、取不全的报错和另起进程取的一字不差。"""
+    import subprocess as sp
+    from backtest import loader
+    monkeypatch.syspath_prepend(str(loader.FETCH_SCRIPT.parent))
+    import fetch_endpoint
+    for env, code in (({"status": "ok", "note": "x"}, 0),
+                      ({"status": "failed", "errors": [{"error": "源站超时"}, {"error": "备源也没有"}]}, 3),
+                      ({"status": "partial", "errors": []}, 2)):
+        monkeypatch.setattr(fetch_endpoint, "run_request", lambda *a, _env=env, **k: _env)
+        monkeypatch.setattr(loader.subprocess, "run", lambda *a, _env=env, _c=code, **k: sp.CompletedProcess(a, _c, json.dumps(_env, ensure_ascii=False), ""))
+        got = []
+        for run in (lambda: loader.fetch_here("tx_kline", "600519", {}, tmp_path), lambda: loader._run_fetch("tx_kline", "600519", {}, tmp_path, sys.executable, 3)):
+            try:
+                got.append(run())
+            except loader.LoaderError as exc:
+                got.append(str(exc))
+        assert got[0] == got[1], got
+        assert (got[0] == env) == (code == 0)

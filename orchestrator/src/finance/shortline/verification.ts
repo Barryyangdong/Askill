@@ -5,7 +5,7 @@
  * 这不是"明天买什么":只收市场层面读数,不涉及个股、点位或买卖时机。
  * 条件存在用户自有台账的 `verification` 种类里(一条一个读数):跟着数据根走,agent 也读得到。
  * 读数:六项来自每天一次的 `cn_shortline_daily`(和情绪历史共用同一份缓存);
- *   头部题材集中度、全市场跌停家数来自 `cn_shortline_facts`,这两项没有历史序列,不给基准发生率(VA 同)。
+ *   头部行业集中度(涨停最多的东财行业 ÷ 全部涨停)、全市场跌停家数来自 `cn_shortline_facts`,这两项没有历史序列,不给基准发生率(VA 同)。
  * 相对 VA 的改动:
  * - 下一场 09:15 开盘竞价以后才写或改的条件标「事后」:照样对账,不计入战绩。VA 不查,事后补写会把命中率刷高。
  * - 下一场还没收盘时的对账标「暂定」,也不计入战绩。
@@ -22,11 +22,12 @@
 import type { LedgerRecord } from "../../ledger.ts";
 import { localClock } from "../../notify.ts";
 import { ServiceError, fetchEndpoint, ledgerCheck, ledgerList, ledgerReplace, type ServiceContext } from "../../service.ts";
-import { klineBars } from "../abnormal.ts";
-import { calendarFromEnvelope } from "../session.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
-import { DAYS_MAX, consistencyFor, emPoolsSaved, dailySeries, noteOf, retentionFloor, roundTo, validDate, type DayRow, fetchPastDay } from "./history.ts";
+import { isFetching } from "../hand_fetch.ts";
+import { DAYS_MAX, consistencyFor, emPoolsSaved, fetchingNote, dailySeries, noteOf, retentionFloor, roundTo, validDate, type DayRow, fetchPastDay } from "./history.ts";
 import { archived, forDay } from "../review_archive.ts";
+import { fetchTodayCalendar } from "./intraday.ts";
+import { indexDays } from "./index_days.ts";
 import { DIRECTIONS, DIRECTION_LABELS, VERIFY_METRICS, type Direction, type VerifyMetric } from "./verify_metrics.ts";
 
 export const LEDGER_KIND = "verification";
@@ -43,8 +44,7 @@ export const REASON_MAX = 200;
 /** 下一场从几点起算「已经开始」:集合竞价 09:15 起盘面就在给信息了 */
 export const CUTOFF_HM = "09:15";
 const CONCURRENCY = 3;
-const KLINE_MAX_AGE_MS = 5 * 60 * 1000;
-export const VERIFY_SOURCE = "东财涨停 / 炸板 / 昨日涨停池(每天一次 cn_shortline_daily;题材集中度、全市场跌停另取 cn_shortline_facts)";
+export const VERIFY_SOURCE = "东财涨停 / 炸板 / 昨日涨停池(每天一次 cn_shortline_daily;行业集中度、全市场跌停另取 cn_shortline_facts)";
 
 const BY_KEY = new Map(VERIFY_METRICS.map((m) => [m.key, m]));
 const isWeekday = (d: string) => { const w = new Date(`${d}T00:00:00Z`).getUTCDay(); return w !== 0 && w !== 6; };
@@ -55,18 +55,9 @@ const firstWeekdayAfter = (d: string) => {
   return t.toISOString().slice(0, 10);
 };
 
-/** 今天开不开市(交易所日历);取不到 → null。只认日期对得上今天的结果 */
-async function todayIsTradingDay(ctx: ServiceContext, today: string, signal: AbortSignal): Promise<boolean | null> {
-  try {
-    const r = await fetchEndpoint(ctx, { endpoint: "fetch_trade_calendar", symbol: "300308", consistency: { mode: "prefer_cache", max_age_ms: KLINE_MAX_AGE_MS }, signal });
-    const env = r.envelope as { status?: unknown; evidence?: { field?: string; value?: unknown; period?: string }[] };
-    if (env.status === "failed" || (env.evidence ?? []).find((e) => e.field === "is_today_trading_day")?.period !== today) return null;
-    return calendarFromEnvelope(env)?.is_today_trading_day ?? null;
-  } catch (e) {
-    if (signal.aborted) throw e;
-    return null;
-  }
-}
+/** 今天开不开市(交易所日历,全站共用当天那份);取不到 → null */
+export const todayIsTradingDay = async (ctx: ServiceContext, today: string, signal: AbortSignal): Promise<boolean | null> =>
+  (await fetchTodayCalendar(ctx, today, fetchEndpoint, signal))?.is_today_trading_day ?? null;
 const isDirection = (v: unknown): v is Direction => typeof v === "string" && (DIRECTIONS as string[]).includes(v);
 
 export type MetricValues = Record<string, number | null>;
@@ -133,6 +124,8 @@ export interface VerifyResult {
   date: string;
   metrics: Omit<VerifyMetric, "reading" | "facts_field">[];
   directions: { key: Direction; label: string }[];
+  /** 每个读数这一天是多少、三个方向历史上各多常见:写新条件、还没保存时就看得到。这天没取的读数 base_value 是 null */
+  readings: { metric: string; base_value: number | null; baselines: Record<Direction, ReturnType<typeof withBaseline>> }[];
   /** 前一晚写的条件,用这一天的读数对账 */
   check: Check;
   /**
@@ -342,7 +335,7 @@ export async function shortlineVerify(ctx: ServiceContext, query: Record<string,
     if (i + 1 < series.length) need.add(series[i + 1]!.date);
   });
   const oldest = retentionFloor(now);
-  const factsNotes: string[] = [];
+  const factsNotes: string[] = [], factsFetching: string[] = [];
   const factsList = await pool([...need].sort(), CONCURRENCY, async (d) => {
     try {
       const r = await fetchPastDay(ctx, "cn_shortline_facts", d, consistencyFor(d, oldest, refresh && d === date, d < oldest && emPoolsSaved(ctx, d)), signal, now);
@@ -350,11 +343,14 @@ export async function shortlineVerify(ctx: ServiceContext, query: Record<string,
       return [d, factsValuesOf(r.envelope)] as const;
     } catch (e) {
       if (signal.aborted) throw e;
+      if (isFetching(e)) { factsFetching.push(d); return [d, undefined] as const; }
       factsNotes.push(`${d}:${noteOf(e)}`);
       return [d, undefined] as const;
     }
   });
-  if (factsNotes.length) gaps.push(`题材集中度 / 全市场跌停没取到(${factsNotes.sort().join(";")}),相关条件判不了`);
+  if (factsNotes.length) gaps.push(`行业集中度 / 全市场跌停没取到(${factsNotes.sort().join(";")}),相关条件判不了`);
+  const filling = fetchingNote(factsFetching, "行业集中度 / 全市场跌停");
+  if (filling) gaps.push(filling);
   const facts = new Map(factsList);
   const values = series.map((s) => metricValues(s, facts.get(s.date)));
 
@@ -403,6 +399,11 @@ export async function shortlineVerify(ctx: ServiceContext, query: Record<string,
     date,
     metrics: VERIFY_METRICS.map(({ reading: _r, facts_field: _f, ...m }) => m),
     directions: DIRECTIONS.map((key) => ({ key, label: DIRECTION_LABELS[key] })),
+    readings: VERIFY_METRICS.map((m) => {
+      const b = planBaseline(m.key);
+      return { metric: m.key, base_value: values[last]?.[m.key] ?? null,
+        baselines: { up: withBaseline(b, "up", m), down: withBaseline(b, "down", m), flat: withBaseline(b, "flat", m) } };
+    }),
     check,
     plan: { date, items: plan, ...lock },
     track: { from: series[0]!.date, to: date, summary: summarize(counted), days, excluded_late: excludedLate, excluded_provisional: excludedProvisional },
@@ -413,17 +414,12 @@ export async function shortlineVerify(ctx: ServiceContext, query: Record<string,
 }
 
 /**
- * date 之后的下一场:日 K 里 date 之后的第一根;日 K 里还没有(今天这根要开盘后才有,读的又是 5 分钟缓存)而今天开市,就是今天。
+ * date 之后的下一场:日 K 里 date 之后的第一根;日 K 里还没有(今天这根要开盘后才有,清单几分钟才看一次)而今天开市,就是今天。
  * 写条件和页面上的「已锁定」用同一个判断。取不到就是 undefined(说不准)。
  */
 async function nextSession(ctx: ServiceContext, date: string, today: string, signal: AbortSignal): Promise<{ bars: string[]; next: string | undefined; todayOpen: boolean | null }> {
-  let bars: string[] = [];
-  try {
-    const k = await fetchEndpoint(ctx, { endpoint: "tx_kline", symbol: "sh000002", args: { count: 100 }, consistency: { mode: "prefer_cache", max_age_ms: KLINE_MAX_AGE_MS }, signal });
-    bars = klineBars(ctx, k.envelope, k.out_dir).map((b) => b.date);
-  } catch (e) {
-    if (signal.aborted) throw e;
-  }
+  // 后台常备的交易日清单(index_days.ts);一份都没有 = 空
+  const bars = await indexDays(ctx, today, signal);
   let next = bars.find((d) => d > date);
   // 今天的日 K 开盘后才有:今天要不要算问日历(工作日也可能休市,比如国庆)
   const askToday = isWeekday(today) && (date === today || (!next && date < today));
@@ -435,7 +431,7 @@ async function nextSession(ctx: ServiceContext, date: string, today: string, sig
 /**
  * 写条件:`{ action: "save", date, items: [{ metric, direction, reason? }] }`,整晚一起替换(给空数组 = 清掉这晚的)。
  * 下一场开盘竞价后就不收了 —— 看过盘再写的「判断」不算数。
- * 下一场:日 K 里 date 之后的第一根;日 K 里还没有(今天这根要开盘后才有,读的又是 5 分钟缓存)而今天开市,就是今天。
+ * 下一场:日 K 里 date 之后的第一根;日 K 里还没有(今天这根要开盘后才有,清单几分钟才看一次)而今天开市,就是今天。
  * 日 K 和日历都取不到时,新写和改写放行(对账时按写下时间照样标「事后」),但**删除**不放行 ——
  * 删掉的条件不留痕迹,会直接从战绩里消失(审计 2026-10-11 Opus 范围 2 第 2 条)。
  */
@@ -491,7 +487,7 @@ export async function shortlineVerifyAct(ctx: ServiceContext, body: Record<strin
       kind: LEDGER_KIND, match: (r) => r.date === date && r.metric === item.metric,
       records: (sameMetric) => {
         if (sameMetric.some(record => record.direction !== item.direction)) {
-          throw new ServiceError("bad_request", "次日验证已有这个读数的其他方向，可在次日验证中核对。");
+          throw new ServiceError("bad_request", "明日验证里已有这个读数的其他方向，可到明日验证里核对。");
         }
         return sameMetric.length ? sameMetric : [item];
       },

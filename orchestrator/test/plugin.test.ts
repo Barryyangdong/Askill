@@ -104,6 +104,7 @@ test("selfTestCalc 的 args 要真的校验(它一度只写在错误文案里)",
 test("函数插槽必须是函数;standardColumnsStage 必须是已声明的阶段", () => {
   rejects(plugin({ quoteDecision: undefined as never }), /quoteDecision 必须是函数/);
   rejects(plugin({ baselinePeriod: undefined as never }), /baselinePeriod 必须是函数/);
+  rejects(plugin({ readLedgerRecord: "x" } as never), /readLedgerRecord 必须是函数/);
   rejects(plugin({ standardColumnsStage: "nosuchstage" }), /standardColumnsStage[\s\S]*不是已声明的阶段/);
 });
 

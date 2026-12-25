@@ -85,4 +85,5 @@ test("纵轴半幅取整到常用涨跌幅档：涨停票是 ±12%，左右刻�
   assert.ok(Math.abs(py.max - 11.2) < 1e-9 && Math.abs(py.min - 8.8) < 1e-9);
   assert.ok(Math.abs(py.interval - 0.6) < 1e-9, "价格轴 4 格");
   assert.ok(Math.abs(pct.interval - 0.06) < 1e-9, "涨跌幅轴 4 格，和价格轴同一组网格");
+  assert.deepEqual([-0.12, -1e-17, 1e-17, 0.12].map(pct.axisLabel.formatter), ["-12.00%", "0.00%", "0.00%", "+12.00%"], "昨收那条线不写正负号");
 });

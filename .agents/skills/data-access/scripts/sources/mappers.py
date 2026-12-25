@@ -679,6 +679,9 @@ def em_market_breadth_map(result: dict, ctx: dict) -> dict:
         return empty("涨跌分布与三所家数都没取到")
     extra = {"date": day, "bucket_total": sum(b["count"] for b in buckets),
              "distribution_date": result.get("distribution_date"), "exchange_close_dates": {x["market"]: x.get("source_close_date") for x in exchanges}}
+    if buckets:
+        # 分布数的是哪些票:通达信盘后包 = 全部 A 股(含 ST),和三所家数同一范围;东财的分布接口不含 ST
+        extra["distribution_scope"] = "all" if all(b.get("source") == "tdx" for b in buckets) else "ex_st"
     if (result or {}).get("fallback_note"):
         extra["fallback_notes"] = [result["fallback_note"]]   # 用了候补:页面「更新时间」那里写明(取数路由表第 2 条)
     if missing and buckets and (result or {}).get("not_yet"):
@@ -769,11 +772,15 @@ def em_market_trend_map(result: dict, ctx: dict) -> dict:
         is_amount = "+" in str(f.get("code") or "")
         missing.append({"field": "market_amount_total" if is_amount else "index_close", "period": "", "reason": f"{f.get('name')}({f.get('code')}) 没取到:{f.get('error')}"})
     if not amounts and not any(m["field"] == "market_amount_total" for m in missing):
-        missing.append({"field": "market_amount_total", "period": "", "reason": "两市成交额历史没取到(东财和 baostock 都没回)"})
+        missing.append({"field": "market_amount_total", "period": "", "reason": "两市成交额历史没取到(几个来源都没回)"})
+    # 指数已经是最新一天、成交额还停在前面:量比、均值都是旧的那天的,不能当成齐的
+    index_day = max((str(r["date"])[:10] for it in (result or {}).get("indices") or [] for r in it.get("rows") or []), default="")
+    if amounts and str(amounts[-1]["date"])[:10] < index_day:
+        missing.append({"field": "market_amount_total", "period": index_day, "reason": f"两市成交额截到 {str(amounts[-1]['date'])[:10]},{index_day} 的还没取到"})
     if not evs:
         return empty("主要指数日线一条都没取到")
     notes = [n for n in (result or {}).get("fallback_notes") or [] if isinstance(n, str) and n]
-    # 用了候补(某条指数腾讯没取到改新浪、成交额东财没取到改 baostock 等):页面「更新时间」那里写明(取数路由表第 2 条)
+    # 用了候补(某条指数腾讯没取到改新浪、成交额东财没取到改腾讯等):页面「更新时间」那里写明(取数路由表第 2 条)
     return out(evs, missing=missing, status="partial" if missing else None, extra={"fallback_notes": notes} if notes else None)
 
 

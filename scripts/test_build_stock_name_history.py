@@ -1,8 +1,11 @@
 """build_stock_name_history 的小样本测试：不联网，只测把原始记录排成起止日期的逻辑。"""
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_stock_name_history as b  # noqa: E402
@@ -41,3 +44,35 @@ def test_sse_chain_uses_reform_end_and_bulletin_dates():
     names = mrs.Names({"codes": {"600873": {"listed": "1995-02-17", "delisted": None, "names": spans}}})
     assert names.name_on("600873", "2010-01-08") == ("五洲明珠", "exact")
     assert names.name_on("600873", "2015-01-08")[1] == "unknown"  # 梅花集团何时改成梅花生物没有日期
+
+
+GONGXIN = ["工大高新", "S工大新", "工大高新", "*ST工新", "工大高新", "*ST工新", "工大高新", "*ST工新", "退市工新"]
+
+
+def test_lifting_the_warning_is_not_the_step_into_delisting():
+    """换成退市简称那一步，只认写明退市整理期的公告：原来摘帽公告配到了这里，表里写成 2010 年就叫退市工新。"""
+    lifted = {"date": "2010-06-30", "title": "*ST工新关于撤销退市风险警示及其他特别处理和变更股票简称的公告"}
+    entered = {"date": "2021-03-06", "title": "*ST工新关于公司股票进入退市整理期交易及证券简称变更的公告"}
+    assert 7 not in b.sse_boundaries(GONGXIN, [lifted])
+    assert b.sse_boundaries(GONGXIN, [lifted, entered])[7] == ("2021-03-06", True)
+
+
+def test_dates_read_from_the_notices_replace_the_title_match():
+    guessed = {0: ("2006-05-08", True), 5: ("2010-06-30", True), 6: ("2010-06-30", True)}
+    boundary = b.checked_boundaries("600701", GONGXIN, guessed)
+    assert boundary[0] == ("2006-05-08", True) and 1 not in boundary                      # 没核对过的那几步照旧
+    assert [boundary[i] for i in range(2, 8)] == [(day, False) for _, day in b.CHECKED["600701"]]
+    names = mrs.Names({"codes": {"600701": {"listed": "1996-05-28", "delisted": "2021-05-06",
+                                            "names": b.undated_spans("1996-05-28", "2021-05-06", GONGXIN, boundary)}}})
+    assert [names.name_on("600701", day) for day in ("2017-02-13", "2017-02-14", "2021-03-12", "2021-03-15")] == [
+        ("*ST工新", "exact"), ("工大高新", "exact"), ("*ST工新", "exact"), ("退市工新", "exact")]
+    assert b.checked_boundaries("600519", ["贵州茅台"], {}) == {}
+    with pytest.raises(ValueError, match="600701 的简称顺序变了"):
+        b.checked_boundaries("600701", [*GONGXIN, "工新5"], guessed)
+
+
+def test_the_committed_table_has_the_checked_dates():
+    table = json.loads(b.OUT.read_text(encoding="utf-8"))["codes"]
+    for code, rows in b.CHECKED.items():
+        spans = table[code]["names"][-len(rows):]
+        assert [(s["name"], s["from"]) for s in spans] == rows and not any(s.get("approx") for s in spans)

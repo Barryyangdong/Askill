@@ -45,25 +45,21 @@ ALLOWED: Dict[str, Callable[..., dict]] = {
 }
 
 
-def _fail(msg: str, **extra: object) -> None:
-    print(json.dumps({"ok": False, "error": msg, **extra}, ensure_ascii=False))
+def _fail(msg: str, **extra: object) -> dict:
     # A valid JSON failure is a tool business result, not a process crash.
+    return {"ok": False, "error": msg, **extra}
 
 
-def main() -> None:
-    # 中文 Windows 的管道默认 GBK，而结果里全是中文（见 stdio_utf8.py）
-    force_utf8_stdio()
+def handle(req: object) -> dict:
+    """一次请求 → 输出对象。命令行入口打成一行 JSON，常驻取数进程直接调。"""
+    out = _answer(req)
+    json.dumps(out, ensure_ascii=False, allow_nan=False)  # NaN / 无穷不是合法 JSON：在这里报错，不混进常驻进程的应答
+    return out
 
-    raw = sys.stdin.read()
-    try:
-        req = json.loads(raw) if raw.strip() else {}
-    except json.JSONDecodeError as exc:
-        _fail(f"入参不是合法 JSON:{exc}")
-        return
 
+def _answer(req: object) -> dict:
     if not isinstance(req, dict):
-        _fail("入参必须是对象")
-        return
+        return _fail("入参必须是对象")
 
     if req.get("catalog"):
         functions = {}
@@ -77,32 +73,38 @@ def main() -> None:
                     for p in inspect.signature(func).parameters.values()
                 ],
             }
-        print(json.dumps({"ok": True, "catalog": sorted(ALLOWED), "functions": functions,
-                          "request_shape": {"fn": "<catalog name>", "args": {"<parameter name>": "<value>"}}},
-                         ensure_ascii=False, allow_nan=False))
-        return
+        return {"ok": True, "catalog": sorted(ALLOWED), "functions": functions,
+                "request_shape": {"fn": "<catalog name>", "args": {"<parameter name>": "<value>"}}}
 
     fn = str(req.get("fn") or "")
     if fn not in ALLOWED:
         # 🔴 认不出就报错，**不回落到任何默认函数** —— 悄悄算了别的，
         #    调用方拿到的会是一个看起来正常、其实答非所问的数字。
-        _fail(f"没有这个计算函数:{fn or '(空)'}", available=sorted(ALLOWED))
-        return
+        return _fail(f"没有这个计算函数:{fn or '(空)'}", available=sorted(ALLOWED))
 
     args = req.get("args")
     if not isinstance(args, dict):
-        _fail("args 必须是对象")
-        return
+        return _fail("args 必须是对象")
 
     try:
         result = ALLOWED[fn](**args)
     except TypeError as exc:  # 参数名 / 个数不对
-        _fail(f"{fn} 的参数不对:{exc}")
-        return
+        return _fail(f"{fn} 的参数不对:{exc}")
 
     # 附上确定性的 display（界面照抄它，不自己格式化 —— 否则四舍五入口径又会分叉）
     result = attach_display(result)
-    print(json.dumps({"ok": True, "fn": fn, "result": result}, ensure_ascii=False, allow_nan=False))
+    return {"ok": True, "fn": fn, "result": result}
+
+
+def main() -> None:
+    # 中文 Windows 的管道默认 GBK，而结果里全是中文（见 stdio_utf8.py）
+    force_utf8_stdio()
+    raw = sys.stdin.read()
+    try:
+        out = handle(json.loads(raw) if raw.strip() else {})
+    except json.JSONDecodeError as exc:
+        out = _fail(f"入参不是合法 JSON:{exc}")
+    print(json.dumps(out, ensure_ascii=False, allow_nan=False))
 
 
 if __name__ == "__main__":

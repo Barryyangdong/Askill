@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ClipboardCheck, History, Lock, PenLine, Plus, X } from "lucide-react";
 import { backend } from "@/lib/backend";
 import { cn } from "@/lib/utils";
+import { zhText } from "@/lib/zhText";
 import { Button } from "@/components/ui/Button";
 import { cleanReason } from "./api";
 import { Section } from "./FactsPanels";
@@ -15,6 +16,7 @@ import { rate, reading, safeArray } from "./format";
 import type { Check, Direction, ItemResult, PlanItem, ReadingKind, Summary, TrackDay, VerifyMetric, VerifyResult } from "./viewTypes";
 import { GapsAndSource } from "./ViewBits";
 import { fieldClass } from "../components/ui/Field";
+import { clearDraft, readDraft, writeDraft } from "../../../core/lib/draftStore";
 
 export const MAX_ITEMS = 8;
 export const REASON_MAX = 200;
@@ -46,29 +48,29 @@ function Verdict({ v }: { v: boolean | null }) {
 /** 汇总一句:分母只算判得了的;超额只在有基准的那批上算 */
 export function summaryText(s: Summary): string {
   if (!s.total) return "";
-  const parts = [`${s.total} 条里判得了 ${s.decided} 条,成立 ${s.hit} 条${s.rate != null ? `(命中率 ${rate(s.rate)})` : ""}`];
+  const parts = [`${s.total} 条里判得了 ${s.decided} 条，成立 ${s.hit} 条${s.rate != null ? `（命中率 ${rate(s.rate)}）` : ""}`];
   if (s.undecidable) parts.push(`${s.undecidable} 条读数没取到、判不了`);
   if (s.baseline_covered && s.expected_rate != null) {
-    parts.push(`有历史基准的 ${s.baseline_covered} 条:照历史常态随口猜能对 ${rate(s.expected_rate)}${s.edge != null ? `,实际${s.edge >= 0 ? "多" : "少"}对 ${Math.round(Math.abs(s.edge) * 100)} 个百分点` : ""}`);
+    parts.push(`有历史基准的 ${s.baseline_covered} 条：照历史常态随口猜能对 ${rate(s.expected_rate)}${s.edge != null ? `，实际${s.edge >= 0 ? "多" : "少"}对 ${Math.round(Math.abs(s.edge) * 100)} 个百分点` : ""}`);
   }
-  return parts.join(";");
+  return parts.join("；");
 }
 
 function Baseline({ x }: { x: Pick<ItemResult, "baseline" | "baseline_samples" | "baseline_reason" | "baseline_note"> }) {
-  if (x.baseline == null) return x.baseline_reason ? <p className="text-micro text-3">基准发生率算不出：{x.baseline_reason}</p> : null;
+  if (x.baseline == null) return x.baseline_reason ? <p className="text-micro text-3">基准发生率算不出：{zhText(x.baseline_reason)}</p> : null;
   return (
     <p className="text-micro text-muted-foreground">
-      这个方向历史上出现过 {rate(x.baseline)}({x.baseline_samples} 对可比日){x.baseline_note && <span className="text-warn"> · {x.baseline_note}</span>}
+      这个方向历史上出现过 {rate(x.baseline)}（{x.baseline_samples} 对可比日）{x.baseline_note && <span className="text-warn"> · {zhText(x.baseline_note)}</span>}
     </p>
   );
 }
 
 export function CheckView({ c }: { c: Check }) {
-  if (!c.available) return <Section icon={ClipboardCheck} title="上一晚写的条件，对上了吗" available={false} reason={c.reason}>{null}</Section>;
+  if (!c.available) return <Section icon={ClipboardCheck} title="昨天写的验证，对上了吗" available={false} reason={c.reason}>{null}</Section>;
   const results = safeArray<ItemResult>(c.results);
   return (
-    <Section icon={ClipboardCheck} title={`${c.set_date} ${results.some(r=>r.late)?"的条件":"晚写的条件"} → ${c.date} 对账`}
-      hint="读数按这两天收盘的值比；变动没超过噪声阈值算「持平」。">
+    <Section icon={ClipboardCheck} title={`昨天写的验证：${c.set_date.slice(5)} → ${c.date.slice(5)}`}
+      hint="前一个交易日复盘时写下的条件，用这两天收盘的读数对账；变动没超过噪声阈值算「持平」。">
       {c.provisional && <p role="status" className="mb-2 text-caption text-warn">{c.date} 还没收盘（或东财还没定稿）：结果是暂定的，不计入累计战绩。</p>}
       {results.length === 0 ? <p className="text-body text-3">{c.set_date} 那晚没写条件。</p> : (
         <div className="divide-y divide-line">
@@ -100,6 +102,34 @@ type Draft = { metric: string; direction: Direction; reason: string };
 const toDraft = (items: PlanItem[]): Draft[] => items.map((x) => ({ metric: x.metric, direction: x.direction, reason: x.reason ?? "" }));
 const sameDrafts = (a: Draft[], b: Draft[]) => JSON.stringify(a) === JSON.stringify(b);
 
+/**
+ * 后台重读回来的条件(next)和手上正在改的(mine)合成一份,base 是开始改的时候那一份:
+ * 自己动过的读数一律留自己的;没动过的跟着后台走(比如刚把 AI 建议加进来的那几条)。
+ */
+export function mergeDrafts(mine: Draft[], base: Draft[], next: Draft[]): Draft[] {
+  if (sameDrafts(mine, base)) return next;
+  const by = (list: Draft[]) => new Map(list.map((x) => [x.metric, x]));
+  const old = by(base), now = by(next), have = by(mine);
+  const kept = mine.flatMap((x) => {
+    const was = old.get(x.metric);
+    if (!was || !sameDrafts([was], [x])) return [x];
+    const fresh = now.get(x.metric);
+    return fresh ? [fresh] : [];
+  });
+  // 后台新多出来的;自己删掉的(base 里有、手上没有)不加回来
+  const added = next.filter((x) => !have.has(x.metric) && !old.has(x.metric));
+  return [...kept, ...added].slice(0, MAX_ITEMS);
+}
+
+/** 没保存的条件存在草稿里(core/lib/draftStore):换页、页面重开回来还在 */
+const draftKey = (date: string) => `verify-plan:${date}`;
+function loadDraft(date: string): { items: Draft[]; base: Draft[] } | null {
+  try {
+    const d = JSON.parse(readDraft(draftKey(date)) || "null") as { items?: unknown; base?: unknown } | null;
+    return d && Array.isArray(d.items) && Array.isArray(d.base) ? d as { items: Draft[]; base: Draft[] } : null;
+  } catch { return null; }
+}
+
 /** 下一场已经开盘竞价:这晚的条件只读,不给编辑框和保存 */
 function LockedPlan({ r, hint }: { r: VerifyResult; hint: string }) {
   const saved = safeArray<PlanItem>(r.plan?.items);
@@ -125,28 +155,46 @@ function LockedPlan({ r, hint }: { r: VerifyResult; hint: string }) {
   );
 }
 
-export function PlanEditor({ r, onSaved }: { r: VerifyResult; onSaved: () => void }) {
+const planHint = `自己写下的，明天才会想回来看对没对。一个读数一条，最多 ${MAX_ITEMS} 条；下一个交易日 09:15 开盘竞价以后就不能再写或改 —— 看过盘再写的判断不算数。`;
+
+export function PlanEditor({ r, onSaved, primary = false }: { r: VerifyResult; onSaved: () => void; primary?: boolean }) {
+  return r.plan?.locked ? <LockedPlan r={r} hint={planHint} /> : <PlanForm key={r.date} r={r} onSaved={onSaved} primary={primary} />;
+}
+
+/** primary:这一页的主操作就是写条件(/shortline/verify)时「保存」才用实底 */
+function PlanForm({ r, onSaved, primary }: { r: VerifyResult; onSaved: () => void; primary: boolean }) {
   const metrics = safeArray<VerifyMetric>(r.metrics);
   const directions = safeArray<{ key: Direction; label: string }>(r.directions);
   const saved = safeArray<PlanItem>(r.plan?.items);
-  const savedDrafts = toDraft(saved);
-  const [items, setItems] = useState<Draft[]>(savedDrafts);
+  const [{ items, base }, setPlan] = useState<{ items: Draft[]; base: Draft[] }>(() => {
+    const next = toDraft(saved), kept = loadDraft(r.date);
+    return { items: kept ? mergeDrafts(kept.items, kept.base, next) : next, base: next };
+  });
+  const setItems = (next: Draft[]) => setPlan((p) => ({ ...p, items: next }));
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  // 换日期 / 重读后以后端为准
-  useEffect(() => { setItems(toDraft(saved)); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [r]);
+  // 重读回来:没动过的跟着后台,正在改的不冲掉
+  useEffect(() => {
+    const next = toDraft(safeArray<PlanItem>(r.plan?.items));
+    setPlan((p) => ({ items: mergeDrafts(p.items, p.base, next), base: next }));
+  }, [r]);
 
   const used = new Set(items.map((x) => x.metric));
   const free = metrics.filter((m) => !used.has(m.key));
-  const dirty = !sameDrafts(items, savedDrafts);
+  const dirty = !sameDrafts(items, base);
+  useEffect(() => {
+    if (dirty) writeDraft(draftKey(r.date), JSON.stringify({ items, base })); else clearDraft(draftKey(r.date));
+  }, [dirty, items, base, r.date]);
   const byKey = new Map(metrics.map((m) => [m.key, m]));
-  const savedBy = new Map(saved.map((x) => [x.metric, x]));
+  const today = new Map(safeArray<VerifyResult["readings"][number]>(r.readings).map((x) => [x.metric, x]));
   const put = (i: number, patch: Partial<Draft>) => setItems(items.map((x, j) => (j === i ? { ...x, ...patch } : x)));
 
   async function save() {
     setSaving(true); setMsg(null);
     try {
-      await backend.shortlineVerifySave(r.date, items.map((x) => ({ ...x, reason: x.reason.trim() })));
+      const sent = items.map((x) => ({ ...x, reason: x.reason.trim() }));
+      await backend.shortlineVerifySave(r.date, sent);
+      setPlan((p) => ({ items: sameDrafts(p.items, items) ? sent : p.items, base: sent }));
       setMsg({ ok: true, text: items.length ? "已保存，下一个交易日收盘后自动对账" : "已清空这晚的条件" });
       onSaved();
     } catch (e) {
@@ -154,15 +202,13 @@ export function PlanEditor({ r, onSaved }: { r: VerifyResult; onSaved: () => voi
     } finally { setSaving(false); }
   }
 
-  const hint = `自己写下的，明天才会想回来看对没对。一个读数一条，最多 ${MAX_ITEMS} 条；下一个交易日 09:15 开盘竞价以后就不能再写或改 —— 看过盘再写的判断不算数。`;
-  if (r.plan?.locked) return <LockedPlan r={r} hint={hint} />;
   return (
-    <Section icon={PenLine} title={`${r.date} 晚写给下一个交易日的条件`} hint={hint}>
+    <Section icon={PenLine} title={`${r.date} 晚写给下一个交易日的条件`} hint={planHint}>
       <div className="space-y-2">
         {items.length === 0 && <p className="text-body text-3">这晚还没写条件。</p>}
         {items.map((it, i) => {
           const m = byKey.get(it.metric);
-          const s = savedBy.get(it.metric);
+          const now = today.get(it.metric);
           return (
             <div key={i} className="rounded bg-layer px-3 py-2">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -183,11 +229,11 @@ export function PlanEditor({ r, onSaved }: { r: VerifyResult; onSaved: () => voi
               {m && (
                 <p className="mt-1 text-micro text-3">
                   {m.hint}
-                  {s && s.base_value != null && <> · 今天 <b className="num font-medium text-1">{reading(s.base_value, m.kind, m.unit)}</b></>}
+                  {now && now.base_value != null && <> · 今天 <b className="num font-medium text-1">{reading(now.base_value, m.kind, m.unit)}</b></>}
                   {` · ${moveRule(m.eps, m.kind, m.unit)}`}
                 </p>
               )}
-              {s && s.direction === it.direction && <Baseline x={s} />}
+              {now?.base_value != null && <Baseline x={now.baselines[it.direction]} />}
             </div>
           );
         })}
@@ -197,7 +243,7 @@ export function PlanEditor({ r, onSaved }: { r: VerifyResult; onSaved: () => voi
           onClick={() => setItems([...items, { metric: free[0]!.key, direction: directions[0]?.key ?? "up", reason: "" }])}>
           加一条
         </Button>
-        <Button size="sm" variant="primary" onClick={save} disabled={saving || !dirty}>
+        <Button size="sm" variant={primary ? "primary" : "secondary"} onClick={save} disabled={saving || !dirty}>
           {saving ? "保存中…" : "保存"}
         </Button>
         {dirty && !saving && <span className="text-micro text-warn">有改动还没保存</span>}
@@ -224,7 +270,7 @@ export function TrackView({ t }: { t: VerifyResult["track"] }) {
             {days.length > 0 && (
               <ul className="num mt-2 space-y-0.5 text-caption text-2">
                 {[...days].reverse().map((d) => (
-                  <li key={d.set_date}>{d.set_date} → {d.date}:{d.total} 条，判得了 {d.decided}，成立 <b className="font-medium text-1">{d.hit}</b>{d.excluded ? `，不计入 ${d.excluded}` : ""}</li>
+                  <li key={d.set_date}>{d.set_date} → {d.date}：{d.total} 条，判得了 {d.decided}，成立 <b className="font-medium text-1">{d.hit}</b>{d.excluded ? `，不计入 ${d.excluded}` : ""}</li>
                 ))}
               </ul>
             )}
@@ -258,12 +304,12 @@ export function verifySummary(r: VerifyResult): string {
   return out.join("\n");
 }
 
-export function VerifyView({ r, onSaved, planRef }: { r: VerifyResult; onSaved: () => void; planRef?: (el: HTMLDivElement | null) => void }) {
+export function VerifyView({ r, onSaved, planRef, primary }: { r: VerifyResult; onSaved: () => void; primary?: boolean; planRef?: (el: HTMLDivElement | null) => void }) {
   return (
     <div className="space-y-4">
       <div className="grid gap-4 xl:grid-cols-2">
         <CheckView c={r.check} />
-        <div ref={planRef} role="region" aria-label="次日验证条件" tabIndex={-1} className="min-w-0 scroll-mt-4"><PlanEditor r={r} onSaved={onSaved} /></div>
+        <div ref={planRef} role="region" aria-label="明日验证条件" tabIndex={-1} className="min-w-0 scroll-mt-4"><PlanEditor r={r} onSaved={onSaved} primary={primary} /></div>
       </div>
       <TrackView t={r.track} />
       <GapsAndSource gaps={safeArray<string>(r.gaps)} source={r.source} />
@@ -271,16 +317,13 @@ export function VerifyView({ r, onSaved, planRef }: { r: VerifyResult; onSaved: 
   );
 }
 
-/**
- * 打开时把「这晚的条件」滚到眼前;focus 时再把焦点放进第一个输入(盘面「写下次日验证条件」带过来的)。
- * 日报页里嵌的明日验证和单独的次日验证分页共用。
- */
-export function usePlanJump(jump: boolean, focus: boolean) {
+/** 从盘面「写明日验证」过来:把「这晚的条件」滚到眼前,焦点放进第一个输入。只做一次 */
+export function usePlanJump(jump: boolean) {
   const done = useRef(false);
   return useCallback((el: HTMLDivElement | null) => {
     if (!el || !jump || done.current) return;
     done.current = true;
-    el.scrollIntoView?.({ block: "start" });
-    if (focus) (el.querySelector<HTMLElement>("select, button:not(:disabled)") ?? el).focus({ preventScroll: true });
-  }, [jump, focus]);
+    el.scrollIntoView?.({ block: "nearest" });
+    (el.querySelector<HTMLElement>("select, button:not(:disabled)") ?? el).focus({ preventScroll: true });
+  }, [jump]);
 }

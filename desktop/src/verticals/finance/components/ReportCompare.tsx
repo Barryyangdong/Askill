@@ -155,12 +155,12 @@ export function ReportCompare({ current, runs, report }: { current: RunListItem;
       <label className="flex min-w-0 max-w-full items-center gap-2 text-caption text-3">
         <span className="shrink-0">对比</span>
         <select value={peer?.run_id ?? ""} onChange={(e) => setPeerId(e.target.value)} className="min-w-0 max-w-full truncate rounded border border-line-strong bg-selected px-2 py-1 text-xs text-foreground">
-          {peers.map((p) => <option key={p.run_id} value={p.run_id}>{when(p)}{p.status === "complete" ? "" : `(${(p.status && RUN_STATUS[p.status]) || p.status || "状态未知"})`} · {p.run_id}</option>)}
+          {peers.map((p) => <option key={p.run_id} value={p.run_id}>{when(p)}{p.status === "complete" ? "" : `（${(p.status && RUN_STATUS[p.status]) || p.status || "状态未知"}）`}</option>)}
         </select>
       </label>
     </div>
     <p className="mb-3 text-micro leading-5 text-muted-foreground">
-      旧 {when(older)}（{older.run_id}）→ 新 {when(newer)}（{newer.run_id}）。只并列两次写了什么，不解读涨跌；证据和计算编号每次都会重新生成，比较时已经忽略。
+      旧 <span title={`运行标识：${older.run_id}`}>{when(older)}</span> → 新 <span title={`运行标识：${newer.run_id}`}>{when(newer)}</span>。只并列两次写了什么，不解读涨跌；证据和计算编号每次都会重新生成，比较时已经忽略。
     </p>
     {!result ? <p className="text-body text-3">正在比较…</p> : <div className="space-y-4">
       <section>

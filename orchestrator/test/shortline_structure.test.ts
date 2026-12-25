@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { resetSnapshotMemory } from "../src/snapshot.ts";
 import { fileURLToPath } from "node:url";
 
 import "../src/finance/register.ts";
@@ -212,7 +213,7 @@ test("结构变化:最近 10 天 vs 之前 20 天;字段变化列出明细;制�
     assert.ok(r.summary.includes("已登记 1 条制度事件,另有 1 条还没施行"));
     assert.deepEqual(r.missing_days, PRIOR_D.slice(0, 3), "当时就没取到、又过了保留期的,剔除");
     assert.equal(r.complete, true, "没取到的都在保留期以外、补不回来:算齐了,可以进仓");
-    assert.ok(r.gaps.some((g) => g === `${Number(PRIOR_D[3]!.slice(5, 7))} 月 ${Number(PRIOR_D[3]!.slice(8))} 日以前的涨停结构源站已不提供,本机当时也没存下:窗口里最早的 3 个交易日已剔除`), r.gaps.join("|"));
+    assert.ok(r.gaps.some((g) => g === `${Number(PRIOR_D[3]!.slice(5, 7))} 月 ${Number(PRIOR_D[3]!.slice(8))} 日以前的涨停结构已经取不到了,当时也没存下:窗口里最早的 3 个交易日不算在内`), r.gaps.join("|"));
     assert.ok(!r.gaps.some((g) => /个交易日的涨停结构没取到/.test(g)), "开头那段已经单独说了,不重复计数");
     assert.deepEqual(ctx.calls().filter((c) => c.ep === "cn_shortline_structure").map((c) => c.args.date).sort(), RECENT_D.filter((d) => d > "2026-09-25"),
       "9 月 26 日那次取到的日子读缓存;过了保留期的不再去取");
@@ -287,6 +288,38 @@ test("近 5 天热度与龙头谱系:每天三项读数 + 最高标;谱系按上
     const kl = ctx.calls().filter((c) => c.ep === "tx_kline" && c.sym !== "sh000002");
     assert.deepEqual(kl.map((c) => [c.sym, c.args.start, c.args.end]).sort(), [["600001", W5[0], "2026-10-09"], ["600002", W5[1], "2026-10-09"], ["600003", W5[4], "2026-10-09"], ["920001", W5[2], "2026-10-09"]]);
     assert.equal(r.gaps.length, 0);
+  } finally { cleanup(ctx); }
+});
+
+test("近 5 天:盘中取过的那份日 K 收盘后不再当收盘价,重取一次;收盘后取的一直用", async () => {
+  const ctx = fakeCtx();
+  // 把存下的个股日 K 快照改成「多久以前取的」
+  const ageKlines = (hoursAgo: number) => {
+    const dir = path.join(ctx.dataRoot, "snapshots");
+    for (const name of fs.readdirSync(dir).filter((n) => n.endsWith(".json"))) {
+      const file = path.join(dir, name);
+      const snap = JSON.parse(fs.readFileSync(file, "utf8")) as { endpoint?: string; symbol?: string; fetched_at: string };
+      if (snap.endpoint !== "tx_kline" || snap.symbol === "sh000002") continue;
+      snap.fetched_at = new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
+      fs.writeFileSync(file, JSON.stringify(snap));
+    }
+    resetSnapshotMemory();
+  };
+  const stockKlines = () => ctx.calls().filter((c) => c.ep === "tx_kline" && c.sym !== "sh000002").length;
+  try {
+    ctx.setCfg(weeklyCfg());
+    // NOW 是 10-10 16:00(北京),最后一天 10-09 在 15:05 收盘定稿:离现在 24 小时 55 分
+    await shortlineWeekly(ctx, { date: "2026-10-09" }, sig(), NOW);
+    assert.equal(stockKlines(), 4);
+    ctx.clearCalls();
+    ageKlines(30);   // 10-09 上午取的:最后一根是盘中价
+    const again = await shortlineWeekly(ctx, { date: "2026-10-09" }, sig(), NOW);
+    assert.equal(stockKlines(), 4, "收盘前取的那份不能当收盘价,四只都重取");
+    assert.equal(again.lineage.find((x) => x.code === "600001")!.cum_return_since, 15);
+    ctx.clearCalls();
+    ageKlines(20);   // 10-09 晚上取的:已经是收盘价
+    await shortlineWeekly(ctx, { date: "2026-10-09" }, sig(), NOW);
+    assert.equal(stockKlines(), 0, "收盘后取的一直用,不再问");
   } finally { cleanup(ctx); }
 });
 

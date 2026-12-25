@@ -125,6 +125,8 @@ const reviewSection = (ids: readonly string[]) => ({
           type: "array", maxItems: 20,
           items: { type: "object", additionalProperties: false, required: ["raw", "stated", "recomputed"], properties: { raw: TEXT(200), stated: { type: "number" }, recomputed: { type: "number" }, percent: { type: "boolean" } } },
         },
+        /** 没给来源 / 依据对不上的是哪几处(miscited = 标了编号、但那条依据里没有这个数);生成端先截好再存 */
+        loose_items: { type: "array", maxItems: 20, items: { type: "object", additionalProperties: false, required: ["raw", "near"], properties: { raw: TEXT(40), near: TEXT(120), miscited: { type: "boolean" } } } },
       },
     },
     cited: {
@@ -169,8 +171,8 @@ export const FINANCE_ENUM_LABELS: Record<string, string> = {
   decision_point: "裁决点", falsifier: "证伪条件",
   pending: "待判", met: "已达成", broken: "已触发", dropped: "已放弃",
   open: "待办", done: "已完成",
-  review: "复盘", highlight: "今日要点", ask: "问 Agent", debate: "多空辩论", audit: "反思审计",
-  backtest: "回测", compare: "研究对比", research: "研究报告",
+  review: "复盘", highlight: "今日要点", ask: "问 AI", debate: "多空辩论", audit: "反思审计",
+  backtest: "回测", compare: "研究对比", research: "研究报告", news: "资讯",
   opening: "期初持仓", buy: "买入", sell: "卖出", dividend: "现金分红", split: "送转 / 拆股",
   ...DIRECTION_LABELS,
   ...Object.fromEntries(VERIFY_METRICS.map((m) => [m.key, m.label])),
@@ -337,7 +339,7 @@ export const FINANCE_LEDGER_KINDS: Record<string, LedgerKindDef> = {
   },
 
   /**
-   * 研究记录:把复盘 / 要点 / 问 Agent 的结果沉淀下来,回头能翻。
+   * 研究记录:把复盘 / 要点 / 问 AI / 资讯解读的结果沉淀下来,回头能翻。
    *
    * 🔴 分类字段叫 `category` 而**不是 `kind`** —— `kind` 是 Core 的信封键
    *    (`LEDGER_ENVELOPE_KEYS`),重名会被注册期当场拒。这不是风格问题:
@@ -350,7 +352,7 @@ export const FINANCE_LEDGER_KINDS: Record<string, LedgerKindDef> = {
     properties: {
       workspace_source: WORKSPACE_SOURCE,
       symbol: SYMBOL,
-      category: { type: "string", enum: ["review", "highlight", "ask", "debate", "audit", "backtest", "compare", "research"] },
+      category: { type: "string", enum: ["review", "highlight", "ask", "debate", "audit", "backtest", "compare", "research", "news"] },
       title: NONEMPTY(160),
       /** markdown 正文；回测 / 多空辩论会保留完整多阶段报告，不能沿用短笔记的 2 万字上限。 */
       body: TEXT(100000),

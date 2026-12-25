@@ -24,6 +24,7 @@ import type { ServiceContext } from "../service.ts";
 import { registerView } from "../views.ts";
 import { fetchInventory, marketInventory, marketQuotes } from "./shortline/market_scan.ts";
 import { writePrivateJson } from "./shortline/monitor_state.ts";
+import { cachedNames } from "./shortline/stock_cache.ts";
 
 type Stock = { symbol: string; name: string; amount?: number };
 interface Listed { stocks: Stock[]; at: string | null; total?: number }
@@ -143,6 +144,26 @@ function readPublished(ctx: ServiceContext, now: number): SymbolIndexBody | null
 /** 现成的那一份；还没有返回 null。后台在别的进程时读它存好的文件，否则从名单现算。都不取数 */
 export function currentSymbolIndex(ctx: ServiceContext, now = Date.now(), env: NodeJS.ProcessEnv = process.env): SymbolIndexBody | null {
   return backgroundInSeparateProcess(env) ? readPublished(ctx, now) : buildCurrent(ctx, now)?.body ?? null;
+}
+
+const nameTables = new WeakMap<SymbolIndexBody, Map<string, string>>();
+/** 代码 → 名称(沪深京 A 股和场内基金),从现成的名单里查,不取数;还没有名单 = 空表 */
+export function indexedNames(ctx: ServiceContext, now = Date.now(), env: NodeJS.ProcessEnv = process.env): Map<string, string> {
+  const body = currentSymbolIndex(ctx, now, env);
+  if (!body) return new Map();
+  let table = nameTables.get(body);
+  if (!table) {
+    const names = body.names.split("\n");
+    table = new Map(body.codes.split("\n").map((code, i) => [code, names[i] ?? ""]));
+    nameTables.set(body, table);
+  }
+  return table;
+}
+
+/** 只读现成的名字:盘后存的名字表、找股票的全市场名单;都没有 = 空串。不取数 */
+export function knownNames(ctx: ServiceContext): (code: string) => string {
+  const saved = cachedNames(ctx), index = indexedNames(ctx);
+  return (code) => saved[code] || index.get(code) || "";
 }
 
 const written = new Map<string, string>();

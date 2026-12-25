@@ -107,6 +107,15 @@ test("个股停牌、无涨跌幅、前日情绪冲突、缺档与重算均不�
   assert.equal((await get()).first_open, null);
 });
 
+test("成交记的是北交所老代码，面板里一律是现在的代码，照样对得上那一行；两种代码记的算同一轮", async t => {
+  const { user, write } = fixture(t), ctx = user("a");
+  write(4, { rows: [["920932", 10, 10, 13, false, false, 13, true, false, 1, 900, true]] });
+  write(5, { rows: [["920932", 13.5, 13, 14, false, false, 16.9, false, false, 0, 901, true]] });
+  await ledgerInsertMany(ctx, { kind: "trade", records: [buy("831832", dates[5], 13.6), buy("920932", dates[5], 13.7)] });
+  const { rows } = await journalEntry(ctx, {}, signal);
+  assert.deepEqual(rows.map(r => [r.prev_pct, r.prev_lb, r.prev_zt, r.first_open, r.first_prev_close, r.first_limit_up]), [[30, 1, true, 13.5, 13, 16.9]]);
+});
+
 test("首日任一买入分笔与涨停价冲突时，仍保留开盘与前收，但不误标涨停价成交", async t => {
   const { user } = fixture(t), ctx = user("a");
   await ledgerInsertMany(ctx, { kind: "trade", records: [buy("000001", dates[5], 8.8), buy("000001", dates[5], 8.82)] });

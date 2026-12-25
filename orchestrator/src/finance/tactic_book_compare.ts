@@ -23,16 +23,27 @@ interface PriorCheck {
   note: string; rows: ComparedRow[] | null;
 }
 
-/** 与原账的次日复核相同，只认相邻交易日、原计划未变，逐笔按战法编号和信号日匹配。 */
+/**
+ * 上一交易日收盘后留存的计划，和这一天当时记下的流水：两份都是当时的，规则、设置和记账程序也相同，就拿这一对核对。
+ * 以后改规则、行情更正、记账程序更新让账本重算，都不影响它。缺一份、或不是同一套规则记的，返回 null。
+ */
+export function keptPair(book: BookFile, date: string, previous: string): { plan: Json; step: Json } | null {
+  const plan = book.originals?.[previous], flow = book.kept?.[date];
+  return plan && flow && object(plan.plan) && object(flow.step) && plan.source === "latest" && plan.engine && plan.engine === flow.engine
+    && plan.version === flow.version && plan.fingerprint === flow.fingerprint ? { plan: plan.plan, step: flow.step } : null;
+}
+
+/** 与原账的次日复核相同，只认相邻交易日，逐笔按战法编号和信号日匹配。没有当时的那一对时，原计划、规则都没变才核对。 */
 function priorSettlement(book: BookFile, date: string, previous: string) {
   const frozen = book.originals?.[previous];
-  const plan = planOn(book, previous);
-  const step = onDay(book, date);
-  if (!frozen || frozen.source === "legacy" || !plan || !step || frozen.version !== book.mode_version ||
+  const pair = keptPair(book, date, previous);
+  const plan = pair ? pair.plan : planOn(book, previous);
+  const step = pair ? pair.step : onDay(book, date);
+  if (!frozen || !plan || !step || (!pair && (frozen.source === "legacy" || frozen.version !== book.mode_version ||
       frozen.fingerprint !== book.fingerprint || frozen.engine !== book.engine ||
-      JSON.stringify(frozen.plan) !== JSON.stringify(plan) || !Array.isArray(plan.candidates) ||
+      JSON.stringify(frozen.plan) !== JSON.stringify(plan))) || !Array.isArray(plan.candidates) ||
       !Array.isArray(step.buys_list) || !Array.isArray(step.skipped_list)) return null;
-  const pending = planOn(book, date)?.candidates;
+  const pending = (pair ? book.originals?.[date]?.plan : planOn(book, date))?.candidates;
   const rows: Entries = new Map();
   for (const c of plan.candidates) {
     if (!object(c) || !text(c.code) || !finite(c.strategy) || !text(c.event_date)) return null;
@@ -68,7 +79,7 @@ function priorCheck(a: BookFile, b: BookFile, date: string): PriorCheck {
     const l = entry.details.join(" / "), r = match.details.join(" / ");
     rows.push({ code, name: entry.name || match.name || code, left: l, right: r, different: l !== r });
   }
-  return { rows, note: day + " 收盘后的共同候选 · " + (left.replay || right.replay ? "含事后回放" : "按首存计划核对") };
+  return { rows, note: day + " 收盘后的共同候选 · " + (left.replay || right.replay ? "含事后回放" : "按当时留存的计划核对") };
 }
 
 function entries(book: BookFile, day: string, plans: boolean): Entries | null {
@@ -127,7 +138,7 @@ function metrics(book: BookFile, dates: string[]) {
 function side(book: BookFile, days: string[], date: string) {
   const plan = planOn(book, date);
   const saved = book.originals?.[date];
-  const source = !saved ? "未留存首份计划" : "首存 v" + saved.version + " · " +
+  const source = !saved ? "没有留存当时的计划" : "留存 v" + saved.version + " · " +
     (saved.source === "replay" ? "事后回放" : saved.source === "latest" ? "按当时最新行情生成" : "留存时间不明");
   const revised = saved && plan && (saved.version !== book.mode_version || saved.fingerprint !== book.fingerprint ||
     saved.engine !== book.engine || JSON.stringify(saved.plan) !== JSON.stringify(plan));
@@ -188,7 +199,7 @@ export function compareBooks(a: BookFile, b: BookFile, end: string | undefined, 
   }
   if (missingTrades) warnings.push(missingTrades + " 天流水明细不全，无法核对当日成交。");
   if (missingPlans) warnings.push(missingPlans + " 天未同时留存完整计划，候选差异只核对有记录的日期。");
-  if (replays) warnings.push(replays + " 天至少一边的首份计划来自事后回放。");
+  if (replays) warnings.push(replays + " 天至少一边留存的计划来自事后回放。");
   return { date, dates, start: days[0], count: days.length, left, right, trades, candidates, first, warnings,
     prior: priorCheck(a, b, date), changes, comparedTrades: days.length - missingTrades, comparedPlans: days.length - missingPlans };
 }

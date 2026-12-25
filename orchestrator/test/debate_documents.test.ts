@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { documentCandidates, focusedExcerpt } from "../src/debate_documents.ts";
+import { documentCandidates, focusedExcerpt, noteRefused, REFUSED_MAX, REFUSED_MS, refusedCount, resetRefusedDocuments, wasRefused } from "../src/debate_documents.ts";
 import {retrievalFocus} from '../src/retrieval_focus.ts';
 
 test('declared vocabulary covers a disputed concept without taking destinations from prose',()=>{
@@ -32,4 +32,18 @@ test("正文只选正式附件域名，去重、按日期并限制篇数", () =>
   const entries = [row("https://evil.example/a.pdf", "2026-11-16"), row("https://static.cninfo.com.cn/a.PDF", "2026-11-13"), row("https://static.cninfo.com.cn/a.PDF", "2026-11-13"), row("https://static.cninfo.com.cn:444/b.pdf", "2026-11-15"), row("https://static.cninfo.com.cn/b.pdf", "2026-11-14")];
   const result = documentCandidates([{ script: "source", evidence: entries }], policy);
   assert.deepEqual(result.map(x => x.period), ["2026-11-14", "2026-11-13"]);
+});
+
+test("拒过的文档只记有限份:到上限先清过期的,还满就丢最早记的;只记 403", () => {
+  resetRefusedDocuments();
+  const now = Date.now();
+  noteRefused("https://a.example/500", 500);
+  assert.equal(refusedCount(), 0);
+  for (let i = 0; i < REFUSED_MAX; i++) noteRefused(`https://a.example/old${i}`, 403, now - (i < 100 ? REFUSED_MS : 0));
+  noteRefused("https://a.example/new", 403, now);
+  assert.equal(refusedCount(), REFUSED_MAX - 99, "过期的 100 份清掉,加上新的一份");
+  for (let i = 0; i < REFUSED_MAX; i++) noteRefused(`https://b.example/${i}`, 403, now);
+  assert.equal(refusedCount(), REFUSED_MAX);
+  assert.deepEqual([wasRefused("https://a.example/new"), wasRefused(`https://b.example/${REFUSED_MAX - 1}`)], [false, true]);
+  resetRefusedDocuments();
 });

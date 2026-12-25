@@ -10,11 +10,11 @@
  * 最近一个交易日没有帧时可以让后端回填（backfill，约 1 分钟）。
  */
 import { useMemo } from "react";
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { callBackend } from "@/lib/backend";
 import { queryKeys } from "@/lib/query/keys";
 import { cleanReason } from "../api";
-import type { BackfillResult, IntradayResult, ReplayDayView, WatchThemesView } from "../watchTypes";
+import type { IntradayResult, ReplayDayView, WatchThemesView } from "../watchTypes";
 import { clockOf, minuteSource, parseFrameTimes, parseFrameView, snapshotSource, type ReplaySource } from "./replay";
 
 export const REPLAY_SOURCE_KIND: "snapshots" | "minutes" = "minutes";
@@ -60,18 +60,4 @@ export function useReplaySource(date: string | null, intraday: IntradayResult | 
   }, [enabled, on, index.isPending, minutes, day, times, intraday, loaded, frame.isPlaceholderData, rebuilt, liveThemes, frozen]);
   const empty = on && index.isSuccess && !times.length ? index.data?.reason ?? `${day} 没有留下回放帧` : null;
   return { source, empty, error: minutes && index.isError ? `分钟帧没取到（${cleanReason(index.error instanceof Error ? index.error.message : String(index.error)) || "原因不明"}），先用时点快照回放` : null };
-}
-
-/** 让后端用分钟线和涨停池首封时间回填最近一个交易日的帧（约 1 分钟）。回填完重取那天的帧清单 */
-export function useReplayBackfill(day: string | null) {
-  const client = useQueryClient();
-  const run = useMutation({
-    mutationFn: () => callBackend<BackfillResult>(REPLAY_FRAMES_PATH, { method: "POST", body: JSON.stringify({ action: "backfill", ...(day ? { date: day } : {}) }) }),
-    onSuccess: () => { void client.invalidateQueries({ queryKey: queryKeys.market.watch("replay") }); },
-  });
-  return {
-    run: () => run.mutate(), busy: run.isPending,
-    note: run.isError ? `回填没成：${cleanReason(run.error instanceof Error ? run.error.message : String(run.error)) || "原因不明"}`
-      : run.data ? `回填了 ${run.data.written} 帧（${run.data.themes} 个题材、${run.data.limit_ups} 只涨停股）` : null,
-  };
 }

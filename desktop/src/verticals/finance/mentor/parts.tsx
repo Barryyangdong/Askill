@@ -1,9 +1,10 @@
-// 游资页共用的小件：头像、签名走势、逐字说出来的话、态度、AI 标识、等他看的过程。
+// 游资页共用的小件：头像、签名走势、逐字说出来的话、态度、这票对不对路、看票之后的走势、AI 标识、等他看的过程。
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { InfoButton } from '@/components/ui/InfoButton';
+import { signClass } from '@/components/ui/numFormat';
 import { cn } from '@/lib/utils';
-import { ATTITUDE_WORD, type Attitude } from '@/lib/mentorHall';
-import type { Appetite, MentorCard, Signature } from '@/lib/mentorWorld';
+import { ATTITUDE_WHY, ATTITUDE_WORD, type Attitude } from '@/lib/mentorHall';
+import { afterText, APPETITE_WHY, type Appetite, type MentorCard, type Signature, type TakeAfter } from '@/lib/mentorWorld';
 import './mentor.css';
 
 /** 每位人物一个识别色：放在哪个容器上，里面的强调色就跟他走 */
@@ -80,12 +81,29 @@ export function AiBadge({ children }: { children?: ReactNode }) {
   </InfoButton></span>;
 }
 
-const ATTITUDE_WHY: Record<Attitude, string> = { 可出手: '有一种打法今天条件齐了', 等信号: '有打法只差一个条件', 不做: '没有一种打法今天用得上', 未看盘: '还没看盘' };
 export function AttitudeMark({ value }: { value: Attitude }) {
   return <span className="mx-mark" data-v={value} title={ATTITUDE_WHY[value]}>{ATTITUDE_WORD[value]}</span>;
 }
+/** 这只票是不是他做的那一类。只说票；他这会儿出不出手看旁边的态度 */
 export function AppetiteMark({ value, big }: { value: Appetite; big?: boolean }) {
-  return <span className={cn('mx-mark', big && 'mx-mark-big')} data-v={value}>{value}</span>;
+  return <span className={cn('mx-mark', big && 'mx-mark-big')} data-v={value} title={APPETITE_WHY[value]}>{value}</span>;
+}
+/** 看票之后这只票怎么走的：行情事实，程序按日 K 算，摆在看法旁边让人自己对照，不评对错 */
+export function AfterNote({ after, label = '之后', className }: { after: TakeAfter; label?: string; className?: string }) {
+  return <p className={cn('mx-after', className)}><b>{label}</b><span className={'num ' + signClass(after.close)}>{afterText(after)}</span></p>;
+}
+/** 他写这份看票时对大盘的态度：同一天对哪只票都一样，所以单独摆，不混进「对不对路」里 */
+export function StanceNote({ name, stance }: { name: string; stance: { date: string; slot: string; attitude: Attitude; line: string } }) {
+  return <p className="mx-stance"><span>{name}这会儿对大盘</span><AttitudeMark value={stance.attitude}/><q>{stance.line}</q><small>{when(stance)}的看盘</small></p>;
+}
+
+/** 稿子底下的小字：没对上的数字照说；没取到的资料收起来，点开才列（多是取数的技术说明，原样摆出来读的人看不懂） */
+export function Footnotes({ unverified, gaps }: { unverified: string[]; gaps: string[] }) {
+  if (!unverified.length && !gaps.length) return null;
+  return <div className="mx-notes mx-dim mx-small">
+    {unverified.length > 0 && <p>画虚线的数字没在当天资料里对上：{unverified.join('、')}。</p>}
+    {gaps.length > 0 && <details><summary>有 {gaps.length} 项资料这次没取到，他是在没有它们的情况下说的</summary><ul>{gaps.map(g => <li key={g}>{g}</li>)}</ul></details>}
+  </div>;
 }
 
 export function useSeconds(running: boolean): number {

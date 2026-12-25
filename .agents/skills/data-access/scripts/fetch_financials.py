@@ -52,7 +52,7 @@ def completeness(res: dict, periods: list[str], required_periods: int) -> None:
                 res["missing"].append({"field": f, "period": p})
 
 
-def src_akshare_abstract(digits, market, out_dir, periods, res):
+def src_akshare_abstract(digits, market, out_dir, periods, _timeout, res):   # akshare 自带请求超时
     import warnings
     warnings.filterwarnings("ignore")
     import akshare as ak
@@ -87,11 +87,11 @@ def src_akshare_abstract(digits, market, out_dir, periods, res):
     return res["extra"]["periods"]
 
 
-def src_sina_lrb(digits, market, out_dir, periods, res):
+def src_sina_lrb(digits, market, out_dir, periods, timeout, res):
     url = ("https://quotes.sina.cn/cn/api/openapi.php/CompanyFinanceService.getFinanceReport2022?"
            + urllib.parse.urlencode({"paperCode": tencent_code(digits, market), "source": "lrb", "type": "0",
                                      "page": "1", "num": str(periods)}))
-    content = urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=20).read()
+    content = urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=timeout).read()
     raw = save_raw(out_dir, "sina_report", "getFinanceReport2022.lrb", content, "json")
     j = json.loads(content.decode("utf-8", errors="ignore")) or {}
     report_list = ((j.get("result") or {}).get("data") or {}).get("report_list") or {}
@@ -121,13 +121,13 @@ def src_sina_lrb(digits, market, out_dir, periods, res):
     return res["extra"]["periods"]
 
 
-def backfill_from_lrb(digits, market, out_dir, periods, res) -> int:
+def backfill_from_lrb(digits, market, out_dir, periods, timeout, res) -> int:
     """主源部分缺失(营收 / 归母)时,用利润表备源只补缺失的 (field, period);扣非无法补。返回补齐条数。"""
     need = {(m["field"], m["period"]) for m in res["missing"] if m.get("field") in {f for f, _ in LRB_FIELDS.values()}}
     if not need:
         return 0
     tmp = result_skeleton(SCRIPT, digits, market)
-    src_sina_lrb(digits, market, out_dir, periods, tmp)
+    src_sina_lrb(digits, market, out_dir, periods, timeout, tmp)
     added = 0
     for e in tmp["evidence"]:
         if (e["field"], e["period"]) in need:
@@ -141,21 +141,17 @@ def backfill_from_lrb(digits, market, out_dir, periods, res) -> int:
     return added
 
 
-def main() -> None:
-    p = base_parser("季度财务累计值(新浪摘要主源 / 新浪利润表备源)")
-    p.add_argument("--periods", type=int, default=12, help="最近 N 个报告期(默认 12)")
-    p.add_argument("--required-periods", type=int, default=8, help="关键字段必须齐全的最近报告期数(默认 8)")
-    args = p.parse_args()
-    digits, market = parse_symbol_or_exit(args.symbol, SCRIPT, args.out_dir)
+def run(digits, market, out_dir=None, timeout=20, periods=12, required_periods=8) -> dict:
+    """取一次财务累计值,返回信封。命令行和常驻取数进程(fetch_endpoint.py --serve)共用。"""
     res = result_skeleton(SCRIPT, digits, market)
     for name, fn in (("sina_abstract", src_akshare_abstract), ("sina_report", src_sina_lrb)):
         try:
-            periods = fn(digits, market, args.out_dir, args.periods, res)
+            got = fn(digits, market, out_dir, periods, timeout, res)
             res["primary_source"] = name
-            completeness(res, periods, args.required_periods)
+            completeness(res, got, required_periods)
             if name == "sina_abstract" and res["missing"]:
                 try:
-                    n_fill = backfill_from_lrb(digits, market, args.out_dir, args.periods, res)
+                    n_fill = backfill_from_lrb(digits, market, out_dir, periods, timeout, res)
                     if n_fill:
                         res["extra"]["backfilled"] = n_fill
                 except Exception as e:  # noqa: BLE001 — 补齐失败只记录
@@ -175,7 +171,16 @@ def main() -> None:
         except Exception as e:  # noqa: BLE001
             record_error(res, name, "financials", e)
     res["extra"]["provenance"] = lib_versions("akshare", "pandas")
-    finish(res, args.out_dir)
+    return res
+
+
+def main() -> None:
+    p = base_parser("季度财务累计值(新浪摘要主源 / 新浪利润表备源)")
+    p.add_argument("--periods", type=int, default=12, help="最近 N 个报告期(默认 12)")
+    p.add_argument("--required-periods", type=int, default=8, help="关键字段必须齐全的最近报告期数(默认 8)")
+    args = p.parse_args()
+    digits, market = parse_symbol_or_exit(args.symbol, SCRIPT, args.out_dir)
+    finish(run(digits, market, args.out_dir, periods=args.periods, required_periods=args.required_periods), args.out_dir)
 
 
 if __name__ == "__main__":

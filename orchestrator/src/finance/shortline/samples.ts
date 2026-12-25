@@ -21,7 +21,8 @@ import { localClock } from "../../notify.ts";
 import { ServiceError, type FetchResult, type ServiceContext } from "../../service.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
 import { settledRow } from "./day_inputs.ts";
-import { consistencyFor, leadingUnreachable, monthDay, dailySeries, median, noteOf, onlyUnreachable, retentionFloor, roundTo, validDate, type DayRow, fetchPastDay } from "./history.ts";
+import { isFetching } from "../hand_fetch.ts";
+import { consistencyFor, fetchingNote, leadingUnreachable, monthDay, dailySeries, median, noteOf, onlyUnreachable, retentionFloor, roundTo, validDate, type DayRow, fetchPastDay } from "./history.ts";
 
 export const SAMPLE_DAYS_DEFAULT = 30;
 export const SAMPLE_DAYS_MIN = 10;
@@ -35,6 +36,8 @@ const CONCURRENCY = 3;
 export const EARLY_SEAL = "100000";
 export const LATE_SEAL = "143000";
 const MAIN_SECTOR_TOP = 2;
+/** 涨跌幅到这个数的不是真跌,是停牌(和取数层 limit_pools.py 的 _drop_suspended 同一个数) */
+const SUSPENDED_RET = -99.99;
 export const SAMPLES_SOURCE = "东财昨日涨停池(每天一次 cn_shortline_settled)+ 入场日情绪读数(cn_shortline_daily),已收盘的日子读缓存";
 export const SAMPLE_CAVEAT = "样本 = 前一天收盘还封在涨停板上的票(事后名单)。包含一字板等未必买得进的票,没排除排队买不到的情况;冲板没封住的不在样本里。"
   + "收益按前一天收盘到当天收盘、等权计算,没有成交模拟,不能推出真实收益或打法期望。这是市场现象统计,不是策略回测。";
@@ -193,7 +196,11 @@ export function runStrategy(s: Strategy, perDay: Map<string, SampleRow[]>, regim
   };
 }
 
-/** 从 `cn_shortline_settled` 的信封里按代码拼回逐只明细。没有涨跌幅的行不要 */
+/**
+ * 从 `cn_shortline_settled` 的信封里按代码拼回逐只明细。没有涨跌幅的行不要;那天停牌的也不要:
+ * 东财把停牌的票带着 -100% 留在昨日涨停池里(2026-12-22 的 603360),取数层 12-23 起已经去掉,更早存下的逐日快照里还有。
+ * A 股一天跌不到 100%,所以只认这个数就够。
+ */
 export function rowsOf(env: unknown): SampleRow[] {
   const evs = env && typeof env === "object" && Array.isArray((env as { evidence?: unknown }).evidence) ? (env as { evidence: unknown[] }).evidence : [];
   const by = new Map<string, Record<string, unknown>>();
@@ -210,7 +217,7 @@ export function rowsOf(env: unknown): SampleRow[] {
   const out: SampleRow[] = [];
   for (const [code, o] of by) {
     const ret = num(o.settled_ret);
-    if (ret === null) continue;
+    if (ret === null || ret <= SUSPENDED_RET) continue;
     const lu = o.settled_limit_up;
     out.push({
       code, name: str(o.settled_name), ret, prev_boards: num(o.settled_prev_boards) ?? 1,
@@ -271,7 +278,7 @@ export async function shortlineSamples(ctx: ServiceContext, query: Record<string
   const entryOf = new Map(series.slice(1).map((s, i) => [s.date, series[i]!] as const));
 
   const oldest = retentionFloor(now);
-  const fetched = await pool(window, CONCURRENCY, async (d) => {
+  const fetched = await pool(window, CONCURRENCY, async (d): Promise<ReturnType<typeof sampleDay> & { fetching?: boolean }> => {
     const fresh = refresh && d === date;
     // 那天定稿的快照算出的明细已经存着(往日读存档):直接用
     const kept = fresh ? undefined : settledRow(ctx, "cn_shortline_settled", d, "samples", (r) => sampleDay(d, r), import.meta.url);
@@ -280,24 +287,28 @@ export async function shortlineSamples(ctx: ServiceContext, query: Record<string
       return sampleDay(d, await fetchPastDay(ctx, "cn_shortline_settled", d, consistencyFor(d, oldest, fresh), signal, now));
     } catch (e) {
       if (signal.aborted) throw e;
-      return { d, rows: null, settled: false, note: noteOf(e) };
+      return { d, rows: null, settled: false, note: noteOf(e), fetching: isFetching(e) };
     }
   });
 
   const perDay = new Map<string, SampleRow[]>();
   const missing: string[] = [], unsettled: string[] = [];
+  const waiting = fetched.filter((f) => f.fetching).map((f) => f.d);
   for (const f of fetched) {
     if (!f.rows) { missing.push(f.d); continue; }
     if (!f.settled) { unsettled.push(f.d); continue; }
     perDay.set(f.d, f.rows);
   }
   const target = fetched.find((f) => f.d === date);
-  if (target && !target.rows) gaps.push(`${date} 的涨停样本没取到${target.note ? `(${target.note})` : ""}`);
+  if (target?.fetching) gaps.push(`${date} 的涨停样本正在取,取到就补上`);
+  else if (target && !target.rows) gaps.push(`${date} 的涨停样本没取到${target.note ? `(${target.note})` : ""}`);
   // 窗口开头连着缺、又都在保留期以外的那段单说从哪天起有数,剩下零星没取到的再计数
-  const head = leadingUnreachable(window, new Set(missing), oldest);
-  if (head) gaps.push(`${monthDay(head.since)}以前的涨停样本源站已不提供,本机当时也没存下:窗口里最早的 ${head.count} 个交易日已剔除`);
-  const older = missing.filter((d) => d !== date && !(head && d < head.since));
-  if (older.length) gaps.push(`${older.length} 个交易日的涨停样本没取到(东财只留最近 20 多天,更早又没缓存过的日子取不到),已剔除`);
+  const head = leadingUnreachable(window, new Set(missing.filter((d) => !waiting.includes(d))), oldest);
+  if (head) gaps.push(`${monthDay(head.since)}以前的涨停样本已经取不到了,当时也没存下:窗口里最早的 ${head.count} 个交易日不算在内`);
+  const older = missing.filter((d) => d !== date && !waiting.includes(d) && !(head && d < head.since));
+  if (older.length) gaps.push(`${older.length} 个交易日的涨停样本没取到(东财只留最近 20 多天,当时没存下的补不回来),不算在内`);
+  const filling = fetchingNote(waiting.filter((d) => d !== date), "涨停样本");
+  if (filling) gaps.push(filling);
   for (const d of unsettled) gaps.push(`${d} 还没收盘,不进统计`);
 
   const used = [...perDay.keys()].sort();
@@ -307,7 +318,7 @@ export async function shortlineSamples(ctx: ServiceContext, query: Record<string
     missing_days: missing, unsettled_days: unsettled, generated_at: now.toISOString(), source: SAMPLES_SOURCE,
   };
   // 入场日(前一个交易日)的情绪读数缺了,只要缺的那天在保留期以外就补不回来:由 dailySeries 的 complete 判断
-  const complete = series.length >= 2 && seriesComplete && onlyUnreachable(missing, oldest) && unsettled.length === 0;
+  const complete = series.length >= 2 && seriesComplete && !waiting.length && onlyUnreachable(missing, oldest) && unsettled.length === 0;
   if (used.length < MIN_DAYS) {
     return { ...base, available: false, reason: `取到样本的交易日不足(${used.length}/${window.length},至少 ${MIN_DAYS} 天)`, regime_cuts: { low: null, high: null }, seal_curve: [], strategies: [], gaps, complete };
   }

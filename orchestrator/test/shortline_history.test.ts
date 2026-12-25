@@ -238,7 +238,7 @@ test(`超过东财保留期(${SOURCE_RETENTION_DAYS} 天)又没缓存的日子:�
     const r = await run(ctx, { date: "2026-10-09", days: "5" }, "2026-10-10T08:00:00Z");
     assert.deepEqual(dailyCalls(ctx.calls()).sort(), ["2026-09-14", "2026-10-09"], "09-12 以前的日子(早于 10-10 往回 28 天)只读缓存");
     // 窗口开头连着取不到的那段写明从哪天起有数,不写成 0
-    const since = "9 月 14 日以前的数据源站已不提供,本机当时也没存下";
+    const since = "9 月 14 日以前的数据已经取不到了,当时也没存下";
     assert.deepEqual(r.series.filter((s) => s.status === "missing").map((s) => [s.date, s.note]),
       [["2026-09-01", since], ["2026-09-02", since], ["2026-09-11", since]]);
     assert.ok(r.gaps.some((g) => g.startsWith(since) && g.includes("最早的 3 个交易日")), r.gaps.join("|"));

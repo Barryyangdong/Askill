@@ -14,8 +14,10 @@ import { hashKey, type QueryClient, type QueryFilters, type QueryKey, type UseQu
 
 /** 交给 useQuery / fetchQuery 的选项（queryKey 一定有） */
 export type CachedQueryOptions<T> = UseQueryOptions<T, Error, T, QueryKey> & { queryKey: QueryKey };
+import type { Envelope, FetchReply, FetchResult } from "../backend.ts";
 import { queryClient as defaultClient } from "./client.ts";
 import { remembered } from "./lastSeen.ts";
+import { pollEvery } from "./pollRules.ts";
 
 const hour = 3_600_000;
 const dayMs = 24 * hour;
@@ -50,14 +52,42 @@ export const FINAL_TTL = 7 * dayMs;
 export function serverStale(value: unknown): boolean {
   return !!value && typeof value === "object" && (value as { stale?: unknown }).stale === true;
 }
+/** 取数回包标了「已过期、后台在补」时，把这个标记带到整理出来的内容上（整理时只取了信封里的几样，标记会丢，旧的就被当成新的） */
+export function keepStale<T extends object>(reply: { stale?: boolean }, value: T): T {
+  return reply.stale ? Object.assign(Array.isArray(value) ? [...value] : { ...value }, { stale: true }) as T : value;
+}
+/** 整理结果不能就是信封本身：那样再整理一遍时标记又丢了 */
+type Shaped<T> = T extends Envelope | FetchResult ? never : T;
+/** 读 backend.fetch 的回包：交给 shape 整理，「已过期」的标记自动带到结果上。取数接口的内容只有这一个（和下面按项的）入口 */
+export function readReply<T>(reply: FetchReply, shape: (reply: FetchResult) => Shaped<T>): T {
+  const value = shape(reply as FetchResult) as T;
+  return value !== null && typeof value === "object" ? keepStale(reply, value) : value;
+}
+/** 同上，结果是「代码 → 一项」的表：标记带到每一项上，不往表里塞多余的键 */
+export function readReplyEach<T extends object>(reply: FetchReply, shape: (reply: FetchResult) => Record<string, T>): Record<string, T> {
+  return Object.fromEntries(Object.entries(shape(reply as FetchResult)).map(([k, v]) => [k, keepStale(reply, v)]));
+}
 export const STALE_RETRY_MS = [3_000, 6_000, 12_000, 30_000] as const;
+/** 个股的分时、日 K、档案：点开就等着看，先回的多半是几分钟前的，第一次问得早一点 */
+export const STALE_QUICK_MS = [1_500, 3_000, 6_000, 12_000] as const;
 /** 连着拿到几次「已过期」(按 queryHash):决定下一次隔多久再取 */
 const staleStreak = new Map<string, number>();
+/** 记下这次拿到的是不是「已过期」的那份(决定下一次隔多久)。不经 cachedQuery 的查询在自己的查询函数里调 */
+export function noteStale(hash: string, value: unknown): boolean {
+  const stale = serverStale(value);
+  if (stale) staleStreak.set(hash, (staleStreak.get(hash) ?? 0) + 1); else staleStreak.delete(hash);
+  if (staleStreak.size > 500) staleStreak.delete(staleStreak.keys().next().value!);
+  return stale;
+}
 /** 这个查询要不要因为「已过期、后台在补」再取一次;返回间隔或 false。自己另设 refetchInterval 的查询拿它合进去 */
-export function staleRefetch(query: { queryHash: string; state: { data: unknown } }): number | false {
+export function staleRefetch(query: { queryHash: string; state: { data: unknown } }, steps: readonly number[] = STALE_RETRY_MS): number | false {
   if (!serverStale(query.state.data)) return false;
   const n = staleStreak.get(query.queryHash) ?? 1;
-  return STALE_RETRY_MS[Math.min(n, STALE_RETRY_MS.length) - 1]!;
+  return steps[Math.min(n, steps.length) - 1]!;
+}
+/** 平常的间隔和「本机服务先回旧、后台在补」的再取合起来，取近的那个 */
+export function staleOr(own: number | false, retry: number | false): number | false {
+  return own === false ? retry : retry === false ? own : Math.min(own, retry);
 }
 
 
@@ -196,6 +226,8 @@ export interface CachedQuery<T, P> {
    */
   has(params: P): boolean;
   key(params: P): QueryKey;
+  /** 别处已经取到同样的内容：放进内存缓存，照常算新鲜期。只留在内存，不进本机快照、不记住 */
+  put(params: P, value: T): void;
 }
 
 export interface CachedQueryDefinition<T, P> {
@@ -273,9 +305,7 @@ export function cachedQuery<T, P>(def: CachedQueryDefinition<T, P>): CachedQuery
         expiries.delete(hash);
         const value = await def.fetch(params, { signal, refresh });
         // 本机服务先拿过期的上一份顶上:不算新鲜、不进本机快照,refetchInterval 过几秒再取
-        const stale = serverStale(value);
-        if (stale) staleStreak.set(hash, (staleStreak.get(hash) ?? 0) + 1); else staleStreak.delete(hash);
-        if (staleStreak.size > 500) staleStreak.delete(staleStreak.keys().next().value!);
+        const stale = noteStale(hash, value);
         const ttl = stale ? 0 : def.ttl(value, params);
         if (ttl > 0) {
           const expires = Date.now() + ttl;
@@ -289,7 +319,7 @@ export function cachedQuery<T, P>(def: CachedQueryDefinition<T, P>): CachedQuery
         const expires = expiries.get(query.queryHash);
         return expires ? Math.max(0, expires - query.state.dataUpdatedAt) : 0;
       },
-      refetchInterval: query => staleRefetch(query),
+      refetchInterval: pollEvery<T>(query => staleRefetch(query)),
       ...(store || def.fallback || memory ? {
         initialData: () => snapshot()?.value,
         // 快照的「取到时刻」按剩余有效期倒推：到期时刻和存进去时一样；记住的那份用当初存的时刻
@@ -329,6 +359,11 @@ export function cachedQuery<T, P>(def: CachedQueryDefinition<T, P>): CachedQuery
       if (client.getQueryCache().get(hashKey(key(params)))?.state.data !== undefined) return true;
       if (store?.peek(def.id(params)) ?? def.fallback?.(params)) return true;
       return memoryOf(params)?.initial().initialData() !== undefined;
+    },
+    put(params, value) {
+      const queryKey = key(params), ttl = def.ttl(value, params);
+      if (ttl > 0) expiries.set(hashKey(queryKey), Date.now() + ttl); else expiries.delete(hashKey(queryKey));
+      client.setQueryData(queryKey, value);
     },
     read(params, refresh = false) {
       const opts = options(params);

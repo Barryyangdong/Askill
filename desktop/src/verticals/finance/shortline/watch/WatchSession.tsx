@@ -23,6 +23,8 @@ interface Notice {
   review?: string | null;
   warn?: boolean;
   retry?: boolean;
+  /** 只是交代现在是什么时段（标题旁的小标已经写着）：收成一条细行 */
+  slim?: boolean;
 }
 
 // 时段以行情服务为准。界面手动切换的盘中/收盘模式和浏览器时区都不能代替交易日历。
@@ -39,7 +41,7 @@ function sessionNotice(data: WatchData): Notice | null {
   if (!session) return { title: "正在读取盯盘行情", body: "正在确认交易日与行情时段…" };
   const { trading_day, phase, quote_day, date, clock } = session;
   if (trading_day === false || phase === "weekend") return {
-    title: "今日休市", body: (quote_day ? `当前行情日为 ${quote_day}。` : "暂无最近交易日的行情。") + "下个交易日 09:15 起更新。", review: quote_day,
+    title: "今日休市", body: (quote_day ? `当前行情日为 ${quote_day}。` : "暂无最近交易日的行情。") + "下个交易日 09:15 起更新。", review: quote_day, slim: true,
   };
   if (trading_day == null) return { title: "暂时无法确认交易日", body: "交易日历尚未返回，以下为常规交易时段。", warn: true, retry: true };
   if (phase === "pre_open") {
@@ -49,9 +51,9 @@ function sessionNotice(data: WatchData): Notice | null {
   if (phase === "auction") return clock.slice(0, 5) < "09:25"
     ? { title: "集合竞价中", body: "报价陆续到达，09:25 撮合后开始采集涨停池。", next: 1 }
     : { title: "开盘竞价已结束", body: "竞价结果陆续更新，09:30 开始监测盘中异动。", next: 2 };
-  if (phase === "lunch") return { title: "午间休市", body: "保留上午行情，13:00 恢复交易与异动监测。" };
-  if (phase === "closing_auction") return { title: "收盘集合竞价中", body: "异动监测已结束，15:00 收盘后保留当日行情。" };
-  if (phase === "closed") return { title: "今日已收盘", body: "保留当日行情，下个交易日 09:15 起更新。", review: quote_day };
+  if (phase === "lunch") return { title: "午间休市", body: "保留上午行情，13:00 恢复交易与异动监测。", slim: true };
+  if (phase === "closing_auction") return { title: "收盘集合竞价中", body: "异动监测已结束，15:00 收盘后保留当日行情。", slim: true };
+  if (phase === "closed") return { title: "今日已收盘", body: "保留当日行情，下个交易日 09:15 起更新。", review: quote_day, slim: true };
   if (v && board.view && !board.view.breadth.data && !board.view.ranks.data && !v.live_now?.counts &&
     !v.ladder?.rows.some(row => row.today && Number.isFinite(row.pct))) {
     const busy = v.updating || board.view.updating;
@@ -68,7 +70,7 @@ export function WatchSession({ data, refresh }: { data: WatchData; refresh?: () 
   const n = sessionNotice(data);
   if (!n) return null;
   const Icon = n.warn ? CircleAlert : n.next === 0 ? Sunrise : Clock3;
-  return <section className="watch-session" aria-label="盯盘时段" data-warn={n.warn || undefined}>
+  return <section className="watch-session" aria-label="盯盘时段" data-warn={n.warn || undefined} data-slim={n.slim || undefined}>
     <div className="ws-head">
       <div className="ws-line">
         <Icon size={22} strokeWidth={1.7} aria-hidden />

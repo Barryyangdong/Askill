@@ -4,11 +4,13 @@
  *
  * - 原名单取自那天定稿的连板天梯(`cn_shortline_board_ladder`,settled=true);写入后不可替换。
  * - 题材分组用定稿题材树(`cn_shortline_themes`)和天梯里每只票的涨停原因串;只放公开的代码、名字、连板数。
+ * - 题材线(几个涨停原因标签并成的一条线)也能固定:页面给线名和它的标签,名单由服务端从定稿天梯里认。
  * - 个人写的观察理由和自建分组存在本机数据目录 `shortline/cohorts/<日期>.json`,不含任何成交、持仓、金额。
  * - 下一交易日以天梯自己写明的上一交易日为准:节假日、断档都不跳到更晚的交易日。
  */
 import { fetchEndpoint, ServiceError, type ServiceContext } from "../../service.ts";
 import { declareDocKind, userStore } from "../../user_store.ts";
+import { kinTheme } from "../news/kin.ts";
 import { cachedCalendar } from "./calendar_cache.ts";
 import { validDate } from "./history.ts";
 import { clockOf } from "./intraday.ts";
@@ -21,7 +23,7 @@ interface Fallen { code: string; outcome: string; ret: number | null }
 interface Ladder { available: boolean; reason_available?: boolean; reason_covered?: number; total_limit_up?: number;
   levels: { boards: number; stocks: (Stock & { tags?: string[] })[]; fell?: Fallen[] }[] }
 interface Book { date: string; prev_date: string | null; settled: boolean; ladder: Ladder }
-interface Group { id: string; name: string; members: Stock[]; definition?: string[] }
+interface Group { id: string; name: string; members: Stock[]; definition?: string[]; tags?: string[] }
 interface RecordItem extends Group { written: string; reason: string; criterion: "leader" | "original" | "expansion"; version: 1 }
 const KIND = "review-cohorts";
 declareDocKind(KIND, { dir: "shortline/cohorts", maxBytes: 1024 * 1024 });
@@ -58,6 +60,12 @@ async function groupsOf(ctx: ServiceContext, book: Book, signal: AbortSignal): P
   groups.sort((a, b) => b.members.length - a.members.length);
   for (const l of book.ladder.levels) if (l.stocks.length) groups.push({ id: "level:" + l.boards, name: l.boards + " 板梯队", members: l.stocks.map(publicStock) });
   return groups;
+}
+/** 题材线:几个涨停原因标签并成的一条线(页面按名字并的,见 theme_lines.ts)。名单由服务端按标签从定稿天梯里认,不收页面给的代码 */
+function lineOf(book: Book, id: unknown, tags: unknown): Group | undefined {
+  if (typeof id !== "string" || !/^line:.{1,40}$/.test(id) || !Array.isArray(tags)) return undefined;
+  const own = [...new Set(tags.filter((t): t is string => typeof t === "string" && t.length > 0 && t.length <= 40))].slice(0, 300);
+  return { id, name: id.slice(5), tags: own, members: stocks(book).filter((s) => s.tags?.some((t) => own.includes(t))).map(publicStock) };
 }
 function parse(raw: string | null): RecordItem[] {
   if (!raw) return [];
@@ -105,9 +113,10 @@ export function compareCohort(g: Group, next: Book, frames: ReplayFrame[]) {
     return { ...publicStock(s), high: s.boards === leader, phases: phases.map((p) => p.prices.get(s.code) ?? null),
       next: up?.boards ?? null, outcome: up ? "续板" : out?.outcome && out.outcome !== "没取到" ? out.outcome : "待核", ret: up ? null : out?.ret ?? null };
   });
-  // 只用天梯的完整涨停原因串判断新增,不用有前十上限的题材榜反推没有新成员
-  const expansion = g.id.startsWith("theme:") && next.ladder.reason_available !== false && next.ladder.reason_covered === all.length;
-  const more = expansion ? all.filter((s) => s.tags?.includes(g.name) && !original.has(s.code)).map(publicStock)
+  // 只用天梯的完整涨停原因串判断新增,不用有前十上限的题材榜反推没有新成员。题材线次日可能换一种写法:名字相近的也认(和并线同一条规则)
+  const expansion = (g.id.startsWith("theme:") || !!g.tags) && next.ladder.reason_available !== false && next.ladder.reason_covered === all.length;
+  const own = (t: string) => g.tags ? g.tags.includes(t) || kinTheme(g.name, t) : t === g.name;
+  const more = expansion ? all.filter((s) => s.tags?.some(own) && !original.has(s.code)).map(publicStock)
     : g.definition ? all.filter((s) => g.definition!.includes(s.code) && !original.has(s.code)).map(publicStock) : null;
   return { date: next.date, rows, more, times: phases.map((p) => p.time) };
 }
@@ -123,7 +132,7 @@ export async function reviewCohorts(ctx: ServiceContext, q: Record<string, strin
   const prior = previous ? await saved(ctx, previous) : [];
   const base = { date, groups, items, previous, prior: prior.map((x) => ({ id: x.id, name: x.name })), available: !!book };
   if (!q.id) return base;
-  const g = items.find((x) => x.id === q.id) ?? groups.find((x) => x.id === q.id);
+  const g = items.find((x) => x.id === q.id) ?? groups.find((x) => x.id === q.id) ?? (book ? lineOf(book, q.id, q.tags?.split("+")) : undefined);
   if (!g) throw bad("该观察组没有留存的名单");
   const next = await nextBook(ctx, date, now, signal);
   if (!next) return { ...base, result: null };
@@ -137,7 +146,7 @@ export async function saveCohort(ctx: ServiceContext, body: Record<string, unkno
      (criterion !== "original" && criterion !== "leader" && criterion !== "expansion") || typeof reason !== "string" || !reason.trim() || reason.length > 400) throw bad("请选择原名单、观察指标并填写 1 至 400 字理由");
   const book = await bookOf(ctx, date, signal);
   if (!book) throw bad("当日天梯还未定稿，暂时不能固定名单");
-  let group = (await groupsOf(ctx, book, signal)).find((g) => g.id === id);
+  let group = (await groupsOf(ctx, book, signal)).find((g) => g.id === id) ?? lineOf(book, id, body.tags);
   if (id.startsWith("custom:") && Array.isArray(body.codes) && body.codes.length <= 1500 && typeof body.name === "string" && body.name.trim() && body.name.length <= 80) {
     const codes = [...new Set(body.codes.filter((c): c is string => typeof c === "string" && /^\d{6}$/.test(c)))];
     group = { id, name: body.name.trim(), definition: codes, members: stocks(book).filter((s) => codes.includes(s.code)).map(publicStock) };

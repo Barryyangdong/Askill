@@ -12,6 +12,23 @@ export const TOOL_LABEL: Record<string, string> = {
   list_tools: "查看工具", run_tool: "运行分析工具", start_research: "准备研究", market_lookup: "盘面速查",
 };
 
+/** 等回答时「正在做什么」的说法:比工具名口语,不认识的工具按一般说法 */
+const TOOL_DOING: Record<string, string> = {
+  market_lookup: "正在查盘面读数", search_web: "正在联网搜索", read_web_page: "正在读网页", list_endpoints: "正在找数据源", fetch_endpoint: "正在取数据",
+  list_runs: "正在查研究任务", research_status: "正在查研究进度", get_report: "正在读研究报告", get_evidence: "正在核对证据", knowledge_recall: "正在读研究记忆",
+  read_ledger: "正在读你的自选和笔记", list_tools: "正在看有哪些分析工具", run_tool: "正在计算", start_research: "正在准备研究任务",
+};
+
+/**
+ * 等回答时那一行进度。只说后端报上来的事实:在查什么、查完了几项;不猜百分比。
+ * 没有工具名的旧进度(服务还没更新)按一般说法显示。
+ */
+export function chatProgressText(status: { phase: string; completed: number; tool?: string }): string {
+  if (status.phase === "tool") return `${(status.tool && TOOL_DOING[status.tool]) || "正在查数据"}${status.completed > 0 ? ` · 已查完 ${status.completed} 项` : ""}`;
+  if (status.phase === "waiting") return status.completed > 0 ? `已查完 ${status.completed} 项，AI 正在看结果` : "AI 正在想先查什么";
+  return "正在整理回答";
+}
+
 /** 数据源代号 → 中文名;没列到的照原样显示,不硬翻 */
 const SOURCE_CN: Record<string, string> = {
   eastmoney: "东方财富", tencent: "腾讯财经", sina: "新浪财经", sina_abstract: "新浪财经", sina_futures: "新浪期货", ths: "同花顺", iwencai: "问财",

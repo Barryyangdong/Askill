@@ -7,14 +7,16 @@
   (东财对还没数据的日子会回上一交易日的池子,取数层已按 qdate 拦掉)。
 - 晋级率照 VA 给「昨日全部涨停股今天又封住」的比例,另给与复盘同口径的 1进2;再加昨日涨停股此刻的中位涨幅(赚钱效应)。
 - 炸板率另取炸板池:涨停池里的开板次数只说这一只炸过几次,答不了全市场炸了多少家。分母 = 封住 + 炸板未回封。
+- names 是家数后面的名单(炸板、跌停、连板各是哪几只):三池本来就取到了,和家数是同一份,盯盘页点开「跌停 40」就看得到。
 """
 from __future__ import annotations
 
 import os
 import sys
+from collections import Counter
 from datetime import datetime
 from statistics import median
-from typing import Optional
+from typing import Any, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from sources import shortline as S  # noqa: E402
@@ -46,6 +48,32 @@ def _side_pool(kind: str, day: str, label: str, reasons: dict[str, str]) -> Opti
         return None
 
 
+NAMES_MAX = 60     # 名单每份最多带几只:盯盘每几秒就带一次,碰上千股跌停不能把页面拖慢;总只数、行业照全部算
+SECTORS_MAX = 3    # 只写前几个行业
+_TIMES = {"broken": "broken_times", "limit_down": "consec_dt"}   # 炸板:今天开过几次;跌停:连着跌停几天
+
+
+def _names(kind: str, rows: Optional[list[dict]], prev: Optional[dict[str, int]] = None) -> Optional[dict[str, Any]]:
+    """一份名单。炸板、跌停带上昨天几板(prev = 昨日涨停股的板数),高位的排最前:昨天几板的今天炸了、跌停了,最要紧。
+    其余的炸板按涨跌幅从高到低,跌停把同一个行业的排在一起(只数多的行业在前);连板名单带今天几板、从高到低。
+    池子没取到 = None,不当 0 只。"""
+    if rows is None:
+        return None
+    col = _TIMES.get(kind)
+    count = Counter(str(r["sector"]) for r in rows if r.get("sector"))
+    out: list[dict[str, Any]] = [
+        {"code": r["code"], "name": r["name"], "ret": None if r.get("ret") is None else round(r["ret"], 2), "sector": r.get("sector") or "",
+         "boards": (prev or {}).get(r["code"]) if col else r.get("boards"), "times": r.get(col) if col else None} for r in rows]
+
+    def order(r: dict[str, Any]) -> tuple[Any, ...]:
+        rest = (-count[r["sector"]], r["sector"], -(r["times"] or 0)) if kind == "limit_down" else (-(-99.0 if r["ret"] is None else r["ret"]),)
+        return (-(r["boards"] or 0), *rest, r["code"])
+
+    out.sort(key=order)
+    return {"total": len(out), "prev_limit": sum(1 for r in out if r["boards"]) if col and prev is not None else None,
+            "sectors": [{"name": n, "count": c} for n, c in count.most_common(SECTORS_MAX) if c >= 2], "rows": out[:NAMES_MAX]}
+
+
 def build_live() -> dict:
     now = S.now_sh()
     today = now.strftime("%Y-%m-%d")
@@ -73,6 +101,9 @@ def build_live() -> dict:
 
     prev = S.prev_trade_date(today)
     prev_zt = S.zt_pool(prev) if prev else None
+    prev_boards = {r["code"]: int(r.get("boards") or 1) for r in prev_zt} if prev_zt else None
+    names = {"broken": _names("broken", zb, prev_boards), "limit_down": _names("limit_down", dt, prev_boards),
+             "consec": _names("consec", [r for r in zt if int(r.get("boards") or 1) >= 2])}
     if prev_zt:
         codes = {r["code"] for r in zt}
         promoted = sum(1 for r in prev_zt if r["code"] in codes)
@@ -98,7 +129,7 @@ def build_live() -> dict:
         live.update(money_effect=None, deep_loss=None, sample=None)
         reasons["settled"] = "昨日涨停股此刻的表现（东财昨日涨停池）没取到"
     return {"date": today, "as_of": now.strftime("%H:%M:%S"), "phase": phase, "settled": S.is_settled(today),
-            "prev_date": prev, "live": live, "reasons": reasons}
+            "prev_date": prev, "live": live, "names": names, "reasons": reasons}
 
 
 def _pct(v: Optional[float]) -> str:

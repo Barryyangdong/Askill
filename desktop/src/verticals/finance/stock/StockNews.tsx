@@ -24,7 +24,12 @@ export function StockNewsList({ rows }: { rows: StockNewsRow[] }) {
         <span className={cn(r.kind === "异动" ? "text-up" : r.kind === "公告" ? "text-2" : "text-1")}>{r.kind}</span>
         {r.url
           ? <a href={r.url} target="_blank" rel="noopener noreferrer" className="min-w-0 text-2 hover:text-1">{r.text}<ExternalLink className="ml-0.5 inline h-3 w-3 align-baseline" strokeWidth={1.75} /></a>
-          : <span className="min-w-0 text-2">{r.text}</span>}
+          : r.more
+            ? <details className="min-w-0 text-2">
+              <summary className="cursor-pointer hover:text-1">{r.text}</summary>
+              <ul className="mt-1 space-y-1 border-l border-line pl-2">{r.more.map((m, k) => <li key={`${m.at}-${k}`}><span className="num mr-2 text-3">{m.at.slice(11, 16)}</span>{m.text}</li>)}</ul>
+            </details>
+            : <span className="min-w-0 text-2">{r.text}</span>}
       </li>
     ))}</ul>
   );
@@ -42,8 +47,8 @@ export function StockNews({ symbol, asOf }: { symbol: string; asOf?: string }) {
   const { calendar } = useTradingDay();
   // 异动（档案）、快讯、公告三样同时取：快讯的日子按交易日历定，不再等档案
   const days = flashDays(calendar.tradingDates, asOf, dossier.data?.window);
-  const desks = useQueries({ queries: days.map((day) => ({ ...deskQuery.options(day), retry: 1 })) });
-  const filings = useQuery({ ...filingsQuery.options(symbol), enabled: hasDossier(symbol), retry: 1 });
+  const desks = useQueries({ queries: days.map((day) => deskQuery.options(day)) });
+  const filings = useQuery({ ...filingsQuery.options(symbol), enabled: hasDossier(symbol) });
   if (!hasDossier(symbol)) return <p className="panel p-3 text-body text-3">消息合流只有 A 股有。<Link className="sp-link" to={`/intel/filings?symbol=${symbol}`}>看这只的公告与新闻 →</Link></p>;
 
   const flashes = desks.flatMap((q) => (q.data?.items ?? []).filter((it) => it.stocks.some((s) => s.code === symbol)).map((it) => ({ time: it.time, title: it.title, url: it.url })));

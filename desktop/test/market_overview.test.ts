@@ -65,5 +65,11 @@ test("首屏只纳入当日样本，保留晋级零值，不把未知封单当�
     assert.match(text,/2进3.*0\s*\/\s*4.*0%/);
     assert.match(text,/暂无封单数据/);
     assert.doesNotMatch(text,/735|876|缺测股/);
+    // 整体晋级率带分子分母（25% 是 32 只里晋级 8 只）；没给人数的旧存档只写比率
+    const withOverall=(overall:object)=>textOf(r.html(MarketSignals,{panels:{...panels,emotion:{state:"done",result:{date:day,promotion:{available:true,overall,tiers:{}}}}},day,levels:[]}));
+    assert.match(withOverall({base:32,promoted:8,rate:0.25}),/晋级路径\s*整体 8 \/ 32 · 25(\.0)?%/);
+    const bare=withOverall({rate:0.25});
+    assert.match(bare,/晋级路径\s*整体 25(\.0)?%/);
+    assert.doesNotMatch(bare,/undefined|NaN/);
   });
 });

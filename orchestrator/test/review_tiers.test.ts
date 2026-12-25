@@ -225,20 +225,24 @@ test("涨停分档:当天和前两个交易日的池、同花顺标签;收盘后
     assert.deepEqual(r.tiers.map((t) => [t.id, t.industries, t.stocks]), [["mainline", 1, 4], ["today", 2, 6], ["scattered", 1, 2], ["single", 2, 2]]);
     assert.ok(r.fetched_at);
     assert.equal(complianceGate(JSON.stringify(r)).ok, true);
-    // 取数:三天的池各一次,标签一次(只要当天),指数日 K 一次、参数和异动接近度一样(100 根,共用缓存)
+    // 取数:三天的池各一次,标签一次(只要当天),交易日清单一次
     const c1 = ctx.calls();
     assert.deepEqual(eps(c1, "em_zt_pool").map((c) => c.args.date).sort(), ["20260106", "20260107", "20260108"]);
     assert.deepEqual(eps(c1, "ths_hot_reason").map((c) => c.args.date), [D]);
-    assert.deepEqual(eps(c1, "tx_kline").map((c) => [c.sym, c.args.count]), [["sh000002", 100]]);
+    assert.deepEqual(eps(c1, "tx_kline").map((c) => [c.sym, c.args.count]), [["sh000002", 640]]);
     assert.equal(c1.length, 5);
     // 再开一次:全用缓存(过去的日子是收盘后取的,不重取)
     const r2 = await run(ctx, { date: D }, NOW);
     assert.equal(ctx.calls().length, 5);
     assert.equal(r2.cached, true);
     assert.deepEqual(r2.groups, r.groups);
+    // 换一天看:交易日清单只有一份,不再问指数日 K
+    assert.deepEqual((await run(ctx, { date: "2026-01-07" }, NOW)).prev_dates, ["2026-01-06", "2026-01-05"]);
+    assert.equal(eps(ctx.calls(), "tx_kline").length, 1);
+    const before = ctx.calls().length;
     // 重新取:只重取当天的池和标签,前两天的池、指数日 K 照用缓存
     const r3 = await run(ctx, { date: D, refresh: "1" }, NOW);
-    assert.deepEqual(ctx.calls().slice(5).map((c) => `${c.ep} ${c.args.date}`).sort(), ["em_zt_pool 20260108", `ths_hot_reason ${D}`]);
+    assert.deepEqual(ctx.calls().slice(before).map((c) => `${c.ep} ${c.args.date}`).sort(), ["em_zt_pool 20260108", `ths_hot_reason ${D}`]);
     assert.equal(r3.cached, false);
   } finally { cleanup(ctx); }
 });

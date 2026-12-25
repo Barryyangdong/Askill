@@ -51,6 +51,12 @@ def seal_quality(date: str) -> dict:
     return out
 
 
+def _limit_down_codes(date: str) -> Optional[set[str]]:
+    """当天跌停池的代码,亏钱效应和反馈矩阵都按它数「跌停」;三池没取全 = None(两处都改按跌停价逐分比)。"""
+    today = S.pools(date)
+    return None if today is None else {r["code"] for r in today["dt"]}
+
+
 def loss_effect(date: str, prev: Optional[str] = None) -> dict:
     """亏钱效应 —— 昨日强势股今天死在哪(定稿记录优先,实时行情兜底)。"""
     prev = prev or S.prev_trade_date(date)
@@ -60,17 +66,17 @@ def loss_effect(date: str, prev: Optional[str] = None) -> dict:
         if got:
             n = len(got)
             deep5 = [r for r in got if r["ret"] <= -5]
-            today = S.pools(date)
+            dt_codes = _limit_down_codes(date)
             return {
                 "available": True, "prev_date": prev, "source": "settled", **S.settled_cov(date, n),
                 "deep_loss_5_count": len(deep5), "deep_loss_5_rate": round(len(deep5) / n, 3),
                 "deep_loss_7_count": sum(1 for r in got if r["ret"] <= -7),
                 # 有当天跌停池按池;没有就按反推昨收算出的跌停价逐分比(低价股、ST 不再漏)
-                "limit_down_count": sum(1 for r in got if S.is_limit_down_row(r, date, {x["code"] for x in today["dt"]} if today is not None else None)),
+                "limit_down_count": sum(1 for r in got if S.is_limit_down_row(r, date, dt_codes)),
                 "worst": round(min(r["ret"] for r in got), 2),
-                "market_limit_down": len(today["dt"]) if today is not None else None,
+                "market_limit_down": len(dt_codes) if dt_codes is not None else None,
                 "prev_broken_recovery": None,   # 需要昨日炸板股,定稿记录不含
-                "note": "昨日强势股由定稿记录算；全市场跌停另取所选日东财池。昨日炸板股修复未覆盖。" + (" 所选日跌停池未获取。" if today is None else ""),
+                "note": "昨日强势股由定稿记录算；全市场跌停另取所选日东财池。昨日炸板股修复未覆盖。" + (" 所选日跌停池未获取。" if dt_codes is None else ""),
             }
 
     ok, why = S.live_quotes_are_close_of(date)
@@ -139,13 +145,14 @@ def feedback_matrix(date: str, prev: Optional[str] = None) -> dict:
         if got:
             zt_rows = S.zt_pool(date)
             today_codes = {r["code"] for r in zt_rows} if zt_rows is not None else None
+            dt_codes = _limit_down_codes(date)
             matrix: dict[str, dict] = {}
             details: list[dict] = []
             for r in got:
                 b = int(r.get("prev_boards") or 1)
                 t = _tier(b)
                 promoted = r["code"] in today_codes if today_codes is not None else S.is_limit_up_row(r, date)
-                res = _result(r["ret"], promoted, S.is_limit_down_row(r, date))
+                res = _result(r["ret"], promoted, S.is_limit_down_row(r, date, dt_codes))
                 matrix.setdefault(t, {k: 0 for k in RESULT_ORDER})[res] += 1
                 details.append({"code": r["code"], "name": r["name"], "board": b, "prev_tier": t, "ret": round(r["ret"], 2),
                                 "result": res, "sector": r.get("sector") or ""})
@@ -449,9 +456,9 @@ def render_facts(f: dict) -> str:
     th = f.get("themes") or {}
     if th.get("available"):
         top = "；".join(f"{t['sector']} {t['limit_up']} 家、最高 {t['highest']} 板、首封 {_hm(t.get('first_seal'))}" for t in (th.get("themes") or [])[:5])
-        lines.append(f"· 题材：共 {th['theme_count']} 个方向有涨停，第一方向占全部涨停 {_pct(th.get('concentration'))}。{top}")
+        lines.append(f"· 行业：共 {th['theme_count']} 个行业有涨停，最多的那个占全部涨停 {_pct(th.get('concentration'))}。{top}")
     else:
-        na("题材结构", th)
+        na("行业结构", th)
 
     ev = f.get("events") or {}
     if ev.get("available"):

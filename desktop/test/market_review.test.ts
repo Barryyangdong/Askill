@@ -7,8 +7,8 @@ import test from "node:test";
 
 import type { PageBlock, PageResult } from "../src/verticals/finance/lib/backend.ts";
 import {
-  breadthLabel, exchangeHeadline, parseBoardFlow, parseBreadth, parseDragon, parseMargin, parseReview, parseShortTerm, parseTrend,
-  parseTurnover, parseValuation, reviewLines, speculationLabel, staleNote,
+  breadthLabel, exchangeHeadline, parseBoardFlow, parseBreadth, parseMargin, parseReview, parseShortTerm, parseTrend,
+  parseTurnover, parseValuation, publishesLater, reviewLines, speculationLabel, staleNote,
 } from "../src/verticals/finance/lib/marketReview.ts";
 
 type Ev = { field: string; value: number | string | null; record_key?: string; period?: string; note?: string; unit?: string };
@@ -189,6 +189,27 @@ test("🔴 盘中成交额:最新一根是今天就当没收完 —— 不和整
   assert.doesNotMatch(line, /%\)/, "不写和均值比的百分比");
 });
 
+test("成交额停在复盘日之前:量比不给,提示词写截到哪天;口径字段照抄;两融、估值晚一步公布不算没取全", () => {
+  const trend = env([
+    { field: "market_amount_total", value: 2e12, record_key: "amount|2026-10-07", period: "2026-10-07" },
+    { field: "market_amount_ma20", value: 2.5e12, record_key: "amount|avg" },
+  ]);
+  const late = page([block("trend", trend)], { review_date: "2026-10-08", live: false });
+  const r = parseReview(late);
+  assert.deepEqual([r.trend!.amountDate, r.trend!.vsMa20, r.trend!.vsMa60], ["2026-10-07", null, null]);
+  const line = reviewLines(late, r).find((l) => l.startsWith("【两市成交额"))!;
+  assert.match(line, /截到 2026-10-07.*2026-10-08 当天的还没取到/);
+  assert.doesNotMatch(line, /%/);
+  assert.equal(parseReview(page([block("trend", trend)], { review_date: "2026-10-07", live: false })).trend!.vsMa20, -20);
+  const bucket = [{ field: "market_dist_count", value: 1, record_key: "dist|1" }];
+  assert.equal(parseBreadth(env(bucket, { distribution_scope: "ex_st" }))!.scope, "ex_st");
+  assert.equal(parseBreadth(env(bucket, { distribution_scope: "all" }))!.scope, "all");
+  assert.equal(parseBreadth(env(bucket))!.scope, null);
+  const lag = (id: string, business_date: string) => publishesLater({ id, status: "partial", business_date }, "2026-10-08");
+  assert.deepEqual([lag("margin", "2026-10-07"), lag("valuation", "2026-10-07"), lag("bond", "2026-10-07")], [true, true, true]);
+  assert.deepEqual([lag("trend", "2026-10-07"), lag("margin", "2026-10-08")], [false, false], "成交额没到当天、当天的两融缺一块都照常提示");
+});
+
 test("两融:逐日余额与 5 / 20 日变化;近 5 日净买入有一天缺就不合计", () => {
   const day = (i: number, bal: number, nb: number | null) => [
     { field: "market_margin_balance", value: bal, record_key: `margin|2026-09-${String(i).padStart(2, "0")}`, period: `2026-09-${String(i).padStart(2, "0")}` },
@@ -261,19 +282,6 @@ test("成交额榜:东财带行业、新浪不带也认;按名次排", () => {
   assert.deepEqual(t.rows.map((r) => [r.code, r.name, r.industry]), [["300308", "中际旭创", "通信设备"], ["600519", "贵州茅台", ""]]);
   assert.equal(t.rows[0]!.mcap, 9e11);
   assert.equal(t.rows[1]!.mcap, null);
-});
-
-test("龙虎榜:同一只多条理由不相加,买 / 卖榜每只留一条;万元换成元", () => {
-  const d = parseDragon(env([
-    { field: "dragon_tiger_market_net_buy", value: 37046.9, record_key: "002384|日跌幅偏离", note: "002384 东山精密:日跌幅偏离值达到7%的前5只证券" },
-    { field: "dragon_tiger_market_net_buy", value: 100, record_key: "002384|三日累计", note: "002384 东山精密:连续三个交易日累计" },
-    { field: "dragon_tiger_market_net_buy", value: -500, record_key: "600001|振幅", note: "600001 某股:日振幅值达到15%" },
-    { field: "dragon_tiger_market_net_buy", value: null, record_key: "600002|振幅", note: "600002 另一只:x" },
-  ]))!;
-  assert.equal(d.stocks, 3);
-  assert.deepEqual(d.buy.map((x) => [x.code, x.net]), [["002384", 37046.9 * 1e4]]);
-  assert.equal(d.buy[0]!.reason, "日跌幅偏离值达到7%的前5只证券");
-  assert.deepEqual(d.sell.map((x) => [x.name, x.net]), [["某股", -5e6]]);
 });
 
 test("快照标注:只给当天的块在盘中看上一个交易日时标「此刻快照」;别的块数据日不同时写数据日", () => {

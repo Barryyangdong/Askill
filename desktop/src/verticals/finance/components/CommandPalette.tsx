@@ -14,6 +14,7 @@ import { CornerDownLeft, Search } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { mentorHallQuery } from "@/lib/query/shared";
 import { cn } from "@/lib/utils";
+import { currentCode } from "@/lib/marketSymbol";
 import { matchTag } from "@/lib/symbolSearch";
 import { useSymbolSuggest } from "@/lib/useSymbolSuggest";
 import { useShell } from "@/lib/shell";
@@ -119,8 +120,9 @@ function PaletteDialog({ initial, onClose, onHelp, navigate }: { initial: string
         out.push({ kind: "stock", id: code, symbol: code, group: GROUPS.stock, label: name, sub: code, tag: "自选", recentAt: at("stock", code) });
       }
       for (const r of recents) if (r.kind === "stock" && !seen.has(r.id)) out.push({ ...recentItem(r), group: GROUPS.stock });
-      if (/^\d{6}$/.test(q) && !seen.has(q) && !stocks.pending) {
-        out.push({ kind: "stock", id: q, symbol: q, group: GROUPS.stock, label: q, sub: "按代码打开", prematched: true });
+      const typed = currentCode(q);
+      if (/^\d{6}$/.test(typed) && !seen.has(typed) && !stocks.pending) {
+        out.push({ kind: "stock", id: typed, symbol: typed, group: GROUPS.stock, label: typed, sub: "按代码打开", prematched: true });
       }
     }
     if (q) {

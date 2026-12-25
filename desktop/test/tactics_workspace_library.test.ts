@@ -104,3 +104,46 @@ test("我的战法支持调整顺序和恢复回收区，筛选系统战法不�
     assert.doesNotMatch(textOf(html("preset")), /回收样例|调整战法顺序/);
   });
 });
+
+// ------------------------------------------------------------------ 2026-12-24：清单上直接看表现、跑完给小结和下一步
+
+test("战法清单每行带一行表现读数：系统战法用同一区间的系统回测，自己的战法用最近一次回测并写明区间；隐私模式不显示", async () => {
+  await withRenderer(async r => {
+    const { TacticWorkspace } = await r.load(root);
+    const aside = (html: string) => { const from = html.indexOf('aria-label="战法列表"'); return html.slice(from, html.indexOf("</aside>", from)); };
+    const shelf = (html: string) => textOf(aside(html));
+    const html = r.html(TacticWorkspace, props);
+    const list = shelf(html);
+    assert.match(list, /系统战法 \d+ 条 系统回测 \d{4}-\d\d-\d\d 至 \d{4}-\d\d-\d\d \d+ 条照这段行情挑过条件，收益偏高；没挑过的首板同期 [+-]\d+\.\d\d%。/);
+    assert.match(list, /首板 原始规则/, "没挑过条件的在清单里标出来");
+    assert.deepEqual(aside(html).match(/text-(?:up|down)[^>]*>[^<]*/g), ['text-up">+23.68%'], "系统读数不标红绿，自己跑的照常标");
+    assert.match(list, /冰点换手首板.*[+-]\d+\.\d\d% 平仓 \d+ 笔/, "系统战法：累计收益和平仓笔数");
+    assert.match(list, /二版试验.*\+23\.68% 近 3 个月 平仓 23 笔/, "自己的战法：最近一次回测、区间、平仓笔数");
+    const never = { ...mine, id: "fresh", name: "新写的", last_run: null, run_count: 0 };
+    const failed = { ...mine, id: "bad", name: "没跑成的", last_run: { ...mine.last_run, owner: { kind: "tactic", id: "bad", version: 2 }, status: "refused", stats: null } };
+    const few = { ...mine, id: "few", name: "样本少的", last_run: { ...mine.last_run, owner: { kind: "tactic", id: "few", version: 2 }, stats: { n: 4, nav_return_pct: -1.2, nav_closed: 4, nav_trades: 4 } } };
+    const more = shelf(r.html(TacticWorkspace, { ...props, view: { ...view, tactics: [mine, never, failed, few] } }));
+    assert.match(more, /我的战法 4 条 二版试验 v2 \+23\.68% 近 3 个月 平仓 23 笔 二版试验 v2 未回测 二版试验 v2 上次没跑成 二版试验 v2 -1\.20% 近 3 个月 平仓 4 笔 样本少/,
+      "没回测过、上次没跑成、样本少各写各的，不显示成 0");
+    // 累计收益算不出来的那次（遇到行情缺口、除权算不清）：报告里已平仓笔数是 0，不能写成「平仓 0 笔 · 样本少」
+    const voided = { ...mine, id: "void", name: "净值作废的", last_run: { ...mine.last_run, owner: { kind: "tactic", id: "void", version: 2 }, stats: { n: 100, avg_return: 0.8, nav_return_pct: null, nav_closed: 0, nav_trades: 0 } } };
+    const odd = shelf(r.html(TacticWorkspace, { ...props, view: { ...view, tactics: [voided] } }));
+    assert.match(odd, /每笔平均 \+0\.80% 近 3 个月 样本 100 笔/);
+    assert.doesNotMatch(odd, /平仓 0 笔|样本少/);
+    const hidden = shelf(r.html(TacticWorkspace, { ...props, hide: true }));
+    assert.doesNotMatch(hidden, /系统回测 \d|挑过条件|平仓 \d+ 笔|23\.68/);
+  });
+});
+
+test("战法库里最近一次回测带一句小结和下一步：看逐笔样本、加入模式；小结只说发生了什么", async () => {
+  await withRenderer(async r => {
+    const { TacticWorkspace } = await r.load(root);
+    const html = r.html(TacticWorkspace, { ...props, selected: latest, search: { filter: "mine", text: "" }, origin: "m=one" });
+    const text = textOf(html);
+    assert.match(text, /近 3 个月每个选股日等额买入入选的票，累计 \+23\.68%，期间最深回撤 没算出来。 24 笔买入、23 笔已平仓，赚钱的占 56\.5%。/);
+    assert.match(text, /程序按这次回测的数字写成，没有经过模型 逐笔样本 加入模式/);
+    assert.match(html, /href="\/modes\/report\/custom-v2\?m=one#tactic-samples"/);
+    const said = text.slice(text.indexOf("近 3 个月每个选股日"), text.indexOf("程序按这次回测的数字写成"));
+    assert.doesNotMatch(said, /建议|值得|可以买|应该|推荐|目标价/);
+  });
+});

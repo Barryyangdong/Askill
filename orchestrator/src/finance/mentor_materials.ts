@@ -169,6 +169,11 @@ async function history(ctx: Context, mentor: string): Promise<MaterialRevision[]
   // A malformed store must not be mistaken for an empty one on the next import.
   return historyOf(ctx, mentor, await readJsonDoc<MaterialRevision[]>(ctx, INDEX, indexId(mentor)) ?? []);
 }
+/** 一次取好几位人物的资料索引（人物 → 索引原文，没导入过的不在里面）；给 `mentorMaterialEvidence` 的 `stored` 用 */
+export async function mentorMaterialIndexes(ctx: Context, mentors: readonly string[]): Promise<Map<string, string>> {
+  const docs = await userStore(ctx.dataRoot).docs.getMany(INDEX, mentors.map(indexId));
+  return new Map(mentors.flatMap(m => { const doc = docs.get(indexId(m)); return doc ? [[m, doc.body] as const] : []; }));
+}
 async function historyOf(ctx: Context, mentor: string, revisions: MaterialRevision[]): Promise<MaterialRevision[]> {
   const out: MaterialRevision[] = [];
   for (const revision of revisions) out.push(await repaired(ctx, mentor, revision));
@@ -262,11 +267,14 @@ export async function importMentorMaterial(ctx: Context, mentor: string, body: R
   });
 }
 
-/** Only the latest publicly available revision per source at that instant. Imported dates never stand in for publication dates. */
-export async function mentorMaterialEvidence(ctx: Context, mentor: string, asOf: string, cases?: MentorCase[]): Promise<MaterialEvidence[]> {
+/**
+ * Only the latest publicly available revision per source at that instant. Imported dates never stand in for publication dates.
+ * `stored`：已经取好的索引原文（列表一次取全部人物的），不给就现读。
+ */
+export async function mentorMaterialEvidence(ctx: Context, mentor: string, asOf: string, cases?: MentorCase[], stored?: string): Promise<MaterialEvidence[]> {
   const cutoff = timestamp(asOf, "15:00:00");
   const current = new Map<string, MaterialRevision>();
-  for (const revision of await history(ctx, mentor)) {
+  for (const revision of stored === undefined ? await history(ctx, mentor) : await historyOf(ctx, mentor, JSON.parse(stored) as MaterialRevision[])) {
     if (revision.publishedAt > cutoff) continue;
     const key = JSON.stringify([revision.kind, revision.title, revision.sourceUrl]);
     const prior = current.get(key);

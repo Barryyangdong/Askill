@@ -6,9 +6,10 @@ import {failedNote,pool,rowsOf} from '../schedule.ts';
 import {clockOf,fetchTodayCalendar} from './intraday.ts';
 import {recordMarketCycle,marketHealth} from './market_health.ts';
 import {phaseOf,detect,newDetectState,type Alert} from './watch.ts';
-import {monitorLoopElsewhere,writePrivateJson} from './monitor_state.ts';
+import {marketDrivenElsewhere,monitorLoopElsewhere,writePrivateJson} from './monitor_state.ts';
 import {cooling,noteFallback,recordSource,type SourceId} from './source_fallback.ts';
 import {drillOf,drillText} from '../source_drill.ts';
+import {SETTLE_HM} from './settle_clock.ts';
 
 type Stock={symbol:string;name:string};
 export type MarketQuote=Stock&{price:number|null;pct:number|null;open:number|null;last_close:number|null;high:number|null;low:number|null;amount:number|null;limit_up:number|null;quote_time:string;source?:string;
@@ -71,8 +72,28 @@ export async function fetchInventory(ctx:ServiceContext,signal:AbortSignal,fetch
 }
 /** 取数入口(测试换成假的) */
 export const scanDeps:{fetch:typeof fetchEndpoint}={fetch:fetchEndpoint};
-/** 这一轮扫描是哪天的、什么时候扫完的（盯盘的综合排名用来判断新旧、攒涨速） */
-export function marketScanMeta(ctx:ServiceContext){const s=state(ctx);return {day:s.day,completed_at:s.completed_at,running:s.running||active.has(ctx.dataRoot),error:s.error,expected:s.expected};}
+/** 最近扫完的那一轮是几点开扫的(started_at 每次开扫就改,没扫完的那次不算) */
+const completedFrom=(s:Scan)=>s.completed_at&&typeof s.duration_ms==='number'?new Date(Date.parse(s.completed_at)-s.duration_ms).toISOString():null;
+/** 这一轮扫描是哪天的、什么时候开扫和扫完的（盯盘的综合排名用来判断新旧、攒涨速） */
+export function marketScanMeta(ctx:ServiceContext){const s=state(ctx);return {day:s.day,completed_at:s.completed_at,completed_from:completedFrom(s),running:s.running||active.has(ctx.dataRoot),error:s.error,expected:s.expected};}
+/**
+ * 收盘后还要不要再扫一轮。盘中最后一轮在 14:59 前后开扫,里面是收盘集合竞价(14:57–15:00)撮合之前的价;
+ * 收盘后各面板的读数、题材的收盘记录都要一轮「定稿时刻(SETTLE_HM)以后才开扫」的:还没有就该扫,有了就不用再扫。
+ * `completedFrom` 是最近扫完的那一轮的开扫时刻(marketScanMeta 的 completed_from)。
+ */
+export function closeScanDue(completedFrom:string|null,now:Date):boolean{
+ const {day,hm}=clockOf(now);
+ if(hm<'15:00')return false;
+ if(!completedFrom)return true;
+ const from=clockOf(new Date(completedFrom));
+ return from.day!==day||from.hm<SETTLE_HM;
+}
+/** 这一轮是不是 `day` 那天定稿时刻以后才开扫的(收盘记录只认这样的一轮;休市日里扫到的也是那天的收盘价) */
+export function settledScan(completedFrom:string|null,day:string):boolean{
+ if(!completedFrom)return false;
+ const from=clockOf(new Date(completedFrom));
+ return from.day>day||(from.day===day&&from.hm>=SETTLE_HM);
+}
 async function scan(ctx:ServiceContext,signal:AbortSignal){
  signal=AbortSignal.any([signal,AbortSignal.timeout(180000)]);
  const s=state(ctx),start=Date.now(),day=clockOf(new Date()).day;s.running=true;s.started_at=new Date().toISOString();s.error=null;
@@ -147,4 +168,10 @@ export function tickMarket(ctx:ServiceContext,signal:AbortSignal,force=false):Pr
  const task=scan(ctx,AbortSignal.any([signal,controller.signal])).finally(()=>{active.delete(ctx.dataRoot);controllers.delete(ctx.dataRoot);});active.set(ctx.dataRoot,task);return task;
 }
 export function cancelMarket(ctx:ServiceContext){controllers.get(ctx.dataRoot)?.abort();}
-registerView({id:'market_scan',label:'全市场覆盖',run:async(ctx,q)=>view(ctx,q),act:async(ctx,body,signal)=>{if(body.action!=='refresh')throw Error('不支持的操作');await tickMarket(ctx,signal,true);return view(ctx);}});
+registerView({id:'market_scan',label:'全市场覆盖',run:async(ctx,q)=>view(ctx,q),act:async(ctx,body,signal)=>{
+ if(body.action!=='refresh')throw Error('不支持的操作');
+ // 全市场由别的进程在扫(后台进程的常备)时,这里只重读它最近扫完的那一轮:本机 API 进程跟着再扫一遍,五千多条报价在内存里多一份,
+ // 还和后台进程抢着写同一个文件(2026-12-10 网站版就是这样把后台进程挤死过)
+ if(!marketDrivenElsewhere(ctx.dataRoot))await tickMarket(ctx,signal,true);
+ return view(ctx);
+}});

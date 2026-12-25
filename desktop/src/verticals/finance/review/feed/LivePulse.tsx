@@ -2,10 +2,11 @@
  * 只有盘中额外显示当日读数，复盘日和选择原因统一在页头说明。
  */
 import { useQuery } from "@tanstack/react-query";
+import { pollEvery } from "@/lib/query/pollRules";
 import { JourneyLink as Link } from "@/components/JourneyLink";
 import { Num } from "@/components/ui/Num";
 import { backend, withSignal, type PageResult } from "@/lib/backend";
-import { cachedQuery, staleRefetch } from "@/lib/query/cached";
+import { cachedQuery, staleOr, staleRefetch } from "@/lib/query/cached";
 import { queryKeys } from "@/lib/query/keys";
 import { exchangeHeadline, parseReview } from "@/lib/marketReview";
 import { blockWhy } from "../blocks/common";
@@ -26,10 +27,7 @@ export function LivePulse({ today, onClose }: { today?: string; onClose: () => v
   const read = useQuery({
     ...livePulseQuery.options(),
     // 只有交易时段才值得轮询
-    refetchInterval: query => {
-      const own = (query.state.data as PageResult | undefined)?.context?.live ? 60_000 : false, retry = staleRefetch(query);
-      return own === false ? retry : retry === false ? own : Math.min(own, retry);
-    },
+    refetchInterval: pollEvery<PageResult>(query => staleOr((query.state.data as PageResult | undefined)?.context?.live ? 60_000 : false, staleRefetch(query))),
   });
   const page = read.data;
   const ctx = page?.context;

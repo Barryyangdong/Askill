@@ -32,6 +32,8 @@ export interface WatchConfig {
     mainline_min_grade: number;
     mainline_fallback_top: number;
     history_days: number;
+    /** 名字含这些词的题材是按地区、按政策口号圈的大名单：照常列在全部题材里，不算主线、不进题材天梯、不报升降 */
+    wide_names: string[];
   };
   roles: { recent_days: number };
   vane: {
@@ -96,6 +98,7 @@ export const DEFAULT_WATCH_CONFIG: WatchConfig = {
       { grade: 2, label: "零星", min_limit_up: 1, min_highest: 1, min_persist: 0 },
     ],
     lowest_label: "沉寂", persist_min_limit_up: 2, mainline_min_grade: 4, mainline_fallback_top: 3, history_days: 10,
+    wide_names: ["西部大开发", "粤港澳自贸区", "长江三角", "长三角一体化", "京津冀一体化", "深圳特区", "乡村振兴", "新型城镇化", "新型工业化", "大央企重组", "健康中国", "数字经济", "数字中国", "解禁"],
   },
   roles: { recent_days: 10 },
   vane: { strongest_top: 5, divergent_top: 3, divergent_min: 0.3, weight_themes: 8, new_theme_top: 5, new_theme_min_limit_up: 3, new_theme_after: "09:35" },
@@ -134,7 +137,7 @@ export const DEFAULT_WATCH_CONFIG: WatchConfig = {
   },
   health: { base: 50, pct_weight: 3, pct_cap: 20, above_vwap: 8, below_vwap: -8, below_open: -5, limit_up: 10, limit_down: -20,
     theme_grade_step: 4, theme_limit_down_each: -5, theme_limit_down_cap: -15, theme_pct_weight: 2, theme_pct_cap: 10 },
-  events: { index_window_sec: 180, index_move_pct: 0.4, limit_window_sec: 180, limit_up_jump: 10, limit_down_jump: 5, grade_min: 3, cooldown_sec: 300 },
+  events: { index_window_sec: 180, index_move_pct: 0.4, limit_window_sec: 180, limit_up_jump: 10, limit_down_jump: 5, grade_min: 4, cooldown_sec: 300 },
   flow: { top: 20, series_top: 5 },
   auction: { top: 50, backfill_candidates: 240 },
   replay: { keep_days: 20, themes_top: 40 },

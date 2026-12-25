@@ -7,7 +7,7 @@ import { useMemo, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { DataState } from "@/components/ui/DataState";
 import type { LinkKind } from "../todayBoard";
-import { boardFoot } from "../watchBoard";
+import { boardFoot, hotFirst } from "../watchBoard";
 import { BoardTip } from "../watchBoardBits";
 import type { BoardBlock, MemberRow, ThemeStat, WatchThemesView } from "../watchTypes";
 import { useThemeDetail, type WatchThemes } from "./themesData";
@@ -47,6 +47,9 @@ export function LiteMark({ on }: { on: boolean | undefined }) {
 }
 
 // ---------------------------------------------------------------- 题材名 ⇄ 题材读数
+
+/** 没选题材时先看哪个：二级题材里最热的在前（见 hotFirst） */
+export const hottestThemes = (view: Pick<WatchThemesView, "themes"> | null | undefined): ThemeStat[] => hotFirst(view?.themes?.data?.level2 ?? []);
 
 /**
  * 联动里的题材是一个名字（题材涨停、昨日风向标里的是涨停原因，题材全景里的是板块名）。

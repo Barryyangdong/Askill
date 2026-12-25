@@ -77,7 +77,7 @@ function TraceDialog({date, time, data, close}:{date:string; time:string; data:W
       {!data.replay && last && <button disabled={confirmed?.join("|")===date+"|"+last} onClick={()=>{storageSet(key,date+"|"+last);confirm([date,last]);setSince(false);}}>已看到 {last}</button>}
       <button className="ml-auto" onClick={close}>关闭</button>
     </div>
-    {data.r?.checks.items.length ? <p>昨日条件　{data.r.checks.items.map(x=>x.label+" "+x.direction_label).join("　·　")}</p> : null}
+    {data.r?.checks?.items.length ? <p>昨日条件　{data.r.checks.items.map(x=>x.label+" "+x.direction_label).join("　·　")}</p> : null}
     {q.isPending?<p>读取现场天梯…</p>:q.isError?<p role="alert">名单读取失败 <button onClick={()=>void q.refetch()}>重试</button></p>
       :<TraceSheet key={from} trace={q.data} focusCodes={data.poll.data?.watchlist.map(s=>s.code)} jump={jump}/>}
   </dialog>;

@@ -48,14 +48,14 @@ export function GroupTable({ title, hint, groups, hide, empty }: { title: string
     <Panel title={title} hint={<><p>{hint}</p><p>笔数写成「有盈亏的 / 全部」；胜率不算持平；净盈亏只加有成交明细的、已卖出的部分。</p></>}>
       {!rows.length ? <p className="text-caption text-3">{empty ?? "还没有可分组的交易"}</p> : (
         <div className="overflow-x-auto">
-          <table className="num w-full min-w-[460px] text-caption">
+          <table className="num w-full text-caption sm:min-w-[460px]">
             <thead>
               <tr className="border-b border-line text-micro text-3">
                 <th className="py-1.5 pr-2 text-left font-normal">分组</th>
                 <th className="px-2 py-1.5 text-right font-normal">笔数</th>
                 <th className="px-2 py-1.5 text-right font-normal">平均每笔</th>
                 <th className="px-2 py-1.5 text-right font-normal">胜率</th>
-                <th className="px-2 py-1.5 text-right font-normal">最好 / 最差</th>
+                <th className="px-2 py-1.5 text-right font-normal max-sm:hidden">最好 / 最差</th>
                 <th className="px-2 py-1.5 text-right font-normal">净盈亏（元）</th>
               </tr>
             </thead>
@@ -69,7 +69,7 @@ export function GroupTable({ title, hint, groups, hide, empty }: { title: string
                   </td>
                   <td className={cn("px-2 py-1.5 text-right font-semibold", tone(g.avg))}>{pctSigned(g.avg)}</td>
                   <td className="px-2 py-1.5 text-right">{ratePct(g.win_rate)}</td>
-                  <td className="px-2 py-1.5 text-right">
+                  <td className="px-2 py-1.5 text-right max-sm:hidden">
                     <span className={tone(g.best)}>{pctSigned(g.best)}</span>
                     <span className="mx-1 text-4">/</span>
                     <span className={tone(g.worst)}>{pctSigned(g.worst)}</span>

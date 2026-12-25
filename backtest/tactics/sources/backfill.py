@@ -1,14 +1,14 @@
 """旁路数据回补（联网）。每一类一把锁，可随时中断，再跑一次接着来。
 
     python -m backtest.tactics.sources.backfill capital            # 股本与分红送转，约 10 分钟
-    python -m backtest.tactics.sources.backfill lhb                # 龙虎榜，面板覆盖的每个交易日，约 30 分钟
+    python -m backtest.tactics.sources.backfill lhb                # 龙虎榜，面板覆盖的每个交易日，每天 5 到 8 秒
     python -m backtest.tactics.sources.backfill themes             # 题材成分快照（记在今天名下），约 5 分钟
     python -m backtest.tactics.sources.backfill calendar           # 官方交易日历
     python -m backtest.tactics.sources.backfill minute --workers 4 # 分钟线，从最近的交易日往回补，很慢（每个交易日 1 分钟上下）
     python -m backtest.tactics.sources.backfill prepanel           # 16:45（面板更新之前）：刷新交易日历、落今天的题材成分快照（已有就跳过）
     python -m backtest.tactics.sources.backfill daily              # 面板补到当天之后、21:00 夜间补齐：只补新的，让面板把变了的日子增量重算
     python -m backtest.tactics.sources.backfill rederive           # 21:00 夜间补齐开头：派生口径版本变了的整条重算，再同步列式文件
-    python -m backtest.tactics.sources.backfill nightly            # 夜里 02:00：股本每周全量、整条重算兜底、列式文件同步、清理
+    python -m backtest.tactics.sources.backfill nightly            # 夜里 02:00：股本每周全量、龙虎榜历史、整条重算兜底、列式文件同步、清理
     python -m backtest.tactics.sources.backfill status
 
 单项回补完要让面板把新列并进去：`python -m backtest.tactics.panel update`（或 rederive）；`daily`、`nightly` 自己会做这一步。
@@ -19,6 +19,8 @@
 把晚到的龙虎榜、缺的分钟线补上；夜里 02:00 跑 `nightly`。
 白天（`prepanel`、`panel_update`、`daily`）只算增量：股本只取新股和最近几个面板日有除权除息的股票（`capital.daily_plan`），
 每周全量留给 `nightly`；派生口径版本变了时面板一天都不往后算（新旧口径不混），等 21:00 的整条重算。
+龙虎榜：`daily` 只管最近 10 个面板日；面板范围里更早的（没取过的，或 2026-12-25 以前只存了旧分类、没有席位原文的）由 `nightly`
+从新到旧接着取，取多少算多少，下一个夜里再接。席位对照表换了版（dragon_seats.py 的 SEATS_VERSION）也由 `nightly` 把面板整条重分。
 """
 from __future__ import annotations
 
@@ -34,6 +36,7 @@ from backtest.tactics import panel
 from backtest.tactics.sources import calendar, capital, lhb, minute, store, themes
 
 POOL_LOOKBACK = 2      # 分钟池：当日和之前这么多个交易日里触及过涨停的股票
+LHB_UNTIL = 35 * 60    # 夜里那趟：从开跑算起，龙虎榜历史最晚取到第几秒（整趟限时 50 分钟，股本全量约半小时，后面还要留时间重算面板）
 
 
 def _log(message: str) -> None:
@@ -86,15 +89,9 @@ def missed_dividends(root: Optional[Path], changed: dict[str, str]) -> Optional[
 
 
 def stale_since(root: Optional[Path], *, full: bool = False) -> Optional[str]:
-    """面板里第一个旁路数据指纹和派生时不一样的日子（龙虎榜、分钟线、题材成分是后来才补到的）；都一致是 None。
-    full=True 时派生口径版本和当时不一样的日子也算（夜里整条重算用）。"""
+    """面板里第一个要重算的日子（龙虎榜、分钟线、题材成分是后来才补到的；full 时口径换过的也算，见 `panel.outdated`）；没有是 None。"""
     info = (panel.read_meta(root).get("day_info") or {})
-    for day in panel.list_days(root):
-        known = info.get(day)
-        if (known is None or known.get("side") != panel.side_sig(day, root)
-                or (full and known.get("v") != panel.DERIVE_VERSION)):
-            return day
-    return None
+    return next((day for day in panel.list_days(root) if panel.outdated(day, info.get(day), root, full=full)), None)
 
 
 def minute_pool(days: list[str], i: int, root: Optional[Path], cache: dict[str, dict]) -> dict[str, dict]:
@@ -245,10 +242,16 @@ def run(action: str, *, root: Optional[Path] = None, start: Optional[str] = None
         _settle(out, root, full=True)
         return out
     if action == "nightly":
-        # 夜里 02:00：股本每周一轮全量（顺带新股和除权除息的），整条重算兜底（21:00 没做成的），列式文件同步，清掉换下来的旧版列式文件
+        # 夜里 02:00：股本每周一轮全量（顺带新股和除权除息的），面板范围里还缺的龙虎榜，整条重算（21:00 没做成的、席位对照表换过版的），
+        # 列式文件同步，清掉换下来的旧版列式文件
         out = {}
-        _steps(out, [("capital", lambda: capital.backfill(all_codes(root), root=root, log=_log, ex_days=ex_right_days(root),
-                                                          today=today, allow_full=True))])
+        began = time.monotonic()
+        _steps(out, [
+            ("capital", lambda: capital.backfill(all_codes(root), root=root, log=_log, ex_days=ex_right_days(root),
+                                                 today=today, allow_full=True)),
+            ("lhb", lambda: lhb.backfill(panel_days(root, None, None), root=root, log=_log, today=today,
+                                         seconds=LHB_UNTIL - (time.monotonic() - began))),
+        ])
         _settle(out, root, full=True)
         try:
             from backtest.tactics import columnar

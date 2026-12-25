@@ -3,12 +3,13 @@
 import { localClock } from "../notify.ts";
 import { type ServiceContext } from "../service.ts";
 import { collectRefs,readMentorSources } from "./mentor_sources.ts";
-import { savedDates,versionsOf,type JournalEntry } from "./mentor_journal.ts";
-import { readMentorPersona,type MentorPersona } from "./mentor_persona.ts";
+import { ownJournals,savedDates,versionsOf,type JournalEntry } from "./mentor_journal.ts";
+import { defendModes,readMentorPersona,type MentorPersona } from "./mentor_persona.ts";
 import { dailySeries,type DayRow } from "./shortline/history.ts";
 
-export type Attitude = "可出手" | "等信号" | "不做" | "未看盘";
-export type ScriptVerdict = "应验" | "落空" | "还在走" | "待对账";
+export type Attitude = "可出手" | "等信号" | "在防守" | "不做" | "未看盘";
+export type ScriptVerdict = "应验" | "落空" | "没走这套" | "还在走" | "待对账";
+export type ScriptKey = "better" | "asExpected" | "worse";
 export interface BoardDeps { series?: typeof dailySeries; now?: Date }
 
 const LEDGER_DAYS = 20;
@@ -20,12 +21,23 @@ function personaOf(ctx: ServiceContext, mentorId: string): MentorPersona | undef
 const stageName = (persona: MentorPersona, id: string) => persona.cycle.stages.find(s => s.id === id)?.name ?? "";
 const firstSentence = (text: string) => { const end = text.search(/[。！？!?]/); return end < 0 ? text : text.slice(0, end + 1); };
 
-/** 态度由程序从模式适配推出：有条件齐的 → 可出手；只有差一步 → 等信号；全不适用 → 不做。 */
-export function attitudeOf(reading: { modes: { fit: string }[] } | undefined): Attitude {
+/**
+ * 「差一步」要名副其实：只差一样才算。模型常把差三四样的也标成「差一步」（2026-12-22、12-23 两天收盘 82 条里 81 条差两样以上），
+ * 结果二十三位里二十位天天挂着「还差一步」，等于没说。差两样以上的算还对不上，页面照实写「差 N 样」。
+ */
+export const oneStepAway = (m: { fit: string; lack?: readonly string[] }): boolean => m.fit === "差一步" && (m.lack?.length ?? 0) <= 1;
+/**
+ * 态度由程序从打法适配推出，只有出手的打法算数：有出手的打法条件齐 → 可出手；出手的打法只差一样 → 等信号；
+ * 出手的打法都还对不上、防守的打法（止损、减仓、空仓等待）条件齐 → 在防守；其余 → 不做。
+ * `defend` 是这个人防守打法的编号（mentor_persona.ts 的 defendModes）。原来不分攻守：「换仓式止损」条件齐也算可出手，
+ * 嘴上说「认修复不认主升」的人头上挂着「打法对上了」，还被排到偏攻那一头。
+ */
+export function attitudeOf(reading: { modes: { modeId?: string; fit: string; lack?: readonly string[] }[] } | undefined, defend: ReadonlySet<string> = new Set()): Attitude {
   if (!reading) return "未看盘";
-  if (reading.modes.some(m => m.fit === "条件齐")) return "可出手";
-  if (reading.modes.some(m => m.fit === "差一步")) return "等信号";
-  return "不做";
+  const attack = reading.modes.filter(m => !defend.has(m.modeId ?? ""));
+  if (attack.some(m => m.fit === "条件齐")) return "可出手";
+  if (attack.some(oneStepAway)) return "等信号";
+  return reading.modes.some(m => defend.has(m.modeId ?? "") && m.fit === "条件齐") ? "在防守" : "不做";
 }
 
 /** 完整人格档案，连同档案里用到的原帖出处（随仓库发布的 sources 文件：编号对日期和网址，不含正文）。 */
@@ -49,12 +61,16 @@ const HIT = /兑现|应验|走出来了|走成了|说中|看对|对上了|就是
 const OPEN = /是否|会不会|尚未确认|未必|不一定|有待|还在走|还没走完|没走完|继续看|还要看|待确认|还不能下结论/;
 
 /**
- * 下一日手记的对账里，哪条剧本应验了。只认点了名的那条（「比预期强的那套兑现了」）：
+ * 下一日手记的对账里，哪条剧本应验了。手记自己交代了走的是哪一套（reviewHit）就照它；
+ * 更早的手记没有这一项，只认文字里点了名的那条（「比预期强的那套兑现了」）：
  * 同一分句里既有剧本的名字又有结论词才算；没点名、或说得含糊，一律「待对账」，不替他猜。
  */
-export function scriptVerdicts(review: string | undefined): Record<"better" | "asExpected" | "worse", ScriptVerdict> {
-  const out = { better: "待对账", asExpected: "待对账", worse: "待对账" } as Record<"better" | "asExpected" | "worse", ScriptVerdict>;
+export function scriptVerdicts(review: string | undefined, hit?: ScriptKey | "none"): Record<ScriptKey, ScriptVerdict> {
+  const out = { better: "待对账", asExpected: "待对账", worse: "待对账" } as Record<ScriptKey, ScriptVerdict>;
   if (!review) return out;
+  // 新写的手记直接交代了走的是哪一套：那一套「应验」，另两套只是没走到、不算他说错；三套都没对上才是「落空」
+  if (hit === "none") return { better: "落空", asExpected: "落空", worse: "落空" };
+  if (hit) return { better: "没走这套", asExpected: "没走这套", worse: "没走这套", [hit]: "应验" };
   for (const clause of review.split(/[。；;！？!?\n]/)) {
     for (const key of Object.keys(SCRIPT_WORDS) as (keyof typeof SCRIPT_WORDS)[]) {
       if (out[key] !== "待对账" || !SCRIPT_WORDS[key].test(clause)) continue;
@@ -111,7 +127,7 @@ export async function mentorLedger(ctx: ServiceContext, mentorId: string, deps: 
   const persona = personaOf(ctx, mentorId);
   if (!persona) return { available: false as const };
   const now = deps.now ?? new Date(), today = localClock(now, "Asia/Shanghai").day;
-  const dates = (await savedDates(ctx, mentorId)).slice(0, LEDGER_DAYS);
+  const own = await ownJournals(ctx, mentorId), dates = (await savedDates(ctx, mentorId, own)).slice(0, LEDGER_DAYS);
   let rows: DayRow[] = [], marketGap = "";
   if (dates.length) {
     try {
@@ -125,9 +141,10 @@ export async function mentorLedger(ctx: ServiceContext, mentorId: string, deps: 
     }
   }
   const journals = new Map<string, JournalEntry[]>();
-  const journalOf = async (date: string) => { if (!journals.has(date)) journals.set(date, await versionsOf(ctx, mentorId, date)); return journals.get(date)!; };
+  const journalOf = async (date: string) => { if (!journals.has(date)) journals.set(date, await versionsOf(ctx, mentorId, date, own)); return journals.get(date)!; };
   for (const date of dates) await journalOf(date);
   for (const date of dates) { const at = rows.findIndex(r => r.date === date); if (at >= 0 && rows[at + 1]) await journalOf(rows[at + 1]!.date); }
+  const defend = defendModes(persona);
   const days = dates.flatMap((date): LedgerDay[] => {
     const all = journals.get(date)!;
     const at = rows.findIndex(r => r.date === date);
@@ -140,7 +157,7 @@ export async function mentorLedger(ctx: ServiceContext, mentorId: string, deps: 
     const r = entry.reading;
     const base = {
       entryId:entry.id,generatedAt:entry.generatedAt,edition:entry.edition,version:all.indexOf(entry)+1,
-      date, slot: entry.slot, versions: all.length, attitude: attitudeOf(r),
+      date, slot: entry.slot, versions: all.length, attitude: attitudeOf(r, defend),
       stageId: r.stageId, stageName: stageName(persona, r.stageId), core: firstSentence(r.core),
       plan: r.plan, watch: r.watch.map(w => ({ stock: w.stock,...(entry.watchCodes?.[w.stock]&&{code:entry.watchCodes[w.stock]}), need: w.need, drop: w.drop })),
     };
@@ -163,13 +180,13 @@ export async function mentorLedger(ctx: ServiceContext, mentorId: string, deps: 
         eligible:!exclusion,...(exclusion&&{exclusion}),entryId:nextEntry?.id,
         date: nextRow.date, settled: nextRow.settled, readings: readingCells(nextRow, rows[at]),
         journal: nextEntry ? { stageName: stageName(persona, nextEntry.reading.stageId), core: firstSentence(nextEntry.reading.core), ...(review && { review }) } : null,
-        verdicts: scriptVerdicts(nextRow.settled===true?review:undefined),
+        verdicts: scriptVerdicts(nextRow.settled===true?review:undefined, nextEntry?.reading.reviewHit),
       },
     }];
   });
   return {
     available: true as const,
-    persona: { name: persona.name, stages: persona.cycle.stages.map(s => ({ id: s.id, name: s.name })) },
+    persona: { name: persona.name, stages: persona.cycle.stages.map(s => ({ id: s.id, name: s.name })), defend: [...defend] },
     days, ...(marketGap && { marketGap }),
   };
 }

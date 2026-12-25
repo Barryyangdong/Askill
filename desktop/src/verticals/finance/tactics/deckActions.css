@@ -39,3 +39,4 @@
 .deck-sheet > div > header select { flex:none; max-width:9rem; width:auto; }
 .deck-study > summary { cursor:pointer; font-weight:500; color:hsl(var(--text-1)); padding:.7rem 0; border-top:1px solid hsl(var(--line)); }
 .deck-sheet footer { flex-wrap:wrap; }
+.deck-why { flex:1 1 12rem; min-width:0; margin-right:auto; font-size:var(--fs-caption); line-height:1.5; color:hsl(var(--text-2)); }

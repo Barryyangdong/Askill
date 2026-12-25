@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { ContextHelp } from "@/components/ui/ContextHelp";
 import type { ViewState } from "./useView";
 import { Notice } from "@/components/ui/Notice";
+import { zhText } from "@/lib/zhText";
 
 export function ViewSlot<T>({ st, label, slow, children }: { st: ViewState<T>; label: string; slow?: string; children: (d: T) => ReactNode }) {
   if (st.state === "loading") {
@@ -34,13 +35,13 @@ export function ViewSlot<T>({ st, label, slow, children }: { st: ViewState<T>; l
   );
 }
 
-/** 缺口(哪些天没取到、哪项没算)和来源,放在每个分页最下面 */
+/** 缺口(哪些天没取到、哪项没算)和来源,放在每个分页最下面。都是服务端原话,标点按页面的写法 */
 export function GapsAndSource({ gaps, source }: { gaps: string[]; source: string }) {
   if (!gaps.length && !source) return null;
   return (
     <div className="space-y-1 text-micro leading-relaxed">
-      {gaps.map((g) => <Notice key={g} role="status" className="text-2">{g}</Notice>)}
-      {source && <ContextHelp label="数据来源">来源：{source}</ContextHelp>}
+      {gaps.map((g) => <Notice key={g} role="status" className="text-2">{zhText(g)}</Notice>)}
+      {source && <ContextHelp label="数据来源">来源：{zhText(source)}</ContextHelp>}
     </div>
   );
 }

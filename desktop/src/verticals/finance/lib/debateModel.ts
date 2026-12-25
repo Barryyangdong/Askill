@@ -7,6 +7,7 @@
  * - 给人看的地方不出现取数端点名、字段名、证据编号：资料缺口翻成人话，证据编号换成小号序号。
  * - 只整理、不判断：倾向、论点下场都来自模型的结构化结论或正文里的原话，这里不另作推断。
  */
+import type { StockDossier } from "../../../../../orchestrator/src/finance/contract/stock.ts";
 import type { DebateNumberAudit, DebateStage as BackendStage, DebateState } from "./backend.ts";
 
 export type Lean = "strong_pro" | "pro" | "split" | "con" | "strong_con" | "insufficient";
@@ -261,13 +262,38 @@ export function evidenceCard(meta: EvidenceMeta | undefined): { title: string; d
 
 // ── 可信度 ───────────────────────────────────────────────────────────────
 
+export const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/**
+ * 正文里写日期的地方：「2026 年 12 月」「12 月 23 日」「12-23」。只认带月份或年份的：
+ * 光写「30 日」的可能是「连续 30 日」，后面跟着单位的「10-12 元」是区间，都不算日期。
+ */
+const DATE_TEXT = /\d{4}\s*年(?:\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*[日号])?)?|(?<![\d.]|[近前续去]\s*)\d{1,2}\s*月(?:\s*\d{1,2}\s*[日号]|(?![均线内]))|(?<![\d.-])(?:\d{4}-)?(?:0?[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?![\d.]|\s*[%％倍元亿万家只次板天])/g;
+/** 把日期换成等长的空格：别处的位置不变 */
+export const withoutDates = (text: string) => text.replace(DATE_TEXT, m => " ".repeat(m.length));
+/** 这个数在这段正文里只当日期出现过（老记录把「12 月 23 日」拆成 12、23 也算进了要核对的数字） */
+function onlyInDates(raw: string, text: string): boolean {
+  const number = new RegExp(`(?<![\\d.])${escapeRe(raw)}(?!\\.?\\d)`);
+  return number.test(text) && !number.test(withoutDates(text));
+}
+
 export interface UnsourcedNumber { raw: string; stage: string }
 export interface Credibility {
   /** 用了几类资料、几类没取全（老场次没有来源清单时为 null） */
   sources: { total: number; short: number; list: { name: string; status: DebateSourceState["status"] }[] } | null;
   gaps: string[];
   notes: string[];
-  numbers: { total: number; bound: number; derived: number; loose: number; unsourced: UnsourcedNumber[]; badMath: { raw: string; recomputed: number; percent: boolean; stage: string }[] };
+  numbers: {
+    total: number; bound: number; derived: number;
+    /** 真没找到出处的（不含正文自己设的条件） */
+    loose: number;
+    /** 正文自己设的条件里的数字（「不低于 6 家」）：不是资料里的读数，本来就没有出处 */
+    conditions: number;
+    unsourced: UnsourcedNumber[];
+    thresholds: UnsourcedNumber[];
+    badMath: { raw: string; recomputed: number; percent: boolean; stage: string }[];
+  };
+  /** 证据编号程序动过几处：改回真编号的、去掉并标「出处未核实」的 */
+  citations: { repaired: number; dropped: number };
 }
 /** 来源清单：换了备用来源取到的那类算取到了（老记录里记成「只取到一部分」） */
 function sourcesOf(sources: DebateSourceState[], recovered: Set<string>): NonNullable<Credibility["sources"]> {
@@ -275,12 +301,16 @@ function sourcesOf(sources: DebateSourceState[], recovered: Set<string>): NonNul
   return { total: list.length, short: list.filter(s => s.status !== "ok").length, list };
 }
 function credibilityOf(stages: ViewStage[], sources: DebateSourceState[] | undefined, gaps: string[], notes: string[]): Credibility {
-  const n = { total: 0, bound: 0, derived: 0, loose: 0, unsourced: [] as UnsourcedNumber[], badMath: [] as Credibility["numbers"]["badMath"] };
+  const n = { total: 0, bound: 0, derived: 0, loose: 0, conditions: 0, unsourced: [] as UnsourcedNumber[], thresholds: [] as UnsourcedNumber[], badMath: [] as Credibility["numbers"]["badMath"] };
+  const citations = { repaired: 0, dropped: 0 };
   for (const s of stages) {
+    citations.repaired += s.citations?.repaired ?? 0; citations.dropped += s.citations?.dropped ?? 0;
     const a = s.audit;
     if (!a) continue;
-    n.total += a.total; n.bound += a.bound; n.derived += a.derived; n.loose += a.loose;
-    for (const raw of a.unsourced ?? []) if (!/^(-?700|2e0)$/.test(raw)) n.unsourced.push({ raw, stage: s.label });
+    const conditions = Math.min(a.conditions ?? 0, a.loose);
+    n.total += a.total; n.bound += a.bound; n.derived += a.derived; n.loose += a.loose - conditions; n.conditions += conditions;
+    for (const raw of a.unsourced ?? []) if (!onlyInDates(raw, s.text)) n.unsourced.push({ raw, stage: s.label });
+    for (const raw of a.thresholds ?? []) n.thresholds.push({ raw, stage: s.label });
     for (const b of a.badMath) n.badMath.push({ raw: b.raw, recomputed: b.recomputed, percent: b.percent, stage: s.label });
   }
   // 主来源没取到、改用备用来源取到了：这类资料就是取到了，「没取到」和「改用备用来源」两句都不算缺口（老记录里两句都有）
@@ -292,7 +322,7 @@ function credibilityOf(stages: ViewStage[], sources: DebateSourceState[] | undef
   const human = all.filter((g, i) => !all.some((o, j) => j !== i && (o.length > g.length || (o.length === g.length && j < i)) && (o.includes(g) || core(o) === core(g))));
   return {
     sources: sources?.length ? sourcesOf(sources, recovered) : null,
-    gaps: human, notes, numbers: n,
+    gaps: human, notes, numbers: n, citations,
   };
 }
 
@@ -301,11 +331,16 @@ function credibilityOf(stages: ViewStage[], sources: DebateSourceState[] | undef
 export interface ViewStage {
   id: string; label: string; text: string; status: BackendStage["status"];
   audit?: DebateNumberAudit; error?: string; started_at?: string; finished_at?: string;
+  citations?: BackendStage["citations"];
 }
 export interface DebateView {
   session?:string;
   symbol: string;
   asOf?: string;
+  /** 辩论当时那份行情快照的价位（老记录没有）：回看观察点时认这只票之后除过权没有 */
+  asOfValue?: number;
+  /** 同一份快照里的流通市值，亿元（老记录没有）：和价位一起算出当时的流通股本，回看换手率时对一下之后变没变 */
+  asOfFloatCap?: number;
   /** 结构化结论（核过的）；null = 没有，下面的字段是从正文还原的 */
   verdict: DebateVerdict | null;
   lean: Lean | null;
@@ -327,6 +362,32 @@ export interface DebateView {
   /** 环节数、总用时 */
   elapsedMs: number | null;
   outcome: DebateState["outcome"];
+  /** 这一场没有结论时，为什么（哪一步没完成、原因的人话）；有结论 = null */
+  noVerdict: string | null;
+}
+
+/** 环节没完成的原因写成人话：去掉内部代号，认得的几种换成用户看得懂的说法 */
+export function stageErrorText(error: string | undefined): string {
+  const e = (error ?? "").trim();
+  if (!e) return "";
+  if (/bad_evidence_reference|没有引用本轮任何可核对证据|资料包不存在的证据编号/.test(e)) return "写出来的内容没按规矩标明出处，程序没让它过";
+  if (/bad_output_format|格式/.test(e)) return "写出来的内容不符合规定的格式，程序没让它过";
+  if (/timeout|超时/i.test(e)) return "模型那边超时了";
+  if (/cancel|中止|aborted/i.test(e)) return "中途被中止了";
+  if (/rate.?limit|\b429\b|quota|busy|繁忙/i.test(e)) return "模型那边暂时忙不过来";
+  const said = e.replace(/^[a-z_]+[:：]\s*/i, "");
+  return /[a-z]{4,}/i.test(said) ? "模型那边没有正常返回" : said.length > 60 ? `${said.slice(0, 60)}…` : said;
+}
+/** 没有结论的场次：说清卡在哪一步 */
+function noVerdictOf(stages: ViewStage[], referee: ViewStage | null, hasLean: boolean): string | null {
+  if (hasLean) return null;
+  if (referee?.status === "done") return null;
+  const failed = stages.find(s => s.status === "failed");
+  const why = stageErrorText((referee?.status === "failed" ? referee : failed)?.error);
+  if (referee?.status === "failed") return `最后的综合判断没完成${why ? `：${why}` : ""}。双方已经写出来的陈述都在下面。`;
+  if (failed) return `「${failed.label}」这一步没完成${why ? `（${why}）` : ""}，后面的环节没法接着做，所以没有结论。`;
+  if (stages.some(s => s.status === "cancelled")) return "这一场中途停了，还没走到综合判断。";
+  return referee ? null : "这一场没有走到综合判断。";
 }
 
 const lastDone = (stages: ViewStage[], ids: string[]) => ids.map(id => stages.find(s => s.id === id && s.status === "done" && s.text.trim())).find(Boolean) ?? null;
@@ -334,7 +395,13 @@ const lastDone = (stages: ViewStage[], ids: string[]) => ids.map(id => stages.fi
 export interface DebateSnapshot {
   id?:string;
   symbol: string; stages: ViewStage[]; gaps: string[]; outcome: DebateState["outcome"];
-  as_of?: string; sources?: DebateSourceState[]; verdict?: DebateVerdict | null; verdict_notes?: string[]; evidence?: Record<string, EvidenceMeta>;
+  as_of?: string; as_of_value?: number; as_of_also?: Record<string, number>; sources?: DebateSourceState[]; verdict?: DebateVerdict | null; verdict_notes?: string[]; evidence?: Record<string, EvidenceMeta>;
+}
+
+/** 数据日那份行情快照里一并记下的流通市值（亿元）；没有、不是正数 = undefined */
+export function floatCapOf(also: Record<string, number> | undefined): number | undefined {
+  const v = also?.float_market_cap;
+  return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined;
 }
 
 export function buildDebateView(s: DebateSnapshot): DebateView {
@@ -352,6 +419,8 @@ export function buildDebateView(s: DebateSnapshot): DebateView {
     symbol: s.symbol,
     ...(s.id ? {session:s.id} : {}),
     ...(s.as_of ? { asOf: s.as_of } : {}),
+    ...(typeof s.as_of_value === "number" && Number.isFinite(s.as_of_value) ? { asOfValue: s.as_of_value } : {}),
+    ...(floatCapOf(s.as_of_also) !== undefined ? { asOfFloatCap: floatCapOf(s.as_of_also)! } : {}),
     verdict: v,
     lean,
     ...(v ? { confidence: v.confidence } : {}),
@@ -370,6 +439,7 @@ export function buildDebateView(s: DebateSnapshot): DebateView {
     credibility: credibilityOf(stages, s.sources, [...(s.gaps ?? []), ...(v?.gaps ?? []).filter(g => !(s.gaps ?? []).includes(g))], notes),
     elapsedMs: starts.length && ends.length ? Math.max(...ends) - Math.min(...starts) : null,
     outcome: s.outcome,
+    noVerdict: noVerdictOf(stages, referee, lean !== null),
   };
 }
 
@@ -379,7 +449,7 @@ export const elapsedText = (ms: number) => `${Math.floor(Math.max(0, ms) / 60000
 
 // ── 归档（研究记录里的一份）──────────────────────────────────────────────
 
-interface ArchiveData { version?: number; outcome?: DebateState["outcome"]; as_of?: string; sources?: DebateSourceState[]; verdict?: DebateVerdict | null; verdict_notes?: string[]; evidence?: Record<string, EvidenceMeta>; stages?: { id: string; started_at?: string; finished_at?: string }[] }
+interface ArchiveData { version?: number; outcome?: DebateState["outcome"]; as_of?: string; as_of_value?: number; as_of_also?: Record<string, number>; sources?: DebateSourceState[]; verdict?: DebateVerdict | null; verdict_notes?: string[]; evidence?: Record<string, EvidenceMeta>; stages?: { id: string; started_at?: string; finished_at?: string }[] }
 
 /** 归档末尾的数据注释（新归档才有） */
 export function archiveData(body: string): ArchiveData | null {
@@ -388,7 +458,7 @@ export function archiveData(body: string): ArchiveData | null {
   try { return JSON.parse(m[1]!) as ArchiveData; } catch { return null; }
 }
 
-const AUDIT_LINE = /^数字\s*(\d+)\s*个\s*·\s*来源吻合\s*(\d+)\s*·\s*自算通过\s*(\d+)\s*·\s*待核对\s*(\d+)/;
+const AUDIT_LINE = /^数字\s*(\d+)\s*个\s*·\s*来源吻合\s*(\d+)\s*·\s*自算通过\s*(\d+)\s*·\s*待核对\s*(\d+)(?:（其中\s*(\d+)\s*个是正文自己设的条件）)?/;
 /** 一份归档正文 → 结果页。老归档没有数据注释：按正文尽力还原 */
 export function snapshotFromArchive(symbol: string, body: string): DebateSnapshot {
   const data = archiveData(body);
@@ -407,17 +477,25 @@ export function snapshotFromArchive(symbol: string, body: string): DebateSnapsho
       stages.push(cur); inAudit = false; continue;
     }
     if (!cur) {
+      // 没完成的环节：归档末尾逐条写着「- 未完成：综合判断（原因）」
+      const f = /^- 未完成：(.+?)(?:（([\s\S]*)）)?\s*$/.exec(line);
+      const fid = f ? LABEL_TO_ID[f[1]!] : undefined;
+      if (f && fid) { if (!stages.some(s => s.id === fid)) stages.push({ id: fid, label: STAGE_LABELS[fid] ?? f[1]!, text: "", status: "failed", ...(f[2] ? { error: f[2] } : {}) }); continue; }
       if (/^状态：(部分完成|已中止|未完成)/.test(line)) status = line.includes("部分") ? "completed_with_errors" : line.includes("中止") ? "cancelled" : "failed";
-      else if (line.trim() && !/^#\s|^状态：|^共同资料：/.test(line)) gaps.push(line.trim());
+      else if (line.trim() && !/^#\s|^状态：|^共同资料：|^- 未完成：/.test(line)) gaps.push(line.trim());
       continue;
     }
     if (/^###\s*数字复核/.test(line)) { inAudit = true; cur.audit = { total: 0, bound: 0, derived: 0, loose: 0, badMath: [] }; continue; }
     if (/^---\s*$/.test(line)) { cur = null; inAudit = false; continue; }
     if (inAudit && cur.audit) {
       const a = AUDIT_LINE.exec(line.trim());
-      if (a) Object.assign(cur.audit, { total: +a[1]!, bound: +a[2]!, derived: +a[3]!, loose: +a[4]! });
+      if (a) Object.assign(cur.audit, { total: +a[1]!, bound: +a[2]!, derived: +a[3]!, loose: +a[4]!, ...(a[5] ? { conditions: +a[5] } : {}) });
       const u = /^- 待核对的数字：(.+)$/.exec(line.trim());
       if (u) cur.audit.unsourced = u[1]!.split("、").map(x => x.trim()).filter(Boolean);
+      const t = /^- 自己设的条件里的数字：(.+)$/.exec(line.trim());
+      if (t) cur.audit.thresholds = t[1]!.split("、").map(x => x.trim()).filter(Boolean);
+      const c = /^- 证据编号：改正\s*(\d+)\s*处，去掉\s*(\d+)\s*处/.exec(line.trim());
+      if (c) cur.citations = { repaired: +c[1]!, dropped: +c[2]! };
       const b = /^- 算式：(.+?)；重算结果：(-?[\d.]+)(%?)/.exec(line.trim());
       if (b) cur.audit.badMath.push({ raw: b[1]!, stated: NaN, recomputed: Number(b[2]), percent: b[3] === "%" });
       continue;
@@ -438,22 +516,66 @@ export function snapshotFromArchive(symbol: string, body: string): DebateSnapsho
     symbol, stages, gaps, outcome: data?.outcome ?? status,
     id: /<!-- run:([A-Za-z0-9][A-Za-z0-9._-]{0,63}) -->\s*$/.exec(body)?.[1],
     ...(data?.as_of ? { as_of: data.as_of } : {}),
+    ...(typeof data?.as_of_value === "number" ? { as_of_value: data.as_of_value } : {}),
+    ...(data?.as_of_also && typeof data.as_of_also === "object" ? { as_of_also: data.as_of_also } : {}),
     ...(data?.sources ? { sources: data.sources } : {}),
     ...(data && data.verdict !== undefined ? { verdict: data.verdict, verdict_notes: data.verdict_notes ?? [] } : {}),
     ...(data?.evidence ? { evidence: data.evidence } : {}),
   };
 }
 
-/** 历史列表的一行：倾向、一句话 */
-export function archiveSummary(body: string): { lean: Lean | null; headline: string } {
+/**
+ * 历史列表的一行：倾向、一句话，和这一场走没走到综合判断（`judged`）。
+ * 写了综合判断、只是认不出倾向的，不能说成「没出结论」—— 和结果页（noVerdictOf）同一个判断。
+ */
+export function archiveSummary(body: string): { lean: Lean | null; headline: string; judged: boolean } {
   const data = archiveData(body);
-  if (data?.verdict) return { lean: data.verdict.lean, headline: data.verdict.headline || headlineFromProse(refereeOf(body)) };
   const ref = refereeOf(body);
-  return { lean: leanFromProse(ref), headline: headlineFromProse(ref) };
+  if (data?.verdict) return { lean: data.verdict.lean, headline: data.verdict.headline || headlineFromProse(ref), judged: true };
+  const lean = leanFromProse(ref);
+  return { lean, headline: headlineFromProse(ref), judged: lean !== null || ref !== "" };
 }
 function refereeOf(body: string): string {
   const m = /^## (?:综合判断|裁判)[ \t]*\r?\n/m.exec(body);
   return m ? body.slice(m.index + m[0].length).split(/\r?\n### 数字复核|\r?\n---/)[0]!.trim() : "";
+}
+
+// ── 开始之前 ─────────────────────────────────────────────────────────────
+
+export interface DebateMaterial { text: string; /** 近期没涨停、没上龙虎榜：可辩的短线材料少 */ thin: boolean }
+/**
+ * 这只票手上有多少短线材料：个股短线档案（公开读数）拼成一句。
+ * 近期没涨停、没上过龙虎榜的，辩出来多半是「证据不足」—— 开始之前先说，免得白等几分钟、白花一次模型调用。
+ * 没取到的不当成没有：涨停池缺了几天、龙虎榜往日有几天没核验，照实写出来，这时候也不下「材料少」的判断；
+ * 只有档案当天的龙虎榜还没出、涨停池还没定稿（傍晚才有，白天天天如此）不算缺：注明一句，判断照下。
+ * 涨停池一天都没取到时返回 null（不显示）。
+ */
+export function debateMaterial(d: StockDossier | null | undefined): DebateMaterial | null {
+  if (!d || !Array.isArray(d.days) || !d.days.length) return null;
+  const early = d.days.filter(x => x.missing?.endsWith("还没定稿")).length;
+  const lost = d.days.filter(x => x.missing).length - early;
+  const known = d.days.length - lost - early;
+  if (!known) return null;
+  const span = `近 ${d.days.length} 个交易日`;
+  const last = d.last_limit_up;
+  // 同一天可能上两张榜（单日榜、三日累计榜）：按天数
+  const dragonDays = new Set(d.dragon.map(x => x.date)).size;
+  // 龙虎榜没核验的日子不进 dragon，只在缺口里有一句（后端 stock_dossier.ts：「龙虎榜有 N 天没核验（12-23、12-24）」）
+  const gap = /^龙虎榜有 (\d+) 天没核验（([^）]*)）/.exec((d.gaps ?? []).find(g => /^龙虎榜有 \d+ 天没核验/.test(g)) ?? "");
+  const unverified = Number(gap?.[1] ?? 0);
+  const today = String(d.date ?? "").slice(5);
+  const pending = !!today && (gap?.[2] ?? "").split("、").some(x => x.trim() === today);
+  const earlier = unverified - (pending ? 1 : 0);
+  const hit = `涨停 ${d.limit_up_count} 次${last ? `（最近一次 ${last.date.slice(5)}${last.label ? `，${last.label}` : ""}）` : ""}`;
+  const limitText = `${lost
+    ? `${span}里有 ${lost} 天的涨停池没取到，其余 ${known} 天${d.limit_up_count > 0 ? hit : "没有涨停"}`
+    : d.limit_up_count > 0 ? `${span}${hit}` : `${span}没有涨停`}${early ? `（${today} 的涨停池还没定稿）` : ""}`;
+  const dragonText = dragonDays
+    ? `上过 ${dragonDays} 天龙虎榜${earlier > 0 ? `（另有 ${unverified} 天没核验）` : ""}`
+    : earlier > 0 ? `龙虎榜有 ${unverified} 天没核验，核验过的日子里没上榜`
+    : pending ? `没上过龙虎榜（${today} 的榜还没出）` : "没上过龙虎榜";
+  const parts = [limitText, dragonText, d.themes.length ? `所在题材 ${d.themes.slice(0, 2).map(t => t.tag).join("、")}` : ""].filter(Boolean);
+  return { text: `${parts.join("，")}。`, thin: d.limit_up_count === 0 && dragonDays === 0 && !lost && earlier <= 0 };
 }
 
 // ── 进行中 ───────────────────────────────────────────────────────────────
@@ -473,7 +595,7 @@ export function phasesFor(stageIds: string[]) {
 
 /** 正在发生什么：一句话 */
 export function liveHeadline(stages: { id: string; status: string; text: string }[], dossierReady: boolean): string {
-  if (!dossierReady) return "正在取这只票的行情、财务、公告和新闻，两边会拿同一份资料";
+  if (!dossierReady) return "正在取这只票的行情、短线档案、公告和新闻，两边会拿同一份资料";
   const st = (id: string) => stages.find(s => s.id === id);
   const running = (id: string) => st(id)?.status === "running";
   if (running("referee")) return "双方说完了，第三方正在判断哪边更站得住";

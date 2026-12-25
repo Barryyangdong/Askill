@@ -4,12 +4,15 @@ import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, CheckCircle2, Clock3, ListChecks, X } from "lucide-react";
 import { callBackend } from "@/lib/backend";
+import { latestClosedDay } from "@/lib/tradingCalendar";
+import { effectiveCalendar, useTradingDayStore } from "@/lib/tradingDay";
 import { useDraft } from "@/lib/useDraft";
 import { beijingText } from "../../../core/lib/beijingTime";
 import "./observation.css";
 
 interface Stock { code: string; name: string; boards: number }
-interface Group { id: string; name: string; members: Stock[]; definition?: string[] }
+/** definition = 自建题材的成分代码；tags = 题材线并进来的涨停原因标签（服务端按它从定稿天梯里认名单，次日新增也按它认） */
+interface Group { id: string; name: string; members: Stock[]; definition?: string[]; tags?: string[] }
 const criteria = { original: "原名单续板", leader: "最高板晋级", expansion: "题材新增涨停" };
 type Criterion = keyof typeof criteria;
 interface Frozen extends Group { criterion: Criterion; written: string; reason: string }
@@ -81,7 +84,7 @@ export function CohortResult({ result: r, criterion, level }: { result: Outcome;
   </section>;
 }
 
-function Freeze({ day, group }: { day: string; group: Group }) {
+function Freeze({ day, group, quiet }: { day: string; group: Group; quiet: boolean }) {
   const client = useQueryClient();
   const [criterion, choose] = useState<Criterion>("original");
   const [reason, write, clear] = useDraft("cohort:" + day + ":" + group.id);
@@ -94,7 +97,7 @@ function Freeze({ day, group }: { day: string; group: Group }) {
     setError("");
     try {
       const item = await callBackend<Frozen>(endpoint, { method: "POST", body: JSON.stringify({
-        action: "freeze", date: day, id: group.id, name: group.name, codes: group.definition, criterion, reason: reason.trim(),
+        action: "freeze", date: day, id: group.id, name: group.name, codes: group.definition, tags: group.tags, criterion, reason: reason.trim(),
       }) });
       clear();
       const queryKey = ["shortline_cohorts", day];
@@ -121,7 +124,7 @@ function Freeze({ day, group }: { day: string; group: Group }) {
     </label>
     <div className="co-line co-save">
       <p id={noteId} className="co-note">保存后名单和理由锁定，不能修改。<br />下一交易日北京时间 09:15 前保存算事前记录，09:15 起算事后补记。</p>
-      <button type="submit" className="co-button" aria-describedby={noteId} disabled={busy || !reason.trim()}>{busy ? "保存中…" : "保存名单和理由"}</button>
+      <button type="submit" className={quiet ? "co-button co-quiet" : "co-button"} aria-describedby={noteId} disabled={busy || !reason.trim()}>{busy ? "保存中…" : "保存名单和理由"}</button>
     </div>
     {error && <p role="alert" className="text-warn">{error}</p>}
   </form>;
@@ -131,11 +134,13 @@ function GroupReview({ day, group, saved, revealInitially }: { day: string; grou
   const [reveal, show] = useState(revealInitially);
   // 自建题材在保存前没有可供服务端核对的名单。普通题材和板位可按定稿名单直接查。
   const canCompare = !group.definition || !!saved;
+  // 下一交易日收了盘才有结果可看：这时「查看」是主按钮；还没收盘时先做的是记下名单
+  const due = useTradingDayStore(s => day < (latestClosedDay(effectiveCalendar(s)) ?? "9999"));
   const level = group.id.startsWith("level:");
   const query = useQuery({
     queryKey: ["shortline_cohorts", day, group.id, saved?.written ?? ""],
     enabled: canCompare && reveal, retry: false,
-    queryFn: ({ signal }) => callBackend<Cohorts>(endpoint + "?" + new URLSearchParams({ date: day, id: group.id }), { signal }),
+    queryFn: ({ signal }) => callBackend<Cohorts>(endpoint + "?" + new URLSearchParams({ date: day, id: group.id, ...(group.tags && { tags: group.tags.join("+") }) }), { signal }),
   });
   const result = query.data?.result;
   const regionId = useId();
@@ -143,10 +148,10 @@ function GroupReview({ day, group, saved, revealInitially }: { day: string; grou
   return <>
     <div className="co-line co-actions">
       <p>{saved ? <span role="status" className="co-saved"><CheckCircle2 size={15} aria-hidden />已保存 · {criteria[saved.criterion]}</span>
-        : canCompare ? "回看历史日期，可直接查看结果，无需先保存。" : "自建题材请先保存名单和理由，再核对次日结果。"}</p>
-      <Link className="co-button" to="/watch/personal" state={{watchDraft:{name:group.name,origin:day+" 复盘名单",
+        : canCompare ? due ? "下一交易日已经收盘，可以直接看结果，不用先保存。" : "下一交易日收盘后，来这里看谁接着涨停。" : "自建题材请先保存名单和理由，再核对次日结果。"}</p>
+      <Link className="co-retry" to="/watch/personal" state={{watchDraft:{name:group.name,origin:day+" 复盘名单",
         stocks:group.members.map(({code,name})=>({code,name}))}}}>带到专属盯盘 <ArrowRight size={14} aria-hidden /></Link>
-      {canCompare && <button type="button" className="co-button" aria-expanded={reveal} aria-controls={regionId} onClick={() => show(!reveal)}>
+      {canCompare && <button type="button" className={due ? "co-button" : "co-button co-quiet"} aria-expanded={reveal} aria-controls={regionId} onClick={() => show(!reveal)}>
         {reveal ? "收起次日结果" : <>查看次日结果 <ArrowRight size={14} aria-hidden /></>}
       </button>}
     </div>
@@ -165,7 +170,7 @@ function GroupReview({ day, group, saved, revealInitially }: { day: string; grou
         {group.members.map(s => <span key={s.code}>{s.name} <small>{s.code}</small> <b>{s.boards} 板</b></span>)}
       </div>
       {saved ? <p className="co-note">名单和理由已锁定。次日结果会标明事前记录或事后补记，以下一交易日北京时间 09:15 为界。</p>
-        : <Freeze day={day} group={group} />}
+        : <Freeze day={day} group={group} quiet={canCompare && due} />}
     </div>
   </>;
 }
@@ -185,7 +190,7 @@ export function ReviewGroups({ day, initial, custom, back, prior }: ReviewProps)
   const groups = data?.groups ?? [];
   const choices = new Map<string, Group>();
   if (custom && data?.available) {
-    const codes = new Set(custom.definition);
+    const codes = new Set(custom.definition ?? custom.members.map(s => s.code));
     const members = groups.filter(g => g.id.startsWith("level:")).flatMap(g => g.members).filter(s => codes.has(s.code));
     choices.set(custom.id, { ...custom, members });
   }

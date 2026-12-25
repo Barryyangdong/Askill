@@ -16,10 +16,12 @@ import { DOCUMENT_LIMITS, partialNote, readPublicDocument, resetRefusedDocuments
 import { parseVerdict } from "../src/debate_verdict.ts";
 import { FINANCE_DEBATE } from "../src/finance/debate_policy.ts";
 import {
-  DOSSIER_ORDER, SHORTLINE_BLOCKS, dragonBlock, marketBlock, panelHasDay, positionsFromRaw, readingsTier, shrinkAnnouncements, shrinkFinancials, stockBlock, themeBlock,
-  type DayBar, type MarketInput, type QuoteFacts, type RawTheme,
+  DOSSIER_ORDER, SHORTLINE_BLOCKS, dragonBlock, marketBlock, panelHasDay, readingsTier, shrinkAnnouncements, shrinkFinancials, stockBlock, themeBlock,
+  type DayBar, type MarketInput, type QuoteFacts,
 } from "../src/finance/debate_shortline.ts";
 import type { DossierDay, StockDossier } from "../src/finance/contract/stock.ts";
+import { linesOf, type DayLines } from "../src/finance/shortline/theme_line_day.ts";
+import type { LadderView } from "../src/finance/shortline/theme_lines.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const made: string[] = [];
@@ -59,7 +61,7 @@ const BARS: DayBar[] = (() => {
 const ABNORMAL = { as_of: DATE, since: WINDOW[0]!, abnormal: { days: 3, up: 10.66, down: null, limit: [20, -20], reached: null },
   severe10: { days: 10, up: 41.16, down: null, limit: [100, -50], reached: null }, severe30: { days: 30, up: 49.61, down: null, limit: [200, -70], reached: null }, same_dir: { up: 1, down: 0, need: 4 }, recent: [{ date: WINDOW[18]!, kind: "abnormal", dir: "up" }], level: 0.53, notes: [] };
 
-type Ev = { id: string; field: string; value: string | number; unit?: string; period: string; note?: string };
+type Ev = { id: string; field: string; value: string | number; unit?: string; period: string; note?: string; record_key?: string };
 const all = (b: { evidence: Ev[] }) => b.evidence;
 const field = (b: { evidence: Ev[] }, f: string) => b.evidence.find((e) => e.field === f);
 /** 证据的资料日不晚于资料日:单日或「起~止」都按止日看 */
@@ -98,47 +100,64 @@ test("个股块:取不到的读数写原因进缺口,不写成 0", () => {
   assert.ok(gaps.every((g) => g.startsWith("短线档案：")));
 });
 
-const THEME = (tag: string, limit_up: number, highest: number, members: RawTheme["members"]): RawTheme =>
-  ({ tag, limit_up, highest, broken: 1, limit_down: 0, prev_members: 4, prev_still_up: 2, continuation_rate: 0.5, state: "扩散中", members });
-const RAW = new Map<string, RawTheme>([
-  ["大消费", THEME("大消费", 6, 4, [{ code: "600001", boards: 4, label: "4板", first_seal: "093000", broken_times: 0 }])],
-  ["冰雪旅游", THEME("冰雪旅游", 3, 3, [
-    { code: "600002", boards: 1, label: "1板", first_seal: "101500", broken_times: 2 },
-    { code: SYM, boards: 3, label: "3板", first_seal: "092500", broken_times: 0 },
-    { code: "600003", boards: 1, label: "1板", first_seal: "094000", broken_times: 0 },
-  ])],
-]);
+type Hit = [code: string, boards: number, first: string, tags: string];
+/** 一天的连板天梯:涨停的,和昨天的票今天没接上的去哪了 */
+const LADDER = (hits: Hit[], fell: [string, string][] = []): LadderView => ({ available: true, prev_available: true, reason_available: true, reason_missing: [], total_limit_up: hits.length,
+  levels: [{ boards: 1, stocks: hits.map(([code, boards, first_seal, tags]) => ({ code, name: `票${code}`, boards, label: `${boards}板`, first_seal, broken_times: 0, tags: tags.split("+") })),
+    fell: fell.map(([code, outcome]) => ({ code, name: `票${code}`, outcome, ret: -2 })) }] });
+const LINES = (ladders: LadderView[], end = DATE): DayLines => {
+  const window = WINDOW.slice(0, WINDOW.indexOf(end) + 1).slice(-ladders.length), got = linesOf(window, ladders);
+  assert.ok(!("why" in got), JSON.stringify(got));
+  return got;
+};
+const CONSUMER: Hit[] = Array.from({ length: 6 }, (_, i) => [`60010${i}`, i ? 1 : 4, "09:30:00", "大消费"]);
+const EMPTY = LADDER([]);
+/** 昨天冰雪旅游 4 只:今天 2 只接着涨停、1 只炸板、1 只没涨停;今天新来 1 只,写的是「冰雪旅游概念」 */
+const PREV_DAY = LADDER([[SYM, 2, "09:25:00", "冰雪旅游+机场通航"], ["600003", 1, "10:00:00", "冰雪旅游"], ["600004", 1, "10:00:00", "冰雪旅游"], ["600005", 1, "10:00:00", "冰雪旅游"]]);
+const TODAY = LADDER([...CONSUMER, ["600002", 1, "10:15:00", "冰雪旅游概念"], [SYM, 3, "09:25:00", "冰雪旅游+机场通航"], ["600003", 2, "09:40:00", "冰雪旅游"]], [["600004", "炸板"], ["600005", "没涨停"]]);
+const NOW = LINES([EMPTY, EMPTY, LADDER([[SYM, 1, "09:25:00", "冰雪旅游+机场通航"]]), PREV_DAY, TODAY]);
 
-test("题材块:个股档案没找到位置时,用列全的题材树补出排名和题材内地位", () => {
-  const pos = positionsFromRaw(RAW, SYM, ["冰雪旅游"]);
-  assert.equal(pos[0]?.tag, "冰雪旅游");
-  assert.equal(pos[0]?.rank, 2);
-  assert.equal(pos[0]?.is_top, true);
-  const { block, gaps } = themeBlock(SYM, DOSSIER, new Map([[DATE, RAW]]), null);
-  assert.equal(field(block, "题材按涨停家数的排名")?.value, 2);
-  assert.equal(field(block, "题材内按首次封板时间排第几")?.value, 1);
-  assert.equal(field(block, "题材延续率（前一日涨停股今日仍涨停的比例）")?.value, 50);
-  assert.equal(field(block, "题材最早封板时间")?.value, "09:25:00");
+test("题材块:位置、题材里的地位和近 5 日轮动都按题材线数,几种写法并在一起", () => {
+  const { block, gaps } = themeBlock(SYM, DOSSIER, new Map([[DATE, NOW]]));
   assert.deepEqual(gaps, []);
-  // 树没取到:缺口写清两天都找过、为什么没有
-  const miss = themeBlock(SYM, DOSSIER, null, null, { themes: "源站超时" });
+  const read = (name: string) => field(block, name)?.value;
+  assert.deepEqual([read("题材当日涨停家数"), read("题材按涨停家数的排名"), read("题材最高板"), read("题材状态")], [3, 2, 3, "延续"]);
+  assert.equal(read("这条题材线并了哪些涨停原因写法"), "冰雪旅游 2 家、冰雪旅游概念 1 家");
+  assert.match(String(read("它在题材里")), /3板，是题材最高板/);
+  assert.deepEqual([read("题材内按板数排第几"), read("题材内按首次封板时间排第几"), read("题材最早封板时间")], [1, 1, "09:25:00"]);
+  assert.deepEqual([read("前一交易日该题材涨停家数"), read("前一交易日该题材涨停股今日仍涨停"), read("题材延续率（前一日涨停股今日仍涨停的比例）"), read("前一交易日该题材涨停股今日炸板")], [4, 2, 50, 1]);
+  assert.deepEqual(block.evidence.filter((e) => e.field === "题材日涨停家数").map((e) => [e.period, e.value]), WINDOW.slice(-5).map((d, i) => [d, [0, 0, 1, 4, 3][i]]));
+  assert.equal(read("题材连续有涨停的天数"), 3);
+  // 票全在「冰雪旅游」里的「机场通航」不另列一条
+  assert.equal(new Set(block.evidence.filter((e) => e.field === "题材当日涨停家数").map((e) => e.record_key)).size, 1);
+  // 名单没取到:没有位置,写明为什么;不写 0
+  const miss = themeBlock(SYM, DOSSIER, new Map(), `${DATE} 当天的涨停原因没取到`);
   assert.equal(miss.block.evidence.length, 0);
-  assert.match(miss.gaps[0]!, /2026-12-11 和最近一次涨停那天（2026-12-11）的题材事件树里都找不到.*源站超时/);
+  assert.deepEqual(miss.gaps, [`短线档案：题材线没排全（${DATE} 当天的涨停原因没取到），题材的位置和近 5 日轮动缺一部分`]);
 });
 
-test("断板的票:资料日题材里已不是成员时,用它最近一次涨停那天的位置,并写明是哪天的;零涨停题材不写排名", () => {
+test("题材块:涨停原因写的是少见的叫法,照样归到它所在的线,写明原文", () => {
+  const rare: StockDossier = { ...DOSSIER, last_limit_up: { ...DAYS[19]!, reason: "冰雪旅游装备+定增", tags: ["冰雪旅游装备", "定增"] } };
+  const { block } = themeBlock(SYM, rare, new Map([[DATE, LINES([EMPTY, PREV_DAY, LADDER([[SYM, 3, "09:25:00", "冰雪旅游装备+定增"], ["600003", 2, "09:40:00", "冰雪旅游"]])])]]));
+  assert.equal(field(block, "题材当日涨停家数")?.record_key, "冰雪旅游");
+  assert.equal(field(block, "它的涨停原因里写的是")?.value, "冰雪旅游装备");
+  // 只有公司自己的事:没有位置,把原因写出来
+  const own: StockDossier = { ...DOSSIER, last_limit_up: { ...DAYS[19]!, reason: "定增", tags: ["定增"] } };
+  const none = themeBlock(SYM, own, new Map([[DATE, LINES([EMPTY, LADDER([[SYM, 3, "09:25:00", "定增"], ...CONSUMER])])]]));
+  assert.equal(none.block.evidence.length, 0);
+  assert.match(none.gaps[0]!, /的原因「定增」不属于哪条题材线（公司自己的事不算题材）/);
+});
+
+test("断板的票:资料日没有和它同题材的涨停时,用它最近一次涨停那天的位置,写明是哪天的;资料日的近 5 日照样看得到它退了", () => {
   const PREV = WINDOW[18]!;
-  const broke: StockDossier = { ...DOSSIER, days: DAYS.map((x, i) => (i === 19 ? day(x.date, null) : x)), last_limit_up: DAYS[18]!, limit_up_count: 2, streak: null };
-  const faded = new Map<string, RawTheme>([["冰雪旅游", THEME("冰雪旅游", 0, 0, [])]]);
-  const prev = new Map<string, RawTheme>([["冰雪旅游", THEME("冰雪旅游", 3, 2, [{ code: SYM, boards: 2, label: "2板", first_seal: "092500", broken_times: 0 }])]]);
-  const { block, gaps } = themeBlock(SYM, broke, new Map([[DATE, faded], [PREV, prev]]), null);
+  const broke: StockDossier = { ...DOSSIER, days: DAYS.map((x, i) => (i === 19 ? day(x.date, null) : x)), last_limit_up: DAYS[18]!, limit_up_count: 2, streak: null, theme_date: PREV };
+  const { block, gaps } = themeBlock(SYM, broke, new Map([[PREV, LINES([EMPTY, EMPTY, PREV_DAY], PREV)], [DATE, LINES([EMPTY, PREV_DAY, LADDER(CONSUMER, [["600004", "炸板"]])])]]));
   assert.equal(field(block, "题材当日涨停家数")?.period, PREV);
+  assert.equal(field(block, "题材当日涨停家数")?.value, 4);
   assert.match(String(field(block, "它在题材里")?.value), /2板/);
-  assert.ok(gaps.some((g) => g.includes(`题材位置用的是它最近一次涨停那天（${PREV}）的`)));
-  // 只有零涨停的题材可用时:照样给延续率等读数,但不写排名
-  const only = themeBlock(SYM, broke, new Map([[DATE, faded]]), null);
-  assert.equal(field(only.block, "题材按涨停家数的排名"), undefined);
-  assert.equal(field(only.block, "题材当日涨停家数")?.value, 0);
+  assert.ok(gaps.includes(`短线档案：${DATE} 没有和它同题材的涨停，题材位置用的是它最近一次涨停那天（${PREV}）的`), gaps.join(" / "));
+  assert.deepEqual(block.evidence.filter((e) => e.field === "题材日涨停家数").map((e) => [e.period, e.value]), [[WINDOW[17], 0], [PREV, 4], [DATE, 0]]);
+  assert.equal(field(block, "题材轮动状态")?.value, "今天没有涨停");
 });
 
 test("龙虎榜块:净额换成亿元;有没核验的日子也照样给已核验的上榜天数", () => {
@@ -179,7 +198,7 @@ test("大环境块:计数、晋级率换成百分数、近 5 日走向;没有的
   assert.ok(cold.gaps.includes("短线档案：近 5 日情绪走向没取到（没在时限内取到）"));
 });
 
-test("情绪指数:战法面板里没有这天时,用本块的当日读数按开仓读数同一公式现算;网站上的缺口原因不出现「本机」这类说法", () => {
+test("情绪指数:战法面板里没有这天时,用本块的当日读数按开仓读数同一公式现算", () => {
   const t = readingsTier(DATE, MARKET.counts, MARKET.emotion, MARKET.breadth)!;
   // 涨停 57 家、炸板率 20.83%、晋级率 26.8%、昨日涨停中位 1.94%、上涨占比 52.3%、跌停 6 家 → 按权重平均 63.8 分,落在「活跃」
   assert.equal(t.from, "readings");
@@ -206,7 +225,7 @@ test("情绪指数:战法面板里没有这天时,用本块的当日读数按开
 test("不带个人数据:四块里没有持仓、成本、自选这类字段;取数只用个股档案的公共部分", () => {
   const blocks = [
     stockBlock({ symbol: SYM, dossier: DOSSIER, quote: QUOTE, bars: BARS, abnormal: ABNORMAL as never, notices: [] }).block,
-    themeBlock(SYM, DOSSIER, new Map([[DATE, RAW]]), null).block, dragonBlock(SYM, DOSSIER).block, marketBlock(SYM, MARKET).block,
+    themeBlock(SYM, DOSSIER, new Map([[DATE, NOW]])).block, dragonBlock(SYM, DOSSIER).block, marketBlock(SYM, MARKET).block,
   ];
   assert.deepEqual(blocks.map((b) => b.script), [...SHORTLINE_BLOCKS]);
   const text = JSON.stringify(blocks);

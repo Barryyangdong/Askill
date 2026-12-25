@@ -5,6 +5,7 @@
 import type { Panel } from "./api";
 import { ladderSummary } from "./BoardLadderPanel";
 import { finite, hhmm, ladderRows, rate, safeArray, safeRecord, signed, tierOrder } from "./format";
+import { sectorName } from "./sectorName";
 import type { BoardLadderResult, CycleResult, EmotionResult, FactsResult, FeedbackCell, FirstBoardResult, FirstBoardStock, LedgerEvent, PromotionTier, ThemeNode, ThemesResult } from "./types";
 
 function missing<T>(label: string, p: Panel<T>): string | null {
@@ -61,19 +62,19 @@ export function todaySummary(day: string | null, p: {
     out.push(off("昨日强势股反馈", fm) ?? `昨日强势股反馈:${fl.join(";") || "没有可统计的板位"}${fm?.note ? `(${fm.note})` : ""}`);
     const el = f.events;
     const brief = (xs: LedgerEvent[] | undefined) => safeArray<LedgerEvent>(xs).slice(0, 4).map((x) => `${x.name}(${x.tag},${x.note})`).join(";");
-    out.push(off("关键事件", el) ?? `关键事件:钱亏在 ${safeArray(el?.loss_events).length} 起:${brief(el?.loss_events) || "无"};钱赚在 ${safeArray(el?.gain_events).length} 起:${brief(el?.gain_events) || "无"}`);
+    out.push(off("关键事件", el) ?? `关键事件(按规则挑出的名单,每类有名额上限,条数不是当天发生了几次):钱亏在哪挑出 ${safeArray(el?.loss_events).length} 条:${brief(el?.loss_events) || "无"};钱赚在哪挑出 ${safeArray(el?.gain_events).length} 条:${brief(el?.gain_events) || "无"}`);
     const bb = f.by_board;
     const boards = Object.entries(safeRecord<{ limit_up: number; highest: number; promotion_rate: number | null }>(bb?.boards)).map(([k, g]) => `${k} 涨停 ${g.limit_up}、最高 ${g.highest} 板、晋级率 ${rate(g.promotion_rate)}`);
     if (boards.length) out.push(`分涨跌幅制度:${boards.join(";")}`);
   }
 
-  const m3 = missing("题材事件树", p.themes);
+  const m3 = missing("当日题材", p.themes);
   if (m3) out.push(m3);
   else if (p.themes.state === "done" && p.themes.result) {
     const t = p.themes.result.tree;
     const list = safeArray<ThemeNode>(t?.themes).slice(0, 10).map((n) =>
       `${n.tag}[${n.state}] 涨停 ${n.limit_up}(首板${n.first_boards}/连板${n.consec_boards})最高 ${n.highest} 板${n.broken ? `,炸 ${n.broken}` : ""}${n.continuation_rate != null ? `,昨日该题材延续 ${rate(n.continuation_rate)}` : ""}${n.first_seal ? `,首封 ${hhmm(n.first_seal)}` : ""}`);
-    out.push(off("题材事件树", t) ?? `题材事件树(按涨停原因归组,源站编辑归因非公司确认):${list.join(";") || "没有可聚合的题材"}`);
+    out.push(off("当日题材", t) ?? `当日题材(按涨停原因归组,同一条线的几种写法并在一起数;源站编辑归因非公司确认):${list.join(";") || "没有可聚合的题材"}`);
   }
 
   const m4 = missing("情绪周期", p.cycle);
@@ -87,7 +88,7 @@ export function todaySummary(day: string | null, p: {
   if (m5) out.push(m5);
   else if (p.firstboard.state === "done" && p.firstboard.result) {
     const fb = p.firstboard.result;
-    const first = safeArray<FirstBoardStock>(fb.stocks).slice(0, 12).map((s) => `${s.name}${s.rebound ? "(反包)" : ""} ${hhmm(s.first_seal)} ${s.reason || s.sector}`);
+    const first = safeArray<FirstBoardStock>(fb.stocks).slice(0, 12).map((s) => `${s.name}${s.rebound ? "(反包)" : ""} ${hhmm(s.first_seal)} ${s.reason || sectorName(s.sector)}`);
     out.push(fb.available ? `首板 ${fb.first_count ?? "—"} 家(${fb.rebound_count === null ? "反包判断不了:缺涨停统计" : `反包 ${fb.rebound_count ?? 0}`}),按首封时间前 12 只:${first.join(";") || "无"}` : `首板名单:没取到(${fb.reason ?? "原因不明"})`);
   }
   return out.join("\n");

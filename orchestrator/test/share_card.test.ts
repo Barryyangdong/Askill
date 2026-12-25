@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import "../src/finance/register.ts";
 import "../src/finance/register_tasks.ts";
 import { complianceGate } from "../src/gate.ts";
+import { currentPlugin } from "../src/plugin.ts";
 import { ServiceError, type ServiceContext } from "../src/service.ts";
 import { listViews } from "../src/views.ts";
 import { GAP_ORDER, mergeGaps, pickFacts, shareCard, shortTitle } from "../src/finance/share_card.ts";
@@ -268,4 +269,14 @@ test("港美股:累计值的期间是「起..止」,按截止日取最新;一致
   } finally { r.done(); }
   const cn = fakeRun({ evidence: [ev("ev-c1", "revenue_cum", 1e9, "元", "2025-01-01..2025-06-30", "x")] });
   try { assert.ok((await shareCard(cn.ctx, { run_id: "r1" })).facts.some((x) => x.field === "revenue_cum")); } finally { cn.done(); }
+});
+
+test("计算步骤的缺口用中文名，不把函数名摆给用户看", () => {
+  // 2026-12-15 至 12-21 的 12 次真实研究里写进缺口的计算步骤,加上各阶段必算的
+  const plugin = currentPlugin();
+  const fns = new Set([...Object.values(plugin.stageCalcs).flat(), ...Object.values(plugin.regionContracts ?? {}).flatMap((c) => Object.values(c.stageCalcs ?? {}).flat()), "growth_rate", "ratio"]);
+  const stages = [{ gaps: [...fns].map((operation) => ({ operation, reason_code: "upstream_not_meaningful", detail: "x" })) }];
+  const labels = mergeGaps(stages).map((g) => g.label);
+  assert.ok(fns.size >= 16);
+  assert.deepEqual(labels.filter((l) => /^[a-z_]+$/.test(l)), []);
 });

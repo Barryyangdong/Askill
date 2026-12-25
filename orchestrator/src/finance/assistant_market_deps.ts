@@ -8,6 +8,8 @@ import { parsePool } from "./review_tiers.ts";
 import { poolMaxAge } from "./news/desk.ts";
 import { marketQuotes } from "./shortline/market_scan.ts";
 import { clockOf, fetchTodayCalendar } from "./shortline/intraday.ts";
+import { tradeWindow } from "./shortline/history.ts";
+import { LINE_DAYS, LINE_LADDER, ladderIn, linesOf } from "./shortline/theme_line_day.ts";
 import { latestUniverse } from "./shortline/theme_universe.ts";
 import type { LookupDeps, LookupGot } from "./assistant_market.ts";
 
@@ -20,6 +22,15 @@ export function lookupDeps(ctx: ServiceContext): LookupDeps {
     fetch: async (endpoint, args, day, signal) => {
       const r = await fetchEndpoint(ctx, { endpoint, args, consistency: consistency(day), signal });
       return { envelope: r.envelope, fetched_at: r.fetched_at } as LookupGot;
+    },
+    lines: async (day, ladder, signal) => {
+      const { window, gap } = await tradeWindow(ctx, day, LINE_DAYS, signal);
+      if (window.length < 2) return { why: gap ?? "列不出前几个交易日" };
+      const past = await Promise.all(window.slice(0, -1).map(async (d) => {
+        try { return ladderIn((await fetchEndpoint(ctx, { endpoint: LINE_LADDER, args: { date: d }, consistency: consistency(d), signal })).envelope, d); }
+        catch (e) { if (signal.aborted) throw e; return null; }
+      }));
+      return linesOf(window, [...past, ladderIn(ladder, day)]);
     },
     pool: async (kind, day, signal) => {
       try {

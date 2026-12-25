@@ -8,7 +8,7 @@ import {withRenderer, textOf} from './helpers/render.ts';
 import {navTitle} from '../src/verticals/finance/lib/nav.ts';
 import {reviewNavigation} from '../src/verticals/finance/lib/reviewNavigation.ts';
 
-test('已收盘与历史盘面共用目录顺序，天梯和次日验证各有一个入口', async () => {
+test('已收盘与历史盘面共用目录顺序，天梯和明日验证各有一个入口', async () => {
   const fixture = JSON.parse(readFileSync(new URL('./fixtures/shortline-2026-10-09.json', import.meta.url), 'utf8'));
   const panels = Object.fromEntries(['emotion', 'facts', 'themes', 'firstboard', 'cycle', 'ladder']
     .map(key => [key, { state: 'done', result: fixture[key] }]));
@@ -26,7 +26,7 @@ test('已收盘与历史盘面共用目录顺序，天梯和次日验证各有�
       assert.deepEqual(Array.from(html.matchAll(/<section[^>]+id="review-([^"]+)"[^>]+aria-labelledby="review-heading-/g), m => m[1]), ids);
       const chapters = html.split(/<section[^>]+aria-labelledby="review-heading-[^"]+"[^>]*>/);
       assert.match(chapters[3], /id="review-ladder"/);
-      assert.match(chapters[5], /写下次日验证条件/);
+      assert.match(chapters[5], /写明日验证/);
       assert.equal(html.match(/id="review-ladder"/g)?.length, 1);
     }
   });
@@ -83,7 +83,9 @@ test('复盘页头只保留日期，页内统计和报告切换仍保留来源�
  tab='weekreview';
  const ai=nodes(h.render(Workspace)).find(n=>n.props?.label==='报告类型')!;
  assert.equal(ai.props.value,'weekreview');
- assert.deepEqual(Array.from(ai.props.options,(t:any)=>t.key),['review','weekreview']);
+ assert.deepEqual(Array.from(ai.props.options,(t:any)=>t.key),['review','weekreview','verify']);
+ tab='verify';
+ assert.equal(nodes(h.render(Workspace)).find(n=>n.props?.label==='报告类型')!.props.value,'verify','明日验证页上切换条还在，标着自己在哪');tab='weekreview';
  ai.props.onChange('review');assert.equal(destination.pathname,'/shortline/review');assert.match(destination.search,/symbol=600001/);
  assert.ok(nodes(tree).some(n=>n.props?.date==='2026-11-16'));
  // 「同日盘中」链接删掉：顶栏交易日条的 盘中｜收盘 接管

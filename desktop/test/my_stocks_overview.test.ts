@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { textOf, withRenderer } from "./helpers/render.ts";
 import type { CalendarEvent } from "../src/verticals/finance/lib/calendar.ts";
-import { buildOverview, holdPnlPct, inScope, overviewAiContext, plansFromLedger, type OverviewInput } from "../src/verticals/finance/lib/myStocks.ts";
+import { buildOverview, holdPnlPct, inScope, limitMark, overviewAiContext, plansFromLedger, type OverviewInput } from "../src/verticals/finance/lib/myStocks.ts";
 
 const ev = (symbol: string, date: string, kind: CalendarEvent["kind"] = "dividend"): CalendarEvent =>
   ({ date, kind, symbol, name: "", title: `${symbol} 事件`, detail: [], source: "s", fetched_at: null });
@@ -45,6 +45,21 @@ test("总览：行情没取到写原因，不显示 0；还在取时不下结论
   assert.equal(buildOverview(input({ quotes: { "000001": { price: 0, change_pct: 0 } } })).find((r) => r.code === "000001")!.price, null, "价格 0 当没取到");
 });
 
+test("涨停跌停：现价正好在涨跌停价上才标；竞价撮合的、没给涨跌停价的、没现价的都不标", () => {
+  const q = (price: number | null, quote_time: string | null, limit_up: number | null = 11, limit_down: number | null = 9) => ({ price, change_pct: 0, limit_up, limit_down, quote_time });
+  assert.equal(limitMark(q(11, "20261224150000")), "涨停");
+  assert.equal(limitMark(q(9, "20261224103000")), "跌停");
+  assert.equal(limitMark(q(10.99, "20261224150000")), null);
+  assert.equal(limitMark(q(11, "20261225092003")), null, "09:25 前是撮合价，还会变");
+  assert.equal(limitMark(q(11, "20261225092500")), "涨停");
+  assert.equal(limitMark(q(11, null, null, null)), null);
+  assert.equal(limitMark(q(null, "20261224150000")), null);
+  assert.equal(limitMark(undefined), null);
+  const rows = buildOverview(input({ quotes: { "300750": { name: "宁德时代", price: 240, change_pct: 20, limit_up: 240, limit_down: 160, quote_time: "20261224150000" } } }));
+  assert.equal(rows.find((r) => r.code === "300750")!.limit, "涨停");
+  assert.equal(rows.find((r) => r.code === "600036")!.limit, null);
+});
+
 test("总览：范围筛选", () => {
   const rows = buildOverview(input());
   assert.deepEqual(rows.filter((r) => inScope(r, "held")).map((r) => r.code), ["000001"]);
@@ -75,6 +90,16 @@ test("总览表：用户看得到股票、标记、原因和范围计数；空�
     for (const s of ["全部 4", "持有 1", "有观察条件 2", "30 天内有事 1", "宁德时代", "自选", "持有", "+15.00%", "没取到行情", "1 条 · 12-10 复核", "12-05 解禁"]) assert.ok(text.includes(s), s);
     const failed = textOf(r.html(OverviewTable, { rows, sources: { ...sources, events: "超时" }, scope: "all", onScope: () => {}, onPlan: () => {} }));
     assert.match(failed, /近期事件没取到（超时），不代表没有事件/);
+    assert.doesNotMatch(failed, /30 天内有事 \d/, "没取到就不写个数");
+    // 日历、持仓还在读：不先写「0」，选中那一档也不说「没有股票」
+    const none = rows.map((x) => ({ ...x, held: false, nextEvent: null }));
+    const show = (scope: string, over: object, extra: object = {}) => textOf(r.html(OverviewTable, { rows: none, sources: { ...sources, ...over }, scope, onScope: () => {}, onPlan: () => {}, ...extra }));
+    const waiting = show("event", { eventsLoading: true }, { holdingsLoading: true });
+    assert.doesNotMatch(waiting, /(持有|30 天内有事) \d/);
+    assert.match(waiting, /有观察条件 2/, "已经读到的照写");
+    assert.match(waiting, /还在取，取到就列在这里/);
+    assert.match(show("event", { events: "超时" }), /这一项没取到，看不出有哪几只/);
+    assert.match(show("event", {}), /30 天内有事 0.*这个范围里没有股票/s, "读到了确实没有才这么说");
     const start = textOf(r.html(OverviewStart, { onAddWatch: () => {}, onAddHolding: () => {}, onAddPlan: () => {} }));
     for (const s of ["还没有关注的股票", "加自选", "记一笔 / 导入", "写观察条件"]) assert.ok(start.includes(s), s);
   });

@@ -1,4 +1,4 @@
-// 战法库和战法详情：渲染出来断言用户看得到的内容（未回测、样本少、样本不足、没跑成、数据覆盖范围）。
+// 六格统计、回测设置表单、数据覆盖范围、交易模式的入口与战法抽屉：渲染出来断言用户看得到的内容。
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -40,7 +40,7 @@ const PANEL: PanelStatus = {
   built_at: "2026-12-03T18:50:00+08:00", source_first_day: "2022-01-04", note: "", updating: null, update_error: null, update_last_at: null,
 };
 const view = (over: Partial<TacticsView> = {}): TacticsView => ({
-  indicators: [], not_in_phase1: [], presets_note: "示例参数，非推荐：数值是随手定的。", errors: [], running: [], panel: PANEL,
+  indicators: [], not_in_phase1: [], errors: [], running: [], panel: PANEL,
   presets: [preset(), preset({ id: "second_board", tactic: { ...AST, name: "二板确认" }, last_run: run({ owner: { kind: "preset", id: "second_board", version: null }, stats: stats({ n: 143, win_rate: 48.25, profit_loss_ratio: 1.31 }) }), run_count: 1 })],
   tactics: [
     mine(),
@@ -52,157 +52,36 @@ const view = (over: Partial<TacticsView> = {}): TacticsView => ({
 });
 const noop = () => undefined;
 
-async function router(r: any, el: any) {
-  const { MemoryRouter } = await r.load("react-router-dom");
-  return r.html(() => createElement(MemoryRouter, { initialEntries: ["/modes"] }, el), {});
-}
-
-test("战法库：我的 N / 预设 N；每行名称加胜率与盈亏比；未回测、样本少、没跑成各写各的", async () => {
-  await withRenderer(async (r) => {
-    const { TacticLibrary } = await r.load("/src/verticals/finance/tactics/Library.tsx");
-    const props = { view: view(), selected: { kind: "mine", id: "t1" }, onTab: noop, onSelect: noop, onNew: noop, onMove: noop, onToggle: noop, onDelete: noop };
-    const html = r.html(TacticLibrary, { ...props, tab: "mine" });
-    const text = textOf(html);
-    assert.match(text, /我的 4 预设 2/);
-    assert.match(text, /新增战法/);
-    assert.match(text, /我的首板 v2 胜率 39\.8% · 盈亏比 1\.29/);
-    assert.match(text, /冰点试错 v1 已停用 胜率 42\.9% · 盈亏比 — 样本少/, "样本少于 20 笔：盈亏比不显示数，标样本少");
-    assert.match(text, /还没跑过 v1 未回测/);
-    assert.match(text, /被拒绝的 v1 上次没跑成/);
-    assert.doesNotMatch(text, /盈亏比 0/, "没有的读数不写成 0");
-    assert.match(html, /aria-label="我的首板 上移"[^>]*disabled|disabled[^>]*aria-label="我的首板 上移"/, "第一条不能再上移");
-    assert.match(html, /aria-label="删除 冰点试错"/);
-    assert.match(html, /role="switch"[^>]*aria-checked="false"|aria-checked="false"[^>]*role="switch"/);
-
-    const presets = textOf(r.html(TacticLibrary, { ...props, tab: "preset", selected: { kind: "preset", id: "first_board" } }));
-    assert.match(presets, /01 首板 前 5 只/, "没回测过的预设写每天取前几只，不写「未回测」");
-    assert.doesNotMatch(presets, /未回测/);
-    assert.match(presets, /02 二板确认 胜率 48\.3% · 盈亏比 1\.31/);
-    assert.doesNotMatch(presets, /样本极少/, "不是探索类的预设不标");
-    // 探索类预设（样本极少）另标「样本极少，仅探索」；12 条预设全部列出
-    const twelve = Array.from({ length: 12 }, (_, i) => preset({ id: `p${i}`, tactic: { ...AST, name: i === 11 ? "地天板" : `预设 ${i + 1}` }, explore: i === 11 }));
-    const all = textOf(r.html(TacticLibrary, { ...props, view: view({ presets: twelve }), tab: "preset", selected: null }));
-    assert.match(all, /预设 12/);
-    assert.equal(all.match(/示例参数，非推荐/g)?.length, 1, "预设说明只显示一次");
-    assert.match(all, /地天板 样本极少，仅探索/);
-
-    const empty = textOf(r.html(TacticLibrary, { ...props, view: view({ tactics: [] }), tab: "mine", selected: null }));
-    assert.match(empty, /还没有自己的战法/);
-    assert.match(empty, /另存为我的战法/);
-  });
-});
-
-test("预设不按用途分组，详情按执行口径展示服务端规则", async () => {
+test("六格统计：没回测、在跑、没跑成、没有样本、样本不足、盈亏比没有分母各写各的，不写成 0；有净值的换成账户读数", async () => {
   await withRenderer(async r => {
-    const { TacticLibrary } = await r.load("/src/verticals/finance/tactics/Library.tsx");
-    const { TacticDetail } = await r.load("/src/verticals/finance/tactics/Detail.tsx");
-    const experiment = preset({
-      id: "experiment", experimental: true, tactic: { ...AST, name: "首板对照", exits: [{ type: "board_break", when: "same_day" }] },
-      description: "非一字首板按成交额排序。", note: "已参考历史样本，仍需前向验证。",
-      rules_text: ["【择股】收盘涨停（原始规则）", "【卖点】断板当天收盘卖"],
-      strict_rules_text: ["【择股】收盘涨停（严格口径）", "【卖点】断板后次日开盘卖"],
-    });
-    const library = view({ presets: [preset(), experiment] });
-    const props = { view: library, selected: null, onTab: noop, onSelect: noop, onNew: noop, onMove: noop, onToggle: noop, onDelete: noop };
-    const html = r.html(TacticLibrary, { ...props, tab: "preset" });
-    assert.doesNotMatch(html, /<option[^>]*>实验模板<\/option>/);
-    assert.match(textOf(html), /01 首板 前 5 只 02 首板对照 前 5 只/);
-    assert.doesNotMatch(textOf(r.html(TacticLibrary, { ...props, tab: "mine" })), /实验模板/);
-
-    const detail = async (execution?: "strict" | "explore") => textOf(await router(r, createElement(TacticDetail, {
-      target: { kind: "preset", preset: experiment }, view: library, settings: { ...run().settings, execution },
-      onSettings: noop, onRun: noop, onEdit: noop, onClone: noop, onToggle: noop, onHistory: noop, onPanelUpdate: noop,
-    })));
-    const initial = await detail();
-    assert.match(initial, /首板对照 预设.*另存为我的战法.*非一字首板按成交额排序。 已参考历史样本，仍需前向验证。/);
-    assert.match(initial, /收盘确认的退出延至下一可交易时点.*择股 收盘涨停（严格口径）/);
-    assert.doesNotMatch(initial, /示例参数|样本极少/);
-    assert.match(await detail("strict"), /择股 收盘涨停（严格口径）/);
-    assert.match(await detail("explore"), /允许理想化假设.*择股 收盘涨停（原始规则）/);
+    const { detailCells } = await r.load("/src/verticals/finance/tactics/Detail.tsx");
+    const line = (x: RunSummary | null) => detailCells(x).map((c: { label: string; value: string }) => `${c.label} ${c.value}`).join(" ");
+    assert.equal(line(run()), "笔数 289 胜率 39.8% 盈亏比 1.29 平均收益 -0.44% 最大单笔盈利 +60.05% 最大单笔亏损 -25.16%");
+    assert.match(line(run({ stats: LOW })), /笔数 7 胜率 42\.9% 盈亏比 样本不足 20 笔 平均收益 样本不足 20 笔 最大单笔盈利 \+60\.05%/);
+    assert.match(line(run({ stats: stats({ n: 0, win_rate: null, profit_loss_ratio: null, avg_return: null, max_gain: null, max_loss: null }) })), /^笔数 0 胜率 没有样本 盈亏比 没有样本/);
+    assert.match(line(run({ stats: stats({ profit_loss_ratio: null, profit_loss_ratio_reason: "没有亏损的样本，盈亏比没有分母" }) })), /盈亏比 没有亏损的样本，盈亏比没有分母 平均收益 -0\.44%/);
+    for (const [value, x] of [["未回测", null], ["回测中", run({ status: "running", stats: null })], ["没跑成", run({ status: "refused", stats: null })]] as const) {
+      assert.ok(detailCells(x).every((c: { value: string; muted?: boolean }) => c.value === value && c.muted), value);
+    }
+    assert.equal(line(run({ stats: stats({ n: 0, nav_return_pct: 2.75, nav_drawdown_pct: 0.5, nav_trades: 2, nav_closed: 0, nav_avg_return_pct: null, nav_win_rate: null }) })),
+      "累计收益率 +2.75% 最大回撤 -0.50% 买入笔数 2 已平仓 0 平仓胜率 — 单笔平均收益 —");
   });
 });
 
-test("战法详情：头部操作、六格统计、规则文字版、回测设置和本机数据覆盖范围", async () => {
-  await withRenderer(async (r) => {
-    const { TacticDetail } = await r.load("/src/verticals/finance/tactics/Detail.tsx");
-    const settings = { range: { months: 12 }, commission_bps: 2.5, slippage_pct: 0.1, oos_ratio: 0.3 };
-    const base = { view: view(), settings, onSettings: noop, onRun: noop, onEdit: noop, onClone: noop, onToggle: noop, onHistory: noop, onPanelUpdate: noop };
-    const html = await router(r, createElement(TacticDetail, { ...base, target: { kind: "mine", tactic: mine() } }));
+test("数据覆盖范围：能回测的区间和各类数据的起点一条不少；没在补、没有没算好的日子就不写那几行；有缺口、空面板、没读到各写各的", async () => {
+  await withRenderer(async r => {
+    const { PanelCoverage } = await r.load("/src/verticals/finance/tactics/Detail.tsx");
+    const html = r.html(PanelCoverage, { panel: PANEL, onUpdate: noop });
     const text = textOf(html);
-    assert.match(text, /我的首板.*启用.*编辑.*回测.*规则与筛选 回测结果 历史回测 3/);
-    assert.match(text, /笔数 289 胜率 39\.8% 盈亏比 1\.29 平均收益 -0\.44% 最大单笔盈利 \+60\.05% 最大单笔亏损 -25\.16%/);
-    assert.match(text, /v2 · 2026-09-03 至 2026-12-03 · 60 个交易日 · 默认看 5 日/);
-    assert.match(text, /规则流程 对比战法 完整规则.*股票池 独立个股.*形态条件 收盘涨停.*排序保留 成交额前 5.*模拟成交 次日开盘.*退出规则 默认 5 日/);
-    assert.match(text, /择股 （全部满足）收盘涨停：是；连板数 = 1 板/, "选中环节逐条使用服务端文字");
-    assert.match(text, /近 12 个月 · 佣金万 2\.5 · 滑点 0\.1% · 样本外 30%/);
-    assert.match(text, /本机数据从 2026-04-03 起，不够 12 个月，实际从 2026-04-03 起算/);
     assert.match(text, /已算好、能回测： 2026-04-03 到 2026-12-03 ， 164 个交易日。更早的区间选不了/);
-    assert.doesNotMatch(text, /已下载：|还没算好：|正在补 /, "没有在补、也没有没算好的日子时不写这几行");
     assert.match(text, /连板数从 2026-04-10 起可用.*涨停池快照.*从 2026-11-23 起，共 8 天/);
-    assert.match(text, /历史统计不代表未来收益，不构成投资建议/);
-    assert.match(html, /href="\/modes\/report\/20261203-190211-a1b2c3"/);
-
-    // 回测是旧版本的：写明要重新回测
-    const stale = textOf(await router(r, createElement(TacticDetail, { ...base, target: { kind: "mine", tactic: mine({ last_run: run({ owner: { kind: "tactic", id: "t1", version: 1 } }) }) } })));
-    assert.match(stale, /正在核对 v2 的回测/);
-    assert.doesNotMatch(stale, /查看完整报告|笔数 289/, "不能把旧版结果挂在新版标题下");
-    const old = textOf(await router(r, createElement(TacticDetail, { ...base, target: { kind: "mine", tactic: mine() }, version: 1,
-      history: [run(), run({ run_id: "prior", owner: { kind: "tactic", id: "t1", version: 1 }, stats: stats({ n: 123 }) })] })));
-    assert.match(old, /另存此版.*笔数 123.*旧版本，只读/);
-    assert.doesNotMatch(old, /笔数 289/);
-
-    // 样本不足 20 笔：均值类写原因，不写 0 也不写 —
-    const low = textOf(await router(r, createElement(TacticDetail, { ...base, target: { kind: "mine", tactic: mine({ last_run: run({ stats: LOW }) }) } })));
-    assert.match(low, /笔数 7 胜率 42\.9% 盈亏比 样本不足 20 笔 平均收益 样本不足 20 笔 最大单笔盈利 \+60\.05%/);
-    assert.match(low, /只有 7 笔，少于 20 笔/);
-
-    // 一笔都没有
-    const zero = textOf(await router(r, createElement(TacticDetail, { ...base, target: { kind: "mine", tactic: mine({ last_run: run({ stats: stats({ n: 0, win_rate: null, profit_loss_ratio: null, avg_return: null, max_gain: null, max_loss: null }) }) }) } })));
-    assert.match(zero, /笔数 0 · 没有样本/);
-
-    // 样本够 20 笔、但没有一笔亏损：盈亏比没有分母，写原因，不写成 0 或「没算出来」
-    const noLoss = textOf(await router(r, createElement(TacticDetail, { ...base, target: { kind: "mine", tactic: mine({ last_run: run({ stats: stats({ profit_loss_ratio: null, profit_loss_ratio_reason: "没有亏损的样本，盈亏比没有分母" }) }) }) } })));
-    assert.match(noLoss, /盈亏比 没有亏损的样本，盈亏比没有分母 平均收益 -0\.44%/);
-
-    // 没回测过 / 被拒绝 / 正在跑
-    const never = textOf(await router(r, createElement(TacticDetail, { ...base, target: { kind: "mine", tactic: mine({ last_run: null, run_count: 0 }) } })));
-    assert.equal(never.match(/未回测/g)?.length, 1);
-    assert.doesNotMatch(never, /笔数|胜率|查看完整报告/);
-    const refused = textOf(await router(r, createElement(TacticDetail, { ...base, target: { kind: "mine", tactic: view().tactics[3]! } })));
-    assert.doesNotMatch(refused, /笔数 没跑成/);
-    assert.match(refused, /上次没跑成：面板 2026-08-07 还没有算派生列 （先补面板）/);
-    const running = textOf(await router(r, createElement(TacticDetail, { ...base, running: true, target: { kind: "mine", tactic: mine() } })));
-    assert.match(running, /回测中/);
-    assert.doesNotMatch(running, /笔数 回测中/);
-
-    // 预设：只读，给「另存为我的战法」，没有编辑和启停
-    const presetHtml = await router(r, createElement(TacticDetail, { ...base, target: { kind: "preset", preset: preset() } }));
-    const presetText = textOf(presetHtml);
-    assert.match(presetText, /首板 预设.*另存为我的战法/);
-    assert.match(presetText, /当日第一次涨停、不是一字板。 示例参数，非推荐。/);
-    assert.doesNotMatch(presetText, /编辑/);
-    assert.doesNotMatch(presetHtml, /role="switch"/);
-
-    const latest = run({ stats: stats({ n: 0, nav_return_pct: 2.75, nav_drawdown_pct: 0.5, nav_trades: 2,
-      nav_closed: 0, nav_avg_return_pct: null, nav_win_rate: null }) });
-    const newReport = textOf(await router(r, createElement(TacticDetail, { ...base, target: { kind: "mine", tactic: mine({ last_run: latest }) }, history: [latest] })));
-    assert.match(newReport, /累计收益率 \+2\.75% 最大回撤 -0\.50% 买入笔数 2 已平仓 0 平仓胜率 — 单笔平均收益 —/);
-    assert.match(newReport, /收益曲线与逐笔交易 →.*暂无平仓交易/);
-    assert.doesNotMatch(newReport, /笔数 0 · 没有样本/);
-    assert.match(newReport, /v2 2026-09-03 至 2026-12-03 \+2\.75% 2 — — 报告/);
-
-    // 历史回测展开
-    const history = textOf(await router(r, createElement(TacticDetail, { ...base, target: { kind: "mine", tactic: mine() }, history: [run(), run({ run_id: "20261202-090000-ffffff", owner: { kind: "tactic", id: "t1", version: 1 }, status: "failed", stats: null, error: "回测超过 300 秒" })] })));
-    assert.match(history, /历史回测 2 次 · 每条战法留最近 20 次/);
-    assert.match(history, /v2 2026-09-03 至 2026-12-03 — 样本 289 39\.8% -0\.44% 报告/);
-    assert.match(history, /v1 旧版.*出错：回测超过 300 秒/);
-
-    // 面板是空的：写明跑不了；面板状态没读到：写原因
-    const emptyPanel = textOf(await router(r, createElement(TacticDetail, { ...base, view: view({ panel: { ...PANEL, empty: true, first: null, last: null, days: 0 } }), target: { kind: "mine", tactic: mine() } })));
-    assert.match(emptyPanel, /本机还没有面板数据，回测跑不了/);
-    const noPanel = textOf(await router(r, createElement(TacticDetail, { ...base, view: view({ panel: null, errors: ["面板状态没读到：Python 没跑起来"] }), target: { kind: "mine", tactic: mine() } })));
-    assert.match(noPanel, /面板状态没读到：Python 没跑起来。不知道本机数据覆盖到哪/);
-    assert.doesNotMatch(noPanel, /面板状态没读到：面板状态没读到/);
+    assert.match(text, /补到最近交易日/);
+    assert.doesNotMatch(text, /已下载：|还没算好：|正在补|中间缺了/);
+    assert.match(textOf(r.html(PanelCoverage, { panel: { ...PANEL, gaps: ["2026-08-07"] } })), /已算好、能回测.*中间缺了交易日：2026-08-07/);
+    assert.match(textOf(r.html(PanelCoverage, { panel: { ...PANEL, empty: true, first: null, last: null, days: 0 } })), /本机还没有面板数据，回测跑不了/);
+    const missing = textOf(r.html(PanelCoverage, { panel: null, errors: ["面板状态没读到：Python 没跑起来"] }));
+    assert.match(missing, /面板状态没读到：Python 没跑起来。不知道本机数据覆盖到哪/);
+    assert.doesNotMatch(missing, /面板状态没读到：面板状态没读到/);
   });
 });
 
@@ -216,6 +95,8 @@ test("回测设置表单：四档区间加自定义；自定义区间早于数�
     assert.match(text, /佣金（万分之）.*滑点（%）.*样本外（%）/);
     assert.match(text, /本机数据从 2026-04-03 起，这段区间里没有数据/);
     assert.match(html, /type="date"[^>]*min="2026-04-03"|min="2026-04-03"[^>]*type="date"/);
+    const year = r.html(RunSettingsForm, { settings: { range: { months: 12 }, commission_bps: 2.5, slippage_pct: 0.1, oos_ratio: 0.3 }, panel: PANEL, onChange: noop });
+    assert.match(textOf(year), /本机数据从 2026-04-03 起，不够 12 个月，实际从 2026-04-03 起算/);
   });
 });
 
@@ -302,19 +183,13 @@ test("旁路数据回补的几趟：面板更新前后、21:00 夜间补齐、02
   });
 });
 
-test("战法库拖动排序：往下拖落在目标后面，往上拖落在目标前面；每行有拖动手柄，上移下移按钮还在", async () => {
+test("战法拖动排序：往下拖落在目标后面，往上拖落在目标前面", async () => {
   await withRenderer(async (r) => {
-    const { TacticLibrary, dragOrder } = await r.load("/src/verticals/finance/tactics/Library.tsx");
+    const { dragOrder } = await r.load("/src/verticals/finance/tactics/TacticWorkspace.tsx");
     assert.deepEqual(dragOrder(["a", "b", "c", "d"], "a", "c"), ["b", "c", "a", "d"]);
     assert.deepEqual(dragOrder(["a", "b", "c", "d"], "d", "b"), ["a", "d", "b", "c"]);
     assert.equal(dragOrder(["a", "b"], "a", "a"), null);
     assert.equal(dragOrder(["a", "b"], "x", "a"), null);
-    const base = { view: view(), tab: "mine", selected: null, onTab: noop, onSelect: noop, onNew: noop, onMove: noop, onToggle: noop, onDelete: noop };
-    const html = r.html(TacticLibrary, { ...base, onReorder: noop });
-    assert.equal((html.match(/draggable="true"/g) ?? []).length, 4, "每条我的战法一个拖动手柄");
-    assert.match(html, /aria-label="我的首板 上移"/);
-    assert.match(html, /aria-label="我的首板 下移"/);
-    assert.doesNotMatch(r.html(TacticLibrary, base), /draggable/, "没接拖动排序时不出手柄");
   });
 });
 
@@ -401,22 +276,13 @@ test("战法抽屉按报告带回的版本打开，缺失的版本不能自动�
   });
 });
 
-test("战法库同页显示进度、断网重连与历史入口，不能串到同名或其他版本", async () => {
+test("回测进度区写明断网重连，进度不能串到同名或其他版本", async () => {
   await withRenderer(async r => {
-    const { TacticDetail } = await r.load("/src/verticals/finance/tactics/Detail.tsx");
-    const { RunDesk, sameVersion } = await r.load("/src/verticals/finance/tactics/runDesk.tsx");
+    const { Progress, sameVersion } = await r.load("/src/verticals/finance/tactics/runDesk.tsx");
     const live = run({ status: "running", stats: null, finished_at: null });
-    const value = { focus: { id: live.run_id, owner: live.owner }, live, rules: noop, open: noop };
-    const props = {
-      target: { kind: "mine", tactic: mine({ last_run: live }) }, view: view({ running: [live] }),
-      settings:live.settings, running:true, onRun:noop, onCancel:noop, onHistory:noop, onPanelUpdate:noop,
-      onSettings:noop, onEdit:noop, onClone:noop, onToggle:noop,
-    };
-    const render = (retrying: boolean) => router(r, createElement(RunDesk.Provider, { value:{...value,retrying} }, createElement(TacticDetail, props)));
-    const html = await render(false);
-    assert.match(textOf(html), /取消.*规则与筛选.*回测结果.*历史回测.*正在回测/);
-    assert.doesNotMatch(html, /href="\/modes\/report\/|回战法库|查看完整报告/);
-    assert.match(textOf(await render(true)), /正在重新连接.*无需重新提交/);
+    const progress = (retrying: boolean) => textOf(r.html(Progress, { job: live, retrying }));
+    assert.match(progress(false), /正在回测.*开始/);
+    assert.match(progress(true), /正在重新连接.*无需重新提交/);
     assert.ok(sameVersion(live.owner, {...live.owner}));
     assert.ok(!sameVersion(live.owner, {...live.owner,version:1}));
     assert.ok(!sameVersion(live.owner, {...live.owner,id:"other"}));

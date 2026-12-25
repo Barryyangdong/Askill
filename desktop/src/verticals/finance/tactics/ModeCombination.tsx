@@ -14,6 +14,8 @@ import type { DeckAction } from "./DeckActions";
 import { breadthBands, MODE_FOOTNOTE, MODE_MAX_STRATEGIES, refKey, refStateText } from "./modeModel";
 import { ruleSummaries, splitRuleText } from "./RuleFlow";
 import { cardsFor } from "./TacticDeck";
+import { comparisonRows } from "./TacticHistory";
+import { ReadingBasis, TacticReading } from "./TacticReading";
 import "./modeCombination.css";
 
 type Card = ReturnType<typeof cardsFor>[number];
@@ -146,11 +148,12 @@ function subtitle(card: Card) {
   return [shape, fill].filter(Boolean).join(" · ") || card.kind;
 }
 
-function Contribution({row, hide}: {row?: ModeStrategyRow; hide: boolean}) {
+/** plain：系统示例的读数只陈述、不标红绿 */
+function Contribution({row, hide, plain}: {row?: ModeStrategyRow; hide: boolean; plain: boolean}) {
   if (!row) return null;
   return <span className="mc-share">
     <span>组合内 · 买入 {row.bought} 笔</span>
-    <b className={hide ? "" : toneOf(row.pnl)}>{hide ? "••••" : row.pnl == null ? "盈亏待算" : fmtMoney(row.pnl, 0, true) + " 元"}</b>
+    <b className={hide || plain ? "" : toneOf(row.pnl)}>{hide ? "••••" : row.pnl == null ? "盈亏待算" : fmtMoney(row.pnl, 0, true) + " 元"}</b>
   </span>;
 }
 
@@ -160,7 +163,7 @@ function modeItems(spec: ModeSpec, band: Bands[number] | undefined, props: Combi
     const {ref} = strategy;
     const {info, missing, status, note} = refStatus(props.mode, strategy, index);
     const card = missing ? undefined : cards.find(c => refKey(c.ref) === refKey(ref));
-    const unavailable = status || (!card?.valid ? "不可用" : "");
+    const unavailable = status || (!card ? "不可用" : card.status);
     const paused = band && !band.active[index];
     const row = props.contributions?.find(r => r.index === index &&
       r.id === (ref.kind === "preset" ? "preset:" + ref.id : ref.id) &&
@@ -169,6 +172,7 @@ function modeItems(spec: ModeSpec, band: Bands[number] | undefined, props: Combi
       ref, strategy, index, card, row, unavailable,
       name: card?.ast.name ?? info?.name ?? "战法",
       note: note || (!card ? "未找到这个版本的战法" : ""),
+      problem: info?.problem ?? "",
       budget: budget(spec, strategy, band?.cap),
       active: !unavailable && !paused,
       flag: unavailable || (paused ? "本档暂停" : band ? "本档参与" : "已启用"),
@@ -225,8 +229,8 @@ function StrategyDetail({props, spec, bands, preview, items, item}: {
         {" · 预留 "}{percentage(strategy.reserve)} · {spec.take_order === "round_robin" ? "轮流选" : "按顺序"}
         {card?.ast.rank && <> · 每日最多 {Math.min(card.ast.rank.top, strategy.pick_cap === "auto" ? Infinity : strategy.pick_cap, spec.pick_cap)} 只候选</>}</p>
       {gate && <p>{gate}</p>}
-      {note && <p className="mc-warning">{note}</p>}
-      <Contribution row={item.row} hide={hide} />
+      {note && <p className="mc-warning">{item.problem ? `${note}。${item.problem}。` : note}</p>}
+      <Contribution row={item.row} hide={hide} plain={!!mode.example} />
     </div>
     {card && <>
       <TacticRules rules={card.rules} />
@@ -278,7 +282,7 @@ export function ModeCombination(props: CombinationProps) {
               <span className="mc-amount">{!band && spec.tiers.length ? "默认档" : ""}单只预算 <b>{budget}</b></span>
             </span>
             {note && <small className="mc-warning">{note}</small>}
-            <Contribution row={row} hide={hide} />
+            <Contribution row={row} hide={hide} plain={!!mode.example} />
           </button>)}
       </div>
       {!items.length && <p className="mc-hint">暂未添加战法。</p>}
@@ -292,10 +296,10 @@ export function ModeCombination(props: CombinationProps) {
 
 const filters = ["全部", "预设", "我的", "已选"] as const;
 
-export function StrategyPicker({view, refs, previousRefs, onToggle, open, busy, expanded, onExpand}: {
+export function StrategyPicker({view, refs, previousRefs, onToggle, open, busy, expanded, onExpand, hide}: {
   view: TacticsView; refs: StrategyRef[]; previousRefs?: StrategyRef[];
   onToggle: (ref: StrategyRef) => void; open: (a: DeckAction) => void;
-  busy: boolean; expanded: boolean; onExpand: (v: boolean) => void;
+  busy: boolean; expanded: boolean; onExpand: (v: boolean) => void; hide?: boolean;
 }) {
   const [filter, setFilter] = useState<typeof filters[number]>("全部");
   const [query, setQuery] = useState("");
@@ -305,6 +309,7 @@ export function StrategyPicker({view, refs, previousRefs, onToggle, open, busy, 
   // 暂时移出的旧版也留到本次编辑结束，重新勾选时不会换成最新版。
   const all = useMemo(() => expanded ? cardsFor(view, [...refs, ...(previousRefs ?? [])]) : [],
     [expanded, view, refs, previousRefs]);
+  const basis = useMemo(() => expanded ? comparisonRows(view.presets) : [], [expanded, view.presets]);
   const search = query.trim().toLowerCase();
   const cards = all.filter(c =>
     (filter === "全部" || (filter === "已选" ? picked.has(refKey(c.ref)) : c.ref.kind === (filter === "预设" ? "preset" : "tactic"))) &&
@@ -328,12 +333,15 @@ export function StrategyPicker({view, refs, previousRefs, onToggle, open, busy, 
           value={query} onChange={e => setQuery(e.target.value)} /></label>
       </div>
       {full && <p role="status">已选满 {MODE_MAX_STRATEGIES} 条，可先取消勾选再添加。</p>}
-      <div className="mc-pickgrid">{cards.map(({ref, ast, kind, valid}) => {
+      {!hide && cards.some(c => c.fixed) && <ReadingBasis rows={basis}/>}
+      <div className="mc-pickgrid">{cards.map((card) => {
+        const {ref, ast, kind, valid, status} = card;
         const selected = picked.has(refKey(ref));
         return <button type="button" key={refKey(ref)} aria-pressed={selected}
           disabled={busy || (!selected && (!valid || full))} onClick={() => onToggle(ref)}>
           <TacticMark strategy={ref} />
-          <span>{ast.name}<small>{kind}{!valid && (ref.kind === "tactic" ? " · 已停用" : " · 不可用")}</small></span>
+          <span>{ast.name}<small>{kind}{status && " · " + status}</small>
+            <TacticReading card={card} hide={hide}/></span>
           {selected ? <Check size={16} /> : <Plus size={15} />}
         </button>;
       })}</div>

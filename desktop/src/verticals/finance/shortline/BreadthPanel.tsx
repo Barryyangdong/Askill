@@ -7,7 +7,7 @@ import { BoardFoot, BoardPending, BoardTip, type WatchBoard } from "./watchBoard
 import { breadthBars, breadthShares, volumeCells } from "./watchBoard";
 
 export const BREADTH_EVERY_SEC = 30;
-export const BREADTH_CALIBER = "涨跌分布：东方财富全市场涨跌家数（沪深北，含 ST），按涨跌幅并成 11 档；涨停、跌停两档是源站按各板块涨跌停价判的家数，不是按 10% 一刀切。"
+export const BREADTH_CALIBER = "涨跌分布：东方财富全市场涨跌家数（沪深北，不含 ST），按涨跌幅并成 11 档；涨停、跌停两档是源站按各板块涨跌停价判的家数，不是按 10% 一刀切。"
   + "量能：此刻成交额是东方财富给的沪、深两所成交额之和（北交所另列，不计入）；昨日全天取上证指数与深证综指的成交额之和，和它同一口径。"
   + "昨日同刻是估算：用昨日上证指数分时里到这一刻为止的成交额占全天的比例，乘昨日两市全天成交额；没有两市合计的分时。"
   + "推算全天 = 此刻成交额 ÷ 这个比例，假定今天的成交节奏和昨天一样，开盘头几分钟和尾盘偏差大；比例不到 5% 或昨日分时没取到时不推算，写明原因。"

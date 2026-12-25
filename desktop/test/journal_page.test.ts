@@ -15,17 +15,16 @@ const VIEW = JSON.parse(readFileSync(new URL("./fixtures/journal-view.json", imp
 const keyOf = (symbol: string) => VIEW.rows.find((r) => r.symbol === symbol)!.key;
 const envRow = (symbol: string, extra: Partial<EnvRow>): EnvRow => ({
   key: keyOf(symbol), date: VIEW.rows.find((r) => r.symbol === symbol)!.date,
-  regime: "情绪中", score: 100, money_effect: null, board: "没碰涨停", boards: null, first_seal: null, broken_times: null, industry: null, ...extra,
+  mood: "中性", score: 50, money_effect: null, board: "没碰涨停", boards: null, first_seal: null, broken_times: null, industry: null, why: null, ...extra,
 });
 const ENV = {
-  available: true, scored_days: 6, unsettled_trades: 1, scanned: 4, days: 4, gaps: ["1 天的涨停池没取到(东财 502):2026-10-08"], note: "按入场那天的市场环境分组。", source: "测试",
-  regime_cuts: { low: 80, high: 160 },
+  available: true, gaps: ["1 笔的入场日还没有收盘数据（每个交易日 17:30 更新），更新后自动补上"], note: "按入场那天收盘后的情况分。",
   rows: [
-    envRow("600001", { regime: "情绪强", score: 200, money_effect: 1.2, board: "首板", boards: 1, first_seal: "09:31:05", broken_times: 1, industry: "半导体" }),
-    envRow("002002", { regime: "情绪弱", score: 40, money_effect: -2.5, board: "炸板", broken_times: 2, industry: "银行" }),
-    envRow("300003", { regime: null, score: null, board: null }),
+    envRow("600001", { mood: "高潮", score: 85.2, money_effect: 1.2, board: "首板", boards: 1, first_seal: "09:31:05", broken_times: 1, industry: "半导体" }),
+    envRow("002002", { mood: "冰点", score: 9.7, money_effect: -2.5, board: "炸板", broken_times: 2, industry: "银行" }),
+    envRow("300003", { mood: null, score: null, board: null, why: "pending" }),
   ],
-  by_regime: [{ key: "情绪强", count: 1, scored: 1, money_scored: 1, net_pnl: 984.29, win_rate: 1, avg: 9.84, best: 9.84, worst: 9.84 }],
+  by_mood: [{ key: "高潮", count: 1, scored: 1, money_scored: 1, net_pnl: 984.29, win_rate: 1, avg: 9.84, best: 9.84, worst: 9.84 }],
   by_board: [{ key: "首板", count: 1, scored: 1, money_scored: 1, net_pnl: 984.29, win_rate: 1, avg: 9.84, best: 9.84, worst: 9.84 }],
 };
 const done = <T>(data: T) => ({ state: "done" as const, data });
@@ -44,10 +43,10 @@ async function render(file: string, name: string, props: Record<string, unknown>
 
 test("成交草稿:整行空的跳过;填了一半报出第几笔、哪里不对;费用可不填", () => {
   const blank = { type: "buy" as const, date: "2026-10-09", price: "", shares: "", fee: "" };
-  assert.deepEqual(fillsPayload([blank]), { error: "至少要填一笔成交(价格和股数)" });
+  assert.deepEqual(fillsPayload([blank]), { error: "至少要填一笔成交（价格和股数）" });
   assert.deepEqual(fillsPayload([{ ...blank, price: "10.5", shares: "100" }, blank]), { fills: [{ type: "buy", date: "2026-10-09", price: 10.5, shares: 100 }] });
   assert.deepEqual(fillsPayload([{ ...blank, price: "10", shares: "100", fee: "0" }]), { fills: [{ type: "buy", date: "2026-10-09", price: 10, shares: 100, fee: 0 }] });
-  assert.match((fillsPayload([blank, { ...blank, price: "10", shares: "100.5" }]) as { error: string }).error, /^第 2 笔成交:股数要是正整数/);
+  assert.match((fillsPayload([blank, { ...blank, price: "10", shares: "100.5" }]) as { error: string }).error, /^第 2 笔成交：股数要是正整数/);
   assert.match((fillsPayload([{ ...blank, price: "0", shares: "100" }]) as { error: string }).error, /价格要是大于 0/);
   assert.match((fillsPayload([{ ...blank, price: "10", shares: "100", fee: "-1" }]) as { error: string }).error, /费用要是不小于 0/);
   assert.match((fillsPayload([{ ...blank, date: "", price: "10", shares: "100" }]) as { error: string }).error, /日期没填/);
@@ -62,12 +61,12 @@ test("输入框的数:空是没填,写错是 undefined,盈亏可以带 %", () =>
 });
 
 test("隐私模式:后端句子里的「N 元」和「中位仓位(N)」遮掉,百分比和笔数不遮", () => {
-  assert.equal(maskJournalText("另有 1 笔没写计划止损、占用本金 4,500 元,最坏情况无从估计", true), `另有 1 笔没写计划止损、占用本金 ${MASK} 元,最坏情况无从估计`);
-  assert.equal(maskJournalText("占用 12,000.5 元,是你中位仓位(8,000)的 1.5 倍", true), `占用 ${MASK} 元,是你中位仓位(${MASK})的 1.5 倍`);
-  assert.equal(maskJournalText("亏 -7.6%,超过你自己写的单笔上限 5%", true), "亏 -7.6%,超过你自己写的单笔上限 5%");
+  assert.equal(maskJournalText("另有 1 笔没写计划止损、占用本金 4,500 元，最坏情况无从估计", true), `另有 1 笔没写计划止损、占用本金 ${MASK} 元，最坏情况无从估计`);
+  assert.equal(maskJournalText("占用 12,000.5 元，是你中位仓位（8,000）的 1.5 倍", true), `占用 ${MASK} 元，是你中位仓位（${MASK}）的 1.5 倍`);
+  assert.equal(maskJournalText("亏 -7.6%，超过你自己写的单笔上限 5%", true), "亏 -7.6%，超过你自己写的单笔上限 5%");
   assert.equal(maskJournalText("占用 12,000 元", false), "占用 12,000 元");
-  const day: Violation = { date: "2026-09-10", rule: "max_loss_per_day_pct", label: "单日最大亏损", limit: 8, actual: 9.1, detail: "当日净亏 18,200 元,占账户 9.1%" };
-  assert.equal(violationText(day, true), "2026-09-10 当日净亏占账户 9.1%");
+  const day: Violation = { date: "2026-09-10", rule: "max_loss_per_day_pct", label: "单日最大亏损", limit: 8, actual: 9.1, detail: "当日净亏 18,200 元，占账户 9.1%" };
+  assert.equal(violationText(day, true), "当日净亏占账户 9.1%", "日期另有一列，这句话里不重复");
   assert.equal(violationText(day, false), day.detail);
 });
 
@@ -147,11 +146,12 @@ test("最近做了什么:进门是最近一个有交易的日子;逐笔里的情
   const days = journalDays(VIEW.rows);
   assert.match(text, new RegExp(`${days[0]} 周. 做了什么`));
   // 逐笔:情绪 + 赚钱效应、板位、没卖完的股数、补记、事后补
-  assert.match(text, /情绪强 · 赚钱效应 \+1\.20%/);
+  assert.match(text, /高潮 · 赚钱效应 \+1\.20%/);
+  assert.match(html, /title="入场那天收盘后情绪 85\.2 分（0–100）/);
   assert.match(text, /首板 · 首封 09:31 · 炸 1 次 · 半导体/);
   assert.match(text, /炸板 2 次 · 银行/);
-  assert.match(text, /情绪弱 · 赚钱效应 -2\.50%/);
-  assert.match(text, /当天未收盘/);
+  assert.match(text, /冰点 · 赚钱效应 -2\.50%/);
+  assert.match(text, /收盘后补上/);
   assert.match(html, /class="[^"]*text-danger[^"]*">\+9\.84%</);
   // 一笔都没卖的写占用(VA 同),卖过一部分的写已卖部分
   assert.match(text, /没卖完 · 300 股 · 占用 4,500/);
@@ -173,10 +173,9 @@ test("哪里亏的:体检读数、分组表、权益曲线都在,亏损是绿色
   assert.match(text, /共 5 笔（3 笔有盈亏）/);
   assert.match(html, /class="[^"]*text-success[^"]*">-2,055\.71</);
   assert.match(html, /class="[^"]*text-danger[^"]*">\+9\.84%</);
-  for (const t of ["按情绪环境", "按当时板位", "按打法", "按持有周期", "已实现损益曲线 · 含部分卖出", "最近还在状态上吗", "值得回头看一眼的"]) assert.match(text, new RegExp(t));
+  for (const t of ["按当时情绪", "按当时板位", "按打法", "按持有周期", "已实现损益曲线 · 含部分卖出", "最近还在状态上吗", "值得回头看一眼的"]) assert.match(text, new RegExp(t));
   assert.match(text, /打板 1\/1 样本少/);
-  assert.match(text, /1 天的涨停池没取到/);
-  assert.match(text, /1 笔入场日当天还没收盘/);
+  assert.match(text, /1 笔的入场日还没有收盘数据/);
   assert.match(html, /class="[^"]*text-success[^"]*">−3,040</, "回撤用跌色");
   assert.match(text, /最大浮盈浮亏加载中…/);
 });
@@ -203,15 +202,18 @@ test("哪里亏的:环境视图还在取写「加载中」,没取到写原因;�
   assert.match(loading.text, /按打法/);
   const failed = await render("LossTab.tsx", "LossTab", { v: VIEW, env: { state: "failed", why: "东财接口 502" }, excursion: { state: "loading" }, hide: false });
   assert.match(failed.text, /按入场日环境分组这次没取到：东财接口 502/);
-  assert.doesNotMatch(failed.text, /情绪强/);
+  assert.doesNotMatch(failed.text, /高潮/);
+  const none = await render("LossTab.tsx", "LossTab", { v: VIEW, env: done({ available: false, reason: "全市场收盘数据还没准备好，情绪和板位暂时分不出来" }), excursion: { state: "loading" }, hide: false });
+  assert.match(none.text, /按当时情绪 \/ 当时板位 ?全市场收盘数据还没准备好/);
 });
 
-test("交易记录:读数取到但天数太少写「不分强中弱」;没填简称只写一次代码", async () => {
+test("交易记录:情绪没取到照实写,从期初持仓记起的不写「收盘后补上」;没填简称只写一次代码", async () => {
   const v = { ...VIEW, rows: VIEW.rows.map((r) => (r.symbol === "600004" ? { ...r, name: "" } : r)) };
-  const env = { ...ENV, rows: [envRow("600004", { regime: "环境未覆盖", score: 120, money_effect: -1.85 }), envRow("300003", { regime: "环境未覆盖", score: null })] };
-  const { text } = await render("RecordsTab.tsx", "RecordsTab", { v, env: done(env), hide: false, act: noop });
-  assert.match(text, /天数少 · 不分强中弱 · 赚钱效应 -1\.85%/);
-  assert.match(text, /示例丙 300003 [^|]*环境未覆盖/);
+  const env = { ...ENV, rows: [envRow("600004", { mood: "没取到", score: null, money_effect: -1.85 }), envRow("300003", { mood: null, score: null, board: null, why: "opening" })] };
+  const { html, text } = await render("RecordsTab.tsx", "RecordsTab", { v, env: done(env), hide: false, act: noop });
+  assert.match(text, /没取到 · 赚钱效应 -1\.85%/);
+  assert.match(html, /title="从期初持仓记起，不知道真实买入日">—</);
+  assert.doesNotMatch(text, /收盘后补上/);
   assert.doesNotMatch(text, /600004 600004/);
   assert.match(text, /2026-\d\d-\d\d 600004 /);
 });
@@ -231,13 +233,32 @@ test("按计划了吗:纪律、规矩、归因都在;隐私模式遮掉金额", 
   const shown = await render("PlanTab.tsx", "PlanTab", { v: VIEW, attribution, hide: false, act: noop });
   assert.match(shown.text, /计划外交易的代价/);
   assert.match(shown.text, /按是否按计划/);
-  assert.match(shown.text, /示例乙 亏 -7\.6%/);
+  assert.match(shown.text, /示例乙 亏 -7\.6% ?（上限 -5%）/, "不说成「你的上限」：还没改过的是程序给的初值");
   assert.match(shown.text, /最多同时持仓没法完整核对/);
   assert.match(shown.text, /还在用初值 · 改成你自己的/);
   assert.match(shown.text, /最近还没有对完账的验证条件/);
   assert.match(shown.text, /2 笔那天前一晚没写验证条件/);
+  assert.match(shown.html, /href="\/shortline\/verify"[^>]*>去写次日验证</, "算不出来时给去处");
+  const one = VIEW.risk.violations.violations[0]!;
+  const many = { ...VIEW, risk: { ...VIEW.risk, violations: { ...VIEW.risk.violations, violation_count: 12, violations: Array.from({ length: 12 }, (_, i) => ({ ...one, date: `2026-07-${10 + i}` })) } } };
+  const long = await render("PlanTab.tsx", "PlanTab", { v: many, attribution, hide: false, act: noop });
+  assert.equal(long.text.split("（上限 -5%）").length - 1, 10, "先列 10 条");
+  assert.match(long.text, /显示全部 12 条/);
+  assert.match(long.text, /07-21.*07-12/, "新的在前");
+  assert.doesNotMatch(long.text, /07-1[01]\b/, "最早的两条收在按钮后面");
+  assert.doesNotMatch(shown.text, /显示全部/, "不到 10 条的不摆按钮");
   const hidden = await render("PlanTab.tsx", "PlanTab", { v: VIEW, attribution, hide: true, act: noop });
   for (const s of ["3,040", "2,055.71", "984.29"]) assert.ok(!hidden.text.includes(s), `隐私模式下还露出 ${s}`);
+});
+
+test("按计划了吗:一笔都没标过,只说怎么标,不摆两张只有「没标」一行的表", async () => {
+  const none = { count: 0, win_rate: null, avg_pct: null, net_pnl: null };
+  const v = { ...VIEW, risk: { ...VIEW.risk, discipline: { ...VIEW.risk.discipline, planned: none, unplanned: none, untagged: { ...none, count: 29 } } } };
+  const attribution = done({ available: false, reason: "最近还没有对完账的验证条件", gaps: [], skipped_no_read: 0 });
+  const r = await render("PlanTab.tsx", "PlanTab", { v, attribution, hide: false, act: noop });
+  assert.match(r.text, /29 笔都还没标是按计划还是计划外。到 ?交易记录 ?点开一笔，选「改标注」就能标/);
+  assert.match(r.html, /href="\/journal\/records"/);
+  assert.doesNotMatch(r.text, /按是否按计划|只做按计划的/);
 });
 
 test("隐私模式:在险资金和权益曲线遮掉金额,曲线不画", async () => {
@@ -256,13 +277,27 @@ test("隐私模式:在险资金和权益曲线遮掉金额,曲线不画", async 
   assert.ok(JSON.stringify(equityChart(pts, {} as never, false)).includes("984.29"));
 });
 
+test("最近还在状态上吗:不够数的窗口和终身是同一份数,不重复摆;够了才出那一列", async () => {
+  const w = VIEW.risk.rolling as Extract<typeof VIEW.risk.rolling, { available: true }>;
+  const at = (n: number, enough: boolean) => ({ ...w.lifetime, trades: n, enough });
+  const show = async (windows: Record<string, unknown>) => (await render("LossTab.tsx", "LossTab", {
+    v: { ...VIEW, risk: { ...VIEW.risk, rolling: { ...w, windows } } }, env: done(ENV), excursion: { state: "loading" }, hide: false,
+  })).text;
+  const few = await show({ 10: at(2, false), 20: at(2, false), 50: at(2, false) });
+  assert.match(few, /满 10 笔后，会多一列最近 10 笔的对照/);
+  assert.doesNotMatch(few, /近 (10|20|50) 笔 /);
+  const some = await show({ 10: at(10, true), 20: at(20, true), 50: at(29, false) });
+  assert.match(some, /终身 ?近 10 笔 ?近 20 笔 ?笔数/);
+  assert.match(some, /满 50 笔后，会多一列最近 50 笔的对照/);
+});
+
 /* ---------------- 复查 / 打法 ---------------- */
 
 test("哪里亏的:收件箱的标记、慢视图的加载", async () => {
   const { text } = await render("LossTab.tsx", "LossTab", { v: VIEW, env: done(ENV), excursion: { state: "loading" }, hide: false });
   assert.match(text, /值得回头看一眼的 2 \/ 5 笔/);
-  assert.match(text, /还在手上,但没写计划止损/);
-  assert.match(text, /亏 -7\.6%,超过你自己写的单笔上限 5%/);
+  assert.match(text, /还在手上，但没写计划止损/);
+  assert.match(text, /亏 -7\.6%，超过你自己写的单笔上限 5%/);
   assert.match(text, /最大浮盈浮亏加载中…/);
 });
 
@@ -321,7 +356,7 @@ test("某一天:分两天卖的按卖出那天分开落袋;当天违反的规矩
   };
   const v = {
     rows: [split],
-    risk: { violations: { ...VIEW.risk.violations, available: true as const, violations: [{ date: "2026-09-11", rule: "max_loss_per_day_pct" as const, label: "单日最大亏损", limit: 2, actual: 3, detail: "当日净亏 1,520 元,占账户 3%" }] } },
+    risk: { violations: { ...VIEW.risk.violations, available: true as const, violations: [{ date: "2026-09-11", rule: "max_loss_per_day_pct" as const, label: "单日最大亏损", limit: 2, actual: 3, detail: "当日净亏 1,520 元，占账户 3%" }] } },
     inbox: { ...VIEW.inbox, available: true as const, items: [{ key: "split-row", date: "2026-09-10", symbol: "002002", name: "示例乙", playbook: null, pnl_pct: -7.6, note: "", closed: true, flags: [{ key: "x", text: "亏得多" }] }] },
   } as never;
   const d11 = dayRecap(v, "2026-09-11");
@@ -367,6 +402,13 @@ test("单笔详情:成交逐笔、价位小图、算上分红;隐私模式遮价
   assert.match(o.text, /补成交/);
 });
 
+test("单笔详情:北交所换代码以前买的写一句当时代码,换代码以后买的和沪深的不写", async () => {
+  const base = VIEW.rows.find((r) => r.symbol === "002002")!;
+  const text = async (symbol: string, date: string) => (await render("TradeDetail.tsx", "TradeDetail", { r: { ...base, symbol, date }, v: VIEW, env: done(ENV), hide: false, act: noop })).text;
+  assert.match(await text("920932", "2025-09-26"), /920932 当时代码 831832/);
+  for (const [symbol, date] of [["920932", "2025-10-09"], ["002002", "2025-09-26"]] as const) assert.doesNotMatch(await text(symbol, date), /当时代码/);
+});
+
 test("在险资金:送转前写的止损标出来,在险写不知道", async () => {
   assert.ok(VIEW.at_risk.available);
   if (!VIEW.at_risk.available) return;
@@ -379,14 +421,17 @@ test("在险资金:送转前写的止损标出来,在险写不知道", async () 
 test("哪里亏的:首屏按平均每笔 % 排出亏得最多的几组,样本不够、未标注的不算", async () => {
   const g = (key: string, scored: number, avg: number | null) => ({ key, count: scored, scored, money_scored: scored, net_pnl: null, win_rate: 0.2, avg, best: null, worst: null });
   const leaders = lossLeaders([
-    { dim: "情绪", groups: [g("情绪弱", 6, -2.5), g("情绪强", 6, 3)] },
+    { dim: "情绪", groups: [g("冰点", 6, -2.5), g("高潮", 6, 3), g("没取到", 9, -9)] },
     { dim: "打法", groups: [g("接力", 4, -4), g("未标注", 9, -9), g("低吸", 2, -8)] },
     { dim: "持有", groups: [g("隔日", 5, -1)] },
   ]);
-  assert.deepEqual(leaders.map((l) => `${l.dim}${l.group.key}`), ["打法接力", "情绪情绪弱", "持有隔日"]);
+  assert.deepEqual(leaders.map((l) => `${l.dim}${l.group.key}`), ["打法接力", "情绪冰点", "持有隔日"]);
   const { text } = await render("LossTab.tsx", "LossTab", { v: VIEW, env: done(ENV), excursion: { state: "loading" }, hide: false });
   assert.match(text, /亏得最多的几种情况/);
   assert.match(text, /还没有哪一组平均是亏的/, "样例里每组都不到 3 笔");
+  assert.ok(text.indexOf("亏得最多的几种情况") < text.indexOf("自我体检"), "进来先说亏在哪种情况，再看回撤和总数");
+  assert.match(text, /总赚 ÷ 总亏/);
+  assert.doesNotMatch(text, /Profit Factor/);
 });
 
 test("没有交易:只展示导入与记账操作并说明数据范围", async () => {
@@ -394,6 +439,7 @@ test("没有交易:只展示导入与记账操作并说明数据范围", async (
   assert.match(text, /还没有交易记录/);
   assert.match(text, /同花顺或券商导出的成交单.*Excel.*CSV.*粘贴表格/);
   assert.match(text, /自动匹配入场当天的情绪和板位.*成交只存在.*记一笔/);
+  assert.match(text, /记进来以后能看到.*个人报告.*盈亏分析.*亏钱集中在什么时候.*按计划了吗.*我的打法/, "空着的时候说清楚导进来图什么");
   assert.doesNotMatch(text, /1 · 把成交记进来/);
   assert.match(text, /导入成交单/);
 });
@@ -402,11 +448,11 @@ test("交易日志：空账本只在起步页导入，记过交易后页头直�
   await withRenderer(async r => {
     const { Journal } = await r.load("/src/verticals/finance/pages/Journal.tsx");
     const { queryKeys } = await r.load("/src/verticals/finance/lib/query/keys.ts");
-    const { MemoryRouter } = await r.load("react-router-dom");
+    const { MemoryRouter, Routes, Route } = await r.load("react-router-dom");
     const client = r.queryClient();
-    const page = (rows: JournalRow[]) => {
+    const page = (rows: JournalRow[], at = "/journal") => {
       client.setQueryData(queryKeys.own.any("journal"), { ...VIEW, rows });
-      return r.html(() => createElement(MemoryRouter, null, createElement(Journal)), {}, { client });
+      return r.html(() => createElement(MemoryRouter, { initialEntries: [at] }, createElement(Routes, null, createElement(Route, { path: "/journal/:tab?", element: createElement(Journal) }))), {}, { client });
     };
     const empty = page([]);
     assert.equal(textOf(empty).match(/导入成交单/g)?.length, 1);
@@ -414,6 +460,13 @@ test("交易日志：空账本只在起步页导入，记过交易后页头直�
     const existing = page(VIEW.rows);
     assert.equal(textOf(existing).match(/导入成交单/g)?.length, 1);
     assert.match(textOf(existing.split("</header>")[0]!), /导入成交单.*记一笔/);
+    // 一笔都没有时，个人报告、盈亏分析也说怎么开始，不让人去「选择其他时段」
+    for (const tab of ["profile", "review"]) {
+      const text = textOf(page([], `/journal/${tab}`));
+      assert.match(text, /还没有交易记录/, tab);
+      assert.doesNotMatch(text, /选择其他时段|分析范围/, tab);
+    }
+    assert.match(textOf(page(VIEW.rows, "/journal/profile")), /分析范围/);
   });
 });
 

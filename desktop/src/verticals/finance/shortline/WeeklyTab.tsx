@@ -6,6 +6,7 @@ import { finite, pctColor, rate, safeArray, signed } from "./format";
 import type { LineageItem, WeeklyDay, WeeklyResult } from "./viewTypes";
 import { GapsAndSource } from "./ViewBits";
 import { StockLink } from "@/components/StockLink";
+import { sectorName } from "./sectorName";
 
 /** 情绪复盘各分页的公共入参：只认哪一天（刷新、忙碌状态由查询层统一管） */
 export interface ViewTabProps { day: string }
@@ -30,7 +31,7 @@ function leadersText(d: WeeklyDay): string {
   const ls = safeArray<WeeklyDay["leaders"][number]>(d.leaders);
   if (!ls.length) return "—";
   const more = (finite(d.leader_total) ?? ls.length) > ls.length ? ` 等 ${d.leader_total} 只` : "";
-  return ls.map((l) => `${l.name} ${l.boards ?? "—"}板${l.sector ? ` · ${l.sector}` : ""}`).join(";") + more;
+  return ls.map((l) => `${l.name} ${l.boards ?? "—"}板${l.sector ? ` · ${sectorName(l.sector)}` : ""}`).join(";") + more;
 }
 
 function Sparkline({ l }: { l: LineageItem }) {
@@ -61,7 +62,7 @@ export function weeklySummary(r: WeeklyResult): string {
   const ls = safeArray<LineageItem>(r.lineage);
   out.push(ls.length ? "龙头谱系(登顶日收盘起算,收盘价口径):" : "龙头谱系:这几天没有可跟踪的最高标");
   for (const l of ls) {
-    out.push(`${l.name}(${l.code},${l.sector || "行业未知"})${l.appear_date} 登顶时 ${l.boards_then ?? "—"} 板,自登顶累计 ${signed(l.cum_return_since)},最高到过 ${signed(l.peak_cum_ret)},距区间高点 ${l.drawdown_from_peak == null ? "算不出" : l.drawdown_from_peak === 0 ? "就在高点" : signed(l.drawdown_from_peak)}${l.is_current_top ? ",是复盘日的最高标" : ""}${l.series_warning ? `(${l.series_warning})` : ""}`);
+    out.push(`${l.name}(${l.code},${sectorName(l.sector) || "行业未知"})${l.appear_date} 登顶时 ${l.boards_then ?? "—"} 板,自登顶累计 ${signed(l.cum_return_since)},最高到过 ${signed(l.peak_cum_ret)},距区间高点 ${l.drawdown_from_peak == null ? "算不出" : l.drawdown_from_peak === 0 ? "就在高点" : signed(l.drawdown_from_peak)}${l.is_current_top ? ",是复盘日的最高标" : ""}${l.series_warning ? `(${l.series_warning})` : ""}`);
   }
   if (r.gaps.length) out.push(`缺口:${r.gaps.join(";")}`);
   return out.join("\n");
@@ -140,7 +141,7 @@ export function WeeklyLineage({ r }: { r: WeeklyResult }) {
                   </span>
                 </div>
                 <p className="mt-0.5 text-caption text-3">
-                  {l.appear_date} 登顶{l.boards_then != null && `(${l.boards_then}板)`} · {l.sector || "行业未知"} · 距区间最高点（收盘价口径）
+                  {l.appear_date} 登顶{l.boards_then != null && `(${l.boards_then}板)`} · {sectorName(l.sector) || "行业未知"} · 距区间最高点（收盘价口径）
                 </p>
                 <p className="num mt-0.5 text-micro text-2">
                   自登顶累计 <b className={pctColor(l.cum_return_since)}>{signed(l.cum_return_since)}</b>

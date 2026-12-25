@@ -12,20 +12,6 @@ const mode = {
 };
 const settings={capital:200000,range:{months:12},commission_bps:1,slippage_pct:0.1,oos_ratio:0.3};
 
-test("关系图用实参展示战法、可用名额和名义预算，隐私模式不含金额",async()=>{
-  await withRenderer(async r=>{
-    const {MemoryRouter} = await r.load("react-router-dom");
-    const {ModeMap} = await r.load("/src/verticals/finance/tactics/ModeMap.tsx");
-    const draw=(hide:boolean)=>r.html(()=>createElement(MemoryRouter,{},createElement(ModeMap,{
-      settings,mode,view:{presets:[],tactics:[]},page:"history",hide,
-    })),{});
-    const shown=textOf(draw(false));
-    assert.match(shown,/战法.*选股与买卖.*冰点换手首板.*资金分配.*200,000.*最多 3 只.*30%.*60,000.*模拟账户.*余 1 个名额/);
-    assert.match(shown,/历史回测.*每日模拟.*交易规则/);
-    assert.doesNotMatch(draw(true),/200,000|60,000|200000|60000/);
-  });
-});
-
 test("从规则回到原模式只添加一个版本，拒绝误写到示例、已满或已删除的账户", async()=>{
   await withRenderer(async r=>{
     const { appendStrategy }=await r.load("/src/verticals/finance/tactics/modeModel.ts");
@@ -44,14 +30,21 @@ test("从规则回到原模式只添加一个版本，拒绝误写到示例、�
 test("回测结果可以加回来源模式，已引用的版本直接返回，示例只允许新建",async()=>{
   await withRenderer(async r=>{
     const {MemoryRouter}=await r.load("react-router-dom");
-    const {SourceMode,ModeReturn}=await r.load("/src/verticals/finance/tactics/ModeReturn.tsx");
-    const draw=(source:object,target:object)=>r.html(()=>createElement(MemoryRouter,{},createElement(SourceMode.Provider,{value:source},
-      createElement(ModeReturn,{target,settings}))),{});
+    const {tacticsViewQuery}=await r.load("/src/verticals/finance/lib/query/shared.ts");
+    const {ModeReturn}=await r.load("/src/verticals/finance/tactics/ModeReturn.tsx");
+    const draw=(source:object,target:object)=>{
+      const client=r.queryClient();
+      client.setQueryData(tacticsViewQuery().queryKey,{presets:[],tactics:[],running:[],errors:[],modes:[source]});
+      return r.html(()=>createElement(MemoryRouter,{initialEntries:["/modes/report/x?m=personal-1"]},
+        createElement(ModeReturn,{target,settings})),{},{client});
+    };
     const incoming={tactic_id:"rule",version:3};
     const html=draw(mode,incoming);
     assert.match(textOf(html),/加入「练习账户」.*另建模式/);
     assert.match(html,/simulate=rule.*version=3.*addTo=personal-1/);
-    assert.doesNotMatch(draw(mode,{preset:"ice_turnover_first"}),/addTo/);
+    const included=draw(mode,{preset:"ice_turnover_first"});
+    assert.match(textOf(included),/查看「练习账户」/);
+    assert.doesNotMatch(included,/addTo/);
     assert.doesNotMatch(draw({...mode,example:{}},incoming),/addTo/);
   });
 });

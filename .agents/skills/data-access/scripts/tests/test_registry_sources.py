@@ -45,7 +45,10 @@ def test_all_modules_functions_and_mappers_importable():
     for e in reg["endpoints"]:
         if e["module"] == "legacy":
             assert os.path.exists(os.path.join(SCRIPTS, e["function"])), e["id"]
+            if e.get("resident"):
+                assert callable(getattr(importlib.import_module(e["function"][:-3]), "run", None)), f"{e['id']}: 标了 resident 的脚本要有 run"
             continue
+        assert "resident" not in e, f"{e['id']}: resident 只给 legacy 脚本标"
         mod = importlib.import_module(f"sources.{e['module']}")
         assert callable(getattr(mod, e["function"], None)), f"{e['id']}: sources.{e['module']}.{e['function']} 不存在"
         mm = importlib.import_module(f"sources.{e.get('mapper_module', 'mappers')}")
@@ -115,12 +118,27 @@ def test_tencent_prefix_routes_every_board_explicitly():
     from sources.tencent import tencent_prefix
     want = {
         "600519": "sh", "688981": "sh", "510300": "sh", "588000": "sh", "900901": "sh", "000300": "sh",
-        "920118": "bj", "830799": "bj", "430047": "bj",
+        "920118": "bj", "833994": "bj",
         "000001": "sz", "300750": "sz", "159915": "sz",
     }
     assert {c: tencent_prefix(c) for c in want} == {c: m + c for c, m in want.items()}
+    assert [tencent_prefix(c) for c in ("831832", "bj831832", "430047")] == ["bj920932", "bj920932", "bj920047"], "拿停用的老代码去问，腾讯回的是停用前的价"
     assert tencent_prefix("sz000001") == "sz000001", "显式前缀透传：000001 既是平安银行也是上证指数"
     assert (tencent_prefix("usAAPL"), tencent_prefix("hk00700")) == ("usAAPL", "hk00700")
+
+
+def test_retired_bse_codes_become_current_before_any_source_is_asked():
+    """北交所 2025 年换过代码：老代码在进门处就换掉，问源的函数拿不到它；沪深、一直用 920 的、指数和关键词不动。"""
+    from common import current_code, norm_ticker
+    from fetch_endpoint import resolve_symbol
+    assert [norm_ticker(c) for c in ("831832", "bj831832", "831832.BJ", "833819")] == [("920932", "BJ")] * 3 + [("920819", "BJ")]
+    same = {"600519": "SH", "000001": "SZ", "920118": "BJ", "920932": "BJ", "833994": "BJ"}
+    assert {c: norm_ticker(c) for c in same} == {c: (c, m) for c, m in same.items()}
+    eps = {e["id"]: e for e in load_reg()["endpoints"]}
+    assert [resolve_symbol(eps[i], "bj831832")[0] for i in ("tx_quote", "tx_kline")] == ["bj920932", "bj920932"]
+    assert [resolve_symbol(eps["tx_kline"], c)[0] for c in ("sh000001", "600519", "000001")] == ["sh000001", "600519", "000001"]
+    assert resolve_symbol(eps["em_stock_search"], "831832")[0] == "831832", "搜索词原样交出去"
+    assert (current_code("1831832"), current_code("8318321"), current_code("")) == ("1831832", "8318321", ""), "只认恰好六位的"
 
 
 def test_tencent_batch_quotes_keep_each_markets_currency_unit():
@@ -593,6 +611,34 @@ def test_tencent_batch_with_many_limit_mismatches_drops_limit_fields(monkeypatch
     assert all("layout" in v["field_anomaly"] for v in q.values())
 
 
+def test_tencent_bse_limit_prices_round_inward(monkeypatch):
+    """北交所涨停价向下取到分、跌停价向上取到分(2026-12-24 实测:纬达光电前收 8.96,涨停 11.64、跌停 6.28)。
+    按四舍五入核对会把北交所的票都标成对不上;一批里北交所占多数时,连排在一起的沪市票的涨跌停价也被整批置空
+    (全市场扫描的前两批每轮如此,264 个题材的涨停家数长期只能写「至少 N 家」)。"""
+    from sources import tencent
+
+    lines = [_tx_line(f"bj9200{i:02d}", _tx_row("北", "9.00", "8.96", "11.64", "6.28")) for i in range(9)]
+    lines += [_tx_line(f"sh6000{i:02d}", _tx_row("沪", "10.5", "10.00", "11.00", "9.00")) for i in range(3)]
+    lines.append(_tx_line("bj920099", _tx_row("错", "9.00", "8.96", "12.00", "6.28")))
+    lines.append(_tx_line("sz301639", _tx_row("C新", "50", "20.00", "-1", "-1")))
+
+    class _R:
+        text = "\n".join(lines)
+
+        def raise_for_status(self):
+            return None
+
+    monkeypatch.setattr(tencent, "http_get", lambda url, **k: _R())
+    q = tencent.tencent_quotes([f"9200{i:02d}" for i in range(9)] + [f"6000{i:02d}" for i in range(3)] + ["920099", "301639"])
+    for i in range(9):
+        assert not q[f"9200{i:02d}"].get("field_anomaly")
+        assert q[f"9200{i:02d}"]["limit_up"] == 11.64 and q[f"9200{i:02d}"]["limit_down"] == 6.28
+    for i in range(3):
+        assert q[f"6000{i:02d}"]["limit_up"] == 11.0, "北交所占多数的一批里,沪市票的涨跌停价照常给"
+    assert q["920099"]["field_anomaly"] == ["limit"] and q["920099"]["limit_up"] is None, "真对不上的照样标出来"
+    assert q["301639"]["limit_up"] == -1 and not q["301639"].get("field_anomaly"), "无涨跌幅限制的新股:腾讯给 -1,原样留着"
+
+
 def test_tencent_small_batch_flags_only_the_odd_one(monkeypatch):
     """自选只有 4 只、其中 1 只对不上(上市前 5 日的新股、退市整理期):只标这一只,别的照常给涨跌停价。
     样本太少时不判「字段布局变了」—— 除非每一只都对不上。ETF 的价格是 3 位小数,按厘核对。"""
@@ -622,3 +668,29 @@ def test_tencent_small_batch_flags_only_the_odd_one(monkeypatch):
     bad = [_tx_line(f"sh60000{i}", _tx_row("x", "10.5", "10.00", "12.34", "9.00")) for i in range(3)]
     q = run(bad, [f"60000{i}" for i in range(3)])
     assert all("layout" in v["field_anomaly"] for v in q.values()), "小批量但每只都对不上:仍判布局变了"
+
+
+# 没写 cache_max_age_sec 的意思是「存过一份就一直用,直到有人点刷新」,不是「每次现取」。只有下面这些故意这样:
+NO_MAX_AGE = {
+    # 按天的:没收盘的那天是 partial、不进缓存,定稿以后结果不变
+    "cn_shortline_emotion", "cn_shortline_cycle", "cn_shortline_daily", "cn_shortline_daily_tdx", "cn_shortline_settled", "cn_shortline_structure",
+    "cn_shortline_ladder", "cn_shortline_turnover_top", "cn_shortline_facts", "cn_shortline_themes", "cn_shortline_firstboard", "cn_shortline_board_ladder",
+    # 每个调用方按自己的用法给时效(盘中几十秒、收盘后到下一次开盘);这里再写一个会把它们截短
+    "tx_kline", "sina_adjust_factor",
+    # 事件日历先摆手上的旧份、后台再补:过了期就读不到旧份了
+    "next_disclosure", "em_lockup_expiry", "em_dividend_history", "us_anchor_earnings",
+}
+
+
+def test_every_endpoint_says_how_long_a_snapshot_may_be_used():
+    eps = {e["id"]: e for e in json.load(open(REG_PATH, encoding="utf-8"))["endpoints"]}
+    missing = {i for i, e in eps.items() if e.get("cache_max_age_sec") is None}
+    assert missing == NO_MAX_AGE, "新端点要写 cache_max_age_sec;真要一直用同一份的,写明理由加进 NO_MAX_AGE"
+    for i in NO_MAX_AGE:
+        assert not i.startswith("cn_shortline_") or eps[i].get("cache_settles_at"), i
+    # 盘中会变的池子:有上限,而且那天定稿以后取的才算定稿
+    for i in ("em_zt_pool", "em_yzt_pool", "em_zb_pool", "em_dt_pool"):
+        assert 0 < eps[i]["cache_max_age_sec"] <= 900 and eps[i]["cache_settles_at"] == "17:00+08:00", i
+    # 财报速览给慢数据的上限是 6 小时:端点自己的不能更短,否则白白多取
+    for i in ("fetch_estimates", "fetch_financials", "earnings_forecast", "yahoo_analyst_estimates"):
+        assert eps[i]["cache_max_age_sec"] >= 6 * 3600, i

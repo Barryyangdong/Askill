@@ -8,6 +8,7 @@ import { PRODUCT_NAME } from "./brand.ts";
 import { renderPrompt } from "./prompt_catalog.ts";
 import { coordination } from "./coordination.ts";
 import { loadProductConfig } from "./productConfig.ts";
+import { makeSessionRoom } from "./session_slots.ts";
 import { declareDocKind, userStore } from "./user_store.ts";
 
 /** Agent 对话历史:`sessions/assistant/<编号>.json`,可能引用用户资料,不外传 */
@@ -32,26 +33,9 @@ async function loadHistory(dataRoot: string, id: string): Promise<Turn[] | null>
   } catch { return null; }
 }
 
-/** 清掉这个使用者空闲超时的历史;新开一个前,满了就淘汰最旧的空闲历史 */
+/** 新开一份历史前腾位置:清掉空闲超时的,满了淘汰最旧的空闲历史 */
 async function reserveSlot(dataRoot: string, self: string): Promise<void> {
-  const docs = userStore(dataRoot).docs;
-  const coord = coordination(dataRoot);
-  const now = Date.now();
-  const live: { id: string; updatedAt: number }[] = [];
-  for (const d of await docs.list(HISTORY_KIND)) {
-    if (d.id === self) continue;
-    if (now - d.updatedAt > IDLE_MS && !(await coord.held(busyName(d.id)))) await docs.remove(HISTORY_KIND, d.id);
-    else live.push(d);
-  }
-  live.sort((a, b) => a.updatedAt - b.updatedAt);
-  let count = live.length;
-  for (const d of live) {
-    if (count < MAX_HISTORIES) break;
-    if (await coord.held(busyName(d.id))) continue;
-    await docs.remove(HISTORY_KIND, d.id);
-    count--;
-  }
-  if (count >= MAX_HISTORIES) throw new ChatError("chat_busy", "当前会话繁忙，请稍后重试");
+  if (!await makeSessionRoom(dataRoot, { kind: HISTORY_KIND, self, idleMs: IDLE_MS, max: MAX_HISTORIES, busyName })) throw new ChatError("chat_busy", "当前会话繁忙，请稍后重试");
 }
 /** 记进历史的回答只留开头,截断处写明 */
 export const clipReply = (text: string): string => (text.length > HISTORY_REPLY_CHARS ? `${text.slice(0, HISTORY_REPLY_CHARS)}${REPLY_CUT_NOTE}` : text);

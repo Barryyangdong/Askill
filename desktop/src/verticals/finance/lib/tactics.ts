@@ -7,6 +7,7 @@
  */
 import { callBackend } from "./backend";
 import type { PathStats, ReturnPath } from "../tactics/returnPath";
+import { currentWording } from "./tacticWording";
 
 // ------------------------------------------------------------------ 指标目录
 
@@ -15,7 +16,7 @@ export type IndicatorLayer = "market" | "theme" | "stock" | "intraday";
 /** 目录一共六层：holding（持仓）只能放进战法的自定义卖出条件和模式里「卖出满足条件的持仓」的风控；account（账户）只能放进模式的风控规则 */
 export type CatalogLayer = IndicatorLayer | "account" | "holding";
 /** 数据分组，决定本机从哪天起有数（契约第 1 节） */
-export type IndicatorGroup = "daily" | "prev" | "lb" | "pool" | "cap" | "lhb" | "minute" | "seal" | "theme" | "theme_any" | "roll" | "algo" | "sim" | "live" | "val" | "watch" | "index";
+export type IndicatorGroup = "daily" | "prev" | "lb" | "pool" | "cap" | "lhb" | "seat" | "minute" | "seal" | "theme" | "theme_any" | "roll" | "algo" | "sim" | "live" | "val" | "watch" | "index";
 export type IndicatorType = "number" | "bool" | "enum" | "text";
 export type TacticOp = ">=" | "<=" | ">" | "<" | "between" | "is" | "in" | "not_in";
 
@@ -113,7 +114,8 @@ export interface RunSettings {
   ex_right?: "adjust" | "drop";
 }
 
-export const DEFAULT_RUN_SETTINGS: RunSettings = { range: { months: 3 }, commission_bps: 2.5, slippage_pct: 0.1, oos_ratio: 0.3 };
+/** 战法回测的默认设置。区间和战法清单上的系统回测一样是近 12 个月：自己跑出来的数能和清单上的对上 */
+export const DEFAULT_RUN_SETTINGS: RunSettings = { range: { months: 12 }, commission_bps: 2.5, slippage_pct: 0.1, oos_ratio: 0.3 };
 
 /** 统计块：`stats`、`tiers[].stats`、`split.*.stats` 同一形状。样本少于 20 笔时均值类是 null */
 export interface TacticStats extends PathStats {
@@ -200,6 +202,8 @@ export interface TacticFunnel {
 }
 
 export interface SplitSide { start: string | null; end: string | null; trading_days: number; stats: TacticStats }
+/** 交易日太少、切不出前后两段时：两段都是空的，只有一句说明 */
+export interface SplitNone { ratio: number; split_date: null; in_sample: null; out_of_sample: null; note: string }
 
 export interface TacticAudit {
   controls?: { label: string; n: number; paired_pct: number|null; control_pct: number|null; diff_pct: number|null; note: string }[];
@@ -246,7 +250,7 @@ export interface TacticReport {
   tiers: { hold_days: number; stats: TacticStats; holding: number; ex_right_dropped: number }[];
   distribution: { lo: number | null; hi: number | null; label: string; count: number }[];
   monthly: { month: string; n: number; avg_return: number | null; win_rate: number | null; low_sample: boolean }[];
-  split: { ratio: number; split_date: string | null; in_sample: SplitSide; out_of_sample: SplitSide; note: string } | null;
+  split: { ratio: number; split_date: string; in_sample: SplitSide; out_of_sample: SplitSide; note: string } | SplitNone | null;
   funnel: TacticFunnel;
   samples: TacticSample[];
   /** 这次回测用没用分钟线、有多少持仓·日缺分钟线；没用到分钟线是 null，老报告没有这个字段 */
@@ -270,10 +274,10 @@ export interface ModeStrategy {
   enabled: boolean;
   /** 这条战法每天最多出几只候选；auto = 战法自己的「每天取前几只」 */
   pick_cap: "auto" | number;
-  /** 每只几成；equal = 当天仓位上限 ÷ 最多持有只数 */
+  /** 每只仓位（总资产的十分之一，2 = 20%）；equal = 当天仓位上限 ÷ 最多持有只数 */
   lot: "equal" | number;
   gate: ModeGate;
-  /** 预留几成 */
+  /** 预留仓位（十分之一） */
   reserve: number;
 }
 export interface ModeTier { weight: number; conditions: Condition[] }
@@ -307,7 +311,7 @@ export interface OpenGateReading {
   risk: "low" | "mid" | "high" | null; risk_label: string | null;
   statement: string;
 }
-/** 模式：「成」= 总资产的十分之一 */
+/** 模式。仓位字段（lot、reserve、weight、default_tier、max_per_stock、减仓到的 value）以总资产的十分之一为单位，页面显示成百分比 */
 export interface ModeSpec {
   name: string;
   strategies: ModeStrategy[];
@@ -326,19 +330,21 @@ export interface ModeSpec {
 
 export interface ModeVersion { version: number; created_at: string; name: string; spec: ModeSpec; rules_text: string[]; rules: RuleLine[] }
 
-export type RefState = "ok" | "stale" | "disabled" | "deleted" | "missing_version";
+export type RefState = "ok" | "stale" | "disabled" | "deleted" | "missing_version" | "invalid";
 /** 模式里每条战法现在的情况 */
 export interface ModeRefInfo {
   index: number; kind: "tactic" | "preset"; id: string; version: number | null; name: string;
   experimental?: boolean;
   /** 战法库里最新到第几版 */
   latest_version: number | null;
-  /** stale = 战法已有更新的版本；disabled = 战法库里停用了；deleted = 战法删了 */
+  /** stale = 战法已有更新的版本；disabled = 战法库里停用了；deleted = 战法删了；invalid = 这个版本的规则要改了才能用 */
   state: RefState;
   /** 模式里这一条有没有启用 */
   enabled: boolean;
   /** 战法删了、但还在回收区（恢复它，这一条就又能用） */
   in_trash?: boolean;
+  /** invalid 时：规则要改哪里；fixed = 战法库里已经有改好的新版本 */
+  problem?: string; fixed?: boolean;
 }
 
 export interface ModeRunSettings extends RunSettings { capital: number; contrast?:string }
@@ -445,7 +451,7 @@ export interface ModeReport {
   monthly: TacticReport["monthly"];
   strategies: ModeStrategyRow[];
   distribution: TacticReport["distribution"];
-  split: { cross_boundary?: number; ratio: number; split_date: string | null; in_sample: ModeSplitSide; out_of_sample: ModeSplitSide; note: string } | null;
+  split: { cross_boundary?: number; ratio: number; split_date: string; in_sample: ModeSplitSide; out_of_sample: ModeSplitSide; note: string } | SplitNone | null;
   funnel: { selected: number; items: FunnelItem[]; sum: number; sum_matches: boolean; passed_before_rank: number; note: string };
   samples: ModeSample[];
   risk_log: { date: string; rule: number; action: RiskAction | "unverified"; sell: string[]; when?: "close" | "intraday"; at?: number | null }[];
@@ -518,6 +524,8 @@ export interface ModeBookSummary {
   notes: string[];
   /** 最近一次从头重算：什么时候、为什么 */
   reset: { at: string; reason: string } | null;
+  /** 该从开始记账日重算而还没算成（定下要重算时记上，换成重算出来的账本才清）：读数还是重算前那本的 */
+  redo_due?: { at: string; reason: string } | null;
   /** 正在记 */
   updating: boolean;
 }
@@ -531,7 +539,7 @@ export interface SimHolding {
 }
 /** at：「开盘」「收盘」或「盘中 09:32」 */
 export interface SimBuy { capacity_limited?: boolean; prior_amount?: number | null; budget?: number; code: string; name: string; strategy: number; strategy_name: string; event_date: string; price: number; shares: number; amount: number; position_pct: number | null; at: string; commission?: number | null; buy_time?: number | null }
-export interface SimSell { code: string; name: string; strategy: number; strategy_name: string; buy_date: string; price: number; shares: number; amount: number; reason: string; return_pct: number | null; pnl: number | null; at: string; commission?: number | null }
+export interface SimSell { code: string; name: string; strategy: number; strategy_name: string; buy_date: string; /** 行情缺口按缺口前收盘价了结的那一笔没有成交价 */ price: number | null; shares: number; amount: number; reason: string; return_pct: number | null; pnl: number | null; at: string; commission?: number | null }
 export interface SimSkip { code: string; name: string; strategy: number; strategy_name: string; event_date: string; status: string; reason: string }
 export interface PlanCandidate {
   capacity?: number | null;
@@ -550,7 +558,8 @@ export interface PlanHolding {
 }
 export interface SimPlan {
   for: string; based_on: string; open: boolean; open_reason: string;
-  cap_tenths: number; cap_amount: number; tier: number | null; position_tenths_now: number;
+  /** 仓位上限、现在的仓位：总资产的十分之一（6 = 60%），页面显示成百分比 */
+  cap_tenths: number; cap_amount: number; tier: number | null; position_tenths_now: number | null;
   free_slots: number; slots_freed_if_planned_sells_fill: number; max_holdings: number;
   risk_triggered: { rule: number; action: RiskAction | "unverified"; value?: number | null; text: string; sell: string[] }[];
   candidates: PlanCandidate[];
@@ -577,6 +586,20 @@ export interface BookStepRow {
   date: string; equity: number; cash: number; market_value?: number; position_pct: number; holdings: number; day_pnl: number; day_return_pct?: number; drawdown_pct?: number;
   cap: number; no_new: boolean; buys: number; sells: number; dividends: number; next_cap?: number; next_no_new?: boolean;
   skipped: number; dividend_count: number; risk: number;
+  /**
+   * 这一天有当时记下的流水（那天还是行情最新一天时记下的，过了当天不再改写）：
+   * same = 和现在账本里这一天一样，changed = 账本重算后不一样；没有这一项 = 事后回放出来的，没有当时的记录
+   */
+  kept?: "same" | "changed";
+}
+/** 当时记下的那一行流水和现在账本里那一天的核对。一样的时候不带原件（step） */
+export interface KeptStep {
+  version: number; recorded_at: string; same: boolean;
+  /** 记的时候的规则版本、引用的战法、资金费率和开始记账日，和现在这本一样 */
+  same_rules: boolean;
+  /** 记的时候的记账程序和现在一样 */
+  same_engine: boolean;
+  step?: BookStep;
 }
 /** 某一天的完整流水 */
 export interface BookStep extends Omit<BookStepRow, "skipped" | "dividend_count" | "risk"> {
@@ -587,9 +610,16 @@ export interface FrozenPlan {
   snapshot?: string; engine?: string;
   plan: SimPlan; version: number; recorded_at: string | null;
   source: "replay" | "legacy" | "latest"; matches: boolean; changed: boolean;
+  /** 只在上一交易日那份上：它和选中这一天当时记下的流水出自同一套规则和记账程序，账本后来重算过也能拿这两份核对 */
+  paired?: true;
 }
 export interface ModeBookDay {
   legacy?: boolean;
+  /**
+   * 盘上这本账要重算而还没算出来：它的规则版本、设置（资金、费率、开始记账日）是不是和现在不一样；
+   * `redo` = 版本和设置都没变、仍要从开始记账日重算（行情更正过、引用的战法在战法库里停用或恢复了……）
+   */
+  outdated?: { mode_version: number; settings: boolean; redo?: true };
   original?: FrozenPlan | null;
   prior?: FrozenPlan | null;
   book: ModeBookSummary | null;
@@ -601,6 +631,8 @@ export interface ModeBookDay {
   steps?: BookStepRow[];
   /** 选中那天的完整流水 */
   step?: BookStep | null;
+  /** 选中那天当时记下的流水；事后回放出来的日子是 null */
+  kept?: KeptStep | null;
   /** 账本起点到最近一天之间真实有行情的交易日 */
   calendar?: string[];
   /** 留着完整账本、能回看的日子 */
@@ -700,6 +732,8 @@ export interface TacticVersion {
   tactic: TacticAst;
   rules_text: string[];
   rules: RuleLine[];
+  /** 这个版本过不了现在的规则校验（条件的可选项变了等）时要改什么；能用的版本没有这一项 */
+  problems?: string[];
 }
 
 export interface MyTactic {
@@ -811,7 +845,6 @@ export interface TacticsView {
   /** 开仓判定的默认配置（Python 给的原样），模式编辑器拿它当起点；没读到是 null */
   open_gate_default?: OpenGateConfig | null;
   presets: PresetTactic[];
-  presets_note: string;
   tactics: MyTactic[];
   /** 旧「观察」规则 id → 迁过来的战法 id；老服务端没有 */
   migrated_rules?: Record<string, string>;
@@ -874,11 +907,12 @@ export type TodayReply =
   | { ok: false; owner: RunOwner; refused: { reason: string; remedy: string } };
 export type TodayTarget = { tactic_id: string; version?: number } | { preset: string };
 
+// 已经存下的旧文字（旧版本的规则说明、旧报告、当时留存的计划）里仓位写的是「几成」：读出来统一换成百分比
 const post = <T>(body: Record<string, unknown>, signal?: AbortSignal) =>
-  callBackend<T>("/view/tactics", { method: "POST", body: JSON.stringify(body), signal });
+  callBackend<T>("/view/tactics", { method: "POST", body: JSON.stringify(body), signal }).then(currentWording);
 
 export const tacticsApi = {
-  view: (signal?: AbortSignal) => callBackend<TacticsView>("/view/tactics", { signal }),
+  view: (signal?: AbortSignal) => callBackend<TacticsView>("/view/tactics", { signal }).then(currentWording),
   /** 新建（不带 id，base_version 传 0）或保存为新版本（带 id 和读到的最新版本号） */
   save: (req: { id?: string; base_version: number; tactic: TacticAst }) => post<SaveResult>({ action: "save", ...req }),
   /** 删除 = 移进回收区，30 天内可恢复 */
@@ -888,7 +922,6 @@ export const tacticsApi = {
   purge: (id: string) => post<{ ok: true; view: TacticsView }>({ action: "purge", id }),
   reorder: (ids: string[]) => post<{ ok: true; view: TacticsView }>({ action: "reorder", ids }),
   toggle: (id: string, enabled: boolean) => post<{ ok: true; view: TacticsView }>({ action: "toggle", id, enabled }),
-  clonePreset: (preset: string) => post<{ ok: true; id: string; version: number; view: TacticsView }>({ action: "clone_preset", preset }),
   /** 开始回测：立即返回 run_id，结果用 runGet 轮询 */
   run: (target: { tactic_id: string; version?: number } | { preset: string }, settings: RunSettings) =>
     post<{ run_id: string; status: RunStatus }>({ action: "run", ...target, settings }),
@@ -899,10 +932,9 @@ export const tacticsApi = {
   runSamples: (runId: string, q: SampleQuery = {}, signal?: AbortSignal) => post<SamplePage<TacticSample>>({ action: "run_samples", run_id: runId, ...q }, signal),
   runCsv: (runId: string, q: Pick<SampleQuery, "filter" | "sort"> = {}) => post<CsvFile>({ action: "run_csv", run_id: runId, ...q }),
   runs: (target: { tactic_id: string } | { preset: string }, signal?: AbortSignal) => post<{ runs: RunSummary[] }>({ action: "runs", ...target }, signal),
-  /** 今日入选：不给日期 = 面板最后一天（最近一个已收盘交易日）；可能要取估值、指数成分，最长约 3 分钟 */
-  today: (target: TodayTarget, signal?: AbortSignal, date?: string) => post<TodayReply>({ action: "today", ...target, ...(date ? { date } : {}) }, signal),
   /** 别的进程正在写面板时不起新的，refused 里是那句进度说明 */
   panelUpdate: () => post<{ ok: true; refused?: { reason: string; remedy: string } | null; view: TacticsView }>({ action: "panel_update" }),
+  /** 补齐系统示例回测要的那段行情和股本 */
   prepareExamples: () => post<{ ok: true; refused?: { reason: string; remedy: string } | null; view: TacticsView }>({ action: "panel_prepare_examples" }),
 
   /** 新建（不带 id，base_version 传 0）或保存为新版本 */
@@ -934,6 +966,11 @@ export const tacticsApi = {
 
 // ------------------------------------------------------------------ 展示用的小函数
 
+/** 没有指名模式时先看哪一套：自己正在记账的，其次自己的第一套，都没有才是系统示例。模式页和侧栏共用。 */
+export function defaultMode<T extends { book?: { enabled: boolean } | null }>(examples: readonly T[], personal: readonly T[]): T | null {
+  return personal.find(m => m.book?.enabled) ?? personal[0] ?? examples[0] ?? null;
+}
+
 /** 样本少于这么多笔，均值类读数不显示（与 Python 的 low_sample 同一个数） */
 export const LOW_SAMPLE_N = 20;
 
@@ -941,18 +978,6 @@ export const RANGE_MONTHS = [3, 6, 12, 24] as const;
 
 export function rangeLabel(range: RunRange): string {
   return "months" in range ? `近 ${range.months} 个月` : `${range.start} 至 ${range.end}`;
-}
-
-/** 战法库一行里的回测摘要：没回测过、在跑、没跑成、样本少，各有各的写法，不写成 0 */
-export function runBrief(run: RunSummary | null): { text: string; winRate: number | null; ratio: number | null; lowSample: boolean; tone: "none" | "ok" | "warn" | "busy" } {
-  if (!run) return { text: "未回测", winRate: null, ratio: null, lowSample: false, tone: "none" };
-  if (run.status === "running") return { text: "回测中", winRate: null, ratio: null, lowSample: false, tone: "busy" };
-  if (run.status === "refused") return { text: "上次没跑成", winRate: null, ratio: null, lowSample: false, tone: "warn" };
-  if (run.status === "failed") return { text: "上次出错", winRate: null, ratio: null, lowSample: false, tone: "warn" };
-  if (run.status === "cancelled") return { text: "上次已取消", winRate: null, ratio: null, lowSample: false, tone: "none" };
-  const s = run.stats;
-  if (!s || s.n === 0) return { text: "没有样本", winRate: null, ratio: null, lowSample: false, tone: "warn" };
-  return { text: "", winRate: s.win_rate, ratio: s.profit_loss_ratio, lowSample: s.n < LOW_SAMPLE_N, tone: "ok" };
 }
 
 export function fmtPct(v: number | null | undefined, digits = 2, signed = false): string {
@@ -1031,12 +1056,6 @@ export function whenParts(iso: string | null | undefined, opts: WhenOptions = {}
     text: `${f.year === thisYear ? `${f.month}-${f.day}` : date} ${f.hour}:${f.minute}`,
     zone, date, full: `${date} ${f.hour}:${f.minute}:${f.second}（${zone}，这台电脑的时区）`,
   };
-}
-
-/** ISO 时间 → 「12-03 22:08」（这台电脑的时区）；要带时区用 fmtWhenZone 或 <When> */
-export function fmtWhen(iso: string | null | undefined, opts: WhenOptions = {}): string {
-  if (!iso) return "—";
-  return whenParts(iso, opts)?.text ?? iso;
 }
 
 /** ISO 时间 → 「12-03 22:08（UTC+9）」 */

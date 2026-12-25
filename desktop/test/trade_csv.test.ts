@@ -70,9 +70,9 @@ test("表格导入:类型认不出、数字不对、负数都逐行报原因(负
 
 test("表格导入:表头缺列、两列同名、超过上限整体报错;上限那一档能过;空内容报错", () => {
   assert.match(fail("代码,数量\n600519,100"), /至少要有「日期」「类型」这几列/);
-  assert.match(fail("日期,类型,代码,成交价,价格\n2025-01-02,买入,600519,1,1"), /有两列都是「价格」:第 4 列和第 5 列/);
+  assert.match(fail("日期,类型,代码,成交价,价格\n2025-01-02,买入,600519,1,1"), /有两列都是「价格」：第 4 列和第 5 列/);
   const row = "\n2025-01-02,买入,600519,1,1";
-  assert.match(fail(`日期,类型,代码,数量,价格${row.repeat(CSV_MAX_ROWS + 1)}`), /一次最多导入 1000 行,这份有 1001 行/);
+  assert.match(fail(`日期,类型,代码,数量,价格${row.repeat(CSV_MAX_ROWS + 1)}`), /一次最多导入 1000 行，这份有 1001 行/);
   assert.equal(ok(`日期,类型,代码,数量,价格${row.repeat(CSV_MAX_ROWS)}`).rows.length, CSV_MAX_ROWS);
   assert.match(fail("  \n\n"), /没有内容/);
   assert.match(fail("﻿"), /没有内容/);

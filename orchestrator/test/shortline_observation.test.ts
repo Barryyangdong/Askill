@@ -43,3 +43,28 @@ test("原名单固化与复现；事后补记不能改写事前记录；不齐�
     assert.equal(first.result.rows[1]?.ret,6.31);
   }finally{fs.rmSync(ctx.dataRoot,{recursive:true,force:true});}
 });
+
+test("题材线：按并进来的几个标签从定稿天梯认名单，次日换了写法也算新增，不用先保存就能查",async()=>{
+  const ctx=ctxOf(), of=(code:string,tags:string[],boards=1)=>({...stock(code,boards),tags});
+  try {
+    const endpoint="cn_shortline_board_ladder";
+    const write=(d:string,prev_date:string,ss:ReturnType<typeof of>[])=>writeSnapshot(ctx.dataRoot,snapshotKey(endpoint,"",{date:d}),{endpoint,symbol:""},
+      {fetched_at:new Date().toISOString(),envelope:{status:"ok",extra:{result:{
+        date:d,prev_date,settled:true,ladder:{available:true,reason_covered:ss.length,levels:[{boards:1,stocks:ss,fell:[{code:"000002",outcome:"没涨停",ret:1.2}]}]}
+      }}}},()=>true);
+    write(date,"2026-12-09",[of("000001",["人形机器人"]),of("000002",["机器人零部件","减速器"]),of("000003",["算力"])]);
+    write(day,date,[of("000001",["机器人"],2),of("000004",["机器人丝杠"]),of("000005",["算力"])]);
+    const id="line:机器人";
+    const seen=await reviewCohorts(ctx,{date,id,tags:"人形机器人+机器人零部件"},sig);
+    assert.ok("result" in seen && seen.result);
+    assert.deepEqual(seen.result.rows.map(x=>[x.code,x.outcome]),[["000001","续板"],["000002","没涨停"]]);
+    assert.deepEqual(seen.result.more?.map(x=>x.code),["000004"]);
+    // 页面多给的代码不算数，名单只由标签认
+    const kept=await saveCohort(ctx,{action:"freeze",date,id,name:"随便",codes:["000003"],tags:["人形机器人","机器人零部件"],criterion:"expansion",reason:"看扩散"},sig,new Date(day+"T09:00:00+08:00"));
+    assert.deepEqual([kept.name,kept.members.map(s=>s.code)],["机器人",["000001","000002"]]);
+    const again=await reviewCohorts(ctx,{date,id},sig);
+    assert.ok("result" in again && again.result);
+    assert.deepEqual(again.result.more?.map(x=>x.code),["000004"],"保存过的按存下的标签核对，不用再给");
+    await assert.rejects(reviewCohorts(ctx,{date,id:"line:没有这条"},sig),/没有留存的名单/);
+  }finally{fs.rmSync(ctx.dataRoot,{recursive:true,force:true});}
+});

@@ -1,5 +1,6 @@
-import { queryClient } from "@/lib/query/client";
-import { peekCalendar, publishCalendar } from "@/lib/query/personal";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { forceFetch } from "@/lib/query/cached";
+import { calendarQuery } from "@/lib/query/personal";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { privateDisplay } from "@/lib/privacy";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
@@ -17,12 +18,13 @@ import { StatusChip } from "@/components/ui/StatusChip";
 import { ToolbarGroup } from "@/components/ui/Toolbar";
 import { Panel } from "@/components/ui/Panel";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
-import { backend, ApiError } from "@/lib/backend";
-import { GROUP_LABEL, aiVisibleEvents, aiVisibleGaps, badgeOf, dayLabel, groupByDate, groupOf, type CalendarEvent, type CalendarResult, type EventGroup } from "@/lib/calendar";
+import { backend } from "@/lib/backend";
+import { GROUP_LABEL, aiVisibleEvents, aiVisibleGaps, badgeOf, dayLabel, groupByDate, groupOf, uncoveredSymbols, type CalendarEvent, type CalendarResult, type EventGroup } from "@/lib/calendar";
 import { PERSONAL_TRADES_TO_AI } from "@/lib/brand";
 import { storageGet, storageSet } from "@/lib/storage";
 import { shortTime } from "@/lib/chatSources";
 import type { VerdictResult } from "@/lib/verdicts";
+import { useStaleRetry } from "@/lib/useStaleRetry";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { cn } from "@/lib/utils";
 
@@ -100,12 +102,13 @@ export function Calendar() {
   const [days, setDays] = useState<Days>(() => (DAY_OPTIONS.some((o) => o.key === storageGet("vr-calendar-days")) ? storageGet("vr-calendar-days") as Days : "30"));
   const [chosen, setChosen] = useState("");
   const [groups, setGroups] = useState<Set<EventGroup>>(readGroups);
-  // 日历是个人数据：首帧先摆查询层内存里那份（侧栏、今日速览取过的），取到的再放回去；不进浏览器存储
-  const [received, setData] = useState<CalendarResult | null>(() => peekCalendar(queryClient, Number(days)));
-  const data = received?.window.days === Number(days) ? received : null;
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const seq = useRef(0);
+  // 日历是个人数据：和侧栏、总览、今日速览同一个查询（只在内存），别处取过的直接摆出来；缺的由本机服务在后台补，几秒后自己再取
+  const client = useQueryClient();
+  const read = useQuery(calendarQuery(Number(days)));
+  const data: CalendarResult | null = read.data ?? null;
+  const error = read.isError ? read.error.message : "";
+  const updating = data?.stale === true;
+  const loading = read.isFetching || updating;
   const [verdicts, setVerdicts] = useState<VerdictResult | null>(null);
   const vSeq = useRef(0);
 
@@ -118,21 +121,7 @@ export function Calendar() {
     } catch { /* 只是一行提示，没取到就不显示 */ }
   }, []);
   useEffect(() => { void loadVerdicts(false); return () => { ++vSeq.current; }; }, [loadVerdicts]);
-
-  const load = useCallback(async (refresh: boolean) => {
-    const my = ++seq.current;
-    setLoading(true);
-    try {
-      // 宏观每次都取(没打开时也取),切换显示不用再等一轮
-      const r = await backend.calendar({ days: Number(days), refresh });
-      if (my === seq.current) { setData(r); setError(""); publishCalendar(queryClient, Number(days), r); }
-    } catch (e) {
-      if (my === seq.current) setError(e instanceof ApiError || e instanceof Error ? e.message : String(e));
-    } finally {
-      if (my === seq.current) setLoading(false);
-    }
-  }, [days]);
-  useEffect(() => { setError(""); void load(false); return () => { ++seq.current; }; }, [load]);
+  useStaleRetry(verdicts, () => void loadVerdicts(false));
 
   const toggleGroup = (g: EventGroup) => setGroups((prev) => {
     const next = new Set(prev);
@@ -150,6 +139,7 @@ export function Calendar() {
   const timeline = selected ? byDate.filter(d => d.date === selected) : byDate;
   const macroSource = useMemo(() => (data?.events ?? []).find((e) => e.kind === "macro"), [data]);
   const dueCount = verdicts?.due.length ?? 0;
+  const uncovered = useMemo(() => (data ? uncoveredSymbols(data) : []), [data]);
 
   useAiPage({
     key: "calendar",
@@ -171,25 +161,26 @@ export function Calendar() {
       description="仅列已披露日期，不打分、不给买卖建议。"
       status={data || error
         ? <StatusChip tone={error || (data && data.gaps.length > 0) ? "warn" : "idle"} detailLabel="取数状态"
-            text={!data ? "没取到" : error ? "此范围尚未更新" : data.gaps.length > 0 ? `${data.gaps.length} 处没查到` : `${data.window.days} 天`}
+            text={!data ? "没取到" : error ? "此范围尚未更新" : updating ? "更新中" : data.gaps.length > 0 ? `${data.gaps.length} 处没查到` : `${data.window.days} 天`}
             meta={data ? `${data.window.from.slice(5)} 至 ${data.window.to.slice(5)}` : undefined}>
             {data && <p>{data.window.from} 至 {data.window.to}（北京时间）· 自选和持仓共 {data.symbols.length} 只。</p>}
             {error && data && <p className="text-warn">上次快照 {data.generated_at}，此范围尚未更新。</p>}
+            {updating && <p>有的来源正在后台取，取到会自己补上。</p>}
             {data && data.gaps.length > 0 && <p>有 {data.gaps.length} 个来源这次没取到或没有来源，列在页面最下面；时间轴上没有它们的事件不代表真的没有。</p>}
           </StatusChip>
         : undefined}
       info={<InfoButton label="事件日历的说明">
         <p>我的票的公司事件（定期报告、解禁、除权除息、财报日）、能对上题材的会议和政策、宏观要事，加上我写的复核日，排成一条时间轴。</p>
-        <p>到期的观察条件在「观察条件」页判定，这里只提示有几条。第一次取数要逐只查，自选多时需要十几秒到半分钟。</p>
+        <p>到期的观察条件在「观察条件」页判定，这里只提示有几条。刚加的自选要逐只查，取到会自己补上。</p>
         {macroSource && data && <p>
           题材催化、宏观要事和其余宏观来自{macroSource.source}{macroSource.fetched_at ? `（${shortTime(macroSource.fetched_at)} 取）` : ""}。
-          题材是程序按题材词表在标题里认出来的，{data.catalyst_date ? `带数的是 ${data.catalyst_date} 这个题材的涨停只数，那天题材树里没有它的不写数` : "题材热度这次没取到"}；只说明有这件事，不代表会影响股价。
+          题材是程序按题材词表在标题里认出来的，{data.catalyst_date ? `带数的是 ${data.catalyst_date} 这个题材的涨停只数，同一条线的几种写法并在一起数，那天没有涨停的不写` : "题材热度这次没取到"}；只说明有这件事，不代表会影响股价。
         </p>}
       </InfoButton>}
       actionsLabel="事件日历工具"
       actions={<ToolbarGroup>
-        <SegmentedToggle label="看多少天" value={days} options={[...DAY_OPTIONS]} onChange={(v) => { setChosen(""); setDays(v); storageSet("vr-calendar-days", v); }} disabled={loading} />
-        <IconButton label="重新取数" icon={<RefreshCw />} busy={loading} disabled={loading} onClick={() => { void load(true); void loadVerdicts(true); }} />
+        <SegmentedToggle label="看多少天" value={days} options={[...DAY_OPTIONS]} onChange={(v) => { setChosen(""); setDays(v); storageSet("vr-calendar-days", v); }} />
+        <IconButton label="重新取数" icon={<RefreshCw />} busy={loading} disabled={read.isFetching} onClick={() => { void forceFetch(client, calendarQuery(Number(days))).catch(() => undefined); void loadVerdicts(true); }} />
       </ToolbarGroup>} />
 
     <CalendarTargets hide={hide} revision={data?.generated_at ?? ""} toObservations />
@@ -211,7 +202,7 @@ export function Calendar() {
     </div>
 
     {error && <p role="alert" className="mb-4 text-body alert-error">{error}</p>}
-    {!data && !error && <div className="panel p-4"><DataState loading skeleton="table" rows={6} /><p className="mt-3 text-caption text-3">正在取数…第一次要逐只查，自选多时需要十几秒到半分钟。</p></div>}
+    {!data && !error && <div className="panel p-4"><DataState loading skeleton="table" rows={6} /><p className="mt-3 text-caption text-3">正在取数…</p></div>}
     {data && <div className="space-y-5">
       {noSymbols && <p className="text-caption text-2">添加<Link to="/my-stocks?tab=watch" className={LINK}>自选股</Link>后可查看公司事件。</p>}
 
@@ -237,9 +228,10 @@ export function Calendar() {
       </Panel>
 
       {data.gaps.length > 0 && <Panel title={<span className="inline-flex items-center gap-2"><SearchX className="h-3.5 w-3.5 text-3" strokeWidth={1.75} />没查到的<span className="num font-normal text-3">{data.gaps.length}</span></span>}>
-        <p className="mb-2 text-caption text-3">这些来源这次没取到或没有来源，时间轴上没有它们的事件不代表真的没有。</p>
+        <p className="mb-2 text-caption text-3">{updating ? "这些来源正在取、没取到或没有来源" : "这些来源这次没取到或没有来源"}，时间轴上没有它们的事件不代表真的没有。</p>
         <ul className="space-y-1 text-caption text-2">{data.gaps.map((g) => <li key={g}>{g}</li>)}</ul>
       </Panel>}
+      {uncovered.length > 0 && <p className="text-caption text-3">基金、债券和港股没有逐只的公司事件来源，这里不列：{uncovered.map((s) => s.name || s.symbol).join("、")}。</p>}
     </div>}
   </div>;
 }

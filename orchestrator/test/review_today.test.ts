@@ -227,7 +227,7 @@ test("收盘消息复盘进仓:齐了 = 那一天、没有任何缺口说明;涨
   const full = { day, window: { from: "", to: "" }, coverage_from: "2026-12-08 15:01:00", themes: [], matched: 0, notes: [] };
   assert.equal(newsReviewComplete(full, { date: day }), true);
   assert.equal(newsReviewComplete({ ...full, notes: ["存档从 12-08 21:30 起，更早的消息没存到"] }, { date: day }), false);
-  assert.equal(newsReviewComplete({ ...full, notes: ["涨停池没取到（盘前、休市日如此），涨停和封板时间这次标不出来"] }, { date: day }), false);
+  assert.equal(newsReviewComplete({ ...full, notes: ["涨停池没取到，消息里点名的个股这次标不出涨停和封板时间"] }, { date: day }), false);
   assert.equal(newsReviewComplete(full, { date: "2026-12-08" }), false);
   const ctx = ctxOf();
   resetTodayState();
@@ -279,15 +279,15 @@ test("常备一轮:没定稿的写常备区、定稿齐了的进仓不再写;进
   assert.equal(readTodayFile(ctx, "shortline_weekly", { date: day }), null, "定稿进仓的不再写常备区");
   assert.ok(fetchArgs.length > 0 && fetchArgs.every((c) => JSON.stringify(c) === JSON.stringify({ mode: "prefer_cache", max_age_ms: TODAY_FETCH_REFRESH_MS })));
   // 到了定稿时刻、只存得下尽力版的块:有效期内不再重算
-  writeArchive(ctx, "shortline_history", { days: "5", date: day }, { date: day }, clock.getTime() + 20 * 60_000);
+  writeArchive(ctx, "shortline_history", { days: "10", date: day }, { date: day }, clock.getTime() + 20 * 60_000);
   seen.length = 0;
   await warmTodayRound(ctx, day, signal, deps);
-  assert.equal(seen.filter((s) => s === "view:shortline_history").length, 4, "days=5 那份尽力版刚存,不重算;其余 4 份照算");
+  assert.equal(seen.filter((s) => s === "view:shortline_history").length, 3, "days=10 那份尽力版刚存,不重算;其余 3 份照算");
   // 尽力版存了 6 分钟了:再算一次看能不能补齐(页面这期间照样读尽力版)
-  writeArchive(ctx, "shortline_history", { days: "5", date: day }, { date: day }, clock.getTime() + 14 * 60_000);
+  writeArchive(ctx, "shortline_history", { days: "10", date: day }, { date: day }, clock.getTime() + 14 * 60_000);
   seen.length = 0;
   await warmTodayRound(ctx, day, signal, deps);
-  assert.equal(seen.filter((s) => s === "view:shortline_history").length, 5);
+  assert.equal(seen.filter((s) => s === "view:shortline_history").length, 4);
 });
 
 test("盘中一轮:只存真在看今天(live)的两屏", async () => {

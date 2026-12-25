@@ -1,6 +1,6 @@
 ---
 id: finance.review.length-summary
-version: 3
+version: 4
 description: AI 复盘汇总段的篇幅要求
 variables: []
 ---

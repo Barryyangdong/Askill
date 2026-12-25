@@ -27,10 +27,12 @@ import { freshScanBreadth, type ScanBreadth } from "./scan_breadth.ts";
 import { localClock, type GateResult } from "../../notify.ts";
 import { ServiceError, fetchEndpoint, ledgerList, type FetchResult, type ServiceContext } from "../../service.ts";
 import { SCHEDULE_TZ, failedNote, pool, rowsOf, symbolOfQuoteKey } from "../schedule.ts";
+import { cnQuoteCode } from "../market_symbol.ts";
 import { calendarFromEnvelope, type CalendarFacts } from "../session.ts";
-import { cachedCalendar, rememberCalendar, tradingDatesOf } from "./calendar_cache.ts";
+import { askCalendarOnce, cachedCalendar, calendarPublishedElsewhere, publishCalendar, rememberCalendar, tradingDatesOf } from "./calendar_cache.ts";
 import { consistencyFor, median, retentionFloor, roundTo, validDate, valuesOf } from "./history.ts";
 import { LEDGER_KIND, actualDirection, factsValuesOf, itemsByDate, metricValues } from "./verification.ts";
+import { LINE_LADDER } from "./theme_line_day.ts";
 import { DIRECTION_LABELS, VERIFY_METRICS, type Direction, type VerifyMetric } from "./verify_metrics.ts";
 import { dateFormat } from "../../intl_cache.ts";
 
@@ -112,6 +114,16 @@ export interface LiveCounts {
   limit_up: number | null; broken: number | null; limit_down: number | null; highest_board: number | null; consec_count: number | null;
   seal_rate: number | null; broken_rate: number | null; promotion_1to2: number | null; promotion_all: number | null;
 }
+/** 家数后面是哪几只:炸板、跌停、连板三份名单,和家数是同一次取到的。取不到的那份是 null,不当 0 只 */
+export interface LiveName {
+  code: string; name: string; ret: number | null; sector: string;
+  /** 连板:今天几板;炸板、跌停:昨天几板(昨天没涨停是 null) */
+  boards: number | null;
+  /** 炸板:今天开过几次;跌停:连着跌停几天 */
+  times: number | null;
+}
+export interface LiveNames { total: number; prev_limit: number | null; sectors: { name: string; count: number }[]; rows: LiveName[] }
+export type LiveNameSet = Record<"broken" | "limit_down" | "consec", LiveNames | null>;
 export interface Snapshot {
   schema: typeof SCHEMA;
   date: string; slot: Slot;
@@ -198,14 +210,27 @@ const resultOf = (env: unknown): Record<string, unknown> | null => {
 };
 const failed = (env: unknown) => !env || typeof env !== "object" || (env as { status?: unknown }).status === "failed";
 
+/** 一份名单:条目不像样的不要,总只数照数据给的写 */
+function namesOf(x: unknown): LiveNames | null {
+  const o = x as { total?: unknown; prev_limit?: unknown; sectors?: unknown; rows?: unknown } | null | undefined;
+  if (!o || !Array.isArray(o.rows)) return null;
+  const rows = o.rows.flatMap((r): LiveName[] => {
+    const v = r as Record<string, unknown>, code = str(v?.code);
+    return /^\d{6}$/.test(code) ? [{ code, name: str(v.name) || code, ret: num(v.ret), sector: str(v.sector), boards: num(v.boards), times: num(v.times) }] : [];
+  });
+  const sectors = (Array.isArray(o.sectors) ? o.sectors : []).flatMap((s: Record<string, unknown>) => (str(s?.name) && num(s.count) !== null ? [{ name: str(s.name), count: num(s.count)! }] : []));
+  return { total: num(o.total) ?? rows.length, prev_limit: num(o.prev_limit), sectors, rows };
+}
+
 /** 盘中情绪信封 → 家数;取不到的项是 null,不当 0 */
-export function liveOf(env: unknown, day: string): { live: LiveCounts | null; reason?: string } {
+export function liveOf(env: unknown, day: string): { live: LiveCounts | null; names?: LiveNameSet; reason?: string } {
   if (failed(env)) return { live: null, reason: `盘中情绪没取到${failedNote(env) ? `(${failedNote(env)})` : ""}` };
   const r = resultOf(env);
   const v = r?.live;
   if (!r || r.date !== day || !v || typeof v !== "object") return { live: null, reason: `盘中情绪的日期(${str(r?.date) || "缺失"})不是 ${day}` };
   const live = Object.fromEntries(LIVE_KEYS.map((k) => [k, num((v as Record<string, unknown>)[k])])) as unknown as LiveCounts;
-  return { live };
+  const n = r.names as Record<string, unknown> | null | undefined;
+  return n && typeof n === "object" ? { live, names: { broken: namesOf(n.broken), limit_down: namesOf(n.limit_down), consec: namesOf(n.consec) } } : { live };
 }
 
 /** 昨日梯队信封 → 名单(盯哪一场、样本日) */
@@ -381,7 +406,7 @@ export async function captureSnapshot(ctx: ServiceContext, slot: Slot, signal: A
   // 盘中新出现的题材可能包含昨日涨停队列外的个股；补取与原有采集并行，网络较慢时只记缺失。
   let extraQuotes:unknown;
   if (extraCodes.length) {
-    void fetch(ctx,{endpoint:"tx_quotes_batch",args:{codes:extraCodes.slice(0,QUOTE_BATCH)},consistency:{mode:"fresh"},
+    void fetch(ctx,{endpoint:"tx_quotes_batch",args:{codes:extraCodes.slice(0,QUOTE_BATCH).map(cnQuoteCode)},consistency:{mode:"fresh"},
       timeout_ms:8_000,signal}).then(r=>{extraQuotes=r.envelope;}).catch(()=>{});
   }
   const batches: string[][] = [];
@@ -389,7 +414,7 @@ export async function captureSnapshot(ctx: ServiceContext, slot: Slot, signal: A
   const gaps: string[] = [];
   const envs = await pool(batches, 2, async (b) => {
     try {
-      const r = await fetch(ctx, { endpoint: "tx_quotes_batch", args: { codes: b }, consistency: { mode: "fresh" }, signal });
+      const r = await fetch(ctx, { endpoint: "tx_quotes_batch", args: { codes: b.map(cnQuoteCode) }, consistency: { mode: "fresh" }, signal });
       return failed(r.envelope) ? undefined : r.envelope;
     } catch (e) {
       if (signal.aborted) throw e;
@@ -440,9 +465,9 @@ export async function captureSnapshot(ctx: ServiceContext, slot: Slot, signal: A
   } catch {
     return { ok: false, reason: "快照没存上(检查数据目录的权限或磁盘空间)" };
   }
-  // 先提交本次定点再刷新临时题材池，供下一截面读取；收盘终稿走独立任务。
+  // 先提交本次定点再刷新当天的连板天梯，供下一截面数题材；收盘终稿走独立任务。
   if (slot!=="15:00" && slot!=="09:25") {
-    void fetch(ctx,{endpoint:"cn_shortline_themes",args:{date:day},consistency:{mode:"fresh"},timeout_ms:35_000,signal}).catch(()=>{});
+    void fetch(ctx,{endpoint:LINE_LADDER,args:{date:day},consistency:{mode:"fresh"},timeout_ms:35_000,signal}).catch(()=>{});
   }
   return { ok: true, snapshot };
 }
@@ -475,27 +500,45 @@ export async function intradayBeat(
 
 // ---------------------------------------------------------------- 开不开市
 
+/** 问一次取数器。「今天是不是交易日」那条的日期必须就是 day,对不上就当没取到 */
+async function queryCalendar(ctx: ServiceContext, day: string, fetch: Fetch, signal: AbortSignal): Promise<{ facts: CalendarFacts; result: Awaited<ReturnType<Fetch>> } | null> {
+  const result = await fetch(ctx, { endpoint: "fetch_trade_calendar", symbol: "300308", consistency: { mode: "fresh" }, signal, upstream: true });
+  const env = result.envelope as { evidence?: { field?: string; value?: unknown; period?: string }[] };
+  const period = (env.evidence ?? []).find((e) => e.field === "is_today_trading_day")?.period;
+  const facts = !failed(env) && period === day ? calendarFromEnvelope(env) : null;
+  return facts ? { facts, result } : null;
+}
+
+/** 取日历最多等这么久(取数器自己的收包时限是 20 秒) */
+const CALENDAR_TIMEOUT_MS = 60_000;
+
 /**
- * 查交易日历:「今天是不是交易日」那条的日期必须就是今天,对不上就当没取到(与定时任务的门判断同口径)。盯盘也用它。
- * 今天取到过就按天缓存(calendar_cache.ts),session_phase 按北京时间现算 —— 盯盘 / 全市场扫描每轮都调,
- * 不再每 30 秒起一个 Python 进程去登录 baostock。
+ * 今天的交易日历(定时任务的门判断、盯盘、复盘都用它);没有返回 null。
+ * 都读后台每天取一次的那份(calendar_cache.ts),session_phase 按北京时间现算。后台在别的进程里跑时这里只读、从不取数;
+ * 只有一个进程时由第一个要用的带着取,同时来的一起等,没取到隔几分钟才再试。
+ * 传入的不是真今天(测试 / 回放)时直接问传进来的取数函数,不进存着的那份。
  */
 export async function fetchTodayCalendar(ctx: ServiceContext, day: string, fetch: Fetch, signal: AbortSignal): Promise<CalendarFacts | null> {
+  const root = ctx.dataRoot;
   const clock = clockOf(new Date());
-  const cached = clock.day === day ? cachedCalendar(ctx.dataRoot, day, clock.hm) : null;
-  if (cached) return cached.facts;
-  try {
-    const r = await fetch(ctx, { endpoint: "fetch_trade_calendar", symbol: "300308", consistency: { mode: "fresh" }, signal });
-    const env = r.envelope as { evidence?: { field?: string; value?: unknown; period?: string }[] };
-    const period = (env.evidence ?? []).find((e) => e.field === "is_today_trading_day")?.period;
-    const facts = !failed(env) && period === day ? calendarFromEnvelope(env) : null;
-    // 只缓存「真今天」取到的结果(传入别的日期是测试或回放,不进缓存)
-    if (facts && clock.day === day) rememberCalendar(ctx.dataRoot, day, facts, tradingDatesOf(env));
-    return facts;
-  } catch (e) {
-    if (signal.aborted) throw e;
-    return null;
+  if (clock.day === day) {
+    const cached = cachedCalendar(root, day, clock.hm);
+    if (cached) return cached.facts;
   }
+  if (calendarPublishedElsewhere(root)) return null;
+  if (clock.day !== day) {
+    try { return (await queryCalendar(ctx, day, fetch, signal))?.facts ?? null; }
+    catch (e) { if (signal.aborted) throw e; return null; }
+  }
+  await askCalendarOnce(root, async () => {
+    const got = await queryCalendar(ctx, day, fetch, AbortSignal.timeout(CALENDAR_TIMEOUT_MS));
+    if (!got) return false;
+    const { envelope } = got.result;
+    rememberCalendar(root, day, got.facts, tradingDatesOf(envelope), Date.now(), got.result as FetchResult);
+    publishCalendar(root);
+    return true;
+  }, signal);
+  return cachedCalendar(root, day, clock.hm)?.facts ?? null;
 }
 
 export function isWeekend(day: string): boolean {
@@ -503,24 +546,16 @@ export function isWeekend(day: string): boolean {
   return d === 0 || d === 6;
 }
 
-const tradingCache = new Map<string, { day: string; at: number; value: boolean | null }>();
-export function resetIntradayCalendar(): void { tradingCache.clear(); }
-
-/** 这一天开不开市:周末直接判;今天查日历(取到缓存 30 分钟,没取到 1 分钟后再查);过去的工作日不另查 → null(照「没存到」说) */
-async function tradingDayOf(ctx: ServiceContext, date: string, today: string, nowMs: number, fetch: Fetch, signal: AbortSignal): Promise<boolean | null> {
+/** 这一天开不开市:周末直接判;今天查日历;过去的工作日不另查 → null(照「没存到」说) */
+async function tradingDayOf(ctx: ServiceContext, date: string, today: string, fetch: Fetch, signal: AbortSignal): Promise<boolean | null> {
   if (isWeekend(date)) return false;
   if (date !== today) return null;
-  const c = tradingCache.get(ctx.dataRoot);
-  if (c && c.day === date && nowMs - c.at < (c.value !== null ? 30 * 60_000 : 60_000)) return c.value;
-  const facts = await fetchTodayCalendar(ctx, date, fetch, signal);
-  const value = facts ? facts.is_today_trading_day : null;
-  tradingCache.set(ctx.dataRoot, { day: date, at: nowMs, value });
-  return value;
+  return (await fetchTodayCalendar(ctx, date, fetch, signal))?.is_today_trading_day ?? null;
 }
 
 // ---------------------------------------------------------------- 视图
 
-/** 快照里能给出明日验证某项的盘中读数吗(题材集中度只有收盘后才有) */
+/** 快照里能给出明日验证某项的盘中读数吗(行业集中度只有收盘后才有) */
 export function slotReading(s: Snapshot, metric: string): number | null {
   switch (metric) {
     case "money_effect_median": return s.cohort.median;
@@ -558,7 +593,11 @@ export interface IntradayView {
   generated_at: string;
 }
 
-const MISSING_REASON = "这个时点没存到快照(当时程序没开着、不是交易日,或取数失败)";
+/**
+ * 过了时点却没有读数的原因。知道那天是交易日时别把「不开市」也列成一种可能(2026-12-25:交易日上午十点多页面上写着休市)。
+ */
+const missingReason = (tradingDay: boolean | null): string =>
+  tradingDay === true ? "这个时点的读数当时没存上，过后补不回来" : "这个时点没有存下读数（那天不开市，或者当时没存上）";
 
 export async function shortlineIntraday(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal, now = new Date(), fetch: Fetch = fetchEndpoint): Promise<IntradayView> {
   const { day: today, hm } = clockOf(now);
@@ -568,14 +607,14 @@ export async function shortlineIntraday(ctx: ServiceContext, query: Record<strin
   const { snapshots, warnings } = loadDay(ctx.dataRoot, date);
   const status = readStatus(ctx.dataRoot, date);
   const bySlot = new Map(snapshots.map((s) => [s.slot, s]));
-  const tradingDay = await tradingDayOf(ctx, date, today, now.getTime(), fetch, signal);
+  const tradingDay = await tradingDayOf(ctx, date, today, fetch, signal);
   const closed = tradingDay === false ? (isWeekend(date) ? "周末休市" : "休市") : null;
   const slots: SlotRow[] = SLOTS.map((slot) => {
     const snap = bySlot.get(slot) ?? null;
     const st = status[slot];
     const past = date < today || hm > windowEnd(slot);
     const state: SlotRow["state"] = snap ? "saved" : st && st.state !== "saved" ? st.state : closed ? "skipped" : past ? "missing" : "upcoming";
-    const reason = snap ? null : st && st.state !== "saved" ? st.reason ?? null : closed ?? (past ? MISSING_REASON : null);
+    const reason = snap ? null : st && st.state !== "saved" ? st.reason ?? null : closed ?? (past ? missingReason(tradingDay) : null);
     return { slot, window_end: windowEnd(slot), state, reason, snapshot: snap };
   });
 
@@ -584,7 +623,9 @@ export async function shortlineIntraday(ctx: ServiceContext, query: Record<strin
   const auctionReason = auction ? null
     : closed ? `${closed},没有竞价`
     : auctionRow.state === "upcoming" ? "09:25 竞价结果出来后自动存(09:25–09:29)"
-    : `09:25 竞价快照没有:${auctionRow.reason ?? MISSING_REASON}。过了时点补不回来`;
+    : auctionRow.state === "missing" || !auctionRow.reason
+      ? tradingDay === true ? "09:25 的竞价结果当时没存上，过后补不回来" : "09:25 的竞价结果没有存下（那天不开市，或者当时没存上）"
+      : `09:25 的竞价结果没取到（${auctionRow.reason}），过后补不回来`;
 
   // 盘中核验:前一晚写下的条件,逐个时点给读数(暂定)
   const gaps: string[] = [];

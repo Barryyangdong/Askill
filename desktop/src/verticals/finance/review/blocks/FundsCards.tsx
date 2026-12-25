@@ -1,9 +1,8 @@
-import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { CachedQuery } from "@/lib/query/cached";
 import { TrendingDown, TrendingUp } from "lucide-react";
-import type { Envelope, PageResult } from "@/lib/backend";
-import { blockEnv, blockOf, parseBoardFlow, parseTurnover, yiText, type ReviewBlockId } from "@/lib/marketReview";
+import type { PageResult } from "@/lib/backend";
+import { yiText, type parseBoardFlow, type parseTurnover } from "@/lib/marketReview";
 import { historicalFlow, historicalTurnover } from "@/lib/historicalFunds";
 import { DataState } from "@/components/ui/DataState";
 import { Num } from "@/components/ui/Num";
@@ -71,7 +70,7 @@ export function FundsCards({ flow: F, turnover: TV, page, flowDone, turnoverDone
           <table className="data-table w-full text-body">
             <thead>
               <tr className="border-b border-line text-left text-caption text-3">
-                {["#", "名称", "价格", "涨跌", "成交额", ...(hasMcap ? ["总市值"] : []), ...(hasIndustry ? ["行业"] : [])].map((h) => <th key={h} className="whitespace-nowrap px-2 py-1.5 font-medium">{h}</th>)}
+                {["#", "名称", "价格", "涨跌", "成交额", ...(hasMcap ? ["总市值"] : []), ...(hasIndustry ? ["行业"] : [])].map((h) => <th key={h} className={cn("whitespace-nowrap px-2 py-1.5 font-medium", h === "成交额" && "text-right")}>{h}</th>)}
               </tr>
             </thead>
             <tbody>
@@ -97,32 +96,20 @@ export function FundsCards({ flow: F, turnover: TV, page, flowDone, turnoverDone
   </>;
 }
 
-/** 历史日的一张排名：当日归档里有就直接用（不再取），否则按日取 */
+/** 历史日的一张排名：按日取 */
 function useHistoricalRanking<T extends {date: string | null; rows: unknown[]}>(
-  loader: {query: CachedQuery<{ data: T; complete: boolean }, string>},
-  day: string, archived?: T | null,
+  loader: {query: CachedQuery<{ data: T; complete: boolean }, string>}, day: string,
 ) {
-  const hasArchive = archived?.date === day && archived.rows.length > 0;
-  const query = useQuery({ ...loader.query.options(day), enabled: !hasArchive });
+  const query = useQuery(loader.query.options(day));
   const data = query.data?.data;
   const error = query.isError ? (query.error instanceof Error ? query.error.message : String(query.error)) : "";
-  return {data: data?.date === day ? data : archived?.date === day ? archived : null, error};
+  return {data: data?.date === day ? data : null, error};
 }
 
-/** 只认这一天核验过的收盘块（盘中快照、别的日子的都不算） */
-export function verifiedEnvelope(page: PageResult | undefined, id: ReviewBlockId, day: string): Envelope | undefined {
-  if (!page || page.context.review_date !== day || page.context.live || blockOf(page, id)?.business_date !== day) return undefined;
-  return blockEnv(page, id);
-}
-
-/** 历史日的资金两榜：按日单独取；有当日归档就直接用 */
-export function HistoricalFundsCards({day, archived, only}: {day: string; archived?: PageResult; only?: FundsPart}) {
-  const flowEnv = verifiedEnvelope(archived, "board_flow", day);
-  const turnoverEnv = verifiedEnvelope(archived, "turnover", day);
-  const flowArchive = useMemo(() => parseBoardFlow(flowEnv), [flowEnv]);
-  const turnoverArchive = useMemo(() => parseTurnover(turnoverEnv), [turnoverEnv]);
-  const flow = useHistoricalRanking(historicalFlow, day, flowArchive);
-  const turnover = useHistoricalRanking(historicalTurnover, day, turnoverArchive);
+/** 历史日的资金两榜：按日单独取 */
+export function HistoricalFundsCards({day, only}: {day: string; only?: FundsPart}) {
+  const flow = useHistoricalRanking(historicalFlow, day);
+  const turnover = useHistoricalRanking(historicalTurnover, day);
   return <FundsCards flow={flow.data} turnover={turnover.data} page={null}
     flowDone={Boolean(flow.data || flow.error)} turnoverDone={Boolean(turnover.data || turnover.error)}
     flowError={flow.error} turnoverError={turnover.error} only={only} />;

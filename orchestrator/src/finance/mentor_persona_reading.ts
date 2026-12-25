@@ -6,6 +6,7 @@ import { personaBrief,type MentorPersona } from "./mentor_persona.ts";
 import { styleRules,unverifiedNumbers } from "./mentor_voice.ts";
 
 // 该写一段话的地方，模型有时交一个列表；照收，接成一段
+const HIT_WORDS: Record<string, string> = { 超预期: "better", 符合: "asExpected", 不及: "worse", 都没对上: "none", 三套都没对上: "none" };
 const copy = z.preprocess(v => Array.isArray(v) && v.every(x => typeof x === "string") ? v.map(x => x.replace(/[。；]$/, "")).join("；") : v, z.string().trim().min(2).max(900));
 // 模型常把条件写成一整句；一句也收，当成只有一条
 const points = z.preprocess(v => typeof v === "string" ? (v.trim() ? [v] : []) : v, z.array(copy).max(6));
@@ -27,6 +28,10 @@ export const personaReadingSchema = z.object({
   avoid: copy,
   journal: z.string().trim().min(60).max(900),
   review: copy.optional(),
+  // 上一篇手记的三套预案里今天走的是哪一套（他自己的对账结论，三套都没对上是 none）。原来只能从 review 的文字里找
+  // 「比预期强那套兑现了」这类固定说法：拿 114 篇带对账的收盘手记试，判得出的只有 46 篇，而且偏向判「落空」（39 比 7）
+  // 附带的一项：照提示词里的中文说法写的认下来；别的写法当没写（回到按文字对账），不为它退回整篇
+  reviewHit: z.preprocess(v => typeof v === "string" ? HIT_WORDS[v.trim().replace(/那套$/, "")] ?? v : v, z.enum(["better", "asExpected", "worse", "none"]).optional().catch(undefined)),
 });
 export type PersonaReading = z.infer<typeof personaReadingSchema>;
 
@@ -59,13 +64,15 @@ export function buildPersonaReadingPrompt(input: PersonaReadingInput): { context
     ...(input.earlier?.length ? ["", "＝＝ 你前几天的手记 ＝＝", ...input.earlier.map(e =>
       `${e.date}：${e.journal}` + (e.plan ? `｜当时的预案：超预期 ${e.plan.better}；符合 ${e.plan.asExpected}；不及 ${e.plan.worse}` : ""))] : []),
   ].join("\n");
+  // 「走的是哪一套」只在收盘那篇里问：盘中那篇今天还没走完
+  const settle = input.slot === "收盘" && !!input.earlier?.some(e => e.plan);
   const message = renderPrompt("finance.persona.reading", {
     name: persona.name, style: styleRules(persona),
-    review_note: renderPrompt(input.earlier?.length ? "finance.persona.review-due" : "finance.persona.review-none"),
+    review_note: renderPrompt(input.earlier?.length ? "finance.persona.review-due" : "finance.persona.review-none") + (settle ? renderPrompt("finance.persona.review-hit") : ""),
     stocks_block: input.stocks?.length ? "\n" + renderPrompt("finance.persona.stocks") : "",
     stages, modes,
     watch_field: input.stocks?.length ? renderPrompt("finance.persona.watch-field") : "",
-    ending: input.earlier?.length ? "、review。" : "。",
+    ending: input.earlier?.length ? settle ? "、review、reviewHit。" : "、review。" : "。",
   });
   return { context, message };
 }
@@ -78,6 +85,8 @@ export function buildPersonaReadingPrompt(input: PersonaReadingInput): { context
 export function checkPersonaReading(raw: unknown, input: PersonaReadingInput) {
   const reading = personaReadingSchema.parse(raw);
   const { persona } = input;
+  // 没有可对账的旧预案、或不是收盘那篇，就没有「走的是哪一套」，模型多写了也不留
+  if (input.slot !== "收盘" || !input.earlier?.some(e => e.plan)) delete reading.reviewHit;
   if (!persona.cycle.stages.some(s => s.id === reading.stageId)) throw new Error("周期阶段不在档案里：" + reading.stageId);
   const ids = new Set(persona.modes.map(m => m.id));
   const dropped: string[] = [];

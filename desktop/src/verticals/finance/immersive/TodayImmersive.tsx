@@ -12,6 +12,7 @@ import { STAGE_TEXT, TODAY_OVERVIEW, TODAY_PANELS, TODAY_SCENES, todayPanelMeta,
 import { TODAY_HERO_RULE, todayChapterReadout, todayConclusion, todayCore } from "../shortline/todayReadings";
 import { LockScreen, useLockGuard } from "../shortline/watch/LockViews";
 import { ReplayBar } from "../shortline/watch/ReplayBar";
+import { useLastLook } from "../shortline/watch/SinceAway";
 import { WatchDataProvider, useWatchSource, type WatchData } from "../shortline/watch/WatchData";
 import { renderWatchPanel } from "../shortline/watch/panelViews";
 import { BoardHero, BoardMetrics } from "./boardBits";
@@ -78,12 +79,14 @@ export function TodayImmersive() {
   const r = ctx.r;
   const v = ctx.poll.data;
   const stage = stageOfCtx(ctx);
+  // 全屏看过的也算看过：回到盯盘页时「上次看到」从这里算起
+  useLastLook(replay || view.date ? null : v, r);
 
   const setDrawerAt = useDrawerReplayAt(s => s.set);
   const date = replay?.date ?? null, clock = ctx.frame?.t ?? replay?.clock ?? null;
   useEffect(() => { setDrawerAt(date && clock ? {date,clock} : null); }, [date,clock,setDrawerAt]);
   useEffect(() => () => setDrawerAt(null), [setDrawerAt]);
-  const statusText = replay ? `回放 ${(replay.date ?? "").slice(5)} ${replay.clock}` : v ? `${STAGE_TEXT[stage]} · ${v.clock.slice(0, 5)}` : "正在取行情";
+  const statusText = replay ? `回放 ${(replay.date ?? "").slice(5)} ${replay.clock}` : v ? `${v.phase === "lunch" && v.trading_day !== false ? "午间休市" : STAGE_TEXT[stage]} · ${v.clock.slice(0, 5)}` : "正在取行情";
   const conclusion = todayConclusion(stage, v, r);
   const tone = conclusion.mood === "hot" ? "strong" : conclusion.mood === "cold" ? "weak" : "neutral";
 

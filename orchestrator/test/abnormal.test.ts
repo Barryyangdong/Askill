@@ -57,7 +57,7 @@ test("累计偏离是区间涨幅之差,不是每天偏离值相加", () => {
   // 每天 +9.6%:两天相加 19.2% 没到,连乘 20.1216% 到了
   const up = ok(proximity(series([100, 109.6, 120.1216]), flat(3), SH));
   assert.deepEqual([up.abnormal.up, up.abnormal.reached], [20.1216, "up"]);
-  assert.deepEqual(up.recent, [{ date: day(2), kind: "abnormal", dir: "up", why: "3 个交易日内累计偏离 +20.12%(标准 ±20%)" }]);
+  assert.deepEqual(up.recent, [{ date: day(2), kind: "abnormal", dir: "up", why: "3 个交易日内累计偏离 +20.12%（标准 ±20%）" }]);
   // 每天 −10%:相加 −20% 会算到,连乘 −19% 没到
   const down = ok(proximity(series([100, 90, 81]), flat(3), SH));
   assert.deepEqual([down.abnormal.up, down.abnormal.down, down.abnormal.reached, down.recent], [null, -19, null, []]);
@@ -99,7 +99,7 @@ test("停牌:复牌之日起重新计算(复牌日本身的涨跌算在内)", ()
   assert.deepEqual(p.recent, []);
   assert.deepEqual([p.abnormal.up, p.since, p.as_of], [11.1, day(5), day(6)]);
   assert.equal(p.severe10.up, 11.1);
-  assert.deepEqual(p.notes, ["能算的只有 4 个交易日,30 日那条按已有的天数算"]);
+  assert.deepEqual(p.notes, ["能算的只有 4 个交易日，30 日那条按已有的天数算"]);
 });
 
 test("指数缺某天:缺的那天和紧接着的一天都不算、前后不连起来,并写明缺了几天", () => {
@@ -108,7 +108,7 @@ test("指数缺某天:缺的那天和紧接着的一天都不算、前后不连�
   const p = ok(proximity(series([100, 107, 114.49, 122.5043, 131.079601, 140.25517307]), index, SH));
   assert.deepEqual(p.recent, []);
   assert.deepEqual([p.abnormal.up, p.since], [7, day(5)]);
-  assert.ok(p.notes.includes("上证A股指数缺 1 个交易日的数据,缺的那几天和紧接着的一天不算"), p.notes.join("|"));
+  assert.ok(p.notes.includes("上证A股指数缺 1 个交易日的数据，缺的那几天和紧接着的一天不算"), p.notes.join("|"));
 });
 
 test("指数缺的那天正好大涨:次一交易日不能把两天的指数涨幅算进一天(审查 R3-1)", () => {
@@ -126,13 +126,13 @@ test("新股:沪深前 5 个交易日、北交所上市首日不纳入计算", (
   const ipo = series([10, 14.4, 17.28, 20.736, 24.8832, 25.132032]);
   const p = ok(proximity(ipo, flat(6), SH, { listedInRange: true }));
   assert.deepEqual([p.recent, p.abnormal.up, p.since], [[], 1, day(5)]);
-  assert.ok(p.notes.includes("上市不久,上市后前 5 个交易日没有涨跌幅限制,不算"));
+  assert.ok(p.notes.includes("上市不久，上市后前 5 个交易日没有涨跌幅限制，不算"));
   // 对照:不按新股处理会在第 2 天就算到
   assert.equal(ok(proximity(ipo, flat(6), SH)).recent[0]!.date, day(1));
   // 北交所只排除首日:第 2 天 +50% 达到 ±40%
   const bj = ok(proximity(series([10, 15, 15]), flat(3), BOARD_RULES.bse, { listedInRange: true }));
   assert.deepEqual(kinds(bj), [`${day(1)} abnormal up`]);
-  assert.ok(bj.notes.includes("上市不久,上市后前 1 个交易日没有涨跌幅限制,不算"));
+  assert.ok(bj.notes.includes("上市不久，上市后前 1 个交易日没有涨跌幅限制，不算"));
   // 同样的数据按沪市主板:还在前 5 日里,一天都不算
   assert.deepEqual(proximity(series([10, 15, 15]), flat(3), SH, { listedInRange: true }), { error: "上市后前 5 个交易日不纳入计算" });
   assert.deepEqual(proximity(series([10, 15, 15, 15, 15]), flat(5), SH, { listedInRange: true }), { error: "上市后前 5 个交易日不纳入计算" });
@@ -160,21 +160,21 @@ test("严重异常波动①:10 个交易日内第 4 次(科创板 / 创业板第
 test("严重异常波动②:10 个交易日内累计 +100% / −50%(正好等于算达到)", () => {
   const up = ok(proximity(series([100, 107, 114, 121, 128, 135, 142, 149, 156, 163, 200]), flat(11), SH));
   assert.deepEqual(kinds(up), [`${day(3)} abnormal up`, `${day(10)} abnormal up`, `${day(10)} severe up`]);
-  assert.equal(up.recent[2]!.why, "10 个交易日内累计偏离 +100%(标准 +100% / -50%)");
+  assert.equal(up.recent[2]!.why, "10 个交易日内累计偏离 +100%（标准 +100% / -50%）");
   assert.deepEqual([up.severe10.up, up.severe10.reached, up.abnormal.up], [100, "up", 34.2282]);
   const short = ok(proximity(series([100, 107, 114, 121, 128, 135, 142, 149, 156, 163, 199.99]), flat(11), SH));
   assert.deepEqual([short.severe10.up, short.severe10.reached], [99.99, null]);
   assert.ok(!kinds(short).some((k) => k.includes("severe")));
   const down = ok(proximity(series([100, 93, 86, 79, 72, 65, 58, 51, 51, 51, 50]), flat(11), SH));
   assert.deepEqual(kinds(down), [`${day(3)} abnormal down`, `${day(6)} abnormal down`, `${day(10)} severe down`]);
-  assert.equal(down.recent[2]!.why, "10 个交易日内累计偏离 -50%(标准 +100% / -50%)");
+  assert.equal(down.recent[2]!.why, "10 个交易日内累计偏离 -50%（标准 +100% / -50%）");
 });
 
 test("严重异常波动③:30 个交易日内累计 +200%;31 天才到的不算", () => {
   // 每天约 +3.73%:3 日、10 日都远不到,30 日正好 +200%
   const p = ok(proximity(series(Array.from({ length: 31 }, (_, i) => 100 * 3 ** (i / 30))), flat(31), SH));
   assert.deepEqual(kinds(p), [`${day(30)} severe up`]);
-  assert.equal(p.recent[0]!.why, "30 个交易日内累计偏离 +200%(标准 +200% / -70%)");
+  assert.equal(p.recent[0]!.why, "30 个交易日内累计偏离 +200%（标准 +200% / -70%）");
   assert.deepEqual([p.severe30.reached, p.severe10.reached, p.abnormal.reached], ["up", null, null]);
   assert.deepEqual(p.notes, []);
   const slow = ok(proximity(series(Array.from({ length: 32 }, (_, i) => 100 * 3 ** (i / 31))), flat(32), SH));
@@ -312,16 +312,16 @@ test("异动接近度:按板块取基准指数,逐只推算;不适用、没取�
     assert.deepEqual([by.get("300308")!.result, by.get("300308")!.skipped], [null, "创业板综合指数没取到"]);
     assert.deepEqual([by.get("600002")!.result, by.get("600002")!.skipped], [null, "退市整理期不纳入计算"]);
     assert.deepEqual([by.get("600003")!.result, by.get("600003")!.skipped], [null, "日 K 没取到"]);
-    assert.ok(by.get("688981")!.result!.notes.includes("上市不久,上市后前 5 个交易日没有涨跌幅限制,不算"));
+    assert.ok(by.get("688981")!.result!.notes.includes("上市不久，上市后前 5 个交易日没有涨跌幅限制，不算"));
     assert.equal(by.get("603189")!.result!.as_of, "2026-10-07");
     assert.deepEqual([...r.gaps].sort(), [
-      "港股 / 美股 腾讯控股 00700.HK:不适用 A 股的异常波动标准",
-      "基金 / 债券 沪深300ETF 510300:不适用股票的异常波动标准,没算",
-      "900901:B 股或无法识别的代码,没算",
-      "沪深主板「换手率放大 30 倍且累计换手 20%」这一条没算:日 K 里没有换手率",
+      "港股 / 美股 腾讯控股 00700.HK：不适用 A 股的异常波动标准",
+      "基金 / 债券 沪深300ETF 510300：不适用股票的异常波动标准，没算",
+      "900901：B 股或无法识别的代码，没算",
+      "沪深主板「换手率放大 30 倍且累计换手 20%」这一条没算：日 K 里没有换手率",
       "创业板综合指数没取到(tencent HTTP 502),创业板的都没算",
       "日 K 没取到 1 只(tencent HTTP 502)",
-      "*ST网达 603189的最新日 K 早于 2026-10-08(可能停牌),按它自己的最后一个交易日算",
+      "*ST网达 603189的最新日 K 早于 2026-10-08（可能停牌），按它自己的最后一个交易日算",
     ].sort());
     assert.deepEqual([r.as_of, r.intraday, r.cached, r.source], [D, false, false, RULE_SOURCE]);
     assert.deepEqual(r.rules.map((x) => x.board).sort(), ["bse", "chinext", "sh_main", "star", "sz_main"]);
@@ -344,7 +344,7 @@ test("自选里没有沪深主板时,不写换手率那条", async () => {
     await watch(ctx, "688981", "中芯国际");
     await watch(ctx, "00700.HK", "腾讯控股");
     const r = await run(ctx);
-    assert.deepEqual(r.gaps, ["港股 / 美股 腾讯控股 00700.HK:不适用 A 股的异常波动标准"]);
+    assert.deepEqual(r.gaps, ["港股 / 美股 腾讯控股 00700.HK：不适用 A 股的异常波动标准"]);
     assert.equal(r.rows[0]!.result!.level, 0);
   } finally { fs.rmSync(ctx.repoRoot, { recursive: true, force: true }); }
 });
@@ -367,21 +367,21 @@ test("提醒里附的一段:只写达到或接近(≥ 七成)的;没达到的写
     row("600005", "样本五", null),
   ]));
   assert.deepEqual(lines, [
-    "离交易所异常波动标准较近的(按规则推算,以交易所公告为准):",
-    "九阳股份 002242 2026-10-08 已达到:3 日 +22.89%",
-    "样本一 600001 10 日 +80%(标准 +100% / -50%)",
-    "样本二 600002 3 日 +15% / -2%(标准 ±20%)",
-    "600003 3 日 -16%(标准 ±20%)",
+    "离交易所异常波动标准较近的（按规则推算，以交易所公告为准）：",
+    "九阳股份 002242 2026-10-08 已达到：3 日 +22.89%",
+    "样本一 600001 10 日 +80%（标准 +100% / -50%）",
+    "样本二 600002 3 日 +15% / -2%（标准 ±20%）",
+    "600003 3 日 -16%（标准 ±20%）",
   ]);
   assert.deepEqual(abnormalLines(res([row("600004", "样本四", prox(0.69, A(13.8, null), S10(13.8), S30(13.8)))])), []);
   const many = abnormalLines(res(Array.from({ length: 10 }, (_, i) => row(`60001${i}`, `样本${i}`, prox(0.9, A(18, null), S10(18), S30(18)))), true));
-  assert.equal(many[0], "离交易所异常波动标准较近的(按规则推算,以交易所公告为准;盘中按最新价估算):");
+  assert.equal(many[0], "离交易所异常波动标准较近的（按规则推算，以交易所公告为准；盘中按最新价估算）：");
   assert.equal(many.length, 1 + 8 + 1);
-  assert.equal(many.at(-1), "另有 2 只,见自选页");
+  assert.equal(many.at(-1), "另有 2 只，见自选页");
   // 盘中最新那天写「今天」;停牌的(最后一根 K 线更早)写它自己的日期,不能说成今天(审查 R3-2)
   const hitA = crit(3, 22.89, null, [20, -20], "up");
   const live = abnormalLines(res([row("002242", "九阳股份", prox(1.14, hitA, crit(10, 30, null, [100, -50]), crit(30, 30, null, [200, -70]))),
     row("600006", "样本六", { ...prox(1.14, hitA, crit(10, 30, null, [100, -50]), crit(30, 30, null, [200, -70])), as_of: "2026-09-30" })], true));
-  assert.deepEqual(live.slice(1), ["九阳股份 002242 今天已达到:3 日 +22.89%", "样本六 600006 2026-09-30 已达到:3 日 +22.89%"]);
+  assert.deepEqual(live.slice(1), ["九阳股份 002242 今天已达到：3 日 +22.89%", "样本六 600006 2026-09-30 已达到：3 日 +22.89%"]);
   for (const l of [...lines, ...many]) assert.equal(complianceGate(l).ok, true, l);
 });

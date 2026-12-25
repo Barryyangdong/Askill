@@ -16,13 +16,13 @@
  * ⛔ 这些数据不进任何 AI 提示词。
  */
 import { localClock } from "../../notify.ts";
-import { ServiceError, fetchEndpoint, type ServiceContext } from "../../service.ts";
-import { klineBars } from "../abnormal.ts";
+import { ServiceError, type ServiceContext } from "../../service.ts";
 import { SCHEDULE_TZ } from "../schedule.ts";
+import { indexDays } from "../shortline/index_days.ts";
 import { shortlineVerify, type TrackDay } from "../shortline/verification.ts";
 import { pyRound, realDay, sum } from "./num.ts";
 import type { JournalRow } from "./rows.ts";
-import { loadJournalData, computeJournal } from "./view.ts";
+import { loadJournalData, computeJournal, wroteVerification } from "./view.ts";
 
 /** 四格。顺序别改,页面按 key 取 */
 export const QUADRANTS = {
@@ -73,7 +73,7 @@ export function computeAttribution(rows: readonly JournalRow[], reads: ReadonlyM
   }
   const skipped = { skipped_no_amount: noAmount, skipped_no_read: noRead, skipped_undecided: undecided };
   if (!byDay.size) {
-    return { available: false as const, ...skipped, reason: "没有能归因的交易日 —— 要有成交明细、已有卖出的交易,而且入场那天前一晚的复盘写了验证条件、已经对完账" };
+    return { available: false as const, ...skipped, reason: "没有能归因的交易日 —— 要有成交明细、已有卖出的交易，而且入场那天前一晚的复盘写了验证条件、已经对完账" };
   }
   const cells: Record<Quadrant, AttrDay[]> = { right_win: [], right_lose: [], wrong_win: [], wrong_lose: [] };
   for (const b of [...byDay.values()].sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0))) {
@@ -97,19 +97,17 @@ export function computeAttribution(rows: readonly JournalRow[], reads: ReadonlyM
   };
 }
 
-const KLINE_MAX_AGE_MS = 5 * 60 * 1000;
 const prevWeekday = (day: string) => {
   const t = new Date(`${day}T00:00:00Z`);
   do t.setUTCDate(t.getUTCDate() - 1); while (t.getUTCDay() === 0 || t.getUTCDay() === 6);
   return t.toISOString().slice(0, 10);
 };
 
-/** 最近一个交易日(今天开盘了算今天);上证A股指数日 K 取不到时退回最近一个工作日 */
-async function latestTradingDay(ctx: ServiceContext, today: string, signal: AbortSignal): Promise<string> {
+/** 最近一个交易日(今天开盘了算今天):读后台常备的交易日清单,清单也没有时退回最近一个工作日 */
+async function latestTradingDay(ctx: ServiceContext, today: string, signal: AbortSignal, now: Date): Promise<string> {
   try {
-    const k = await fetchEndpoint(ctx, { endpoint: "tx_kline", symbol: "sh000002", args: { count: 30 }, consistency: { mode: "prefer_cache", max_age_ms: KLINE_MAX_AGE_MS }, signal });
-    const days = klineBars(ctx, k.envelope, k.out_dir).map((b) => b.date).filter((d) => d <= today);
-    if (days.length) return days.at(-1)!;
+    const last = (await indexDays(ctx, today, signal, now)).filter((d) => d <= today).at(-1);
+    if (last) return last;
   } catch (e) {
     if (signal.aborted) throw e;
   }
@@ -117,18 +115,20 @@ async function latestTradingDay(ctx: ServiceContext, today: string, signal: Abor
   return wd === 0 || wd === 6 ? prevWeekday(today) : today;
 }
 
-/** `GET /view/journal_attribution?date=` —— 交易日志「复查」页的判断 vs 执行四格 */
+/** `GET /view/journal_attribution?date=` —— 交易日志「按计划了吗」页的判断 vs 执行四格 */
 export async function journalAttribution(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal, now = new Date()) {
   const today = localClock(now, SCHEDULE_TZ).day;
-  if (query.date !== undefined && (!realDay(query.date) || query.date > today)) throw new ServiceError("bad_query", "date 要写成 YYYY-MM-DD,而且不能晚于今天");
+  if (query.date !== undefined && (!realDay(query.date) || query.date > today)) throw new ServiceError("bad_query", "date 要写成 YYYY-MM-DD，而且不能晚于今天");
+  // 复盘里一条「次日验证」条件都没写过:直接说怎么开始,不读日志、也不去取 60 天盘面
+  if (!await wroteVerification(ctx)) return { available: false as const, reason: "还没有写过次日验证的条件。在复盘里写下对下一场的判断，收盘对过账以后，这里把判断对没对和那天赚没赚放在一起看", gaps: [] as string[] };
   const d = await loadJournalData(ctx);
   if (!d.settings.fees) return { available: false as const, reason: d.settings.problem ?? "交易日志设置有问题", gaps: [] as string[] };
-  const date = query.date ?? await latestTradingDay(ctx, today, signal);
+  const date = query.date ?? await latestTradingDay(ctx, today, signal, now);
   const v = await shortlineVerify(ctx, { date }, signal, now);
   const reads = readsOf(v.track.days);
   const window = { from: v.track.from, to: v.track.to };
   if (![...reads.values()].some((r) => r.verdict !== "undecided")) {
-    return { available: false as const, window, gaps: v.gaps, reason: "最近还没有对完账的验证条件(短线复盘里写给下一场的条件)—— 没有「判对没判对」,就没法做归因" };
+    return { available: false as const, window, gaps: v.gaps, reason: "最近还没有对完账的验证条件（短线复盘里写给下一场的条件）—— 没有「判对没判对」，就没法做归因" };
   }
   const { rows } = computeJournal(d, d.settings.fees);
   return { ...computeAttribution(rows, reads), window, gaps: v.gaps };

@@ -76,4 +76,10 @@ export const ChatConfirmResearchRequest = z.object({
 export type ChatConfirmResearchRequest = z.infer<typeof ChatConfirmResearchRequest>;
 
 /** GET /chat/progress/:id(过期或不存在时是 null) */
-export interface ChatProgress { phase: "waiting" | "tool" | "complete" | "failed"; completed: number }
+export interface ChatProgress {
+  phase: "waiting" | "tool" | "complete" | "failed";
+  /** 已经完成几次工具调用 */
+  completed: number;
+  /** 正在调的工具名(phase 为 tool 时才有);界面据此写「正在查什么」,不认识的名字按一般说法显示 */
+  tool?: string;
+}

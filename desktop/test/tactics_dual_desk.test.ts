@@ -10,27 +10,13 @@ const view={presets,tactics:[],running:[]};
 const ref={kind:"preset",id:"ice_turnover_first"};
 const other={kind:"preset",id:"breadth_decline_narrow"};
 
-test("战法卡片区显示真实曲线，跟随模式选择，隐私时隐藏曲线",async()=>{
-  await withRenderer(async r=>{
-    const {TacticDeck}=await r.load(root+"TacticDeck.tsx");
-    const props={view,refs:[ref],search:{filter:"selected",text:""},hide:false};
-    const html=r.html(TacticDeck,props);
-    assert.match(textOf(html),/新建战法.*已选 1.*冰点换手首板.*胜率.*回撤.*详情.*回测/);
-    assert.match(html,/aria-checked="true"/);
-    assert.match(html,/tch-spark/);
-    assert.doesNotMatch(r.html(TacticDeck,{...props,hide:true}),/tch-spark/);
-    assert.doesNotMatch(textOf(html),/普跌日小振幅/);
-    assert.match(textOf(r.html(TacticDeck,{...props,search:{filter:"all",text:"不存在的规则"}})),/没有匹配的战法/);
-  });
-});
-
 test("空组合没有隐式持仓，加入再移除只改目标项，仓位和门槛随引用保存",async()=>{
   await withRenderer(async r=>{
     const {ModeComposer,toggleCard}=await r.load(root+"ModeComposer.tsx");
     const {specToForm,emptyMode,formToSpec}=await r.load(root+"modeModel.ts");
     const {catalogOf}=await r.load(root+"editorModel.ts");
     const empty=specToForm(emptyMode());
-    assert.match(textOf(r.html(ModeComposer,{view,form:empty,capital:"200000"})),/勾选战法卡片/);
+    assert.match(textOf(r.html(ModeComposer,{view,form:empty,capital:"200000"})),/已选战法 0 \/ 10/);
     const original=structuredClone(examples.presets[0]!.spec);
     const form=specToForm(original);
     const both=toggleCard(form,other);
@@ -50,43 +36,19 @@ test("空组合没有隐式持仓，加入再移除只改目标项，仓位和�
   });
 });
 
-test("保存新版本后旧模式仍选中历史版本，卡片不使用新版的回测",async()=>{
+test("预设统一展示，旧模式仍可查看和移除已归档的战法",async()=>{
   await withRenderer(async r=>{
-    const {TacticDeck}=await r.load(root+"TacticDeck.tsx");
-    const ast=presets[0]!.tactic;
-    const mine={id:"a",enabled:true,version:2,versions:[1,2].map(version=>({version,tactic:{...ast,name:"方案"+version},rules_text:[]})),
-      last_run:{status:"done",owner:{kind:"tactic",id:"a",version:2},stats:{nav_return_pct:21.48,n:33}}};
-    const text=textOf(r.html(TacticDeck,{view:{...view,tactics:[mine]},refs:[{kind:"tactic",id:"a",version:1}],search:{filter:"selected",text:""}}));
-    assert.match(text,/方案1.*旧版 v1.*尚未回测/);
-    assert.doesNotMatch(text,/方案2|21.48/);
-  });
-});
-
-test("战法收益和本版本组合贡献分开展示，隐私模式和其他版本均不暴露盈亏",async()=>{
-  await withRenderer(async r=>{
-    const {TacticDeck}=await r.load(root+"TacticDeck.tsx");
-    const row={index:0,id:"preset:"+ref.id,version:null,bought:22,pnl:8123};
-    const props={view,refs:[ref],search:{filter:"selected",text:""},contributions:[row]};
-    assert.match(textOf(r.html(TacticDeck,props)),/组合内.*买入 22 笔.*8,123/);
-    assert.doesNotMatch(textOf(r.html(TacticDeck,{...props,hide:true})),/8,123/);
-    assert.doesNotMatch(textOf(r.html(TacticDeck,{...props,contributions:[{...row,version:3}]})),/组合内/);
-  });
-});
-
-test("预设卡片统一展示，旧模式仍可查看和移除已归档的战法",async()=>{
-  await withRenderer(async r=>{
-    const {TacticDeck}=await r.load(root+"TacticDeck.tsx");
+    const {StrategyPicker}=await r.load(root+"ModeCombination.tsx");
     const old={kind:"preset",id:"space_leader"};
-    const show=(filter:string,refs=[ref])=>r.html(TacticDeck,{view,refs,search:{filter,text:""},hide:false});
-    const library=show("preset");
+    const show=(refs:object[])=>r.html(StrategyPicker,{view,refs,expanded:true,busy:false,hide:false});
+    const library=show([ref]);
     const visible = presets.filter(p => !p.archived).length;
-    assert.equal(library.match(/role="checkbox"/g)?.length,visible);
+    assert.equal(library.match(/class="mc-mark"/g)?.length,visible);
     assert.match(textOf(library),/普涨换手二板.*二板确认/);
     assert.doesNotMatch(textOf(library),/实验|示例|空间龙头/);
-    assert.doesNotMatch(textOf(show("all")),/空间龙头/);
-    const selected=show("selected",[ref,old]);
-    assert.match(textOf(selected),/冰点换手首板.*空间龙头 旧版预设/);
-    assert.match(selected,/移出模式 · 空间龙头/);
+    const selected=show([ref,old]);
+    assert.match(textOf(selected),/空间龙头 旧版预设/);
+    assert.match(selected,/<button type="button" aria-pressed="true"><span class="mc-mark"(?:(?!<\/button>).)*空间龙头/,"已归档的仍可取消勾选");
     const {refChoices, firstModeRef, modeSource}=await r.load(root+"modeModel.ts");
     assert.equal(firstModeRef([],presets.filter(p=>p.archived)),null);
     assert.equal(refChoices([],presets,null).presets.length,visible);
@@ -96,38 +58,38 @@ test("预设卡片统一展示，旧模式仍可查看和移除已归档的战�
 });
 
 
-test("组合框显示当前模式与每只仓位，草稿按实际顺序显示停用状态和新上限",async()=>{
+test("草稿按实际顺序列出战法，显示停用状态，预算按新的单只上限算",async()=>{
   await withRenderer(async r=>{
-    const {Composition,toggleCard}=await r.load(root+"ModeComposer.tsx");
-    const {specToForm,emptyMode}=await r.load(root+"modeModel.ts");
-    const spec=examples.presets[0]!.spec;
-    const mode={name:"首板模拟",versions:[{spec}],refs:[{index:0,state:"ok",name:"冰点换手首板"}]};
-    assert.match(textOf(r.html(Composition,{mode})),/首板模拟.*1 条战法.*总仓位 100%.*1.*冰点换手首板.*每只 30%/);
-    const form=toggleCard(specToForm(spec),other);
+    const {ModeComposer,toggleCard}=await r.load(root+"ModeComposer.tsx");
+    const {specToForm}=await r.load(root+"modeModel.ts");
+    const form=toggleCard(specToForm(examples.presets[0]!.spec),other);
     form.name="我的二号组合";
     form.max_per_stock="1.3";
     form.strategies.reverse();
     form.strategies[0].enabled=false;
-    const draft=textOf(r.html(Composition,{form,view}));
-    assert.match(draft,/我的二号组合.*草稿.*2 条战法.*1.*普跌日小振幅.*已停用.*2.*冰点换手首板.*每只 13%/);
-    assert.doesNotMatch(draft,/首板模拟|30%/);
-    assert.match(textOf(r.html(Composition,{form:specToForm(emptyMode()),view})),/新建模式.*0 条战法.*勾选下方卡片/);
+    const html=r.html(ModeComposer,{form,view,capital:"200000",hide:false});
+    assert.match(html,/value="我的二号组合"/);
+    assert.match(textOf(html),/已选战法 2 \/ 10.*1 普跌日小振幅 已停用.*2 冰点换手首板 已启用.*按上限 约 26,000 元/);
   });
 });
 
 test("三档只预览可参与战法，按实际门槛切换，门槛和仓位复制后不变", async () => {
   await withRenderer(async r => {
-    const { Composition } = await r.load(root+"ModeComposer.tsx");
+    const { ModeCombination } = await r.load(root+"ModeCombination.tsx");
     const { breadthBands, specToForm, formToSpec } = await r.load(root+"modeModel.ts");
     const { catalogOf } = await r.load(root+"editorModel.ts");
     const spec = examples.presets.find(p => p.id === "wujiang_halfway")!.spec;
     const refs = spec.strategies.map((s,index) => ({
       ...s.ref, index, enabled: true, state: "ok", name: presets.find(p => p.id === s.ref.id)!.tactic.name,
     }));
-    const mode = { name: spec.name, versions: [{ spec }], refs };
-    const text = textOf(r.html(Composition, {mode}));
-    assert.ok(text.includes("单只上限 " + spec.max_per_stock * 10 + "%"));
-    assert.match(text, /6 条战法.*收盘上涨占比.*次日总仓上限.*普跌 45%.*分化 70%.*普涨 90%.*允许 .*条参与/);
+    const mode = { id: "rotation", name: spec.name, version: 1, versions: [{ spec }], refs };
+    const html = r.html(ModeCombination, { mode, view, hide: false, detail: null });
+    const text = textOf(html);
+    for (const cap of ["普跌|45%", "分化|70%", "普涨|90%"]) {
+      const [label, limit] = cap.split("|");
+      assert.match(html, new RegExp("总仓上限 " + limit + "\"[^>]*>" + label));
+    }
+    assert.match(text, /行情预览.*收盘上涨家数占比.*70%.*总仓上限.*本档可参与 \d+ \/ 6 条/);
     for (const row of refs) assert.ok(text.includes(row.name));
     const bands = breadthBands(spec);
     assert.deepEqual(bands.map((b: {from:number}) => b.from), [0, 35, 60]);

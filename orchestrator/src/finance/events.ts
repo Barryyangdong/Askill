@@ -11,24 +11,26 @@
  *   A 股基金 / 债券(1、5 开头的 6 位码):上面三个来源只覆盖股票,不查,写进 gaps
  *   名字:台账里没写名字的,用一次腾讯批量行情补上(取不到就只显示代码)
  *   宏观:macro_calendar(华尔街见闻全球宏观日历,只取最高重要度)
- *   宏观条目的题材:标题和说明按快讯同一套词表做确定性匹配(题材名单 + 最近一个交易日题材树的题材名),
- *     配上那天该题材的涨停家数(cn_shortline_themes);只说「提到了哪个题材、那天它有几家涨停」,不说会不会涨
+ *   宏观条目的题材:标题和说明按快讯同一套词表做确定性匹配(题材名单 + 最近一个交易日涨停原因里的题材名),
+ *     配上那天该题材的涨停只数(和题材页同一份题材线,线名说的是整条线);只说「提到了哪个题材、那天它有几只涨停」,不说会不会涨
  *
  * 盘后预算(stock_prepare.ts):后台在收盘后把自选、持仓里的 A 股股票合起来,每只的预约披露、解禁、分红各取一次(快照按代码存),
  * 宏观日历取未来 90 天存一份。这里读的时候认「这一轮预算开始之后取到的」为新的,所以盘后、夜里、第二天盘中打开都只读缓存;
- * 预算没覆盖到的股票(刚加的自选)照旧现取,取到的同样按代码存。
+ * 页面请求里不等上游(calendar_sources.ts):手上旧的先用、一份都没有的写「正在取」,后台补,结果标 stale,页面过几秒再要一次。
+ * 刚加的自选在加的那一刻就开始补(warmAnnouncements)。
  */
 import { localClock } from "../notify.ts";
 import type { LedgerRecord } from "../ledger.ts";
-import { fetchEndpoint, ledgerSnapshot, type ServiceContext } from "../service.ts";
+import { fetchEndpoint, ledgerSnapshot, ServiceError, type ServiceContext } from "../service.ts";
 import type { Consistency } from "../snapshot.ts";
-import { SCHEDULE_TZ, failedNote, pool, quoteCodeOf, symbolOfQuoteKey } from "./schedule.ts";
-import { heldFromLedger } from "./holdings.ts";
+import { SCHEDULE_TZ, failedNote, quoteCodeOf, symbolOfQuoteKey } from "./schedule.ts";
+import { heldFromLedger, MY_STOCK_KINDS } from "./holdings.ts";
 import { buildDict, tagItem, type TagDict } from "./news/tag.ts";
-import { settledMaxAge } from "./shortline/settle_clock.ts";
+import { fillBacklog, fillLater, heldSource, lastFailure } from "./calendar_sources.ts";
 import { cachedNames, lastBatchAt, readStockCache, writeStockCache } from "./shortline/stock_cache.ts";
-// history.ts → abnormal.ts 又引用本文件:这两个只在取题材树时动态载入,避免模块初始化时的循环引用
-import type { ThemeRow } from "./shortline/stock_dossier.ts";
+// history.ts → abnormal.ts 又引用本文件:这两个只在取题材线时动态载入,避免模块初始化时的循环引用
+import type { LineCount } from "./shortline/theme_line_day.ts";
+import { isEventLine } from "./shortline/theme_lines.ts";
 import { latestUniverse } from "./shortline/theme_universe.ts";
 
 export type EventKind = "disclosure" | "lockup" | "dividend" | "earnings" | "macro" | "criterion" | "review" | "action";
@@ -47,7 +49,7 @@ export interface CalendarEvent {
   ref?: string;
   /**
    * 只有宏观条目(kind "macro")带,且一定带:标题和说明里提到的题材(最多 4 个,程序按词表匹配),
-   * limit_up = 该题材在 CalendarResult.catalyst_date 那天题材树里的涨停家数;树里没有这个题材或树没取到 = null
+   * limit_up = 该题材在 CalendarResult.catalyst_date 那天的涨停只数(线名说的是整条线);那天没有涨停或名单没取到 = null
    */
   themes?: { name: string; limit_up: number | null }[];
   /** 只有宏观条目带,且一定带:标题命中 MAJOR_MACRO 关键词(对 A 股短线影响面大的数据和会议) */
@@ -62,17 +64,18 @@ export interface CalendarResult {
   /** 已经过了日子还没处理的:台账里没判的裁决点、没复核的论点、没做的待办;以及过了预约日还没披露的定期报告 */
   overdue: CalendarEvent[];
   gaps: string[];
-  /** 宏观条目题材涨停家数说的是哪个交易日;没查宏观、没有宏观条目或题材树没取到 = null */
+  /** 宏观条目题材涨停只数说的是哪个交易日;没查宏观、没有宏观条目或那天的涨停名单没取到 = null */
   catalyst_date: string | null;
+  /** 有的来源还在取、或用的是旧的而新的正在后台取:页面过几秒再要一次(带 since = 这份的 generated_at 就只认它之后取的) */
+  stale?: boolean;
 }
 
 interface Ev { field?: string; value?: unknown; period?: string; note?: string; record_key?: string; symbol?: string; fetched_at?: string }
 interface Env { status?: string; evidence?: Ev[]; degraded?: string; reason?: string }
 
 export const CN_MAX = 30;
-const CONCURRENCY = 4;
 export const DAYS_DEFAULT = 30;
-/** 不点「重新取数」时,上次取的表最多用 6 小时:预约披露表这类每天会变,用几天前的旧表会把已经披露的报告说成「过了预约日还没披露」 */
+/** 上次取的表多久以内算新(旧了先用、后台补):预约披露表这类每天会变,用几天前的旧表会把已经披露的报告说成「过了预约日还没披露」 */
 export const CAL_MAX_AGE_MS = 6 * 3600_000;
 const DAYS_MIN = 7;
 const DAYS_MAX = 90;
@@ -253,21 +256,24 @@ export function themeAliases(name: string): string[] {
   return out.filter((t) => !MACRO_THEME_STOP.has(t));
 }
 
-/** 宏观条目的题材词表:题材名单(不含一级行业) + 题材树里的题材名,连同去后缀的别名;不认个股 */
-export function macroDict(universeThemes: Iterable<string>, tree: readonly ThemeRow[] | null): TagDict {
-  return buildDict({ themes: [...universeThemes, ...(tree ?? []).map((t) => t.tag)].flatMap(themeAliases), stocks: [] });
+/** 那天有涨停的题材名和只数。「回购」「订单」是公司自己的事,不拿来认宏观条目 */
+export type ThemeHeat = readonly Pick<LineCount, "tag" | "limit_up">[];
+
+/** 宏观条目的题材词表:题材名单(不含一级行业) + 那天有涨停的题材名,连同去后缀的别名;不认个股 */
+export function macroDict(universeThemes: Iterable<string>, up: ThemeHeat | null): TagDict {
+  return buildDict({ themes: [...universeThemes, ...(up ?? []).map((t) => t.tag)].flatMap(themeAliases), stocks: [] });
 }
 
-/** 题材树 → 题材名(含别名)到涨停家数;别名撞上取大的 */
-function heatOf(tree: readonly ThemeRow[] | null): Map<string, number> {
+/** 题材名(含别名)到涨停只数;别名撞上取大的 */
+function heatOf(up: ThemeHeat | null): Map<string, number> {
   const heat = new Map<string, number>();
-  for (const t of tree ?? []) for (const a of themeAliases(t.tag)) heat.set(a, Math.max(heat.get(a) ?? 0, t.limit_up));
+  for (const t of up ?? []) for (const a of themeAliases(t.tag)) heat.set(a, Math.max(heat.get(a) ?? 0, t.limit_up));
   return heat;
 }
 
-/** 给宏观条目配题材和涨停家数(纯函数);非宏观条目原样返回 */
-export function tagMacroEvents(events: CalendarEvent[], dict: TagDict, tree: readonly ThemeRow[] | null): CalendarEvent[] {
-  const heat = heatOf(tree);
+/** 给宏观条目配题材和涨停只数(纯函数);非宏观条目原样返回 */
+export function tagMacroEvents(events: CalendarEvent[], dict: TagDict, up: ThemeHeat | null): CalendarEvent[] {
+  const heat = heatOf(up);
   return events.map((ev) => {
     if (ev.kind !== "macro") return ev;
     const tags = tagItem({ id: "", source: "", also: [], time: "", title: ev.title, content: ev.detail.join("\n"), url: "", important: false, src_themes: [], src_stocks: [] }, dict);
@@ -371,42 +377,63 @@ export async function fetchMacro(ctx: ServiceContext, from: string, to: string, 
   return { events };
 }
 
-/** 今天的题材树盘中会变,缓存最多用 5 分钟(收盘定稿后取到的一直用);往日的定了型 */
-const TREE_TODAY_MAX_AGE_MS = 5 * 60_000;
-
-/**
- * 最近一个交易日的题材树:今天是交易日就先看今天(盘前树还没出来就回退上一个交易日),不是就看上一个交易日。
- * 交易日按上证A股指数日 K 判断;日 K 没取到就只试今天。
- */
-export async function latestThemeTree(ctx: ServiceContext, today: string, signal: AbortSignal): Promise<{ date: string | null; tree: ThemeRow[] | null; gap: string | null }> {
-  const [{ tradeWindow }, { themeTreeOf }] = await Promise.all([import("./shortline/history.ts"), import("./shortline/stock_dossier.ts")]);
-  const tw = await tradeWindow(ctx, today, 2, signal);
-  const prev = tw.window.length > 1 ? tw.window[0]! : null;
-  const days = tw.targetPresent ? [today, ...(prev ? [prev] : [])] : prev ? [prev] : [today];
-  let reason = "";
-  for (const day of days) {
-    try {
-      const r = await fetchEndpoint(ctx, { endpoint: "cn_shortline_themes", args: { date: day },
-        consistency: day >= today ? { mode: "prefer_cache", max_age_ms: settledMaxAge(new Date(), TREE_TODAY_MAX_AGE_MS, ctx.dataRoot) } : { mode: "prefer_cache" }, signal });
-      const t = themeTreeOf(r.envelope, day);
-      if (t.ok) return { date: day, tree: t.themes, gap: null };
-      reason = t.reason;
-    } catch (e) {
-      if (signal.aborted) throw e;
-      reason = e instanceof Error ? e.message.slice(0, 60) : "没取到";
-    }
-  }
-  return { date: null, tree: null, gap: `题材树:没取到(${reason || "没取到"}),宏观条目提到的题材不显示涨停家数` };
+/** 存着的那份宏观日历里落在窗口内的条目,不管新旧(窗口开头得在它的范围里);盖到哪天、什么时候取的一起给 */
+function macroHeld(ctx: ServiceContext, from: string, to: string): { events: CalendarEvent[]; to: string; at: number } | null {
+  const f = readStockCache<MacroFile>(ctx, null, "macro");
+  if (!f?.value || !Array.isArray(f.value.events) || f.value.from > from || f.value.to < from) return null;
+  return { events: f.value.events.filter((e) => e.date >= from && e.date <= to), to: f.value.to, at: f.at };
 }
 
+/**
+ * 最近一个交易日哪些题材有涨停、各几只:今天是交易日就先看今天(盘前还没有就回退上一个交易日),不是就看上一个交易日。
+ * 只读现成的(和个股档案同一份名单,linesInHand),没有就后台取。`pending` = 正在取。
+ */
+export async function latestThemeHeat(ctx: ServiceContext, today: string, signal: AbortSignal, now = new Date()): Promise<{ date: string | null; up: ThemeHeat | null; gap: string | null; pending: boolean }> {
+  const [{ tradeWindow }, { linesInHand }, { LINE_DAYS, lineCounts }] = await Promise.all([import("./shortline/history.ts"), import("./shortline/stock_dossier.ts"), import("./shortline/theme_line_day.ts")]);
+  const { window, targetPresent } = await tradeWindow(ctx, today, LINE_DAYS + 1, signal), before = window.slice(0, -1);
+  const windows = [...(targetPresent || !before.length ? [window.slice(-LINE_DAYS)] : []), ...(before.length ? [before.slice(-LINE_DAYS)] : [])];
+  let reason = "", pending = false;
+  for (const days of windows) {
+    const { got, pending: filling } = await linesInHand(ctx, days, today, now);
+    // 手上有就用:盘中这份在后台换新,不为它让页面追着要
+    if (!("why" in got)) return { date: got.date, up: lineCounts(got).filter((t) => !isEventLine(t.tag)), gap: null, pending };
+    pending ||= filling;
+    if (!filling) reason = got.why;
+  }
+  return { date: null, up: null, pending, gap: pending ? "题材的涨停只数:正在取,宏观条目提到的题材先不带数" : `题材的涨停只数:没取到(${reason || "没取到"}),宏观条目提到的题材不带数` };
+}
+
+const CN_SOURCES = [["next_disclosure", "预约披露"], ["em_lockup_expiry", "限售解禁"], ["em_dividend_history", "分红送转"]] as const;
+const isCnStock = (s: string) => /^\d{6}$/.test(s) && !isCnFundOrBond(s);
+
+/** 刚加的自选:公告三张表在后台先取上,打开日历时多半已经有了。只看代码,不记谁加的;不等 */
+export function warmAnnouncements(ctx: ServiceContext, symbols: readonly string[], now = new Date()): void {
+  const since = now.getTime() - calMaxAge(ctx, now);
+  // 一次导入几百只的不全排进去:日历一次也只查前 CN_MAX 只,剩下的盘后预算会取
+  if (fillBacklog() >= CN_MAX * CN_SOURCES.length) return;
+  for (const symbol of symbols.filter(isCnStock).slice(0, CN_MAX)) for (const [endpoint] of CN_SOURCES) void heldSource(ctx, { endpoint, symbol }, since).catch(() => undefined);
+}
+
+/** 只为显示补的名字:取到过的任何一份都能用 */
+const NAME_KEEP_MS = 30 * 86_400_000;
+
+/**
+ * `days` 看多少天;`refresh=1` 重新取:马上回手上的、标 stale,后台全部重取;
+ * `since=<上一份的 generated_at>` 只把那一刻以后取的当新的(点了「重新取数」之后接着要,就这样知道取完没有)。
+ */
 export async function eventCalendar(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal, now = new Date()): Promise<CalendarResult> {
   const daysRaw = Number(query.days ?? DAYS_DEFAULT);
   const days = Number.isInteger(daysRaw) ? Math.min(DAYS_MAX, Math.max(DAYS_MIN, daysRaw)) : DAYS_DEFAULT;
-  const consistency: Consistency = query.refresh === "1" ? { mode: "fresh" } : { mode: "prefer_cache", max_age_ms: calMaxAge(ctx, now) };
+  const asked = query.since === undefined ? 0 : Date.parse(query.since);
+  if (!Number.isFinite(asked)) throw new ServiceError("bad_query", "since 要写成一个时刻");
+  /** 这一刻以后取的才算新;forced = 用户点过「重新取数」的时刻 */
+  const forced = query.refresh === "1" ? now.getTime() : Math.min(asked, now.getTime());
+  const since = now.getTime() - calMaxAge(ctx, now);
+  let stale = false;
   const from = localClock(now, SCHEDULE_TZ).day;
   const to = addDays(from, days);
 
-  const snap = await ledgerSnapshot(ctx);
+  const snap = await ledgerSnapshot(ctx, [...MY_STOCK_KINDS, "criterion", "thesis", "action"]);
   const recs = snap.records;
   const symbols = new Map<string, { symbol: string; name: string; origin: ("自选" | "持有")[] }>();
   // 持有排在前面:A 股只查前 CN_MAX 只时,先保证持有的。持有 = 交易流水重放后还持有的(含还没迁成流水的旧持有记录)
@@ -423,89 +450,92 @@ export async function eventCalendar(ctx: ServiceContext, query: Record<string, s
   }
   const nameOf: Named = (s) => symbols.get(s)?.name ?? "";
   const list = [...symbols.values()];
-  // 台账里没写名字的:先查缓存的名字表(后台预算时存的),还没有的才去取一次批量行情
-  const known = list.some((s) => !s.name) ? cachedNames(ctx) : {};
-  for (const s of list) if (!s.name && known[s.symbol]) s.name = known[s.symbol]!;
+  // 台账里没写名字的:后台预算时存的名字表、找股票的全市场名单;都没有才在后台取一次批量行情。名字只是显示用,没有就先显示代码
+  if (list.some((s) => !s.name)) {
+    const known = cachedNames(ctx);
+    for (const s of list) if (!s.name && known[s.symbol]) s.name = known[s.symbol]!;
+  }
+  if (list.some((s) => !s.name && /^\d{6}$/.test(s.symbol))) {
+    const { indexedNames } = await import("./symbol_index.ts");
+    const known = indexedNames(ctx);
+    for (const s of list) if (!s.name) s.name = known.get(s.symbol) ?? "";
+  }
   const nameless = list.filter((s) => !s.name);
   if (nameless.length) {
-    try {
-      const r = await fetchEndpoint(ctx, { endpoint: "tx_quotes_batch", args: { codes: nameless.map((s) => quoteCodeOf(s.symbol)) }, consistency, signal });
-      const names = quoteNames(r.envelope);
-      for (const s of nameless) s.name = names.get(s.symbol) ?? "";
-    } catch (e) {
-      if (signal.aborted) throw e;   // 名字只是显示用,取不到就显示代码
-    }
+    const r = await heldSource(ctx, { endpoint: "tx_quotes_batch", args: { codes: nameless.map((s) => quoteCodeOf(s.symbol)) } }, now.getTime() - NAME_KEEP_MS);
+    const names = quoteNames(r.envelope);
+    for (const s of nameless) s.name = names.get(s.symbol) ?? "";
+    stale ||= r.pending;
   }
   const cnAll = list.filter((s) => /^\d{6}$/.test(s.symbol));
-  const cnOther = cnAll.filter((s) => isCnFundOrBond(s.symbol));
-  const cn = cnAll.filter((s) => !isCnFundOrBond(s.symbol));
+  const cn = cnAll.filter((s) => isCnStock(s.symbol));
   const us = list.filter((s) => /^[A-Z]/.test(s.symbol));
-  const hk = list.filter((s) => /\.HK$/.test(s.symbol));
   const checkedCn = cn.slice(0, CN_MAX);
 
   const events: CalendarEvent[] = [];
   const overdue: CalendarEvent[] = [];
   const gaps: string[] = [];
   const label = (s: string) => (nameOf(s) ? `${nameOf(s)} ${s}` : s);
-  const get = async (endpoint: string, symbol: string | undefined, args?: Record<string, unknown>): Promise<Env | undefined> => {
-    try {
-      const r = await fetchEndpoint(ctx, { endpoint, ...(symbol ? { symbol } : {}), ...(args ? { args } : {}), consistency, signal });
-      return r.envelope as Env;
-    } catch (e) {
-      if (signal.aborted) throw e;
-      return { status: "failed", reason: e instanceof Error ? e.message : String(e) };
-    }
-  };
-
-  const CN_SOURCES: [string, string, (s: string, env: unknown) => void][] = [
-    ["next_disclosure", "预约披露", (s, env) => { const r = disclosureEvents(s, env, from, to, nameOf); events.push(...r.events); overdue.push(...r.overdue); }],
-    ["em_lockup_expiry", "限售解禁", (s, env) => events.push(...lockupEvents(s, env, from, to, nameOf))],
-    ["em_dividend_history", "分红送转", (s, env) => events.push(...dividendEvents(s, env, from, to, nameOf))],
-  ];
-  const jobs: (() => Promise<void>)[] = [];
+  const waiting = new Set<string>();
   for (const s of checkedCn) {
-    for (const [endpoint, what, take] of CN_SOURCES) {
-      jobs.push(async () => {
-        const env = await get(endpoint, s.symbol);
-        if (!env || env.status === "failed") gaps.push(`${label(s.symbol)} ${what}:没取到${failedNote(env) ? `(${failedNote(env)})` : ""}`);
-        else take(s.symbol, env);
-      });
+    for (const [endpoint, what] of CN_SOURCES) {
+      const r = await heldSource(ctx, { endpoint, symbol: s.symbol }, since, forced);
+      stale ||= r.pending;
+      if (r.envelope === undefined) {
+        if (r.pending) waiting.add(s.symbol);
+        else gaps.push(`${label(s.symbol)} ${what}:没取到${r.reason ? `(${r.reason})` : ""}`);
+        continue;
+      }
+      if (endpoint === "next_disclosure") {
+        const d = disclosureEvents(s.symbol, r.envelope, from, to, nameOf);
+        events.push(...d.events);
+        // 「过了预约日还没披露」只按够新的表说:旧表看不到这几天的披露
+        if (Date.parse(r.fetched_at ?? "") >= since) overdue.push(...d.overdue);
+      } else events.push(...(endpoint === "em_lockup_expiry" ? lockupEvents : dividendEvents)(s.symbol, r.envelope, from, to, nameOf));
     }
   }
+  // 只写只数:这一句会随页面内容给 AI,不能带出哪几只是持仓
+  if (waiting.size) gaps.push(`还有 ${waiting.size} 只股票的预约披露、解禁、分红正在取,取到就补上`);
   if (us.length) {
-    jobs.push(async () => {
-      const tickers = us.map((s) => s.symbol);
-      const env = await get("us_anchor_earnings", undefined, { tickers: tickers.join(",") });
-      if (!env || env.status === "failed") { gaps.push(`美股财报日:没取到${failedNote(env) ? `(${failedNote(env)})` : ""}`); return; }
-      const got = new Set(evsOf(env).filter((e) => e.field === "us_anchor_earnings_date").map((e) => str(e.symbol) || str(e.record_key)));
+    const tickers = us.map((s) => s.symbol);
+    const r = await heldSource(ctx, { endpoint: "us_anchor_earnings", args: { tickers: tickers.join(",") } }, since, forced);
+    stale ||= r.pending;
+    if (r.envelope === undefined) gaps.push(r.pending ? "美股财报日:正在取,取到就补上" : `美股财报日:没取到${r.reason ? `(${r.reason})` : ""}`);
+    else {
+      const got = new Set(evsOf(r.envelope).filter((e) => e.field === "us_anchor_earnings_date").map((e) => str(e.symbol) || str(e.record_key)));
       for (const t of tickers) if (!got.has(t)) gaps.push(`${label(t)} 财报日:没取到`);
-      events.push(...earningsEvents(env, from, to, nameOf));
-    });
+      events.push(...earningsEvents(r.envelope, from, to, nameOf));
+    }
   }
   let catalystDate: string | null = null;
   if (query.macro !== "0") {
-    jobs.push(async () => {
-      let macro = query.refresh === "1" ? null : macroFromCache(ctx, from, to, now);
-      if (!macro) {
-        const got = await fetchMacro(ctx, from, to, consistency, signal, now);
-        if ("failed" in got) { gaps.push(`宏观日历:没取到${got.failed ? `(${got.failed})` : ""}`); return; }
-        macro = got.events;
-      }
-      if (!macro.length) return;
-      const heat = await latestThemeTree(ctx, from, signal);
+    const held = macroHeld(ctx, from, to);
+    const fresh = held && held.at >= forced && macroFromCache(ctx, from, to, now) !== null;
+    if (!fresh) {
+      const key = `macro|${ctx.dataRoot}|${from}`;
+      const pending = fillLater(key, async () => {
+        const got = await fetchMacro(ctx, from, addDays(from, MACRO_PREPARE_DAYS), { mode: "fresh" }, AbortSignal.timeout(60_000));
+        return "failed" in got ? got.failed : null;
+      }, forced);
+      stale ||= pending;
+      const why = lastFailure(key) ? `(${lastFailure(key)})` : "";
+      if (!held) gaps.push(pending ? "宏观日历:正在取,取到就补上" : `宏观日历:没取到${why}`);
+      else if (held.to < to) gaps.push(pending ? `宏观日历:${held.to} 以后的正在取,取到就补上` : `宏观日历:${held.to} 以后的没取到${why}`);
+    }
+    if (held?.events.length) {
+      const heat = await latestThemeHeat(ctx, from, signal, now);
       if (heat.gap) gaps.push(heat.gap);
+      stale ||= heat.pending;
       catalystDate = heat.date;
       const uni = latestUniverse(ctx.dataRoot);
-      const dict = macroDict((uni?.themes ?? []).filter((t) => t.kind !== "industry1").map((t) => t.name), heat.tree);
-      events.push(...tagMacroEvents(macro, dict, heat.tree));
-    });
+      const dict = macroDict((uni?.themes ?? []).filter((t) => t.kind !== "industry1").map((t) => t.name), heat.up);
+      events.push(...tagMacroEvents(held.events, dict, heat.up));
+    }
   }
-  await pool(jobs, CONCURRENCY, (j) => j());
   if (signal.aborted) throw signal.reason ?? new Error("aborted");
 
-  if (cn.length > checkedCn.length) gaps.push(`A 股只查了前 ${CN_MAX} 只(持有优先),另有 ${cn.length - checkedCn.length} 只没查`);
-  if (cnOther.length) gaps.push(`基金 / 债券 ${cnOther.map((s) => label(s.symbol)).join("、")}:预约披露、解禁、分红这几个来源只有股票,没查`);
-  if (hk.length) gaps.push(`港股 ${hk.map((s) => label(s.symbol)).join("、")}:目前没有可用的逐只事件来源,没查`);
+  if (cn.length > checkedCn.length) gaps.push(`A 股只查了前 ${CN_MAX} 只（持有优先），另有 ${cn.length - checkedCn.length} 只没查`);
+  // 基金、债券、港股本来就没有逐只事件来源，不算没取到：页面按 symbols 自己写明（lib/calendar.ts 的 uncoveredSymbols）
 
   const led = ledgerEvents(recs, from, to, nameOf);
   events.push(...led.events);
@@ -513,5 +543,5 @@ export async function eventCalendar(ctx: ServiceContext, query: Record<string, s
   events.sort(sortEvents);
   overdue.sort(sortEvents);
   gaps.sort();
-  return { window: { from, to, days }, generated_at: now.toISOString(), symbols: list, events, overdue, gaps, catalyst_date: catalystDate };
+  return { window: { from, to, days }, generated_at: now.toISOString(), symbols: list, events, overdue, gaps, catalyst_date: catalystDate, ...(stale ? { stale: true } : {}) };
 }

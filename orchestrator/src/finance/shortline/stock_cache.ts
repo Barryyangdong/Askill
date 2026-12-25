@@ -1,19 +1,21 @@
 /**
  * 个股公共读数的缓存:按股票代码存在本机数据区 `stock-cache/<种类>/<键>.json`,几处页面读同一份。
  *
- * - 种类:kline(整段 K 线,完整个股页和抽屉日 K 共用)、minute(分时)、dossier(短线档案的公共部分)、
- *   另有两份整表:names.json(代码 → 名字)和 macro.json(宏观日历)。
+ * - 种类:kline(整段 K 线,完整个股页用)、daily(同一次算出来的最后 120 根日 K,个股抽屉用)、minute(分时)、
+ *   dossier(短线档案的公共部分)、theme(题材走势,按 `<题材代码>.<分时 / 日 K / 资金>` 一条一份,见 theme_series.ts)、
+ *   daybars(题材走势用的一段不复权日线,theme_bars.ts)、earnings(算好的财报卡,earnings_brief.ts),
+ *   另有几份整表:names.json(代码 → 名字)、macro.json(宏观日历)、index-days.json(交易日清单)。
  * - 🔴 这里只放按代码的公开行情 / 公告读数。谁的自选、持仓、成交、提醒都不进来;
  *   后台预算时把所有人的股票合成一个代码集合只在内存里用,不落盘,这里也看不出哪只是谁关注的。
  * - 每个文件 `{at, value}`:at 是写下的时刻(毫秒),新不新由调用方按 settle_clock 的规则判断。
- * - 读按文件的修改时间和大小记在内存里(最多 400 份,整段 K 线不记),同一个文件没变就不重读。
+ * - 读按文件的修改时间和大小记在内存里(最多 400 份,整段 K 线和题材日线不记),同一个文件没变就不重读。
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { safePath, type ServiceContext } from "../../service.ts";
 
-export type StockCacheKind = "kline" | "minute" | "dossier";
+export type StockCacheKind = "kline" | "daily" | "minute" | "dossier" | "theme" | "daybars" | "earnings";
 export interface Cached<T> { at: number; value: T }
 
 const KEY_RE = /^[0-9A-Za-z][0-9A-Za-z._-]{0,79}$/;
@@ -40,7 +42,8 @@ export function readStockCache<T>(ctx: Pick<ServiceContext, "dataRoot">, kind: S
     if (raw && typeof raw.at === "number" && Number.isFinite(raw.at) && raw.value !== undefined) value = raw;
   } catch { value = null; }
   // 整段 K 线一份上百 KB,不留在内存里(几百只就是几十上百 MB),每次从磁盘读
-  if (kind === "kline") return value;
+  // 题材日线一次读一两百只,留着会把别的都挤出去
+  if (kind === "kline" || kind === "daybars") return value;
   mem.delete(file);
   mem.set(file, { stamp, value });
   if (mem.size > MEM_MAX) mem.delete(mem.keys().next().value!);
@@ -88,7 +91,7 @@ export interface PrepareState {
   note?: string;
   /** 连着没做完的次数(按日子算,换日清零) */
   attempts?: { on: string; n: number };
-  /** 正在做哪一部分(names / minute / kline / dossier / events / macro / tactics / purge);做完了不写 */
+  /** 正在做哪一部分(names / minute / kline / daybars / dossier / events / macro / tactics / purge);做完了不写 */
   step?: string;
   /** 这一轮子进程的堆用到过多少(MB,隔几秒看一次的最高值);和堆上限比,看还有多少余地 */
   heap_mb?: number;

@@ -36,6 +36,27 @@ test("有前几天的手记时，手记和预案进提示词，并要求先对�
   const { context, message } = buildPersonaReadingPrompt({ ...input, earlier: [{ date: "2026-11-27", journal: "高潮日我不追。", plan: good().plan }] });
   assert.match(context, /2026-11-27：高潮日我不追。｜当时的预案：超预期/);
   assert.match(message, /先对账/);
+  assert.match(message, /再用 reviewHit 交代带着预案的那一篇里，今天收盘实际走的是三套里的哪一套/);
+  assert.match(message, /对不上就写 none，不为了显得准硬挑一套/);
+  assert.match(message, /、review、reviewHit。$/);
+  assert.doesNotMatch(buildPersonaReadingPrompt(input).message, /reviewHit/, "第一篇没有旧预案，不要这一项");
+  const noon = buildPersonaReadingPrompt({ ...input, slot: "午间", earlier: [{ date: "2026-11-27", journal: "高潮日我不追。", plan: good().plan }] }).message;
+  assert.match(noon, /先对账/);
+  assert.doesNotMatch(noon, /reviewHit/, "盘中那篇今天还没走完，不问走的是哪一套");
+  assert.match(noon, /、review。$/);
+});
+
+test("走的是哪一套：有带预案的旧手记才留；只能是三套之一或都没对上", () => {
+  const withPlan = { ...input, earlier: [{ date: "2026-11-27", journal: "高潮日我不追。", plan: good().plan }] };
+  assert.equal(checkPersonaReading({ ...good(), review: "符合那套兑现了。", reviewHit: "asExpected" }, withPlan).reading.reviewHit, "asExpected");
+  assert.equal(checkPersonaReading({ ...good(), review: "三套都没走成。", reviewHit: "none" }, withPlan).reading.reviewHit, "none");
+  assert.equal(checkPersonaReading({ ...good(), review: "符合那套兑现了。" }, withPlan).reading.reviewHit, undefined, "没写就没有，页面照旧按文字判");
+  assert.equal(checkPersonaReading({ ...good(), reviewHit: "asExpected" }, input).reading.reviewHit, undefined, "没有旧预案，多写了也不留");
+  assert.equal(checkPersonaReading({ ...good(), reviewHit: "worse" }, { ...input, earlier: [{ date: "2026-11-27", journal: "高潮日我不追。" }] }).reading.reviewHit, undefined, "旧手记不带预案也不留");
+  assert.equal(checkPersonaReading({ ...good(), review: "符合那套兑现了。", reviewHit: "asExpected" }, { ...withPlan, slot: "午间" }).reading.reviewHit, undefined, "盘中那篇多写了也不留");
+  assert.equal(checkPersonaReading({ ...good(), review: "符合那套兑现了。", reviewHit: "符合那套" }, withPlan).reading.reviewHit, "asExpected", "照提示词里的中文说法写的认下来");
+  assert.equal(checkPersonaReading({ ...good(), review: "不及那套走出来了。", reviewHit: "不及" }, withPlan).reading.reviewHit, "worse");
+  assert.equal(checkPersonaReading({ ...good(), review: "符合那套兑现了。", reviewHit: "都对" }, withPlan).reading.reviewHit, undefined, "别的写法当没写，不为这一项退回整篇");
 });
 
 test("成稿里的数字逐个核对：资料里有的放行，没有的列出来，不作废整稿", () => {
@@ -75,7 +96,9 @@ test("给了个股明细才要求落到个股；点到的票必须在明细里�
   const withStocks = { ...input, stocks: ["全筑股份 603030｜5板｜首封 09:25｜开板 0 次｜封单 1.55 亿｜流通 45.8 亿"] };
   const { context, message } = buildPersonaReadingPrompt(withStocks);
   assert.match(context, /当日个股明细/);
-  assert.match(message, /最多 6 只/);
+  assert.match(message, /最多 4 只/);
+  assert.match(message, /只挑落在你自己打法里的那一类/, "各盯各的那一类，不是谁最高盯谁");
+  assert.match(message, /一只都看不上就给空数组/, "可以一只都不盯");
   assert.match(message, /不写价位，不写买卖指令/);
   const pick = { stock: "全筑股份", modeId: persona.modes[0].id, why: "5 板，09:25 就封死，开板 0 次。", need: "明天竞价有量、开盘强于大盘。", drop: "竞价被抢高、开盘没人接。" };
   const ok = checkPersonaReading({ ...good(), watch: [pick] }, withStocks);

@@ -1,7 +1,7 @@
 /**
  * 交易日历的纯函数部分：步进、判断、月历格子、显示写法。不碰网络、不碰 React，单测直接跑。
  *
- * 数据来源是 `fetch_trade_calendar`（每次返回近 30 天窗口内的全部交易日）。核对过的范围以它为准；
+ * 数据来源是 `trade_calendar` 视图（本机服务每天取一次、各页共用的那份，近 30 天窗口内的全部交易日）。核对过的范围以它为准；
  * 每天取到的窗口在本机接成一段连续的「已核对历史」（mergeCalendarHistory），用得越久核对得越长，
  * 不为此多发任何请求、不加大窗口。核对范围之前只能按「周一到周五」估计 —— 节假日认不出来，
  * 界面上要把这一点说出来（verifiedFrom 之前的工作日标「未核对」）。
@@ -157,19 +157,19 @@ export function calendarForMode(mode: TradingMode, cal: CalendarFacts, now = new
   return latest === cal.latest ? cal : { ...cal, latest };
 }
 
-/** 从取数信封里读日历（extra.trading_dates / last_trading_day / session_phase）；读不出返回 null */
-export function calendarFromEnvelope(envelope: unknown): CalendarFacts | null {
-  const extra = (envelope as { extra?: Record<string, unknown> } | null)?.extra;
-  if (!extra || typeof extra !== "object") return null;
-  const dates = Array.isArray(extra.trading_dates)
-    ? (extra.trading_dates as unknown[]).filter((d): d is string => typeof d === "string" && ISO_DAY.test(d)).sort()
+/** 从 `trade_calendar` 视图的返回里读日历；读不出返回 null */
+export function calendarFromView(view: unknown): CalendarFacts | null {
+  if (!view || typeof view !== "object") return null;
+  const body = view as Record<string, unknown>;
+  const dates = Array.isArray(body.trading_dates)
+    ? (body.trading_dates as unknown[]).filter((d): d is string => typeof d === "string" && ISO_DAY.test(d)).sort()
     : [];
-  const latest = typeof extra.last_trading_day === "string" && ISO_DAY.test(extra.last_trading_day) ? extra.last_trading_day : dates.at(-1) ?? null;
+  const latest = typeof body.last_trading_day === "string" && ISO_DAY.test(body.last_trading_day) ? body.last_trading_day : dates.at(-1) ?? null;
   if (!latest) return null;
-  // 窗口起点（extra.window[0]）：起点到 latest 之间每一天都核对过；读不出就不写，按第一个交易日算
-  const start = Array.isArray(extra.window) ? extra.window[0] : null;
+  // 窗口起点（window[0]）：起点到 latest 之间每一天都核对过；读不出就不写，按第一个交易日算
+  const start = Array.isArray(body.window) ? body.window[0] : null;
   const verifiedFrom = typeof start === "string" && ISO_DAY.test(start) && start <= latest && (!dates[0] || start <= dates[0]) ? start : null;
-  return { tradingDates: dates, latest, phase: typeof extra.session_phase === "string" ? extra.session_phase : null, verifiedFrom };
+  return { tradingDates: dates, latest, phase: typeof body.session_phase === "string" ? body.session_phase : null, verifiedFrom };
 }
 
 /** 本机留着的已核对历史：一段连续范围 [from, to] 和其中的交易日 */

@@ -4,12 +4,13 @@ from __future__ import annotations
 import pytest
 
 from backtest.tactics.columnar import as_light
-from backtest.tactics import ast, cli, extras, gate, intraday, report
+from backtest.tactics import ast, cli, extras, gate, intraday, panel, report
 from backtest.tactics.engine import Engine
-from backtest.tactics.sources import themes, valuation
+from backtest.tactics.portfolio import run_mode
+from backtest.tactics.sources import store, themes, valuation
 from backtest.tactics.today import today_picks
-from backtest.tests.test_tactics_phase3 import D, FILL, FREE, bars, build, members
-from backtest.tests.test_tactics_support import tactic
+from backtest.tests.test_tactics_phase3 import D, FILL, FREE, bars, build, members, mode
+from backtest.tests.test_tactics_support import make_days, tactic
 from backtest.tests.test_tactics_today import TODAY, on_disk
 
 A, B, C = "600001", "600002", "600003"
@@ -231,3 +232,60 @@ def test_daily_probe_never_counts_a_minute_exit_as_verified(tmp_path, monkeypatc
         assert set(result["skipped"]) == {"exit"}
         assert "exit" not in result["presets"]
         assert result["ordered_matches"] == int(daily in rules)
+
+
+def _method_notes(result):
+    return [n for n in result["header"]["notes"] if any(k in n for k in ("分钟线只覆盖", "仍持有", "按触发价成交"))]
+
+
+def test_method_notes_only_when_the_run_actually_hit_them(tmp_path):
+    bought = {2: (11.1, 11.1, 11.1, 11.1)}
+    on_disk(tmp_path, 8, {A: {1: "zt", **bought}, B: {1: "zt", **bought}})
+    # 只有 A 有分钟线：A 买进后一直持有到面板最后一天，B 记缺分钟数据
+    minute = bars([(931, 11.1), (932, 11.1), (1455, 11.1)])
+    for day in D[2:8]:
+        store.write_json(store.day_file("minute", day, tmp_path), {"date": day, "codes": {A: minute}, "facts": {}, "bad": {}})
+    panel.rederive(root=tmp_path)
+    base = {"hold_days": [10], "default_hold": 10}
+    group = [{"items": [{"ind": "rt_pct", "op": ">=", "value": 0}]}]
+    stop = [{"type": "stop_loss", "pct": 5}]
+    no_minute = ("有 1 笔买入因分钟数据不够被剔除：分钟线只覆盖当日或前两日触及涨停的沪深股票，没触板的买入日没有分钟线；"
+                 "有分钟线、但盘中条件要用的读数算不出来的也在内。已计入的样本偏强，结果偏乐观。")
+    still = f"截至 {D[7]} 仍持有 1 笔（含停牌），它们的浮动盈亏计入累计收益，不计入胜率和单笔平均。"
+    touch = "盘中止损、移动止损、止盈按触发价成交，实盘触线后的成交价可能更差。"
+    rng = {"start": D[1], "end": D[5]}
+
+    def both(t, span):
+        single = report.run_backtest({"tactic": t, "range": span}, root=tmp_path, today=TODAY)
+        whole = run_mode({"mode": mode({"tactic": t, "lot": 1}), "range": span}, root=tmp_path, today=TODAY)
+        return _method_notes(single), _method_notes(whole)
+
+    assert both(tactic(buy_groups=group, exits=stop, **base), rng) == ([no_minute, still, touch],) * 2
+    # 都没碰到：一条也不写
+    assert both(tactic(hold_days=[2], default_hold=2), rng) == ([], [])
+    # 区间只到选股那天：之后买进的不在累计收益里，不能说计入
+    outside = f"截至 {D[7]} 仍持有 2 笔（含停牌），它们的浮动盈亏不计入胜率和单笔平均。"
+    assert both(tactic(**base), {"start": D[1], "end": D[1]}) == ([outside], [outside])
+
+
+def test_holdings_are_not_called_valued_when_the_cumulative_return_is_void():
+    """累计收益算不出来（净值遇到缺口作废）时，仍持有的那几笔不能写成「浮动盈亏计入累计收益」。"""
+    days = make_days(8, {**FILL, A: {1: "zt"}, B: {1: "zt"}})
+    rule = tactic(default_hold=10, hold_days=[10])
+    ok = report.run_days(rule, days, D[1], D[5])
+    assert ok["nav"]["available"] and report.valued_holdings(ok) == 2
+    assert "它们的浮动盈亏计入累计收益，" in report.method_notes([], ok["samples"], D[7], report.valued_holdings(ok))[0]
+    days[4]["gap_before"] = True
+    void = report.run_days(rule, days, D[1], D[5])
+    assert not void["nav"]["available"] and [s["status"] for s in void["samples"]] == ["holding", "holding"]
+    assert report.valued_holdings(void) == 0
+    assert report.method_notes([], void["samples"], D[7], report.valued_holdings(void)) == [
+        f"截至 {D[7]} 仍持有 2 笔（含停牌），它们的浮动盈亏不计入胜率和单笔平均。"]
+
+
+def test_method_notes_without_any_filled_sample_do_not_claim_bias():
+    rows = [{"status": "no_minute", "buy_date": None}]
+    assert report.method_notes([], rows, D[7], 0) == [
+        "有 1 笔买入因分钟数据不够被剔除：分钟线只覆盖当日或前两日触及涨停的沪深股票，没触板的买入日没有分钟线；有分钟线、但盘中条件要用的读数算不出来的也在内。"]
+    rows = [{"status": "holding", "buy_date": D[2]}] * 3
+    assert "其中 2 笔的浮动盈亏计入累计收益，不计入胜率" in report.method_notes([], rows, D[7], 2)[0]

@@ -20,13 +20,17 @@
 .ms-bar-actions { margin-left: auto; display: inline-flex; align-items: center; gap: .5rem; }
 .ms-table { width: 100%; font-size: var(--fs-body); border-collapse: collapse; }
 .ms-table th { padding: .5rem; text-align: left; font-size: var(--fs-caption); font-weight: 500; color: hsl(var(--text-3)); border-bottom: 1px solid hsl(var(--line)); white-space: nowrap; }
+.ms-table th.text-right { text-align: right; }
 .ms-table td { padding: .65rem .5rem; border-bottom: 1px solid hsl(var(--line)); vertical-align: middle; }
 .ms-table tbody tr { cursor: pointer; transition: background-color var(--dur) var(--ease); }
 .ms-table tbody tr:hover > td { background: hsl(var(--bg-2)); }
 .ms-table tbody:focus { outline: none; }
 .ms-num { text-align: right; font-family: var(--font-num); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ms-name { font-weight: 500; color: hsl(var(--text-1)); white-space: nowrap; }
 .ms-code { margin-left: .375rem; font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: var(--fs-caption); color: hsl(var(--text-3)); }
 .ms-tag { display: inline-flex; align-items: center; height: 18px; margin-left: .375rem; padding: 0 .25rem; border-radius: var(--radius-badge, 2px); font-size: var(--fs-micro); color: hsl(var(--text-2)); background: hsl(var(--bg-3)); }
+/* 手机：名称一行，代码和标记在下一行，不再各占一行 */
+@media (max-width: 639px) { .ms-table .ms-name { display: block; } .ms-table .ms-code { margin-left: 0; } .ms-table td:first-child { white-space: nowrap; } }
 .ms-muted { color: hsl(var(--text-3)); font-size: var(--fs-caption); }
 .ms-note { margin-top: .5rem; font-size: var(--fs-micro); color: hsl(var(--text-3)); }
 .ms-status { display: grid; gap: .125rem; margin-top: .5rem; font-size: var(--fs-caption); color: hsl(var(--warn, 38 91% 55%)); }

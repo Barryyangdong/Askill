@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { hashKey, useQueries, useQueryClient } from "@tanstack/react-query";
 import type { PageResult } from "./backend.ts";
-import { dailyMarketQuery, peekArchivedMarket, peekDailyMarket, type ReviewMode } from "./dailyReviewData.ts";
+import { dailyMarketQuery, peekDailyMarket, type ReviewMode } from "./dailyReviewData.ts";
 
 const groups = [
   { query: "review_limits", title: "涨跌停与连板" },
@@ -31,17 +31,6 @@ function cachedGroups(mode: ReviewMode, day?: string) {
 
 export function peekMarketOverview(mode: ReviewMode, day?: string) {
   return combine(cachedGroups(mode, day).filter((page): page is PageResult => Boolean(page)), day).page;
-}
-
-export function archivedOverview(day: string) {
-  const queries = [...groups.map(group => group.query), "review_indicators", "review_funds"] as const;
-  const pages = queries.map(query => peekArchivedMarket(day, query)).filter((page): page is PageResult => Boolean(page));
-  const full = peekArchivedMarket(day, "review");
-  if (full) {
-    const available = new Set(pages.flatMap(page => page.blocks.map(block => block.id)));
-    pages.push({ ...full, blocks: full.blocks.filter(block => !available.has(block.id)) });
-  }
-  return combine(pages, day).page;
 }
 
 /** 盘面首屏三组查询各自的进度：指标带每格、涨跌分布等按自己依赖的那一组显示，不等别的组 */

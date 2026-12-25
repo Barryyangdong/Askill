@@ -9,7 +9,7 @@ import type { ModeRunRecord, ModeView } from "@/lib/tactics";
 import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import { Panel } from "@/components/ui/Panel";
-import { splitRuleText } from "./Detail";
+import { splitRuleText } from "./RuleFlow";
 import { RISK_TRAP_NOTE, THEME_LIMIT_NOTE, breadthBands, hasDrawdownRule, refStateText, refVersionText } from "./modeModel";
 import { percentage } from "./allocation";
 
@@ -27,15 +27,15 @@ export function ModeRules({ mode, record, onEdit, busy }: { mode: ModeView; reco
   const strategyLine = (i: number) => line(`战法 ${i + 1}`);
   const riskLines = rules.filter((r) => r.section.startsWith("风控"));
   const tiles: { label: string; value: string; sub?: string }[] = [
-    { label: "默认仓位", value: `${spec.default_tier} 成`, sub: spec.tiers.length ? `另有 ${spec.tiers.length} 档按条件` : "没有按条件的档位" },
+    { label: "默认仓位", value: percentage(spec.default_tier), sub: spec.tiers.length ? `另有 ${spec.tiers.length} 档按条件` : "没有按条件的档位" },
     { label: "最多持有", value: `${spec.max_holdings} 只` },
-    { label: "单票上限", value: `${spec.max_per_stock} 成` },
+    { label: "单票上限", value: percentage(spec.max_per_stock) },
     { label: "同题材上限", value: spec.max_per_theme === null ? "不限" : `${spec.max_per_theme} 只` },
     { label: "模式候选上限", value: `每天 ${spec.pick_cap} 只` },
     { label: "取票方式", value: spec.take_order === "round_robin" ? "各战法轮流" : "按战法顺序" },
   ];
   return (
-    <Panel title="仓位与候选" meta={<span className="num">v{v.version} · 「成」= 总资产的十分之一</span>} dense
+    <Panel title="仓位与候选" meta={<span className="num">v{v.version} · 仓位按总资产的百分比</span>} dense
       actions={onEdit && <Button size="sm" variant="ghost" icon={<Pencil />} disabled={busy} onClick={onEdit}>编辑</Button>}>
       <dl className="metric-strip grid-cols-2 sm:grid-cols-3 xl:grid-cols-6" aria-label="仓位与名额">
         {tiles.map((t) => (
@@ -51,7 +51,7 @@ export function ModeRules({ mode, record, onEdit, busy }: { mode: ModeView; reco
         <p className="px-3 pt-2 text-caption text-2">仓位档位 <span className="text-3">每天收盘后从上往下判，先满足的一档生效</span></p>
         <p className="px-3 pb-2 pt-1 text-body leading-6 text-1">{line("仓位档位")?.replace(/^每天收盘后从上往下判，先满足的一档生效[：:]\s*/, "")
           ?? (bands ? "上涨占比 · " + bands.map(b => b.label + " " + b.range + " → " + percentage(b.cap)).join(" · ")
-            : spec.tiers.length ? `共 ${spec.tiers.length} 档，默认 ${spec.default_tier} 成` : `没有按条件的档位，每天都是 ${spec.default_tier} 成`)}</p>
+            : spec.tiers.length ? `共 ${spec.tiers.length} 档，默认 ${percentage(spec.default_tier)}` : `没有按条件的档位，每天都是 ${percentage(spec.default_tier)}`)}</p>
       </div>
 
       <div className="border-t border-line">
@@ -80,9 +80,9 @@ export function ModeRules({ mode, record, onEdit, busy }: { mode: ModeView; reco
                       {st?.text && <span className={cn("ml-1.5 text-micro", st.warn ? "text-warn" : "text-3")}>{st.text}</span>}
                     </td>
                     <td className={cn(TD, "num", on ? "text-2" : "text-3")}>{s.pick_cap === "auto" ? "按战法自己的「每天取前几只」" : `${s.pick_cap} 只`}</td>
-                    <td className={cn(TD, "num", on ? "text-2" : "text-3")}>{s.lot === "equal" ? "按最多持有只数等分" : `${s.lot} 成`}</td>
+                    <td className={cn(TD, "num", on ? "text-2" : "text-3")}>{s.lot === "equal" ? "按最多持有只数等分" : percentage(s.lot)}</td>
                     <td className={cn(TD, on ? "text-2" : "text-3")}>{gate}</td>
-                    <td className={cn(TD, "num pr-3", on ? "text-2" : "text-3")}>{s.reserve ? `${s.reserve} 成` : "不预留"}</td>
+                    <td className={cn(TD, "num pr-3", on ? "text-2" : "text-3")}>{s.reserve ? percentage(s.reserve) : "不预留"}</td>
                   </tr>
                 );
               })}

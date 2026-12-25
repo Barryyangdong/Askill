@@ -23,13 +23,57 @@ const LIVE: WatchView = {
   bigcap: { total: 378, date: "2026-10-12", refreshed_at: "2026-10-12T02:01:20.000Z", top: [row("601318", "中国平安", 50, 3.3)], bottom: [row("600519", "贵州茅台", 1400, -2.2)] },
   alerts: [
     { ts: "10:01:30", code: "600825", name: "新华传媒", kind: "封板", change_pct: null, price: 8.8, pct: 10, msg: "触及涨停 8.8", sources: ["昨日9板"] },
-    { ts: "10:01:00", code: "000001", name: "平安银行", kind: "急拉", change_pct: 2, price: 12, pct: 1.2, msg: "1 分钟 +2.0%(现价 12,今日 +1.2%)", sources: ["持仓"] },
-    { ts: "09:58:12", code: "601318", name: "中国平安", kind: "急跌", change_pct: -1.6, price: 50, pct: 3.3, msg: "2 分钟 -1.6%(现价 50,今日 +3.3%)", sources: ["大票"] },
+    { ts: "10:01:00", code: "000001", name: "平安银行", kind: "急拉", change_pct: 2, price: 12, pct: 1.2, msg: "1 分钟 +2.0%（现价 12，今日 +1.2%）", sources: ["持仓"] },
+    { ts: "09:58:12", code: "601318", name: "中国平安", kind: "急跌", change_pct: -1.6, price: 50, pct: 3.3, msg: "2 分钟 -1.6%（现价 50，今日 +3.3%）", sources: ["大票"] },
   ],
   notes: ["行情这一轮分 9 批取,1 批没取到,稍后自动重试"],
   rules: { surge_pct: 1.5, window_min: 3, cooldown_min: 5 },
   source: "腾讯实时行情",
 };
+
+test("盘中异动:没在看的时候发生的那一段标出条数,更早看过的不再标;一直在看就没有这一行", async () => {
+  await withRenderer(async (r) => {
+    const { AlertFeed } = await r.load(`${DIR}/LiveTab.tsx`);
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const show = (alerts: WatchView["alerts"], threshold = 1.5) => textOf(r.html((props: any) => createElement(MemoryRouter, {}, createElement(AlertFeed, props)),
+      { v: { ...LIVE, alerts }, threshold, scope: "all", onThreshold: noop, onScope: noop }));
+    const [a, b, c] = LIVE.alerts as [WatchView["alerts"][0], WatchView["alerts"][0], WatchView["alerts"][0]];
+    assert.doesNotMatch(show(LIVE.alerts), /没在看|更早/);
+    const away = show([a, { ...b, before: true }, { ...c, before: true }]);
+    assert.match(away, /新华传媒.*你没在看的时候 · 2 条.*平安银行.*中国平安/);
+    assert.doesNotMatch(away, /更早/, "一直列到底,不用再分");
+    // 上午看过一次、中间离开过:只标最近没在看的那一段
+    const twice = show([{ ...a, before: true }, b, { ...c, before: true }]);
+    assert.match(twice, /你没在看的时候 · 1 条.*新华传媒.*更早.*平安银行.*中国平安/);
+    assert.equal(twice.match(/没在看/g)!.length, 1);
+    // 条数跟着当前筛选走
+    assert.match(show([a, { ...b, before: true }, { ...c, before: true }], 2), /你没在看的时候 · 1 条.*平安银行/);
+  });
+});
+
+test("盘中异动:个股异动和大盘、题材、风向标事件按时间排成一条,自己的票不被压到事件下面;只看持仓与自选时不列市场事件", async () => {
+  await withRenderer(async (r) => {
+    const { AlertFeed } = await r.load(`${DIR}/LiveTab.tsx`);
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const events = [
+      { id: "1", ts: "10:01:10", at: "", kind: "market", title: "北证50急拉", msg: "北证50 2 分钟内急拉 +0.44%" },
+      { id: "2", ts: "09:59:00", at: "", kind: "grade", title: "题材等级升档", msg: "题材「长江三角」升到强势（4 档）" },
+      { id: "3", ts: "10:01:31", at: "", kind: "vane_limit", title: "风向标涨停", msg: "风向标 科恒股份（稀土永磁）到了涨停价", code: "300340" },
+      { id: "4", ts: "10:01:32", at: "", kind: "position", title: "持仓转弱", msg: "不该出现", personal: true },
+    ];
+    const show = (v: unknown, scope = "all") => textOf(r.html((props: any) => createElement(MemoryRouter, {}, createElement(AlertFeed, props)),
+      { v, threshold: 1.5, scope, onThreshold: noop, onScope: noop })).replace(/\s+/g, " ");
+    const all = show({ ...LIVE, events });
+    assert.match(all, /盘中异动 6 条/);
+    assert.match(all, /10:01:31 风向标 科恒股份 ?（稀土永磁）到了涨停价 10:01:30 封板 新华传媒.*10:01:10 大盘 北证50 2 分钟内急拉 \+0\.44% 10:01:00 急拉 平安银行.*09:59:00 题材 「长江三角」升到强势（4 档） 09:58:12 急跌 中国平安/);
+    assert.doesNotMatch(all, /不该出现|题材「|市场与题材/);
+    const mine = show({ ...LIVE, events }, "mine");
+    assert.match(mine, /平安银行/);
+    assert.doesNotMatch(mine, /大盘|长江三角|科恒股份/);
+    // 还没有个股异动：说明在上面，事件照列
+    assert.match(show({ ...LIVE, alerts: [], events }), /还没有个股异动。急拉、急跌、封板、开板会实时出现在这里。 10:01:31 风向标/);
+  });
+});
 
 test("实时动态:盯盘中的状态、异动流带来源;持仓只列现价涨跌和浮动盈亏 %;没取到写「没取到」;非今天的行情标出来", async () => {
   await withRenderer(async (r) => {
@@ -49,7 +93,7 @@ test("实时动态:盯盘中的状态、异动流带来源;持仓只列现价涨
     const detail = (extra: object) => textOf(r.html(TodayStatusBar, { v: LIVE, detailOpen: true, ...extra }));
     assert.match(detail({}), /交易阶段 盯盘中 · 上午连续竞价 北京时间 10:01:32 刷新 每 3 秒刷新 最后报价/);
     assert.match(t, /10:01:30 封板 新华传媒 600825 触及涨停 8\.8 昨日9板/);
-    assert.match(t, /10:01:00 急拉 平安银行 000001 1 分钟 \+2\.0%\(现价 12,今日 \+1\.2%\) 持仓/);
+    assert.match(t, /10:01:00 急拉 平安银行 000001 1 分钟 \+2\.0%（现价 12，今日 \+1\.2%） 持仓/);
     assert.match(t, /平安银行 000001 12\.00 \+1\.20% \+20\.00%/, "持仓:现价(两位小数)、今日、浮动盈亏");
     assert.match(t, /浦发银行 600000 没取到 —/);
     assert.match(t, /名称 现价 今日 浮动盈亏 报价时间 平安银行/, "持仓表保留读数并展示来源报价时间");
@@ -92,11 +136,14 @@ test("异动筛选:幅度只筛急拉急跌,封板开板一直在;「只看持�
     assert.deepEqual(filterAlerts(LIVE.alerts, 3, "all").map((a: { kind: string }) => a.kind), ["封板"]);
     assert.deepEqual(filterAlerts(LIVE.alerts, 1.5, "mine").map((a: { kind: string }) => a.kind), ["急拉"]);
     assert.deepEqual(filterAlerts(LIVE.alerts, 1.6, "all").map((a: { kind: string }) => a.kind), ["封板", "急拉", "急跌"], "1.6 正好够 1.6");
-    assert.deepEqual(ladderStats(LIVE.ladder!.rows), { total: 3, sample: 2, up: 1, down: 1, sealed: 1 });
+    assert.deepEqual(ladderStats(LIVE.ladder!.rows), { total: 3, sample: 2, up: 1, down: 1, sealed: 1, atLimit: null });
     // 午休 / 休市:后端不说封没封 → 不写 0;今天一只都没取到 → 说下面是哪天的读数,不写「上涨 0 · 下跌 0」
     const noSeal = LIVE.ladder!.rows.map((x) => ({ ...x, at_limit: null }));
     assert.equal(ladderStats(noSeal).sealed, null);
     assert.match(textOf(r.html(RoutedLiveView, { ...props, v: { ...LIVE, ladder: { ...LIVE.ladder!, rows: noSeal } } })), /取到今天行情 2\/3 只 · 上涨 1 · 下跌 1 · 封住 —/);
+    // 后端给了「价格在不在涨停价」就写涨停价上有几只，不留一个「—」
+    const lunch = noSeal.map((x, i) => ({ ...x, limit: i === 0 ? "up" : null }));
+    assert.match(textOf(r.html(RoutedLiveView, { ...props, v: { ...LIVE, ladder: { ...LIVE.ladder!, rows: lunch } } })), /取到今天行情 2\/3 只 · 上涨 1 · 下跌 1 · 涨停价 1/);
     const weekend = { ...LIVE, date: "2026-10-10", quote_day: "2026-10-09", phase_label: "周末休市", trading_day: false, detecting: false,
       ladder: { ...LIVE.ladder!, rows: noSeal.map((x) => ({ ...x, today: false })) } };
     const wt = textOf(r.html(RoutedLiveView, { ...props, v: weekend }));
@@ -105,7 +152,7 @@ test("异动筛选:幅度只筛急拉急跌,封板开板一直在;「只看持�
     assert.match(liveSummary(weekend), /今天还没取到这 3 只的行情,下面是 2026-10-09 的读数/);
     const base = { v: LIVE, threshold: 5, scope: "mine", ladderMin: 2, onThreshold: noop, onScope: noop, onLadderMin: noop, error: null };
     const t = textOf(r.html(RoutedLiveView, base));
-    assert.match(t, /按当前筛选没有异动（今天共记下 3 条）/);
+    assert.match(t, /按当前筛选没有个股异动（今天共记下 3 条）/);
     assert.match(t, /2板 新和成/);
     assert.doesNotMatch(t, /首板 万科A/, "2板以上不列首板");
   });
@@ -268,6 +315,7 @@ test("收盘定稿进度:涨停池 17:00 才标定稿(之前上游还在改池�
     const { closeSteps } = await r.load(`${DIR}/TodayDesk.tsx`);
     const step = (clock: string) => (closeSteps({ ...LIVE, clock } as WatchView, null) as { label: string; state: string; note: string }[])
       .find((s) => s.label === "涨停池与情绪四项")!;
+    assert.deepEqual([step("13:17:11").state, step("13:17:11").note], ["waiting", "收盘后 17:00 定稿"], "还没收盘：不写成正在定稿");
     assert.deepEqual([step("16:59:59").state, step("16:59:59").note], ["pending", "收盘后池子还在变，17:00 定稿"]);
     assert.deepEqual([step("17:00:05").state, step("17:00:05").note], ["done", "已定稿，各页读同一份名单"]);
   });

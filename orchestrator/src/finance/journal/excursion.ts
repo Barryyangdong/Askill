@@ -17,6 +17,7 @@
  */
 import { ServiceError, fetchEndpoint, type ServiceContext } from "../../service.ts";
 import { readRawDoc } from "../candidates.ts";
+import { handFetch, isFetching } from "../hand_fetch.ts";
 import { failedNote, pool } from "../schedule.ts";
 import { median, pyRound } from "./num.ts";
 import { pyFixed } from "./risk.ts";
@@ -89,17 +90,17 @@ export function computeExcursion(t: ExcursionInput, rows: readonly HLBar[]): Exc
     mfe_pct: mfe, mae_pct: mae,
     mfe_certain: mfeCertain, mae_certain: maeCertain,
     certain_note: maeCertain === null ? null
-      : maeCertain > 0 ? `中间完整交易日里从未浮亏(最差时仍 ${signed2(maeCertain)}%)`
+      : maeCertain > 0 ? `中间完整交易日里从未浮亏（最差时仍 ${signed2(maeCertain)}%）`
         : `中间完整交易日里确定浮亏过 ${signed2(maeCertain)}%`,
     bars: rows.length, bars_inner: inner.length,
     same_day: sameDay,
-    precision: sameDay ? "上界(同日进出,日线分不清高点在买入前还是后)"
-      : inner.length ? "买卖日两头存疑,中间完整交易日可靠" : "上界(相邻两日,没有完整的中间交易日)",
+    precision: sameDay ? "上界（同日进出，日线分不清高点在买入前还是后）"
+      : inner.length ? "买卖日两头存疑，中间完整交易日可靠" : "上界（相邻两日，没有完整的中间交易日）",
     // 盈利回吐:曾经到过的最好 减 实际落袋
     give_back_pct: pyRound(mfe - realized, 2),
     capture_rate: capture,
     // 捕获率可能是负数:这段确实涨过、最后却亏着走 —— 比「没吃到」更差的一档,得给一句人话
-    capture_note: capture !== null && capture < 0 ? "这段涨过,但最后是亏损离场 —— 比「没吃到」更差的一档"
+    capture_note: capture !== null && capture < 0 ? "这段涨过，但最后是亏损离场 —— 比「没吃到」更差的一档"
       : capture !== null && capture < LOW_CAPTURE_HINT ? "几乎没吃到这段行情" : null,
   };
 }
@@ -114,7 +115,12 @@ export function eligibility(r: JournalRow): Eligibility {
   return { ok: true, input: { key: r.key, symbol: r.symbol, name: r.name, cost: ep.avg_cost, buy: ep.first_buy, sell: ep.last_sell, realized_pct: ep.realized_pct } };
 }
 
-const klineArgs = (t: ExcursionInput) => ({ period: "day", adjust: "", start: t.buy, end: t.sell });
+const monthEnd = (day: string) => new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)), 0)).toISOString().slice(0, 10);
+/**
+ * 日 K 是公开读数,和其它取数快照放在一起:取买入那月月初到卖出那月月底的整段,算的时候再截到买卖日。
+ * 不能按买卖日取 —— 查询参数会跟着快照留下来,等于把「哪只票哪天买、哪天卖」写进了不算个人数据的地方。
+ */
+const klineArgs = (t: ExcursionInput) => ({ period: "day", adjust: "", start: `${t.buy.slice(0, 7)}-01`, end: monthEnd(t.sell) });
 /** 这份行情是不是卖出那天收盘以后取的(之前取的高低点可能还会变) */
 export const settledFetch = (fetchedAt: string, sell: string) =>
   /(?:Z|[+-]\d{2}:?\d{2})$/i.test(fetchedAt) && Date.parse(fetchedAt) >= Date.parse(`${sell}${SETTLE_UTC}`);
@@ -163,17 +169,17 @@ export function excursionSummary(items: readonly ExcursionItem[]) {
     bad_entry_count: items.filter((r) => r.realized_pct < 0 && r.mfe_pct < MEANINGFUL_MFE).length,
     same_day_count: sameDay,
     lost_with_move_count: lostWithMove,
-    capture_note: lostWithMove ? `其中 ${lostWithMove} 笔捕获率是负数 —— 那段确实涨过,但最后是亏损离场,比「没吃到」更差的一档(所以中位数可能是负的,不是算错了)。` : null,
+    capture_note: lostWithMove ? `其中 ${lostWithMove} 笔捕获率是负数 —— 那段确实涨过，但最后是亏损离场，比「没吃到」更差的一档（所以中位数可能是负的，不是算错了）。` : null,
     // 入场日新的在前(稳定排序)
     items: items.map((it, i) => ({ it, i })).sort((a, b) => (a.it.date !== b.it.date ? (a.it.date < b.it.date ? 1 : -1) : a.i - b.i)).map((x) => x.it),
     // 偏差必须和结论摆在一起
-    bias_note: `最大浮盈取的是日线高点,含「买入之前」的那部分 → 捕获率被系统性低估。其中 ${sameDay} 笔是同日进出,整段只能给上界。真实的最大浮盈落在每笔的「确定赚到过」与上界之间。最大浮亏同样包含入场前或离场后的日线低点,只能当最不利的边界,不能当实际持仓里的最大浮亏。`,
-    caveat: "日线看不出最高点发生在盘中买入之前还是之后。跨日持有时,中间完整交易日的高低点在持仓期内。这里用不复权日线对照你的成交成本:期间有送转的整轮不算;遇到除息,低点会偏低,应自己核对,不据此判断真实得失。",
+    bias_note: `最大浮盈取的是日线高点，含「买入之前」的那部分 → 捕获率被系统性低估。其中 ${sameDay} 笔是同日进出，整段只能给上界。真实的最大浮盈落在每笔的「确定赚到过」与上界之间。最大浮亏同样包含入场前或离场后的日线低点，只能当最不利的边界，不能当实际持仓里的最大浮亏。`,
+    caveat: "日线看不出最高点发生在盘中买入之前还是之后。跨日持有时，中间完整交易日的高低点在持仓期内。这里用不复权日线对照你的成交成本：期间有送转的整轮不算；遇到除息，低点会偏低，应自己核对，不据此判断真实得失。",
   };
 }
 
 /**
- * 逐笔取行情算(「复查」页的最大浮盈浮亏)。历史行情取到就永久缓存,首次会慢。
+ * 逐笔取行情算(「盈亏分析」页的最大浮盈浮亏)。历史行情取到就永久缓存,首次会慢。
  * 🔴 卖出当天收盘前取的那份不算定稿:收盘后再打开会重取一次。
  */
 export async function computeExcursions(ctx: ServiceContext, rows: readonly JournalRow[], signal: AbortSignal, now: Date) {
@@ -186,11 +192,13 @@ export async function computeExcursions(ctx: ServiceContext, rows: readonly Jour
   }
   const nowIso = now.toISOString();
   const failures: ExcursionFailure[] = [];
-  let intraday = 0, cachedN = 0;
+  let intraday = 0, cachedN = 0, fetching = 0;
   const results = await pool(todo, CONCURRENCY, async (t): Promise<ExcursionItem | null> => {
     const fail = (why: string) => { failures.push({ key: t.key, symbol: t.symbol, name: t.name, date: t.buy, why }); return null; };
     try {
-      let got = await fetchEndpoint(ctx, { endpoint: "tx_kline", symbol: t.symbol, args: klineArgs(t), consistency: { mode: "prefer_cache" }, signal });
+      // 页面请求只读手上的;没有、或是卖出那天收盘前取的(已经收盘了),交后台重取
+      let got = await handFetch(ctx, { endpoint: "tx_kline", symbol: t.symbol, args: klineArgs(t), consistency: { mode: "prefer_cache" }, signal },
+        { accept: (r) => settledFetch(r.fetched_at, t.sell) || !settledFetch(nowIso, t.sell) });
       if (got.cached && !settledFetch(got.fetched_at, t.sell) && settledFetch(nowIso, t.sell)) {
         got = await fetchEndpoint(ctx, { endpoint: "tx_kline", symbol: t.symbol, args: klineArgs(t), consistency: { mode: "fresh" }, signal });
       }
@@ -203,6 +211,7 @@ export async function computeExcursions(ctx: ServiceContext, rows: readonly Jour
       return ex;
     } catch (e) {
       if (signal.aborted) throw e;
+      if (isFetching(e)) { fetching += 1; return null; }
       return fail(e instanceof Error ? e.message.slice(0, 80) : "取数失败");
     }
   });
@@ -212,15 +221,16 @@ export async function computeExcursions(ctx: ServiceContext, rows: readonly Jour
   const base = {
     scanned: recent.length, counts, cached: cachedN,
     failures: failures.slice(0, 30),
-    intraday_note: intraday ? `${intraday} 笔是今天卖的、还没收盘,高低点按盘中价算,收盘后再看会更新。` : null,
+    intraday_note: intraday ? `${intraday} 笔是今天卖的、还没收盘，高低点按盘中价算，收盘后再看会更新。` : null,
     not_counted_note: [
       counts.not_closed ? `${counts.not_closed} 笔还没卖光或没有成交明细` : "",
-      counts.split ? `${counts.split} 笔期间有送转(不复权行情和成本不可比)` : "",
+      counts.split ? `${counts.split} 笔期间有送转（不复权行情和成本不可比）` : "",
       counts.failed ? `${counts.failed} 笔行情没取到` : "",
-    ].filter(Boolean).join(";") || null,
+      fetching ? `${fetching} 笔的行情正在取，取到就补上` : "",
+    ].filter(Boolean).join("；") || null,
   };
   if (!items.length) {
-    return { available: false as const, ...base, reason: "还没有能算最大浮盈浮亏的交易(要卖光了、有成交明细、能取到行情)" };
+    return { available: false as const, ...base, reason: fetching ? `${fetching} 笔的行情正在取，取到就算出来` : "还没有能算最大浮盈浮亏的交易（要卖光了、有成交明细、能取到行情）" };
   }
   return { available: true as const, ...base, ...excursionSummary(items) };
 }

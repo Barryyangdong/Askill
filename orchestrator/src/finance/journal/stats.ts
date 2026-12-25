@@ -7,7 +7,7 @@
  *    - 百分比和金额是两个口径:补记只有 %,不进金额;仓位不同时两者结论可能相反,所以都给。
  */
 import { PLAYBOOKS } from "./defs.ts";
-import { mean, pyRound, sum } from "./num.ts";
+import { HOLD_BUCKETS, holdBucket, mean, pyRound, sum } from "./num.ts";
 import type { JournalRow } from "./rows.ts";
 
 export interface Bucket {
@@ -42,12 +42,17 @@ export function bucketStats(rows: readonly JournalRow[]): Bucket {
 
 export const UNTAGGED = "未标注";
 export const plannedKey = (v: boolean | null) => (v === true ? "按计划" : v === false ? "计划外" : UNTAGGED);
+export const SAME_DAY = "同日买卖（底仓待核）";
+/** 卖过、但数不出隔了几个交易日:日历没核到那一年,或日期记成了休市日。不估 */
+export const HOLD_UNKNOWN = "天数未知";
+/** 持有周期(按交易日):同日 / 隔日 / 2–3 天 / 4 天及以上。一天一组太碎,每组三四笔说明不了问题 */
 export function holdKey(r: JournalRow): string {
   const d = r.hold_days;
-  if (d === null) return r.kind === "manual" ? "未填明细" : "还没卖";
-  return d === 0 ? "同日买卖(底仓待核)" : d === 1 ? "隔日" : `持有${d}天`;
+  if (d === null) return r.kind === "manual" ? "未填明细" : r.episode?.last_sell ? HOLD_UNKNOWN : "还没卖";
+  return d === 0 ? SAME_DAY : holdBucket(d);
 }
-const holdRank = (k: string) => (k === "同日买卖(底仓待核)" ? 0 : k === "隔日" ? 1 : k === "还没卖" ? 1e6 : k === "未填明细" ? 1e6 + 1 : Number(k.replace(/\D/g, "")));
+const HOLD_ORDER: readonly string[] = [SAME_DAY, ...HOLD_BUCKETS, HOLD_UNKNOWN, "还没卖", "未填明细"];
+const holdRank = (k: string) => HOLD_ORDER.indexOf(k);
 
 /** 按 keyOf 分组;order 给出组的先后(不在里面的排最后,按名字) */
 export function groupBy(rows: readonly JournalRow[], keyOf: (r: JournalRow) => string, order: (k: string) => number): Group[] {

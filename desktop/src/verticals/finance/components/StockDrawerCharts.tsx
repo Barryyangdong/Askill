@@ -7,6 +7,7 @@
  * 看过去的交易日时源站只给最近一个交易日的分时，写明看不了，不拿别的日子冒充。只画行情，不画买卖点。
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { refetchOnPush } from "@/lib/query/pollRules";
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 
 import type { StockDaily, StockMinute } from "../../../../../orchestrator/src/finance/contract/stock.ts";
@@ -71,7 +72,7 @@ export function DrawerCharts({ symbol, day }: { symbol: string; day: string | un
   const pushed = usePushed(streamId ?? "");
   useEffect(() => {
     if (!streamId) return;
-    return subscribeView(streamId, () => { void client.invalidateQueries({ queryKey: minuteQuery(code!).queryKey }); });
+    return subscribeView(streamId, () => refetchOnPush(client, minuteQuery(code!).queryKey));
   }, [streamId, client, code]);
   // 两样同时取（同一份查询键，悬停时可能已经预取过）：切「分时 / 日 K」不用再等
   const minuteQ = useQuery({ ...minuteQuery(code ?? "", inSession, pushed && streamId !== null), enabled: aShare });
@@ -102,7 +103,7 @@ export function DrawerCharts({ symbol, day }: { symbol: string; day: string | un
 /** 图框：底色比抽屉深一层、1px 细边、6px 圆角；顶上一行读数 */
 function Frame({ read, children }: { read?: ReactNode; children: ReactNode }) {
   return <div className="drawer-chart-frame">
-    {read && <div className="drawer-chart-read">{read}</div>}
+    {read && <div className="drawer-chart-read max-sm:!gap-x-2">{read}</div>}
     <div className="drawer-chart-body">{children}</div>
   </div>;
 }
@@ -168,6 +169,15 @@ export function lastBarIndex(bars: readonly Bar[], day: string | null): number {
   return end;
 }
 
+/** 最高价、最低价标在哪一根上；靠着左边缘的那几根，字往右排，不然会被切掉一半 */
+function extreme(bars: readonly Bar[], key: "high" | "low") {
+  let at = -1;
+  bars.forEach((b, i) => { const v = b[key], best = at < 0 ? null : bars[at]![key]; if (fin(v) && (!fin(best) || (key === "high" ? v > best : v < best))) at = i; });
+  if (at < 0) return [];
+  const value = bars[at]![key]!;
+  return [{ coord: [at, value], value, label: { position: key === "high" ? "top" : "bottom", align: at < bars.length * 0.06 ? "left" : "center" } }];
+}
+
 /** 日 K 的 ECharts 配置：K 线 + 成交量两格，价格轴在右、4 格，只标最高最低 */
 export function drawerKlineOption(bars: readonly Bar[], day: string | null, t: ReturnType<typeof chartTokens>) {
   const end = lastBarIndex(bars, day) + 1;
@@ -180,7 +190,8 @@ export function drawerKlineOption(bars: readonly Bar[], day: string | null, t: R
     animation: false,
     axisPointer: { link: [{ xAxisIndex: "all" }], label: { backgroundColor: t.bg2, color: t.text1 } },
     tooltip: { trigger: "axis", axisPointer: { type: "line", lineStyle: { color: t.lineStrong } }, backgroundColor: t.bg2, borderColor: t.lineStrong, textStyle: { color: t.text1, fontSize: 12 } },
-    grid: [{ left: 8, right: 52, top: 14, height: "60%" }, { left: 8, right: 52, top: "77%", height: "16%" }],
+    // 两块同一组固定边距（主题默认按各自的刻度字让位，会让量柱和 K 线错开）。左边留半个日期的宽度：放不下时图表引擎会把下面那块往里推
+    grid: [{ left: 16, right: 56, top: 14, height: "60%", containLabel: false }, { left: 16, right: 56, top: "77%", height: "16%", containLabel: false }],
     xAxis: [
       { type: "category", data: dates, axisLine: { lineStyle: { color: t.line } }, axisTick: { show: false }, axisLabel: { show: false } },
       { type: "category", gridIndex: 1, data: dates, axisLine: { lineStyle: { color: t.line } }, axisTick: { show: false },
@@ -195,7 +206,7 @@ export function drawerKlineOption(bars: readonly Bar[], day: string | null, t: R
       { name: "日 K", type: "candlestick", data: shown.map((b) => [b.open, b.close, b.low, b.high]),
         itemStyle: { color: t.up, color0: t.down, borderColor: t.up, borderColor0: t.down },
         markPoint: { symbol: "circle", symbolSize: 0, label: { color: t.text2, fontSize: 11, formatter: (p: { value: number }) => px(p.value) },
-          data: [{ type: "max", valueDim: "highest", label: { position: "top" } }, { type: "min", valueDim: "lowest", label: { position: "bottom" } }] } },
+          data: [...extreme(shown, "high"), ...extreme(shown, "low")] } },
       { name: "成交量", type: "bar", xAxisIndex: 1, yAxisIndex: 1, barCategoryGap: "30%",
         data: shown.map((b) => ({ value: b.volume, itemStyle: { color: (b.close ?? 0) >= (b.open ?? 0) ? t.up : t.down, opacity: 0.6 } })) },
     ],
@@ -225,7 +236,7 @@ function DailyFrame({ bars, day, loading, error, onRetry, foot }: { bars: readon
         {option && <EChart option={option} height={CHART_HEIGHT} />}
       </DataState>
     </Frame>
-    {bars && <Foot><span>近 {Math.min(KLINE_BARS, i + 1)} 根 · 前复权</span>{foot}<span className="ml-auto">周线、分钟线、均线在完整页面</span></Foot>}
+    {bars && <Foot><span>近 {Math.min(KLINE_BARS, i + 1)} 根 · 前复权</span>{foot}<span className="ml-auto max-sm:hidden">周线、分钟线、均线在完整页面</span></Foot>}
   </>;
 }
 

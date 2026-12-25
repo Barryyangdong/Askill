@@ -4,26 +4,35 @@
  * - 宽屏（≥1280）：右侧并排，默认 400，左边缘可拖拽（320–560），主内容跟着变窄；
  * - 窄屏：底部半屏抽屉，同样不加遮罩；底边让给外壳的底部导航：外壳在祖先上设 `--ai-dock-bottom`（底部导航的高度），
  *   抽屉就停在它上面、不盖住它（不设 = 贴屏幕底）；
- * - ⌘J / Ctrl+J 开关（全局快捷键表登记）；开关和宽度记在本机（dockState.ts）。
+ * - 开关和宽度记在本机（dockState.ts）；⌘J / Ctrl+J、顶栏按钮在 AiDockEntry.tsx，这个文件第一次打开时才取。
  *
- * 页面只负责**登记自己的上下文**（见 pageContext.tsx）；按钮在外壳顶栏（`AiDockTrigger`）。
+ * 页面只负责**登记自己的上下文**（见 pageContext.tsx）。
  *
  * 🔴 这是 Core：它不认识任何行业。文案、免责声明、回答下面挂什么按钮、怎么连后端、动作卡怎么执行，
  *    全部由垂类通过 props 注入。换个行业只换注入的那一份。
  *
  * 对话本身的正确性（半截回答 / 换页竞态 / 后端 session 归属）在 `useAiChat` 里，
  * **与底部控制台共用同一份**。
+ *
+ * 对话按页面分，但一问要等几十秒到几分钟，用户会先去看别的页面：问出去以后侧栏**留在提问的那份对话上**
+ * （`dockState.hold`），请求不打断（flights.ts）；回答到了、看过了，下一次换页才回到新页面自己的对话。
  */
 import { type ReactNode, useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent } from "react";
 import { Trash2, X } from "lucide-react";
 
 import { cn } from "../lib/cn";
-import { useHotkey, formatCombo, isImeComposing } from "../lib/hotkeys";
+import { formatCombo, isImeComposing } from "../lib/hotkeys";
 import { focusBackTarget } from "../lib/focus";
+import { useMedia } from "../lib/useMedia";
 import { AiComposer, AiMessages } from "./AiMessages";
-import { DOCK_MAX, DOCK_MIN, useAiDockState } from "./dockState";
-import { draftFor, useAiDraftInbox, useAiWired, useCurrentAiPage, type AiPage } from "./pageContext";
+import { DOCK_MAX, DOCK_MIN, DOCK_SIDE_QUERY, useAiDockState } from "./dockState";
+import { draftFor, useAiDraftInbox, useCurrentAiPage, type AiPage } from "./pageContext";
 import { type AiAction, type AiSend, useAiChat } from "./useAiChat";
+import { flightOf, landedOf, markSeen, useFlights } from "./flights";
+import { readDraft, writeDraft } from "../lib/draftStore";
+
+/** 侧栏的对话按页面分（每页一条），草稿也按页面各存一份 */
+export const dockDraftKey = (pageKey: string): string => `ai-dock:${pageKey}`;
 
 export interface AiDockCopy {
   /** 按钮上的字 */
@@ -65,41 +74,18 @@ export interface AiDockProps {
   renderActionProgress?: (action: AiAction) => ReactNode;
 }
 
-/** 宽屏并排的门槛 */
-export const DOCK_SIDE_QUERY = "(min-width: 1280px)";
-
-function useMedia(query: string) {
-  const [m, setM] = useState(() => typeof window !== "undefined" && window.matchMedia(query).matches);
-  useEffect(() => {
-    const q = window.matchMedia(query);
-    const on = () => setM(q.matches);
-    q.addEventListener("change", on);
-    return () => q.removeEventListener("change", on);
-  }, [query]);
-  return m;
-}
-
 /** 没有页面登记时用的一份（这一页没数据可给，照样能问一般问题，但要说清楚） */
 const NO_PAGE: AiPage = { key: "general", title: "通用", context: "", suggestions: [] };
 
 /**
- * 顶栏上的入口：「AI ⌘J」，普通幽灵按钮，不发光、不用魔法棒图标。
- * 数据没取到时照样能点（面板里说清楚「本页数据未就绪」），不再变灰。
+ * 侧栏停在别的页面问的那份对话上时，标题下面的一行：在等就说换页面不影响；答完了写明是在哪问的，给一个回到本页对话的按钮。
  */
-export function AiDockTrigger({ label }: { label: string }) {
-  const open = useAiDockState((s) => s.open);
-  const toggle = useAiDockState((s) => s.toggle);
-  const page = useCurrentAiPage();
-  const wired = useAiWired();
-  const triggerRef = useRef<HTMLButtonElement>(null);
+export function DockHeldNotice({ title, waiting, onBack }: { title: string; waiting: boolean; onBack: () => void }) {
   return (
-    <button ref={triggerRef} type="button" onClick={toggle} aria-expanded={open} aria-controls="ai-dock"
-      aria-keyshortcuts="Meta+J Control+J"
-      title={!wired ? "AI 入口没接上（AiPageProvider 未挂载）" : page ? `${label} · ${page.title}${page.context ? "" : "（本页数据还没取到）"}` : `${label} · 这一页没有登记数据`}
-      className={cn("ai-chat-trigger inline-flex h-7 items-center gap-1.5 rounded px-2 text-xs font-medium", open ? "bg-layer text-1" : "text-2 hover:text-1")}>
-      <span className="rounded-xs bg-layer px-1 font-mono text-micro font-semibold text-1">{label}</span>
-      <kbd className="hidden font-sans text-micro font-normal text-3 sm:inline">{formatCombo("mod+j")}</kbd>
-    </button>
+    <p role="status" data-ai-elsewhere className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-line px-3 py-1.5 text-xs text-2">
+      <span className="min-w-0">{waiting ? "这一问还在回答，换页面不影响，好了会留在这里。" : `这段对话是在「${title}」问的。`}</span>
+      {!waiting && <button type="button" onClick={onBack} className="shrink-0 rounded px-1.5 py-0.5 text-1 underline-offset-2 hover:bg-layer hover:underline">回到本页对话</button>}
+    </p>
   );
 }
 
@@ -111,36 +97,60 @@ export function AiDock({ send, configured, copy, renderReplyActions, renderReply
   const width = useAiDockState((s) => s.width);
   const setWidth = useAiDockState((s) => s.setWidth);
   const side = useMedia(DOCK_SIDE_QUERY);
-  const chat = useAiChat(page.key, send);
+  // 侧栏现在显示哪份对话：平时是当前页面的；问完去了别的页面，留在提问的那份上（见下面的 hold）
+  const hold = useAiDockState((s) => s.hold);
+  const setHold = useAiDockState((s) => s.setHold);
+  const pageKey = hold?.key ?? page.key;
+  const title = hold?.title ?? page.title;
+  /** 侧栏停在别的页面问的那份对话上 */
+  const elsewhere = !!hold && hold.key !== page.key;
+  const chat = useAiChat(pageKey, send, title);
+  const flights = useFlights();
   const panelRef = useRef<HTMLElement>(null);
-  const pageKey = page.key;
+  // 换了页：留着的那份对话已经答完、也看过了，就回到新页面自己的对话；还在等、或答完还没看过，接着留
+  useEffect(() => {
+    const held = useAiDockState.getState().hold;
+    if (held && !flightOf(held.key) && !landedOf(held.key)) setHold(null);
+  }, [page.key, setHold]);
+  const submit = (q: string) => {
+    if (!q.trim() || chat.loading) return;
+    // 这一问发出去以后，换页不再把侧栏带走：回答回到提问的这份对话里
+    setHold({ key: pageKey, title });
+    void chat.submit(q, decorate);
+  };
   // 输入框里的字记在哪一页名下：换了页就不再显示上一页没发出去的字
-  const [input, setInput] = useState({ key: "", text: "" });
-  const text = input.key === pageKey ? input.text : "";
-  const setText = useCallback((t: string) => setInput({ key: pageKey, text: t }), [pageKey]);
-
-  // ⌘J / Ctrl+J：打开（或关闭）AI 侧栏；打开时焦点进输入框，关上时还给页面（见下面 open 变 false 的 effect）
-  useHotkey("mod+j", () => {
-    const next = !useAiDockState.getState().open;
-    setOpen(next);
-    if (next) requestAnimationFrame(() => panelRef.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus());
-  }, { description: "打开 / 关闭 AI", group: "通用", allowInInput: true });
+  // 没发出去的字另存一份草稿（core/lib/draftStore.ts）：刷新后回到这一页还在；发出去或清空就删
+  const [input, setInput] = useState(() => ({ key: pageKey, text: readDraft(dockDraftKey(pageKey)) }));
+  const text = input.key === pageKey ? input.text : readDraft(dockDraftKey(pageKey));
+  const setText = useCallback((t: string) => { setInput({ key: pageKey, text: t }); writeDraft(dockDraftKey(pageKey), t); }, [pageKey]);
 
   // 页面放进来的文字（useAiDraft）：打开面板、填进输入框，**不替用户发送**
   const [draft, takeDraft] = useAiDraftInbox();
   useEffect(() => {
     if (!draft) return;
     takeDraft(draft.seq);
-    const t = draftFor(draft, pageKey);
+    const t = draftFor(draft, page.key);
     if (t === null) return;
-    setInput({ key: pageKey, text: t });
+    // 用户点的是「拿这个来问」：侧栏回到本页的对话。别处问的那一问还在等也不耽误 —— 它照样答完，好了由外壳提醒
+    setHold(null);
+    setInput({ key: page.key, text: t });
     setOpen(true);
-  }, [draft, pageKey, takeDraft]);
+  }, [draft, page.key, takeDraft, setHold]);
+
+  // 侧栏开着、这份对话真的画出来过一帧：到了的回答才算看过。
+  // 🔴 本页刚放进来文字的那一次不算：侧栏马上要换到本页的对话，留着的那份并没有给用户看到。
+  //    等一帧再记，是为了打开侧栏和放文字不在同一次渲染里到的时候也不会记错（换了对话，这一帧就取消了）
+  const incoming = draftFor(draft, page.key) !== null;
+  useEffect(() => {
+    if (!open || incoming || !landedOf(pageKey)) return;
+    const frame = requestAnimationFrame(() => markSeen(pageKey));
+    return () => cancelAnimationFrame(frame);
+  }, [open, incoming, pageKey, flights]);
 
   // 打开时焦点进侧栏（输入框，没配模型时是第一个按钮），记下是谁打开的；Esc 关掉并把焦点还回去
   const opener = useRef<HTMLElement | null>(null);
-  // 刷新页面时侧栏本来就开着：不抢页面的焦点，只有「这次打开」才把焦点移进来
-  const wasOpen = useRef(open);
+  // 刷新页面时侧栏本来就开着：不抢页面的焦点，只有「这次打开」才把焦点移进来（代码是打开后才到的，挂上时已经是开着的）
+  const wasOpen = useRef(open && useAiDockState.getState().restored);
   useEffect(() => {
     if (!open) {
       // 关上的统一出口（⌘J、Esc、关闭按钮、命令面板）：面板已经卸掉，焦点掉在 body 上 → 还给打开之前的元素
@@ -210,7 +220,7 @@ export function AiDock({ send, configured, copy, renderReplyActions, renderReply
   const suggestions = (page.suggestions?.length ? page.suggestions : suggestionsFor?.(page) ?? []).slice(0, 3);
 
   return (
-    <aside ref={panelRef} id="ai-dock" aria-label={`${copy.panel} · ${page.title}`} onKeyDown={onKeyDown}
+    <aside ref={panelRef} id="ai-dock" aria-label={`${copy.panel} · ${title}`} onKeyDown={onKeyDown}
       style={side ? { width } : undefined}
       className={cn(
         "ai-surface ai-dock-panel flex shrink-0 flex-col overflow-hidden",
@@ -226,7 +236,7 @@ export function AiDock({ send, configured, copy, renderReplyActions, renderReply
       <div className="ai-surface-header flex h-11 shrink-0 items-center justify-between gap-2 border-b border-line px-3">
         <div className="flex min-w-0 items-center gap-2">
           <span className="shrink-0 rounded-xs bg-layer px-1 font-mono text-xs font-semibold text-1">AI</span>
-          <span className="truncate text-sm font-semibold">{page.title}</span>
+          <span className="truncate text-sm font-semibold">{title}</span>
           {copy.runtime && (
             <span data-agent-runtime className="flex min-w-0 items-center gap-1.5 text-xs text-3">
               <span className="status-dot" style={{ background: `hsl(var(${configured ? "--live" : "--offline"}))` }} aria-hidden="true" />
@@ -246,8 +256,9 @@ export function AiDock({ send, configured, copy, renderReplyActions, renderReply
           </button>
         </div>
       </div>
+      {configured && elsewhere && <DockHeldNotice title={title} waiting={chat.loading} onBack={() => setHold(null)} />}
       {configured && registered && page.context && (
-        <details key={pageKey} className="ai-dock-context shrink-0 border-b border-line text-xs">
+        <details key={page.key} className="ai-dock-context shrink-0 border-b border-line text-xs">
           <summary className="cursor-pointer px-4 py-2 text-2 hover:text-1">查看随提问发送的页面内容</summary>
           <pre className="max-h-[22dvh] overflow-auto whitespace-pre-wrap break-words bg-layer px-4 py-3 font-sans leading-relaxed text-2">
             {displayText ? displayText(page.context) : page.context}
@@ -280,6 +291,7 @@ export function AiDock({ send, configured, copy, renderReplyActions, renderReply
             msgs={chat.msgs}
             loading={chat.loading}
             progress={chat.progress}
+            waitingSince={chat.waitingSince}
             recoverableQuestion={chat.recoverableQuestion}
             onRecover={question => { if (!text) setText(question); }}
             err={chat.err}
@@ -287,19 +299,19 @@ export function AiDock({ send, configured, copy, renderReplyActions, renderReply
             renderReply={renderReply}
             notice={copy.notice}
             suggestions={suggestions}
-            onPick={(x) => void chat.submit(x, decorate)}
+            onPick={submit}
             renderReplyActions={renderReplyActions}
             displayText={displayText}
             onAction={runAction ? onAction : undefined}
             renderActionProgress={renderActionProgress}
           />
           <AiComposer
-            placeholder={copy.placeholder}
+            placeholder={elsewhere ? "接着问这段对话" : copy.placeholder}
             value={text}
             onValueChange={setText}
             disabled={chat.loading}
             onStop={chat.loading ? chat.abort : undefined}
-            onSend={(t) => void chat.submit(t, decorate)}
+            onSend={submit}
           />
         </>
       )}

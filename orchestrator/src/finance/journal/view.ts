@@ -22,7 +22,8 @@ import path from "node:path";
 import { localClock } from "../../notify.ts";
 import { serialized } from "../../serial.ts";
 import type { LedgerIssue, LedgerRecord } from "../../ledger.ts";
-import { ServiceError, ledgerCheck, ledgerInsertMany, ledgerReceipt, ledgerCancelReceipt, ledgerRemove, ledgerSnapshot, ledgerUpsert, type ServiceContext } from "../../service.ts";
+import { ServiceError, ledgerCheck, ledgerInsertMany, ledgerList, ledgerReceipt, ledgerCancelReceipt, ledgerRemove, ledgerSnapshot, ledgerUpsert, type ServiceContext } from "../../service.ts";
+import { currentCode } from "../bse_codes.ts";
 import { SCHEDULE_TZ } from "../schedule.ts";
 import { replayTrades, tradeOf, tradeProblem, type Trade } from "../holdings.ts";
 import { DEFAULT_RULES, PLAYBOOKS, RULE_KEYS, RULE_LABELS, ruleProblem, type Rules } from "./defs.ts";
@@ -78,7 +79,7 @@ export function settingsOf(recs: readonly LedgerRecord[], issues: readonly Ledge
   const feesSaved = FEE_KEYS.filter((k) => raw[k] !== undefined);
   const custom = customFeeKeys(raw);
   // 🔴 坏了就明说,不退回默认值:退回默认等于悄悄换成一套更宽松(或更严)的口径,用户却以为是自己定的
-  const problem = bad ? `交易日志设置不合台账规则:${bad.why}` : feesSaved.length ? feeProblem(raw, { partial: true }) : null;
+  const problem = bad ? `交易日志设置不合台账规则：${bad.why}` : feesSaved.length ? feeProblem(raw, { partial: true }) : null;
   const eq = typeof raw.equity_base === "number" && raw.equity_base > 0 ? raw.equity_base : null;
   return {
     ...base, raw, problem,
@@ -103,7 +104,7 @@ export interface JournalData {
 }
 
 export async function loadJournalData(ctx: ServiceContext): Promise<JournalData> {
-  const snap = await ledgerSnapshot(ctx);
+  const snap = await ledgerSnapshot(ctx, ["trade", "journal_tag", "journal_settings", MODE_KIND]);
   const tagIssues = new Set((snap.issues.journal_tag ?? []).map((i) => i.id));
   return {
     trades: (snap.records.trade ?? []).map(tradeOf),
@@ -113,6 +114,11 @@ export async function loadJournalData(ctx: ServiceContext): Promise<JournalData>
     settings: settingsOf(snap.records.journal_settings ?? [], snap.issues.journal_settings ?? []),
     ...cardsOf(snap.records[MODE_KIND] ?? [], snap.issues[MODE_KIND] ?? []),
   };
+}
+
+/** 复盘里写过「次日验证」条件没有。单独读这一种,不跟着日志页那几种台账一起读 */
+export async function wroteVerification(ctx: ServiceContext): Promise<boolean> {
+  return ((await ledgerList(ctx, "verification")).verification ?? []).length > 0;
 }
 
 function cardsOf(recs: readonly LedgerRecord[], issues: readonly LedgerIssue[]): { cards: ModeCard[]; invalid_cards: number } {
@@ -182,7 +188,7 @@ export async function journalView(ctx: ServiceContext, _query: Record<string, st
   return buildJournalView(ctx, now);
 }
 
-/** `GET /view/journal_excursion` —— 「复查」页的最大浮盈浮亏:逐笔取行情(取到就永久缓存) */
+/** `GET /view/journal_excursion` —— 「盈亏分析」页的最大浮盈浮亏:逐笔取行情(取到就永久缓存) */
 export async function journalExcursion(ctx: ServiceContext, _query: Record<string, string>, signal: AbortSignal, now = new Date()) {
   const d = await loadJournalData(ctx);
   if (!d.settings.fees) return { available: false as const, reason: d.settings.problem ?? "交易日志设置有问题" };
@@ -212,9 +218,9 @@ function tagFields(body: Record<string, unknown>, opts: { manual: boolean }): Re
   }
   if (opts.manual) {
     if (body.pnl_pct !== undefined && body.pnl_pct !== null) out.pnl_pct = body.pnl_pct;
-    if (body.planned_stop != null || body.planned_target != null) bad("补记没有成交明细,在险资金算不了,不收计划止损 / 目标");
+    if (body.planned_stop != null || body.planned_target != null) bad("补记没有成交明细，在险资金算不了，不收计划止损 / 目标");
   } else {
-    if (body.pnl_pct !== undefined && body.pnl_pct !== null) bad("有成交明细的交易,盈亏按流水算,不能手填");
+    if (body.pnl_pct !== undefined && body.pnl_pct !== null) bad("有成交明细的交易，盈亏按流水算，不能手填");
     if (body.planned_stop != null) out.planned_stop = body.planned_stop;
     if (body.planned_target != null) out.planned_target = body.planned_target;
   }
@@ -223,7 +229,7 @@ function tagFields(body: Record<string, unknown>, opts: { manual: boolean }): Re
 
 function checkTag(ctx: ServiceContext, rec: Record<string, unknown>): void {
   const why = ledgerCheck(ctx, "journal_tag", rec);
-  if (why) bad(`标注写不进去:${why}`);
+  if (why) bad(`标注写不进去：${why}`);
 }
 
 /** 写标注的公共部分:找到这一轮已有的那条(有就改),止损 / 目标变了就重盖标注时间 */
@@ -248,12 +254,12 @@ async function actTag(ctx: ServiceContext, body: Record<string, unknown>, now: D
   const d = await loadJournalData(ctx);
   const { episodes } = computeJournal(d, d.settings.fees ?? DEFAULT_FEES);
   const ep = episodes.find((e) => e.trade_ids.includes(tradeId));
-  if (!ep) bad("找不到这笔交易:对应的流水可能删了、不参与计算,或不是 A 股股票");
+  if (!ep) bad("找不到这笔交易：对应的流水可能删了、不参与计算，或不是 A 股股票");
   return saveTag(ctx, d, ep!, tagFields(body, { manual: false }), now);
 }
 
 async function actManual(ctx: ServiceContext, body: Record<string, unknown>): Promise<LedgerRecord> {
-  const symbol = typeof body.symbol === "string" ? body.symbol.trim() : "";
+  const symbol = typeof body.symbol === "string" ? currentCode(body.symbol.trim()) : "";
   if (!isJournalSymbol(symbol)) bad(JOURNAL_ONLY_STOCKS);
   const date = typeof body.date === "string" ? body.date.trim() : "";
   if (!realDay(date)) bad("补记要写有效日期");
@@ -264,8 +270,8 @@ async function actManual(ctx: ServiceContext, body: Record<string, unknown>): Pr
   if (id) {
     const d = await loadJournalData(ctx);
     const prev = d.tags.find((t) => t.id === id);
-    if (!prev) bad("没有这条补记(可能已经删了)");
-    if (prev!.trade_id) bad("这条是有成交明细的交易的标注,不是补记");
+    if (!prev) bad("没有这条补记（可能已经删了）");
+    if (prev!.trade_id) bad("这条是有成交明细的交易的标注，不是补记");
     if (prev!.migrated_from) rec.migrated_from = prev!.migrated_from;
     return ledgerUpsert(ctx, { kind: "journal_tag", record: { ...rec, id } });
   }
@@ -279,7 +285,7 @@ async function actRecord(ctx: ServiceContext, body: Record<string, unknown>, now
   if (key !== undefined && (typeof key !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key))) bad("请求标识不合法");
   const hash = (value: unknown) => crypto.createHash("sha256").update(JSON.stringify(value, (k, v: unknown) => k === "request_id" ? undefined : v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b))) : v)).digest("hex");
   const legacyDigest = hash(body);
-  const symbol = typeof body.symbol === "string" ? body.symbol.trim() : "";
+  const symbol = typeof body.symbol === "string" ? currentCode(body.symbol.trim()) : "";
   if (!isJournalSymbol(symbol)) bad(JOURNAL_ONLY_STOCKS);
   const name = typeof body.name === "string" ? body.name.trim() : "";
   const fills = body.fills;
@@ -288,7 +294,7 @@ async function actRecord(ctx: ServiceContext, body: Record<string, unknown>, now
   const recs = (fills as unknown[]).map((f, i) => {
     if (!isObj(f)) bad(`第 ${i + 1} 笔成交格式不对`);
     const x = f as Record<string, unknown>;
-    if (x.type !== "buy" && x.type !== "sell") bad(`第 ${i + 1} 笔成交:类型只能是买入或卖出`);
+    if (x.type !== "buy" && x.type !== "sell") bad(`第 ${i + 1} 笔成交：类型只能是买入或卖出`);
     const r: Record<string, unknown> = { symbol, type: x.type, date: x.date, shares: x.shares, price: x.price };
     if (name) r.name = name;
     if (x.fee !== undefined && x.fee !== null && x.fee !== "") r.fee = x.fee;
@@ -310,10 +316,10 @@ async function actRecord(ctx: ServiceContext, body: Record<string, unknown>, now
   const fees = d.settings.fees ?? DEFAULT_FEES;
   const pending: Trade[] = recs.map((r, i) => {
     const why = ledgerCheck(ctx, "trade", r);
-    if (why) bad(`第 ${i + 1} 笔成交写不进去:${why}`);
+    if (why) bad(`第 ${i + 1} 笔成交写不进去：${why}`);
     const t = tradeOf({ ...r, id: `new:${i}`, kind: "trade", created_at: `~${String(i).padStart(3, "0")}`, updated_at: "" } as LedgerRecord);
     const p = tradeProblem(t);
-    if (p) bad(`第 ${i + 1} 笔成交:${p}`);
+    if (p) bad(`第 ${i + 1} 笔成交：${p}`);
     return t;
   });
   // 写进去以后重放:新的几笔都要能算,已记的也不能因此变成算不了(比如补了一笔更早的卖出)
@@ -322,24 +328,24 @@ async function actRecord(ctx: ServiceContext, body: Record<string, unknown>, now
   const before = new Set(replayTrades(usable, "average").issues.map((i) => i.id));
   const after = replayTrades([...usable, ...pending], "average").issues;
   const mine = after.filter((i) => i.id.startsWith("new:"));
-  if (mine.length) bad(`这样记算不了:${mine.map((i) => `第 ${Number(i.id.slice(4)) + 1} 笔 ${i.why}`).join(";")}`);
+  if (mine.length) bad(`这样记算不了：${mine.map((i) => `第 ${Number(i.id.slice(4)) + 1} 笔 ${i.why}`).join("；")}`);
   const broken = after.filter((i) => !i.id.startsWith("new:") && !before.has(i.id));
-  if (broken.length) bad(`这样记会让已记的 ${broken.length} 笔流水算不了:${broken.slice(0, 3).map((i) => `${i.date} ${i.why}`).join(";")}`);
+  if (broken.length) bad(`这样记会让已记的 ${broken.length} 笔流水算不了：${broken.slice(0, 3).map((i) => `${i.date} ${i.why}`).join("；")}`);
   const hypo = buildEpisodes([...d.trades, ...pending], datedIfDefault(fees, d.settings), d.tradeIssues).episodes;
   const holders = new Set(pending.map((t) => hypo.find((e) => e.trade_ids.includes(t.id))?.id ?? ""));
-  if (holders.size !== 1) bad("这几笔成交中间卖光过,不是同一笔交易:请分开记");
+  if (holders.size !== 1) bad("这几笔成交中间卖光过，不是同一笔交易：请分开记");
 
   const added = await ledgerInsertMany(ctx, { kind: "trade", records: recs, ...(typeof key === "string" ? { receipt: { key, digest } } : {}) });
   const ids = added.map((r) => r.id);
   if (!Object.keys(tag).length) return { trade_ids: ids, tag: null };
   const fresh = await loadJournalData(ctx);
   const ep = computeJournal(fresh, fresh.settings.fees ?? DEFAULT_FEES).episodes.find((e) => e.trade_ids.includes(ids[0]!));
-  if (!ep) throw new ServiceError("partial", "成交已记上,但回读时找不到这笔交易,标注没写:请刷新后在交易记录里补标注");
+  if (!ep) throw new ServiceError("partial", "成交已记上，但回读时找不到这笔交易，标注没写：请刷新后在交易记录里补标注");
   try {
     return { trade_ids: ids, tag: await saveTag(ctx, fresh, ep, tag, now) };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    throw new ServiceError("partial", `成交已记上,标注没写进去(${msg}):请在交易记录里补标注`);
+    throw new ServiceError("partial", `成交已记上，标注没写进去（${msg}）：请在交易记录里补标注`);
   }
 }
 
@@ -351,7 +357,7 @@ function actDeleteTag(ctx: ServiceContext, body: Record<string, unknown>): Promi
 
 /** 改设置:没传的保持原样;传 null = 改回默认(fees: null 四项一起改回;fees 里单项传 null 只改回那一项) */
 async function actSettings(ctx: ServiceContext, body: Record<string, unknown>): Promise<LedgerRecord> {
-  const snap = await ledgerSnapshot(ctx);
+  const snap = await ledgerSnapshot(ctx, ["journal_settings"]);
   const cur = settingsOf(snap.records.journal_settings ?? [], snap.issues.journal_settings ?? []);
   // 现有设置坏了:不在坏数据上合并,只用这次传进来的(VA 同样:完整输入可以修好坏配置)
   const rec: Record<string, unknown> = cur.problem ? {} : { ...(cur.raw ?? {}) };
@@ -381,13 +387,13 @@ async function actSettings(ctx: ServiceContext, body: Record<string, unknown>): 
   }
   if (body.equity_base !== undefined) {
     if (body.equity_base === null) delete rec.equity_base;
-    else if (typeof body.equity_base !== "number" || !Number.isFinite(body.equity_base) || body.equity_base <= 0) bad("账户规模要是大于 0 的数字(元)");
+    else if (typeof body.equity_base !== "number" || !Number.isFinite(body.equity_base) || body.equity_base <= 0) bad("账户规模要是大于 0 的数字（元）");
     else rec.equity_base = body.equity_base;
   }
   const feeBad = feeProblem(rec, { partial: true });
   if (feeBad) bad(feeBad);
   const why = ledgerCheck(ctx, "journal_settings", rec);
-  if (why) bad(`设置写不进去:${why}`);
+  if (why) bad(`设置写不进去：${why}`);
   return ledgerUpsert(ctx, { kind: "journal_settings", record: cur.record_id ? { ...rec, id: cur.record_id } : rec });
 }
 
@@ -402,7 +408,7 @@ const textOf = (body: Record<string, unknown>, key: string, label: string, max: 
   const v = body[key];
   if (v !== undefined && v !== null && typeof v !== "string") bad(`「${label}」要是文字`);
   const t = typeof v === "string" ? v.trim() : "";
-  if (t.length > max) bad(`「${label}」最多 ${max} 字(现在 ${t.length} 字)`);
+  if (t.length > max) bad(`「${label}」最多 ${max} 字（现在 ${t.length} 字）`);
   return t;
 };
 
@@ -421,7 +427,7 @@ async function actModeSave(ctx: ServiceContext, body: Record<string, unknown>, n
   const id = typeof body.card_id === "string" && body.card_id ? body.card_id : null;
   const write = (rec: Record<string, unknown>) => {
     const why = ledgerCheck(ctx, MODE_KIND, rec);
-    if (why) bad(`打法写不进去:${why}`);
+    if (why) bad(`打法写不进去：${why}`);
     return ledgerUpsert(ctx, { kind: MODE_KIND, record: rec });
   };
   if (!id) {
@@ -429,18 +435,18 @@ async function actModeSave(ctx: ServiceContext, body: Record<string, unknown>, n
     const v1: ModeVersion = { version: 1, since: day, changes: "初版", playbook, ...text, saved_at: stamp };
     return { card: await write({ name, playbook, versions: [v1] }), created: true, new_version: false };
   }
-  const snap = await ledgerSnapshot(ctx);
+  const snap = await ledgerSnapshot(ctx, [MODE_KIND]);
   const prev = (snap.records[MODE_KIND] ?? []).find((r) => r.id === id);
-  if (!prev) bad("没找到这条打法,可能已经删了;请刷新后重试");
-  if ((snap.issues[MODE_KIND] ?? []).some((i) => i.id === id)) bad("这条打法不合台账规则(可能在台账页被改过),先在台账页修好再改");
+  if (!prev) bad("没找到这条打法，可能已经删了；请刷新后重试");
+  if ((snap.issues[MODE_KIND] ?? []).some((i) => i.id === id)) bad("这条打法不合台账规则（可能在台账页被改过），先在台账页修好再改");
   const card = cardOf(prev!);
   // 老版本没存打法的,读出来时已用卡片层的打法回填,再比较 —— 否则「没改」会被当成「改了」,每存一次开一个新版本
   const last = card.versions.at(-1) ?? null;
   const changed = modeChanged(last, { ...text, playbook });
   let versions: ModeVersion[];
   if (changed) {
-    versions = [...card.versions, { version: (last?.version ?? 0) + 1, since: addDay(day), changes: changes || "(没写改了什么)", playbook, ...text, saved_at: stamp }];
-    if (versions.length > MODE_VERSIONS_MAX) bad(`一条打法最多 ${MODE_VERSIONS_MAX} 个版本;换了一套打法就新建一条`);
+    versions = [...card.versions, { version: (last?.version ?? 0) + 1, since: addDay(day), changes: changes || "（没写改了什么）", playbook, ...text, saved_at: stamp }];
+    if (versions.length > MODE_VERSIONS_MAX) bad(`一条打法最多 ${MODE_VERSIONS_MAX} 个版本；换了一套打法就新建一条`);
   } else {
     versions = [...card.versions.slice(0, -1), { ...last!, saved_at: stamp }];
   }
@@ -453,7 +459,7 @@ async function actModeDelete(ctx: ServiceContext, body: Record<string, unknown>)
   const id = typeof body.card_id === "string" ? body.card_id : "";
   if (!id) bad("要给出打法的 id");
   const r = await ledgerRemove(ctx, { kind: MODE_KIND, id });
-  if (!r.removed) bad("没找到这条打法,可能已经删了");
+  if (!r.removed) bad("没找到这条打法，可能已经删了");
   return r;
 }
 
@@ -486,5 +492,5 @@ async function journalWrite(ctx: ServiceContext, body: Record<string, unknown>, 
     : a === "settings" ? actSettings(ctx, body)
     : a === "mode_save" ? actModeSave(ctx, body, now)
     : a === "mode_delete" ? actModeDelete(ctx, body)
-    : bad(`不认识的动作 ${JSON.stringify(a)}(只有 tag / manual / record / delete_tag / settings / mode_save / mode_delete)`);
+    : bad(`不认识的动作 ${JSON.stringify(a)}（只有 tag / manual / record / delete_tag / settings / mode_save / mode_delete）`);
 }

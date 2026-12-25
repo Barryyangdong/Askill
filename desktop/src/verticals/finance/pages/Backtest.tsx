@@ -18,6 +18,7 @@ import { ReportHistory } from "@/components/ui/ReportHistory";
 import { JourneyLink } from "../components/JourneyLink";
 import { BacktestCharts } from "@/components/BacktestCharts";
 import { backend, ApiError, friendlyAgentError } from "@/lib/backend";
+import { pollWhileVisible } from "@/lib/pollLoop";
 import { useDraft } from "@/lib/useDraft";
 import { hydrateNotes, loadNotes, type Note } from "@/lib/notes";
 import { appendixMarkdown, parseBacktestView, type BacktestView } from "@/lib/backtestView";
@@ -97,13 +98,13 @@ function BacktestWorkspace() {
     previousJob.current = jobId;
     if (switched) { setMessages([]); setDraft(""); setArchiveError(""); }
     if(!jobId)return;
-    let gone=false;let timer:ReturnType<typeof setTimeout>;
+    let gone=false;
     setRunning(true);setView(null);setResult(null);setLastReport("");
-    const poll=async()=>{
+    const stop=pollWhileVisible(async()=>{
       try{
         const job=await backend.guidedJob(jobId);
-        if(gone)return;
-        if(!job.key.startsWith('guided:backtest:')){setRunning(false);setArchiveError('任务类型不匹配，请从任务中心打开正确任务。');return;}
+        if(gone)return null;
+        if(!job.key.startsWith('guided:backtest:')){setRunning(false);setArchiveError('任务类型不匹配，请从任务中心打开正确任务。');return null;}
         setArchiveError('');
         sessionRef.current=job.key.split(':')[2]!;
         setJobStarted(Date.parse(job.created_at));
@@ -111,7 +112,7 @@ function BacktestWorkspace() {
         const computed=events.find(r=>r.event.type==="guided_data")?.event.value;
         if(computed){setResult(computed);setView(parseBacktestView(computed));}
         setJobPhase([...events].reverse().find(r=>r.event.type==='guided_phase')?.event.phase??'catalog');
-        if(['running','cancelling'].includes(job.status)){timer=setTimeout(poll,1500);return;}
+        if(['running','cancelling'].includes(job.status))return 1500;
         setRunning(false);
         const out=[...events].reverse().find(r=>r.event.type==='guided_result')?.event.reply;
         if(out?.status==='needs_input')setMessages(m=>[...m,{id:id(),role:'agent',content:out.message}]);
@@ -134,12 +135,13 @@ function BacktestWorkspace() {
         }
         else setMessages(m=>[...m,{id:id(),role:'agent',content:job.status==='cancelled'?'本轮已中止，未生成完整报告。':job.error??'任务未完成，请重新发起。'}]);
         if(job.status==='failed'&&out)setArchiveError('结果已保留在任务中心，但归档未完成。');
+        return null;
       }catch(e){
-        if(e instanceof ApiError&&e.status===404){if(!gone){setRunning(false);setArchiveError("任务不存在，请从任务中心重新选择。");}return;}
-        if(!gone){setArchiveError('任务状态暂未更新，后台继续运行。可到任务中心查看。');timer=setTimeout(poll,3000);}
+        if(e instanceof ApiError&&e.status===404){if(!gone){setRunning(false);setArchiveError("任务不存在，请从任务中心重新选择。");}return null;}
+        throw e;
       }
-    };
-    void poll();return()=>{gone=true;clearTimeout(timer);};
+    },1500,{onFail:()=>setArchiveError('任务状态暂未更新，后台继续运行。可到任务中心查看。')});
+    return()=>{gone=true;stop();};
   },[jobId]);
 
   const send = async () => {

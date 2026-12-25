@@ -102,5 +102,5 @@ test("卡片:首屏有说明和目录输入框;目录没填不能预览;放在�
   const settings = src("pages/Settings.tsx");
   assert.ok(settings.indexOf("<VaImportCard />") > settings.indexOf("</details>"), "不藏进「高级运行信息」");
   const records = src("journal/RecordsTab.tsx");
-  assert.match(records, /用过旧版 Vibe AStock\?到<Link to="\/settings"[^>]*>「接入 AI」<\/Link>页最下面的「从旧版导入」/, "交易记录空着时告诉老用户去哪导");
+  assert.match(records, /用过旧版 Vibe AStock？到<Link to="\/settings"[^>]*>「接入 AI」<\/Link>页最下面的「从旧版导入」/, "交易记录空着时告诉老用户去哪导");
 });

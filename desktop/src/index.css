@@ -1054,6 +1054,12 @@ button.status-chip:hover, .status-chip[data-on] { background: hsl(var(--text-1) 
   --seg-on: var(--bg-3);
   --backdrop: rgb(0 0 0 / .55);
 }
+/* 盯盘、复盘的面板（watch/detailGrid.css、review/feed/depth.css、atlas/atlas.css 用）：底面、描边、选中的页签 */
+.workspace-shell, .imm-root:has(.am) {
+  --market-surface: linear-gradient(160deg, hsl(var(--highlight) / .022), transparent 45%);
+  --market-edge: inset 0 1px hsl(var(--highlight) / .023), 0 1px 4px hsl(225 50% 2% / .05);
+  --market-tab: linear-gradient(0deg, hsl(var(--accent) / .115), transparent);
+}
 [data-theme="paper"], [data-theme="light"], [data-theme="tonghuashun"] {
   --seg-on: 220 16% 93%;
   --backdrop: rgb(16 24 40 / .32);

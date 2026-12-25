@@ -38,7 +38,8 @@ export interface KlineView {
   series: KlineSeries;
 }
 
-export type KlineResult = { ok: true; view: KlineView } | { ok: false; error: string };
+/** stale = 本机服务先给上一次算好的、正在后台取新的，过几秒再要一次 */
+export type KlineResult = { ok: true; view: KlineView; stale?: true } | { ok: false; error: string };
 
 const obj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
@@ -70,6 +71,7 @@ export function parseKline(toolResult: unknown): KlineResult {
   if (obj(s.ma)) for (const [k, v] of Object.entries(s.ma)) { const a = numArr(v, n); if (a && /^\d+$/.test(k)) ma[k] = a; }
   return {
     ok: true,
+    ...(toolResult.stale === true ? { stale: true as const } : {}),
     view: {
       symbol: str(r.symbol) ?? "",
       market: str(r.market) ?? "",
@@ -154,6 +156,8 @@ export function klineOption(v: KlineView, p: ChartPalette, extras: KlineOptionEx
   const visible = VISIBLE_BARS[v.period] ?? 120;
   const startValue = Math.max(0, n - visible);
   const axisLabel = { color: p.text, fontSize: 11 };
+  /** 分钟线写「12-25 10:35」，年份在提示框里：刻度字短一点，左边留半个字宽就放得下 */
+  const dateLabel = { ...axisLabel, formatter: (d: string) => (d.length > 10 ? d.slice(5, 16) : d) };
   const maKeys = Object.keys(s.ma).sort((a, b) => Number(a) - Number(b));
   const hasVolume = v.volumeUnit !== null && s.volume.some((x) => x !== null);
   const candles = s.dates.map((_, i) => [s.open[i], s.close[i], s.low[i], s.high[i]].map((x) => x ?? "-"));
@@ -210,19 +214,21 @@ export function klineOption(v: KlineView, p: ChartPalette, extras: KlineOptionEx
       trigger: "axis", axisPointer: { type: "cross" }, formatter: tooltipFormatter,
       backgroundColor: p.tooltipBg, borderColor: p.axis, textStyle: { color: p.tooltipText, fontSize: 12 },
     },
+    // 刻度画在右边；量价两块同一组固定边距（主题默认按各自的刻度字让位，会让量柱和 K 线错开）。
+    // 左边留半个日期的宽度：放不下时图表引擎会把下面那块往里推
     grid: hasVolume
-      ? [{ left: 60, right: 16, top: 28, height: "56%" }, { left: 60, right: 16, top: "72%", height: "14%" }]
-      : [{ left: 60, right: 16, top: 28, bottom: 64 }],
+      ? [{ left: 34, right: 60, top: 28, height: "56%", containLabel: false }, { left: 34, right: 60, top: "72%", height: "14%", containLabel: false }]
+      : [{ left: 34, right: 60, top: 28, bottom: 64, containLabel: false }],
     xAxis: [
       { type: "category", data: s.dates, boundaryGap: true, axisLine: { lineStyle: { color: p.axis } }, axisTick: { show: false },
-        axisLabel: hasVolume ? { show: false } : axisLabel, splitLine: { show: false } },
+        axisLabel: hasVolume ? { show: false } : dateLabel, splitLine: { show: false } },
       ...(hasVolume ? [{ type: "category", gridIndex: 1, data: s.dates, boundaryGap: true, axisLine: { lineStyle: { color: p.axis } },
-        axisTick: { show: false }, axisLabel, splitLine: { show: false } }] : []),
+        axisTick: { show: false }, axisLabel: dateLabel, splitLine: { show: false } }] : []),
     ],
     yAxis: [
-      { type: "value", scale: true, axisLabel: { ...axisLabel, formatter: (x: number) => fmtPrice(x) },
+      { type: "value", position: "right", scale: true, axisLabel: { ...axisLabel, formatter: (x: number) => fmtPrice(x) },
         axisLine: { show: false }, splitLine: { lineStyle: { color: p.grid } } },
-      ...(hasVolume ? [{ type: "value", gridIndex: 1, splitNumber: 2, axisLabel: { ...axisLabel, formatter: (x: number) => fmtVolume(x) },
+      ...(hasVolume ? [{ type: "value", position: "right", gridIndex: 1, splitNumber: 2, axisLabel: { ...axisLabel, formatter: (x: number) => fmtVolume(x) },
         axisLine: { show: false }, splitLine: { lineStyle: { color: p.grid } } }] : []),
     ],
     // 图在页面中间：普通滚轮留给页面滚动，按住 Ctrl 滚轮（触控板双指捏合也是）才缩放，拖动平移。

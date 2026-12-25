@@ -26,13 +26,16 @@ test("分歧按股票、场次、观察点对应，严格不等式、缺单位�
   assert.equal(debateRule("涨跌幅","高于 2.5%"),null);
   assert.equal(debateRule("涨跌幅","≥2.5"),null);
   assert.equal(debateRule("换手率","≤3%"),null);
+  assert.deepEqual(debateRule("收盘价","不低于 44.56 元"),{metric:"price",operator:"gte",value:44.56});
+  assert.deepEqual(debateRule("是否涨停","涨停"),{metric:"limit_up",operator:"gte",value:0});
+  assert.equal(debateRule("是否涨停","未涨停"),null);
   await withRenderer(async r=>{
     const {linkedConditions,DebateObservation}=await r.load("/src/verticals/finance/components/debate/DebateObservation.tsx");
     const r1={symbol:"000001",debate_source:{session:"d1",point:0}};
     assert.deepEqual(linkedConditions([r1,{...r1,symbol:"600519"},{...r1,debate_source:{session:"d2",point:0}},{...r1,debate_source:{session:"d1",point:1}}],"000001","d1",0),[r1]);
     const html=r.html(DebateObservation,{symbol:"000001",session:"d1",point:0,open:true,initial:"公告是否明确",watch:{metric:"资料",threshold:"新增公告",what:"公告是否明确",favors:"neutral",ev:["ev-x"]}});
     assert.match(textOf(html),/方向待确认/);
-    assert.match(textOf(html),/人工复核/);
+    assert.match(textOf(html),/这一条盘中没法自动盯，先记下来，到日子自己回来看/);
     assert.match(html,/新增公告/);
   });
 });
@@ -67,25 +70,5 @@ test("两次报告同名章节的证据编号独立，显示各自原文和出�
     const text=textOf(r.html(DataRow,{d:{field:"x",kind:"changed",base:row,next:{...row,id:"ev-b1",source:"修订公告",value:2}},citations:{base,next}}));
     assert.match(text,/原始公告.*旧论述.*修订公告.*新论述/);
     assert.doesNotMatch(text,/另一条/);
-  });
-});
-
-
-test("复辩读取上一场本股原文与核验，报价跨日可对照，多条新闻不强行配对",async()=>{
-  await withRenderer(async r=>{
-    const {MemoryRouter}=await r.load("react-router-dom");
-    const {DebateReview,matchingEvidence}=await r.load("/src/verticals/finance/components/debate/DebateReview.tsx");
-    const {ledgerQuery}=await r.load("/src/verticals/finance/lib/query/personal.ts");
-    const client=r.queryClient(),symbol="000001";
-    const old={script:"tx_quote",period:"2026-12-10",field:"price",value:"11元"};
-    const current={session:"d2",evidence:{b:{...old,period:"2026-12-11",value:"9元"}}};
-    const meta={verdict:{watch:[{what:"前一场观察",metric:"现价",threshold:"≥ 10 元",favors:"con",ev:["a"]}]},evidence:{a:old}};
-    const note={id:"n1",kind:"多空辩论",title:`多空辩论 · ${symbol}`,ts:1000,content:`## 综合判断\n上次\n<!-- debate-data:${JSON.stringify(meta)} -->\n<!-- run:d1 -->`};
-    const notes=[note,{...note,id:"n2",ts:2000,content:"本场 <!-- run:d2 -->"}];
-    client.setQueryData(ledgerQuery.queryKey,{records:{criterion:[{id:"guard",status:"broken",symbol,debate_source:{session:"d1",point:0}}]}});
-    const body=textOf(r.html(()=>createElement(MemoryRouter,null,createElement(DebateReview,{symbol,current,notes})),{},{client}));
-    assert.match(body,/完成核验 1\/1.*前一场观察.*没兑现.*11元.*9元/);
-    assert.equal(matchingEvidence(old,{a:old,b:old}),undefined);
-    client.clear();
   });
 });

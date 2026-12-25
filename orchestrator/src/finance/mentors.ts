@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { readJsonIfExists,sha256Text } from "../fsutil.ts";
 import { checkLlmShape,ServiceError,type ServiceContext } from "../service.ts";
-import { userStore } from "../user_store.ts";
+import { userStore,type Doc } from "../user_store.ts";
 import { jsonText } from "./mentor_store.ts";
 import { NO_ROUTE,segmentTable,type SegmentRequest,type SegmentRoute } from "../http/segment_table.ts";
 import { lightChatTurn } from "../light_chat.ts";
@@ -17,7 +17,7 @@ import { buildMentorPlaybook } from "./mentor_playbook.ts";
 import { distillMentorPlaybook,packWithLocalPlaybook } from "./mentor_playbook_study.ts";
 import { isHoldingsSnapshot,packEvidenceAtClose } from "./mentor_pack_evidence.ts";
 import { archivePath,archiveRecordSchema,dialogueSchema,registerArchive } from "./mentor_archive_evidence.ts";
-import { importMentorMaterial,listMentorMaterials,mentorMaterialEvidence } from "./mentor_materials.ts";
+import { importMentorMaterial,listMentorMaterials,mentorMaterialEvidence,mentorMaterialIndexes } from "./mentor_materials.ts";
 import { trainingWindow,type TrainingAnswer } from "./mentor_training.ts";
 import { personaSchema } from "./mentor_persona.ts";
 import { hasMentorPersona,listMentorJournal,versionsOf,writeMentorJournal } from "./mentor_journal.ts";
@@ -203,15 +203,16 @@ function loadPack(dir: string, id: string): Pack {
     return {stamp:fileStamp(file)+"|"+evidenceStamp, evidence, evidenceStamp};
   }, () => fs.readFileSync(file,"utf8"));
 }
-/** 本机收录的人物包：文档 `mentor-profiles/<id>.json` */
-async function loadCustomPack(ctx: ServiceContext, id: string): Promise<Pack> {
+/** 本机收录的人物包：文档 `mentor-profiles/<id>.json`；`loaded` = 列表已经一次取好的那份 */
+async function loadCustomPack(ctx: ServiceContext, id: string, loaded?: Doc): Promise<Pack> {
   if (!idPattern.test(id)) invalid("人物编号无效");
-  const doc = await userStore(ctx.dataRoot).docs.get("mentor-profile", id);
+  const doc = loaded ?? await userStore(ctx.dataRoot).docs.get("mentor-profile", id);
   if (!doc) invalid("没有找到该人物资料包");
   return packFrom(`${path.resolve(ctx.dataRoot)}|mentor-profile|${id}`, id, () => ({stamp:String(doc.version), evidenceStamp:""}), () => doc.body);
 }
-async function studyMaterials(ctx: ServiceContext, pack: Pack) {
-  const materials = await mentorMaterialEvidence(ctx, pack.id, new Date().toISOString());
+/** `index`：这位人物的资料索引原文；null = 已经知道没导入过；不给 = 现读 */
+async function studyMaterials(ctx: ServiceContext, pack: Pack, index?: string | null) {
+  const materials = index === null ? [] : await mentorMaterialEvidence(ctx, pack.id, new Date().toISOString(), undefined, index);
   const quotes = pack.quotes.filter(q=>q.origin !== "secondary" && !isHoldingsSnapshot(q.text));
   const seen = new Set(materials.length ? quotes.map(q => JSON.stringify([q.text, q.url])) : []);
   const secondarySources = new Map<string,{title:string;date:string;url:string;text:string}>();
@@ -262,16 +263,16 @@ interface MentorEnv {
   services: MentorServices;
   /** 内置人物包目录 */
   dir: string;
-  card: (p: Pack) => ReturnType<typeof mentorCard>;
+  card: (p: Pack, index?: string | null) => ReturnType<typeof mentorCard>;
 }
 
-async function mentorCard(ctx: ServiceContext, p: Pack) {
-  return {id:p.id, name:p.name, summary:p.summary, version:p.version, caseCount:p.cases.length, quoteCount:(await studyMaterials(ctx,p)).quotes.length,...(p.displayOrder!==undefined && {displayOrder:p.displayOrder}),...(hasMentorPersona(ctx.repoRoot,p.id) && {persona:true})};
+async function mentorCard(ctx: ServiceContext, p: Pack, index?: string | null) {
+  return {id:p.id, name:p.name, summary:p.summary, version:p.version, caseCount:p.cases.length, quoteCount:(await studyMaterials(ctx,p,index)).quotes.length,...(p.displayOrder!==undefined && {displayOrder:p.displayOrder}),...(hasMentorPersona(ctx.repoRoot,p.id) && {persona:true})};
 }
 
 function mentorEnv(ctx: ServiceContext, services: MentorServices): MentorEnv {
   const dir = path.join(ctx.repoRoot, "knowledge", "mentors");
-  return {ctx, services, dir, card: (p) => mentorCard(ctx, p)};
+  return {ctx, services, dir, card: (p, index) => mentorCard(ctx, p, index)};
 }
 
 async function listMentors({ctx, dir, card}: MentorEnv) {
@@ -282,10 +283,13 @@ async function listMentors({ctx, dir, card}: MentorEnv) {
     if (name.endsWith(".json") && idPattern.test(id) && !builtin.includes(id)) builtin.push(id);
   }
   const custom = (await userStore(ctx.dataRoot).docs.list("mentor-profile")).map(d => d.id).filter(id => /^[a-z][a-z0-9_-]*$/.test(id)).sort();
+  // 自建人物包、各人的资料索引各一次取齐，不逐个人物查库
+  const profiles = await userStore(ctx.dataRoot).docs.getMany("mentor-profile", custom);
+  const indexes = await mentorMaterialIndexes(ctx, [...builtin, ...custom]);
   const mentors: Awaited<ReturnType<typeof mentorCard>>[] = [];
   for (const [id, isCustom] of [...builtin.map(id => [id, false] as const), ...custom.map(id => [id, true] as const)]) {
     try {
-      mentors.push(await card(isCustom ? await loadCustomPack(ctx, id) : loadPack(dir, id)));
+      mentors.push(await card(isCustom ? await loadCustomPack(ctx, id, profiles.get(id)) : loadPack(dir, id), indexes.get(id) ?? null));
     } catch (error) {
       if (!(error instanceof ServiceError)) throw error;
     }

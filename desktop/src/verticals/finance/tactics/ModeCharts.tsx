@@ -29,7 +29,9 @@ export function equityOption(curve: readonly ModeCurvePoint[], drawdown: ModeDra
   });
   return {
     animation: false,
-    grid: [{ left: 8, right: 56, top: 18, height: height - 116 }, { left: 8, right: 56, bottom: 26, height: 44 }],
+    // 两块自己定左右边距：主题默认各按自己的刻度字让位，「100.5 万」比「100%」宽，上下就对不上同一天；
+    // 两边也都留半格（boundaryGap）：柱子要占一格宽，线不留的话头尾会各偏出去半格
+    grid: [{ left: 34, right: 60, top: 18, height: height - 116, containLabel: false }, { left: 34, right: 60, bottom: 26, height: 44, containLabel: false }],
     axisPointer: { link: [{ xAxisIndex: "all" }] },
     tooltip: {
       trigger: "axis",
@@ -40,8 +42,8 @@ export function equityOption(curve: readonly ModeCurvePoint[], drawdown: ModeDra
       },
     },
     xAxis: [
-      { type: "category", data: dates, gridIndex: 0, axisLabel: { show: false }, axisTick: { show: false }, boundaryGap: false },
-      { type: "category", data: dates, gridIndex: 1, axisTick: { show: false }, boundaryGap: false, axisLabel: { fontSize: 11 } },
+      { type: "category", data: dates, gridIndex: 0, axisLabel: { show: false }, axisTick: { show: false }, boundaryGap: true },
+      { type: "category", data: dates, gridIndex: 1, axisTick: { show: false }, boundaryGap: true, axisLabel: { fontSize: 11 } },
     ],
     yAxis: [
       { type: "value", gridIndex: 0, position: "right", scale: true, splitNumber: 4, axisTick: { show: false }, axisLabel: { formatter: wan, fontSize: 11 } },

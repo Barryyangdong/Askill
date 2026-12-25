@@ -150,19 +150,19 @@ export type AttributionView = (Off & AttrSkips & { window?: { from: string; to: 
   note: string; window: { from: string; to: string }; gaps: string[];
 });
 
-export type BoardGroup = "首板" | "2板" | "3板及以上" | "炸板" | "没碰涨停" | "非涨停(没分出炸板)" | "没取到";
+export type MoodGroup = "冰点" | "低迷" | "中性" | "活跃" | "高潮" | "没取到";
+export type BoardGroup = "首板" | "2板" | "3板及以上" | "炸板" | "没碰涨停" | "没取到";
+/** 入场那天收盘后的情绪档位、赚钱效应和这只票的板位 */
 export interface EnvRow {
-  key: string; date: string; regime: string | null; score: number | null; money_effect: number | null;
+  key: string; date: string; mood: MoodGroup | null; score: number | null; money_effect: number | null;
   board: BoardGroup | null; boards: number | null; first_seal: string | null;
   /** 炸板次数:涨停的是封住前炸开过几次,炸板的是当天炸了几次 */
   broken_times: number | null;
   industry: string | null;
+  /** 没分组的原因:pending = 收盘数据还没更新;opening = 从期初持仓记起,不知道真实买入日 */
+  why: "pending" | "opening" | null;
 }
-export type EnvView = (Off & { gaps?: string[] }) | {
-  available: true; rows: EnvRow[]; by_regime: Group[]; by_board: Group[];
-  regime_cuts: { low: number | null; high: number | null }; scored_days: number; unsettled_trades: number; scanned: number;
-  days: number; gaps: string[]; note: string; source: string;
-};
+export type EnvView = Off | { available: true; rows: EnvRow[]; by_mood: Group[]; by_board: Group[]; gaps: string[]; note: string };
 
 /* ---------------- 格式 ---------------- */
 
@@ -174,6 +174,8 @@ export const moneySigned = (v: number | null | undefined) => (fin(v) ? `${v > 0 
 /** 股价:最多三位小数(基金、可转债有三位) */
 export const priceText = (v: number | null | undefined) => (fin(v) ? v.toLocaleString("zh-CN", { maximumFractionDigits: 3 }) : "—");
 export const sharesText = (v: number | null | undefined) => (fin(v) ? v.toLocaleString("zh-CN") : "—");
+/** 持有了几个交易日（服务端按沪深交易日数）：当日 / 隔日 / N 个交易日 */
+export const holdText = (days: number): string => (days === 0 ? "当日" : days === 1 ? "隔日" : `${days} 个交易日`);
 /** 已经是百分数的值 → 带符号文本 */
 export const pctSigned = (v: number | null | undefined, digits = 2) => (fin(v) ? `${v > 0 ? "+" : ""}${v.toFixed(digits)}%` : "—");
 /** 0~1 的比率 → 百分比 */
@@ -183,12 +185,12 @@ export const rateDelta = (v: number | null | undefined) => (fin(v) ? `${v > 0 ? 
 /** 红涨绿跌;没有数灰色 */
 export const tone = (v: number | null | undefined) => (!fin(v) ? "text-muted-foreground" : v > 0 ? "text-danger" : v < 0 ? "text-success" : "");
 
-/** 后端句子里的金额:「N 元」和「中位仓位(N)」 */
+/** 后端句子里的金额:「N 元」和「中位仓位（N）」 */
 export function maskJournalText(text: string, on: boolean): string {
   if (!on) return text;
   return text
     .replace(/[-+]?\d[\d,]*(?:\.\d+)?(?=\s*元)/g, MASK)
-    .replace(/(中位仓位\()[-+]?\d[\d,]*(?:\.\d+)?(\))/g, `$1${MASK}$2`);
+    .replace(/(中位仓位（)[-+]?\d[\d,]*(?:\.\d+)?(）)/g, `$1${MASK}$2`);
 }
 
 /** 规矩的值怎么写:百分比类带 %、占比类写成百分数,其余是笔数 / 只数 */
@@ -201,7 +203,7 @@ export function ruleValueText(k: RuleKey, v: number | null | undefined): string 
 
 /** 规矩检查的那句话:隐私模式下单日亏损只说占比,不说元 */
 export function violationText(v: Violation, hide: boolean): string {
-  if (hide && v.rule === "max_loss_per_day_pct") return `${v.date} 当日净亏占账户 ${v.actual}%`;
+  if (hide && v.rule === "max_loss_per_day_pct") return `当日净亏占账户 ${v.actual}%`;
   return maskJournalText(v.detail, hide);
 }
 
@@ -244,14 +246,14 @@ export function fillsPayload(drafts: readonly FillDraft[]): { fills: FillPayload
   for (const [i, d] of drafts.entries()) {
     if (!d.price.trim() && !d.shares.trim() && !d.fee.trim()) continue;
     const at = `第 ${i + 1} 笔成交`;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return { error: `${at}:日期没填` };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return { error: `${at}：日期没填` };
     const price = parseNum(d.price), shares = parseNum(d.shares), fee = parseNum(d.fee);
-    if (!fin(price) || price <= 0) return { error: `${at}:价格要是大于 0 的数` };
-    if (!fin(shares) || shares <= 0 || !Number.isInteger(shares)) return { error: `${at}:股数要是正整数` };
-    if (fee === undefined || (fin(fee) && fee < 0)) return { error: `${at}:费用要是不小于 0 的数(不填就按费率估)` };
+    if (!fin(price) || price <= 0) return { error: `${at}：价格要是大于 0 的数` };
+    if (!fin(shares) || shares <= 0 || !Number.isInteger(shares)) return { error: `${at}：股数要是正整数` };
+    if (fee === undefined || (fin(fee) && fee < 0)) return { error: `${at}：费用要是不小于 0 的数（不填就按费率估）` };
     out.push({ type: d.type, date: d.date, price, shares, ...(fin(fee) ? { fee } : {}) });
   }
-  return out.length ? { fills: out } : { error: "至少要填一笔成交(价格和股数)" };
+  return out.length ? { fills: out } : { error: "至少要填一笔成交（价格和股数）" };
 }
 
 /* ---------------- 图 ---------------- */
@@ -401,7 +403,7 @@ export const LEADER_MIN = 3;
  * 「未标注」「还没卖」「没取到」这类不是一种做法的组不参与。
  */
 export function lossLeaders(dims: readonly { dim: string; groups: readonly Group[] }[], n = 3): LossLeader[] {
-  const skip = new Set(["未标注", "还没卖", "未填明细", "没取到", "环境未覆盖"]);
+  const skip = new Set(["未标注", "还没卖", "未填明细", "没取到"]);
   return dims.flatMap(({ dim, groups }) => groups
     .filter((g) => !skip.has(g.key) && g.scored >= LEADER_MIN && typeof g.avg === "number" && g.avg < 0)
     .map((group) => ({ dim, group })))

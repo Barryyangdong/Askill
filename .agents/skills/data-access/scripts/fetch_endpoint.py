@@ -19,13 +19,14 @@ import importlib
 import io
 import json
 import os
+import re
 import sys
 import traceback
 from typing import Any, Optional
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from common import atomic_write_json, finish, lib_versions, norm_ticker, now_iso, record_error, redact_text, result_skeleton  # noqa: E402
+from common import atomic_write_json, current_code, dump_json, finish, lib_versions, norm_ticker, now_iso, record_error, redact_text, result_skeleton  # noqa: E402
 from sources._http import DataNotAvailable, NotYetPublished, assert_us_ticker, capture, norm_hk  # noqa: E402
 from core.stdio_utf8 import force_utf8_stdio  # noqa: E402
 import shared_throttle  # noqa: E402
@@ -63,7 +64,8 @@ def resolve_symbol(ep: dict, symbol: str) -> tuple[str, str]:
         sym = str(symbol).strip()
         if not sym or sym == "MARKET":
             raise ValueError("该端点需要 --symbol(原样透传)")
-        return sym, ep.get("market", ["CN"])[0]
+        # 腾讯行情、K 线这两个也收股票代码:北交所老代码照样先换(cn6 那一路在 norm_ticker 里换)
+        return current_code(sym) if ep.get("source") == "tencent" else sym, ep.get("market", ["CN"])[0]
     raise ValueError(f"未知 symbol_kind {kind}")
 
 
@@ -84,6 +86,9 @@ def run_request(endpoint: str, symbol_in: str = "MARKET", args_text: str = "{}",
         record_error(res, "input", "symbol", e)
         res["extra"]["fail_kind"] = "bad_params"
         return res
+    if ep["module"] == "legacy":   # 独立脚本:信封由它自己的 run 出,这里只是省掉另起一个进程
+        source_drill.take_blocked()
+        return importlib.import_module(os.path.splitext(ep["function"])[0]).run(symbol, market, out_dir, timeout)
     res = result_skeleton(ep["id"], symbol, market)
     res["extra"]["endpoint"] = {"layer": ep.get("layer"), "source": ep.get("source"), "compliance": ep.get("compliance"), "title": ep.get("title")}
     if not ep.get("enabled", True):
@@ -269,6 +274,8 @@ def main() -> None:
 #   请求:{"id": <任意>, "endpoint": "...", "symbol": "...", "args": {...}, "out_dir": "...", "timeout": 15, "env": {"K": "V"}}
 #   应答:{"id": <同上>, "exit_code": 0|2|3, "envelope": {...}, "stderr": "<本次请求的诊断输出尾部>"}
 #        请求本身坏了(非 JSON 等)或取数器内部异常:{"id": ..., "exit_code": 1, "envelope": null, "error": "..."}
+#   工具请求:{"id": <任意>, "tool": "<仓库里的模块名>", "input": {...}, "env": {...}} —— 调模块的 handle(input),
+#        返回的对象放在应答的 envelope 里(不写文件、不查注册表)。给又小又急的工具用(确定性计算、K 线),省掉每次起进程。
 #   stdin 关闭(EOF)即退出 —— 父进程退出或被杀时管道随之关闭,常驻进程不会变成孤儿一直挂着。
 #
 # 与 argv 模式的等价性:同一个 run_request;信封同样原子写到 <out_dir>/fetch/<endpoint>.json;
@@ -322,6 +329,24 @@ class _RegistryCache:
         return self._reg
 
 
+TOOL_MODULE = re.compile(r"[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)+")
+
+
+def run_tool(module: Any, payload: Any) -> dict:
+    """常驻进程里跑一个工具:模块要有 handle(请求对象) → 对象。模块名来自编排器登记的工具,这里只认仓库里的点分模块名。"""
+    if not isinstance(module, str) or not TOOL_MODULE.fullmatch(module):
+        raise ValueError("tool 要是仓库里的模块名")
+    if REPO_ROOT not in sys.path:
+        sys.path.append(REPO_ROOT)
+    handle = getattr(importlib.import_module(module), "handle", None)
+    if not callable(handle):
+        raise ValueError(f"{module} 没有 handle,不能在常驻进程里跑")
+    res = handle({} if payload is None else payload)
+    if not isinstance(res, dict):
+        raise ValueError(f"{module} 的输出不是对象")
+    return res
+
+
 def handle_request(line: str, registry: _RegistryCache) -> dict:
     """处理一行请求,返回应答对象。任何异常都变成应答,不让常驻进程退出。"""
     req_id: Any = None
@@ -332,6 +357,11 @@ def handle_request(line: str, registry: _RegistryCache) -> dict:
         if not isinstance(req, dict):
             raise ValueError("请求必须是 JSON 对象")
         req_id = req.get("id")
+        if "tool" in req:
+            saved = _apply_env(req.get("env"))
+            with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+                res = run_tool(req["tool"], req.get("input"))
+            return {"id": req_id, "exit_code": 0, "envelope": res, "stderr": redact_text(buf.getvalue()[-STDERR_TAIL:])}
         endpoint = req.get("endpoint")
         if not isinstance(endpoint, str) or not endpoint:
             raise ValueError("请求缺少 endpoint")
@@ -364,7 +394,7 @@ def serve(registry_path: str = REGISTRY_PATH) -> int:
     registry = _RegistryCache(registry_path)
 
     def write(obj: dict) -> None:
-        out.write(json.dumps(obj, ensure_ascii=False, default=str) + "\n")
+        out.write(dump_json(obj, default=str) + "\n")
         out.flush()
 
     write({"ready": True, "protocol": PROTOCOL, "pid": os.getpid()})

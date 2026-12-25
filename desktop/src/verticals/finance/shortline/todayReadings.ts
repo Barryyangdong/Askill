@@ -4,8 +4,9 @@
  * 🔴 持仓不进这里：读数只用全市场家数、昨日涨停股和异动条数，不碰持仓和浮动盈亏。
  */
 import { STAGE_TEXT, type TodayChapterId, type TodayStage } from "./todayBoard.ts";
-import type { IntradayResult, LadderWatchRow, LiveCounts, Snapshot, WatchView } from "./watchTypes.ts";
+import type { IntradayResult, LadderWatchRow, LiveCounts, LiveNameSet, Snapshot, WatchView } from "./watchTypes.ts";
 import { beijingText } from "../../../core/lib/beijingTime.ts";
+import { minuteOf, minuteToPos } from "./watch/replay.ts";
 
 export interface TodayStat { label: string; text: string; tone?: "up" | "down"; title?: string }
 export interface TodayReadout { sentence: string; short: string; stats: TodayStat[] }
@@ -53,11 +54,24 @@ export function ladderCohort(rows: readonly LadderWatchRow[] | undefined): { med
 export interface NowReading {
   /** 全市场涨停 / 炸板 / 跌停 / 最高板 / 1进2 */
   live: LiveCounts | null;
-  /** 全市场家数出自哪：「此刻 14:39」「14:00 快照」，或者为什么还没有 */
+  /** 全市场家数出自哪：「此刻 14:39」「14:00 快照」「14:20 的，正在换新」「停在 14:20，没更新上」，或者为什么还没有 */
   label: string;
+  /** 全市场家数不是此刻的：源站停住了，或者手上只有更早的时点快照。写成一句话时要带上 label */
+  stale: boolean;
   /** 昨日涨停股中位涨幅、红盘占比 */
   median: number | null; up_rate: number | null;
+  /** 炸板、跌停、连板是哪几只：只有「此刻」那份带，时点快照只记家数 */
+  names?: LiveNameSet | null;
+  /** 「此刻」那份取到的时刻（13:49）；用的是时点快照时没有 */
+  at?: string | null;
 }
+
+/** 盘中约 20 秒一取：隔了这么多交易分钟还是同一份，就是后来一直没取到，不能再叫「此刻」 */
+const STUCK_MINUTES = 3;
+const tradingPos = (clock: string) => minuteToPos(minuteOf(clock) ?? 0);
+/** 14:57 起收盘集合竞价，家数停在那一刻不再取，收盘后一两分钟才有收盘的：都只比到 14:57 */
+const stuck = (v: WatchView, at: string): boolean => !["weekend", "pre_open", "auction"].includes(v.phase)
+  && Math.min(tradingPos(v.clock), tradingPos("14:57")) - tradingPos(at) >= STUCK_MINUTES;
 
 /**
  * 此刻读数。全市场家数：盯盘轮询带回的「此刻」盘中情绪（20 秒一取）比最新一张时点快照新就用它，否则用快照；
@@ -70,7 +84,11 @@ export function nowReading(v: WatchView | null, r: IntradayResult | null): NowRe
   const now = ln?.counts && ln.at ? { counts: ln.counts, at: ln.at } : null;
   const useNow = !!now && (!snap?.live || !(Date.parse(now.at) <= Date.parse(snap.captured_at)));
   const live = useNow ? now!.counts : snap?.live ?? null;
-  const label = useNow ? `此刻 ${beijingText(now!.at, "time")}`
+  const nowAt = useNow ? beijingText(now!.at, "time") : "";
+  const stale = !!v && !!live && stuck(v, useNow ? nowAt : snap!.slot);
+  // 隔一阵再打开，先摆上次的、新的正在来：不是没取到
+  const coming = v?.updating === true || ln?.waiting === true;
+  const label = useNow ? (!stale ? `此刻 ${nowAt}` : coming ? `${nowAt} 的，正在换新` : `停在 ${nowAt}，没更新上`)
     : snap?.live ? `${snap.slot} 快照`
     : !v ? "取数中"
     : v.trading_day === false || v.phase === "weekend" ? "今天休市"
@@ -79,21 +97,21 @@ export function nowReading(v: WatchView | null, r: IntradayResult | null): NowRe
   const c = ladderCohort(v?.ladder?.rows);
   const median = c ? c.median : num(snap?.cohort?.median);
   const up_rate = c ? c.up_rate : num(snap?.cohort?.up_rate);
-  return { live, label, median, up_rate };
+  return { live, label, stale, median, up_rate, names: (useNow && ln?.names) || null, at: nowAt || null };
 }
 
-export const TODAY_HERO_RULE = "全市场涨停、炸板、跌停家数和最高板取此刻的盘中情绪（约 20 秒一取；比它新的时点快照优先）；昨日涨停股今天的中位涨幅和红盘比例按逐只实时报价算。盘前写昨日复盘日和验证条件数。";
+export const TODAY_HERO_RULE = "全市场涨停、炸板、跌停家数和最高板取此刻的盘中情绪（东财涨停、炸板、跌停池，不含 ST，约 20 秒一取；比它新的时点快照优先）；昨日涨停股今天的中位涨幅和红盘比例按逐只实时报价算。盘前写昨日复盘日和验证条件数。";
 
 
 const fromSnapshot = (s: Snapshot | null): NowReading | null =>
-  s ? { live: s.live, label: `${s.slot} 快照`, median: num(s.cohort?.median), up_rate: num(s.cohort?.up_rate) } : null;
+  s ? { live: s.live, label: `${s.slot} 快照`, stale: false, median: num(s.cohort?.median), up_rate: num(s.cohort?.up_rate) } : null;
 
 function readingParts(s: NowReading | null, auction = false): { parts: string[]; stats: TodayStat[] } {
   const parts: string[] = [];
   const stats: TodayStat[] = [];
   const live = s?.live;
   if (live && num(live.limit_up) != null) {
-    parts.push(`涨停 ${live.limit_up}${num(live.broken) != null ? `、炸板 ${live.broken}` : ""}${num(live.limit_down) != null ? `、跌停 ${live.limit_down}` : ""}${num(live.highest_board) != null ? `，最高 ${live.highest_board} 板` : ""}`);
+    parts.push(`${s!.stale ? `${s!.label}：` : ""}涨停 ${live.limit_up}${num(live.broken) != null ? `、炸板 ${live.broken}` : ""}${num(live.limit_down) != null ? `、跌停 ${live.limit_down}` : ""}${num(live.highest_board) != null ? `，最高 ${live.highest_board} 板` : ""}`);
     stats.push({ label: "涨停", text: String(live.limit_up), tone: "up" });
     if (num(live.broken_rate) != null) stats.push({ label: "炸板率", text: pct(live.broken_rate) });
   }
@@ -111,7 +129,7 @@ export function todayChapterReadout(id: TodayChapterId, v: WatchView | null, r: 
       const { parts, stats } = readingParts(now);
       if (!parts.length) return EMPTY;
       const from = now.live ? now.label : "昨日涨停股实时报价";
-      return { sentence: `${from}：${parts.join("；")}。`, short: stats[0] ? `涨停 ${stats[0].text}` : from, stats };
+      return { sentence: `${now.stale ? "" : `${from}：`}${parts.join("；")}。`, short: stats[0] ? `涨停 ${stats[0].text}` : from, stats };
     }
     case "close": {
       const close = r?.slots.find(s => s.slot === "15:00");
@@ -121,13 +139,13 @@ export function todayChapterReadout(id: TodayChapterId, v: WatchView | null, r: 
     }
     case "path": {
       const saved = (r?.slots ?? []).filter(s => s.state === "saved");
-      const items = r?.checks.items ?? [];
+      const items = r?.checks?.items ?? [];
       const judged = items.flatMap(it => { const last = [...it.points].reverse().find(p => p.verified != null); return last ? [last.verified] : []; });
       const hit = judged.filter(Boolean).length;
       if (!r) return EMPTY;
       const parts = [saved.length ? `已存 ${saved.length} 个时点快照，最新 ${saved.at(-1)!.slot}` : "还没存到时点快照"];
       if (items.length) parts.push(judged.length ? `验证条件 ${items.length} 条，盘中 ${hit}/${judged.length} 条符合预期方向` : `验证条件 ${items.length} 条，还没有读数`);
-      else parts.push("昨晚没写验证条件");
+      else parts.push(r.checks ? "昨晚没写验证条件" : "验证条件还没读到");
       return { sentence: parts.join("；") + "。", short: saved.length ? `${saved.length} 个时点` : "无快照",
         stats: [{ label: "时点", text: `${saved.length} 个` }, { label: "验证", text: judged.length ? `${hit}/${judged.length}` : `${items.length} 条` }] };
     }
@@ -148,13 +166,13 @@ export function todayChapterReadout(id: TodayChapterId, v: WatchView | null, r: 
     // 「题材与排名」的读数来自另一条轮询（watchBoard.ts 的 boardReadout），由页面接上
     case "themes": case "gate": case "desk": return EMPTY;
     case "yesterday": {
-      const d = v?.ladder?.sample_date ?? r?.checks.set_date;
+      const d = v?.ladder?.sample_date ?? r?.checks?.set_date;
       if (!d) return EMPTY;
       return { sentence: `前一个交易日是 ${d}${v?.ladder ? `，涨停 ${v.ladder.rows.length} 只，最高 ${v.ladder.highest} 板` : ""}。`, short: d.slice(5),
         stats: v?.ladder ? [{ label: "昨涨停", text: `${v.ladder.rows.length} 只`, tone: "up" }, { label: "最高", text: `${v.ladder.highest} 板` }] : [] };
     }
     case "plan": {
-      if (!r) return EMPTY;
+      if (!r?.checks) return EMPTY;
       const n = r.checks.items.length;
       return { sentence: n ? `昨晚写了 ${n} 条验证条件，盘中按时点对照。` : "昨晚没写验证条件。", short: `${n} 条`, stats: [{ label: "条件", text: `${n} 条` }] };
     }
@@ -177,7 +195,7 @@ export function todayConclusion(stage: TodayStage, v: WatchView | null, r: Intra
   else if (stage === "pre") {
     const d = todayChapterReadout("yesterday", v, r);
     if (d.short) parts.push(`前一个交易日 ${v?.ladder?.sample_date ?? d.short}`);
-    if (r) parts.push(r.checks.items.length ? `待验证 ${r.checks.items.length} 条` : "昨晚没写验证条件");
+    if (r?.checks) parts.push(r.checks.items.length ? `待验证 ${r.checks.items.length} 条` : "昨晚没写验证条件");
   }
   const median = now?.median ?? null;
   return { parts, mood: median == null ? null : median > 0 ? "hot" : median < 0 ? "cold" : null };

@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import type { PageResult } from "@/lib/backend";
 import type { GlobalIndex } from "@/lib/api";
 import { aboveMa, blockOf, yiText, type Margin, type Trend, type Valuation } from "@/lib/marketReview";
@@ -9,7 +9,7 @@ import { Panel } from "@/components/ui/Panel";
 import { usePalette } from "@/components/ui/chartPalette";
 import { cn } from "@/lib/utils";
 import { BlockHead, Pending, Stat, fmt, pctColor, pctText, signedYi } from "./common";
-import { beijingText } from "../../../../core/lib/beijingTime.ts";
+import { beijingText, beijingToday } from "../../../../core/lib/beijingTime.ts";
 
 /** 指数站上均线的个数「3/4」 */
 export function aboveCount(idx: Trend["indices"], key: "ma20" | "ma60" | "ma250"): string {
@@ -28,6 +28,10 @@ export function BackgroundCharts({ page, trend: T, margin: M, valuation: V, done
   const show = (part: BackgroundPart) => !only || only === part;
   const palette = usePalette();
   const idx = T?.indices ?? [];
+  const reviewDay = page?.context.review_date ?? null;
+  /** 数据日早于复盘日时写成 MM-DD；同一天为空串 */
+  const behind = (date: string | null | undefined) => (reviewDay && date && date < reviewDay ? date.slice(5) : "");
+  const amountLag = behind(T?.amountDate), marginLag = behind(M?.date), valuationLag = behind(V?.date ?? V?.y10Date);
   const amountOption = useMemo(() => T && T.amounts.length ? {
     grid: { left: 4, right: 4, top: 15, bottom: 3, containLabel:true },
     tooltip: { trigger: "axis", valueFormatter: (v: unknown) => `${fmt(Number(v), 0)} 亿` },
@@ -61,9 +65,9 @@ export function BackgroundCharts({ page, trend: T, margin: M, valuation: V, done
         {!amountOption || !T ? <Pending page={page} id="trend" done={done} skeleton="chart" /> : <><ReviewPlot option={amountOption} label="两市成交额" height={122} dates={T.amounts.map(d=>d.date)}
           read={i=><span>成交 <b>{yiText(T.amounts[i]!.total)}</b>{T.partial && i===T.amounts.length-1 && " · 盘中"}</span>} />
           <div className="metric-strip rv-macro">
-            <Stat k={T.partial?"盘中累计":"最新成交"} v={yiText(T.lastAmount)} />
-            <Stat k="20 日均" v={<span className="text-warn">{yiText(T.ma20)}</span>} />
-            <Stat k="60 日均" v={yiText(T.ma60)} />
+            <Stat k={T.partial ? "盘中累计" : amountLag ? `${amountLag} 成交` : "最新成交"} v={yiText(T.lastAmount)} />
+            <Stat k={amountLag ? `20 日均（截至 ${amountLag}）` : "20 日均"} v={<span className="text-warn">{yiText(T.ma20)}</span>} />
+            <Stat k={amountLag ? `60 日均（截至 ${amountLag}）` : "60 日均"} v={yiText(T.ma60)} />
           </div>
         </>}
       </Panel>
@@ -71,7 +75,7 @@ export function BackgroundCharts({ page, trend: T, margin: M, valuation: V, done
   const marginPanel = show("margin") && (
       <Panel>
         <BlockHead title="两融余额（亿元）" page={page} id="margin" date={M?.date ?? null}
-          extra={<span className="text-caption text-3">T 日数据 T+1 发布</span>} />
+          note={marginLag ? `两融 T+1 公布，这里是 ${marginLag} 的` : undefined} />
         {!marginOption || !M ? <Pending page={page} id="margin" done={indicatorsDone} skeleton="chart" /> : <>
           <ReviewPlot option={marginOption} label="两融余额" height={122} dates={M.series.map(d=>d.date)}
             read={i=><span>余额 <b>{yiText(M.series[i]!.balance)}</b></span>} />
@@ -119,7 +123,8 @@ export function BackgroundCharts({ page, trend: T, margin: M, valuation: V, done
     {only ? <>{amountPanel}{marginPanel}</> : <div className="mb-2 grid gap-2 lg:grid-cols-2">{amountPanel}{marginPanel}</div>}
 
     {show("valuation") && <Panel className="mb-2">
-      <BlockHead title="沪深300 估值与国债收益率" page={page} id="valuation" date={V?.date ?? V?.y10Date ?? null} />
+      <BlockHead title="沪深300 估值与国债收益率" page={page} id="valuation" date={V?.date ?? V?.y10Date ?? null}
+        note={valuationLag ? `估值和国债各按自己的日子公布，这里是 ${valuationLag} 的` : undefined} />
       {!V ? <Pending page={page} id={blockOf(page, "valuation") ? "valuation" : "bond"} done={indicatorsDone} skeleton="metric" /> : <>
         <div className="metric-strip rv-macro">
           <Stat k="市盈率" v={V.pe != null ? `${V.pe} 倍` : "—"} sub={`计算用股本口径 ${V.peCalc ?? "—"} 倍`} />
@@ -133,10 +138,18 @@ export function BackgroundCharts({ page, trend: T, margin: M, valuation: V, done
   </>;
 }
 
-/** 全球市场快照（只在实时快照页取；复盘日没有收盘归档） */
-export function GlobalSnapshot({ standalone, indices, error, done }: { standalone: boolean; indices: GlobalIndex[]; error: string | null; done: boolean }) {
-  if (!standalone) return <p className="text-caption text-3">全球指数暂无该复盘日的收盘归档。</p>;
-  return <Panel title="全球市场快照" meta="腾讯行情快照 · 取数时刻见各指数" className="mb-2" dense>
+/**
+ * 全球市场快照。来源只有此刻的报价、不能按日期取：看最近那个复盘日时才取（滚到这一块再发请求），写明取于几点；
+ * 更早的日子没有存过，如实说，不拿今天的数顶。
+ */
+export function GlobalSnapshot({ latest, indices, error, done, onDemand }: {
+  latest: boolean; indices: GlobalIndex[]; error: string | null; done: boolean; onDemand?: () => void;
+}) {
+  useEffect(() => { if (latest) onDemand?.(); }, [latest, onDemand]);
+  const at = indices.map(g => g.fetched_at).filter((x): x is string => Boolean(x)).sort().at(-1);
+  const meta = at ? `腾讯行情 · 取于 ${beijingText(at, beijingText(at, "date") === beijingToday() ? "time" : "md-time")}` : "腾讯行情";
+  if (!latest) return <Panel title="全球市场快照" className="mb-2"><p className="text-caption text-3">海外指数只有最近一天的，这一天没有存。</p></Panel>;
+  return <Panel title="全球市场快照" meta={meta} className="mb-2" dense>
     {indices.length === 0
       ? <div className="p-3">{error ? <DataState error={error} errorTitle="全球指数没取到" /> : done ? <DataState status="empty" emptyText="全球指数未取得可用数据，不代表市场没有变化。" /> : <DataState loading skeleton="metric" />}</div>
       : <div className="metric-strip">

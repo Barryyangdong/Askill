@@ -127,7 +127,10 @@ def test_probe_cutoff_and_short_history_preserve_existing_snapshot(tmp_path, mon
     panel.rederive(root=tmp_path)
     cutoff = days[4]["date"]
     rows = mode_probe.probe(cutoff)
-    assert {r["period"] for r in rows} == {"default", "3m", "24m", "2024", "fee", "stress"}
+    assert {r["period"] for r in rows} == {"default", "3m", "24m", "2024", "stress"}
+    # 示例和新建模式用同一档佣金；压力档只把滑点加倍
+    assert {r["commission_bps"] for r in rows} == {2.5}
+    assert {r["slippage_pct"] for r in rows if r["period"] == "stress"} == {0.2}
     assert all(r["end"] == cutoff and r["trading_days"] == 5 for r in rows)
     with pytest.raises(report.Refused):
         mode_probe.probe(cutoff, write_history=True)

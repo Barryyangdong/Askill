@@ -140,7 +140,7 @@ test("还等着补的日子不算齐(免得带缺口的结果永久进仓);连�
     await backfillDays(ctx, ["2026-09-04", "2026-09-03", "2026-09-02", "2026-09-01"], sig(), { windowOpen: () => true, pauseMs: 0, now: () => NOW });
     let r = await shortlineHistory(ctx, { date: "2026-10-09", days: "6" }, sig(), NOW);
     assert.equal(r.complete, false, "09-01、09-02 还会再试");
-    assert.match(r.series[0]!.note, /9 月 3 日以前的数据源站已不提供/, "开头那段写明从哪天起有数");
+    assert.match(r.series[0]!.note, /9 月 3 日以前的数据已经取不到了/, "开头那段写明从哪天起有数");
     for (let i = 1; i < MAX_ATTEMPTS; i++) await backfillDays(ctx, daysToBackfill(ctx, K, "2026-10-10"), sig(), { windowOpen: () => true, pauseMs: 0, now: () => NOW });
     const st = loadHistoryBackfillState(ctx.dataRoot);
     assert.deepEqual(Object.keys(st.unavailable).sort(), ["2026-09-01", "2026-09-02"]);

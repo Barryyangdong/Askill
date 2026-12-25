@@ -4,6 +4,7 @@ import { StockLink } from "@/components/StockLink";
 import { finite, hhmm, rate, signed, tierOrder, yi } from "@/shortline/format";
 import type { TodayPanels } from "@/shortline/TodayTab";
 import type { LadderLevel, ThemeNode } from "@/shortline/types";
+import { sectorName } from "@/shortline/sectorName";
 import { InfoTip } from "../blocks/InfoTip";
 
 function Box({ icon: Icon, title, note, children, aside, area }: {
@@ -74,7 +75,7 @@ export function MarketSignals({panels,levels,selected,day}:{panels:TodayPanels;l
           style={{backgroundColor: v[name] ? "hsl(var("+(i<2?"--up":"--down")+") / "+(.10+.50*v[name]/v.合计)+")":undefined}}>{v[name]??"—"}</span>)}</div>)}
       </div> : <Blank state={f.state} reason={fb?.reason}/>}
     </Box>
-    <Box title="晋级路径" icon={ListFilter} area="rates" aside={promo?.available && promo.overall && "整体 "+rate(promo.overall.rate)}>
+    <Box title="晋级路径" icon={ListFilter} area="rates" aside={promo?.available && promo.overall && "整体 "+(promo.overall.base!=null?promo.overall.promoted+" / "+promo.overall.base+" · ":"")+rate(promo.overall.rate)}>
       {tiers.length ? <div className="ms-rates">{tiers.map(([label,t])=><div key={label}>
         <b>{label}</b><span>{t.promoted} / {t.base}</span><strong>{rate(t.rate)}</strong>
         {t.rate!=null && <i><i style={{width:t.rate*100+"%"}}/></i>}
@@ -91,7 +92,7 @@ export function MarketSignals({panels,levels,selected,day}:{panels:TodayPanels;l
     </Box>
     <Box title="弱势样本" icon={ChartSpline} area="loss" aside={fb?.partial?"昨日强势 · 样本不全":"昨日强势 · 今日跌幅"}>
       {weakest.length ? weakest.map(s=><div className="ms-fund-row" key={s.code} data-hit={members.has(s.code)||undefined}>
-        <StockLink name={s.name} code={s.code} meta={{date:day}}/><span>{s.prev_tier}</span><span>{s.sector||"—"}</span><b className="text-down">{signed(s.ret)}</b>
+        <StockLink name={s.name} code={s.code} meta={{date:day}}/><span>{s.prev_tier}</span><span>{sectorName(s.sector)||"—"}</span><b className="text-down">{signed(s.ret)}</b>
       </div>): <Blank state={f.state} reason={fb?.available && fb.details?.length?"已取样本中无下跌股":fb?.reason}/>}
     </Box>
   </>;

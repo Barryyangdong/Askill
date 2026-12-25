@@ -15,7 +15,7 @@ import { fetchEndpoint, type FetchResult, type ServiceContext } from "../../serv
 import { BOARD_RULES, KLINE_COUNT, boardOf, critRatio, klineBars, proximity, type Bar, type Board, type Proximity } from "../abnormal.ts";
 import { readRawDoc } from "../candidates.ts";
 import { SCHEDULE_TZ, failedNote, pool, rowsOf } from "../schedule.ts";
-import { calendarFromEnvelope } from "../session.ts";
+import { fetchTodayCalendar } from "./intraday.ts";
 
 export const PREMARKET_AT = "09:05";
 /** 过了这个时刻才补跑的不发 */
@@ -235,9 +235,8 @@ export async function shortlinePremarket(j: JobContext, deps: PremarketDeps = {}
       return { envelope: { status: "failed", reason: e instanceof Error ? e.message.slice(0, 80) : "没取到" }, out_dir: "" };
     });
 
-  // 前一交易日:日历端点要一个主体,只用来定位市场(与门判定同一个写法)
-  const cal = await get("fetch_trade_calendar", { symbol: "300308" });
-  const facts = usable(cal.envelope) ? calendarFromEnvelope(cal.envelope as never) : null;
+  // 前一交易日:全站共用的当天日历(与门判定同一份)
+  const facts = await fetchTodayCalendar(j.ctx, j.day, fetch, j.signal);
   // 今天是交易日:日历的「最近交易日」就是今天,前一交易日是 previous;周末手动运行时最近交易日(周五)就是要的那天
   const prev = !facts ? null : facts.last_trading_day < j.day ? facts.last_trading_day : facts.previous_trading_day < j.day ? facts.previous_trading_day : null;
 

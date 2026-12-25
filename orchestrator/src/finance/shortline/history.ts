@@ -22,7 +22,9 @@ import { ServiceError, type FetchResult, type ServiceContext } from "../../servi
 import { klineBars } from "../abnormal.ts";
 import { backfillGaveUp, backfillPending, historyBackfillStatePath, loadHistoryBackfillState } from "./backfill_state.ts";
 import { dayFetch, daySnapshot, noteClock, noteFile, settledRow } from "./day_inputs.ts";
+import { handFetch, isFetching } from "../hand_fetch.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
+import { indexDays } from "./index_days.ts";
 import { settledMaxAge } from "./settle_clock.ts";
 
 export type ReadingKind = "count" | "rate" | "pct";
@@ -249,6 +251,8 @@ export function thsPoolsNote(envelope: unknown): string | null {
  * 现在：往日现问没拿到，记进 shortline/source-miss.json（API 和后台进程都看得到），
  * PAST_MISS_MS 内页面再要这天只读缓存，没有就是没有、照常写「没取到」。
  * 后台补数（ctx.fetchTimeoutFloorMs）对近三周的日子不看这份记录、照样去问：问到了就把记录清掉，页面下次就有了。
+ *
+ * 页面在等的请求不现问（hand_fetch.ts）：手上没有的那天抛「正在取」，后台问到（或确认没有）以后页面再取就有。
  */
 export const PAST_MISS_MS = 12 * 3_600_000;
 /**
@@ -281,6 +285,14 @@ function writeMiss(ctx: Pick<ServiceContext, "dataRoot">, key: string, at: numbe
   try { fs.mkdirSync(path.dirname(missFile(ctx)), { recursive: true }); atomicWrite(missFile(ctx), JSON.stringify(all)); } catch { /* 记不下来：下次照旧现问 */ }
 }
 
+/** 最近没拿到的原因(只在本进程内存里):接着再打开时照实写,不笼统说成「超过保留期」 */
+const missReasons = new Map<string, string>();
+function noteMiss(key: string, reason: string): void {
+  missReasons.delete(key);
+  missReasons.set(key, reason);
+  if (missReasons.size > 500) missReasons.delete(missReasons.keys().next().value!);
+}
+
 export async function fetchPastDay(
   ctx: ServiceContext, endpoint: string, day: string, consistency: ReturnType<typeof consistencyFor>, signal: AbortSignal, now: Date = new Date(),
 ): Promise<FetchResult> {
@@ -300,14 +312,26 @@ export async function fetchPastDay(
     return d >= day && d < floor && t - at < OLD_MISS_MS;
   });
   const how = gone || (missed !== undefined && t - missed < PAST_MISS_MS) ? { mode: "cache_only" as const } : consistency;
-  try {
-    const r = await dayFetch(ctx, { endpoint, args: { date: day }, consistency: how, signal });
-    if (past && how === consistency) writeMiss(ctx, key, r.envelope.status === "failed" ? t : null, t);
-    return r;
-  } catch (e) {
-    if (past && how === consistency && !signal.aborted) writeMiss(ctx, key, t, t);
-    throw e;
+  const req = { endpoint, args: { date: day }, consistency: how };
+  if (how !== consistency) {
+    try { return await dayFetch(ctx, { ...req, signal }); }
+    catch (e) {
+      const reason = e instanceof ServiceError && e.code === "no_snapshot" ? missReasons.get(key) : undefined;
+      throw reason ? new ServiceError("source_miss", reason) : e;
+    }
   }
+  const ask = async (stop?: AbortSignal) => {
+    try {
+      const r = await dayFetch(ctx, { ...req, ...(stop ? { signal: stop } : {}) });
+      const failed = r.envelope.status === "failed";
+      if (past) { writeMiss(ctx, key, failed ? t : null, t); if (failed) noteMiss(key, failedNote(r.envelope) || "没取到"); }
+      return r;
+    } catch (e) {
+      if (past && !stop?.aborted) { writeMiss(ctx, key, t, t); noteMiss(key, noteOf(e)); }
+      throw e;
+    }
+  };
+  return handFetch(ctx, req, { direct: () => ask(signal), run: () => ask() });
 }
 
 export const noteOf = (e: unknown) => e instanceof ServiceError && e.code === "no_snapshot" ? "超过东财保留期,当时也没缓存" : e instanceof Error ? e.message.slice(0, 60) : "没取到";
@@ -317,22 +341,27 @@ export const noteOf = (e: unknown) => e instanceof ServiceError && e.code === "n
  * (那天是不是交易日由各端点判,不是就取不到并说明)。日 K 取不到时只有那天,gap 说明。
  */
 export async function tradeWindow(ctx: ServiceContext, date: string, days: number, signal: AbortSignal): Promise<{ window: string[]; gap: string | null; targetPresent: boolean }> {
-  let before: string[] = [];
-  let targetPresent = false;
-  // 先复用工作台的指数快照；不足以回放所选区间时按目标日取历史窗口。
-  const start = new Date(Date.parse(date + "T00:00:00Z") - (days * 2 + 21) * 86400_000).toISOString().slice(0,10);
-  for (const args of [{count:100}, {start,end:date}] as Record<string,unknown>[]) {
+  // 后台常备的交易日清单(index_days.ts):近两年半的窗口都从这里出,不去问源站
+  const known = await indexDays(ctx, date, signal);
+  let before = known.filter(d => d < date);
+  let targetPresent = known.includes(date);
+  let fetching = false;
+  // 清单盖不住的老日子(或清单没取到):按目标日取历史窗口
+  if (before.length < days - 1 || !known.length) {
+    const start = new Date(Date.parse(date + "T00:00:00Z") - (days * 2 + 21) * 86400_000).toISOString().slice(0,10);
+    const req = {endpoint:"tx_kline",symbol:"sh000002",args:{start,end:date},consistency:{mode:"prefer_cache" as const,max_age_ms:settledMaxAge(new Date(),KLINE_MAX_AGE_MS,ctx.dataRoot)},signal};
     try {
-      const k = await dayFetch(ctx, {endpoint:"tx_kline",symbol:"sh000002",args,consistency:{mode:"prefer_cache",max_age_ms:settledMaxAge(new Date(),KLINE_MAX_AGE_MS,ctx.dataRoot)},signal}, "kline");
+      const k = await handFetch(ctx, req, { direct: () => dayFetch(ctx, req, "kline") });
       const dates = klineBars(ctx,k.envelope,k.out_dir).map(b => b.date);
       before = [...new Set([...before,...dates.filter(d => d < date)])].sort();
       targetPresent ||= dates.includes(date);
-      if (before.length >= days - 1 && (targetPresent || dates.some(d => d > date))) break;
     } catch (error) {
       if (signal.aborted) throw error;
+      fetching = isFetching(error);
     }
   }
-  return { window: [...(days > 1 ? before.slice(1-days) : []), date], gap: before.length || targetPresent && days === 1 ? null : "上证A股指数日 K 没取到,列不出之前的交易日,只看这一天", targetPresent };
+  return { window: [...(days > 1 ? before.slice(1-days) : []), date], gap: before.length || targetPresent && days === 1 ? null
+    : fetching ? "正在取这段时间的交易日清单,取到就补上,先看这一天" : "上证A股指数日 K 没取到,列不出之前的交易日,只看这一天", targetPresent };
 }
 
 export async function shortlineLimitTrend(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal, now = new Date()) {
@@ -340,8 +369,9 @@ export async function shortlineLimitTrend(ctx: ServiceContext, query: Record<str
   const clock = localClock(now, SCHEDULE_TZ);
   if (!validDate(date) || date > clock.day) throw new ServiceError("bad_query", "请指定有效的复盘日期。");
   if (query.refresh !== undefined && query.refresh !== "1") throw new ServiceError("bad_query", "refresh 只能是 1");
-  const { window, targetPresent } = await tradeWindow(ctx, date, 15, signal);
-  if (!targetPresent) return { date, series: [] };
+  const { window, targetPresent, gap } = await tradeWindow(ctx, date, 15, signal);
+  if (!targetPresent) return { date, series: [], ...(gap ? { gaps: [gap] } : {}) };
+  const fetching: string[] = [], failed = new Map<string, string[]>();
   const oldest = retentionFloor(now);
   const series = await pool(window, CONCURRENCY, async day => {
     const missing = { date: day, up: null, down: null };
@@ -365,16 +395,20 @@ export async function shortlineLimitTrend(ctx: ServiceContext, query: Record<str
     const refresh = query.refresh === "1" && day === date;
     if (cached && !refresh) return cached;
     if (day < oldest) return cached || missing;
+    const direct = () => dayFetch(ctx, { endpoint, args, consistency: { mode: "fresh" }, signal });
     try {
       // An intraday cache entry cannot be used as the daily closing count.
-      const result = await dayFetch(ctx, { endpoint, args, consistency: { mode: "fresh" }, signal });
+      const result = refresh ? await direct() : await handFetch(ctx, { endpoint, args, signal }, { direct, accept: (r) => parse(r) !== null });
       return parse(result) ?? cached ?? missing;
     } catch (error) {
       if (signal.aborted) throw error;
+      if (isFetching(error)) fetching.push(day);
+      else if (!cached) { const why = noteOf(error); failed.set(why, [...(failed.get(why) ?? []), day]); }
       return cached || missing;
     }
   });
-  return { date, series };
+  const gaps = [fetchingNote(fetching, "涨跌停家数"), ...[...failed].map(([why, days]) => `${days.length} 个交易日的涨跌停家数没取到(${why})`)].filter(Boolean);
+  return { date, series, ...(gaps.length ? { gaps } : {}) };
 }
 
 /**
@@ -389,6 +423,7 @@ export async function dailySeries(ctx: ServiceContext, date: string, days: numbe
 
   const state = loadHistoryBackfillState(ctx.dataRoot);
   noteFile(historyBackfillStatePath(ctx.dataRoot));
+  const fetching = new Set<string>();
   const series = await pool(window, CONCURRENCY, async (d): Promise<DayRow> => {
     const fresh = refresh && d === date;
     // 那天定稿的快照算出的那一行已经存着(往日读存档,和下面取快照再算逐字段一样):直接用,推算的那份也不用看(东财原生有就只用东财的)
@@ -402,26 +437,32 @@ export async function dailySeries(ctx: ServiceContext, date: string, days: numbe
       native = rowOf(d, r);
     } catch (e) {
       if (signal.aborted) throw e;
+      if (isFetching(e)) fetching.add(d);
       native = { date: d, values: valuesOf(null), status: "missing", settled: null, note: noteOf(e), cached: false, fetched_at: null };
     }
     if (native.status !== "missing" || !estimated) return native;
     const row = rowOf(d, estimated);
+    if (row.status !== "missing") fetching.delete(d);
     return row.status === "missing" ? native : { ...row, origin: "tdx", note: ["通达信盘后包推算", row.note].filter(Boolean).join(";") };
   });
 
-  // 窗口开头连着取不到、又都在保留期以外的那一段:写明从哪天起有数(「X 月 X 日以前的数据源站已不提供」),不让页面看成 0
-  const head = leadingUnreachable(window, new Set(series.filter((s) => s.status === "missing").map((s) => s.date)), oldest);
+  // 窗口开头连着取不到、又都在保留期以外的那一段:写明从哪天起有数(「X 月 X 日以前的数据已经取不到了」),不让页面看成 0。
+  // 这句话原样上页面:不带「源站」「缓存」这类内部词,这段补不回来,也不写成「稍后会重试」。
+  const head = leadingUnreachable(window, new Set(series.filter((s) => s.status === "missing" && !fetching.has(s.date)).map((s) => s.date)), oldest);
   const lead = head?.count ?? 0;
-  const sinceNote = head ? `${monthDay(head.since)}以前的数据源站已不提供,本机当时也没存下` : "";
+  const sinceNote = head ? `${monthDay(head.since)}以前的数据已经取不到了,当时也没存下` : "";
   for (let i = 0; i < lead; i++) series[i] = { ...series[i]!, note: sinceNote };
-  if (lead) gaps.push(`${sinceNote}:窗口里最早的 ${lead} 个交易日没有读数,不进统计`);
-  const older = series.slice(lead).filter((s) => s.status === "missing" && s.date !== date).length;
-  if (older) gaps.push(`${older} 个交易日没取到读数(东财这几张池只留最近 20 多天,更早又没缓存过的日子取不到),不进统计`);
+  if (lead) gaps.push(`${sinceNote}:窗口里最早的 ${lead} 个交易日不算在内`);
+  const older = series.slice(lead).filter((s) => s.status === "missing" && s.date !== date && !fetching.has(s.date)).length;
+  if (older) gaps.push(`${older} 个交易日没取到读数(东财这几张池只留最近 20 多天,当时没存下的补不回来),不算在内`);
+  const waiting = fetchingNote([...fetching].filter((d) => d !== date), "读数");
+  if (waiting) gaps.push(waiting);
   const target = series[series.length - 1]!;
-  if (target.status === "missing") gaps.unshift(`${date} 的读数没取到${target.note ? `(${target.note})` : ""}`);
+  if (fetching.has(date)) gaps.unshift(`${date} 的读数正在取,取到就补上`);
+  else if (target.status === "missing") gaps.unshift(`${date} 的读数没取到${target.note ? `(${target.note})` : ""}`);
   const missing = series.filter((s) => s.status === "missing").map((s) => s.date);
   // 齐了 = 缺的都是补不回来的：保留期以外、或补数确认过东财不给也推算不出来（名义保留期里也有这种日子）
-  return { series, gaps, complete: !gap && missing.every((d) => (d < oldest || backfillGaveUp(state, d)) && !backfillPending(state, d)) };
+  return { series, gaps, complete: !gap && !fetching.size && missing.every((d) => (d < oldest || backfillGaveUp(state, d)) && !backfillPending(state, d)) };
 }
 
 /** 一份 cn_shortline_daily(或补数那份)的取数结果 → 一行。失败 / 一项都没有就是 missing */
@@ -449,12 +490,19 @@ export function readEstimated(ctx: Pick<ServiceContext, "dataRoot">, d: string):
 
 /**
  * 窗口(升序)开头连着缺、又都早于保留期的那一段:有几天、从哪天起有数。没有这样一段(或整个窗口都缺)给 null。
- * 情绪历史、涨停样本、结构变化都用它写「X 月 X 日以前的数据源站已不提供」,不让页面把那段看成 0。
+ * 情绪历史、涨停样本、结构变化都用它写「X 月 X 日以前的数据已经取不到了」,不让页面把那段看成 0。
  */
 export function leadingUnreachable(window: string[], missing: Set<string>, oldest: string): { count: number; since: string } | null {
   const first = window.findIndex((d) => !missing.has(d));
   if (first <= 0 || !window.slice(0, first).every((d) => d < oldest)) return null;
   return { count: first, since: window[first]! };
+}
+
+/** 窗口里后台正在补的那几天,写明是哪几天;没有就是空串 */
+export function fetchingNote(days: string[], what: string): string {
+  if (!days.length) return "";
+  const sorted = [...days].sort();
+  return `${sorted.length} 个交易日的${what}正在补(${sorted.slice(0, 5).map(monthDay).join("、")}${sorted.length > 5 ? " 等" : ""}),补完就有`;
 }
 
 /** 2026-09-11 → 9 月 11 日 */

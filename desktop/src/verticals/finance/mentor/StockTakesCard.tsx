@@ -1,7 +1,7 @@
 // 个股页、个股抽屉里的「游资怎么看」：已有的看法每人一句，点开去这只票的看法页（请人来看一次一位）。
 import { Link } from 'react-router-dom';
 import { hasDossier } from '@/stock/Dossier';
-import { mentorHallQuery } from '@/lib/query/shared';
+import { useMentorHall } from '@/lib/query/shared';
 import { useRead } from '@/lib/query/useRead';
 import { tableHref, worldApi } from '@/lib/mentorWorld';
 import { AppetiteMark, Avatar, tone } from './parts';
@@ -9,7 +9,7 @@ import { stockKey } from './Table';
 
 export function StockTakesCard({ symbol, onLeave }: { symbol: string; onLeave?: () => void }) {
   const on = hasDossier(symbol);
-  const hall = useRead(mentorHallQuery.queryKey, signal => worldApi.hall(signal), { staleTime: mentorHallQuery.staleTime, enabled: on });
+  const hall = useMentorHall({ enabled: on });
   const read = useRead(stockKey(symbol), signal => worldApi.stock(symbol, signal), { enabled: on });
   if (!on) return null;
   const takes = (read.data?.takes ?? []).flatMap(t => { const m = hall.data?.mentors.find(x => x.id === t.mentorId); return m ? [{ t, m }] : []; }).slice(0, 4);

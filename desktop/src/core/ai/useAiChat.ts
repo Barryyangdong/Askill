@@ -7,9 +7,12 @@
  * 🔴 **对话按 key 分开存**：不同页面 / 不同用途的上下文不同，混在一起比不存更让人困惑。
  * 🔴 **没答完的那一轮不落盘、也不进下一轮**：半截回答会被模型当成自己上一轮的完整发言，
  *    而孤零零的提问会被当成还在等回答 —— 它会去答一道被放弃的题。
- * 🔴 **换 key / 关面板要中止在跑的请求**：迟到的回答会被写进另一份对话里。
+ * 🔴 **换 key、关面板、组件卸掉都不中止在等的那一轮**：一轮要等几十秒到几分钟，用户会先去看别的。
+ *    请求挂在 flights.ts（跟着对话走）：回答到了写回它自己那份对话，不会写进别的对话里；
+ *    只有用户点「停止」或清空对话才中止。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { flightOf, landedOf, startFlight, stopFlight, subscribeFlights, watchFlight, type FlightEnd } from "./flights.ts";
 
 const CHAT_KEY = "vr-ai-chat:";
 const EPOCH_KEY = "vr-ai-epoch:";
@@ -107,11 +110,13 @@ export function completeTurns(msgs: AiMsg[]): AiMsg[] {
 }
 
 /**
- * 删掉一份对话的全部痕迹。
+ * 删掉一份对话的全部痕迹（连同它还在等的那一轮）。
  * 🔴 由这里导出、而不是让调用方自己拼 `"vr-ai-chat:" + id` —— 键的前缀只有一处定义，
  *    否则删的时候少删一个（比如 epoch），下次新建同名对话会**继承上一条的后端线程**。
  */
 export function dropChat(key: string): void {
+  // 🔴 它还有一轮在等回答就先停掉：不停的话回答到了会重新写出这份内容 —— 目录里已经没有它，看不到也删不掉
+  stopFlight(key);
   dropText(CHAT_KEY + key);
   dropText(EPOCH_KEY + key);
 }
@@ -122,6 +127,32 @@ export function saveChat(key: string, msgs: AiMsg[]): boolean {
     return dropText(CHAT_KEY + key);
   }
   return writeText(CHAT_KEY + key, JSON.stringify(keep.slice(-MAX_PERSISTED)));
+}
+
+/** 等回答时界面上的样子：提问后面跟一个空的、没答完的回答 */
+const waitingTurn = (question: string): AiMsg[] => [{ role: "user", content: question }, { role: "assistant", content: "", partial: true }];
+
+/**
+ * 一轮结束后消息列表该是什么样。
+ * - 答完了：把末尾那个空回答换成正文；列表里没有这一轮（界面中途换过、又回来）就整轮接在后面；
+ * - 没答成 / 被停掉：去掉空回答和它前面那条提问 —— 只删回答会留下孤立的提问，下一轮就是连续两条用户发言。
+ */
+export function settleTurn(msgs: AiMsg[], end: FlightEnd): AiMsg[] {
+  const last = msgs[msgs.length - 1];
+  const waiting = !!last && last.role === "assistant" && !!last.partial && !last.content;
+  if (end.type !== "reply") return waiting ? msgs.slice(0, msgs[msgs.length - 2]?.role === "user" ? -2 : -1) : msgs;
+  const answer: AiMsg = { role: "assistant", content: end.reply, ...(end.actions ? { actions: end.actions } : {}) };
+  if (waiting) return [...msgs.slice(0, -1), answer];
+  return [...msgs, { role: "user", content: end.question }, answer];
+}
+
+/**
+ * 结束时没有界面在看这份对话：答完的那一轮直接接到存着的记录后面（没答成的不留痕迹）。
+ * 返回 false = 回答到了却没能存下（存储写不进去）：外壳据此不报「回答好了」，改成说明原因（flights.ts 的 LOST_REPLY）
+ */
+export function keepTurn(key: string, end: FlightEnd): boolean {
+  if (end.type !== "reply") return true;
+  return !!key && saveChat(key, settleTurn(loadChat(key), end));
 }
 
 const sameMsg = (a: AiMsg, b: AiMsg) => a.role === b.role && a.content === b.content;
@@ -211,6 +242,8 @@ export function sessionId(key: string, epoch: number): string {
 export interface AiChat {
   recoverableQuestion: string | null;
   progress: string | null;
+  /** 在等的这一问是什么时候发出去的（毫秒时间戳）；没在等是 null */
+  waitingSince: number | null;
   msgs: AiMsg[];
   /**
    * `msgs` 现在属于哪个 key。
@@ -225,13 +258,16 @@ export interface AiChat {
   /** 发一条；`decorate` 让调用方在真正发出去之前给消息加上下文（界面上仍显示原话） */
   submit: (text: string, decorate?: (q: string) => string) => Promise<void>;
   clear: () => void;
-  /** 中止在跑的请求（关面板时调）*/
+  /** 用户自己停掉在等的那一轮（点「停止」时调；换页、关面板不调，那一轮照常等完） */
   abort: () => void;
   /** 改一张动作卡的状态（执行 / 取消 / 进度） */
   updateAction: (actionId: string, patch: Partial<AiAction>) => void;
 }
 
-export function useAiChat(key: string, send: AiSend): AiChat {
+/**
+ * `title` = 这份对话在界面上叫什么（回答好了要提醒时用）；不给就不带名字。
+ */
+export function useAiChat(key: string, send: AiSend, title = ""): AiChat {
   const [epoch, setEpoch] = useState(0);
   const epochRef = useRef(epoch);
   epochRef.current = epoch;
@@ -241,25 +277,21 @@ export function useAiChat(key: string, send: AiSend): AiChat {
    * 落盘守卫会误放行，把上一份对话写进这一份的键、覆盖掉它本来存着的。
    */
   const [chat, setChat] = useState<{ key: string; msgs: AiMsg[] }>(() => ({ key, msgs: key ? loadChat(key) : [] }));
-  const [loading, setLoading] = useState(false);
-  const [progress, setProgress] = useState<string | null>(null);
+  const chatRef = useRef(chat);
+  chatRef.current = chat;
   const [recoverableQuestion, setRecoverableQuestion] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
-  /**
-   * 提交权的**同步**锁。
-   * 🔴 不能只靠 `loading`：它是 state，同一事件里连点两次两个闭包看到的都是 false，
-   *    第二次会中止第一次，而第一次的 catch 判定为"被接管"不做清理 ——
-   *    界面上就留下一轮永远转圈的空气泡。ref 是同步的，抢得住。
-   */
-  /** 存**持有者**而不是布尔：布尔的话旧请求的 finally 会把新请求刚拿到的锁清掉。 */
-  const submittingRef = useRef<AbortController | null>(null);
+  /** 这份对话正在等的那一轮（flights.ts）。在不在等只看它：它是同步的，同一事件里连点两次也只发一遍 */
+  const flight = useSyncExternalStore(subscribeFlights, () => flightOf(key), () => undefined);
+  const loading = !!flight;
   const keyRef = useRef(key);
   keyRef.current = key;
   const sendRef = useRef(send);
   sendRef.current = send;
+  const titleRef = useRef(title);
+  titleRef.current = title;
   /** 本页上次和存储对齐的那一刻（见 persistChat） */
   const synced = useRef<ChatSync>({ key: "", text: null, turns: [] });
 
@@ -269,19 +301,41 @@ export function useAiChat(key: string, send: AiSend): AiChat {
     [],
   );
 
-  // 换 key = 换一份对话：把这一份存着的读进来，并**中止在跑的请求**
+  // 换 key = 换一份对话：把这一份存着的读进来。上一份在等的那一轮不打断，结果到了写回它自己那里（flights.ts）
   useEffect(() => {
-    abortRef.current?.abort();
-    abortRef.current = null;
-    submittingRef.current = null;
-    setLoading(false);
-    setErr(null);
     setInfo(null);
     setEpoch(Number(readText(EPOCH_KEY + key) ?? 0) || 0);
-    setRecoverableQuestion(null);
     const loaded = key ? loadChat(key) : [];
     synced.current = chatSyncOf(key, loaded);
-    setChat({ key, msgs: loaded });
+    // 这份对话还有一轮在等（问完去了别处又回来）：接着显示在等；上一轮没答成、当时没人在看：现在说出来
+    const flying = flightOf(key), late = landedOf(key);
+    setChat({ key, msgs: flying ? [...loaded, ...waitingTurn(flying.question)] : loaded });
+    setErr(late && !late.ok ? late.error ?? "对话失败" : null);
+    setRecoverableQuestion(flying ? flying.question : late && !late.ok ? late.question : null);
+    return watchFlight(key, (end) => {
+      if (end.type === "reply") {
+        // 🔴 先落盘再改界面：回答到的这一刻组件要是正好在卸掉（用户刚点了别的页面），改界面的那次更新不会生效，
+        //    只靠下面的落盘 effect 的话这一轮就丢了
+        const shown = chatRef.current;
+        if (key && shown.key === key) {
+          const r = persistChat(key, synced.current, settleTurn(shown.msgs, end));
+          synced.current = r.sync;
+          setChat({ key, msgs: r.msgs });
+        } else if (key) {
+          // 换 key 的那一帧界面还是上一份对话：直接接到存储里，再照存储显示；存不下也要显示出来（下面的落盘 effect 会提示没存上）
+          const saved = keepTurn(key, end);
+          const stored = loadChat(key);
+          synced.current = chatSyncOf(key, stored);
+          setChat({ key, msgs: saved ? stored : settleTurn(stored, end) });
+        } else setChat((c) => (c.key === key ? { key, msgs: settleTurn(c.msgs, end) } : c));
+        setRecoverableQuestion(null);
+        return;
+      }
+      setChat((c) => (c.key === key ? { key, msgs: settleTurn(c.msgs, end) } : c));
+      setRecoverableQuestion(end.question);
+      if (end.type === "failed") setErr(end.error);
+      else { setErr(null); setInfo("已停止等待，并已请求中止本轮。已启动的后台研究需在研究页单独取消。"); }
+    });
   }, [key]);
 
   // 落盘。守卫见上面 chat state 的注释：换 key 那一帧 chat.key 仍是旧值，与 key 不等
@@ -294,24 +348,12 @@ export function useAiChat(key: string, send: AiSend): AiChat {
     setStorageWarning(!r.saved
       ? "浏览器存储空间不足或不可用，本次聊天未能保存。请先复制重要内容，再刷新或关闭页面。"
       : completeTurns(r.msgs).length > MAX_PERSISTED
-        ? "此对话仅在浏览器保留最近 20 轮。重要结论请及时存入沉淀或复制备份。"
+        ? "此对话仅在浏览器保留最近 20 轮。重要结论请及时存进研究记录或复制备份。"
         : null);
   }, [key, chat]);
 
-  useEffect(() => () => abortRef.current?.abort(), []); // 卸载兜底
-
-  const abort = useCallback(() => {
-    const hadRequest = !!abortRef.current;
-    abortRef.current?.abort();
-    abortRef.current = null;
-    submittingRef.current = null;    // 不放锁的话，切走再切回来会永远发不出去
-    setLoading(false);
-    if (hadRequest) {
-      setMsgs((m) => completeTurns(m));
-      setErr(null);
-      setInfo("已停止等待，并已请求中止本轮。已启动的后台研究需在研究页单独取消。");
-    }
-  }, [setMsgs]);
+  /** 用户自己停掉这一轮。消息列表和提示由上面登记的 watchFlight 回调改 */
+  const abort = useCallback(() => { stopFlight(keyRef.current); }, []);
 
   const clear = useCallback(() => {
     // 后端也换一条线程：只清界面的话，模型还记着刚才聊过什么。新编号**先存下**再清，存不下就不清、说清楚
@@ -320,13 +362,13 @@ export function useAiChat(key: string, send: AiSend): AiChat {
       setErr("浏览器存储写不进去，这次没有清空：清了的话，刷新页面后模型还会接着用刚才的对话。请先释放浏览器存储（比如删掉别的对话）再试。");
       return;
     }
-    abort();
+    stopFlight(keyRef.current);
     setErr(null);
     setInfo(null);
     setMsgs([]); // 存储里已经删了；落盘那边见空数组也只是再删一次
     setRecoverableQuestion(null);
     setEpoch(next);
-  }, [abort, setMsgs]);
+  }, [setMsgs]);
 
   const session = useMemo(() => sessionId(key, epoch), [key, epoch]);
   const sessionRef = useRef(session);
@@ -335,71 +377,22 @@ export function useAiChat(key: string, send: AiSend): AiChat {
   const submit = useCallback(
     async (text: string, decorate?: (q: string) => string) => {
       const q = text.trim();
-      if (!q || loading || submittingRef.current) return;
-      const ac = new AbortController();
-      submittingRef.current = ac;      // 抢到提交权的是这一次
+      const startedKey = keyRef.current;
+      // 换对话的那一帧界面上还是上一份：这时发出去会把这一问接到别的对话下面，不发
+      if (!q || flightOf(startedKey) || chatRef.current.key !== startedKey) return;
+      // 这一轮要用的东西现在就定下来：它可能比这个组件活得久（换页、关面板都不打断）
+      const message = decorate ? decorate(q) : q, startedSession = sessionRef.current, run = sendRef.current;
       setErr(null);
       setInfo(null);
-      setMsgs((m) => [...m, { role: "user", content: q }, { role: "assistant", content: "", partial: true }]);
-      setLoading(true);
+      setMsgs((m) => [...m, ...waitingTurn(q)]);
       setRecoverableQuestion(q);
-      setProgress(null);
-
-      const patchLast = (fn: (m: AiMsg) => AiMsg) =>
-        setMsgs((m) => m.map((msg, i) => (i === m.length - 1 && msg.role === "assistant" ? fn(msg) : msg)));
-
-      abortRef.current?.abort();
-      abortRef.current = ac;
-      const startedKey = keyRef.current;
-      const alive = () => abortRef.current === ac && !ac.signal.aborted;
-
-      try {
-        const raw = await sendRef.current({
-          message: decorate ? decorate(q) : q,
-          session: sessionRef.current,
-          signal: ac.signal,
-          onProgress: text => { if (alive()) setProgress(text); },
-        });
-        const reply = typeof raw === "string" ? raw : raw.content;
-        const actions = typeof raw === "string" ? undefined : raw.actions?.length ? raw.actions : undefined;
-        if (alive()) {
-          // 🔴 **空回答不算回答**。后端解析失败 / 空响应 / 降级都可能返回 ""，
-          //    照原样收下就会在界面上出现一个"正常结束的空气泡"，还会落盘、
-          //    并作为完整历史进入下一轮 —— 典型的把「没取到」渲染成正常结果。
-          if (!reply.trim()) throw new Error("模型没有返回内容（空回答）");
-          setRecoverableQuestion(null);
-          patchLast((m) => {
-            const { partial: _drop, ...rest } = m;
-            return { ...rest, content: reply, ...(actions ? { actions } : {}) };
-          });
-        }
-      } catch (e) {
-        // 三种"不该清理"要分开判：被更新的请求接管了（别删人家的气泡）、对话已经换掉了（别动新对话）、
-        // 面板被关闭（abortRef 被置 null 但对话没变 → **仍要清理**，否则空气泡会被持久化）
-        const superseded = abortRef.current !== null && abortRef.current !== ac;
-        if (!superseded && keyRef.current === startedKey) {
-          setMsgs((m) => {
-            const last = m[m.length - 1];
-            if (!last || last.role !== "assistant" || last.content) return m;
-            // 只删空气泡会留下一个孤立的提问，下一轮就是连续两条用户发言
-            return m.slice(0, m[m.length - 2]?.role === "user" ? -2 : -1);
-          });
-          if (!ac.signal.aborted && !(e instanceof Error && e.name === "AbortError")) {
-            setErr(e instanceof Error ? e.message : "对话失败");
-          }
-        }
-      } finally {
-        // 🔴 只放**自己**那把锁。无条件放的话：A 被 abort → 锁已放 → B 上锁 →
-        //    A 的 finally 迟到，把 B 的锁也清了 → 又能重复提交，竞态原样回来。
-        //    （与 useArchiveThenRefresh 的 busyRun 是同一条规矩。）
-        if (submittingRef.current === ac) submittingRef.current = null;
-        if (abortRef.current === ac) {
-          abortRef.current = null;
-          setLoading(false);
-        }
-      }
+      await startFlight({
+        key: startedKey, title: titleRef.current, question: q,
+        run: (signal, onProgress) => run({ message, session: startedSession, signal, onProgress }),
+        keep: (end) => keepTurn(startedKey, end),
+      });
     },
-    [loading, setMsgs],
+    [setMsgs],
   );
 
   const updateAction = useCallback((actionId: string, patch: Partial<AiAction>) => {
@@ -408,5 +401,5 @@ export function useAiChat(key: string, send: AiSend): AiChat {
       : msg));
   }, [setMsgs]);
 
-  return { updateAction, msgs: chat.msgs, key: chat.key, loading, recoverableQuestion: loading ? null : recoverableQuestion, progress: loading ? progress : null, err, info: [storageWarning, info].filter(Boolean).join(" ") || null, submit, clear, abort };
+  return { updateAction, msgs: chat.msgs, key: chat.key, loading, recoverableQuestion: loading ? null : recoverableQuestion, progress: flight?.progress ?? null, waitingSince: flight?.startedAt ?? null, err, info: [storageWarning, info].filter(Boolean).join(" ") || null, submit, clear, abort };
 }

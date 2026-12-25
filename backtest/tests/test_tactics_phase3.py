@@ -18,7 +18,6 @@ from backtest.tactics.portfolio import book_days, run_mode_days, validate_mode
 from backtest.tactics.ast import normalize
 from backtest.tactics.sources import calendar as calendar_src
 from backtest.tactics.sources import capital as capital_src
-from backtest.tactics.sources import lhb as lhb_src
 from backtest.tactics.sources import minute as minute_src
 from backtest.tactics.sources import store
 
@@ -151,19 +150,6 @@ def test_capital_parse_shares_by_date_and_dividends():
     assert cap.dividend("600001", "2025-06-10") == [2.5, 3, 0, 0] and cap.dividend("600001", "2025-06-11") is None
 
 
-def test_lhb_build_day_seat_types_and_hot_money_labels():
-    labels = {"某证券拉萨团结路": "拉萨天团"}
-    total = [{"SECURITY_CODE": "600001", "EXPLANATION": "日涨幅偏离值达7%", "BILLBOARD_NET_AMT": 5e7},
-             {"SECURITY_CODE": "600001", "EXPLANATION": "日涨幅偏离值达7%", "BILLBOARD_NET_AMT": 5e7},
-             {"SECURITY_CODE": "110001", "EXPLANATION": "可转债"}]
-    buys = [{"SECURITY_CODE": "600001", "OPERATEDEPT_NAME": "机构专用"}, {"SECURITY_CODE": "600001", "OPERATEDEPT_NAME": "某证券拉萨团结路"}]
-    sells = [{"SECURITY_CODE": "600001", "OPERATEDEPT_NAME": "深股通专用"}, {"SECURITY_CODE": "600001", "OPERATEDEPT_NAME": "某证券上海路"}]
-    day = lhb_src.build_day(total, buys, sells, labels)
-    assert list(day) == ["600001"]                                         # 不是 A 股股票的不收
-    assert day["600001"]["seats"] == ["branch", "hot", "inst", "north"] and day["600001"]["hot"] == ["拉萨天团"]
-    assert day["600001"]["net"] == 5e7                                     # 同一上榜原因不重复加
-
-
 def test_minute_bars_from_ticks_and_seal_facts():
     ticks = [(925, 10.5, 300), (930, 10.5, 10), (930, 10.8, 20), (931, 11.0, 5), (931, 11.0, 5), (933, 10.9, 7), (934, 11.0, 1)]
     b = minute_src.bars_from_ticks(ticks)
@@ -192,7 +178,7 @@ def test_calendar_next_open_days_prefers_panel_then_official_then_weekdays(tmp_p
 def test_turnover_caps_vol_ratio_lhb_and_market_rank():
     cap = capital_src.Capital({"600001": {"cap": [[D[0], 1000.0, 2000.0]], "div": [], "before": None}})
     stocks = {**FILL, "600001": {6: (10.0, 10.6, 10.0, 10.5)}, "600002": {6: (10.0, 10.3, 10.0, 10.2)}}
-    lhb = {6: {"600001": {"reasons": ["x"], "seats": ["hot", "inst"], "hot": ["某游资"], "net": 1.0}}}
+    lhb = {6: {"600001": {"seats": ["hot", "inst"], "hot": ["章盟主"]}}}
     days = build(7, stocks, vols={"600001": {6: 3000}}, cap=cap, lhb=lhb)
     eng = engine_on(days, tactic())
     assert value_of(eng, "turnover", "600001") == pytest.approx(3000 / (1000 * 1e4) * 100)
@@ -201,13 +187,13 @@ def test_turnover_caps_vol_ratio_lhb_and_market_rank():
     assert value_of(eng, "turnover", "600002") is None                      # 没有股本记录、也没有涨停池快照
     assert value_of(eng, "vol_ratio", "600001") == pytest.approx(3.0)      # 前 5 日都是 1000
     assert value_of(eng, "lhb", "600001") is True and value_of(eng, "lhb", "600002") is False
-    assert value_of(eng, "lhb_seat_type", "600001") == ["hot", "inst"] and value_of(eng, "lhb_hot_money", "600001") == ["某游资"]
+    assert value_of(eng, "lhb_seat_type", "600001") == ["hot", "inst"] and value_of(eng, "lhb_hot_money", "600001") == ["章盟主"]
     assert value_of(eng, "mkt_pct_rank", "600001") == 1 and value_of(eng, "mkt_pct_rank", "600002") == 2
     # 没回补龙虎榜的日子是缺数据，不是「没上榜」
     assert value_of(engine_on(build(7, stocks), tactic()), "lhb", "600001") is None
     # 条件可以直接用：席位类型属于、游资名为
     picked = engine_on(days, tactic(stock={"mode": "all", "items": [cond("lhb_seat_type", "in", ["inst"]),
-                                                                    cond("lhb_hot_money", "is", "某游资")]}))
+                                                                    cond("lhb_hot_money", "is", "章盟主")]}))
     assert [s.code for s in picked.samples] == ["600001"]
 
 
@@ -568,7 +554,7 @@ def test_min_commission_five_yuan_and_return_from_cash_flows():
     cfg = Config(commission=0.00025, slippage=0.0)
     out = run(days, mode({"tactic": hold_tactic([], 2), "lot": 1}), config=cfg, capital=20_000)
     s = next(x for x in out["samples"] if x["status"] == "counted")
-    # 每只 1 成 = 2000 元，买入价 11：佣金按比例只有 0.5 元，按 5 元收 → 只买得起 100 股（200 股要 2205 元）
+    # 每只 10% = 2000 元，买入价 11：佣金按比例只有 0.5 元，按 5 元收 → 只买得起 100 股（200 股要 2205 元）
     assert s["shares"] == 100 and s["buy_commission"] == 5.0 and s["sell_commission"] == 5.0
     buy_cost = 1100 * (1 + 0.00001) + 5
     assert s["amount"] == pytest.approx(buy_cost, abs=0.01)
@@ -655,6 +641,10 @@ def test_book_advances_many_days_at_once_with_per_day_steps_and_resume_matches()
     plan = cal["sim"]["plan"]["holdings"][0]
     assert plan["latest_sell_date"] == D[9] and plan["latest_sell_date_estimated"] is False and "休市安排" in plan["latest_sell_text"]
     assert held["sim"]["open_gate"]["statement"] and held["sim"]["account"]["acct_bought_today"] == 1.0
+    # 今天买进的仓位（%）= 当日买入金额 ÷ 前一交易日收盘总资产 × 100，和当天买入流水对得上
+    bought = held["sim"]["account"]["acct_bought_pct"]
+    assert "acct_bought_tenths" not in held["sim"]["account"] and 0 < bought <= 100
+    assert bought == pytest.approx(sum(b["amount"] for b in held["sim"]["buys_today"]) / held["steps"][-2]["equity"] * 100, abs=1e-3)
 
 
 def test_mode_intraday_buy_round_and_funnel():
@@ -713,6 +703,45 @@ def test_mode_risk_sell_matched_by_holding_conditions_and_open_gate_enforce():
     shown = run(days, mode({"tactic": hold_tactic([], 5), "lot": 2}, open_gate={**gate_cfg, "enforce": False}))
     assert {s["status"] for s in shown["samples"]} == {"counted"}
     assert validate_mode(mode(open_gate={"risk": {"low_min": 1}}))[0]["path"] == "open_gate.risk"
+
+
+DRAWDOWN = {"conditions": [cond("hold_drawdown_pct", ">=", 5)], "action": "sell_matched"}
+RISK_SOLD = "风控卖出（持仓条件满足）"
+CLOSE_BUY = {"at": "close", "skip_limit_open": True, "defer_days": 0}
+
+
+@pytest.mark.parametrize("rule", [DRAWDOWN, {"conditions": [cond("hold_peak_pct", ">=", 5)], "action": "sell_matched"}])
+def test_mode_close_buy_ignores_the_high_made_before_buying(rule):
+    # 第 2 天最高 12、收 10.95，按收盘价买：买入前的 12 不是持有期高点，回撤和最高浮盈都是 0
+    days = build(11, {**FILL, "600001": {1: "zt", 2: (11.0, 12.0, 10.9, 10.95)}})
+    s = run(days, mode({"tactic": hold_tactic([], 5, fill=CLOSE_BUY), "lot": 2}, risk=[rule]))["samples"][0]
+    assert (s["buy_date"], s["buy_price"]) == (D[2], 10.95)
+    assert (s["sell_date"], s["exit_reason"]) == (D[7], "到期卖出")
+
+
+def test_mode_intraday_buy_ignores_the_high_made_before_buying():
+    # 09:30 到过 12，09:35 回到 11 触发、09:36 按 11 买：买入后最高只有 11
+    minute = {2: {"600001": bars([(930, 12.0), (935, 11.0), (936, 11.0), (1500, 10.95)])}}
+    days = build(11, {**FILL, "600001": {1: "zt", 2: (12.0, 12.0, 10.95, 10.95)}}, minute=minute)
+    t = {**buy_group_tactic([[cond("rt_pct", "<=", 1)]]), "hold_days": [5], "default_hold": 5}
+    s = run(days, mode({"tactic": t, "lot": 2}, risk=[DRAWDOWN]))["samples"][0]
+    assert (s["buy_date"], s["buy_time"], s["buy_price"]) == (D[2], 936, 11.0)
+    assert (s["sell_date"], s["exit_reason"]) == (D[7], "到期卖出")
+
+
+def test_mode_close_buy_still_sells_on_drawdown_from_the_high_after_buying():
+    # 第 3 天到过 11.6，第 4 天收 10.95：从买入后的高点回落 5.6%，第 5 天开盘卖
+    path = {1: "zt", 2: (11.0, 12.0, 10.9, 10.95), 3: (10.95, 11.6, 10.95, 11.5), 4: (11.5, 11.5, 10.9, 10.95)}
+    days = build(11, {**FILL, "600001": path})
+    s = run(days, mode({"tactic": hold_tactic([], 5, fill=CLOSE_BUY), "lot": 2}, risk=[DRAWDOWN]))["samples"][0]
+    assert (s["buy_date"], s["sell_date"], s["exit_reason"]) == (D[2], D[5], RISK_SOLD)
+
+
+def test_mode_open_buy_counts_the_buy_day_high():
+    # 开盘 11 买，当天到过 12、收 10.95：回撤 8.75%，第 3 天开盘卖
+    days = build(11, {**FILL, "600001": {1: "zt", 2: (11.0, 12.0, 10.9, 10.95)}})
+    s = run(days, mode({"tactic": hold_tactic([], 5), "lot": 2}, risk=[DRAWDOWN]))["samples"][0]
+    assert (s["buy_date"], s["sell_date"], s["exit_reason"]) == (D[2], D[3], RISK_SOLD)
 
 
 def test_gate_readings_carry_units_for_display():

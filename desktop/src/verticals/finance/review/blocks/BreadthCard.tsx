@@ -84,6 +84,7 @@ export function BreadthCard({ breadth: B, page, done, error, onRetry, part = "al
           : <DataState loading skeleton="chart" source="涨跌分布（全市场日行情）" />
       ) : <>
         {option ? <EChart option={option} height={chartOnly ? 152 : 180} /> : <p className="text-caption text-3">该日仅取得涨跌家数，涨跌幅分档暂缺。</p>}
+        {B.scope === "ex_st" && <p className="mt-1 text-micro text-3">分布不含 ST，和页头的家数差在这里。</p>}
         {!chartOnly && <div className="mt-2 overflow-x-auto">
           <table className="w-full text-xs">
             <thead><tr className="border-b border-line text-left text-3">{["", "上涨", "下跌", "平盘", "成交额"].map((h) => <th key={h} className="px-2 py-1.5 font-medium">{h}</th>)}</tr></thead>

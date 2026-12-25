@@ -26,6 +26,9 @@ test("盯盘时段依据交易日历和服务端时钟，解释盘前、竞价�
     assert.equal(draw({ phase: "afternoon" }), "");
     assert.match(textOf(draw({ phase: "closing_auction" })), /收盘集合竞价中/);
     assert.match(textOf(draw({ phase: "closed" })), /今日已收盘.*下个交易日/);
+    // 午休、收盘竞价、收盘后、休市只是交代时段（标题旁的小标已经写着）：收成一条细行；盘前的时序和出错照旧是一整块
+    for (const s of [{ phase: "lunch" }, { phase: "closing_auction" }, { phase: "closed" }, { trading_day: false }]) assert.match(draw(s), /data-slim="true"/);
+    for (const h of [pre, draw({ phase: "auction", clock: "09:20:00" }), draw({ trading_day: null }), draw({}, { poll: { error: "连接超时" } })]) assert.doesNotMatch(h, /data-slim/);
     const holiday = draw({ trading_day: false, quote_day: "2026-10-09" });
     assert.match(textOf(holiday), /今日休市.*2026-10-09.*下个交易日/);
     assert.doesNotMatch(holiday, /今日行情尚未开始/);

@@ -38,20 +38,20 @@ function Overview({ v, hide }: { v: Ready; hide: boolean }) {
   );
 }
 
-/** 情绪环境、板位两组(要取当天的盘面,慢,单独加载) */
+/** 情绪、板位两组(读入场那天的全市场收盘数据,单独加载) */
 function EnvGroups({ env, hide }: { env: Load<EnvView>; hide: boolean }) {
   return (
-    <Slot st={env} label="按入场日环境分组" slow="第一次要逐日取情绪和涨停池，可能要十几秒；取过的会缓存">
+    <Slot st={env} label="按入场日环境分组">
       {(e) => !e.available ? (
-        <Panel title="按情绪环境 / 当时板位" hint={e.reason}><Notes items={e.gaps ?? []} kind="warn" /></Panel>
+        <Panel title="按当时情绪 / 当时板位"><Notes items={[e.reason]} /></Panel>
       ) : (
         <>
-          <GroupTable title="按情绪环境" hide={hide} groups={e.by_regime}
-            hint="同一套打法在情绪强和情绪弱的日子完全是两回事：这是最该看的一组。按入场那天的情绪分数，在你自己交易过的日子里三等分。" />
+          <GroupTable title="按当时情绪" hide={hide} groups={e.by_mood}
+            hint="同一套打法在冰点和高潮的日子完全是两回事：这是最该看的一组。看的是入场那天收盘后的情绪分，0–100 分成五档。" />
           <GroupTable title="按当时板位" hide={hide} groups={e.by_board}
             hint="你买的那天它是首板、连板、炸板，还是根本没碰涨停。" />
           <div className="lg:col-span-2">
-            <Notes items={[e.note, e.unsettled_trades ? `${e.unsettled_trades} 笔入场日当天还没收盘，收盘后才分组` : null]} />
+            <Notes items={[e.note]} />
             <Notes items={e.gaps} kind="warn" />
           </div>
         </>
@@ -73,7 +73,7 @@ function EquityPanel({ eq, hide }: { eq: Equity; hide: boolean }) {
         <Tile k={`净盈亏（${eq.trades} 笔，元）`} v={hideIf(hide, moneySigned(eq.net_pnl))} cls={tone(eq.net_pnl)} />
         <Tile k="距高点回撤（元）" v={minus(eq.current_drawdown, hide)} cls={eq.current_drawdown > 0 ? "text-success" : undefined} sub={`史上最大 ${minus(eq.max_drawdown, hide)}`} />
         <Tile k="没创新高" v={`${eq.trades_since_peak} 笔`} sub={eq.longest_underwater ? `最长 ${eq.longest_underwater} 笔没创新高` : undefined} />
-        <Tile k="Profit Factor" v={eq.profit_factor === null ? "—" : String(eq.profit_factor)} sub={`胜率 ${ratePct(eq.win_rate)} · 盈亏比 ${eq.payoff_ratio ?? "—"}`} />
+        <Tile k="总赚 ÷ 总亏" v={eq.profit_factor === null ? "—" : String(eq.profit_factor)} sub={`胜率 ${ratePct(eq.win_rate)} · 盈亏比 ${eq.payoff_ratio ?? "—"}`} />
       </Tiles>
       {hide
         ? <p className="mt-3 text-xs text-muted-foreground">隐私模式下不画曲线：曲线的高低就是每笔盈亏的大小。</p>
@@ -95,47 +95,48 @@ const WINDOWS = ["10", "20", "50"] as const;
 
 function RollingPanel({ r, hide }: { r: Rolling; hide: boolean }) {
   if (!r.available) return <Panel title="最近还在状态上吗" hint="终身统计会把最近的退化藏起来。"><p className="text-xs text-muted-foreground">{r.reason}。</p></Panel>;
-  const cols = WINDOWS.map((k) => r.windows[k]);
+  // 不够数的窗口和「终身」是同一份数，摆出来只是重复一遍：够了再出那一列
+  const full = WINDOWS.filter((k) => r.windows[k]?.enough);
+  const cols = full.map((k) => r.windows[k]!);
+  const next = WINDOWS.find((k) => !full.includes(k));
   const ROWS: { label: string; get: (w?: WindowStats) => string; toneBy?: (w?: WindowStats) => number | null | undefined; title?: string }[] = [
     { label: "笔数", get: (w) => (w ? String(w.trades) : "—") },
     { label: "净盈亏（元）", get: (w) => hideIf(hide, moneySigned(w?.net_pnl)), toneBy: (w) => w?.net_pnl },
     { label: "胜率", get: (w) => ratePct(w?.win_rate) },
     { label: "盈亏比", get: (w) => (typeof w?.payoff_ratio === "number" ? String(w.payoff_ratio) : "—") },
-    { label: "Profit Factor", get: (w) => (typeof w?.profit_factor === "number" ? String(w.profit_factor) : "—") },
+    { label: "总赚 ÷ 总亏", title: "所有赚的加起来 ÷ 所有亏的加起来，大于 1 才是整体赚钱", get: (w) => (typeof w?.profit_factor === "number" ? String(w.profit_factor) : "—") },
     { label: "执行率", get: (w) => ratePct(w?.execution_rate), title: "按计划的笔数 ÷ 标过按计划 / 计划外的笔数" },
   ];
   const drift = r.win_rate_drift;
   return (
     <Panel title="最近还在状态上吗" hint={r.note}>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[440px] text-xs tabular-nums">
+        <table className="w-full text-xs tabular-nums sm:min-w-[440px]">
           <thead>
             <tr className="border-b border-border text-micro text-muted-foreground">
               <th className="py-1.5 pr-3 text-left font-normal"><span className="sr-only">指标</span></th>
-              <th className="px-2 py-1.5 text-right font-normal">终身</th>
-              {cols.map((w, i) => (
-                <th key={WINDOWS[i]} className="px-2 py-1.5 text-right font-normal">近 {WINDOWS[i]} 笔{w && !w.enough && <span className="ml-0.5 text-warning">*</span>}</th>
-              ))}
+              <th className="px-2 py-1.5 text-right font-normal max-sm:px-1">终身</th>
+              {full.map((k) => <th key={k} className="px-2 py-1.5 text-right font-normal max-sm:px-1">近 {k} 笔</th>)}
             </tr>
           </thead>
           <tbody>
             {ROWS.map((row) => (
               <tr key={row.label} className="border-b border-border/40 last:border-0">
                 <td className="py-1.5 pr-3 text-muted-foreground" title={row.title}>{row.label}</td>
-                <td className={cn("px-2 py-1.5 text-right font-semibold", row.toneBy && tone(row.toneBy(r.lifetime)))}>{row.get(r.lifetime)}</td>
+                <td className={cn("px-2 py-1.5 text-right font-semibold max-sm:px-1", row.toneBy && tone(row.toneBy(r.lifetime)))}>{row.get(r.lifetime)}</td>
                 {cols.map((w, i) => (
-                  <td key={WINDOWS[i]} className={cn("px-2 py-1.5 text-right", w?.enough ? cn("font-semibold", row.toneBy && tone(row.toneBy(w))) : "text-3")}>{row.get(w)}</td>
+                  <td key={full[i]} className={cn("px-2 py-1.5 text-right font-semibold max-sm:px-1", row.toneBy && tone(row.toneBy(w)))}>{row.get(w)}</td>
                 ))}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      {cols.some((w) => w && !w.enough) && <p className="mt-2 text-micro text-warning">* 交易笔数还不够这个窗口，数字只是「目前全部」，别当成这个尺度上验证过。</p>}
+      {next && <p className="mt-2 text-micro text-3">满 {next} 笔后，会多一列最近 {next} 笔的对照。</p>}
       {typeof drift === "number" && (
         <p className="mt-2 text-xs text-muted-foreground">
           近 10 笔胜率比终身{drift >= 0 ? "高" : "低"} <b className={tone(drift)}>{Math.round(Math.abs(drift) * 100)} 个百分点</b>
-          {typeof r.profit_factor_drift === "number" && `,Profit Factor 差 ${r.profit_factor_drift > 0 ? "+" : ""}${r.profit_factor_drift}`}
+          {typeof r.profit_factor_drift === "number" && `，总赚 ÷ 总亏差 ${r.profit_factor_drift > 0 ? "+" : ""}${r.profit_factor_drift}`}
           <span className="ml-1 text-micro opacity-70">（你自己的历史统计，不是对下一笔的预测）</span>
         </p>
       )}
@@ -189,15 +190,20 @@ function ExcursionPanel({ st }: { st: Load<ExcursionView> }) {
         return (
           <Panel title={title} hint={hint}>
             <Tiles>
-              <Tile k="捕获率中位数" v={ratePct(x.median_capture_rate)} sub={`${x.capture_samples} 笔有过浮盈`} />
-              <Tile k="盈利回吐中位数" v={pctSigned(x.median_give_back)} cls="text-warn" />
-              <Tile k="最大浮亏中位数" v={pctSigned(x.median_mae)} cls={tone(x.median_mae)} />
-              <Tile k="进场就不对 / 深亏扛回来" v={`${x.bad_entry_count} / ${x.endured_count}`} sub={x.same_day_count ? `${x.same_day_count} 笔同日进出` : undefined} />
+              <Tile k="浮盈拿到手几成" v={ratePct(x.median_capture_rate)} sub={`中位数 · ${x.capture_samples} 笔有过浮盈`} />
+              <Tile k="从最高点吐回" v={pctSigned(x.median_give_back)} cls="text-warn" sub="中位数" />
+              <Tile k="中途最多浮亏" v={pctSigned(x.median_mae)} cls={tone(x.median_mae)} sub="中位数" />
+              <Tile k="进场就不对" v={`${x.bad_entry_count} 笔`} sub={`深亏又扛回来 ${x.endured_count} 笔${x.same_day_count ? ` · 同日进出 ${x.same_day_count} 笔` : ""}`} />
             </Tiles>
-            {x.capture_note && <p className="mt-3 border-t border-border pt-2.5 text-micro leading-relaxed text-warning">{x.capture_note}</p>}
-            <p className="mt-3 border-t border-border pt-2.5 text-micro leading-relaxed text-warning">{x.bias_note}</p>
-            <p className="mt-1 text-micro leading-relaxed text-muted-foreground">{x.caveat}</p>
-            {!x.enough_samples && <p role="status" className="mt-1 text-micro font-semibold text-warning">只有 {x.trades} 笔，样本太少，别下结论。</p>}
+            {!x.enough_samples && <p role="status" className="mt-3 text-caption text-warning">只有 {x.trades} 笔，样本太少，别下结论。</p>}
+            <details className="mt-3 border-t border-line pt-2.5 text-caption text-2">
+              <summary className="cursor-pointer text-3">这几个数偏在哪边、怎么看</summary>
+              <div className="mt-1.5 space-y-1.5 leading-relaxed">
+                {x.capture_note && <p>{x.capture_note}</p>}
+                <p>{x.bias_note}</p>
+                <p>{x.caveat}</p>
+              </div>
+            </details>
             <div className="mt-1">{foot}</div>
             <Button size="sm" onClick={() => setOpen((o) => !o)} className="mt-2">{open ? "收起逐笔" : `看逐笔（${x.items.length} 笔）`}</Button>
             {open && (
@@ -236,7 +242,7 @@ function ExcursionPanel({ st }: { st: Load<ExcursionView> }) {
             {x.failures.length > 0 && (
               <details className="mt-2 text-micro text-muted-foreground">
                 <summary className="cursor-pointer">没取到行情的 {x.failures.length} 笔</summary>
-                <ul className="mt-1 space-y-0.5">{x.failures.map((f) => <li key={f.key}>{f.date} {f.name || f.symbol}:{f.why}</li>)}</ul>
+                <ul className="mt-1 space-y-0.5">{x.failures.map((f) => <li key={f.key}>{f.date} {f.name || f.symbol}：{f.why}</li>)}</ul>
               </details>
             )}
           </Panel>
@@ -250,13 +256,13 @@ function ExcursionPanel({ st }: { st: Load<ExcursionView> }) {
 function LossHeadline({ v, env }: { v: Ready; env: Load<EnvView> }) {
   const e = env.state === "done" && env.data.available ? env.data : null;
   const leaders = lossLeaders([
-    ...(e ? [{ dim: "情绪", groups: e.by_regime }, { dim: "板位", groups: e.by_board }] : []),
+    ...(e ? [{ dim: "情绪", groups: e.by_mood }, { dim: "板位", groups: e.by_board }] : []),
     { dim: "打法", groups: v.stats.by_playbook },
     { dim: "计划", groups: v.stats.by_planned },
     { dim: "持有", groups: v.stats.by_hold },
   ]);
   return (
-    <Panel title="亏得最多的几种情况" hint={`按平均每笔盈亏 % 排，不按金额排；每组至少 ${LEADER_MIN} 笔有盈亏才参与，「未标注」这类不是一种做法的组不算。只是你自己历史的统计，不是对下一笔的预测。${e ? "" : "情绪和板位两组要等盘面取回来才参与。"}`}>
+    <Panel title="亏得最多的几种情况" hint={`按平均每笔盈亏 % 排，不按金额排；每组至少 ${LEADER_MIN} 笔有盈亏才参与，「未标注」这类不是一种做法的组不算。只是你自己历史的统计，不是对下一笔的预测。${e ? "" : "情绪和板位两组还没取到，取到才参与。"}`}>
       {!leaders.length ? (
         <p className="text-caption text-2">还没有哪一组平均是亏的（或者样本还不够 {LEADER_MIN} 笔）。记得越多，这里越能说明问题。</p>
       ) : (
@@ -267,7 +273,8 @@ function LossHeadline({ v, env }: { v: Ready; env: Load<EnvView> }) {
               <span className="text-3">{dim}</span>
               <b className="font-medium text-1">{g.key}</b>
               <span className="text-2">平均每笔 <b className={cn("num font-semibold", tone(g.avg))}>{pctSigned(g.avg)}</b></span>
-              <span className="num text-caption text-3">胜率 {ratePct(g.win_rate)} · {g.scored} 笔{g.scored < SMALL_SAMPLE ? " · 样本少" : ""}</span>
+              {/* 手机上一律另起一行，和上一行的文字对齐，不时换时不换 */}
+              <span className="num text-caption text-3 max-sm:w-full max-sm:pl-6">胜率 {ratePct(g.win_rate)} · {g.scored} 笔{g.scored < SMALL_SAMPLE ? " · 样本少" : ""}</span>
             </li>
           ))}
         </ol>
@@ -279,14 +286,14 @@ function LossHeadline({ v, env }: { v: Ready; env: Load<EnvView> }) {
 export function LossTab({ v, env, excursion, hide }: { v: Ready; env: Load<EnvView>; excursion: Load<ExcursionView>; hide: boolean }) {
   return (
     <div className="space-y-4">
+      <LossHeadline v={v} env={env} />
       <DrawdownReview v={v} env={env.state==="done" && env.data.available ? env.data.rows : []} hide={hide} />
       <Overview v={v} hide={hide} />
-      <LossHeadline v={v} env={env} />
       <EquityPanel eq={v.risk.equity} hide={hide} />
       <div className="grid gap-4 lg:grid-cols-2">
         <EnvGroups env={env} hide={hide} />
         <GroupTable title="按打法" hide={hide} groups={v.stats.by_playbook} hint="打板、低吸、接力……哪种更适合你。没填打法的单独一组。" />
-        <GroupTable title="按持有周期" hide={hide} groups={v.stats.by_hold} hint="按自然日分组；同日买卖不等于核实过能做 T。" />
+        <GroupTable title="按持有周期" hide={hide} groups={v.stats.by_hold} hint="天数按交易日数：买入后下一个交易日卖完就是隔日，周五买、下周一卖也算。同日买卖不等于核实过能做 T。" />
         <RollingPanel r={v.risk.rolling} hide={hide} />
       </div>
       <InboxPanel inbox={v.inbox} hide={hide} />

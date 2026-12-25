@@ -16,7 +16,7 @@ function toolResult(over: Obj = {}): Obj {
     ok: true,
     result: {
       as_of: "2026-10-09", sources: ["腾讯 K 线"], notes: ["买入算当天开头投入…"],
-      skipped: [{ id: "t9", symbol: "600519", why: "卖出 500 股,超过当时持有的 100 股(之前的买入或送转可能没录)" }],
+      skipped: [{ id: "t9", symbol: "600519", why: "卖出 500 股，超过当时持有的 100 股（之前的买入或送转可能没录）" }],
       gaps: [{ symbol: "BRK.B", reason: "代码认不出：…" }],
       groups: [
         {

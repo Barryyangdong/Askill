@@ -9,10 +9,11 @@ import { Link, useLocation } from "react-router-dom";
 import { Settings } from "lucide-react";
 
 import { AiConsole } from "../../../../core/ai/AiConsole";
-import { AiDock, AiDockTrigger } from "../../../../core/ai/AiDock";
+import { AiDock } from "../../../../core/ai/AiDock";
 import type { AiAction, AiReply } from "../../../../core/ai/useAiChat";
 import type { AiPage } from "../../../../core/ai/pageContext";
 import { backend } from "@/lib/backend";
+import { pollWhileVisible } from "@/lib/pollLoop";
 import { useAiRuntime } from "@/hooks/useAiRuntime";
 import { ObservationDraftButton } from "@/components/ui/ObservationDraftButton";
 import { SaveNoteButton } from "@/components/ui/SaveNoteButton";
@@ -91,26 +92,20 @@ const readSource = () => {
   return r.status === "ok" && r.config ? aiSourceName(r.config.source.provider) : null;
 };
 
-/** 动作卡执行后原地显示进度：轮询研究状态，每 5 秒一次，结束就停 */
+/** 动作卡执行后原地显示进度：研究状态每 5 秒问一次，结束就停 */
 function ResearchProgress({ action }: { action: AiAction }) {
   const run = typeof action.args?.run === "string" ? action.args.run : null;
   const [status, setStatus] = useState<{ text: string; done: boolean } | null>(null);
   useEffect(() => {
     if (!run) return;
-    let alive = true;
-    let timer = 0;
-    const tick = async () => {
-      try {
-        const st = await backend.researchStatus(run);
-        if (!alive) return;
-        const doneStages = st.stages.filter((x) => x.status === "done" || x.status === "completed").length;
-        const done = ["completed", "failed", "cancelled"].includes(st.status ?? "");
-        setStatus({ text: done ? (st.status === "completed" ? "已完成" : st.failure?.message ?? "没有完成") : `进行中 · ${doneStages}/${st.stages.length || 6} 阶段`, done });
-        if (!done) timer = window.setTimeout(tick, 5000);
-      } catch { if (alive) { setStatus({ text: "进度暂时读不到，可到研究页查看", done: false }); timer = window.setTimeout(tick, 15000); } }
-    };
-    void tick();
-    return () => { alive = false; window.clearTimeout(timer); };
+    return pollWhileVisible(async (gone) => {
+      const st = await backend.researchStatus(run);
+      if (gone.aborted) return null;
+      const doneStages = st.stages.filter((x) => ["complete", "completed", "done"].includes(x.status)).length;
+      const done = ["completed", "failed", "cancelled"].includes(st.status ?? "") || !!st.finished_at;
+      setStatus({ text: done ? (["complete", "completed"].includes(st.status ?? "") ? "已完成" : st.failure?.message ?? "没有完成") : `进行中 · ${doneStages}/${st.stages.length || 6} 阶段`, done });
+      return done ? null : 5000;
+    }, 5000, { onFail: () => setStatus({ text: "进度暂时读不到，可到研究页查看", done: false }) });
   }, [run]);
   if (!run) return null;
   return <p className="mt-1 flex flex-wrap items-center gap-x-2">
@@ -145,7 +140,7 @@ const setupLink = () => (
 
 const replyActions = (reply: string, question: string) => (
   <div className="mt-1.5">
-    <SaveNoteButton kind="问 Agent" title={`问 Agent · ${question.slice(0, 24) || "对话"}`} content={reply} />
+    <SaveNoteButton kind="问 AI" title={`问 AI · ${question.slice(0, 24) || "对话"}`} content={reply} />
     <ObservationDraftButton reply={reply} question={question} />
   </div>
 );
@@ -199,9 +194,4 @@ export function FinanceAiDock() {
       displayText={displayText}
     />
   );
-}
-
-/** 顶栏上的 AI 入口 */
-export function FinanceAiTrigger() {
-  return <AiDockTrigger label="AI" />;
 }

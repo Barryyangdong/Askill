@@ -1,17 +1,15 @@
+import { CN_CLOSED } from "../../../../../orchestrator/src/finance/cn_trading_days.ts";
 import type { MarketCode } from "./marketSymbol.ts";
 import { addDays, ISO_DAY, isWeekend } from "./tradingCalendar.ts";
 
 /**
  * 仅供选择未来复核日。历史行情日历只覆盖到今天，这里按交易所已公布的年度安排，
  * 只列工作日全天休市的日期。半日市仍可复核。每年按公告补一行，未公布的区间绝不外推。
+ * 沪深那份和交易日志共用（orchestrator/src/finance/cn_trading_days.ts），只在那里补。
  * 不用于行情核验、交易时段或明日验证的截止判断。
  */
 const closures: Record<MarketCode, Partial<Record<string, string>>> = {
-  CN: {
-    // https://www.sse.com.cn/disclosure/announcement/general/c/c_20251222_10802507.shtml
-    // https://www.szse.cn/disclosure/notice/t20251222_618087.html
-    2026: "0101 0102 0216 0217 0218 0219 0220 0223 0406 0501 0504 0505 0619 0925 1001 1002 1005 1006 1007",
-  },
+  CN: CN_CLOSED,
   HK: {
     // https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2025/cc_SEHK_CT_075_2025.pdf
     2026: "0101 0217 0218 0219 0403 0406 0407 0501 0525 0619 0701 1001 1019 1225",

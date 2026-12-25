@@ -3,6 +3,7 @@
  * 「这个会话已在跑」以协调层的占位为准,占位随结束状态归还(进程没了也会释放)。
  */
 import { coordination, type Release } from "./coordination.ts";
+import { makeSessionRoom } from "./session_slots.ts";
 import { declareDocKind, userStore } from "./user_store.ts";
 
 export type GuidedPhase='catalog'|'plan'|'execute'|'compose'|'complete'|'needs_input'|'failed'|'cancelled';
@@ -48,19 +49,7 @@ export async function beginProgress(root:string,name:string,session:string):Prom
  if(!release)throw Error('This session is already running');
  let started='';
  try{
-  const now=Date.now(),idle:{id:string;updatedAt:number}[]=[];
-  let count=0;
-  for(const d of await docs.list(KIND)){
-   if(d.id===id)continue;
-   if(await coord.held(busyName(d.id))){count++;continue;}
-   if(now-d.updatedAt>KEEP_MS){await docs.remove(KIND,d.id);continue;}
-   idle.push(d);count++;
-  }
-  if(count>=MAX_ENTRIES){
-   const oldest=idle.sort((a,b)=>a.updatedAt-b.updatedAt)[0];
-   if(!oldest)throw Error('Too many active sessions');
-   await docs.remove(KIND,oldest.id);
-  }
+  if(!await makeSessionRoom(root,{kind:KIND,self:id,idleMs:KEEP_MS,max:MAX_ENTRIES,busyName}))throw Error('Too many active sessions');
   started=new Date().toISOString();
   const first:Progress={phase:'catalog',started_at:started,updated_at:started};
   await docs.put(KIND,id,JSON.stringify(first));

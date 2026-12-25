@@ -1,21 +1,24 @@
 /**
  * 盯盘 · 题材那一组读数的取数：题材榜、资金流、题材天梯、龙头、风向标、开仓读数、竞价榜（视图 shortline_watch_themes），
- * 选中题材 / 个股的成分股与分时日 K（同一视图的 detail 动作），一批个股的市值与所属题材（stocks 动作），
+ * 选中题材的成分股与分时日 K（同一视图的 details 动作，几格合成一次，见 detailLoad.ts），一批个股的市值与所属题材（stocks 动作），
  * 持仓管理读数（shortline_watch_positions，只在本机），自选题材（shortline_watch_picks）。
  * 多久再问听后端的 poll_ms；页面切走时停。后端各块按自己的间隔取数，这里问得再勤也不会多打源站。
  * 题材读数的轮询见 taggedPoll.ts：常备着时 GET 带指纹，没变回 304 沿用上一份。
  */
 import { useEffect, useMemo } from "react";
 import { PUSHED_FALLBACK_MS, subscribeView, usePushed } from "@/lib/viewStream";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { hashKey, keepPreviousData, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { create } from "zustand";
+import { beijingText } from "../../../../core/lib/beijingTime.ts";
 import { ApiError, callBackend } from "@/lib/backend";
 import { queryKeys } from "@/lib/query/keys";
-import { lastSeen } from "@/lib/query/lastSeen";
+import { lastSeen, type LastSeen } from "@/lib/query/lastSeen";
+import { mayFetchNow, pollEvery, refetchOnPush } from "@/lib/query/pollRules";
 import { storageGet, storageSet } from "@/lib/storage";
 import { cleanReason } from "../api";
 import { taggedPoll } from "./taggedPoll";
-import type { FlowSource, PicksView, PositionsView, StockDetail, StocksView, ThemeDetail, ThemePick, ThemesPart, WatchThemesView } from "../watchTypes";
+import { DETAIL_EVERY_MS, detailDelay, detailLoader, PUSH_MIN_AGE_MS, type DetailsReply } from "./detailLoad";
+import type { FlowSource, PicksView, PositionsView, StocksView, ThemeDetail, ThemePick, ThemesPart, WatchThemesView } from "../watchTypes";
 
 const THEMES_PATH = "/view/shortline_watch_themes";
 const why = (e: unknown) => cleanReason(e instanceof Error ? e.message : String(e)) || "原因不明";
@@ -61,48 +64,99 @@ export function useWatchThemes(enabled: boolean, parts: readonly ThemesPart[], a
     ...remembered.initial(),
     staleTime: 0, retry: false, placeholderData: keepPreviousData,
     refetchOnWindowFocus: true, refetchIntervalInBackground: false,
-    refetchInterval: query => (query.state.status === "error" ? 30_000 : pushedNow ? PUSHED_FALLBACK_MS : Math.max(2_000, query.state.data?.poll_ms ?? 15_000)),
+    refetchInterval: pollEvery<WatchThemesView>(query => (pushedNow ? PUSHED_FALLBACK_MS : Math.max(2_000, query.state.data?.poll_ms ?? 15_000))),
   });
-  const { refetch } = read;
-  useEffect(() => (on ? subscribeView("shortline_watch_themes", () => { void refetch({ cancelRefetch: false }); }) : undefined), [on, refetch]);
+  const client = useQueryClient(), hash = hashKey(queryKey);
+  useEffect(() => (on ? subscribeView("shortline_watch_themes", () => refetchOnPush(client, queryKey)) : undefined), [on, client, hash]); // eslint-disable-line react-hooks/exhaustive-deps
   const view = read.data ?? null, error = read.isError ? why(read.error) : null;
   return useMemo(() => ({ view, error }), [view, error]);
 }
 
-export interface DetailRead<T> { data: T | null; error: string | null; loading: boolean }
-/** 选中的题材或个股：成分股、分时、日 K、逐分钟主力净流入。一次请求约 1 秒；交易时段 30 秒重取 */
+export interface DetailRead<T> { data: T | null; error: string | null; loading: boolean;
+  /** 摆着的是上一次的：正在更新、或没更新上（写明几点的）；平常是 null */
+  note: string | null }
 type ReplayClock = { date: string | null; clock: string } | null;
-export function useWatchDetail(kind: "theme" | "stock", code: string | null | undefined, enabled = true, live = true, replay: ReplayClock = null): DetailRead<ThemeDetail | StockDetail> {
-  const archived = !live && kind === "theme";
+
+/** 连着回「正在取」的次数（按查询键） */
+const pendings = new Map<string, number>();
+/** 跑一次取数，记下回的是不是「正在取」 */
+async function counted<T>(key: QueryKey, run: () => Promise<T>): Promise<T> {
+  const hash = hashKey(key);
+  try {
+    const v = await run();
+    if ((v as { updating?: unknown }).updating === true) pendings.set(hash, (pendings.get(hash) ?? 0) + 1); else pendings.delete(hash);
+    return v;
+  } catch (e) { pendings.delete(hash); throw e; }
+}
+const delayOf = (every: number) => pollEvery<unknown>((q) => detailDelay(q.state, pendings.get(q.queryHash) ?? 0, every));
+
+const loadDetail = detailLoader((body, signal) => post<DetailsReply>(THEMES_PATH, body, signal));
+const seenDetails = new Map<string, LastSeen<ThemeDetail>>();
+/** 浏览器记住的上一次（只认当天）：打开先摆出来，再换新 */
+function seenDetail(key: QueryKey): LastSeen<ThemeDetail> {
+  const id = hashKey(key);
+  let s = seenDetails.get(id);
+  if (!s) { s = lastSeen<ThemeDetail & { date?: string | null }>(key, ({ updating: _u, ...rest }) => rest); seenDetails.set(id, s); }
+  return s;
+}
+
+/** 摆着的是不是上一次的：超过两拍没换就写明 */
+export function detailNote(o: { updatedAt: number; failed: boolean; fetching: boolean; updating: boolean }, now = Date.now()): string | null {
+  const at = beijingText(o.updatedAt, "time");
+  if (o.failed) return `没更新上，先看 ${at} 的`;
+  if (now - o.updatedAt > 2 * PUSHED_FALLBACK_MS && o.fetching) return `更新中，先看 ${at} 的`;
+  return o.updating ? "更新中" : null;
+}
+
+function useDetail(charts: boolean, code: string | null | undefined, enabled: boolean, live: boolean, replay: ReplayClock): DetailRead<ThemeDetail> {
+  const archived = !live;
   const query = archived && replay?.date && code ? new URLSearchParams({ date: replay.date, time: replay.clock, from: "09:15", topic: code }).toString() : "";
+  const queryKey = archived ? queryKeys.market.watch("archived-detail", query) : queryKeys.market.watch(charts ? "detail-charts" : "detail", "theme", code ?? "");
+  const on = enabled && Boolean(code) && (!archived || !!query);
+  const polling = on && !archived;
+  const pushedNow = usePushed("shortline_watch_themes");
   const read = useQuery({
-    queryKey: archived ? queryKeys.market.watch("archived-detail", query) : queryKeys.market.watch("detail", kind, code ?? ""),
-    enabled: enabled && Boolean(code) && (!archived || !!query),
-    queryFn: ({ signal }) => archived
-      ? callBackend<ThemeDetail>("/view/shortline_watch_trace?" + query, { signal })
-      : post<ThemeDetail | StockDetail>(THEMES_PATH, { action: "detail", kind, code }, signal),
-    // 服务刚好在重启的那几秒会失败：马上再试两次，还不行就每 10 秒试一次，不让「没取到」挂一分钟
-    staleTime: 20_000, retry: 2, retryDelay: 1_500, placeholderData: keepPreviousData,
+    queryKey,
+    enabled: on,
+    queryFn: ({ signal }) => (archived ? callBackend<ThemeDetail>("/view/shortline_watch_trace?" + query, { signal })
+      : counted(queryKey, () => loadDetail(code!, charts, signal)).then(v => { if (v.members || v.minute || v.kline) seenDetail(queryKey).save(v); return v; })),
+    ...(polling ? seenDetail(queryKey).initial() : {}),
+    // 重试、退避、被拒了停，都走全站那一套（query/client.ts、query/pollRules.ts）
+    staleTime: PUSH_MIN_AGE_MS, placeholderData: keepPreviousData,
     refetchOnWindowFocus: false, refetchIntervalInBackground: false,
-    refetchInterval: query => (query.state.status === "error" ? 10_000 : live ? 30_000 : false),
+    refetchInterval: archived ? false : delayOf(pushedNow ? PUSHED_FALLBACK_MS : DETAIL_EVERY_MS),
   });
+  const { refetch } = read;
+  const client = useQueryClient(), hash = hashKey(queryKey);
+  // 后台算好新的一轮时推通知：手上的够旧了才取。同一刻收到的各格合成一次请求
+  useEffect(() => (polling ? subscribeView("shortline_watch_themes", () => {
+    const q = client.getQueryCache().get(hash);
+    if (mayFetchNow(q) && Date.now() - (q?.state.dataUpdatedAt ?? 0) >= PUSH_MIN_AGE_MS) void refetch({ cancelRefetch: false });
+  }) : undefined), [polling, client, hash, refetch]);
   // 换了代码、上一份还在占位时不拿它冒充
   const data = !read.isPlaceholderData && read.data && read.data.code === code ? read.data : null;
-  return { data, error: read.isError ? why(read.error) : null, loading: read.isFetching && !data };
+  return {
+    data, error: read.isError && !data ? why(read.error) : null, loading: read.isFetching && !data,
+    note: data && polling ? detailNote({ updatedAt: read.dataUpdatedAt, failed: read.isError, fetching: read.isFetching, updating: data.updating === true }) : null,
+  };
 }
-export const useThemeDetail = (code: string | null | undefined, enabled = true, live = true, replay: ReplayClock = null) => useWatchDetail("theme", code, enabled, live, replay) as DetailRead<ThemeDetail>;
-export const useStockDetail = (code: string | null | undefined, enabled = true, live = true) => useWatchDetail("stock", code, enabled, live) as DetailRead<StockDetail>;
+/** 一个题材的成分股和读数。屏上几格同时要的合成一次请求；不取走势 */
+export const useThemeDetail = (code: string | null | undefined, enabled = true, live = true, replay: ReplayClock = null) => useDetail(false, code, enabled, live, replay);
+/** 同上，另带分时和日 K（题材分时、题材日 K 两块图用） */
+export const useThemeCharts = (code: string | null | undefined, enabled = true, live = true, replay: ReplayClock = null) => useDetail(true, code, enabled, live, replay);
 
+const STOCKS_EVERY_MS = 15_000;
 /** 一批个股的市值和所属题材（自选股面板）。只传代码，不带股数、成本 */
-export function useWatchStocks(codes: readonly string[], enabled = true): DetailRead<StocksView> {
+export function useWatchStocks(codes: readonly string[], enabled = true): Omit<DetailRead<StocksView>, "note"> {
   const list = [...new Set(codes.filter(c => /^\d{6}$/.test(c)))].sort().slice(0, 200);
+  const queryKey = queryKeys.market.watch("stocks", list.join(","));
   const read = useQuery({
-    queryKey: queryKeys.market.watch("stocks", list.join(",")),
+    queryKey,
     enabled: enabled && list.length > 0,
-    queryFn: ({ signal }) => post<StocksView>(THEMES_PATH, { action: "stocks", codes: list }, signal),
-    staleTime: 0, retry: 2, retryDelay: 1_500, placeholderData: keepPreviousData,
+    queryFn: ({ signal }) => counted(queryKey, () => post<StocksView>(THEMES_PATH, { action: "stocks", codes: list }, signal)),
+    staleTime: 0, placeholderData: keepPreviousData,
     refetchOnWindowFocus: true, refetchIntervalInBackground: false,
-    refetchInterval: query => (query.state.status === "error" ? 10_000 : 15_000),
+    refetchInterval: delayOf(STOCKS_EVERY_MS),
   });
   return { data: read.data ?? null, error: read.isError ? why(read.error) : null, loading: read.isFetching && !read.data };
 }
@@ -122,7 +176,7 @@ export function useWatchPositions(enabled: boolean): WatchPositions {
     queryFn: ({ signal }) => post<PositionsView>("/view/shortline_watch_positions", { action: "poll" }, signal),
     staleTime: 0, retry: false,
     refetchOnWindowFocus: true, refetchIntervalInBackground: false,
-    refetchInterval: query => (query.state.status === "error" ? 30_000 : 15_000),
+    refetchInterval: pollEvery(15_000),
   });
   const view = read.data ?? null, error = read.isError ? why(read.error) : null;
   return useMemo(() => ({ view, error }), [view, error]);

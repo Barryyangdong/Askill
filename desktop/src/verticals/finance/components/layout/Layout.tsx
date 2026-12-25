@@ -8,9 +8,13 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { AiPageProvider } from "../../../../core/ai/pageContext";
+import { AiDockGate, AiDockTrigger, AiDockWaiting } from "../../../../core/ai/AiDockEntry";
+import { preloadable } from "../../../../core/lib/preloadable";
+import { QuietBoundary } from "../ui/QuietBoundary";
+// 专属盯盘的全站提醒卡片：首屏不带它的代码
+const PersonalAlerts = lazy(() => import("../../shortline/personal/PersonalAlerts").then(m => ({ default: m.PersonalAlerts })));
 const WorkBuddyWorkspaceSetup = lazy(() => import("../WorkBuddySetup").then(m => ({ default: m.WorkBuddyWorkspaceSetup })));
-const FinanceAiDock = lazy(() => import("@/components/ui/FinanceAiDock").then(m => ({ default: m.FinanceAiDock })));
-const FinanceAiTrigger = lazy(() => import("@/components/ui/FinanceAiDock").then(m => ({ default: m.FinanceAiTrigger })));
+const FinanceAiDock = preloadable(() => import("@/components/ui/FinanceAiDock").then(m => m.FinanceAiDock));
 import { TradingDayBar } from "../TradingDayBar";
 import { DataStatusLight } from "../DataStatusLight";
 import { CommandPalette } from "../CommandPalette";
@@ -129,7 +133,7 @@ export function Layout() {
   };
   const [collapsed, setCollapsed] = useState(() => storageGet("vr-sidebar") === "collapsed");
   const here = navPageOf(pathname, SECTIONS);
-  // 面板跟着当前页所在的栏目；不属于任何栏目的页（提醒、任务进度）沿用上一个栏目
+  // 面板跟着当前页所在的栏目；不属于任何栏目的页（提醒、任务中心）沿用上一个栏目
   const [lastSection, setLastSection] = useState<NavSection>(() => here?.section ?? MAIN_SECTIONS[0]!);
   useEffect(() => { if (here) setLastSection(here.section); }, [here?.section]);
   const current = here?.section ?? lastSection;
@@ -253,6 +257,7 @@ export function Layout() {
       <GlobalHotkeys />
       <CommandPalette />
       <StockDrawer />
+      <QuietBoundary name="专属盯盘提醒"><Suspense fallback={null}><PersonalAlerts mobile={mobile} /></Suspense></QuietBoundary>
       <ToolHost />
       {/* biome-ignore lint/a11y/useValidAnchor: 跳到正文的链接，href 留给不跑脚本时用，点击时改为移动焦点 */}
       <a className="workspace-skip" href="#workspace-main" onClick={e => {
@@ -301,7 +306,7 @@ export function Layout() {
             {mobile
               ? <div aria-label="显示设置" role="group" className="sb-pf flex items-center gap-1">{displayToggles}
                   {/* 手机顶栏只留标题、交易日和搜索；AI 入口在这里（以及搜索里的「打开 AI」） */}
-                  <span onClick={() => setMobileOpen(false)}><Suspense fallback={null}><FinanceAiTrigger /></Suspense></span>
+                  <span onClick={() => setMobileOpen(false)}><AiDockTrigger label="AI" onIntent={() => void FinanceAiDock.preload()} /></span>
                   <span className="ml-auto whitespace-nowrap"><DataStatusLight compact /></span></div>
               : <button type="button" onClick={() => openPalette("")} className="sb-pf sb-search" aria-keyshortcuts="Meta+K Control+K">
                   <NavGlyph name="search" size={14} /><span>搜索</span><kbd>{formatCombo("mod+k")}</kbd>
@@ -332,7 +337,7 @@ export function Layout() {
             <div className="hidden shrink-0 items-center gap-1 whitespace-nowrap md:flex">
               <DataStatusLight compact={dockSide} />
               <span className="mx-1 h-4 w-px bg-line" aria-hidden="true" />
-              <Link to="/tasks" aria-current={pathname === "/tasks" ? "page" : undefined} aria-label="任务进度" title="任务进度" className="rounded p-1.5 text-muted-foreground hover:bg-muted"><Activity className="h-4 w-4"/></Link>
+              <Link to="/tasks" aria-current={pathname === "/tasks" || pathname === "/notes" ? "page" : undefined} aria-label="任务中心" title="任务中心" className="rounded p-1.5 text-muted-foreground hover:bg-muted"><Activity className="h-4 w-4"/></Link>
               <Link to="/inbox" aria-current={pathname === "/inbox" ? "page" : undefined} aria-label={`提醒${unread?`，${unread}条未读`:''}`} title="提醒" className="relative rounded p-1.5 text-muted-foreground hover:bg-muted"><Bell className="h-4 w-4"/>{unread>0&&<span className="status-dot absolute right-0.5 top-0.5 bg-accent"/>}</Link>
               {displayToggles}
               <span className="mx-1 h-4 w-px bg-line" aria-hidden="true" />
@@ -365,7 +370,7 @@ export function Layout() {
             })}
           </nav>}
         </div>
-        <div inert={mobile && mobileOpen} className="flex h-full shrink-0">{pathname !== "/" && <Suspense fallback={null}><FinanceAiDock /></Suspense>}</div>
+        <div inert={mobile && mobileOpen} className="flex h-full shrink-0">{pathname !== "/" && <AiDockGate><FinanceAiDock fallback={<AiDockWaiting />} failed={<AiDockWaiting failed />} /></AiDockGate>}</div>
       </div>
     </AiPageProvider></WorkspaceContextScope.Provider>
   );

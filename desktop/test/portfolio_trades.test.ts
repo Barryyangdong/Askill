@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import { createElement } from "react";
 import { textOf, withRenderer } from "./helpers/render.ts";
 import { api, ApiError, SAVED_REFRESH_FAILED } from "../src/verticals/finance/lib/api.ts";
 import { backend, type FetchResult } from "../src/verticals/finance/lib/backend.ts";
@@ -16,6 +17,23 @@ test("没持仓、没流水时持仓页保留导入隐私说明，主操作打�
     const { PortfolioStart } = await r.load("/src/verticals/finance/pages/Portfolio.tsx");
     const text = textOf(r.html(PortfolioStart, { onOpen: () => {} }));
     for (const s of ["还没有持仓记录", "记期初持仓", "从截图或表格导入", "文件交给 AI 识别", "核对后手动确认才保存", "不发给 AI"]) assert.ok(text.includes(s), s);
+  });
+});
+
+test("账还没读回来：持仓页只摆骨架，不写「没有持仓」「0 笔流水」；读到是空的才给空状态", async () => {
+  await withRenderer(async (r) => {
+    const { Portfolio } = await r.load("/src/verticals/finance/pages/Portfolio.tsx");
+    const { queryKeys } = await r.load("/src/verticals/finance/lib/query/keys.ts");
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const { AiPageProvider } = await r.load("/src/core/ai/pageContext.tsx");
+    const Page = () => createElement(MemoryRouter, null, createElement(AiPageProvider, null, createElement(Portfolio)));
+    const pending = textOf(r.html(Page, {}));
+    assert.ok(pending.includes("正在读持仓"));
+    assert.doesNotMatch(pending, /现在没有持仓|还没有流水|交易流水（0|还没有持仓记录/);
+    const client = r.queryClient();
+    const none = { updated: null, quote_error: null, method: "average", method_label: "", methods: [], holdings: [], totals: [], trades: [], legacy: [], legacy_closed: [], issues: [], closed: [], realized_totals: [], cny: null };
+    for (const m of ["average", "fifo"]) client.setQueryData(queryKeys.own.any("portfolio", m), none);
+    assert.match(textOf(r.html(Page, {}, { client })), /还没有持仓记录/);
   });
 });
 
@@ -47,7 +65,7 @@ test("记一笔:每类只交自己的字段;不对的写原因,空着不当 0", 
   assert.equal(isRealDay("2025-02-29"), false);
   const t = { shares: 100, price: 12.5, fee: 0, amount: null, ratio: null } as unknown as Trade;
   assert.equal(tradeDetail({ ...t, type: "buy" }), "100 股 × 12.5", "费用 0 不显示");
-  assert.equal(tradeDetail({ ...t, type: "sell", fee: 5 }), "100 股 × 12.5,费用 5");
+  assert.equal(tradeDetail({ ...t, type: "sell", fee: 5 }), "100 股 × 12.5，费用 5");
   assert.equal(tradeDetail({ ...t, type: "split", ratio: null }), "每 1 股变 ? 股", "缺数显示问号,不显示 0");
 });
 

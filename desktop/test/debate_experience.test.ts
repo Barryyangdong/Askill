@@ -5,7 +5,6 @@ import { withRenderer, textOf } from "./helpers/render.ts";
 import { readNdjson } from "../src/verticals/finance/lib/ndjson.ts";
 
 const M = "/src/verticals/finance/lib/debateModel.ts";
-/** 网站版的登录用户（虚构） */
 const R = "/src/verticals/finance/components/debate/DebateResult.tsx";
 
 /** 一场跑完、带结构化结论的辩论（数字都是编的） */
@@ -62,7 +61,7 @@ test("可信度默认收起只给一句人话，展开后列出没找到出处�
     assert.match(textOf(html), /用了 2 类资料，其中 1 类没取全 · 4 个数字里 3 个和资料对得上，1 个没找到出处/);
     assert.match(textOf(html), /73万 · 出现在「多方立论」/);
     assert.match(html, /class="dbt-nosrc"[^>]*>73万</, "正文里没出处的数字就地标出");
-    assert.match(html, /<sup class="dbt-cite"><button[^>]*aria-label="引用 1：市净率 52.3倍"[^>]*>1<\/button>/, "证据编号换成上标序号，同一条证据同一个号");
+    assert.match(html, /<sup class="dbt-cite"><span role="button" tabindex="0"[^>]*aria-label="引用 1：市净率 52.3倍"[^>]*>1<\/span>/, "证据编号换成上标序号（能点、能用键盘），同一条证据同一个号");
     assert.doesNotMatch(textOf(html), /ev-pb-1/);
     const open = r.html(DebateResult, { view, credibilityOpen: true });
     assert.match(open, /<details class="dbt-fold" open="">/);
@@ -91,6 +90,29 @@ test("老归档没有结构化结论：一句话取综合判断里说到实质�
   });
 });
 
+test("正文里的日期不标成「没找到出处」：和没出处的数字碰巧一样也不标；老记录清单里只当日期出现过的不列", async () => {
+  await withRenderer(async r => {
+    const { buildDebateView, snapshotFromArchive } = await r.load(M);
+    const { DebateResult } = await r.load(R);
+    // 12-23 那场真实记录的写法：老算法把「12 月 23 日」拆成 12、23 也当成要核对的数字
+    const body = ["# 多空辩论 · 600693", "", "状态：部分完成", "",
+      "## 多方回应与修正", "", "支持这只票走强的事实并不占优。12 月 23 日逆板块放量，换手率 10.95%；12-22 情绪回升，同题材有 22 家涨停，近 20 日无涨停，12-21 当天 -7.73%，晋级率超过 21.2% 才算回暖。区间看 10-12 元。", "",
+      "### 数字复核", "数字 9 个 · 来源吻合 2 · 自算通过 0 · 待核对 7", "- 待核对的数字：23、22、20、21、10、10.95%、7.73%", "", "---", "", "<!-- run:d3 -->"].join("\n");
+    const view = buildDebateView(snapshotFromArchive("600693", body));
+    const html = r.html(DebateResult, { view, credibilityOpen: true });
+    const marked = [...html.matchAll(/class="dbt-nosrc"[^>]*>([^<]+)</g)].map(m => m[1]);
+    // 真没出处的照样标：「22 家」的 22、「近 20 日」的 20（不是日期）、换手率、「10-12 元」的 10；日期「12 月 23 日」「12-22」不标
+    assert.deepEqual([...new Set(marked)].sort(), ["10", "10.95%", "20", "22"]);
+    // 同一段正文页面上出现几遍，每个数就各标几处；「12-22」里的 22 要是也画了，这里就会多出来
+    const times = (x: string) => marked.filter(m => m === x).length;
+    assert.equal(times("22"), times("10.95%"), "12-22 里的 22 不画");
+    // 清单：只当日期出现过的 23、21 不列（「21.2%」的整数部分不算 21）；带负号的「-7.73%」是真没出处，不能一起漏掉
+    assert.deepEqual(view.credibility.numbers.unsourced.map((u: { raw: string }) => u.raw), ["22", "20", "10", "10.95%", "7.73%"]);
+    assert.match(textOf(html), /7.73% · 出现在「多方回应与修正」/);
+    assert.doesNotMatch(textOf(html), /(?:23|21) · 出现在/);
+  });
+});
+
 test("新归档的数据行能还原出结构化结论；格式坏了也照样能打开", async () => {
   await withRenderer(async r => {
     const { snapshotFromArchive, archiveSummary } = await r.load(M);
@@ -98,26 +120,64 @@ test("新归档的数据行能还原出结构化结论；格式坏了也照样�
     const data = { version: 1, outcome: "completed", as_of: s.as_of, sources: s.sources, verdict: s.verdict, verdict_notes: [], evidence: s.evidence, stages: [] };
     const body = `# 多空辩论 · 000721\n\n## 综合判断\n\n倾向：偏空。\n\n---\n\n<!-- debate-data:${JSON.stringify(data).replace(/>/g, "\\u003e")} -->`;
     assert.equal(snapshotFromArchive("000721", body).verdict?.headline, "估值透支、前三季度亏损");
-    assert.deepEqual(archiveSummary(body), { lean: "con", headline: "估值透支、前三季度亏损" });
+    assert.deepEqual(archiveSummary(body), { lean: "con", headline: "估值透支、前三季度亏损", judged: true });
     const broken = body.replace("debate-data:{", "debate-data:{oops");
     assert.equal(snapshotFromArchive("000721", broken).verdict, undefined);
     assert.equal(archiveSummary(broken).lean, "con", "数据行坏了退回读正文");
   });
 });
 
-test("开始之前：说明、流程、深度并排可选，标出耗时；港美股按钮是灰的", async () => {
+test("开始之前：说清能得到什么、要等多久、能不能离开；深度收成一行小选项；港美股按钮是灰的", async () => {
   await withRenderer(async r => {
     const { DebateIntro } = await r.load("/src/verticals/finance/components/debate/DebateIntro.tsx");
     const html = r.html(DebateIntro, { name: "西安饮食", symbol: "000721", rounds: 2, onRounds() {}, onStart() {}, canStart: true });
     const text = textOf(html);
-    assert.match(text, /让多方和空方就「西安饮食」当面对质/);
+    assert.match(text, /让多方和空方就\s*「西安饮食」\s*当面对质/);
+    assert.match(html, /<span class="whitespace-nowrap">「西安饮食」<\/span>/, "股票名不拆行");
+    assert.match(text, /哪一方的论据更站得住、凭的是哪几个数、接下来该盯什么/);
     assert.match(text, /各自立论[\s\S]*互相质询[\s\S]*回应修正[\s\S]*给出倾向/);
-    assert.match(text, /快速对照[\s\S]*约 40 秒/);
-    assert.doesNotMatch(text, /额度/, "本机版不计次数");
-    assert.match(text, /完整辩论[\s\S]*推荐[\s\S]*约 1 分半/);
-    assert.match(html, /role="radio" aria-checked="true" class="dbt-depth"><span class="dbt-depth-top"><strong>完整辩论/);
-    assert.match(html, /<button(?![^>]*disabled)[^>]*>[\s\S]*?开始辩论<\/button>/);
-    assert.match(r.html(DebateIntro, { symbol: "AAPL", rounds: 2, onRounds() {}, onStart() {}, canStart: false }), /<button[^>]*disabled[^>]*>[\s\S]*?开始辩论<\/button>/);
+    assert.match(text, /开始辩论[\s\S]*约 1 分钟，快慢看接入的 AI · 开始后可以离开，跑完自动存进辩论记录/);
+    assert.doesNotMatch(text, /额度/, "本机不计次数");
+    assert.match(text, /深度[\s\S]*完整辩论\s*7 个环节 · 约 1 分钟[\s\S]*快速对照\s*3 个环节 · 约半分钟/);
+    assert.match(html, /role="radio" aria-checked="true" class="dbt-depth"><strong>完整辩论/);
+    assert.equal((html.match(/bg-accent text-white/g) ?? []).length, 1, "一屏只有一个实底主按钮");
+    // 只看「开始辩论」这一个按钮自己带不带 disabled 属性（类名里的 disabled: 不算）
+    const start = (h: string) => /<button([^>]*)>(?:(?!<\/button>)[\s\S])*开始辩论<\/button>/.exec(h)?.[1] ?? "";
+    assert.doesNotMatch(start(html), / disabled=""/);
+    assert.match(start(r.html(DebateIntro, { symbol: "AAPL", rounds: 2, onRounds() {}, onStart() {}, canStart: false })), / disabled=""/);
+  });
+});
+
+test("开始之前写一句这只票的短线材料；近期没涨停、没上龙虎榜的先说「多半是证据不足」；涨停池没取到就不写", async () => {
+  await withRenderer(async r => {
+    const { debateMaterial } = await r.load(M);
+    const { DebateIntro } = await r.load("/src/verticals/finance/components/debate/DebateIntro.tsx");
+    const day = (date: string, limit_up = false, missing: string | null = null) => ({ date, limit_up, boards: limit_up ? 2 : null, label: limit_up ? "2板" : null, first_seal: null, last_seal: null, broken_times: null, seal_fund: null, reason: null, tags: [], missing });
+    const base = { symbol: "600410", name: "华胜天成", date: "2026-12-24", window: ["2026-12-22", "2026-12-23", "2026-12-24"], limit_up_count: 0, last_limit_up: null, streak: null, themes: [], theme_date: "2026-12-24", dragon: [], alerts: [], sentence: "", gaps: [], generated_at: "" };
+    const hot = debateMaterial({ ...base, days: [day("2026-12-22", true), day("2026-12-23"), day("2026-12-24")], limit_up_count: 1, last_limit_up: day("2026-12-22", true), themes: [{ tag: "AI应用" }], dragon: [{ date: "2026-12-22" }, { date: "2026-12-23" }, { date: "2026-12-23" }] });
+    assert.deepEqual(hot, { text: "近 3 个交易日涨停 1 次（最近一次 12-22，2板），上过 2 天龙虎榜，所在题材 AI应用。", thin: false });
+    const cold = debateMaterial({ ...base, days: [day("2026-12-22"), day("2026-12-23"), day("2026-12-24")] });
+    assert.deepEqual(cold, { text: "近 3 个交易日没有涨停，没上过龙虎榜。", thin: true });
+    assert.equal(debateMaterial({ ...base, days: [day("2026-12-24", false, "涨停池没取到")] }), null, "一天都没取到：不下「没有涨停」的判断");
+    assert.equal(debateMaterial(null), null);
+    // 没取到的不当成没有：涨停池缺了一天、龙虎榜往日有没核验的，照实写，也不下「材料少」的判断（缺口那句是后端短线档案的原话）
+    const holes = debateMaterial({ ...base, days: [day("2026-12-22"), day("2026-12-23", false, "2026-12-23 涨停池没取到"), day("2026-12-24")], gaps: ["涨停池有 1 天没取到（12-23），这几天在不在涨停池不知道", "龙虎榜有 2 天没核验（12-22、12-23）"] });
+    assert.deepEqual(holes, { text: "近 3 个交易日里有 1 天的涨停池没取到，其余 2 天没有涨停，龙虎榜有 2 天没核验，核验过的日子里没上榜。", thin: false });
+    const partly = debateMaterial({ ...base, days: [day("2026-12-22", true), day("2026-12-23", false, "2026-12-23 涨停池没取到"), day("2026-12-24")], limit_up_count: 1, last_limit_up: day("2026-12-22", true),
+      dragon: [{ date: "2026-12-22" }], gaps: ["龙虎榜有 1 天没核验（12-23）"] });
+    assert.deepEqual(partly, { text: "近 3 个交易日里有 1 天的涨停池没取到，其余 2 天涨停 1 次（最近一次 12-22，2板），上过 1 天龙虎榜（另有 1 天没核验）。", thin: false });
+    const unverifiedPast = debateMaterial({ ...base, days: [day("2026-12-22"), day("2026-12-23"), day("2026-12-24")], gaps: ["龙虎榜有 2 天没核验（12-23、12-24）"] });
+    assert.deepEqual(unverifiedPast, { text: "近 3 个交易日没有涨停，龙虎榜有 2 天没核验，核验过的日子里没上榜。", thin: false });
+    // 只有档案当天的龙虎榜还没出（傍晚才公布，白天天天如此）：注明一句，「材料少」的提醒照出，不然白天永远不提醒
+    const pendingToday = debateMaterial({ ...base, days: [day("2026-12-22"), day("2026-12-23"), day("2026-12-24")], gaps: ["龙虎榜有 1 天没核验（12-24）"] });
+    assert.deepEqual(pendingToday, { text: "近 3 个交易日没有涨停，没上过龙虎榜（12-24 的榜还没出）。", thin: true });
+    const onList = debateMaterial({ ...base, days: [day("2026-12-22"), day("2026-12-23"), day("2026-12-24")], dragon: [{ date: "2026-12-23" }], gaps: ["龙虎榜有 1 天没核验（12-24）"] });
+    assert.deepEqual(onList, { text: "近 3 个交易日没有涨停，上过 1 天龙虎榜。", thin: false });
+    const props = { name: "华胜天成", symbol: "600410", rounds: 2, onRounds() {}, onStart() {}, canStart: true };
+    const text = textOf(r.html(DebateIntro, { ...props, material: cold }));
+    assert.match(text, /这只票的短线材料\s*近 3 个交易日没有涨停，没上过龙虎榜。\s*眼下不在短线焦点里，可辩的材料少，结论多半是「证据不足」。/);
+    assert.doesNotMatch(textOf(r.html(DebateIntro, { ...props, material: hot })), /多半是「证据不足」/);
+    assert.doesNotMatch(textOf(r.html(DebateIntro, props)), /短线材料/);
   });
 });
 
@@ -141,6 +201,72 @@ test("进行中：阶段线标出走到哪，立论一出来就摆出双方要�
     const judging = textOf(r.html(DebateLive, props([S("bull", "done", bull), S("bear", "done", bear), ...pending.slice(0, 4).map(s => ({ ...s, status: "done" })), S("referee", "running")], 62)));
     assert.match(judging, /综合判断/);
     assert.match(judging, /1:02/);
+  });
+});
+
+test("可信度分三类：对得上的、正文自己设的条件、没找到出处的；证据出处改过、去掉过的写明几处", async () => {
+  await withRenderer(async r => {
+    const { buildDebateView, snapshotFromArchive } = await r.load(M);
+    const { DebateResult } = await r.load(R);
+    const s = finished();
+    s.stages[0] = { ...s.stages[0]!, audit: { total: 6, bound: 3, derived: 0, loose: 3, badMath: [], unsourced: ["73万"], conditions: 2, thresholds: ["6家", "15.90元"] }, citations: { repaired: 2, dropped: 1 } } as never;
+    const view = buildDebateView(s);
+    assert.deepEqual({ ...view.credibility.numbers, unsourced: 0, thresholds: 0, badMath: 0 }, { total: 8, bound: 5, derived: 0, loose: 1, conditions: 2, unsourced: 0, thresholds: 0, badMath: 0 });
+    const text = textOf(r.html(DebateResult, { view, credibilityOpen: true }));
+    assert.match(text, /8 个数字里 5 个和资料对得上，2 个是它自己设的条件，1 个没找到出处 · 1 处引用没核实/);
+    assert.match(text, /自己设的条件 2 · 没找到出处 1/);
+    assert.match(text, /「自己设的条件」是它给观察点定的线/);
+    assert.match(text, /有 2 处出处写串了，程序已改回资料里对应的那一条；有 1 处出处在本场资料里找不到，已去掉，正文原处标着「出处未核实」/);
+    // 归档里新加的三种行读得回来
+    const body = ["# 多空辩论 · 000721", "", "状态：已完成", "", "## 多方立论", "", "换手 2.93%。", "", "### 数字复核",
+      "数字 6 个 · 来源吻合 3 · 自算通过 0 · 待核对 3（其中 2 个是正文自己设的条件）", "- 待核对的数字：73万", "- 自己设的条件里的数字：6家、15.90元", "- 证据编号：改正 2 处，去掉 1 处", "", "---", ""].join("\n");
+    const back = buildDebateView(snapshotFromArchive("000721", body));
+    assert.deepEqual([back.credibility.numbers.loose, back.credibility.numbers.conditions, back.credibility.citations], [1, 2, { repaired: 2, dropped: 1 }]);
+    assert.deepEqual(back.credibility.numbers.thresholds.map((x: { raw: string }) => x.raw), ["6家", "15.90元"]);
+    // 老归档没有这些行：照旧
+    const old = buildDebateView(snapshotFromArchive("000721", body.replace("（其中 2 个是正文自己设的条件）", "").replace(/- 自己设的条件.*\n- 证据编号.*\n/, "")));
+    assert.deepEqual([old.credibility.numbers.loose, old.credibility.numbers.conditions, old.credibility.citations], [3, 0, { repaired: 0, dropped: 0 }]);
+  });
+});
+
+test("没出结论的场次：大字写明没有结论、卡在哪一步、为什么（人话），不显示倾向和力量条；记录列表同样写明", async () => {
+  await withRenderer(async r => {
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const { buildDebateView, snapshotFromArchive, stageErrorText } = await r.load(M);
+    const { DebateResult } = await r.load(R);
+    const { DebateHistoryRow } = await r.load("/src/verticals/finance/components/debate/DebateHistory.tsx");
+    const body = ["# 多空辩论 · 600693", "", "状态：部分完成", "共同资料：180", "", "## 多方立论", "", "## 核心论点\n1. **放量逆势收涨**：换手 10.95%", "", "### 数字复核", "数字 1 个 · 来源吻合 1 · 自算通过 0 · 待核对 0", "", "---", "",
+      "## 空方立论", "", "## 核心论点\n1. **放量未封板**：冲高回落", "", "### 数字复核", "数字 0 个 · 来源吻合 0 · 自算通过 0 · 待核对 0", "", "---", "",
+      "- 未完成：综合判断（bad_evidence_reference: 正式正文没有引用本轮任何可核对证据，已纠正一次仍未通过；本阶段正文不作为有效结论。）", "<!-- run:d600693 -->"].join("\n");
+    const view = buildDebateView(snapshotFromArchive("600693", body));
+    assert.equal(view.noVerdict, "最后的综合判断没完成：写出来的内容没按规矩标明出处，程序没让它过。双方已经写出来的陈述都在下面。");
+    const html = r.html(DebateResult, { view, name: "东百集团" });
+    const text = textOf(html);
+    assert.match(text, /这一场没有出结论\s*最后的综合判断没完成/);
+    assert.doesNotMatch(text, /没有给出明确倾向|bad_evidence_reference|有环节没完成/);
+    assert.doesNotMatch(html, /dbt-force/, "没有结论就不画力量条");
+    assert.match(text, /放量逆势收涨[\s\S]*放量未封板/, "双方已写出的陈述照常给");
+    assert.match(text, /没完成的原因：写出来的内容没按规矩标明出处/, "完整过程里同一句人话");
+    assert.equal(stageErrorText("provider_timeout: model timed out after 150000ms"), "模型那边超时了");
+    assert.equal(stageErrorText("upstream: connect ECONNRESET"), "模型那边没有正常返回");
+    assert.equal(stageErrorText(undefined), "");
+    // 走完了综合判断的场次不出这一句
+    assert.equal(buildDebateView(finished()).noVerdict, null);
+    const note = { id: "n9", kind: "多空辩论", title: "多空辩论 · 600693", content: body, ts: Date.parse("2026-12-23T12:40:00Z"), symbol: "600693" };
+    const row = textOf(r.html(() => createElement(MemoryRouter, null, createElement(DebateHistoryRow, { note, open: false, onToggle() {}, names: { "600693": "东百集团" } })), {}));
+    assert.match(row, /没出结论\s*东百集团\s*这一场没走到综合判断，点开看双方已写出的陈述/);
+    // 综合判断写了、只是认不出偏向哪一方的老记录：结果页不算「没出结论」，列表也不能这么写
+    const { archiveSummary } = await r.load(M);
+    const vague = ["# 多空辩论 · 600693", "", "状态：已完成", "共同资料：180", "", "## 综合判断", "", "双方的论据都依赖次日的量能，现在分不出高下。", "", "### 数字复核", "数字 0 个 · 来源吻合 0 · 自算通过 0 · 待核对 0", "", "---", "", "<!-- run:d600693b -->"].join("\n");
+    assert.deepEqual(archiveSummary(vague), { lean: null, headline: "双方的论据都依赖次日的量能，现在分不出高下", judged: true });
+    assert.equal(archiveSummary(body).judged, false);
+    assert.equal(buildDebateView(snapshotFromArchive("600693", vague)).noVerdict, null);
+    const vagueRow = textOf(r.html(() => createElement(MemoryRouter, null, createElement(DebateHistoryRow, { note: { ...note, id: "n10", content: vague }, open: false, onToggle() {}, names: { "600693": "东百集团" } })), {}));
+    assert.match(vagueRow, /没写倾向\s*东百集团/);
+    assert.doesNotMatch(vagueRow, /没出结论|没走到综合判断/);
+    const silent = vague.replace("双方的论据都依赖次日的量能，现在分不出高下。", "");
+    const silentRow = textOf(r.html(() => createElement(MemoryRouter, null, createElement(DebateHistoryRow, { note: { ...note, id: "n11", content: silent }, open: false, onToggle() {}, names: { "600693": "东百集团" } })), {}));
+    assert.match(silentRow, /没出结论\s*东百集团\s*这一场没走到综合判断/, "综合判断那一段是空的，等于没写");
   });
 });
 

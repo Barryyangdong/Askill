@@ -50,11 +50,11 @@ export const queryClient = createQueryClient();
 
 /**
  * 写个人数据的接口（台账、自选、持仓、交易日志、观察条件、提醒、研究归档……）成功以后：
- * 个人（own）的缓存和几份跟着写动作变的内容（研究归档、游资人物与圆桌）标成过期，不当场重取（写的那页自己用回包换掉）；
+ * 个人（own）的缓存和跟着写动作变的内容（游资名单、档案和跟练）标成过期，不当场重取（写的那页自己用回包换掉）；
  * 别的页面下次打开先摆旧的、再取新的。kb 里别的（如游资研判，重取要花 AI）不动。
  */
 const PERSONAL_WRITE = /^\/(ledger|notify\/|runs\/|research|debate|import|reports|preferences|mentors|view\/(watchlist|observation_checks|journal|holdings|va_import|shortline_verify|player_|plan_review))/;
-const KB_FOLLOWS_WRITES = ["runs", "mentor-load", "mentor-hall"] as const;
+const KB_FOLLOWS_WRITES = ["mentor-load"] as const;
 export function markPersonalStale(client: QueryClient, path: string): void {
   if (!PERSONAL_WRITE.test(path)) return;
   void client.invalidateQueries({ queryKey: queryKeys.own.all, refetchType: "none" });

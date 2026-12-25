@@ -130,21 +130,24 @@ export function MentorLedgerView({mentorId,ledger, results = {}, aiReady, busyDa
   results?: Record<string, Record<string, WatchResult>>;
   aiReady: boolean; busyDate?: string; error?: string; onGenerate?: (date: string) => void;
 }) {
-  const tally = ledgerTally(ledger.days);
+  const tally = ledgerTally(ledger.days), judged = tally.asExpected + tally.better + tally.worse + tally.none;
   return <article className="mh-ledger" aria-label={ledger.persona.name + '说过的对不对'}>
     <section className="mh-hero" aria-label="对账汇总">
       <div className="mh-hero-top">
         <span className="mh-stage-badge">对账 <span className="num">{ledger.days.length}</span> 天</span>
         <SimulatedTag/>
         <span className="text-caption text-2">AI 手记自评 · 不代表战绩。次日市场读数由程序核对。</span>
-        <InfoTip label="怎么判定">只认他第二天手记的对账里点了名的那条剧本：同一句里既说了是哪条、又说了兑现或落空，才标「应验」「落空」「还在走」。说得含糊或没写，一律「待对账」，程序不替他猜。右边的读数是程序算的，不经过 AI。</InfoTip>
+        <InfoTip label="怎么判定">他每天收盘写三套剧本。第二天的手记里他自己交代实际走的是哪一套（AI 自评，不是程序判的）：走到的那套标「应验」，另两套标「没走这套」，三套都没对上才标「落空」。更早的手记没有这一项，只认他第二天手记的对账里点了名的那条剧本，说得含糊或没写一律「待对账」，程序不替他猜。右边的读数是程序算的，不经过 AI。</InfoTip>
       </div>
-      <dl className="mh-tally">
-        <div><dt>有剧本应验</dt><dd className="num">{tally.hit}</dd></div>
-        <div><dt>剧本落空</dt><dd className="num">{tally.miss}</dd></div>
-        <div><dt>还在走</dt><dd className="num">{tally.open}</dd></div>
-        <div><dt>待对账</dt><dd className="num">{tally.pending}</dd></div>
-      </dl>
+      {judged > 0 ? <>
+        <p className="mh-tally-note">第二天实际走的是他写的哪一套{tally.pending > 0 && <span>（<span className="num">{tally.pending}</span> 天待对账）</span>}</p>
+        <dl className="mh-tally">
+          <div><dt>和预期一样</dt><dd className="num">{tally.asExpected}</dd></div>
+          <div><dt>比预期强</dt><dd className="num">{tally.better}</dd></div>
+          <div><dt>比预期弱</dt><dd className="num">{tally.worse}</dd></div>
+          <div><dt>三套都没对上</dt><dd className="num">{tally.none}</dd></div>
+        </dl>
+      </> : ledger.days.length > 0 && <p className="mh-tally-note">这 <span className="num">{ledger.days.length}</span> 天都还待对账：手记里没直接交代第二天走的是哪一套。下面逐天看他自己的对账原话和程序算的实际读数。</p>}
       {ledger.marketGap && <p className="mh-warn" role="note">{ledger.marketGap}，下一交易日的读数这次没有。</p>}
       {error && <p className="mh-warn" role="alert">{error}</p>}
     </section>

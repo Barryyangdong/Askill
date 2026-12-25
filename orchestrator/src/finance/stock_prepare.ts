@@ -26,7 +26,7 @@ import { fetchEndpoint, ledgerSnapshot, type ServiceContext } from "../service.t
 import { addDays, fetchMacro, isCnFundOrBond, MACRO_PREPARE_DAYS, quoteNames } from "./events.ts";
 import { inHeavySlot } from "./heavy_slot.ts";
 import { todayBusy } from "./review_today.ts";
-import { heldFromLedger } from "./holdings.ts";
+import { heldFromLedger, MY_STOCK_KINDS } from "./holdings.ts";
 import { quoteCodeOf } from "./schedule.ts";
 import { cachedCalendar } from "./shortline/calendar_cache.ts";
 import { readDaily } from "./shortline/dragon_review.ts";
@@ -35,6 +35,7 @@ import { chartOf } from "./shortline/kline_chart.ts";
 import { dossierPublic, ladderDayOf, prepareMinutes, resolveWindow } from "./shortline/stock_dossier.ts";
 import { cachedNames, purgeStockCache, readPrepareState, writePrepareState, writeStockCache, type PrepareFailure, type PrepareState } from "./shortline/stock_cache.ts";
 import { symbolOf } from "./shortline/theme_calc.ts";
+import { prepareDayBars } from "./shortline/theme_bars.ts";
 import { warmTacticsCatalog } from "./tactics.ts";
 
 /** 股票(档案、分时、日 K)每天最多预算几只 */
@@ -78,7 +79,6 @@ export function stockWindowOpen(now: Date, root: string): boolean {
   return !(trading && hm >= "09:00" && hm < READY_HM);
 }
 
-
 /**
  * 持仓和自选合成一个代码集合(只在内存里):持仓在前。只认 6 位沪深京代码。
  * 台账读不了(坏了)就当没有,不挡后面的涨停、龙虎榜。
@@ -87,7 +87,7 @@ export async function followedCodes(users: ServiceContext[]): Promise<string[]> 
   const held = new Set<string>(), watched = new Set<string>();
   for (const u of users) {
     try {
-      const snap = await ledgerSnapshot(u);
+      const snap = await ledgerSnapshot(u, MY_STOCK_KINDS);
       for (const h of heldFromLedger(snap.records, snap.issues)) if (/^\d{6}$/.test(h.symbol)) held.add(h.symbol);
       for (const r of snap.records.watch ?? []) { const s = typeof r.symbol === "string" ? r.symbol : ""; if (/^\d{6}$/.test(s)) watched.add(s); }
     } catch { /* 台账读不了:当没有 */ }
@@ -106,6 +106,7 @@ export interface StockPrepareDeps {
   chart?: typeof chartOf;
   dossier?: typeof dossierPublic;
   minutes?: typeof prepareMinutes;
+  dayBars?: typeof prepareDayBars;
   window?: typeof resolveWindow;
   dragon?: typeof readDaily;
   macro?: typeof fetchMacro;
@@ -207,6 +208,12 @@ async function prepareSteps(ctx: ServiceContext, day: string, signal: AbortSigna
     } catch { if (signal.aborted) return false; }
   }
 
+  // 题材走势用的不复权日线:上证和当天涨停的(题材页默认看的就是它们)
+  if (going()) {
+    mark("daybars");
+    counts.daybars = await (deps.dayBars ?? prepareDayBars)(ctx, day, limitUp.map((s) => symbolOf(s)).filter((s): s is string => s !== null), signal, { fetch, now, going, rest });
+  }
+
   // 5. 档案公共部分(涨停池、题材、龙虎榜是全市场一份,前面取过以后每只只是挑出它自己的那几行)
   counts.dossier = 0;
   if (going()) {
@@ -251,8 +258,13 @@ async function prepareSteps(ctx: ServiceContext, day: string, signal: AbortSigna
   // 9. 个股缓存收拾:几天没碰的 K 线、分时、档案删掉
   mark("purge");
   purgeStockCache(ctx, "kline", 3 * 86_400_000);
+  // 抽屉那一小份(十来 KB)留过长假:节后第一次打开先给节前那份、后台补
+  purgeStockCache(ctx, "daily", 12 * 86_400_000);
   purgeStockCache(ctx, "minute", 3 * 86_400_000);
+  purgeStockCache(ctx, "daybars", 10 * 86_400_000);
   purgeStockCache(ctx, "dossier", 5 * 86_400_000);
+  purgeStockCache(ctx, "theme", 10 * 86_400_000);
+  purgeStockCache(ctx, "earnings", 30 * 86_400_000);
 
   const done = going();
   // heap_mb 是这一整轮的最高值;做完了不留 step

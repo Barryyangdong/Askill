@@ -51,8 +51,8 @@ test("昨日条件摘要能区分缺数、未设置、暂定和迟到的结果",
   await withRenderer(async r => {
     const { ReviewCheckSummary, ReviewCheckRows } = await r.load("/src/verticals/finance/shortline/ReviewCheckSummary.tsx");
     const initial = r.html(ReviewCheckSummary, {day: FX.date, onOpen: () => undefined});
-    assert.match(initial, /<h3[^>]*>昨日条件验证/);
-    assert.match(initial, /写下次日验证条件/);
+    assert.match(initial, /<h3[^>]*>昨天写的验证/);
+    assert.match(initial, /写明日验证/);
     assert.doesNotMatch(initial, /正在读取/);
     const check = {available: true, set_date: "2026-10-08", date: FX.date, results: []};
     const retry = () => undefined;
@@ -95,7 +95,7 @@ test("今日情绪：四项读数、反馈矩阵、梯队断层、题材、首�
   assert.match(t, /个股明细（10 只，按当天表现从差到好） 彩蝶实业/, "明细从最差的排起");
   // 封板质量两半互补、炸板率口径
   assert.match(t, /43 \+ 26 = 当天涨停 69 家/);
-  // 题材事件树与首板名单
+  // 当日题材与首板名单
   assert.match(t, /固态电池/);
   assert.match(t, /延续/);
   assert.match(t, /远程股份/);
@@ -110,7 +110,7 @@ test("今日情绪：还在取的块写「加载中」，没取到的块写原�
   assert.match(loading, /连板天梯 加载中/);
   assert.match(loading, /昨日涨停股表现/);
   assert.match(loading, /昨日强势股分板位反馈 加载中/);
-  assert.match(loading, /题材事件树 加载中/);
+  assert.match(loading, /当日题材 加载中/);
   assert.match(loading, /首板明细 加载中/);
 
   const failed = await renderToday({ ...ALL, facts: done(null, { status: "failed", why: "东财接口 502" }) });
@@ -208,6 +208,9 @@ test("给 AI 的文字：读数照抄、缺口明说（还在取 / 没取到不�
     assert.match(all, /昨日强势股反馈:首板\(33\)/, "首板排第一");
     assert.match(all, /固态电池\[延续\]/);
     assert.match(all, /首板 57 家/);
+    // 关键事件是挑出来的名单(每类有名额上限):不说成「N 起」,免得被当成当天发生了几次
+    assert.match(all, /关键事件\(按规则挑出的名单,每类有名额上限,条数不是当天发生了几次\):钱亏在哪挑出 \d+ 条:/);
+    assert.doesNotMatch(all, /钱亏在 \d+ 起|钱赚在 \d+ 起/);
 
     // 连板天梯:每层名单 + 晋级(和晋级率同口径)+ 没接上的去向
     assert.match(all, /连板天梯\(东财连板数分层/);
@@ -257,6 +260,20 @@ test("亏钱效应口径:跌停制度写出两次改制的日期,和取数层算
   });
   const panels = readFileSync(new URL("../src/verticals/finance/shortline/FactsPanels.tsx", import.meta.url), "utf8");
   assert.match(panels, /caliber=\{"样本 = 昨日涨停池全部个股，收盘对收盘。\\n" \+[\s\S]{0,200}LIMIT_RULES_TEXT \+ "\\n" \+/, "亏钱效应的口径说明用的就是这段");
+});
+
+test("整体晋级率带分子分母：今日情绪的摘要和连板天梯都写「几只里晋级几只」；没给人数的旧数据只写比率", async () => {
+  const t = await renderToday(ALL);
+  assert.equal(t.match(/整体晋级率 28% 12\/43/g)?.length, 2, "今日情绪的摘要和连板天梯各写一次");
+  await withRenderer(async (r) => {
+    const { BoardLadderPanel } = await r.load("/src/verticals/finance/shortline/BoardLadderPanel.tsx");
+    const ladder = (emotion: unknown) => textOf(r.html(BoardLadderPanel, { r: FX.ladder, emotion }));
+    assert.match(ladder(FX.emotion), /整体晋级率 28% 12\/43/, "连板天梯");
+    const old = structuredClone(FX.emotion);
+    delete old.promotion.overall.base; delete old.promotion.overall.promoted;
+    assert.match(ladder(old), /整体晋级率 28%/);
+    assert.doesNotMatch(ladder(old), /整体晋级率 28% \d+\/\d+|undefined|NaN/, "没给人数就不凑一个分数");
+  });
 });
 
 test("窄屏摘要显示同日关键值、负数和缺失占位，并保留完整统计", async () => {

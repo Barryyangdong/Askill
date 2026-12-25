@@ -12,7 +12,7 @@ import { withRenderer, type Renderer } from "./helpers/render.ts";
 
 /** 在测试渲染器里加载(要走 vite 的路径解析),浏览器的 localStorage 换成内存里的 */
 async function load(r: Renderer) {
-  Object.defineProperty(globalThis, "window", { configurable: true, writable: true, value: { ...(globalThis as { window?: object }).window, localStorage: new MemStorage() } });
+  Object.defineProperty(globalThis, "window", { configurable: true, writable: true, value: { ...(globalThis as { window?: object }).window, localStorage: new MemStorage(), location: { pathname: "/" } } });
   const { minuteQuery, dailyQuery } = await r.load("/src/verticals/finance/lib/stockCharts.ts");
   const { remembered } = await r.load("/src/verticals/finance/lib/query/lastSeen.ts");
   const { queryKeys } = await r.load("/src/verticals/finance/lib/query/keys.ts");

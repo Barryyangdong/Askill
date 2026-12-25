@@ -11,7 +11,7 @@ test("所有对话入口共用主题适配表面，普通数据卡不染色", ()
     "verticals/finance/pages/MyReports.tsx"]) assert.match(read(file), /ai-surface/, file);
   assert.match(read("core/ai/AiMessages.tsx"), /ai-composer/);
   assert.match(read("core/ai/AiMessages.tsx"), /ai-message-assistant/);
-  assert.match(read("core/ai/AiDock.tsx"), /ai-chat-trigger/);
+  assert.match(read("core/ai/AiDockEntry.tsx"), /ai-chat-trigger/);
   assert.doesNotMatch(read("verticals/finance/components/ui/GlassCard.tsx"), /ai-surface/);
   const css = read("index.css");
   assert.match(css, /\.ai-surface\s*\{/);

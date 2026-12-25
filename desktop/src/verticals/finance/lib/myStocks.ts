@@ -10,7 +10,10 @@
 import type { CalendarEvent } from "./calendar.ts";
 import { KIND_META } from "./calendar.ts";
 
-export interface OverviewQuote { name?: string; price: number | null; change_pct: number | null }
+export interface OverviewQuote {
+  name?: string; price: number | null; change_pct: number | null;
+  limit_up?: number | null; limit_down?: number | null; quote_time?: string | null;
+}
 export interface OverviewHolding { symbol: string; name: string; shares: number; cost_total: number }
 export interface OverviewPlan { id: string; symbol: string; status: string; due: string; statement: string }
 
@@ -40,6 +43,8 @@ export interface OverviewRow {
   changePct: number | null;
   /** 现价为空时的原因；还在取时为 null */
   quoteNote: string | null;
+  /** 现价正好在涨跌停价上 */
+  limit: "涨停" | "跌停" | null;
   /** 持有的浮动盈亏比例（%），算不出为 null，原因在 holdNote */
   holdPct: number | null;
   holdNote: string | null;
@@ -62,6 +67,15 @@ export function holdPnlPct(h: OverviewHolding, price: number | null): { pct: num
 
 const usablePrice = (q: OverviewQuote | undefined) =>
   q?.price != null && Number.isFinite(q.price) && q.price > 0 ? q.price : null;
+
+/** 现价是不是正好在涨停价 / 跌停价上。09:25 前是集合竞价的撮合价，还会变，不算；没给涨跌停价的不算。 */
+export function limitMark(q: OverviewQuote | undefined): OverviewRow["limit"] {
+  const price = usablePrice(q);
+  const hm = q?.quote_time?.match(/^\d{8}(\d{4})/)?.[1];
+  if (price === null || (hm !== undefined && hm < "0925")) return null;
+  const at = (p: number | null | undefined) => p != null && p > 0 && Math.abs(price - p) < 0.0005;
+  return at(q?.limit_up) ? "涨停" : at(q?.limit_down) ? "跌停" : null;
+}
 
 export function buildOverview(input: OverviewInput): OverviewRow[] {
   const held = new Map<string, OverviewHolding>();
@@ -93,6 +107,7 @@ export function buildOverview(input: OverviewInput): OverviewRow[] {
       price,
       changePct: price === null ? null : q?.change_pct ?? null,
       quoteNote: price !== null ? null : input.quotesSettled ? "没取到行情" : null,
+      limit: limitMark(q),
       holdPct: hold.pct,
       holdNote: hold.note,
       plans: mine.length,

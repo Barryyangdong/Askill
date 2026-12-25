@@ -97,8 +97,6 @@ def eastmoney_reports(code: str, max_pages: int = 3) -> list[dict]:
         if page == max_pages:
             # 页数上限到了、源还有下一页:在最后一条上做个记号,映射器据此不把取到的样本当全年篇数(第四轮审计 B5)
             out[-1]["_more_pages"] = True
-    if not out and digits[:2] in ("43", "83", "87"):
-        raise ValueError(f"{digits} 属北交所老号段,东财研报库已不再按老码索引;请按名称反查现行 920 代码")
     return out
 
 
@@ -1310,6 +1308,77 @@ def _index_daily(secid: str, days: int) -> list[dict]:
     return rows
 
 
+def _index_daily_tx(code: str, count: int, end: str = "") -> list[dict]:
+    """腾讯指数日线里的成交额:[{date, amount(元)}],旧 → 新。code 形如 sh000001;end 给了就取到那天为止的 count 根。
+
+    newfqkline 每行第 9 个数是成交额(万元);``tencent_kline`` 不带这一列,所以单独读。2026-12-24 用上证指数、深证综指近 140 个交易日
+    和 baostock 逐日比,相差都不到 100 元(只是万元两位小数的取整)。收盘后马上有当天的数(baostock 要到傍晚)。
+    """
+    from sources.astock_ported import _TENCENT_KLINE_PATH, _tencent_kline_call
+    data, _host = _tencent_kline_call(_TENCENT_KLINE_PATH, f"{code},day,,{end},{count},")
+    ref = last_raw_ref()
+    lines = (data.get(code) or {}).get("day")
+    if not isinstance(lines, list):
+        raise RuntimeError(f"腾讯日线 {code} 的返回里没有 day,格式可能已变")
+    if not lines or any(len(p) < 9 for p in lines):
+        raise RuntimeError(f"腾讯日线 {code} 没带成交额,格式可能已变")
+    return [{"date": str(p[0]), "amount": float(round(float(p[8]) * 1e4)), "_raw": ref} for p in lines]
+
+
+def _index_daily_bs(_days: int, _end: str) -> tuple[list[dict], list[dict]]:
+    """baostock 的上证指数、深证综指成交额(当天的傍晚才有)。"""
+    from sources.baostock_src import bs_session, _rs_rows
+    from sources._http import record_raw, dump_json_bytes
+    start = (datetime.now(TZ_SH) - timedelta(days=200)).strftime("%Y-%m-%d")
+    got = {}
+    with bs_session() as bs:
+        for code in ("sh.000001", "sz.399106"):
+            got[code] = _rs_rows(bs.query_history_k_data_plus(code, "date,amount", start_date=start, end_date=_today(), frequency="d", adjustflag="3"))
+    ref = record_raw(dump_json_bytes(got), "json", "baostock://query_history_k_data_plus/sh.000001+sz.399106", kind="extracted")
+    sh, sz = ([{"date": r["date"], "amount": float(r["amount"]), "_raw": ref} for r in rows if r.get("amount") not in ("", None)] for rows in got.values())
+    return sh, sz
+
+
+# 两市成交额 = 上证指数 + 深证综指的成交额,几家同一口径;按顺序取,拿到最新一天的就用那一家(整段用同一家,不拼接)
+_AMOUNT_SOURCES = (
+    ("eastmoney", lambda n, _end: (_index_daily("1.000001", n), _index_daily(_AMOUNT_SZ, n))),
+    ("tencent", lambda n, end: (_index_daily_tx("sh000001", n, end), _index_daily_tx("sz399106", n, end))),
+    ("baostock", _index_daily_bs),
+)
+
+
+def _market_amounts(want: str, count: int, end: str, keep) -> tuple[list[dict], list[str], str]:
+    """沪深两市逐日成交额 → (rows, 说明, 没取到的原因)。want = 指数最新一根的日期。
+
+    🔴 源站各有各的出数时刻:只看「取到了」不够,最新一根早于 want 的接着问下一家;都没有 want 那天时用最新的那份,
+    缺口由 em_market_trend_map 写明(2026-12-22 ~ 24 就是把截到前一天的 baostock 当成齐的存了档)。
+    """
+    best: list[dict] = []
+    best_src, tried = "", list[str]()
+    for src, load in _AMOUNT_SOURCES:
+        name = _BACKUP_CN.get(src, src)
+        try:
+            sh, sz = load(count, end)
+        except Exception as e:  # noqa: BLE001  换下一家
+            tried.append(f"{name} {type(e).__name__}")
+            continue
+        sz_by = {r["date"]: r for r in sz}
+        rows = [{"date": r["date"], "sh": r["amount"], "sz": sz_by[r["date"]]["amount"], "total": r["amount"] + sz_by[r["date"]]["amount"],
+                 "source": src, "_raw": sz_by[r["date"]]["_raw"]}
+                for r in keep(sh) if r["amount"] and sz_by.get(r["date"], {}).get("amount")][-130:]   # 开盘前今天那根是 0:还没有数,不当 0 用
+        if rows and (not best or rows[-1]["date"] > best[-1]["date"]):
+            best, best_src = rows, src
+        if rows and rows[-1]["date"] >= want:
+            break
+        tried.append(f"{name}只到 {rows[-1]['date']}" if rows else f"{name}没回")
+    if not best:
+        return [], [], ";".join(tried)
+    if best_src == _AMOUNT_SOURCES[0][0]:
+        return best, [], ""
+    others = [t for t in tried if not t.startswith(_BACKUP_CN.get(best_src, best_src))]
+    return best, [f"沪深两市成交额:{'、'.join(others)},改用{_BACKUP_CN.get(best_src, best_src)}"], ""
+
+
 def market_index_trend(days: int = 300, end: str = "") -> dict:
     """主要指数日线 + 沪深两市成交额,给中长线看「趋势在哪、量能怎样」。
 
@@ -1317,7 +1386,7 @@ def market_index_trend(days: int = 300, end: str = "") -> dict:
     不传的话最新一根是今天没收完的那根,「当日涨跌」和页面的业务日就不是同一天。
 
     {indices: [{code, name, source, rows: [{date, close}]}], amount_rows: [{date, sh, sz, total}](元), failed: [{code, name, error}]}
-    指数收盘先取腾讯,取不到依次试新浪、东财(北证50 腾讯没有历史,从新浪起);两市成交额先取东财(含今天),取不到改用 baostock(只到上一个交易日)。
+    指数收盘先取腾讯,取不到依次试新浪、东财(北证50 腾讯没有历史,从新浪起);两市成交额依次取东财、腾讯、baostock,拿到指数最新那一天的为止。
     🔴 盘中最后一根是**截至取数时刻**的未完成日线,收盘前还会变。
     ⚠️ 一条指数取不到不拖垮其余:记进 failed;全部取不到才抛错(那是源坏了,不是"没有数据")。
     """
@@ -1339,6 +1408,7 @@ def market_index_trend(days: int = 300, end: str = "") -> dict:
     from sources.astock_ported import tencent_kline
     indices, failed = [], []
     fallback_notes: list[str] = []   # 主来源没取到、用了候补的(给页面「更新时间」那里写明)
+    want = ""   # 指数最新一根的日期:成交额也要有这一天
     for secid, name in _TREND_INDICES:
         code = secid.split(".")[1]
         tx = ("sh" if secid.startswith("1.") else "sz") + code
@@ -1368,6 +1438,7 @@ def market_index_trend(days: int = 300, end: str = "") -> dict:
                 errs.append(f"东财 {type(e).__name__}: {str(e)[:100]}")
         if rows:
             indices.append({"code": code, "name": name, "rows": rows, "source": src})
+            want = max(want, str(rows[-1]["date"])[:10])
             primary = "sina" if code.startswith("899") else "tencent"
             if src != primary:
                 fallback_notes.append(f"{name}日线:{'、'.join(errs) or _BACKUP_CN[primary] + '没回日线'},改用{_BACKUP_CN.get(src, src)}")
@@ -1375,42 +1446,10 @@ def market_index_trend(days: int = 300, end: str = "") -> dict:
             failed.append({"code": code, "name": name, "error": ";".join(errs) or "上游没回日线"})
     if not indices:
         raise RuntimeError("主要指数日线一条都没取到:" + ";".join(f"{f['name']} {f['error']}" for f in failed)[:300])
-    amount_rows: list[dict] = []
-    sh: list[dict] = []
-    sz: list[dict] = []
-    amount_src, errs = "eastmoney", list[str]()
-    for secid in ("1.000001", _AMOUNT_SZ):
-        try:
-            got = keep(_index_daily(secid, 130 + (10 if end else 0)))
-        except Exception as e:  # noqa: BLE001  换 baostock
-            errs.append(f"东财 {type(e).__name__}")
-            sh, sz = [], []
-            break
-        (sh if secid.startswith("1.") else sz).extend(got)
-    if not (sh and sz):
-        # 🔴 东财 push2his 被风控时整段断连;baostock 的指数日线也带成交额(只到上一个交易日,收盘后当晚才补今天)
-        try:
-            from sources.baostock_src import bs_session, _rs_rows
-            from sources._http import record_raw, dump_json_bytes
-            start = (datetime.now(TZ_SH) - timedelta(days=200)).strftime("%Y-%m-%d")
-            got_bs = {}
-            with bs_session() as bs:
-                for bc in ("sh.000001", "sz.399106"):
-                    got_bs[bc] = _rs_rows(bs.query_history_k_data_plus(bc, "date,amount", start_date=start, end_date=_today(), frequency="d", adjustflag="3"))
-            ref = record_raw(dump_json_bytes(got_bs), "json", "baostock://query_history_k_data_plus/sh.000001+sz.399106", kind="extracted")
-            conv = lambda rows: keep([{"date": r["date"], "close": None, "amount": float(r["amount"]), "_raw": ref} for r in rows if r.get("amount") not in ("", None)])  # noqa: E731
-            sh, sz, amount_src = conv(got_bs["sh.000001"]), conv(got_bs["sz.399106"]), "baostock"
-            if sh and sz:
-                fallback_notes.append(f"沪深两市成交额:{'、'.join(errs) or '东财没回'},改用 baostock(只到上一个交易日)")
-        except Exception as e:  # noqa: BLE001  两个源都没有就如实缺
-            errs.append(f"baostock {type(e).__name__}: {str(e)[:80]}")
-            failed.append({"code": "000001+399106", "name": "沪深两市成交额", "error": ";".join(errs)})
-    if sh and sz:
-        sz_by = {r["date"]: r for r in sz}
-        for r in sh[-130:]:
-            z = sz_by.get(r["date"])
-            if z:
-                amount_rows.append({"date": r["date"], "sh": r["amount"], "sz": z["amount"], "total": r["amount"] + z["amount"], "source": amount_src, "_raw": z["_raw"]})
+    amount_rows, amount_notes, why = _market_amounts(want, 130 + (10 if end else 0), end, keep)
+    fallback_notes += amount_notes
+    if not amount_rows:
+        failed.append({"code": "000001+399106", "name": "沪深两市成交额", "error": why})
     return {"indices": indices, "amount_rows": amount_rows, "failed": failed, "fallback_notes": fallback_notes}
 
 

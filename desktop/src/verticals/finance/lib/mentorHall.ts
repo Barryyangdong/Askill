@@ -37,22 +37,38 @@ export function hallLocation(params: URLSearchParams): {tab: HallTab; seg?: Sour
 const isSeg = (v: string | null): v is SourceSeg => v === 'quotes' || v === 'dialogues' || v === 'materials';
 
 // ── 态度 ──
-export type Attitude = '可出手' | '等信号' | '不做' | '未看盘';
+export type Attitude = '可出手' | '等信号' | '在防守' | '不做' | '未看盘';
 /** 页面上的说法：只说他的打法和今天的盘对不对得上，不说成买卖信号 */
-export const ATTITUDE_WORD: Record<Attitude, string> = { 可出手: '打法对上了', 等信号: '还差一步', 不做: '对不上', 未看盘: '还没看盘' };
-/** 态度由程序从模式适配推出，和服务端同一条规则 */
-export function attitudeOf(reading: Pick<JournalReading, 'modes'> | undefined): Attitude {
+export const ATTITUDE_WORD: Record<Attitude, string> = { 可出手: '打法对上了', 等信号: '还差一步', 在防守: '在防守', 不做: '对不上', 未看盘: '还没看盘' };
+/** 鼠标停在态度上时说明它是怎么定的 */
+export const ATTITUDE_WHY: Record<Attitude, string> = {
+  可出手: '他有出手的打法今天条件齐了', 等信号: '他出手的打法里有只差一样的',
+  在防守: '出手的打法今天都还对不上，止损、减仓、空仓等待这类防守的打法条件齐了', 不做: '出手的打法今天都还对不上：不是他做的环境，或还差两样以上', 未看盘: '还没看盘',
+};
+/** 「差一步」要名副其实：只差一样才算（和服务端 mentor_board.ts 的 oneStepAway 同一条规则）。差两样以上的页面照实写「差 N 样」 */
+export const oneStepAway = (m: { fit: string; lack?: readonly string[] }): boolean => m.fit === '差一步' && (m.lack?.length ?? 0) <= 1;
+/** 一张打法今天够不够，照实写：模型标「差一步」而实际差两样以上的，写「差 N 样」 */
+export const fitLabel = (m: { fit: string; lack?: readonly string[] }): string => m.fit === '差一步' && !oneStepAway(m) ? `差 ${m.lack!.length} 样` : m.fit;
+/**
+ * 态度由程序从打法适配推出，和服务端同一条规则（orchestrator mentor_board.ts 的 attitudeOf）：只有出手的打法算数，
+ * defend 是他防守打法（止损、减仓、空仓等待）的编号。
+ */
+export function attitudeOf(reading: Pick<JournalReading, 'modes'> | undefined, defend: ReadonlySet<string> = new Set()): Attitude {
   if (!reading) return '未看盘';
-  if (reading.modes.some(m => m.fit === '条件齐')) return '可出手';
-  if (reading.modes.some(m => m.fit === '差一步')) return '等信号';
-  return '不做';
+  const attack = reading.modes.filter(m => !defend.has(m.modeId));
+  if (attack.some(m => m.fit === '条件齐')) return '可出手';
+  if (attack.some(oneStepAway)) return '等信号';
+  return reading.modes.some(m => defend.has(m.modeId) && m.fit === '条件齐') ? '在防守' : '不做';
 }
 
 // ── 完整档案 ──
 export interface PersonaStage { id: string; name: string; signs: string[]; stance: string; position: string; refs: number[] }
 export interface PersonaCase { date: string; stock: string; what: string; outcome: string; refs: number[] }
 export interface PersonaMode {
-  id: string; title: string; stages: string[]; setup: string; pick: string; entry: string; exit: string; size: string; invalid: string;
+  id: string;
+  /** attack = 出手的打法；defend = 止损、减仓、空仓等待这类收手的打法。旧数据没有这一项，按出手算 */
+  side?: 'attack' | 'defend';
+  title: string; stages: string[]; setup: string; pick: string; entry: string; exit: string; size: string; invalid: string;
   mistakes: string[]; cases: PersonaCase[]; refs: number[];
 }
 export interface PersonaLine { text: string; refs: number[] }
@@ -72,7 +88,7 @@ export type PersonaSources = {total: number; links: Record<string, {date: string
 export type PersonaView = {available: false} | {available: true; persona: Persona; refCount: number; sources: PersonaSources};
 
 // ── 对账 ──
-export type ScriptVerdict = '应验' | '落空' | '还在走' | '待对账';
+export type ScriptVerdict = '应验' | '落空' | '没走这套' | '还在走' | '待对账';
 export type ScriptKey = 'better' | 'asExpected' | 'worse';
 export interface LedgerCell { key: string; label: string; unit: string; value: number | null; prev: number | null; why?: string }
 export interface LedgerNext {
@@ -87,24 +103,30 @@ export interface LedgerDay {
   plan: JournalReading['plan']; watch: {stock: string; code?:string; need: string; drop: string}[];
   next: LedgerNext | null; nextWhy?: string;
 }
-export type Ledger = {available: false} | {available: true; persona: {name: string; stages: {id: string; name: string}[]}; days: LedgerDay[]; marketGap?: string};
+export type Ledger = {available: false} | {available: true; persona: {name: string; stages: {id: string; name: string}[]; defend?: string[]}; days: LedgerDay[]; marketGap?: string};
 
 export const SCRIPTS: {key: ScriptKey; label: string; tone: 'up' | 'flat' | 'down'}[] = [
   {key: 'better', label: '比预期强', tone: 'up'}, {key: 'asExpected', label: '和预期一样', tone: 'flat'}, {key: 'worse', label: '比预期弱', tone: 'down'},
 ];
 
-/** 对账战绩：只数判得出来的 */
+/**
+ * 对账汇总：第二天实际走的是他写的哪一套，各有几天；三套都落空的算「没对上」，其余（没写、说得含糊、还在走、只判了其中一条落空）都是待对账。
+ * 原来数的是「有剧本应验 / 剧本落空」：只要有一条被判落空就算他落空一天，哪怕他的主预案走对了。
+ */
 export function ledgerTally(days: LedgerDay[]) {
-  const tally = {hit: 0, miss: 0, open: 0, pending: 0};
+  const tally = {asExpected: 0, better: 0, worse: 0, none: 0, pending: 0};
   for (const day of days) {
-    const verdicts = day.next?.settled===true&&day.next.eligible!==false ? Object.values(day.next.verdicts) : [];
-    if (verdicts.includes('应验')) tally.hit++;
-    else if (verdicts.includes('落空')) tally.miss++;
-    else if (verdicts.includes('还在走')) tally.open++;
+    const v = day.next?.settled === true && day.next.eligible !== false ? day.next.verdicts : null;
+    const hit = v && SCRIPTS.find(s => v[s.key] === '应验');
+    if (hit) tally[hit.key]++;
+    else if (v && SCRIPTS.every(s => v[s.key] === '落空')) tally.none++;
     else tally.pending++;
   }
   return tally;
 }
+/** 「昨天说的」前面那半句：他自己交代的，上一篇的三套预案今天走的是哪一套 */
+export const hitText = (hit: ScriptKey | 'none' | undefined): string =>
+  !hit ? '' : hit === 'none' ? '三套预案都没对上' : `走的是「${SCRIPTS.find(s => s.key === hit)!.label}」那套`;
 
 const person = (id: string) => '/mentors/' + encodeURIComponent(id);
 export const hallApi = {

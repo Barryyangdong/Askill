@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { pollEvery } from "@/lib/query/pollRules";
 
 import { backend } from "@/lib/backend";
 import type { NotifyOverview } from "@/lib/notify";
@@ -34,7 +35,7 @@ export function useNotifyUnread(): number {
     staleTime: 0,
     retry: false,
     refetchOnWindowFocus: true,
-    refetchInterval: POLL_MS,
+    refetchInterval: pollEvery(POLL_MS),
     refetchIntervalInBackground: false,
   });
   return read.data?.inbox.unread ?? 0;

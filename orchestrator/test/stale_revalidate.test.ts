@@ -216,3 +216,28 @@ test("HTTP:视图和 /fetch 用了过期快照时,结果上标 stale: true(页�
     if (prev === undefined) delete process.env.VRA_UPDATE_CHECK; else process.env.VRA_UPDATE_CHECK = prev;
   }
 });
+
+test("那天定稿以后取的、没取全的:隔了几天打开也先给这份,后台再补;定稿前取的不行", async () => {
+  // 垂类规则一律不认(隔了日子),仍然能顶,靠的是「定稿后取的」这一条
+  setStaleServePolicy(() => false);
+  resetRevalidation();
+  const { ctx, calls, age } = setup();
+  try {
+    const args = { day: "2026-03-02" };
+    await fetchEndpoint(ctx, { endpoint: "cn_review_abnormal", args });
+    const file = path.join(ctx.dataRoot, "snapshots", `${snapshotKey("cn_review_abnormal", "", args)}.json`);
+    const partial = () => { const s = JSON.parse(fs.readFileSync(file, "utf8")); s.payload.envelope.status = "partial"; fs.writeFileSync(file, JSON.stringify(s)); };
+    partial();
+    age("cn_review_abnormal", args, "2026-03-02T17:00:00+08:00");
+    const late = await servingStale(() => fetchEndpoint(ctx, { endpoint: "cn_review_abnormal", args }));
+    assert.equal(late.stale, true);
+    assert.equal(value(late.value), 1);
+    await waitFor(() => calls().length === 2);
+    await new Promise((r) => setTimeout(r, 700));
+    partial();
+    age("cn_review_abnormal", args, "2026-03-02T15:00:00+08:00");
+    const early = await servingStale(() => fetchEndpoint(ctx, { endpoint: "cn_review_abnormal", args }));
+    assert.equal(early.stale, false);
+    assert.equal(value(early.value), 3, "盘中取的照旧现取");
+  } finally { setStaleServePolicy(null); }
+});

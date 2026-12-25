@@ -14,23 +14,47 @@ test("题材消息只采信同日来源，盘后快讯不作收盘前线索", as
   });
 });
 
-test("题材日线拒绝错日和复权口径，收益区间采用上证交易日", async () => {
+test("题材日线：一批股票只发一个请求；没取到的记空，还在取的过几秒再要；定稿的不再取", async () => {
   await withRenderer(async renderer => {
-    const { parseThemeBars, themePriceMetrics } = await renderer.load("/src/verticals/finance/shortline/ThemePriceChart.tsx");
-    const days = Array.from({length: 21}, (_, i) => ({
-      date: new Date(Date.UTC(2026, 9, 1 + i)).toISOString().slice(0, 10),
-      open: 10, high: 12, low: 9, close: i === 20 ? 12 : 10,
-    }));
-    const day = days.at(-1)!.date;
-    const extra = {code: "sz000001", period: "day", adjust: "none", close_series: days};
-    const parse = (patch: Record<string, unknown>) => parseThemeBars({status:"ok", extra:{...extra,...patch}}, "sz000001", days[0]!.date, day);
-    assert.deepEqual(parse({}), days);
-    for (const patch of [{code:"sh000001"}, {adjust:"qfq"}, {close_series:days.slice(0,-1)}, {close_series:[...days, {...days[0],date:"2026-10-22"}]}]) assert.deepEqual(parse(patch), []);
-    const gaps = days.filter((_, i) => i !== 10);
-    const metrics = themePriceMetrics(gaps, days);
+    const { barsQuery, themePriceMetrics } = await renderer.load("/src/verticals/finance/shortline/ThemePriceChart.tsx");
+    const { backend } = await renderer.load("/src/verticals/finance/lib/backend.ts");
+    const { serverStale } = await renderer.load("/src/verticals/finance/lib/query/cached.ts");
+    const days = Array.from({length: 21}, (_, i) => [new Date(Date.UTC(2026, 9, 1 + i)).toISOString().slice(0, 10), 10, 12, 9, i === 20 ? 12 : 10]);
+    const day = days.at(-1)![0] as string;
+    const symbols = ["sh000001", "sz000001", "sz000002", "sz000003"];
+    const calls: unknown[][] = [];
+    const base = { day, bars: { sh000001: days, sz000001: days.filter((_, i) => i !== 10) }, fetched_at: null };
+    let reply: Record<string, unknown> = { ...base, pending: ["sz000002"], missing: ["sz000003"], stale: true };
+    backend.themeBars = async (...args: unknown[]) => { calls.push(args.slice(0, 2)); return reply; };
+    const first = await barsQuery.read({ day, symbols });
+    assert.deepEqual(calls, [[day, symbols]], "四只一个请求");
+    assert.deepEqual(first.rows.sz000003, [], "没取到的是空，图上写暂无可核验");
+    assert.equal(first.rows.sz000002, undefined, "还在取的不当成没有");
+    assert.equal(serverStale(first), true, "带着标记，查询层会自动再要一次");
+    const metrics = themePriceMetrics(first.rows.sz000001, first.rows.sh000001);
     assert.equal(metrics.close, 12);
     assert.ok(Math.abs(metrics.change - 20) < 1e-8);
     assert.equal(metrics.return10, null);
     assert.ok(Math.abs(metrics.return20 - 20) < 1e-8);
+    reply = { ...base, pending: [], missing: [], archive_final: true };
+    await barsQuery.read({ day, symbols });
+    assert.equal(calls.length, 2, "旧的那份不算新鲜，再要一次");
+    await barsQuery.read({ day, symbols });
+    assert.equal(calls.length, 2, "定稿的不再取");
+  });
+});
+
+test("题材走势：还在取时照样画已有的，写「读取中」；上一次的内容先摆出来", async () => {
+  await withRenderer(async renderer => {
+    const { ThemePriceChart, barsQuery } = await renderer.load("/src/verticals/finance/shortline/ThemePriceChart.tsx");
+    const day = "2026-10-21", symbols = ["sh000001", "sz000001"];
+    const props = { day, name: "半导体", members: [{ code: "000001", name: "平安银行" }] };
+    assert.match(renderer.html(ThemePriceChart, props), /正在读取历史行情/);
+    const client = renderer.queryClient();
+    const bar = { date: day, open: 10, high: 12, low: 9, close: 11 };
+    client.setQueryData(barsQuery.key({ day, symbols }), { rows: { sh000001: [bar], sz000001: [bar] }, pending: [], missing: [] });
+    const html = renderer.html(ThemePriceChart, props, { client });
+    assert.match(html, /覆盖 1\/1 只/);
+    assert.doesNotMatch(html, /正在读取/);
   });
 });

@@ -14,9 +14,12 @@
 import { readAiRuntime, type ExecutionMode, type LlmConfig } from "./llmStore.ts";
 import { aiSourceName } from "./aiConnection.ts";
 import type { ImportResult } from "./importPositions.ts";
-import type { NotifyOverview } from "./notify.ts";
+import type { NotifyOverview, WechatPoll } from "./notify.ts";
 import type { CalendarResult } from "./calendar.ts";
 import { reportApiDown, reportApiOk } from "./connectivity.ts";
+import { pollWhileVisible } from "./pollLoop.ts";
+import { retryAfterOf } from "./query/pollRules.ts";
+import { chatProgressText } from "./chatSources.ts";
 import type { AbnormalResult } from "./abnormal.ts";
 import type { ReviewTiersResult } from "./reviewTiers.ts";
 import type { EarningsBriefResult } from "./earningsBrief.ts";
@@ -40,23 +43,31 @@ import type { CodeBuddyConnectJob, CodeBuddyConnectRequest, CodeBuddyPathRequest
 import type { DigestStartRequest, DigestVersion, DigestWindow, NewsDesk, NewsReview } from "../../../../../orchestrator/src/finance/contract/news.ts";
 import type { StockDaily, StockDossier, StockMinute, StockThemes } from "../../../../../orchestrator/src/finance/contract/stock.ts";
 import type { SourceOverview } from "../../../../../orchestrator/src/finance/contract/sources.ts";
+import type { StockFeed, ThemeBars } from "../../../../../orchestrator/src/finance/contract/batch.ts";
 import type { ShortlineAiCancelRequest, ShortlineAiStartRequest, ShortlineViewQuery, ShortlineIntradayCaptureRequest, ShortlineViewId, ShortlineVerifySaveRequest, ShortlineWatchPollRequest } from "../../../../../orchestrator/src/finance/contract/shortline.ts";
 export type { CodeBuddyConnectJob, LocalAgentStatus, ShortlineViewId };
 export type { AlertDiff, RunListItem } from "../../../../../orchestrator/src/contract/research.ts";
 export type { LedgerRecord };
 
+/** 再问也不会变的回答：请求不对、任务没了 */
+const WONT_RECOVER = new Set([400, 404, 409, 410, 413, 422]);
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
+  /** 被限流（429）时本机服务说的等多久再来（毫秒） */
+  readonly retryAfterMs?: number;
   constructor(
     message: string,
     status: number,
     code = "",
+    retryAfterMs?: number,
   ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    if (retryAfterMs !== undefined) this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -205,7 +216,15 @@ export interface FetchResult {
   duration_ms: number;
   cached: boolean;
   fetched_at: string;
+  /** 过了有效期的上一份，本机服务正在后台补新的 */
+  stale?: boolean;
 }
+
+/**
+ * backend.fetch 交出来的回包：类型上只看得到 stale，里面的内容要经 query/cached.ts 的 readReply 才拿得到。
+ * 直接取 envelope 自己整理会丢掉 stale，旧数就被当成新数记住——这样写类型检查就过不了。
+ */
+export type FetchReply = Pick<FetchResult, "stale">;
 
 export type GuidedToolReply =
   | { status: "needs_input"; message: string }
@@ -308,7 +327,7 @@ async function request(path: string, init?: RequestInit): Promise<{ res: Respons
   if (!res.ok) {
     const { code, message: raw } = errorBodyOf(body, res.status);
     const message = agentPath ? friendlyAgentError(new ApiError(raw, res.status, code)) : raw;
-    throw new ApiError(message, res.status, code === "turn_failed" && AGENT_AUTH_ERROR.test(raw) ? "agent_not_ready" : code);
+    throw new ApiError(message, res.status, code === "turn_failed" && AGENT_AUTH_ERROR.test(raw) ? "agent_not_ready" : code, retryAfterOf(res, body));
   }
   if (init?.method && init.method.toUpperCase() !== "GET") for (const listener of writeListeners) { try { listener(path); } catch { /* 失效通知出错不影响这次写 */ } }
   return { res, body };
@@ -433,7 +452,7 @@ export const backend = {
    * 取一个端点。**默认读上次的快照**(见 service.fetchEndpoint):
    * 打开页面不重跑上游,真取数只发生在用户点刷新时。
    */
-  fetch: (endpoint: string, opts: { symbol?: string; args?: Record<string, unknown>; refresh?: boolean } = {}) =>
+  fetch: (endpoint: string, opts: { symbol?: string; args?: Record<string, unknown>; refresh?: boolean } = {}): Promise<FetchReply> =>
     call<FetchResult>("/fetch", {
       method: "POST",
       body: JSON.stringify({
@@ -466,20 +485,29 @@ export const backend = {
   auditCheckHead: (head: string) =>
     call<HeadCheck>("/audit/check-head", { method: "POST", body: JSON.stringify({ head }) }),
 
-  /** 定时提醒:设置、任务、收件箱一次取全(机器人地址已打码) */
+  /** 提醒:设置、任务、收件箱、提醒发到哪(微信、群机器人的状态)一次取全;机器人地址已打码,微信的凭据不回 */
   notify: (signal?: AbortSignal) => call<NotifyOverview>("/notify", { signal }),
-  /** 写操作:settings / webhooks/add|update|remove / jobs/run / inbox/read|clear,都回新的全貌 */
+  /** 接微信:要一张码。`qr` 是要画成二维码的内容,约两分钟过期 */
+  notifyWechatStart: () => call<{ qr: string; expires_at: string }>("/notify/wechat/start", { method: "POST", body: "{}" }),
+  /** 接微信:问一次「扫了没有」(本机服务最多替页面等 15 秒)。手机上显示数字时把数字带上 */
+  notifyWechatPoll: (code?: string, signal?: AbortSignal) =>
+    call<WechatPoll>("/notify/wechat/poll", { method: "POST", body: JSON.stringify(code ? { code } : {}), signal }),
+  /** 加群机器人:只贴地址,是飞书、企业微信还是钉钉由后端认。回新的全貌和新加的这个的编号 */
+  notifyAddWebhook: (b: { url: string; secret?: string }) =>
+    call<NotifyOverview & { added: string }>("/notify/webhooks/add", { method: "POST", body: JSON.stringify(b) }),
+  /** 写操作:settings / webhooks/update|remove / wechat/update|remove / jobs/run / inbox/read|clear,都回新的全貌 */
   notifyAction: (action: string, body: Record<string, unknown>) =>
     call<NotifyOverview>(`/notify/${action}`, { method: "POST", body: JSON.stringify(body) }),
   /** 发送测试:返回这个渠道发没发出去,失败原因已去掉地址和密钥 */
   notifyTest: (channel: string) =>
     call<{ channel: string; ok: boolean; error?: string }>("/notify/test", { method: "POST", body: JSON.stringify({ channel }) }),
 
-  /** 事件日历:自选和持仓的公司事件 + 台账日子 + 宏观;refresh=true 不用缓存 */
-  calendar: (opts: { days?: number; refresh?: boolean } = {}) => {
+  /** 事件日历:自选和持仓的公司事件 + 台账日子 + 宏观;refresh=true 后台全部重取(马上回手上的),since = 只把那一刻以后取的当新的 */
+  calendar: (opts: { days?: number; refresh?: boolean; since?: string } = {}) => {
     const q = new URLSearchParams();
     if (opts.days) q.set("days", String(opts.days));
     if (opts.refresh) q.set("refresh", "1");
+    if (opts.since) q.set("since", opts.since);
     const qs = q.toString();
     return call<CalendarResult>(`/view/calendar${qs ? `?${qs}` : ""}`);
   },
@@ -521,6 +549,12 @@ export const backend = {
    */
   shortlineWatchPoll: <T>(signal?: AbortSignal, snapshot = false) =>
     call<T>("/view/shortline_watch", { method: "POST", signal, body: JSON.stringify({ action: "poll", ...(snapshot ? { snapshot: true as const } : {}) } satisfies ShortlineWatchPollRequest) }),
+  /**
+   * 逐只行情的轮询(自选股页、侧栏、个股页):返回和 tx_quotes_batch 取数结果一样的逐项证据。
+   * 后台进程在跑时沪深京个股由它统一取好、这里直接读;它没取到的、港美股和指数照旧现取。
+   */
+  liveQuotes: (codes: string[], signal?: AbortSignal) =>
+    call<Pick<Envelope, "evidence">>("/view/live_quotes", { method: "POST", signal, body: JSON.stringify({ codes }) }),
   /** 盯盘 · 竞价与盘中路径:某天的时点快照、09:25 竞价、昨晚验证条件的盘中读数(不给日期 = 今天) */
   shortlineIntraday: <T>(date: string | null, signal?: AbortSignal) =>
     call<T>(`/view/shortline_intraday${date ? `?date=${encodeURIComponent(date)}` : ""}`, { signal }),
@@ -548,6 +582,12 @@ export const backend = {
     call<StockDossier>(`/view/stock_shortline?${new URLSearchParams({ symbol, ...(date ? { date } : {}) })}`, { signal }),
   /** 个股所属题材：题材全集里成分股有它的（本机名单，不去源站） */
   stockThemes: (symbol: string, signal?: AbortSignal) => call<StockThemes>(`/view/stock_themes?symbol=${encodeURIComponent(symbol)}`, { signal }),
+  /** 一批股票截到某一天的约 60 天日线（公开行情，代码带市场前缀） */
+  themeBars: (date: string, codes: readonly string[], signal?: AbortSignal) =>
+    call<ThemeBars>(`/view/theme_bars?date=${encodeURIComponent(date)}&codes=${codes.join(",")}`, { signal }),
+  /** 我的票：一批股票最近的公告 / 新闻。名单只在请求体里，不进网址 */
+  stockFeed: (kind: StockFeed["kind"], codes: readonly string[], refresh = false, signal?: AbortSignal) =>
+    call<StockFeed>("/view/stock_feed", { method: "POST", body: JSON.stringify({ kind, codes, ...(refresh && { refresh }) }), signal }),
   /** 个股当日分时：价、均价、累计主力净流入 */
   stockMinute: (symbol: string, signal?: AbortSignal) => call<StockMinute>(`/view/stock_minute?symbol=${encodeURIComponent(symbol)}`, { signal }),
   stockDaily: (symbol: string, signal?: AbortSignal) => call<StockDaily>(`/view/stock_daily?symbol=${encodeURIComponent(symbol)}`, { signal }),
@@ -563,6 +603,8 @@ export const backend = {
   },
   reviewTiers: (opts: { date: string; refresh?: boolean }) =>
     call<ReviewTiersResult>(`/view/review_tiers?date=${encodeURIComponent(opts.date)}${opts.refresh ? "&refresh=1" : ""}`),
+  /** 多天的涨停分档，一次给齐：只有已定稿存下的，缺的日子不在里面 */
+  reviewTiersDays: (dates: readonly string[]) => call<{ days: ReviewTiersResult[] }>(`/view/review_tiers_days?dates=${dates.join(",")}`),
   /** 财报前瞻与复盘:A 股 6 位代码 / 港股 / 美股代码;refresh=true 全部重取 */
   earningsBrief: (opts: { symbol: string; refresh?: boolean; asOf?: string }) =>
     call<EarningsBriefResult>(`/view/earnings_brief?symbol=${encodeURIComponent(opts.symbol)}${opts.asOf ? `&as_of=${encodeURIComponent(opts.asOf)}` : ""}${opts.refresh ? "&refresh=1" : ""}`),
@@ -609,25 +651,19 @@ export const backend = {
     await ensureSelectedLocalAgentReady(runtime.llm, signal);
     signal?.throwIfAborted();
     const progressId = crypto.randomUUID();
-    let polling = false;
-    let finished = false;
-    const poll = async () => {
-      if (polling || finished || signal?.aborted) return;
-      polling = true;
-      try {
-        const status = await call<ChatProgress | null>(`/chat/progress/${progressId}`, { signal });
-        if (!finished && !signal?.aborted && status) onProgress?.(status.phase === "tool" ? "正在执行受控工具" : status.phase === "waiting" ? `等待模型回复 · 工具已返回 ${status.completed} 次` : "正在接收结果");
-      } catch { /* Progress transport is optional; never retry the actual question. */ }
-      finally { polling = false; }
-    };
-    const timer = onProgress ? window.setInterval(() => void poll(), 1500) : undefined;
+    // 进度只是锦上添花:取不到就按全站的退避再问,不影响、也不重发真正的提问
+    const stop = onProgress ? pollWhileVisible(async (gone) => {
+      const status = await call<ChatProgress | null>(`/chat/progress/${progressId}`, { signal: gone });
+      if (!gone.aborted && status) onProgress(chatProgressText(status));
+      return 1500;
+    }, 1500, { firstMs: 1500 }) : undefined;
     try { return await call<ChatResponse>("/chat", {
       method: "POST",
       // requestRuntime 已按 `!== undefined` 处理调用方覆盖，显式 null 会继续传给后端形状校验，
       // 不会被真值判断吃掉。AI 来源与执行方式必须在同一请求体里一起发送。
       body: JSON.stringify({ session, message, executionMode: runtime.executionMode, llm: runtime.llm, progress_id: progressId } satisfies ChatRequest),
       signal,
-    }); } finally { finished = true; if (timer !== undefined) window.clearInterval(timer); }
+    }); } finally { stop?.(); }
   },
 
   confirmChatResearch: (id: string, signal?: AbortSignal) => call<StartResult>("/chat/confirm-research", {
@@ -734,25 +770,33 @@ export const backend = {
       body: JSON.stringify({ kind: "debate", symbol, depth, previous, ...runtime }) });
     let after = 0;
     let final: DebateState | undefined;
-    while (!signal?.aborted) {
-      const job = await backend.backgroundJob(id, after, signal);
-      for (const row of job.events ?? []) {
-        after = Math.max(after, row.seq);
-        if (row.event.type === "done") final = row.event.state;
-        onEvent(row.event);
-      }
-      if (!["running", "cancelling"].includes(job.status)) {
-        if (final) return final;
-        throw new Error(job.error || "任务未完成，已生成内容保留。");
-      }
-      await new Promise<void>((resolve, reject) => {
-        const abort = () => { clearTimeout(timer); reject(new DOMException("Detached", "AbortError")); };
-        const timer = setTimeout(() => { signal?.removeEventListener("abort", abort); resolve(); }, 1000);
-        signal?.addEventListener("abort", abort, {once:true});
-        if (signal?.aborted) abort();
-      });
-    }
-    throw new DOMException("Detached", "AbortError");
+    // 断一下、限流、后端重启都不算失败:任务在后台接着跑,按全站的退避再问。任务没了、请求不对才报出来
+    return new Promise<DebateState>((resolve, reject) => {
+      let stop = () => {};
+      const end = (settle: () => void) => { stop(); signal?.removeEventListener("abort", detach); settle(); };
+      const detach = () => end(() => reject(new DOMException("Detached", "AbortError")));
+      if (signal?.aborted) { detach(); return; }
+      signal?.addEventListener("abort", detach, { once: true });
+      stop = pollWhileVisible(async (gone) => {
+        try {
+          const job = await backend.backgroundJob(id, after, gone);
+          if (gone.aborted) return null;
+          for (const row of job.events ?? []) {
+            after = Math.max(after, row.seq);
+            if (row.event.type === "done") final = row.event.state;
+            onEvent(row.event);
+          }
+          if (["running", "cancelling"].includes(job.status)) return 1000;
+          end(() => { if (final) resolve(final); else reject(new Error(job.error || "任务未完成，已生成内容保留。")); });
+          return null;
+        } catch (e) {
+          if (gone.aborted) return null;
+          if (e instanceof ApiError && !WONT_RECOVER.has(e.status)) throw e;
+          end(() => reject(e));
+          return null;
+        }
+      }, 1000, { firstHidden: true });
+    });
   },
   debateStart: (symbol: string, depth?: string, signal?: AbortSignal) => {
     const runtime = requestRuntime();
@@ -898,8 +942,12 @@ export interface DebateNumberAudit {
   loose: number;
   /** 🔴 算式是它自己写的、结果对不上 —— 唯一能断言「这里错了」的一类 */
   badMath: { raw: string; stated: number; recomputed: number; percent: boolean }[];
-  /** 待核对那一档的数字原文（去重，最多 30 个）；旧后端没有这一项 */
+  /** 待核对那一档的数字原文（去重，最多 30 个）；旧后端没有这一项。不含 thresholds 那些 */
   unsourced?: string[];
+  /** loose 里有几个是正文自己设的条件（「不低于 6 家」「跌破 15 元」）：不是资料里的读数，本来就没有出处 */
+  conditions?: number;
+  /** 那些条件里的数字原文（去重） */
+  thresholds?: string[];
 }
 export interface DebateStage {
   started_at?: string;
@@ -910,6 +958,8 @@ export interface DebateStage {
   text: string;
   error?: string;
   audit?: DebateNumberAudit;
+  /** 这一段的证据编号程序动过几处：repaired = 前缀写串改回真编号；dropped = 本场资料里没有、去掉并标了「出处未核实」 */
+  citations?: { repaired: number; dropped: number };
 }
 export interface DebateState {
   id: string;
@@ -922,6 +972,10 @@ export interface DebateState {
   outcome: "running" | "completed" | "completed_with_errors" | "failed" | "cancelled";
   /** 数据截至（行情快照所属交易日）；旧后端没有 */
   as_of?: string;
+  /** 那份行情快照当时的价位：回看观察点时用它认这只票之后除过权没有；老场次没有 */
+  as_of_value?: number;
+  /** 同一份快照里一并记下的数（字段名 → 数值），现在有流通市值 float_market_cap（亿元）；老场次没有 */
+  as_of_also?: Record<string, number>;
   /** 各类资料取得怎么样；旧后端没有 */
   sources?: import("./debateModel.ts").DebateSourceState[];
   /** 综合判断的结构化结论（后端核过证据编号、数字、红线）；null = 交了但解析不了；旧后端没有 */
@@ -1034,7 +1088,7 @@ export interface Row {
  * 取数层是**长表**:同一个信封里 N 个 record_key × M 个 field 平铺成一串证据。
  * 页面要的是"一行一个对象",所以统一透视一次 —— 每处各写一遍分组逻辑,迟早写出不一样的口径。
  */
-export function rows(env: Envelope | undefined): Row[] {
+export function rows(env: Pick<Envelope, "evidence"> | undefined): Row[] {
   const byKey = new Map<string, Row>();
   for (const e of env?.evidence ?? []) {
     if (!e.record_key) continue; // 没有 record_key 的是整体指标,单独取

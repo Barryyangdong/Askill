@@ -7,22 +7,23 @@ import { ContextHelp } from "@/components/ui/ContextHelp";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { backend, withSignal } from "@/lib/backend";
 import { beijingDay } from "@/lib/homeTasks";
-import { beijingText } from "../../../core/lib/beijingTime";
 import { cn } from "@/lib/utils";
-import { cachedQuery } from "@/lib/query/cached";
+import { cachedQuery, readReply } from "@/lib/query/cached";
 import { queryKeys } from "@/lib/query/keys";
 import { ReviewBadge } from "./ReviewBadge";
 import { StockLink } from "@/components/StockLink";
 
 type Kind = "near" | "disclosures" | "monitor";
-type AlertRow = {
+export type AlertRow = {
   code: string; name: string; market: "SH" | "SZ" | "BJ"; pct?: number | null; topic?: string;
+  /** 复盘日那天停牌：没有涨跌幅，写「停牌」，不留空 */
+  suspended?: boolean;
   deviation?: number; threshold?: number; ratio?: number; rule?: string;
   start?: string; end?: string; title?: string; url?: string;
 };
 type Result = { date: string; blocks: Record<Kind, AlertRow[] | null>; gaps: Partial<Record<Kind, string>> };
 
-/** 严重异动预警：当天或有缺口 5 分钟，历史日 1 天；当天的请求总让后端重取 */
+/** 严重异动预警：当天或有缺口 5 分钟，历史日 1 天 */
 export const abnormalQuery = cachedQuery<Result, string>({
   key: day => queryKeys.market.panel("abnormal", day),
   id: day => day,
@@ -31,13 +32,13 @@ export const abnormalQuery = cachedQuery<Result, string>({
     valid: value => !!value?.date && !!value.blocks && Object.values(value.blocks).some(Array.isArray),
   },
   fetch: async (day, { signal, refresh }) => {
-    const { envelope } = await withSignal(signal, () => backend.fetch("cn_review_abnormal", {
-      // 当天盘中异动随时在出:16:00 前每次现取;之后本机服务取一次定稿版(注册表 cache_settles_at)、以后都读它,不再每次跳过缓存
-      args: { day }, refresh: refresh || (day === beijingDay() && beijingText(new Date(), "time") < "16:00"),
-    }));
-    const result = envelope.extra as Result | undefined;
-    if (!result || result.date !== day || !result.blocks || !result.gaps) throw new Error("暂无该复盘日可用的异动数据。");
-    return result;
+    // 当天盘中异动随时在出：本机服务 5 分钟内的直接给，过了先给上一份、后台补（注册表 cache_max_age_sec）；16:00 以后取的是定稿
+    const reply = await withSignal(signal, () => backend.fetch("cn_review_abnormal", { args: { day }, refresh }));
+    return readReply(reply, ({ envelope }) => {
+      const result = envelope.extra as Result | undefined;
+      if (!result || result.date !== day || !result.blocks || !result.gaps) throw new Error("暂无该复盘日可用的异动数据。");
+      return result;
+    });
   },
   ttl: (result, day) => day === beijingDay() || Object.keys(result.gaps).length ? 300_000 : 86_400_000,
 });
@@ -49,7 +50,7 @@ const empty: Record<Kind, string> = {
 };
 const pct = (value: number) => `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
 
-function AlertList({ kind, rows, loading, problem, filtered, solo }: {
+export function AlertList({ kind, rows, loading, problem, filtered, solo }: {
   kind: Kind; rows: AlertRow[] | null | undefined; loading: boolean; problem?: string; filtered: boolean;
   /** 单独成格（看板）：类别名已经在格子标题里，这里只留只数 */
   solo?: boolean;
@@ -66,7 +67,8 @@ function AlertList({ kind, rows, loading, problem, filtered, solo }: {
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <StockLink code={row.code} name={row.name} /><span className="font-mono text-muted-foreground">{row.code}</span>
           {row.market === "BJ" && <ReviewBadge>北交所</ReviewBadge>}
-          {row.pct != null && <span className={cn("tabular-nums", row.pct > 0 && "text-danger", row.pct < 0 && "text-success")}>{pct(row.pct)}</span>}
+          {row.suspended ? <span className="text-muted-foreground">停牌</span>
+            : row.pct != null && <span className={cn("tabular-nums", row.pct > 0 && "text-danger", row.pct < 0 && "text-success")}>{pct(row.pct)}</span>}
           {row.topic && <ReviewBadge tone="blue">{row.topic}</ReviewBadge>}
         </div>
         {kind === "near" && row.deviation != null && row.threshold != null && <p className="mt-1 rv-alert">

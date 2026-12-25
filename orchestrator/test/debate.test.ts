@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 
 import "../src/finance/register.ts";
-import { DebateError, MAX_DEBATE_MESSAGE, advanceDebate, getDebate, renderDossier, resetDebates, startDebate, supplementDebate, type ChatFn } from "../src/debate.ts";
+import { DebateError, MAX_DEBATE_MESSAGE, advanceDebate, auditDebateNumbers, getDebate, maskDatesAndClock, renderDossier, resetDebates, startDebate, supplementDebate, type ChatFn } from "../src/debate.ts";
 import { currentPlugin } from "../src/plugin.ts";
 import fs from "node:fs";
 import os from "node:os";
@@ -536,6 +536,263 @@ test("各环节请求开头是逐字节相同的整份资料包（准备时间�
     while (k < a.length && a[k] === b[k]) k++;
     assert.ok(k > end, `${seen[i - 1]!.stage} → ${seen[i]!.stage} 的公共前缀（${k}）要盖住整份资料包（${end}）`);
   }
+  // 前面的正文紧跟资料包:后一轮比前一轮多看到的几段接在后面,前一轮读过的正文也在公共前缀里
+  const common = (a: string, b: string) => { let k = 0; while (k < a.length && a[k] === b[k]) k++; return k; };
+  const msg = (stage: string) => seen.find((x) => x.stage === stage)!.message;
+  const afterOpenings = msg("bull_reply").indexOf("bear 的陈述 [ev-1]") + "bear 的陈述 [ev-1]".length;
+  assert.ok(common(msg("bear_rebut"), msg("bull_reply")) >= afterOpenings, "回应环节要和质询环节共用到两份立论为止");
+  const afterRebuts = msg("referee").indexOf("bear_rebut 的陈述 [ev-1]") + "bear_rebut 的陈述 [ev-1]".length;
+  assert.ok(common(msg("bear_reply"), msg("referee")) >= afterRebuts, "综合判断要和回应环节共用到两份质询为止");
+  for (const x of seen) assert.ok(x.message.indexOf("【前面已经说过的】") < 0 || x.message.indexOf("【前面已经说过的】") < x.message.indexOf("【前序环节状态】"), `${x.stage}:前面的正文排在环节状态之前`);
   for (const x of seen) assert.ok((x.maxTokens ?? 0) >= (x.stage === "referee" ? 5000 : 2000), `${x.stage} 要带最多写多少`);
   assert.ok(seen.find((x) => x.stage === "referee")!.maxTokens! > seen[0]!.maxTokens!, "综合判断带结构化结论，给得更多");
+});
+
+// ---------------------------------------------------------------- 证据编号:程序能改的不重写,重写一次后只去掉假的
+// 两种写错都是拿真实场次的原消息重放出来的:前缀写串(资料里 ev-…,交稿写成 ev-sl-…)、整段一个编号都没写。
+const REFS = [ENV([
+  { id: "ev-9982075da060", field: "volume_ratio", value: 0.74, unit: "倍", period: "2026-12-23" },
+  { id: "ev-8131935b44bf", field: "turnover_rate", value: 8, unit: "%", period: "2026-12-23" },
+  { id: "ev-sl-5a1c840f868f", field: "close", value: 44.56, unit: "元", period: "2026-12-23" },
+])];
+const openRefs = async (id: string) => { reset(); await startDebate({ dataRoot: D, id, symbol: "300346", depth: "1", envelopes: REFS, gaps: [] }); return { repoRoot: process.cwd(), dataRoot: D }; };
+
+test("前缀写串的证据编号程序直接改回真编号:不重写,状态里记下改了几处", async () => {
+  const opts = await openRefs("ref-repair");
+  let calls = 0;
+  const state = await advanceDebate(opts, { id: "ref-repair", stageId: "bull" }, async () => { calls++; return "量比 0.74 倍 [ev-sl-9982075da060]，换手 8% [ev-sl-8131935b44bf]，收 44.56 元 [ev-sl-5a1c840f868f]。"; });
+  assert.equal(calls, 1, "程序能改对的不该让模型重写一遍");
+  const bull = state.stages[0]!;
+  assert.equal(bull.status, "done");
+  assert.equal(bull.text, "量比 0.74 倍 [ev-9982075da060]，换手 8% [ev-8131935b44bf]，收 44.56 元 [ev-sl-5a1c840f868f]。");
+  assert.deepEqual(bull.citations, { repaired: 2, dropped: 0 });
+  // 改回真编号后,引用出处照常给页面
+  assert.equal(state.evidence!["ev-9982075da060"]!.field, "volume_ratio");
+  // 没动过编号的环节不带这一项
+  const next = await advanceDebate(opts, { id: "ref-repair", stageId: "bear" }, async () => "换手 8% [ev-8131935b44bf]。");
+  assert.equal(next.stages[1]!.citations, undefined);
+});
+
+test("重写一次后还留着个别假编号:去掉并标「出处未核实」,正文照用;重写提示点名是哪几个", async () => {
+  const opts = await openRefs("ref-drop");
+  const messages: string[] = [];
+  const state = await advanceDebate(opts, { id: "ref-drop", stageId: "bull" }, async (message) => {
+    messages.push(message);
+    return messages.length === 1
+      ? "量比 0.74 倍 [ev-made-up-1]。"
+      : "量比 0.74 倍 [ev-9982075da060]，换手 8% [ev-8131935b44bf]，另有一条 [ev-made-up-2]。";
+  });
+  assert.equal(messages.length, 2);
+  assert.match(messages[1]!, /没有通过检查：引用了本轮资料包不存在的证据编号（ev-made-up-1）/);
+  assert.match(messages[1]!, /逐字照抄/);
+  assert.ok(messages[1]!.startsWith(messages[0]!), "重写的请求是在原请求后面接着写,前面整段能命中缓存");
+  const bull = state.stages[0]!;
+  assert.equal(bull.status, "done");
+  assert.equal(bull.text, "量比 0.74 倍 [ev-9982075da060]，换手 8% [ev-8131935b44bf]，另有一条 〔出处未核实〕。");
+  assert.deepEqual(bull.citations, { repaired: 0, dropped: 1 });
+  // 后面的环节看到的是去掉假编号之后的正文
+  await advanceDebate(opts, { id: "ref-drop", stageId: "bear" }, async () => "换手 8% [ev-8131935b44bf]。");
+  await advanceDebate(opts, { id: "ref-drop", stageId: "referee" }, async (message) => {
+    assert.doesNotMatch(message, /ev-made-up/);
+    assert.match(message, /〔出处未核实〕/);
+    return "倾向：分歧 [ev-8131935b44bf]。";
+  });
+});
+
+test("重写后假编号比真引用还多、或一条真的都没引用:这一段不用", async () => {
+  const opts = await openRefs("ref-fail");
+  const more = await advanceDebate(opts, { id: "ref-fail", stageId: "bull" }, async () => "甲 [ev-9982075da060]，乙 [ev-made-up-1]，丙 [ev-made-up-2]。");
+  assert.equal(more.stages[0]!.status, "failed");
+  assert.equal(more.stages[0]!.text, "");
+  assert.match(more.stages[0]!.error ?? "", /不存在的证据编号/);
+  const messages: string[] = [];
+  const none = await advanceDebate(opts, { id: "ref-fail", stageId: "bear" }, async (message) => { messages.push(message); return "空方的详细陈述，没有写任何编号。".repeat(20); });
+  assert.equal(messages.length, 2);
+  assert.match(messages[1]!, /没有通过检查：正式正文没有引用本轮任何可核对证据/);
+  assert.equal(none.stages[1]!.status, "failed");
+  assert.match(none.stages[1]!.error ?? "", /没有引用本轮任何可核对证据/);
+});
+
+test("第一稿没写编号,重写后写上了:通过,只多调一次", async () => {
+  const opts = await openRefs("ref-retry-ok");
+  let calls = 0;
+  const state = await advanceDebate(opts, { id: "ref-retry-ok", stageId: "bull" }, async () => (++calls === 1 ? "多方的详细陈述，没有写任何编号。".repeat(20) : "量比 0.74 倍 [ev-9982075da060]。"));
+  assert.equal(calls, 2);
+  assert.equal(state.stages[0]!.status, "done");
+  assert.equal(state.stages[0]!.citations, undefined);
+});
+
+// ---------------------------------------------------------------- 数字核对:日期、时刻、方向词、引用的证据行、自己设的条件
+test("月-日、整个日期、N 月 N 日、时刻遮掉不当数字(等长,位置不变);区间、负数、小数照旧", () => {
+  for (const [text, left] of [
+    ["12-24收跌", "收跌"],
+    ["2026-12-24 09:42:41 封板", "封板"],
+    ["12 月 22 日的 9.7 分", "的 9.7 分"],
+    ["末封 14:52", "末封"],
+    ["12-22、12-23 两天", "、两天"],
+  ] as const) {
+    const masked = maskDatesAndClock(text);
+    assert.equal(masked.length, text.length, text);
+    assert.equal(masked.replace(/ +/g, ""), left.replace(/ +/g, ""), text);
+    assert.doesNotMatch(masked.replace("9.7", ""), /\d/, `${text} 里的日期时刻要遮干净`);
+  }
+  // 后面跟百分号或数量单位的是区间,跟等号、运算符的是算式,都不是日期;负数、小数不动
+  for (const text of ["回撤 10-30%", "成交额 10-20 亿元", "封单 3-15 亿元", "区间 8-12 元", "家数 12-10=5 家", "11-25=-20", "12-10 ≈ 2", "净额 -12.5 亿元", "涨幅 7.34%"]) {
+    assert.equal(maskDatesAndClock(text), text, text);
+  }
+  // 日期后面跟着的字碰巧和单位同一个字开头的,照样是日期(股票名「亿纬锂能」「家家悦」的头一个字)
+  for (const text of ["12-23 家数回落", "12-23 元旦前", "12-23 万人空巷", "12-24 亿纬锂能涨停", "12-24 家家悦", "12-24 倍量上攻", "12-24 倍轻松涨停", "12-24 元力股份", "12-24 万科A", "12-24 亿联网络"]) assert.doesNotMatch(maskDatesAndClock(text), /\d/, text);
+  // 日期后面跟一个带正号的涨幅:日期遮掉,涨幅留着;紧贴着的加号、两边都空着的加号才是算式
+  assert.equal(maskDatesAndClock("12-24 +7.34%").trim(), "+7.34%");
+  for (const text of ["12-10+5=7", "12-10 + 5 = 7", "8-12 元之间", "10-12 家涨停", "5-10 倍的区间", "5-10 倍 PE", "8-12 元区间", "10-20 亿的成交额", "10-15 家水平", "5-10 万的封单"]) assert.equal(maskDatesAndClock(text), text, text);
+});
+
+test("数字核对:裸写的整数减法照样重算,算错的记进算式错误;编出来的区间照样计数", () => {
+  const wrong = auditDebateNumbers("家数 12-10=5 家，另一处 11-25=-20。", [], {});
+  assert.deepEqual(wrong.badMath.map((b) => [b.raw, b.recomputed]), [["12-10=5", 2], ["11-25=-20", -14]], JSON.stringify(wrong));
+  for (const text of ["成交额 10-20 亿元。", "封单 3-15 亿元。", "区间 8-12 元。"]) {
+    assert.ok(auditDebateNumbers(text, [], {}).loose >= 1, `${text} 里的数不能整个不进统计`);
+  }
+  // 区间的后一个数不是负数:资料里是 7.31,正文写「5.13%-7.31%」要对得上(原来读成 -7.31,记成没出处)
+  for (const [text, known] of [["振幅区间 5.13%-7.31%。", [5.13, 7.31]], ["估值 35.5-42.8 倍。", [35.5, 42.8]], ["股价 44.56 元-48.32 元之间。", [44.56, 48.32]]] as const) {
+    const a = auditDebateNumbers(text, [...known], {});
+    assert.deepEqual([a.total, a.loose], [2, 0], `${text} ${JSON.stringify(a)}`);
+  }
+  assert.deepEqual(auditDebateNumbers("成交额 10-20 亿元。", [], {}).unsourced, ["20亿"], "没出处的那个数也不带负号");
+  // 真负数、连着减的算式不受影响
+  assert.equal(auditDebateNumbers("净额 -12.5 亿元，涨幅从 5.2% 到 -3.1%。", [-12.5, 5.2, -3.1], {}).loose, 0);
+  assert.deepEqual(auditDebateNumbers("家数 30-12-10=5 家。", [], {}).badMath.map((b) => [b.raw, b.recomputed]), [["30-12-10=5", 8]]);
+  // 两头单位不一样的不是区间:「10.5元-2.5%」后面是个负的涨跌幅,照样按 -2.5 对
+  assert.equal(auditDebateNumbers("收盘 10.5元-2.5%。", [10.5, -2.5], {}).loose, 0);
+  assert.equal(auditDebateNumbers("收盘 10.5元-2.5%。", [10.5, 2.5], {}).loose, 1);
+  // 「元」和「亿元」「万元」算同一类里各自的单位:44.56 元-48.32 元是区间,10 亿-20 亿元也是
+  assert.deepEqual(auditDebateNumbers("成交额 10 亿-20 亿元。", [10, 20], {}).loose, 0);
+  // 带单位的算式不拆:后一个数后面接着等号
+  assert.deepEqual(auditDebateNumbers("占比 12%-10%=3%。", [12, 10], {}).badMath.map((b) => [b.raw, Number(b.recomputed.toFixed(6))]), [["12%-10%=3%", 2]]);
+});
+
+test("数字核对:日期时刻不计数;方向词按相反数对;引用的证据行里有的算对得上;自己设的条件单独记", () => {
+  const dossier = [
+    "- 涨跌幅 = -7.34% (2026-12-22) [ev-chg] 来源:行情",
+    "- 题材排名 = 69 (2026-12-22) [ev-rank] 来源:题材树 — 当天共 86 个题材",
+    "- 所属板块 = 百货 (2026-12-23) [ev-bk1] 来源:板块 — 当日涨跌=-1.72%",
+    "- 所属板块 = 一般零售 (2026-12-23) [ev-bk2] 来源:板块 — 当日涨跌=-2.1%",
+    "- 公告摘录 = 12-15 当日换手率 36.29% (2026-12-15) [ev-doc-1] 来源:公告",
+    "- 换手率 = 17.1% (2026-12-24) [ev-turn] 来源:行情",
+  ].join("\n");
+  const hints = { dossier, negativeWords: ["跌", "降"], thresholdWords: ["跌破"] };
+  const known = [-7.34, 69, 17.1];
+  const audit = (text: string) => auditDebateNumbers(text, known, hints);
+  const flat = (list: string[] | undefined) => (list ?? []).map((x) => x.replace(/\s/g, ""));
+
+  // 日期和时刻:原来 12-22 会读出 -22、09:47 读出 47
+  const dates = audit("12-22 收盘、12 月 22 日 09:47:30 的读数：换手 17.1% [ev-turn]。");
+  assert.deepEqual([dates.total, dates.bound, dates.loose], [1, 1, 0], JSON.stringify(dates));
+
+  // 负号写成了字
+  const down = audit("12-22 收跌 7.34% [ev-chg]。");
+  assert.deepEqual([down.total, down.bound, down.loose], [1, 1, 0], JSON.stringify(down));
+  // 没有方向词就不按相反数对
+  assert.deepEqual(flat(audit("涨幅 7.34%。").unsourced), ["7.34%"]);
+
+  // 引用的那条证据,来源备注里有这个数;并列的几个数都跟在同一个方向词后面
+  const row = audit("题材排名 69，当天共 86 个题材 [ev-rank]。百货、一般零售分别下跌 1.72%、2.1% [ev-bk1][ev-bk2]。");
+  assert.deepEqual([row.total, row.bound, row.loose], [4, 4, 0], JSON.stringify(row));
+  // 没引用那条证据:86、2.1 这种短的数不算有出处
+  assert.deepEqual(flat(audit("当天共 86 个题材，一般零售跌 2.1%。").unsourced), ["86个", "2.1%"].map((x) => flat(audit("当天共 86 个题材，一般零售跌 2.1%。").unsourced).find((u) => u.startsWith(x.slice(0, 2))) ?? x));
+  assert.equal(audit("当天共 86 个题材，一般零售跌 2.1%。").loose, 2);
+  // 36.29 写得够细,资料原文里有就算
+  assert.equal(audit("换手从 36.29% 降下来。").loose, 0);
+
+  // 自己设的条件和真没出处的分开
+  const cond = audit("成立条件：炸板率仍在 30% 以上、涨停家数不低于 50 家；跌破 13.9 元作废。均价 13.92 元。");
+  assert.equal(cond.loose, 4, JSON.stringify(cond));
+  assert.equal(cond.conditions, 3);
+  assert.deepEqual(flat(cond.thresholds).map((x) => Number.parseFloat(x)), [30, 50, 13.9]);
+  assert.deepEqual(flat(cond.unsourced).map((x) => Number.parseFloat(x)), [13.92]);
+  // 对得上资料的数,就算后面跟着「以上」也不算设的条件
+  const fact = audit("换手 17.1% 以上 [ev-turn]。");
+  assert.deepEqual([fact.bound, fact.conditions ?? 0], [1, 0]);
+});
+
+test("数字核对:方向说反的不算对得上 —— 引用了证据也要看正负号,方向词后面夹着相反方向的词不取反", () => {
+  const dossier = [
+    "- 当日变动 = -7.34% (2026-12-22) [ev-chg] 来源:行情",
+    "- 主力净额 = -22200 万元 (2026-12-22) [ev-flow] 来源:资金",
+  ].join("\n");
+  const hints = { dossier, negativeWords: ["跌", "流出", "缩", "亏"], positiveWords: ["涨", "升", "流入", "盈", "止跌", "跌停"] };
+  const audit = (text: string) => auditDebateNumbers(text, [-7.34, -22200], hints);
+  const ok = (text: string) => assert.deepEqual([audit(text).bound, audit(text).loose], [1, 0], text);
+  const bad = (text: string) => assert.deepEqual([audit(text).bound, audit(text).loose], [0, 1], text);
+  // 资料是 -7.34%:写成下跌、写出负号,对得上;写成上涨,引用了那条证据也不算
+  ok("收盘下跌 7.34% [ev-chg]。");
+  ok("跌幅达 7.34% [ev-chg]。");
+  ok("当日变动 -7.34% [ev-chg]。");
+  bad("收盘上涨 7.34% [ev-chg]。");
+  bad("当日变动 7.34% [ev-chg]。");
+  // 资料是净流出 2.22 亿元:说成净流入不算
+  ok("主力净流出 2.22 亿元 [ev-flow]。");
+  bad("主力净流入 2.22 亿元 [ev-flow]。");
+  // 方向词和数字之间夹着相反方向的词,或方向词只是别的词的一部分:不取反
+  for (const text of ["缩量上涨 7.34%。", "止跌回升 7.34%。", "涨跌幅 7.34%。", "跌停价 7.34 元。", "扭亏为盈 2.22 亿元。"]) bad(text);
+  // 隔着逗号的方向词不管后面的数
+  bad("前一日大跌，今日上涨 7.34%。");
+  ok("前一日大涨，今日下跌 7.34%。");
+});
+
+test("数字核对:整份资料里出现过的数只按原值、同单位算,换个量级撞上的不算", () => {
+  const dossier = [
+    "- 题材排名 = 69 (2026-12-22) [ev-rank] 来源:题材树 — 当天共 206 个题材",
+    "- 公告摘录 = 当日成交 36.29 亿元，换手率 8.76% (2026-12-22) [ev-doc-1] 来源:公告",
+  ].join("\n");
+  const audit = (text: string) => auditDebateNumbers(text, [69], { dossier });
+  // 备注里是「206 个题材」:编一个 2.06 亿元、20.6%,不能因为数字一样就算有出处
+  assert.equal(audit("封单 2.06 亿元。").loose, 1);
+  assert.equal(audit("占比 20.6%。").loose, 1);
+  // 原值、同单位才算
+  assert.equal(audit("当天共 206 个题材。").loose, 0);
+  assert.equal(audit("当日成交 36.29 亿元。").loose, 0);
+  assert.equal(audit("换手率 8.76%。").loose, 0);
+  // 数一样、单位不一样:不算
+  assert.equal(audit("最高 8.76 元。").loose, 1);
+  assert.equal(audit("换手率 36.29%。").loose, 1);
+});
+
+test("数字核对:只有比较词、不是在说条件的句子,数对不上就是没出处", () => {
+  const hints = { thresholdWords: ["突破", "跌破"] };
+  const audit = (text: string, more: object = {}) => auditDebateNumbers(text, [], { ...hints, ...more });
+  // 陈述事实:编出来的数不能躲进「自己设的条件」
+  for (const text of ["当日封单超过 9.87 亿元。", "封单降至 1.23 亿元。", "封单约 9.87 亿元左右。", "当日涨幅突破 45.6%。"]) {
+    const a = audit(text);
+    assert.deepEqual([a.conditions ?? 0, (a.unsourced ?? []).length], [0, 1], `${text} ${JSON.stringify(a)}`);
+  }
+  // 说条件的句子:一个标题管到句号,分号隔开的几条都算
+  const list = audit("成立条件：换手不低于 10%；量比不低于 1.5 倍；不跌破 8.13 元。当日封单超过 9.87 亿元。");
+  assert.deepEqual([list.conditions, (list.unsourced ?? []).map((x) => Number.parseFloat(x))], [3, [9.87]], JSON.stringify(list));
+  assert.equal(audit("若次日封单超过 9.87 亿元则成立。").conditions, 1);
+  assert.equal(audit("封单跌破 1.23 亿元即失效。").conditions, 1);
+  // 「成立、失效、是否」单独出现不等于在说条件:前半句是结论、后半句是陈述
+  for (const text of ["多方论点成立，当日封单超过 9.87 亿元。", "该论点已失效，换手率超过 45.6%。", "不管是否涨停，当日封单超过 9.87 亿元。"]) {
+    const a = audit(text);
+    assert.deepEqual([a.conditions ?? 0, (a.unsourced ?? []).length], [0, 1], `${text} ${JSON.stringify(a)}`);
+  }
+  // 「是否、需要」和数字在同一半句里才算;「则失效」「时成立」管一整句
+  for (const text of ["次日换手率是否超过 45.6%。", "多方需要封单回到 9.87 亿元以上。", "换手率低于 4.56%，则失效。", "换手率不低于 4.56% 时成立。"]) {
+    assert.equal(audit(text).conditions, 1, text);
+  }
+  // 结构化结果里的条件栏(成立 / 失效条件、观察点的条件线)本身就是条件,不用再有「若」「如果」
+  assert.equal(audit("不低于 1.5 倍").conditions ?? 0, 0);
+  assert.equal(audit("不低于 1.5 倍", { conditionLines: ["不低于 1.5 倍"] }).conditions, 1);
+  // 条件栏里没带比较词的数照样要有出处
+  assert.equal(audit("当日低点 8.13 元", { conditionLines: ["当日低点 8.13 元"] }).conditions ?? 0, 0);
+});
+
+test("数字核对:写了算式且重算通过的,不进「没出处」也不进「设的条件」", () => {
+  const a = auditDebateNumbers("封单 3.5 - 1.2 = 2.3 亿元以上；若另一处回到 28.5 亿元以上则成立。", [], {});
+  assert.equal(a.badMath.length, 0, JSON.stringify(a));
+  assert.equal(a.bound + a.derived + a.loose, a.total);
+  assert.ok(a.derived >= 1, "算式里的数算有交代");
+  assert.deepEqual((a.thresholds ?? []).map((x) => Number.parseFloat(x)), [28.5], JSON.stringify(a));
+  assert.equal(a.conditions, 1);
+  assert.deepEqual(a.unsourced, []);
 });

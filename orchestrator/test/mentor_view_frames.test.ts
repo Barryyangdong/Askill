@@ -7,6 +7,7 @@ import {snapshotKey,writeSnapshot} from "../src/snapshot.ts";
 import type {FetchResult} from "../src/service.ts";
 import {archivedIntradayFrames,closeViewFrame,intradayViewFrame,readMentorViewFrames} from "../src/finance/mentor_view_frames.ts";
 import {frozenThemePlans,measureGroups} from "../src/finance/mentor_view_samples.ts";
+import {lineThemes} from "../src/finance/mentor_theme_lines.ts";
 import {captureSnapshot,type Quote,type Snapshot} from "../src/finance/shortline/intraday.ts";
 import {freshScanBreadth} from "../src/finance/shortline/scan_breadth.ts";
 
@@ -16,13 +17,16 @@ function source(day:string,stamp:string,rows:object[]):FetchResult {
   return {cached:true,duration_ms:0,exit_code:0,out_dir:"",stderr_tail:"",fetched_at:stamp,
     envelope:{status:"ok",extra:{date:day,settled:true},evidence:rows.map(row=>({...row,period:day}))}};
 }
-function themes(d:string,stamp:string) {
-  return source(d,stamp,[
-    {field:"topic_limit_up",record_key:"甲题材",value:4},
-    {field:"topic_members",record_key:"甲题材",value:"甲股（600001）2板、乙股（600002）首板"},
-    {field:"topic_prev_members",record_key:"甲题材",value:2},{field:"topic_prev_still_up",record_key:"甲题材",value:1},
-  ]);
+/** 那天的连板天梯:甲股 2 板、乙股首板,原因都写「甲题材」 */
+const LADDER="cn_shortline_board_ladder";
+function ladder(d:string,stamp:string,stocks:[string,string,number,string][]=[["600001","甲股",2,"甲题材"],["600002","乙股",1,"甲题材"]],prev_date="") {
+  const res=source(d,stamp,[{field:"limit_up_count",value:stocks.length}]);
+  Object.assign(res.envelope.extra as object,{result:{date:d,prev_date,ladder:{available:true,reason_available:true,reason_missing:[],total_limit_up:stocks.length,
+    levels:[{boards:1,stocks:stocks.map(([code,name,boards,tags])=>({code,name,boards,label:boards>1?boards+"板":"首板",first_seal:"093000",tags:tags.split("+")}))}]}}});
+  return res;
 }
+/** 题材表(按题材线数出来的那份) */
+const themes=(d:string,stamp:string)=>lineThemes("",d,ladder(d,stamp)).source!;
 function cache(root:string,key:string,d:string,result:FetchResult) {
   writeSnapshot(root,snapshotKey(key,"",{date:d}),{endpoint:key,symbol:""},result,()=>true);
 }
@@ -34,26 +38,26 @@ const captureGroups=(root:string,day:string,prev:string,basis:"latest",slot:stri
 test("归组冻结开盘前可知的昨日样本；未来、过期报价留空；收盘补采标注获取时刻",t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),"view-sample-"));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
-  const pool=themes(prev,sh(prev,"16:20").toISOString()), now=sh(day,"10:01");
-  cache(dir,"cn_shortline_themes",prev,pool);
+  const pool=ladder(prev,sh(prev,"16:20").toISOString()), now=sh(day,"10:01");
+  cache(dir,LADDER,prev,pool);
   const quotes=new Map([["600001",quote(stamp("10:00"))],["600002",quote(stamp("09:52"))]]);
   const groups=captureGroups(dir,day,prev,"latest","10:00",now,quotes);
   assert.equal(groups.length,1);assert.deepEqual(groups[0].members.map(m=>m.pct),[10,null]);assert.equal(groups[0].members[0].atLimit,true);
   quotes.set("600001",quote(stamp("11:30")));
   assert.deepEqual(captureGroups(dir,day,prev,"latest","10:00",now,quotes)[0].members.map(m=>m.pct),[null,null]);
-  cache(dir,"cn_shortline_themes",prev,{...pool,fetched_at:sh(day,"12:19").toISOString()});
+  cache(dir,LADDER,prev,{...pool,fetched_at:sh(day,"12:19").toISOString()});
   assert.deepEqual(captureGroups(dir,day,prev,"latest","10:00",now,quotes),[]);
   assert.equal(captureGroups(dir,day,prev,"latest","11:30",sh(day,"11:31"),quotes,groups)[0].sourceAt,pool.fetched_at);
   assert.equal(closeViewFrame(prev,null,themes(prev,sh(day,"12:19").toISOString()),sh(day,"11:30").getTime()),null);
   const after=closeViewFrame(prev,null,themes(prev,sh(day,"12:19").toISOString()),sh(day,"13:00").getTime());
-  assert.equal(after?.slot,"补采收盘");assert.equal(after?.candidates[0].limitUp,4);assert.equal(after?.candidates[0].numerator,null);
+  assert.equal(after?.slot,"补采收盘");assert.equal(after?.candidates[0].limitUp,2);assert.equal(after?.candidates[0].numerator,null);
 });
 
 test("实际定点捕获、按日回放和不可变收盘版本共用同一组契约",async t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),"view-replay-"));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const ctx=ctxFor(dir),signal=new AbortController().signal;
-  cache(dir,"cn_shortline_themes",prev,themes(prev,sh(prev,"17:10").toISOString()));
+  cache(dir,LADDER,prev,ladder(prev,sh(prev,"17:10").toISOString()));
   for (const hm of ["09:35","10:00"] as const) {
     const seen=sh(day,hm+":20");
     const acquired=await captureSnapshot(ctx,hm,signal,{clock:()=>seen,fetch:async (_ctx,q)=>{
@@ -80,12 +84,12 @@ test("实际定点捕获、按日回放和不可变收盘版本共用同一组�
   const legacy=intradayViewFrame(JSON.parse(fs.readFileSync(path.join(dir,"shortline","intraday",day,"0935.json"),"utf8")));
   const pinned=await readMentorViewFrames(ctx,{date:day,frameId:legacy.id},signal,{now:sh(day,"10:02")});
   assert.deepEqual(pinned.selected,legacy);
-  cache(dir,"cn_shortline_themes",day,themes(day,sh(day,"15:40").toISOString()));
+  cache(dir,LADDER,day,ladder(day,sh(day,"15:40").toISOString()));
   cache(dir,"cn_shortline_daily",day,source(day,sh(day,"15:35").toISOString(),[{field:"limit_up_count",value:20}]));
   const offline=async()=>{throw new Error("无其他盘面来源");};
   const atClose=await readMentorViewFrames(ctx,{date:day},signal,{now:sh(day,"15:50"),fetch:offline});
   const firstClose=atClose.selected!;
-  assert.equal(firstClose.kind,"close");assert.equal(firstClose.candidates[0].limitUp,4);assert.equal(firstClose.asOf,sh(day,"15:40").toISOString());
+  assert.equal(firstClose.kind,"close");assert.equal(firstClose.candidates[0].limitUp,2);assert.equal(firstClose.asOf,sh(day,"15:40").toISOString());
   cache(dir,"cn_shortline_daily",day,source(day,sh(day,"16:55").toISOString(),[{field:"limit_up_count",value:21}]));
   const later=await readMentorViewFrames(ctx,{date:day},signal,{now:sh(day,"17:00"),fetch:offline});
   assert.notEqual(later.selected?.id,firstClose.id);
@@ -96,12 +100,12 @@ test("实际定点捕获、按日回放和不可变收盘版本共用同一组�
 
 test("只有盘中已得到的临时归组可新增样本；首见不能确认，下一截面保持初次成员",t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),"view-emerging-"));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
-  const first=themes(day,sh(day,"09:37").toISOString());first.envelope.status="partial";first.envelope.extra={date:day,settled:false};
-  cache(dir,"cn_shortline_themes",day,first);
+  const first=ladder(day,sh(day,"09:37").toISOString());first.envelope.status="partial";(first.envelope.extra as {settled:boolean}).settled=false;
+  cache(dir,LADDER,day,first);
   const plans=frozenThemePlans(dir,day,prev,"10:00",sh(day,"10:00"));
   assert.equal(plans[0].firstSlot,"10:00");
   assert.equal(frozenThemePlans(dir,day,prev,"09:35",sh(day,"09:35")).length,0);
-  cache(dir,"cn_shortline_themes",day,themes(day,sh(day,"15:40").toISOString()));
+  cache(dir,LADDER,day,ladder(day,sh(day,"15:40").toISOString()));
   const second=frozenThemePlans(dir,day,prev,"11:30",sh(day,"11:30"),plans);
   assert.deepEqual(second,plans);assert.equal(frozenThemePlans(dir,day,prev,"11:30",sh(day,"11:30")).length,0);
   const snapshot:Snapshot={schema:1,date:day,prev_date:prev,slot:"10:00",clock:"10:01:00",drift_minutes:1,basis:"latest",
@@ -109,6 +113,22 @@ test("只有盘中已得到的临时归组可新增样本；首见不能确认�
       avg:0,median:0,up_count:1,down_count:1,up_rate:.5,deep_loss_5:0,by_tier:{},top_board_level:2,top_boards:[]}};
   assert.equal(intradayViewFrame(snapshot).candidates[0].firstSeen,true);
   assert.equal(intradayViewFrame({...snapshot,slot:"11:30",captured_at:sh(day,"11:30").toISOString(),themeGroups:second}).candidates[0].firstSeen,false);
+});
+
+test("同一条线的几种写法并在一起数;换了写法不当成盘中新出现的题材",t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"view-lines-"));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  cache(dir,LADDER,prev,ladder(prev,sh(prev,"17:10").toISOString(),[["600001","甲股",2,"人形机器人"],["600002","乙股",1,"人形机器人+减速器"],["600003","丙股",1,"算力租赁"]]));
+  const live=ladder(day,sh(day,"09:37").toISOString(),[["600004","丁股",1,"机器人概念"],["600005","戊股",1,"机器人"],["600006","己股",1,"固态电池"]],prev);
+  live.envelope.status="partial";(live.envelope.extra as {settled:boolean}).settled=false;
+  cache(dir,LADDER,day,live);
+  const plans=frozenThemePlans(dir,day,prev,"10:00",sh(day,"10:00"));
+  // 昨天叫「人形机器人」,今天并成了「机器人」:还是那条线,新加进来的只有固态电池
+  assert.deepEqual(plans.map(g=>[g.name,g.sourceDay,g.firstSlot]),[["人形机器人",prev,undefined],["算力租赁",prev,undefined],["固态电池",day,"10:00"]]);
+  // 收盘的截面:写明并了哪几种写法、昨天的票今天剩几只
+  const shut=ladder(day,sh(day,"17:05").toISOString(),[["600001","甲股",3,"人形机器人"],["600004","丁股",1,"机器人概念"],["600005","戊股",1,"机器人"]],prev);
+  const frame=closeViewFrame(day,null,lineThemes(dir,day,shut).source,sh(day,"18:00").getTime())!;
+  assert.deepEqual(frame.candidates.filter(c=>c.limitUp).map(c=>[c.name,c.limitUp]),[["机器人",3]]);
+  assert.match(frame.facts[0]!.text,/^机器人 涨停 3 只。原因的写法有 机器人 1 只、机器人概念 1 只、人形机器人 1 只（一只票可以有几种写法，不能相加）。上个交易日涨停样本 2 只，其中今日继续涨停 1 只。/);
 });
 
 test("周末空安装、交易日盘前、长假日历与当日无快照时，不把上次收盘冒充今日",async t=>{
@@ -122,13 +142,13 @@ test("周末空安装、交易日盘前、长假日历与当日无快照时，�
         is_today_trading_day:isTrading,session_phase:isTrading?"pre_open":"non_trading_day"}).map(([field,value])=>({field,value})));
       dates.push(req.args?.date??req.args?.day??req.args?.end);
       if(req.endpoint==="cn_shortline_daily") return source(review,stamp,[{field:"limit_up_count",value:21}]);
-      if(req.endpoint==="cn_shortline_themes") return themes(review,stamp);
+      if(req.endpoint===LADDER) return ladder(review,stamp);
       throw new Error("缺乏其他交易日数据");
     };
     const r=await readMentorViewFrames(ctx,{},signal,{now,fetch});
     assert.equal(r.date,review);assert.equal(r.selected?.candidates.length,1);
     assert.equal(r.selected?.asOf,stamp);assert.equal(r.selected?.slot,"补采收盘");
-    for (const required of ["fetch_trade_calendar","cn_shortline_daily","cn_shortline_themes","em_market_trend","cn_market_breadth_history","cn_review_industry_close"]) assert.ok(calls.includes(required));
+    for (const required of ["fetch_trade_calendar","cn_shortline_daily",LADDER,"em_market_trend","cn_market_breadth_history","cn_review_industry_close"]) assert.ok(calls.includes(required));
     assert.ok(dates.every(value=>value===review));
     assert.ok(!calls.includes("cn_shortline_live") && !calls.includes("cn_review_dragon"),"历史日期不请求实时或披露时点无法回溯的来源");
   }
@@ -142,9 +162,9 @@ test("空安装日历单点故障时用星期五请求作为探针，只有日�
   const result=await readMentorViewFrames(ctx,{},signal,{now,fetch:async(_ctx,req)=>{
     if(req.endpoint==="fetch_trade_calendar") throw new Error("缺日历");
     assert.equal(req.args?.date,day);
-    return req.endpoint==="cn_shortline_themes"?themes(day,now.toISOString()):source(prev,now.toISOString(),[{field:"limit_up_count",value:99}]);
+    return req.endpoint===LADDER?ladder(day,now.toISOString()):source(prev,now.toISOString(),[{field:"limit_up_count",value:99}]);
   }});
-  assert.equal(result.date,day);assert.equal(result.selected?.candidates[0].limitUp,4);
+  assert.equal(result.date,day);assert.equal(result.selected?.candidates[0].limitUp,2);
   assert.equal(result.selected?.facts.some(f=>f.text.includes("99")),false);
 });
 

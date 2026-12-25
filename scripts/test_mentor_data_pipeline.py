@@ -12,7 +12,7 @@ from mentor_data_common import exchange_of, security_kind  # noqa: E402
 from mentor_data_posts import split_quote  # noqa: E402
 from mentor_data_tables import fix_side, parse_closed_trades, parse_datetime, parse_number, parse_pc_rows, parse_rows_by_content, parse_single, parse_stacked  # noqa: E402
 import mentor_data_trades  # noqa: E402
-from mentor_data_trades import Calendar, date_evidence, exclusion_reason, grade, infer_from_snapshots, normalize_trade, statusbar_clock  # noqa: E402
+from mentor_data_trades import Calendar, date_evidence, exclusion_reason, grade, infer_from_official, infer_from_snapshots, normalize_trade, statusbar_clock  # noqa: E402
 
 
 def L(text, x, y, w=0.12, h=0.02, conf=1.0):
@@ -119,6 +119,22 @@ def test_position_diff_inference():
     assert out[("2019-07-17", "300165")]["side"] == "sell" and out[("2019-07-17", "300165")]["qty"] == 456100  # 后一张完整：消失 = 卖光
     assert out[("2019-07-18", "300402")]["qty"] == 91400 and out[("2019-07-18", "300402")]["verify"] == "B"
     assert all(r["price"] is None and r["source"] == "inferred-from-positions" for r in out.values())
+
+
+def test_sales_read_off_the_official_table_carry_the_name_of_that_day():
+    """官方持仓表写的是现在的简称（退市工新），推算出的卖出要按成交那天查简称表。"""
+    class Known:
+        def resolve(self, name, day):
+            return ("600701", "exact", ["600701"]) if name == "退市工新" else (None, "none", [])
+
+        def name_on(self, code, day):
+            return {("600701", "2017-02-16"): "工大高新"}.get((code, day))
+
+    held = lambda day, name: {"date": day, "name": name, "category": "持仓", "qty": "--", "amount": "--"}  # noqa: E731
+    official = {"37": {"holdings": [held("2017-02-15", "退市工新"), held("2017-02-15", "认不出的"), held("2017-02-16", "别的票")], "income": {}}}
+    rows = infer_from_official(official, [], FakeCal(["2017-02-15", "2017-02-16"]), Known(), Known())
+    assert {(r["date"], r["code"], r["name_that_day"], r["name_on_image"], r["side"]) for r in rows} == {
+        ("2017-02-16", "600701", "工大高新", "退市工新", "sell"), ("2017-02-16", None, None, "认不出的", "sell")}
 
 
 def test_exchange_by_full_prefix():

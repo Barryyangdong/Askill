@@ -14,6 +14,15 @@ export interface ReportCell {
 
 const absOrNull = (v: number | null | undefined) => (v === null || v === undefined ? null : Math.abs(v));
 
+/** 资金各格怎么算（和计算程序的口径一致：契约第 7 节） */
+export const CAPITAL_HINTS = {
+  total_return: "区间最后一天的总资产 ÷ 初始资金 − 1，已扣费用和滑点。总资产 = 现金 + 持仓按当日收盘价的市值，所以含还没卖的持仓的浮动盈亏",
+  max_drawdown: "按每天收盘的总资产算：从之前的最高点跌到之后最低点的最大幅度",
+  realized: "已经卖出的各笔盈亏相加",
+  float: "还没卖的持仓按最后一天收盘价算的盈亏",
+  flat: "收盘时一只股票都没持有的交易日",
+} as const;
+
 /**
  * 资金这一排：初始、期末、累计收益、最大回撤、已了结盈亏、持仓浮动盈亏、空仓日。
  * prev = 上一次回测的摘要（对比时给）；prevFull = 上一次那份报告里的资金块（已了结、浮动、空仓日要它，读不到就这三格没法比）。
@@ -27,13 +36,13 @@ export function capitalCells(report: Pick<ModeReport, "capital" | "stats">, prev
   return [
     { key: "initial", label: "初始资金", text: fmtMoney(c.initial), ...cmp(c.initial, prev?.initial, "money", (v) => fmtMoney(v)) },
     { key: "final", label: "期末资金", text: fmtMoney(c.final), ...cmp(c.final, prev?.final, "money", (v) => fmtMoney(v)) },
-    { key: "total_return", label: "累计收益", text: fmtPct(c.total_return_pct, 2, true), tone: toneOf(c.total_return_pct), sub: `盈亏 ${fmtMoney(c.pnl, 0, true)}`, hint: c.note, ...cmp(c.total_return_pct, prev?.total_return_pct, "pp", (v) => fmtPct(v, 2, true)) },
+    { key: "total_return", label: "累计收益", text: fmtPct(c.total_return_pct, 2, true), tone: toneOf(c.total_return_pct), sub: `盈亏 ${fmtMoney(c.pnl, 0, true)}`, hint: CAPITAL_HINTS.total_return, ...cmp(c.total_return_pct, prev?.total_return_pct, "pp", (v) => fmtPct(v, 2, true)) },
     // 回撤按幅度比：↑ 是回撤变深
-    { key: "max_drawdown", label: "最大回撤", text: d.pct ? `-${fmtPct(Math.abs(d.pct))}` : fmtPct(d.pct ?? 0), tone: d.pct ? "text-down" : undefined, sub: d.amount ? `${fmtMoney(d.amount)} 元` : undefined, ...cmp(absOrNull(d.pct ?? 0), absOrNull(prev?.max_drawdown_pct), "pp", (v) => (v ? `-${fmtPct(v)}` : fmtPct(0))) },
-    { key: "realized", label: "已了结盈亏", text: fmtMoney(c.realized_pnl, 0, true), tone: toneOf(c.realized_pnl), ...(through ? { sub: through } : {}), ...cmp(c.realized_pnl, prevFull?.realized_pnl, "money", (v) => fmtMoney(v, 0, true)) },
-    { key: "float", label: "持仓浮动盈亏", text: fmtMoney(c.float_pnl, 0, true), tone: toneOf(c.float_pnl), sub: `还在持有 ${report.stats.holding ?? 0} 笔${through ? `，${through}` : ""}`, ...cmp(c.float_pnl, prevFull?.float_pnl, "money", (v) => fmtMoney(v, 0, true)) },
+    { key: "max_drawdown", label: "最大回撤", text: d.pct ? `-${fmtPct(Math.abs(d.pct))}` : fmtPct(d.pct ?? 0), tone: d.pct ? "text-down" : undefined, sub: d.amount ? `${fmtMoney(d.amount)} 元` : undefined, hint: CAPITAL_HINTS.max_drawdown, ...cmp(absOrNull(d.pct ?? 0), absOrNull(prev?.max_drawdown_pct), "pp", (v) => (v ? `-${fmtPct(v)}` : fmtPct(0))) },
+    { key: "realized", label: "已了结盈亏", text: fmtMoney(c.realized_pnl, 0, true), tone: toneOf(c.realized_pnl), hint: CAPITAL_HINTS.realized, ...(through ? { sub: through } : {}), ...cmp(c.realized_pnl, prevFull?.realized_pnl, "money", (v) => fmtMoney(v, 0, true)) },
+    { key: "float", label: "持仓浮动盈亏", text: fmtMoney(c.float_pnl, 0, true), tone: toneOf(c.float_pnl), hint: CAPITAL_HINTS.float, sub: `还在持有 ${report.stats.holding ?? 0} 笔${through ? `，${through}` : ""}`, ...cmp(c.float_pnl, prevFull?.float_pnl, "money", (v) => fmtMoney(v, 0, true)) },
     { key: "dividends", label: "现金分红", text: c.dividends === undefined ? "没有数" : fmtMoney(c.dividends), sub: c.dividends === undefined ? "这份报告是旧口径，没有单独记分红" : `${c.dividend_log?.length ?? 0} 笔，已记进现金，不扣红利税`, ...cmp(c.dividends, prevFull?.dividends, "money", (v) => fmtMoney(v)) },
-    { key: "flat", label: "空仓日", text: `${c.flat_days} 天`, sub: `占 ${fmtPct(c.flat_days_pct, 1)}`, ...cmp(c.flat_days, prevFull?.flat_days, "int", (v) => `${v} 天`) },
+    { key: "flat", label: "空仓日", text: `${c.flat_days} 天`, sub: `占 ${fmtPct(c.flat_days_pct, 1)}`, hint: CAPITAL_HINTS.flat, ...cmp(c.flat_days, prevFull?.flat_days, "int", (v) => `${v} 天`) },
   ];
 }
 

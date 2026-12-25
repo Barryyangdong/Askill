@@ -4,7 +4,7 @@ import { DEFAULT_RUN_SETTINGS, tacticsApi, type RunSettings, type TacticAst } fr
 import { parseSettings } from "./settingsModel";
 
 const KEY = "tactics-run-settings";
-export const readTacticSettings = () => parseSettings(storageGet(KEY), { ...DEFAULT_RUN_SETTINGS, range: { months: 12 } });
+export const readTacticSettings = () => parseSettings(storageGet(KEY), DEFAULT_RUN_SETTINGS);
 export const rememberTacticSettings = (settings: RunSettings) => storageSet(KEY, JSON.stringify(settings));
 
 /** 保存成功后只验证这次存下来的版本。第二步失败也要回到已保存状态，不能重复创建战法。 */

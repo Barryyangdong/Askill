@@ -21,7 +21,7 @@
    "data_start": "2022-01-04",
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
-   "note": "收盘价不低于涨停价；不含 ST 和不设涨跌幅的新股；含北交所",
+   "note": "收盘价不低于涨停价；不含 ST 和当天不设涨跌幅的（新股上市头几天、进退市整理期第一天）；含北交所",
    "rankable": false,
    "algo": false
   },
@@ -44,7 +44,7 @@
    "data_start": "2022-01-04",
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
-   "note": "收盘价不高于跌停价；含 ST",
+   "note": "收盘价不高于跌停价；含 ST，不含当天不设涨跌幅的（新股上市头几天、进退市整理期第一天）",
    "rankable": false,
    "algo": false
   },
@@ -833,7 +833,7 @@
    "approx": false,
    "algo": false,
    "source": "通达信盘后包（不复权日线）自算",
-   "note": "收盘高于前收的股票数（不含停牌和不设涨跌幅的新股）",
+   "note": "收盘高于前收的股票数（不含停牌和当天不设涨跌幅的）",
    "rankable": false
   },
   {
@@ -1819,7 +1819,7 @@
    "data_start": "2022-01-04",
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
-   "note": "收盘价不高于跌停价",
+   "note": "收盘价不高于跌停价；当天不设涨跌幅的（新股上市头几天、进退市整理期第一天）不算",
    "rankable": false,
    "algo": false
   },
@@ -1881,7 +1881,7 @@
    "approx": false,
    "algo": false,
    "source": "通达信盘后包（不复权日线）自算",
-   "note": "当日收盘涨停，连板数不少于 2 且等于全市场最高连板数（全市场最高连板不含 ST 和不设涨跌幅的新股；同高的都算）。当日没涨停为否；连板数数不全是缺数据",
+   "note": "当日收盘涨停，连板数不少于 2 且等于全市场最高连板数（全市场最高连板不含 ST 和当天不设涨跌幅的；同高的都算）。当日没涨停为否；连板数数不全是缺数据",
    "rankable": false
   },
   {
@@ -2528,25 +2528,33 @@
    ],
    "offsets": true,
    "param": null,
-   "group": "lhb",
+   "group": "seat",
    "data_start": "2022-01-04",
-   "approx": false,
+   "approx": true,
    "algo": false,
-   "source": "东财数据中心龙虎榜（按日回补）",
-   "note": "当日买卖席位里出现过的类型；没上榜的股票不属于任何一种",
+   "source": "东财数据中心龙虎榜的营业部席位（按日回补）",
+   "note": "和复盘页龙虎榜同一张席位对照表，更早的日子也按现在这张表分。游资只算有媒体报道依据的知名营业部，量化、拉萨天团各算一类。没上榜的不属于任何一种；没有营业部明细的榜按缺数据算",
    "rankable": false,
    "values": [
     {
+     "value": "hot",
+     "label": "游资"
+    },
+    {
+     "value": "quant",
+     "label": "量化"
+    },
+    {
+     "value": "retail",
+     "label": "拉萨天团"
+    },
+    {
      "value": "inst",
-     "label": "机构专用"
+     "label": "机构"
     },
     {
      "value": "north",
-     "label": "沪深股通专用"
-    },
-    {
-     "value": "hot",
-     "label": "游资席位（名录内）"
+     "label": "北向"
     },
     {
      "value": "branch",
@@ -2558,7 +2566,7 @@
    "id": "lhb_hot_money",
    "label": "游资名",
    "layer": "stock",
-   "type": "text",
+   "type": "enum",
    "unit": "",
    "ops": [
     "is",
@@ -2567,13 +2575,79 @@
    ],
    "offsets": true,
    "param": null,
-   "group": "lhb",
+   "group": "seat",
    "data_start": "2022-01-04",
    "approx": true,
    "algo": false,
-   "source": "东财数据中心龙虎榜（按日回补）",
-   "note": "龙虎榜席位的营业部全称对上仓库现有游资名录的标签（公开示例名录，不是交易所披露的身份）；值填标签，如「赵老哥」",
-   "rankable": false
+   "source": "东财数据中心龙虎榜的营业部席位（按日回补）",
+   "note": "市场俗称，不是交易所披露的身份；只列席位对照表里有媒体报道依据的。拉萨天团、量化请用「龙虎榜席位类型」选。没有营业部明细的榜按缺数据算",
+   "rankable": false,
+   "values": [
+    {
+     "value": "章盟主",
+     "label": "章盟主"
+    },
+    {
+     "value": "陈小群",
+     "label": "陈小群"
+    },
+    {
+     "value": "作手新一",
+     "label": "作手新一"
+    },
+    {
+     "value": "赵老哥",
+     "label": "赵老哥"
+    },
+    {
+     "value": "方新侠",
+     "label": "方新侠"
+    },
+    {
+     "value": "上海溧阳路",
+     "label": "上海溧阳路"
+    },
+    {
+     "value": "上海超短帮",
+     "label": "上海超短帮"
+    },
+    {
+     "value": "欢乐海岸",
+     "label": "欢乐海岸"
+    },
+    {
+     "value": "上塘路",
+     "label": "上塘路"
+    },
+    {
+     "value": "宁波桑田路",
+     "label": "宁波桑田路"
+    },
+    {
+     "value": "宁波和源路",
+     "label": "宁波和源路"
+    },
+    {
+     "value": "玉兰路",
+     "label": "玉兰路"
+    },
+    {
+     "value": "思明南路",
+     "label": "思明南路"
+    },
+    {
+     "value": "安贞门",
+     "label": "安贞门"
+    },
+    {
+     "value": "中山东路",
+     "label": "中山东路"
+    },
+    {
+     "value": "交易猿",
+     "label": "交易猿"
+    }
+   ]
   },
   {
    "id": "status_tag",
@@ -2769,7 +2843,7 @@
    "approx": true,
    "algo": false,
    "source": "通达信盘后包自算（近 250 个面板日滚动）",
-   "note": "近 250 个面板日里收盘涨停的天数；这只股票在面板里不足 250 日时按已有天数算，不足 120 日是缺数据",
+   "note": "这只股票自己近 250 个面板日里收盘涨停的天数，停牌没有行情的日子不算、往前顺延；不足 250 日时按已有天数算，不足 120 日是缺数据",
    "rankable": true
   },
   {
@@ -3515,11 +3589,11 @@
    "rankable": false
   },
   {
-   "id": "acct_bought_tenths",
-   "label": "今天买成的成数",
+   "id": "acct_bought_pct",
+   "label": "今天买进的仓位",
    "layer": "account",
    "type": "number",
-   "unit": "成",
+   "unit": "%",
    "ops": [
     ">=",
     "<=",
@@ -3534,7 +3608,7 @@
    "approx": false,
    "algo": false,
    "source": "模式的模拟账户逐日记账",
-   "note": "当日买入金额合计 ÷ 前一交易日收盘总资产 × 10",
+   "note": "当日买入金额合计 ÷ 前一交易日收盘总资产 × 100",
    "rankable": false
   },
   {

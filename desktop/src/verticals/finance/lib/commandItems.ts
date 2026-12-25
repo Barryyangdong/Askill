@@ -31,12 +31,12 @@ export interface PageItem extends CommandItem {
  */
 const EXTRA_PAGES: { to: string; label: string; sub?: string; keywords: string[]; state?: Record<string, unknown> }[] = [
   { to: "/inbox", label: "提醒", keywords: ["tx", "tixing", "inbox"] },
-  { to: "/tasks", label: "任务进度", keywords: ["rwjd", "tasks"] },
+  { to: "/tasks", label: "任务中心", keywords: ["rwzx", "rwjd", "任务进度", "tasks"] },
   { to: "/shortline/immersive", label: "沉浸式复盘", sub: "复盘", keywords: ["cjs", "chenjinshi", "fp", "全屏", "看板", "immersive"] },
   { to: "/shortline/themes/immersive", label: "题材看板", sub: "复盘", keywords: ["tckb", "全屏", "沉浸式"] },
   { to: "/shortline/stats/immersive", label: "历史与统计看板", sub: "复盘", keywords: ["lsytjkb", "tjkb", "全屏", "沉浸式"] },
   { to: "/watch/immersive", label: "今日看板", sub: "今日", keywords: ["jrkb", "dpkb", "全屏", "沉浸式"] },
-  { to: "/shortline/verify", label: "次日验证", sub: "复盘 · 日报", keywords: ["cryz", "mryz", "明日验证", "yanzheng", "验证条件"], state: { focusVerifyPlan: true } },
+  { to: "/shortline/verify", label: "明日验证", sub: "复盘 · 日报", keywords: ["mryz", "cryz", "次日验证", "yanzheng", "验证条件"], state: { focusVerifyPlan: true } },
   { to: "/workbench?tab=research", label: "个股 · 深度研究", sub: "个股", keywords: ["ggsdyj", "sdyj", "ggyj", "shendu", "个股研究", "研究"] },
   { to: "/workbench?tab=debate", label: "个股 · 多空辩论", sub: "个股", keywords: ["ggdkbl", "dkbl", "dkgd", "duokong", "多空观点", "辩论"] },
   { to: "/sectors/ai-computing?view=overseas", label: "海外产业线索", sub: "产业链", keywords: ["hwcyxs", "haiwai", "赛道资讯", "sdzx", "rss", "海外"] },
@@ -46,7 +46,7 @@ const EXTRA_PAGES: { to: string; label: string; sub?: string; keywords: string[]
   { to: "/modes?preset=first_board", label: "首板回测", sub: "交易模式 · 预设", keywords: ["sbhc", "首板战法", "首板回测", "first_board"] },
   { to: "/modes?new=1", label: "新建战法", sub: "交易模式", keywords: ["xjzf", "xinjian", "xzzf", "新增战法", "写战法"] },
   { to: "/modes?pane=daily&compare=books", label: "多模式持续验证", sub: "交易模式", keywords: ["dmscxyz", "双账本", "多模式对照", "模拟账本对比"] },
-  { to: "/notes", label: "研究记录", sub: "资料库", keywords: ["yjjl", "biji", "笔记"] },
+  { to: "/notes", label: "研究记录", sub: "任务中心", keywords: ["yjjl", "biji", "笔记", "存下来的分析"] },
   { to: "/my-stocks?tab=all", label: "我的股票 · 总览", sub: "我的", keywords: ["wdgpzl", "zl", "zonglan", "总览"] },
   { to: "/my-stocks?tab=hold&entry=1", label: "记一笔", sub: "我的股票 · 持仓", keywords: ["jyb", "jiyibi", "记账", "买入", "卖出", "成交"] },
   { to: "/observations?due=1", label: "到期的观察条件", sub: "观察条件", keywords: ["dqdgctj", "gctj", "panding", "判定", "判据", "观察计划", "到期"] },

@@ -1,0 +1,8 @@
+/* 「上次看到」：和午间、收盘那条细行（watchSession.css 的 data-slim）同一个样子 */
+.since-away { position:relative; display:flex; gap:8px; margin-bottom:8px; padding:0 32px 0 2px; font-size:var(--fs-caption); line-height:24px; color:hsl(var(--text-2)); }
+.since-away > svg { flex:none; width:15px; height:24px; color:hsl(var(--text-3)); }
+.since-away > p { display:flex; flex-wrap:wrap; gap:0 16px; min-width:0; }
+.since-away b { font-weight:600; color:hsl(var(--text-1)); }
+.since-away b.text-up { color:hsl(var(--up)); }
+.since-away b.text-down { color:hsl(var(--down)); }
+.since-away-x { position:absolute; top:-2px; right:0; }

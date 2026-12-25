@@ -80,7 +80,7 @@ async function backgroundRound(ctx: ServiceContext, lanes = false, history?: The
   await warmOnce(ctx, signal, {
     board: async () => boardView(),
     themes: async (c, s) => { for (let i = 0; i < 2; i++) { await shortlineWatchThemes(c, true, { themes_limit: 0 }, s, d); await settleWatchThemes(c); } return shortlineWatchThemes(c, true, { themes_limit: 0 }, s, d); },
-    tick: async () => {}, clock: () => at("10:31"),
+    tick: async () => {}, themeCharts: () => null, clock: () => at("10:31"),
     lanes: lanes && (async (c, cfg, lane, s) => { ran.push(lane); return shortlineWatchThemes(c, false, { themes_limit: 0 }, s, { ...d, cfg, lane, owner: () => false }); }),
   });
   // 本机 API 是另一个进程:后台算过的内存一概没有

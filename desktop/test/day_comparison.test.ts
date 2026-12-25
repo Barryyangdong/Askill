@@ -61,7 +61,7 @@ test("前一日缺数、分母为零、无显著变化、盘中未定稿各自�
 
 test("前日取紧邻的交易日，空行不向前借数，跳日的成交额和推算口径不混比", () => {
   const old = "2026-11-19";
-  const market = { breadth: null, short: null, margin: null, valuation: null, flow: null, turnover: null, dragon: null };
+  const market = { breadth: null, short: null, margin: null, valuation: null, flow: null, turnover: null };
   const series = [
     { date: old, values: { limit_up: 130, highest_board: 7, money_effect: 3 } },
     { date: previousDay, values: { limit_up: null, highest_board: 4, money_effect: null } },

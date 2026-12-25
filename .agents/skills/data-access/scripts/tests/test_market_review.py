@@ -79,6 +79,19 @@ def test_historical_distribution_uses_only_matching_complete_close_capture(tmp_p
     assert len(result["buckets"]) == 23
     assert all(r["_raw"] == "raw/" + path.name for r in result["buckets"])
     assert result["exchanges"] == []
+    assert mappers.em_market_breadth_map(result, _mctx("cn_market_breadth_history"))["extra"]["distribution_scope"] == "ex_st"
+
+    # 同一天两种来源都有:分布用盘后包,和三所家数同一范围(含 ST)
+    frame = pd.DataFrame([("sh", "600001", 10.1, 10, 80), ("sz", "000004", 9.5, 10, 50), ("bj", "920001", 8, 8, 3)],
+                         columns=["market", "code", "close", "prev_close", "amount"])
+    frame["date"] = day
+    monkeypatch.setattr(astock_ported, "tdx_daily_package", lambda date: frame)
+    both = market_breadth_history.historical_breadth(day, tmp_path)
+    assert len(both["buckets"]) == 21 and {b["source"] for b in both["buckets"]} == {"tdx"}
+    mapped = mappers.em_market_breadth_map(both, _mctx("cn_market_breadth_history"))
+    assert mapped["extra"]["distribution_scope"] == "all"
+    up, down = (sum(b["count"] for b in both["buckets"] if b["key"] * side > 0) for side in (1, -1))
+    assert (up, down) == tuple(sum(x[key] for x in both["exchanges"]) for key in ("up", "down")) == (1, 1), "分布相加 = 页头家数"
 
 
 def test_before_package_publication_capture_closing_distribution_for_return_visit(tmp_path, monkeypatch):
@@ -330,6 +343,7 @@ def test_trend_amount_falls_back_to_baostock_and_single_index_failure_is_partial
 
     monkeypatch.setattr(astock_ported, "tencent_kline", tx)
     monkeypatch.setattr(eastmoney, "_index_daily", _boom)
+    monkeypatch.setattr(eastmoney, "_index_daily_tx", _boom)
     fake = _FakeBs()
 
     class _Sess:
@@ -340,7 +354,7 @@ def test_trend_amount_falls_back_to_baostock_and_single_index_failure_is_partial
             return False
 
     monkeypatch.setattr(baostock_src, "bs_session", lambda: _Sess())
-    ds = _days(130)
+    ds = _days(300)[-130:]
     monkeypatch.setattr(baostock_src, "_rs_rows", lambda code: [{"date": d, "amount": str(8e11 if code == "sh.000001" else 9e11)} for d in ds] + [{"date": "x", "amount": ""}])
     r = eastmoney.market_index_trend(300)
     names = {f["name"] for f in r["failed"]}
@@ -355,8 +369,78 @@ def test_trend_amount_falls_back_to_baostock_and_single_index_failure_is_partial
     assert ma20["value"] == round(1.7e12) and ma20["source"] == "baostock"
     assert "收盘前还没收完" not in ma20["note"], "最后一天不是今天,就不该说没收完"
     assert {m["field"] for m in out["missing"]} == {"index_close"}
-    assert out["extra"]["fallback_notes"] == ["沪深两市成交额:东财 ConnectionError,改用 baostock(只到上一个交易日)"], \
+    assert out["extra"]["fallback_notes"] == ["沪深两市成交额:东财 ConnectionError、腾讯 ConnectionError,改用baostock"], \
         "没取到的两条指数是缺(另报),不算用了候补"
+
+
+# 腾讯 newfqkline 的真实返回(2026-12-24 收盘后取,只留最后三根):第 9 个数是成交额(万元)
+_TX_DAY = {
+    "sh000001": [["2026-12-22", "0", "0", "0", "0", "0", {}, "0", "64418740.53", "0.00", "0.00"],
+                 ["2026-12-23", "3592.74", "3578.63", "3606.91", "3568.37", "395535632.00", {}, "0.81", "59152982.10", "0.00", "0.00"],
+                 ["2026-12-24", "3578.35", "3583.72", "3586.27", "3568.09", "380765575.00", {}, "0.78", "54036917.88", "0.00", "0.00"]],
+    "sz399106": [["2026-12-22", "0", "0", "0", "0", "0", {}, "0", "78982633.51", "0.00", "0.00"],
+                 ["2026-12-23", "2026.47", "1993.24", "2034.66", "1988.20", "522800972.00", {}, "2.11", "71948747.39", "0.00", "0.00"],
+                 ["2026-12-24", "1999.77", "2003.45", "2017.07", "1993.56", "475444573.00", {}, "1.92", "65790113.49", "0.00", "0.00"]]}
+
+
+def _amounts_via_tencent(monkeypatch, tx_day=None, bs=_boom):
+    """指数到 12-24;东财连不上;腾讯给真实片段"""
+    tx_day = tx_day or _TX_DAY
+    ds = [d.strftime("%Y-%m-%d") for d in pd.bdate_range(end="2026-12-24", periods=300)]
+    monkeypatch.setattr(astock_ported, "tencent_kline", lambda *_a, **_k: pd.DataFrame({"date": ds, "close": [3000.0 + i for i in range(300)]}))
+    monkeypatch.setattr(sina, "sina_index_daily", lambda *_a, **_k: [{"date": d, "close": 800.0, "_raw": None} for d in ds])
+    monkeypatch.setattr(eastmoney, "_index_daily", _boom)
+    monkeypatch.setattr(baostock_src, "bs_session", bs)
+    asked = []
+
+    def call(_path, param):
+        code = param.split(",")[0]
+        asked.append(param)
+        return {code: {"day": tx_day[code]}}, "https://web.ifzq.gtimg.cn"
+
+    monkeypatch.setattr(astock_ported, "_tencent_kline_call", call)
+    return asked
+
+
+def test_trend_amount_uses_tencent_when_eastmoney_is_down(monkeypatch):
+    """东财连不上、baostock 傍晚才有当天的数:腾讯收盘后就有,数和 baostock 一致(12-24 = 11982.70 亿)"""
+    asked = _amounts_via_tencent(monkeypatch)
+    r = eastmoney.market_index_trend(300)
+    assert asked == ["sh000001,day,,,130,", "sz399106,day,,,130,"], "同一批指数:上证指数 + 深证综指"
+    last = r["amount_rows"][-1]
+    assert last["date"] == "2026-12-24" and last["source"] == "tencent"
+    # baostock 同一天:沪 540369178834.80、深 657901134930.566(元)
+    assert abs(last["sh"] - 540369178834.80) < 100 and abs(last["sz"] - 657901134930.566) < 100
+    assert [round(x["total"] / 1e8, 2) for x in r["amount_rows"]] == [14340.14, 13110.17, 11982.7]
+    assert r["fallback_notes"] == ["沪深两市成交额:东财 ConnectionError,改用腾讯"]
+    out = mappers.em_market_trend_map(r, _mctx("em_market_trend"))
+    amount = [e for e in out["evidence"] if e["field"] == "market_amount_total"][-1]
+    assert amount["period"] == "2026-12-24" and amount["source"] == "tencent"
+    assert not out.get("missing") and out.get("status") != "partial"
+    asked.clear()
+    eastmoney.market_index_trend(300, end="20261223")
+    assert asked[0] == "sh000001,day,,2026-12-23,140,", "看往日:取到那天为止"
+
+
+def test_trend_amount_behind_index_is_reported_and_newest_source_wins(monkeypatch):
+    """都没有当天的:用最新的那份,缺口写明、整份算不齐;不拿截到前一天的冒充当天"""
+    _amounts_via_tencent(monkeypatch, {k: v[:-1] for k, v in _TX_DAY.items()})
+    r = eastmoney.market_index_trend(300)
+    assert r["amount_rows"][-1]["date"] == "2026-12-23"
+    out = mappers.em_market_trend_map(r, _mctx("em_market_trend"))
+    assert out["status"] == "partial"
+    assert out["missing"] == [{"field": "market_amount_total", "period": "2026-12-24", "reason": "两市成交额截到 2026-12-23,2026-12-24 的还没取到"}]
+    # 今天那根成交额还是 0(开盘前):不当 0 用
+    _amounts_via_tencent(monkeypatch, {k: [*v[:-1], [*v[-1][:8], "0.00", "0", "0"]] for k, v in _TX_DAY.items()})
+    assert eastmoney.market_index_trend(300)["amount_rows"][-1]["date"] == "2026-12-23"
+    # 东财能连但只到前一天:接着问腾讯
+    _amounts_via_tencent(monkeypatch)
+    monkeypatch.setattr(eastmoney, "_index_daily", lambda *_a: [{"date": "2026-12-23", "close": 1.0, "amount": 1e12, "_raw": None}])
+    r = eastmoney.market_index_trend(300)
+    assert r["amount_rows"][-1]["source"] == "tencent" and r["fallback_notes"] == ["沪深两市成交额:东财只到 2026-12-23,改用腾讯"]
+    # 腾讯换了行格式:当没取到,不猜
+    _amounts_via_tencent(monkeypatch, {k: [x[:6] for x in v] for k, v in _TX_DAY.items()})
+    assert eastmoney.market_index_trend(300)["amount_rows"] == []
 
 
 def test_trend_amount_prior_averages_exclude_todays_partial_bar(monkeypatch):
@@ -383,9 +467,11 @@ def test_trend_amount_prior_averages_exclude_todays_partial_bar(monkeypatch):
     assert "market_amount_ma20_prior" not in fields and "market_amount_ma20" in fields
 
 
-def test_trend_amount_missing_on_both_sources_is_reported_once(monkeypatch):
+def test_trend_amount_missing_on_all_sources_is_reported_once(monkeypatch):
     monkeypatch.setattr(astock_ported, "tencent_kline", lambda *_a, **_k: _tx_frame(300))
     monkeypatch.setattr(eastmoney, "_index_daily", _boom)
+
+    monkeypatch.setattr(eastmoney, "_index_daily_tx", _boom)
 
     def no_session():
         raise RuntimeError("baostock 登录失败")

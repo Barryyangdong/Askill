@@ -6,7 +6,7 @@ import fs from "node:fs";
 import { createElement } from "react";
 import { withRenderer, textOf } from "./helpers/render.ts";
 import type {
-  Indicator, ModeBookDay, ModeBookSummary, ModeReport, ModeRunRecord, ModeRunSummary, ModeSim, ModeSpec, ModeView, MyTactic, PanelStatus, PresetTactic, TacticAst, TacticStats,
+  Indicator, ModeBookDay, ModeBookSummary, ModeReport, ModeRunRecord, ModeRunSummary, ModeSim, ModeSpec, ModeView, MyTactic, PanelStatus, PresetTactic, TacticAst, TacticStats, TacticsView,
 } from "../src/verticals/finance/lib/tactics.ts";
 
 const AST: TacticAst = {
@@ -49,10 +49,10 @@ const GATE_READING = {
   statement: "这是按固定公式把当日读数折算成的分数和档位，只描述已经发生的盘面，不构成投资建议，也不预测以后",
 };
 const RULES = [
-  { section: "战法 1", text: "我的首板：每天最多 5 只候选（按战法自己的「每天取前几只」）；每只 2 成；一直启用；不预留" },
-  { section: "战法 2", text: "二板确认：每天最多 3 只候选；每只按最多持有只数等分当天的仓位上限；全部满足才启用：涨停家数 ≥ 30 家；预留 2 成" },
-  { section: "仓位档位", text: "每天收盘后从上往下判，先满足的一档生效：涨停家数 ≥ 60 家 → 8 成；否则 涨停家数 < 30 家 → 3 成；都不满足 → 6 成" },
-  { section: "名额", text: "最多同时持有 5 只；单票不超过 2 成；同题材最多 2 只" },
+  { section: "战法 1", text: "我的首板：每天最多 5 只候选（按战法自己的「每天取前几只」）；每只 20%；一直启用；不预留" },
+  { section: "战法 2", text: "二板确认：每天最多 3 只候选；每只按最多持有只数等分当天的仓位上限；全部满足才启用：涨停家数 ≥ 30 家；预留 20%" },
+  { section: "仓位档位", text: "每天收盘后从上往下判，先满足的一档生效：涨停家数 ≥ 60 家 → 80%；否则 涨停家数 < 30 家 → 30%；都不满足 → 60%" },
+  { section: "名额", text: "最多同时持有 5 只；单票不超过 20%；同题材最多 2 只" },
   { section: "候选", text: "模式每天最多 6 只候选；各战法轮流各取一只" },
   { section: "风控 1", text: "每天收盘后判，全部满足时：账户自峰值回撤 ≥ 10% → 接下来 2 个交易日不开新仓" },
   { section: "记账", text: "T 日收盘后选出候选，T+1 按各战法的成交假设买入" },
@@ -94,7 +94,7 @@ const SIM: ModeSim = {
   sells_today: [{ code: "600715", name: "文投控股", strategy: 1, strategy_name: "二板确认", buy_date: "2026-11-27", price: 2.737, shares: 6200, amount: 16958.11, reason: "断板卖出（跌停或停牌顺延 2 日）", return_pct: -18.94, pnl: -3962.22, at: "盘中或收盘" }],
   skipped_today: [{ code: "002242", name: "九阳股份", strategy: 0, strategy_name: "我的首板", event_date: "2026-12-02", status: "no_open", reason: "空仓未买（仓位档位为 0，或风控禁止开新仓）" }],
   plan: {
-    for: "下一个交易日", based_on: "2026-12-03", open: true, open_reason: "仓位上限 3 成（第 2 档条件满足）", cap_tenths: 3, cap_amount: 50196.21, tier: 1, position_tenths_now: 1.75,
+    for: "下一个交易日", based_on: "2026-12-03", open: true, open_reason: "仓位上限 30%（第 2 档条件满足）", cap_tenths: 3, cap_amount: 50196.21, tier: 1, position_tenths_now: 1.75,
     free_slots: 4, slots_freed_if_planned_sells_fill: 0, max_holdings: 5, risk_triggered: [],
     candidates: [{
       order: 1, code: "002156", name: "通富微电", strategy: 0, strategy_name: "我的首板", strategy_id: "t1", strategy_version: 2, event_date: "2026-12-03",
@@ -191,7 +191,10 @@ test("模式头：名字、版本、记账开关、编辑、删除；战法有�
     const { ModeHead } = await r.load("/src/verticals/finance/tactics/ModeOverview.tsx");
     const props = { panel: PANEL, onEdit: noop, onDelete: noop, onBook: noop };
     const t = textOf(await router(r, createElement(ModeHead, { ...props, mode: mode() })));
-    for (const op of ["记账中", "编辑", "删除模式"]) assert.ok(t.includes(op), op);
+    for (const op of ["记账中", "编辑"]) assert.ok(t.includes(op), op);
+    assert.doesNotMatch(t, /删除模式/, "删除收在「更多」里");
+    const menu = textOf(await router(r, createElement(ModeHead, { ...props, mode: mode(), menuOpen: true })));
+    assert.match(menu, /删除模式 移进回收区，30 天内可恢复/);
     assert.match(t, /「我的首板」已经有 v3，这个模式还用 v2/);
     assert.doesNotMatch(t, /回测设置|九格|胜率/, "回测的东西在下面的「回测」块");
     const fresh = textOf(await router(r, createElement(ModeHead, { ...props, mode: mode({ book: null, problems: [] }) })));
@@ -212,9 +215,9 @@ test("回测概览：九格、版本区间和回测时间、回测操作；模�
     assert.match(t, /初始资金 200,000/);
     assert.match(t, /历史统计不代表未来收益，不构成投资建议/);
 
-    // 没回测过只写一次，不显示空统计格和空曲线
+    // 没回测过：说明点了会发生什么，不显示空统计格和空曲线
     const fresh = textOf(await router(r, createElement(ModeOverview, { ...props, mode: mode({ last_run: null, run_count: 0, book: null, problems: [] }) })));
-    assert.equal(fresh.match(/未回测/g)?.length, 1);
+    assert.match(fresh, /还没回测过。点「回测」，程序把这套规则放回历史行情里逐日走一遍/);
     assert.doesNotMatch(fresh, /胜率|资金曲线|累计收益/);
     assert.doesNotMatch(fresh, /胜率 0|笔数 0/);
 
@@ -258,7 +261,7 @@ test("当日账本：常驻「模拟盘」标记和说明；总资产、当日�
     assert.match(t, /当日盈亏 -1,832 -1\.08%/);
     assert.match(t, /累计盈亏 -32,679 -16\.34% · 回撤 16\.34%/);
     assert.match(t, /总仓位 17\.5% 持有 1 只/);
-    assert.match(t, /开始记账日 2026-11-03 已记 23 个交易日/);
+    assert.match(t, /已记交易日 23 天 2026-11-03 起 · 初始 [\d,]+/);
     assert.match(t, /要的开始记账日是 2026-11-01.*实际从 2026-11-03 起记/);
     assert.match(t, /股票 战法 买入日 成本 收盘 浮盈 市值 仓位/);
     assert.match(t, /冰山冷热 000530 我的首板 v2 2026-12-02 持有第 1 天 5\.72 5\.86 \+690 \+2\.41% 29,300 17\.5%/);
@@ -298,8 +301,9 @@ test("次日计划：开不开仓及原因、仓位上限、空余名额；候�
     const { ModePlan } = await r.load("/src/verticals/finance/tactics/ModeBook.tsx");
     const t = textOf(await router(r, createElement(ModePlan, { sim: SIM })));
     assert.match(t, /次日计划 模拟盘 按 2026-12-03 收盘后的数据/);
-    assert.match(t, /明日开不开仓 按规则可以开新仓 仓位上限 3 成（第 2 档条件满足）/);
-    assert.match(t, /仓位上限 3 成 约 50,196 元 · 现在 1\.75 成/);
+    assert.match(t, /明日开不开仓 按规则可以开新仓 仓位上限 30%（第 2 档条件满足）/);
+    assert.match(t, /仓位上限 30% 约 50,196 元 · 现在 17\.5%/);
+    assert.doesNotMatch(t, /\d ?成(?!交|本)/, "仓位一律写百分比，不再出现「几成」");
     assert.match(t, /空余名额 4 只 最多持有 5 只/);
     assert.match(t, /1 通富微电 002156 我的首板 v2 按「成交额」从大到小排在该战法当天第 1 名 （30\.62） 开盘 估 33,464/);
     // 排序依据的原始值按指标目录的单位格式化；Python 给的名字已经带版本号时不再补一遍
@@ -326,16 +330,17 @@ test("仓位与候选：只读列出档位、名额、候选、战法分配、�
   await withRenderer(async (r) => {
     const { ModeRules } = await r.load("/src/verticals/finance/tactics/ModeRules.tsx");
     const t = textOf(await router(r, createElement(ModeRules, { mode: mode(), onEdit: noop })));
-    assert.match(t, /仓位与候选 v1 · 「成」= 总资产的十分之一 编辑/);
-    assert.match(t, /默认仓位 6 成 另有 2 档按条件 最多持有 5 只 单票上限 2 成 同题材上限 2 只 模式候选上限 每天 6 只 取票方式 各战法轮流/);
-    assert.match(t, /涨停家数 ≥ 60 家 → 8 成；否则 涨停家数 < 30 家 → 3 成；都不满足 → 6 成/);
+    assert.match(t, /仓位与候选 v1 · 仓位按总资产的百分比 编辑/);
+    assert.match(t, /默认仓位 60% 另有 2 档按条件 最多持有 5 只 单票上限 20% 同题材上限 2 只 模式候选上限 每天 6 只 取票方式 各战法轮流/);
+    assert.match(t, /涨停家数 ≥ 60 家 → 80%；否则 涨停家数 < 30 家 → 30%；都不满足 → 60%/);
+    assert.doesNotMatch(t, /\d ?成(?!交|本)|「成」/, "仓位一律写百分比，不再出现「几成」");
     assert.match(t, /顺序 战法 每天最多候选 每只 启用条件 预留/);
-    assert.match(t, /1 我的首板 v2 战法已有 v3，模式还用 v2 按战法自己的「每天取前几只」 2 成 一直启用 不预留/);
-    assert.match(t, /2 二板确认 预设 3 只 按最多持有只数等分 全部满足才启用：涨停家数 ≥ 30 家 2 成/);
+    assert.match(t, /1 我的首板 v2 战法已有 v3，模式还用 v2 按战法自己的「每天取前几只」 20% 一直启用 不预留/);
+    assert.match(t, /2 二板确认 预设 3 只 按最多持有只数等分 全部满足才启用：涨停家数 ≥ 30 家 20%/);
     const preview = mode();
     preview.versions = [{...preview.versions[0]!, rules:[], rules_text:[]}];
     const renderReport = (version:number) => router(r, createElement(ModeRules, {mode:preview,record:{
-      ...run({mode_version:version}), rules_text:["【战法 2】二板确认；全部满足才启用：上涨占比 ≥ 35%；上涨占比 < 60%；预留 2 成"],
+      ...run({mode_version:version}), rules_text:["【战法 2】二板确认；全部满足才启用：上涨占比 ≥ 35%；上涨占比 < 60%；预留 20%"],
     }})).then(textOf);
     assert.match(await renderReport(1), /上涨占比 ≥ 35%；上涨占比 < 60%/);
     assert.doesNotMatch(await renderReport(2), /上涨占比|没有按条件的档位|没有风控规则/);
@@ -365,38 +370,33 @@ test("仓位与候选：只读列出档位、名额、候选、战法分配、�
   });
 });
 
-test("新建模式从可用战法快速创建，保留带入的版本，编辑已有模式可在快捷调整与完整设置之间切换", async () => {
+test("模式草稿保留带入的战法版本，停用和无效的战法不能选，已有模式可在组合分配与高级规则之间切换", async () => {
   await withRenderer(async r => {
-    const { ModeEditor, QuickModeForm } = await r.load("/src/verticals/finance/tactics/ModeEditor.tsx");
+    const { ModeEditor } = await r.load("/src/verticals/finance/tactics/ModeEditor.tsx");
     const m = await r.load("/src/verticals/finance/tactics/modeModel.ts");
-    const props = { title: "新建模式", indicators: INDICATORS, tactics: MINE, presets: PRESETS, version: 0,
-      initial: m.emptyMode(), onClose: noop, onSave: async () => [] };
-    const show = (over = {}) => r.html(ModeEditor, { ...props, ...over });
-    const quick = show();
-    assert.match(textOf(quick), /快速创建 完整设置.*选一条战法.*设置模拟仓位.*确认模式.*保存模式/);
-    assert.match(quick, /value="我的首板 · v3 模拟"/);
-    assert.match(textOf(quick), /收益可能与单条战法不同/);
-    assert.match(textOf(quick), /按 5 只等分，每只计划投入总资产的 10%，单只上限 20%/);
-    assert.match(textOf(quick), /下一交易日开盘尝试买入.*未另设账户风控.*历史统计不代表未来收益，不构成投资建议/);
-    assert.doesNotMatch(textOf(quick), /战法分配|仓位档位|没有改动/);
+    const show = (over: { tactics?: MyTactic[]; presets?: PresetTactic[]; [key: string]: unknown } = {}) => {
+      const tactics = over.tactics ?? MINE, presets = over.presets ?? PRESETS;
+      const desk = { view: { tactics, presets }, overlay: false, inspect: noop, open: noop, render: (node: unknown) => node };
+      return r.html(ModeEditor, { desk, title: "新建模式", indicators: INDICATORS, version: 0, initial: m.emptyMode(),
+        onClose: noop, onSave: async () => [], ...over, tactics, presets } as any);
+    };
+    const fresh = show();
+    assert.match(textOf(fresh), /新建模式 草稿.*组合分配 高级规则.*战法组合 0 \/ 10 条/);
+    assert.match(textOf(fresh), /二板确认 预设/);
+    assert.match(textOf(fresh), /我的首板 我的 v3/);
+    assert.match(textOf(fresh), /历史统计不代表未来收益，不构成投资建议/);
+    assert.doesNotMatch(textOf(fresh), /战法分配|仓位档位|没有改动/);
     const imported = m.singleModeDraft(new URLSearchParams("simulate=t1&version=2"), MINE, PRESETS, run().settings);
-    assert.match(show({ initial: imported.initial }), /value="tactic:t1@2" selected/);
-    const disabled = MINE.map(t => ({ ...t, enabled: false }));
-    const presetOnly = show({ tactics: disabled, presets: [{ ...PRESETS[0], experimental: true, note: "历史筛选，仍需验证。" }] });
-    assert.match(presetOnly, /value="二板确认 · 预设 模拟"/);
-    assert.match(textOf(presetOnly), /二板确认（预设）.*历史筛选，仍需验证/);
-    assert.doesNotMatch(textOf(presetOnly), /我的首板/);
-    const none = show({ tactics: disabled, presets: [{ ...PRESETS[0], valid: false }] });
-    assert.match(textOf(none), /暂无可用战法/);
+    assert.match(textOf(show({ initial: imported.initial })), /已选战法 1 \/ 10 1 首板 v2 已启用/);
+    const none = show({ tactics: MINE.map(t => ({ ...t, enabled: false })), presets: [{ ...PRESETS[0]!, valid: false }] });
+    assert.match(textOf(none), /二板确认 预设 · 原始规则 · 不可用/);
+    assert.match(textOf(none), /我的首板 我的 v3 · 已停用/);
+    assert.equal(none.match(/aria-pressed="false" disabled=""><span class="mc-mark"/g)?.length, 2, "两条都不能选");
     assert.match(none, /<button[^>]*disabled[^>]*>[^<]*保存模式/);
-    const existing = textOf(show({ version: 1, initial: SPEC }));
-    assert.match(existing, /快捷调整 完整设置.*组合战法.*设置模拟仓位.*保存为新版本/);
-    assert.doesNotMatch(existing, /快速创建/);
-    const form = m.specToForm(SPEC);
-    const custom = textOf(r.html(QuickModeForm, { ...props, form, onForm: noop, errors: [{ path: "risk", message: "请核对风控条件" }] }));
-    assert.match(custom, /请核对风控条件.*已选 2 条战法.*已保留「完整设置」中的其他规则/);
-    assert.doesNotMatch(custom, /未另设账户风控|按 5 只等分/);
-    assert.deepEqual(m.formToSpec(form, new Map(INDICATORS.map(i => [i.id, i]))), SPEC);
+    const existing = textOf(show({ version: 1, initial: SPEC, title: "编辑模式" }));
+    assert.match(existing, /编辑模式 v1.*组合分配 高级规则.*已选战法 2 \/ 10.*1 首板 v2.*2 二板确认.*保存为新版本/);
+    assert.doesNotMatch(existing, /草稿/);
+    assert.deepEqual(m.formToSpec(m.specToForm(SPEC), new Map(INDICATORS.map(i => [i.id, i]))), SPEC);
   });
 });
 
@@ -405,11 +405,11 @@ test("模式编辑抽屉的表单：战法分配、仓位档位、名额、候�
     const { ModeEditorForm } = await r.load("/src/verticals/finance/tactics/ModeEditor.tsx");
     const { specToForm } = await r.load("/src/verticals/finance/tactics/modeModel.ts");
     const errors = [
-      { path: "strategies[1].lot", message: "每只几成必须大于 0、不超过 10" },
+      { path: "strategies[1].lot", message: "每只仓位必须大于 0%、不超过 100%，或 equal（按最多持有只数等分当天的仓位上限）" },
       { path: "strategies[0].tactic.rank.top", message: "每天取前几只要在 1 到 50 之间" },
       { path: "tiers[0].conditions[0].value", message: "涨停家数要填数字" },
       { path: "risk[0].value", message: "不开新仓几个交易日：value 必须是 1 到 20 的整数" },
-      { path: "default_tier", message: "默认仓位必须是 0 到 10 成" },
+      { path: "default_tier", message: "默认仓位必须是 0% 到 100%" },
       { path: "weird", message: "不认识的字段「weird」" },
     ];
     const html = await router(r, createElement(ModeEditorForm, { form: specToForm(SPEC), indicators: INDICATORS, tactics: MINE, presets: PRESETS, errors, onForm: noop }));
@@ -420,12 +420,19 @@ test("模式编辑抽屉的表单：战法分配、仓位档位、名额、候�
     assert.match(t, /weird：不认识的字段「weird」/, "没有对应位置的放在最上面");
     assert.match(t, /我的首板 v3.*我的首板 v2（旧版本）.*二板确认（预设）/, "能选最新版本，也保留模式里钉住的旧版本");
     assert.match(html, /<option value="tactic:t1@2" selected=""/);
-    assert.match(t, /每只几成必须大于 0、不超过 10/);
+    assert.match(t, /每只仓位必须大于 0%、不超过 100%/);
     assert.match(t, /这条战法自己的规则没通过校验（rank\.top）：每天取前几只要在 1 到 50 之间/);
     assert.match(t, /涨停家数要填数字/);
     assert.match(t, /value 必须是 1 到 20 的整数/);
-    assert.match(t, /默认仓位必须是 0 到 10 成/);
-    assert.match(t, /预留合计 2 成/);
+    assert.match(t, /默认仓位必须是 0% 到 100%/);
+    assert.match(t, /预留合计 20%/);
+    // 仓位输入框填的是百分比：配置里存 2、6、8、3（总资产的十分之一），框里是 20、60、80、30
+    const filled = (label: string) => html.match(new RegExp(`aria-label="${label}"[^>]*value="([^"]*)"|value="([^"]*)"[^>]*aria-label="${label}"`))?.slice(1).find((v) => v !== undefined);
+    assert.deepEqual([filled("默认仓位（%）"), filled("单票上限（%）"), filled("第 1 档的仓位（%）"), filled("第 2 档的仓位（%）")], ["60", "20", "80", "30"]);
+    // 每条战法的「每只仓位」「预留仓位」：第 1 条每只 2 → 20、不预留 → 0；第 2 条等分（没有每只的框）、预留 2 → 20
+    const perTactic = [...html.matchAll(/<input[^>]*aria-label="[^"]*：(每只仓位|预留仓位)（%）"[^>]*>/g)].map((m) => [m[1], m[0].match(/value="([^"]*)"/)?.[1]]);
+    assert.deepEqual(perTactic, [["每只仓位", "20"], ["预留仓位", "0"], ["预留仓位", "20"]]);
+    assert.doesNotMatch(t, /\d ?成(?!交|本)|几成|「成」/, "编辑器里不再出现「几成」");
     assert.match(t, /第 1 档 · 全部满足时仓位上限/);
     assert.match(t, /风控 1 收盘后判 盘中判 全部满足时 不开新仓 减仓到 清仓 卖出满足条件的持仓/);
     assert.match(t, /可以用大盘层和账户层条件；持仓层条件只配「卖出满足条件的持仓」/);
@@ -487,9 +494,17 @@ test("开仓判定：没改过的块留给默认公式，改过的才写进模�
     // 读数写成文字和数字，算不出的写原因
     const lines = m.gateLines(GATE_READING);
     assert.deepEqual(lines.map((l: any) => [l.label, l.value]), [["情绪指数", "59.8 分"], ["多空日", "中性日"], ["开仓打分", "52.3 分"], ["风险档", "中风险"]]);
-    const none = m.gateLines({ ...GATE_READING, emotion: { ...GATE_READING.emotion, index: null }, risk: null, risk_label: null });
+    const none = m.gateLines({ ...GATE_READING, emotion: { ...GATE_READING.emotion, index: null }, score: { ...GATE_READING.score, value: null }, risk: null, risk_label: "未核验" });
     assert.match(none[0].value, /没算出来/);
     assert.match(none[0].sub, /有数的分项不到一半（1\/2 项有数），不出分/);
+    assert.deepEqual([none[3].value, none[3].sub, none[3].missing], ["判不出", "开仓打分没算出来", true]);
+    // 触发绝对规则：后端那句自己带「绝对规则触发」，不写两遍
+    const hit = m.gateLines({ ...GATE_READING, rules: [{ ...GATE_READING.rules[0], raw: true, hit: true }], blocked: true, blocked_text: "绝对规则触发：昨日最高板今日跌停", risk: "high", risk_label: "高" });
+    assert.deepEqual([hit[3].value, hit[3].sub], ["高风险", "绝对规则触发：昨日最高板今日跌停"]);
+    // 绝对规则缺数据：分项都有数也不出分，写明是这个原因，不写成「未核验风险」
+    const open = m.gateLines({ ...GATE_READING, rules: [{ ...GATE_READING.rules[0], raw: null, hit: null }], score: { ...GATE_READING.score, value: null }, blocked_text: "绝对规则缺数据，未核验", risk: null, risk_label: "未核验" });
+    assert.deepEqual([open[2].value, open[2].sub], ["没算出来", "绝对规则缺数据，没有核验，不出分"]);
+    assert.deepEqual([open[3].value, open[3].sub, open[3].missing], ["判不出", "绝对规则缺数据，未核验", true]);
     assert.equal(m.planGateText({ risk: "high", score: 22.5, blocked: false, enforced: true }), "开仓风险：高风险（开仓打分 22.5）；模式配了「高风险不开新仓」，下一个交易日不开新仓");
     // enforced 是「这一次拦了」，不是「配了」：配了但这一档不拦、没配、不知道配没配，三句各不相同
     assert.match(m.planGateText({ risk: "mid", score: 50, blocked: false, enforced: false }, true), /模式配了「高风险不开新仓」，这一档不拦/);
@@ -566,9 +581,58 @@ test("账本的分红和逐日流水：当日分红、累计分红；逐日一�
     assert.match(t, /当日分红 300\.00 累计 512\.50 · 已记进现金/);
     assert.match(t, /除权 冰山冷热 000530 ?：每 10 股派 0\.6 元；记进现金 300\.00 元/);
     assert.match(t, /逐日流水 模拟盘 2 个交易日 · 点一行看那一天的账本/);
-    assert.match(t, /交易日 总资产 当日盈亏 仓位 持有 买入 卖出 没买成 分红 风控 次日上限/);
-    assert.match(t, /2026-12-03 167,321 -1,832 -1\.08% 17\.5% 1 0 1 1 300\.00 1 0 成 不开新仓 2026-12-02 169,153/, "新的一天在上");
-    assert.match(t, /2026-12-03 这一天 卖出 文投控股 600715 2\.74 × 6200 -3,962 断板卖出.*分红 冰山冷热.*风控 风控 1：账户自峰值回撤 ≥ 10%.*没买成 1 只：九阳股份/);
+    assert.match(t, /交易日 记录 总资产 当日盈亏 仓位 持有 买入 卖出 没买成 分红 风控 次日上限/);
+    assert.match(t, /2026-12-03 事后回放 167,321 -1,832 -1\.08% 17\.5% 1 0 1 1 300\.00 1 0% 不开新仓 2026-12-02 事后回放 169,153/, "新的一天在上");
+    assert.match(t, /2026-12-03 这一天 卖出 文投控股 600715 2\.74 × 6200 -3,962 断板卖出.*分红 冰山冷热.*风控 风控 1：账户自峰值回撤 ≥ 10%.*没买成 1 只：九阳股份，空仓未买（仓位档位为 0，或风控禁止开新仓）/, "原因自带括号，外面不再套一层");
+    assert.match(t, /这一天是事后回放出来的，没有当时的记录。/);
+  });
+});
+
+test("逐日流水的「记录」一栏：当时记下的、重算后不同的、事后回放的各写各的；和当时记下的不一样时把当时那一份原样摆出来并写明原因", async () => {
+  await withRenderer(async (r) => {
+    const { BookSteps, keptLine, keptSummary, KEPT_NOTE } = await r.load("/src/verticals/finance/tactics/ModeBook.tsx");
+    const row = (date: string, equity: number, day_pnl: number, kept?: "same" | "changed") => ({ date, equity, cash: 140000, position_pct: 16.9, holdings: 1, day_pnl, day_return_pct: -0.3, cap: 3, no_new: false,
+      buys: 1, sells: 0, dividends: 0, next_cap: 3, next_no_new: false, skipped: 0, dividend_count: 0, risk: 0, ...(kept ? { kept } : {}) });
+    const rows = [row("2026-12-01", 169652.81, 0), row("2026-12-02", 169152.81, -500, "changed"), row("2026-12-03", 167320.7, -1832.11, "same")];
+    const buy = (code: string, name: string, price: number, shares: number) => ({ code, name, strategy: 0, strategy_name: "我的首板", event_date: "2026-12-01", price, shares, amount: price * shares, position_pct: 10, at: "开盘" });
+    const lists = { sells_list: [], skipped_list: [], dividends_list: [], risk_triggered: [] };
+    const now = { ...rows[1]!, buys_list: [buy("600000", "浦发银行", 10.5, 1600)], ...lists };
+    const then = { ...rows[1]!, equity: 169400, day_pnl: -252.81, buys_list: [buy("600519", "贵州茅台", 12.1, 1400)], ...lists };
+    const stamp = { version: 1, recorded_at: "2026-12-02T09:46:00.000Z" };
+    const show = (props: Record<string, unknown>) => router(r, createElement(BookSteps, { rows, full: rows.map((x) => x.date), onDate: noop, ...props }));
+
+    // 选中的那天是当时记下的、重算后没变：一句话写明，不重复摆一遍
+    const sameHtml = await show({ selected: "2026-12-03", step: { ...rows[2]!, buys_list: [], ...lists }, kept: { ...stamp, same: true, same_rules: true, same_engine: true } });
+    const same = textOf(sameHtml);
+    assert.match(same, /逐日流水 模拟盘 3 个交易日 · 当时记下 2 天 · 点一行看那一天的账本/);
+    assert.match(same, /2026-12-03 当时记下 167,321.*2026-12-02 重算后不同 169,153.*2026-12-01 事后回放 169,653/);
+    assert.match(same, /这一天的流水是当时记下的（v1 · .{5,40}记下，之后没有改写），和现在的账本一致。/);
+    assert.doesNotMatch(same, /和当时记下的不一样/);
+    assert.match(sameHtml, /aria-label="「记录」一栏是什么意思"/, "这一栏是什么意思收在 ⓘ 里");
+    assert.match(KEPT_NOTE, /那一天收盘后记下的流水，当晚数据补齐时会更新一次，过了当天不再改写/);
+
+    // 和当时记下的不一样：先是现在账本里的这一天，下面原样摆出当时记下的那一份，再写程序看得出来的原因
+    const changed = textOf(await show({ selected: "2026-12-02", step: now, kept: { ...stamp, same: false, same_rules: true, same_engine: true, step: then } }));
+    assert.match(changed, /2026-12-02 这一天 买入 浦发银行 600000 10\.50 × 1600 开盘 · 我的首板 和当时记下的不一样 当时记下的（v1 · .{5,40}记下，之后没有改写） 总资产 169,400 当日盈亏 -253 现在的账本：总资产 169,153，当日盈亏 -500 买入 贵州茅台 600519 12\.10 × 1400 开盘 · 我的首板/);
+    assert.match(changed, /规则和设置没变：是行情后来更正或补齐（晚到的龙虎榜、分钟线、分红明细）之后重算出来的。/);
+    // 改过规则或设置、记账程序更新过：各写各的原因
+    const rules = textOf(await show({ selected: "2026-12-02", step: now, kept: { ...stamp, same: false, same_rules: false, same_engine: true, step: then } }));
+    assert.match(rules, /当时按 v1 的规则和设置记的；现在的账本是按后来改过的规则或设置，从开始记账日重算出来的。/);
+    const engine = textOf(await show({ selected: "2026-12-02", step: now, kept: { ...stamp, same: false, same_rules: true, same_engine: false, step: then } }));
+    assert.match(engine, /规则和设置没变：记账程序更新过，账本按新的口径重算了。/);
+    // 事后回放的那天
+    assert.match(textOf(await show({ selected: "2026-12-01", step: { ...rows[0]!, buys_list: [], ...lists }, kept: null })), /这一天没有买卖、分红和风控。 这一天是事后回放出来的，没有当时的记录。/);
+    // 行情缺口了结的那一笔没有成交价：写「—」，不让整块出不来
+    const gap = textOf(await show({ selected: "2026-12-03", kept: null, step: { ...rows[2]!, buys_list: [], ...lists,
+      sells_list: [{ code: "600715", name: "文投控股", strategy: 0, strategy_name: "我的首板", buy_date: "2026-12-01", price: null, shares: 6200, amount: 16988, reason: "数据缺口，按缺口前收盘价了结", return_pct: null, pnl: -3962, at: "开盘" }] } }));
+    assert.match(gap, /卖出 文投控股 600715 — × 6200 -3,962 数据缺口，按缺口前收盘价了结 · 开盘/);
+
+    // 每日模拟页顶上那一句
+    assert.deepEqual(keptSummary(rows), { days: 2, since: "2026-12-02", total: 3 });
+    assert.equal(keptLine(rows), "其中 2 个交易日的流水是当时记下的（最早 2026-12-02），过了当天不再改写；其余是事后回放。");
+    assert.equal(keptLine(rows.slice(1)), "这 2 个交易日的流水都是当时记下的，过了当天不再改写。");
+    assert.equal(keptLine(rows.slice(0, 1)), "", "一天都没有就不说");
+    assert.equal(keptLine(undefined), "");
   });
 });
 
@@ -686,7 +750,7 @@ test("单战法模拟只打开指定的版本，沿用输入成本，不带入�
     const make = (q: string) => m.singleModeDraft(new URLSearchParams(q), MINE, PRESETS, run().settings);
     const draft = make("simulate=t1&version=2&start=2026-09-01&end=2026-12-01&commission_bps=3.5&slippage_pct=0&oos_ratio=0&execution=explore&ex_right=drop");
     assert.deepEqual(draft.initial.strategies.map((s: { ref: unknown }) => s.ref), [{ kind: "tactic", id: "t1", version: 2 }]);
-    assert.match(draft.title, /严格撮合/);
+    assert.match(draft.title, /严格执行/);
     assert.deepEqual(draft.settings, { range: { start: "2026-09-01", end: "2026-12-01" }, capital: 200000, commission_bps: 3.5, slippage_pct: 0, oos_ratio: 0 });
     assert.ok(make("simulate=t1&version=1").error);
     assert.ok(make("simulate=t1").error);
@@ -707,7 +771,13 @@ test("原计划复核按交易日、战法和原信号日核对，不用别的�
       step: { date: "2026-12-04", buys_list: [fill], skipped_list: [] } };
     const show = async (over: object) => textOf(await router(r, createElement(ModePlanReview, { day: { ...day, ...over }, onDate: noop, indicators: [] })));
     assert.match(await show({}), /回放核对.*1 只候选.*1 笔模拟成交.*通富微电.*32,100\.00 元 · 容量缩量/);
-    assert.match(await show({ prior: { ...prior, matches: false } }), /不匹配，无法核对/);
+    assert.match(await show({ prior: { ...prior, matches: false } }), /账本重算过，当时的计划和流水没有都留着，无法核对/);
+    // 前一天的计划和这一天的流水都是当时留下的：账本后来重算出别的结果，核对的仍是当时那两份
+    const then = { ...prior, source: "latest", matches: false, changed: true, paired: true };
+    const kept = { version: 1, recorded_at: "2026-12-04T10:00:00.000Z", same: false, same_rules: true, same_engine: false, step: day.step };
+    const redone = { date: "2026-12-04", buys_list: [], skipped_list: [] };
+    assert.match(await show({ prior: then, kept, step: redone }), /按当时记下的流水核对 · 1 只候选 → 1 笔模拟成交.*已模拟成交/);
+    assert.match(await show({ prior: then, kept: { ...kept, same: true, step: undefined } }), /按当时记下的流水核对 · 1 只候选 → 1 笔模拟成交/);
     assert.match(await show({ step: { ...day.step, buys_list: [{ ...fill, event_date: "2026-11-30" }] } }), /0 笔模拟成交.*待核实/);
   });
 });
@@ -715,17 +785,18 @@ test("原计划复核按交易日、战法和原信号日核对，不用别的�
 test("系统模式展示独立历史存档、可复制，个人模式不借用示例收益，隐私模式隐藏金额和曲线", async () => {
   await withRenderer(async r => {
     const { ModeOverview, ModeHead } = await r.load("/src/verticals/finance/tactics/ModeOverview.tsx");
-    const { ModeDaily, NewModeChooser } = await r.load("/src/verticals/finance/tactics/ModeDesk.tsx");
+    const { ModeDaily } = await r.load("/src/verticals/finance/tactics/ModeDesk.tsx");
     const demo = mode({ example: { key:"ice_relay", description:"试验首板", settings:run().settings }, name:"示例甲", last_run:null, book:null, run_count:0 });
     const show = async (c: any, props: object) => textOf(await router(r,createElement(c,props)));
     const head = await show(ModeHead,{ mode:demo, panel:PANEL, onCopy:noop });
     assert.match(head,/复制到我的模式/);
     assert.doesNotMatch(head,/删除模式|启用记账|编辑/);
-    assert.match(await show(NewModeChooser,{modes:[demo], selected:demo, onClose:noop, onChoose:noop}),/复制示例甲.*从空白开始/);
     const args = { mode:demo, settings:run().settings, panel:null, record:null, onSettings:noop, onRun:noop, onHistory:noop };
     const offline = await show(ModeOverview,args);
     assert.match(offline,/历史示例 · 离线存档.*资金曲线/);
     assert.match(offline,/分段收益.*前 70% 交易日.*后 30% 交易日.*平仓交易来自 \d+ 个选股日/);
+    assert.match(offline,/随版本提供的历史统计，未计入本机账本。条件照这段行情挑过，收益偏高。/);
+    assert.doesNotMatch(await router(r,createElement(ModeOverview,args)),/text-up|text-down/,"系统示例的读数不标红绿");
     assert.doesNotMatch(offline,/查看报告|回测设置/);
     assert.doesNotMatch(await show(ModeOverview,{...args, hide:true}),/200,000/);
     assert.doesNotMatch(await show(ModeOverview,{...args, mode:{ ...demo,example:undefined }}),/历史示例|资金曲线/);
@@ -735,5 +806,196 @@ test("系统模式展示独立历史存档、可复制，个人模式不借用�
     assert.doesNotMatch(day,/167,321|120,000|下一交易日计划|5\.32|5\.45/);
     const plan = await show(ModeDaily,{sim:{...SIM,plan:{...SIM.plan,open:true,free_slots:0}},mode:demo,historical:false});
     assert.match(plan,/下一交易日计划.*持股名额已满.*按「成交额」从大到小.*持仓卖出条件.*5\.32.*约 2026-12-09/);
+  });
+});
+
+// ------------------------------------------------------------------ 2026-12-24：每日模拟放到最前、默认看自己的、回测有反馈
+
+const VIEW = (over: Partial<TacticsView> = {}): TacticsView => ({
+  indicators: INDICATORS, not_in_phase1: [], errors: [], running: [], panel: PANEL, presets: PRESETS, tactics: MINE,
+  modes: [], examples: [], trash: { days: 30, tactics: [], modes: [] }, ...over,
+});
+const EXAMPLE = mode({ id: "example:ice", name: "冰点首板模式", example: { key: "ice_relay", description: "按成交额排序", settings: run().settings }, problems: [] });
+
+async function modesPage(r: any, view: TacticsView, path = "/modes") {
+  const { MemoryRouter } = await r.load("react-router-dom");
+  const { ModesTab } = await r.load("/src/verticals/finance/tactics/ModesTab.tsx");
+  const { tacticsViewQuery } = await r.load("/src/verticals/finance/lib/query/shared.ts");
+  const client = r.queryClient();
+  client.setQueryData(tacticsViewQuery().queryKey, view);
+  return r.html(() => createElement(MemoryRouter, { initialEntries: [path] }, createElement(ModesTab)), {}, { client });
+}
+/** 「当前模式」那一栏的文字（不含左边的模式列表） */
+const mainOf = (html: string) => textOf(html.slice(html.indexOf('id="trading-mode"')));
+
+test("打开交易模式先看自己的：正在记账的那套排第一，直接落在每日模拟；没有自己的才是系统示例；地址指名的照旧", async () => {
+  await withRenderer(async (r) => {
+    const idle = mode({ id: "m0", name: "还没开模拟的", book: null, problems: [] });
+    const booked = mode({ id: "m1", name: "我在跑的", problems: [] });
+    const mine = mainOf(await modesPage(r, VIEW({ examples: [EXAMPLE], modes: [idle, booked] })));
+    assert.match(mine, /我在跑的/);
+    assert.doesNotMatch(mine, /冰点首板模式|还没开模拟的/, "不是第一个系统示例，也不是没在记账的那套");
+    assert.match(mine, /模拟账本从 2026-11-03 独立起算/, "自己正在记账的模式，进来就是每日模拟");
+
+    const first = mainOf(await modesPage(r, VIEW({ examples: [EXAMPLE], modes: [idle] })));
+    assert.match(first, /还没开模拟的/);
+    assert.doesNotMatch(first, /模拟账本从/, "没在记账的先看战法组合");
+
+    const guest = mainOf(await modesPage(r, VIEW({ examples: [EXAMPLE] })));
+    assert.match(guest, /冰点首板模式/);
+    assert.doesNotMatch(guest, /模拟账本从/, "系统示例先看战法组合");
+
+    const asked = mainOf(await modesPage(r, VIEW({ examples: [EXAMPLE], modes: [booked] }), "/modes?m=example:ice"));
+    assert.match(asked, /冰点首板模式/);
+    assert.doesNotMatch(asked, /我在跑的/);
+    const tab = mainOf(await modesPage(r, VIEW({ modes: [booked] }), "/modes?m=m1&pane=combination"));
+    assert.doesNotMatch(tab, /模拟账本从/, "指名看战法组合时不改去每日模拟");
+  });
+});
+
+test("没指名时默认看哪一套是纯函数：正在记账的自己的模式、其次自己的第一套、最后系统示例", async () => {
+  await withRenderer(async (r) => {
+    const { defaultMode } = await r.load("/src/verticals/finance/lib/tactics.ts");
+    const a = { id: "a", book: null }, b = { id: "b", book: { enabled: true } }, c = { id: "c", book: { enabled: false } }, ex = { id: "ex", book: { enabled: true } };
+    assert.equal(defaultMode([ex], [a, b])?.id, "b");
+    assert.equal(defaultMode([ex], [a, c])?.id, "a", "停用的账本不算正在记");
+    assert.equal(defaultMode([ex], [])?.id, "ex");
+    assert.equal(defaultMode([], []), null);
+  });
+});
+
+test("每日模拟这一页：账本和次日计划在前，「多模式持续验证」在后；账本落后、没记成就地给「记到最近交易日」；停用、正在记各写各的", async () => {
+  await withRenderer(async (r) => {
+    const page = async (b: Partial<ModeBookSummary>, panel: Partial<PanelStatus> = {}) =>
+      mainOf(await modesPage(r, VIEW({ modes: [mode({ book: book(b), problems: [] })], panel: { ...PANEL, ...panel } }), "/modes?m=m1&pane=daily"));
+    const fresh = await page({});
+    assert.ok(fresh.indexOf("模拟账本从 2026-11-03 独立起算") < fresh.indexOf("多模式持续验证"), "自己的账本排在对照前面");
+    assert.match(fresh, /多模式持续验证.*历史统计不代表未来收益，不构成投资建议/);
+    assert.doesNotMatch(fresh, /账本只到|行情已到/, "账本已经记到最新一天时不提醒");
+
+    const behind = await page({ as_of: "2026-12-02" });
+    assert.match(behind, /账本只到 2026-12-02，行情已到 2026-12-03。次日计划要等账本记到最新一天。 记到最近交易日/);
+    const why = await page({ as_of: "2026-12-02", pending: "今天的分钟线、龙虎榜还在取，取完面板要把今天重算一遍；账本和次日计划等它结束再记" });
+    assert.match(why, /行情已到 2026-12-03。今天的分钟线、龙虎榜还在取.*账本和次日计划等它结束再记 记到最近交易日/, "为什么晚了写在这里，不藏在折叠里");
+
+    assert.match(await page({ updating: true }), /正在逐日记账，记完这里自动更新/);
+    assert.match(await page({ enabled: false }), /记账已停用，账本停在 2026-12-03。点模式名称旁的「恢复每日模拟」接着记/);
+    // 没记成、重算没完成：写在账本前面（话里说的是「下面显示的」），就地能重记
+    const failed = await page({ error: "按新规则或新数据的重算没完成，下面显示的仍是重算前的账本。原因：内存不足" });
+    assert.match(failed, /重算没完成，下面显示的仍是重算前的账本。原因：内存不足 记到最近交易日/);
+    assert.ok(failed.indexOf("重算没完成") < failed.indexOf("正在读取模拟账本"), "报错排在账本前面");
+    // 上面那句已经给了重记入口的，报错里不再给第二个；停用、正在记的时候也不给
+    const both = await page({ as_of: "2026-12-02", error: "账本没记完：超时" });
+    assert.match(both, /次日计划要等账本记到最新一天。 记到最近交易日/);
+    assert.match(both, /账本没记完：超时(?! 记到最近交易日)/);
+    assert.match(await page({ enabled: false, error: "账本没记完：超时" }), /账本没记完：超时(?! 记到最近交易日)/);
+    assert.match(await page({ updating: true, error: "账本没记完：超时" }), /账本没记完：超时(?! 记到最近交易日)/);
+
+    // 面板没到当天、到了自动接着记：只写原因，不给重记入口
+    assert.match(await page({ pending: "面板还没到今天（2026-12-04），今天的账本和次日计划还没记；面板补到后自动接着记" }), /面板补到后自动接着记 正在读取模拟账本/, "这句后面不跟重记入口");
+  });
+});
+
+test("账本还没按新规则或新设置重算出来时的那句话：改了什么说什么", async () => {
+  await withRenderer(async (r) => {
+    const { outdatedBookText } = await r.load("/src/verticals/finance/tactics/ModesTab.tsx");
+    assert.equal(outdatedBookText({ mode_version: 1, settings: false }, 2), "下面这本账还是按第 1 版规则记的，模式已经改到第 2 版，新的还没算出来。");
+    assert.equal(outdatedBookText({ mode_version: 2, settings: true }, 2), "下面这本账还是按改之前的资金、费率或开始记账日记的，新的还没算出来。");
+    assert.equal(outdatedBookText({ mode_version: 1, settings: true }, 3), "下面这本账还是按第 1 版规则和改之前的资金、费率、开始记账日记的，模式已经改到第 3 版，新的还没算出来。");
+    // 规则版本和设置都没变、仍要从头重算（行情更正过、引用的战法在战法库里停用或恢复了）：不编一个「改了什么」
+    assert.equal(outdatedBookText({ mode_version: 2, settings: false, redo: true }, 2), "下面这本账要按现在的规则和数据从开始记账日重算，新的还没算出来。");
+  });
+});
+
+test("还没开每日模拟：在这一页就地填四项开始，头上的按钮退成次要；模式里有战法删了先让改好", async () => {
+  await withRenderer(async (r) => {
+    const html = await modesPage(r, VIEW({ modes: [mode({ book: null, problems: [] })] }), "/modes?m=m1&pane=daily");
+    const main = html.slice(html.indexOf('id="trading-mode"'));
+    const t = textOf(main);
+    assert.match(t, /模拟账本与次日计划.*开启后，每天收盘程序按这套规则记一笔模拟账，并列出下一交易日的候选和每只持仓的卖出条件。从所选日期和本金独立记账，不会真实下单。 开始记账日 初始资金（元） 佣金（万分之） 滑点（%）.*开始记账/);
+    assert.equal(t.match(/不会真实下单/g)?.length, 1, "说明只写一遍");
+    assert.doesNotMatch(t, /点模式名称旁/, "不再让人去别处找按钮");
+    assert.equal(main.match(/bg-accent text-white/g)?.length ?? 0, 1, "这一屏只有「开始记账」一个实底按钮");
+    // 「模式回测」页签自己有实底的「回测」：头上的「开始每日模拟」退成次要；别的页签上它才是实底
+    // 实底按钮有两种写法：普通按钮的 bg-accent text-white，图标按钮的 data-primary
+    const solid = async (pane: string) => {
+      const h = await modesPage(r, VIEW({ modes: [mode({ book: null, problems: [] })] }), `/modes?m=m1&pane=${pane}`);
+      const part = h.slice(h.indexOf('id="trading-mode"'));
+      return { plain: part.match(/bg-accent text-white/g)?.length ?? 0, icon: part.match(/data-primary="true"/g)?.length ?? 0 };
+    };
+    assert.deepEqual(await solid("history"), { plain: 0, icon: 1 }, "模式回测页签只有「回测」一个实底按钮");
+    assert.deepEqual(await solid("combination"), { plain: 1, icon: 0 }, "战法组合页签只有头上的「开始每日模拟」一个实底按钮");
+    const broken = mode({ book: null, problems: [], refs: [{ ...mode().refs[0]!, state: "deleted" }] });
+    const text = mainOf(await modesPage(r, VIEW({ modes: [broken] }), "/modes?m=m1&pane=daily"));
+    assert.match(text, /模式里有战法已经删了，先在「战法组合」里改好，再开始每日模拟/);
+    assert.doesNotMatch(text, /开始记账日/);
+  });
+});
+
+test("每日模拟的候选、持仓、未成交都能点开个股；计划写明出自哪个模式哪个版本、没有经过模型，并带免责", async () => {
+  await withRenderer(async (r) => {
+    const { ModeDaily } = await r.load("/src/verticals/finance/tactics/ModeDesk.tsx");
+    const html = await router(r, createElement(ModeDaily, { sim: SIM, mode: mode(), historical: false }));
+    for (const code of ["002156", "000530", "002242"]) assert.match(html, new RegExp(`data-stock-link="${code}"`), code + " 可以点开看图");
+    assert.match(html, /href="[^"]*002156[^"]*date=2026-12-03"/, "候选带着计划依据的那一天去个股页");
+    const t = textOf(html);
+    assert.match(t, /出自「首板 \+ 二板」v1 的规则，程序算出，没有经过模型；成交还受仓位和开盘行情限制。历史统计不代表未来收益，不构成投资建议/);
+    assert.doesNotMatch(t, /目标价|建议买入|建议卖出/);
+  });
+});
+
+test("模式头上的账本一行：记到哪天、累计盈亏、持有几只、下一交易日几只候选；每日模拟页签里不重复", async () => {
+  await withRenderer(async (r) => {
+    const { BookStrip } = await r.load("/src/verticals/finance/tactics/ModeBook.tsx");
+    const strip = (props: object) => textOf(r.html(BookStrip, { book: book(), onOpen: noop, ...props } as any));
+    assert.match(strip({ plan: SIM.plan }), /每日模拟 记到 2026-12-03 累计 -16\.34% 持有 1 只 下一交易日候选 1 只/);
+    assert.match(strip({ plan: { ...SIM.plan, open: false } }), /下一交易日不开新仓/);
+    const raw = (props: object) => r.html(BookStrip, { book: book(), onOpen: noop, ...props } as any);
+    assert.match(raw({}), /text-down/);
+    assert.doesNotMatch(raw({ plain: true }), /text-up|text-down/, "系统示例的累计只陈述，不标红绿");
+    assert.match(strip({ book: book({ as_of: null, equity: null, total_pnl_pct: null, holdings: null }) }), /每日模拟 还没记出第一天/);
+    assert.match(strip({ book: book({ updating: true }) }), /正在记账/);
+    assert.match(strip({ book: book({ enabled: false }) }), /已停用/);
+    // 读数还是重算前那本的（改了规则或设置、行情更正过，新的还没算出来）：写明待重算，重算前的次日候选不往外摆
+    const stale = strip({ plan: SIM.plan, outdated: true });
+    assert.match(stale, /每日模拟 记到 2026-12-03 累计 -16\.34% 持有 1 只 待重算/);
+    assert.doesNotMatch(stale, /下一交易日/);
+    assert.match(strip({ plan: SIM.plan, book: book({ redo_due: { at: "2026-12-03T10:00:00.000Z", reason: "行情快照已更新" }, error: "按新规则或新数据的重算没完成，下面显示的仍是重算前的账本。原因：超时" }) }), /持有 1 只 待重算(?!.*上次没记成)/);
+    // 别的没记成：说一声，点进去看原因；停用的、正在记的不说
+    assert.match(strip({ plan: SIM.plan, book: book({ error: "账本没记完：超时" }) }), /下一交易日候选 1 只 上次没记成/);
+    assert.match(strip({ book: book({ as_of: null, equity: null, total_pnl_pct: null, holdings: null, error: "账本没记：面板状态没读到" }) }), /还没记出第一天 上次没记成/);
+    assert.doesNotMatch(strip({ book: book({ enabled: false, error: "账本没记完：超时", redo_due: { at: "x", reason: "y" } }) }), /上次没记成|待重算/);
+    assert.doesNotMatch(strip({ book: book({ updating: true, error: "账本没记完：超时" }), outdated: true }), /上次没记成|待重算/);
+    const elsewhere = mainOf(await modesPage(r, VIEW({ modes: [mode({ problems: [] })] }), "/modes?m=m1&pane=combination"));
+    assert.match(elsewhere, /每日模拟 记到 2026-12-03 累计 -16\.34% 持有 1 只/);
+    const daily = mainOf(await modesPage(r, VIEW({ modes: [mode({ problems: [] })] }), "/modes?m=m1&pane=daily"));
+    assert.doesNotMatch(daily, /每日模拟 记到 2026-12-03 累计/);
+  });
+});
+
+test("点了回测到出结果：提交和排队写明并计秒，没开始成写原因；跑完给一句小结和下一步，小结不下买卖判断", async () => {
+  await withRenderer(async (r) => {
+    const { ModeOverview } = await r.load("/src/verticals/finance/tactics/ModeOverview.tsx");
+    const props = { panel: PANEL, settings: run().settings, record: null, onSettings: noop, onRun: noop, onHistory: noop, onDaily: noop };
+    const show = async (over: object) => textOf(await router(r, createElement(ModeOverview, { ...props, mode: mode({ last_run: null, run_count: 0, book: null, problems: [] }), ...over })));
+    const waiting = await show({ submitting: Date.now() });
+    assert.match(waiting, /提交中.*正在提交回测/);
+    assert.doesNotMatch(waiting, /还没回测过/);
+    assert.match(await show({ submitting: Date.now() - 6000 }), /前面有回测在跑，正在排队，轮到就开始，不用再点。 已等 [5-9] 秒 （最长约半分钟）/);
+    assert.match(await show({ runIssue: "全站的回测名额这会儿都在用，等其中一个跑完（或取消一个）再来" }), /回测没开始：全站的回测名额这会儿都在用/);
+    const started = (ago: number) => run({ status: "running", stats: null, capital: null, finished_at: null, started_at: new Date(Date.now() - ago * 1000).toISOString() });
+    const running = await show({ mode: mode({ last_run: started(75), running: true }) });
+    assert.match(running, /正在回测，按交易日逐日模拟买卖和仓位，跑完这里自动换成结果。 已用 01:1[5-9]/);
+    assert.match(await show({ mode: mode({ last_run: started(3725), running: true }) }), /已用 1 小时 02 分/, "卡了很久也不写成一长串分钟数");
+
+    const done = await show({ mode: mode() });
+    assert.match(done, /2026-06-03 至 2026-12-03（125 个交易日）按这套规则走下来，200,000 元变成 115,210 元（-42\.40%），期间最深回撤 49\.37%。 373 笔已平仓，赚钱的占 43\.7%，平均一笔赚的是一笔亏的 0\.85 倍。 最长连续亏了 10 笔。 最大的一笔亏了 27\.20%。/);
+    assert.match(done, /程序按这次回测的数字写成，没有经过模型 完整报告 看每日模拟/);
+    const said = done.slice(done.indexOf("2026-06-03 至"), done.indexOf("程序按这次回测的数字写成"));
+    assert.doesNotMatch(said, /建议|值得|可以买|应该|推荐|目标价/, "只说发生了什么，不下判断");
+    const noBook = await show({ mode: mode({ book: null }) });
+    assert.match(noBook, /没有经过模型 完整报告 开始每日模拟/);
+    assert.doesNotMatch(await show({ mode: mode(), hide: true }), /200,000 元变成|115,210/, "隐私模式不写金额");
+    assert.doesNotMatch(await show({ mode: mode({ version: 2 }) }), /按这套规则走下来/, "模式改过以后，旧版本的回测不再当结论说");
   });
 });

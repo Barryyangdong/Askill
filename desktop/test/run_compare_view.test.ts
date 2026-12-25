@@ -206,7 +206,7 @@ test("模型擂台:研究记录的「研究对比」分类在垂类枚举里注�
   const read = (p: string) => fs.readFileSync(fileURLToPath(new URL(p, import.meta.url)), "utf8");
   const notes = read("../src/verticals/finance/lib/notes.ts");
   const kinds = read("../../orchestrator/src/finance/ledger_kinds.ts");
-  const map = notes.match(/const KIND_TO_CATEGORY[^{]*\{([\s\S]*?)\};/)![1]!;
+  const map = notes.match(/const KIND_TO_CATEGORY = \{([\s\S]*?)\} as const;/)![1]!;
   const enumList = kinds.match(/category: \{ type: "string", enum: \[([^\]]*)\]/)![1]!;
   const cats = new Set([...map.matchAll(/:\s*"(\w+)"/g)].map((m) => m[1]));
   assert.ok(cats.has("compare"));

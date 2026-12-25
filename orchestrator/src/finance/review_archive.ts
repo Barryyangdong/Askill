@@ -13,17 +13,22 @@
  *   到期就重算(后台补数到期后会再来补一次)。有的缺口是永久的(比如窗口伸到了源站早已不给、本机又没存过的日子),不能因此每次都现算;
  *   页面请求现算出的不齐结果(可能只是这次超时)一律不存。
  * - 存在本机数据区 `review-archive/<日期>/<面板>-<参数指纹>.json`(只放全市场的公开读数,不放持仓、自选、验证条件)。
+ * - 齐的那份只会被另一份齐的换掉:刷新、重算(review_redo.ts)算出来没齐,原来那份留着。
  * - 页面「刷新」(refresh=1)照常现算,算出来齐了就覆盖旧的。口径改了就把 ARCHIVE_VERSION 加一,旧文件自然不再命中。
  *
  * 今天的由后台常备(review_today_warm.ts)收盘后按节拍算、各块到点定稿进仓;往日的由后台补数(review_prepare.ts)
  * 首次上线时把近一个月逐日算一遍,数据仓就是这样填满的。
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 import { atomicWrite, readJsonIfExists } from "../fsutil.ts";
 import type { ServiceContext } from "../service.ts";
+import { noteStaleServed, servingStale, staleAllowed } from "../snapshot.ts";
+import { redact } from "../service_redact.ts";
+import { amountBehind } from "./review_business_day.ts";
 import { servedToday } from "./review_today.ts";
 import { clockOf } from "./shortline/intraday.ts";
 import { POOL_FINAL_HM } from "./shortline/settle_clock.ts";
@@ -104,8 +109,13 @@ function keyQuery(query: Record<string, string>): Record<string, string> {
  *  3 = 龙虎榜行里加了个股成交额,东财没取到时用交易所原文顶上(2026-12-16);旧文件没有成交额,作废重算。
  * review_tiers / news_review 1 = 定稿后的涨停池读成空池的问题修好(2026-12-16):之前存下的「涨停池是空的、没法分档」
  *  「涨停池没取到」这批不齐的结果作废重算,不等它们 3 天后自己过期。
+ * 2026-12-24:龙虎榜多了净买入 / 净卖出的名次(net_rank,多日榜另排)、趋势多了较前一交易日的差额(change、notes);
+ *  收盘消息复盘的窗口改从真正的上一交易日 15:00 起、跨日的提前量也算,题材的涨停只数改成和题材页同一条线,
+ *  首封之前、标题就写到这个题材的消息优先。往日存下的没有这些,作废重算(review_dragon* 4、news_review 2)。
+ * 2026-12-25:龙虎榜的席位重新分类(原来的「游资」里混着量化席位和东方财富拉萨各营业部),每行带全部买卖前五;
+ *  明细齐不齐改成和汇总对账,一只票对不上不再把整天的游资、机构合计清空。往日存下的是旧分类,作废重算(review_dragon* 5)。
  */
-export const ID_VERSIONS: Readonly<Record<string, number>> = { review_dragon: 3, review_dragon_trend: 3, review_tiers: 1, news_review: 1 };
+export const ID_VERSIONS: Readonly<Record<string, number>> = { review_dragon: 5, review_dragon_trend: 5, review_tiers: 1, news_review: 2 };
 
 export function archiveFile(root: string, id: string, query: Record<string, string>): string | null {
   const day = query.date;
@@ -122,6 +132,14 @@ export function daySettled(day: string, now = new Date(), hm = TODAY_SETTLED_HM)
 }
 
 function readFile(ctx: ServiceContext, id: string, query: Record<string, string>): ArchiveFile | null {
+  const raw = storedFile(ctx, id, query);
+  // 两市成交额停在前一天却当成齐的存下的盘面各屏(2026-12-24 以前)不认:近 20 个交易日由后台补数重算,更早的有人看时现取,对了再存。
+  // 按内容认,不升单块版本 —— 存对了的日子、涨停池源站已经不给的日子都不用跟着作废
+  if (raw && id.startsWith("page_review") && query.date && amountBehind(raw.result, query.date)) return null;
+  return raw;
+}
+
+function storedFile(ctx: ServiceContext, id: string, query: Record<string, string>): ArchiveFile | null {
   const file = archiveFile(ctx.dataRoot, id, query);
   if (!file) return null;
   const raw = readJsonIfExists<ArchiveFile>(file);
@@ -129,12 +147,21 @@ function readFile(ctx: ServiceContext, id: string, query: Record<string, string>
   return raw;
 }
 
-/** 仓里能用的结果:齐的,或者还没到期的尽力版 */
-export function readArchive(ctx: ServiceContext, id: string, query: Record<string, string>, now = Date.now()): unknown | undefined {
+/** 存着的那份原样给出(不管还认不认、到没到期):重算时从里面留下再也取不到的读数用,不能直接回给页面 */
+export function readStored(ctx: ServiceContext, id: string, query: Record<string, string>): unknown | undefined {
+  return storedFile(ctx, id, query)?.result;
+}
+
+/** 仓里能用的结果(齐的,或者还没到期的尽力版),连同它是什么时候存下的 */
+export function readArchiveSaved(ctx: ServiceContext, id: string, query: Record<string, string>, now = Date.now()): { result: unknown; at: number } | undefined {
   const raw = readFile(ctx, id, query);
   if (!raw) return undefined;
   if (raw.complete === false && !(Date.parse(raw.expires_at ?? "") > now)) return undefined;
-  return raw.result;
+  return { result: raw.result, at: Date.parse(raw.saved_at) };
+}
+/** 同上,只要结果 */
+export function readArchive(ctx: ServiceContext, id: string, query: Record<string, string>, now = Date.now()): unknown | undefined {
+  return readArchiveSaved(ctx, id, query, now)?.result;
 }
 
 /** 仓里齐了的那份(没有、或只有尽力版就是 undefined) */
@@ -202,36 +229,50 @@ export function purgeStale(root: string, id: string): number {
   return removed;
 }
 
+/** 存一份没齐的尽力版;仓里已经有齐的就不动它 */
+export function writePartial(ctx: ServiceContext, id: string, query: Record<string, string>, result: unknown, until: number): boolean {
+  return archivedComplete(ctx, id, query) ? false : writeArchive(ctx, id, query, result, until);
+}
+
+const recomputeScope = new AsyncLocalStorage<true>();
+/** 在里面算的各块不读仓里存着的,照现在的取数和口径重新算;算齐了才换掉旧的(review_redo.ts) */
+export function recomputing<T>(fn: () => Promise<T>): Promise<T> { return recomputeScope.run(true, fn); }
+export function isRecomputing(): boolean { return recomputeScope.getStore() === true; }
+
 type Run = (ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal) => Promise<unknown>;
 
 /**
  * 给一个视图套上数据仓:定稿的日子先读仓;今天还没进仓的先读后台常备算好的(review_today.ts);都没有再现算,
  * 算出来齐了就存。返回值和原来的完全一样(页面看不出是读仓、读常备还是现算)。
  * 定稿时刻按这一块自己的(settleHmOf(id)),不再统一等 16:00。
+ * 页面请求里现算的只读手上有的(hand_fetch.ts):这次有哪一样是旧的、或还在后台取,就只回给页面看,不进仓;
+ * 后台补齐以后页面再取,那次算出来是齐的才存。
  */
 export function archived(id: string, run: Run, rule: ArchiveRule, now: () => Date = () => new Date()): Run {
   return async (ctx, query, signal) => {
     const day = query.date ?? "";
     const at = now();
     const settled = DAY_RE.test(day) && daySettled(day, at, settleHmOf(id));
-    if (settled && query.refresh !== "1") {
+    if (settled && query.refresh !== "1" && !isRecomputing()) {
       const raw = readFile(ctx, id, query);
       if (raw && raw.complete !== false) return final(raw.result);
     }
     // 今天的:后台常备算好的(还没定稿、或刚到定稿时刻常备还没来得及进仓的这几十秒)
-    const warm = servedToday(ctx, id, query, at.getTime());
+    const warm = isRecomputing() ? undefined : servedToday(ctx, id, query, at.getTime());
     if (warm !== undefined) return warm;
     // 后台补数只认齐了的:尽力版要重算,看这次能不能补齐
-    if (settled && query.refresh !== "1" && !ctx.fetchTimeoutFloorMs) {
+    if (settled && query.refresh !== "1" && !ctx.fetchTimeoutFloorMs && !isRecomputing()) {
       const hit = readArchive(ctx, id, query, at.getTime());
       if (hit !== undefined) return hit;
     }
-    const result = await run(ctx, query, signal);
+    const got = staleAllowed() ? await servingStale(() => run(ctx, query, signal)) : { value: await run(ctx, query, signal), stale: false };
+    const result = got.value;
+    if (got.stale) { noteStaleServed(); return result; }
     if (settled) {
       try {
         if (rule.ok(result, query)) { writeArchive(ctx, id, query, result); return final(result); }
         // 后台补数(放宽了时限)尽力算出来的:先存一阵
-        if (ctx.fetchTimeoutFloorMs) writeArchive(ctx, id, query, result, at.getTime() + (day < clockOf(at).day ? PARTIAL_PAST_MS : PARTIAL_TODAY_MS));
+        if (ctx.fetchTimeoutFloorMs) writePartial(ctx, id, query, result, at.getTime() + (day < clockOf(at).day ? PARTIAL_PAST_MS : PARTIAL_TODAY_MS));
       } catch { /* 存不下也照常返回 */ }
     }
     return result;
@@ -265,14 +306,8 @@ export function forDay(result: unknown, query: Record<string, string>): boolean 
   return rec(result)?.date === query.date;
 }
 
-/** series 非空,而且每一行的这几个字段都有数 */
-export function seriesFilled(result: unknown, fields: string[]): boolean {
-  const s = rec(result)?.series;
-  return Array.isArray(s) && s.length > 0 && s.every((row) => fields.every((f) => { const v = rec(row)?.[f]; return v !== null && v !== undefined; }));
-}
-
 /**
- * 同上,但早于 floor 的日子允许空着:那些日子源站已经不给了(东财只留约 28 天),
+ * series 非空,而且每一行的这几个字段都有数;早于 floor 的日子允许空着:那些日子源站已经不给了(东财只留约 28 天),
  * 本机开始用之前没存到的就永远补不回来 —— 不能因为它们,近处的读数永远不进仓。
  */
 export function seriesFilledSince(result: unknown, fields: string[], floor: string): boolean {
@@ -282,4 +317,54 @@ export function seriesFilledSince(result: unknown, fields: string[], floor: stri
     if (typeof r?.date === "string" && r.date < floor) return true;
     return fields.every((f) => r?.[f] !== null && r?.[f] !== undefined);
   });
+}
+
+// ---------------------------------------------------------------- 没算出来的留痕
+
+/** 一块没算出来的记录(今天常备记在 review-today/status.json,往日补数记在 review-archive/prepare.json) */
+export interface BlockFailure { day: string; block: string; why: string; first_at: string; at: string; times: number }
+/** 只留最近这么多条 */
+export const FAILURES_MAX = 60;
+
+const oneLine = (x: unknown): string => redact(String(x ?? "").replace(/\s+/g, " ").trim(), 2000).slice(0, 160);
+export const errorLine = (e: unknown): string => oneLine(e instanceof Error ? e.message : e) || "没写原因";
+
+/** 算出来了却没齐:从结果里找一句原因 */
+export function whyIncomplete(result: unknown): string {
+  const r = rec(result);
+  if (!r) return "没有结果";
+  if (Array.isArray(r.blocks)) {
+    for (const b of r.blocks as { title?: string; status?: string; error?: string; envelope?: Record<string, unknown> }[]) {
+      if (b.status === "ok") continue;
+      const env = b.envelope ?? {}, first = Array.isArray(env.missing) ? rec(env.missing[0])?.reason : undefined;
+      // 取数层把「哪里不全」写在 extra 里:整句的 degraded,或按块记的 gaps
+      const extra = rec(env.extra), gap = Object.values(rec(extra?.gaps) ?? {}).find((x) => typeof x === "string" && x);
+      return oneLine(`${b.title ?? "有一块"}:${b.error ?? env.reason ?? env.error ?? first ?? extra?.degraded ?? gap ?? "没取全"}`);
+    }
+  }
+  const said = [r.gap, ...(Array.isArray(r.gaps) ? r.gaps : []), ...(Array.isArray(r.notes) ? r.notes : [])].find((x) => typeof x === "string" && x);
+  if (said) return oneLine(said);
+  // 逐日一行的读数没写缺口:点出缺数的那几天
+  const short = (Array.isArray(r.series) ? r.series : []).map(rec)
+    .filter((row) => typeof row?.date === "string" && (row.complete === false || Object.values(row).includes(null)));
+  return short.length ? `${short.length} 天的读数没取全,最近的是 ${String(short.at(-1)!.date)}` : "没取全";
+}
+
+/** 记一笔:同一天同一块同一个原因只留一条、加次数。返回是不是新的一条(调用方只在新的时候打日志,免得每轮刷一行) */
+export function addFailure(list: BlockFailure[], day: string, block: string, why: string, now = new Date()): boolean {
+  const at = now.toISOString();
+  const i = list.findIndex((f) => f.day === day && f.block === block && f.why === why);
+  const old = i >= 0 ? list.splice(i, 1)[0]! : null;
+  list.push(old ? { ...old, at, times: old.times + 1 } : { day, block, why, first_at: at, at, times: 1 });
+  if (list.length > FAILURES_MAX) list.splice(0, list.length - FAILURES_MAX);
+  return !old;
+}
+
+/** 把这一轮没算出来的块并进状态文件的 `failures`(文件里别的字段不动),新出现的各打一行日志 */
+export function noteFailures(file: string, day: string, items: { block: string; why: string }[], tag: string, now = new Date()): void {
+  if (!items.length) return;
+  const state = rec(readJsonIfExists(file)) ?? {};
+  const failures = Array.isArray(state.failures) ? [...state.failures as BlockFailure[]] : [];
+  for (const { block, why } of items) if (addFailure(failures, day, block, why, now)) console.error(`[${tag}] ${day} ${block} 没算出来:${why}`);
+  try { fs.mkdirSync(path.dirname(file), { recursive: true }); atomicWrite(file, JSON.stringify({ ...state, failures }, null, 1)); } catch { /* 下次再记 */ }
 }

@@ -71,7 +71,7 @@ JUMP_DOWN, JUMP_UP, JUMP_WINDOW_DAYS = 0.72, 1.45, 20
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 #: B 股（沪 900、深 200）按美元、港元计价，这里六位代码一律按 A 股人民币算：先拒收（与编排器同一句话，第四轮审计 C1）
 _B_SHARE = re.compile(r"(?:900|200)\d{3}\Z")
-B_SHARE_UNSUPPORTED = "B 股(900、200 开头)暂不支持:按美元、港元计价,并进人民币合计会算错"
+B_SHARE_UNSUPPORTED = "B 股（900、200 开头）暂不支持：按美元、港元计价，并进人民币合计会算错"
 
 
 class PerfError(ValueError):
@@ -149,7 +149,7 @@ def trade_problem(t: Dict[str, Any]) -> Optional[str]:
         if not pos(t["amount"]):
             return "现金分红要写大于 0 的到账金额"
     elif kind == "split" and not pos(t["ratio"]):
-        return "送转拆股要写大于 0 的比例(每 1 股变成几股,如 10 转 5 写 1.5)"
+        return "送转拆股要写大于 0 的比例（每 1 股变成几股，如 10 转 5 写 1.5）"
     return None
 
 
@@ -168,7 +168,7 @@ def sell_account_for(n: float, holders: List[Tuple[str, float]]):
         return named[0][0]
     if len(named) > 1:
         names = "、".join(a for a, _ in named)
-        return ("why", f"卖出没写账户,有多个账户({names})持有这只票,请在这笔卖出里写明账户")
+        return ("why", f"卖出没写账户，有多个账户（{names}）持有这只票，请在这笔卖出里写明账户")
     return ""
 
 
@@ -215,7 +215,7 @@ def replay(trades: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Dic
         elif kind == "sell":
             if t["shares"] > h + EPS:
                 skipped.append({"id": t["id"], "symbol": t["symbol"],
-                                "why": f"卖出 {_js(t['shares'])} 股,超过当时持有的 {_js(_round4(h))} 股(之前的买入或送转可能没录)"})
+                                "why": f"卖出 {_js(t['shares'])} 股，超过当时持有的 {_js(_round4(h))} 股（之前的买入或送转可能没录）"})
                 continue
             rest = h - t["shares"]
             held[key] = 0.0 if rest <= EPS else rest

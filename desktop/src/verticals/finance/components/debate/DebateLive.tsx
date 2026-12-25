@@ -98,6 +98,6 @@ export function DebateLive({ name, symbol, stages, dossierReady, dossier, starte
       <LiveColumn side="pro" stages={stages} />
       <LiveColumn side="con" stages={stages} />
     </div>
-    {referee?.status === "running" && <div className="dbt-live-referee dbt-enter"><span className="dbt-pulse" aria-hidden />正在综合判断：权衡哪条被驳倒、哪条立住，写成立和作废的条件</div>}
+    {referee?.status === "running" && <div className="dbt-live-referee dbt-enter"><span className="dbt-pulse" aria-hidden />正在综合判断：权衡哪条被驳倒、哪条立住，写成立和作废的条件、接下来盯什么</div>}
   </section>;
 }

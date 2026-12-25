@@ -1,6 +1,6 @@
 /**
  * 辩论资料包取数不撑爆内存:端点资料和短线档案取数时,另起的 Python 子进程同一时刻不超过上限(VRA_PY_SPAWN_MAX);
- * 端点没取到在预算内重试一次;主来源连续取不到后备用来源先上,取到了不算缺口。
+ * 端点没取到在预算内重试一次;有备用来源的,主来源一次没取到就换备用来源;主来源连续取不到后备用来源先上(重启后从数据根上的标记接上),取到了不算缺口。
  *
  * 取数器是假的(不联网、一次一进程):每个进程起来时在 live/ 下留一个记号、数一数同时活着几个记进 peaks.log,睡一会儿再退出。
  * 这样数到的是**真正同时活着的子进程**,不是哪个计数器自己报的数。
@@ -13,7 +13,8 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import "../src/finance/register.ts";
-import { closeFetchPools, debateDossier, debateFetchLimits, fetchEndpoint, resetDebateFallbacks, type ServiceContext } from "../src/service.ts";
+import { closeFetchPools, debateDossier, debateFallbackPolicy, debateFetchLimits, fetchEndpoint, resetDebateFallbacks, type ServiceContext } from "../src/service.ts";
+import { coordination } from "../src/coordination.ts";
 import { shortlineLimits } from "../src/finance/debate_shortline.ts";
 import { resetSpawnPeak, spawnLimit, spawnSlotStats, withSpawnSlot } from "../src/spawn_limit.ts";
 import { detectPython } from "../src/init.ts";
@@ -125,12 +126,29 @@ test("整份辩论资料包(端点资料 + 短线档案)共用一个上限;没�
   assert.equal(c.filter((x) => x === "indicators_cn").length, 2);
   assert.equal(out.sources.find((s) => s.name === "indicators_cn")?.status, "ok");
   assert.ok(!out.gaps.some((g) => g.startsWith("indicators_cn")), out.gaps.join("\n"));
-  // 东财新闻取不到(连重试共两次),改用新浪,取到了:来源算取到、缺口里没有新闻
-  assert.equal(c.filter((x) => x === "em_stock_news").length, 2);
+  // 东财新闻一次没取到就改用新浪(不先把东财再等一遍),取到了:来源算取到、缺口里没有新闻
+  assert.equal(c.filter((x) => x === "em_stock_news").length, 1);
   assert.equal(c.filter((x) => x === "sina_stock_news").length, 1);
   assert.equal(out.sources.find((s) => s.name === "em_stock_news")?.status, "ok");
   assert.ok(!out.gaps.some((g) => /em_stock_news|sina_stock_news|新闻/.test(g)), out.gaps.join("\n"));
   assert.ok(out.envelopes.some((e) => e.script === "sina_stock_news"));
+});
+
+test("主来源和备用来源都没取到:预算还够就回头再试一次主来源,第二次取到了不算缺口", async () => {
+  reset();
+  resetDebateFallbacks();
+  // 上一条用例留下的「东财一直取不到」先撤掉:这里东财只坏第一次
+  fs.rmSync(path.join(box, "fail_always", "em_stock_news"), { force: true });
+  fs.writeFileSync(path.join(box, "fail_once", "em_stock_news"), "");
+  fs.writeFileSync(path.join(box, "fail_always", "sina_stock_news"), "");
+  try {
+    const out = await debateDossier(ctx, "000721", "dlimit-both", undefined, undefined, new Date("2026-12-12T02:00:00Z"));
+    assert.deepEqual([calls().filter((x) => x === "em_stock_news").length, calls().filter((x) => x === "sina_stock_news").length], [2, 1]);
+    assert.equal(out.sources.find((s) => s.name === "em_stock_news")?.status, "ok", calls().join(","));
+    assert.ok(!out.gaps.some((g) => /em_stock_news/.test(g)), out.gaps.join("\n"));
+  } finally {
+    fs.rmSync(path.join(box, "fail_always", "sina_stock_news"), { force: true });
+  }
 });
 
 test("主来源连续两场都取不到:第三场备用来源先上,不再先白等主来源", async () => {
@@ -154,6 +172,43 @@ test("主来源连续两场都取不到:第三场备用来源先上,不再先白
     const both = await debateDossier(ctx, "000721", "dlimit5", undefined, undefined, new Date("2026-12-12T02:00:00Z"));
     assert.deepEqual(both.gaps.filter((g) => g.startsWith("em_stock_news")), ["em_stock_news:failed — 主来源和备用来源都没取到"]);
     assert.equal(both.sources.find((s) => s.name === "em_stock_news")?.status, "failed");
+    fs.rmSync(path.join(box, "fail_always", "sina_stock_news"), { force: true });
+
+    // 进程重启(本进程里的连续失败记录没了):从数据根上的标记接上,第一场就让备用来源先上
+    resetDebateFallbacks({ reseed: true });
+    reset();
+    const afterRestart = await debateDossier(ctx, "000721", "dlimit6", undefined, undefined, new Date("2026-12-12T02:00:00Z"));
+    assert.equal(calls().filter((x) => x === "em_stock_news").length, 0, "重启后不该再白等一遍主来源");
+    assert.equal(calls().filter((x) => x === "sina_stock_news").length, 1);
+    assert.equal(afterRestart.sources.find((s) => s.name === "em_stock_news")?.status, "ok");
+
+    // 过了「备用来源先上」的时限,主来源先试;这回取到了:标记清掉,重启后也是主来源先试、不碰备用来源
+    fs.rmSync(path.join(box, "fail_always", "em_stock_news"), { force: true });
+    const preferMs = debateFallbackPolicy.preferMs;
+    debateFallbackPolicy.preferMs = 0;
+    try {
+      reset();
+      await debateDossier(ctx, "000721", "dlimit7", undefined, undefined, new Date("2026-12-12T02:00:00Z"));
+      assert.deepEqual([calls().filter((x) => x === "em_stock_news").length, calls().filter((x) => x === "sina_stock_news").length], [1, 0]);
+    } finally { debateFallbackPolicy.preferMs = preferMs; }
+    await new Promise((r) => setTimeout(r, 50));   // 清标记是不等的那一步
+    resetDebateFallbacks({ reseed: true });
+    reset();
+    await debateDossier(ctx, "000721", "dlimit8", undefined, undefined, new Date("2026-12-12T02:00:00Z"));
+    assert.deepEqual([calls().filter((x) => x === "em_stock_news").length, calls().filter((x) => x === "sina_stock_news").length], [1, 0]);
+
+    // 标记写坏了(记下的时刻比现在还晚):不认它,主来源照常先试 —— 认了的话备用来源会一直先上到那个时刻之后
+    await coordination(ctx.dataRoot).setFlag("debate-fallback/em_stock_news", JSON.stringify({ fails: 9, at: Date.now() + 3 * 24 * 3600_000 }), 60_000);
+    resetDebateFallbacks({ reseed: true });
+    reset();
+    await debateDossier(ctx, "000721", "dlimit9", undefined, undefined, new Date("2026-12-12T02:00:00Z"));
+    assert.deepEqual([calls().filter((x) => x === "em_stock_news").length, calls().filter((x) => x === "sina_stock_news").length], [1, 0]);
+    // 标记不是合法内容:同样按没有记录算
+    await coordination(ctx.dataRoot).setFlag("debate-fallback/em_stock_news", "{坏的", 60_000);
+    resetDebateFallbacks({ reseed: true });
+    reset();
+    await debateDossier(ctx, "000721", "dlimit10", undefined, undefined, new Date("2026-12-12T02:00:00Z"));
+    assert.deepEqual([calls().filter((x) => x === "em_stock_news").length, calls().filter((x) => x === "sina_stock_news").length], [1, 0]);
   } finally {
     fs.rmSync(path.join(box, "fail_always", "sina_stock_news"), { force: true });
     fs.rmSync(path.join(box, "fail_always", "em_stock_news"), { force: true });

@@ -66,10 +66,10 @@ export function datedIfDefault(fees: FeeConfig, s: { fees_default: boolean; fees
   return { ...fees, dated };
 }
 export const FEE_LABELS: Record<FeeKey, string> = {
-  commission_rate: "佣金费率(双向)",
-  commission_min: "单笔佣金最低(元)",
-  stamp_tax_rate: "印花税(仅卖出)",
-  transfer_fee_rate: "过户费(双向)",
+  commission_rate: "佣金费率（双向）",
+  commission_min: "单笔佣金最低（元）",
+  stamp_tax_rate: "印花税（仅卖出）",
+  transfer_fee_rate: "过户费（双向）",
 };
 /** 费率上限:万 2.5 应填 0.00025,填成 2.5 这种一看就不是费率 */
 export const MAX_RATE = 0.01;
@@ -95,10 +95,10 @@ export function feeProblem(raw: Partial<Record<FeeKey, unknown>>, opts: { partia
   for (const k of FEE_KEYS) {
     const v = raw[k];
     if ((v === undefined || v === null) && opts.partial) continue;
-    if (v === undefined || v === null) return `费率要四项都填(缺「${FEE_LABELS[k]}」),缺项不会自动用初值`;
+    if (v === undefined || v === null) return `费率要四项都填（缺「${FEE_LABELS[k]}」），缺项不会自动用初值`;
     if (typeof v !== "number" || !Number.isFinite(v)) return `${FEE_LABELS[k]} 要是数字`;
     if (v < 0) return `${FEE_LABELS[k]} 不能是负数`;
-    if (k.endsWith("_rate") && v > MAX_RATE) return `${FEE_LABELS[k]} 看起来不像费率(${v}),万 2.5 应填 0.00025`;
+    if (k.endsWith("_rate") && v > MAX_RATE) return `${FEE_LABELS[k]} 看起来不像费率（${v}），万 2.5 应填 0.00025`;
   }
   return null;
 }

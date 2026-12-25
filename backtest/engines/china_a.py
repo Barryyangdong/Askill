@@ -11,6 +11,9 @@ Market rules:
     older main-board / ChiNext listings day 1 +44% / −36% (bar columns
     ``ipo_yyyymmdd`` / ``listing_day``). Listing day unknown inside the first two
     weeks → conservatively no fill.
+  - No band either on the first day of the delisting period (from 2020-12-31),
+    of resumed trading and of relisting; ordinary bands from the next day
+    (cn_first_days.py, same rule as the tactics panel)
   - Minimum lot: 100 shares (odd lots can only be sold, not bought)
   - Commission: ¥5 minimum, 0.025% bilateral
   - Stamp tax / transfer fee: by trade date from datasources/cn_equity_fees.json
@@ -27,6 +30,7 @@ from typing import Optional
 import pandas as pd
 
 from backtest.engines.base import BaseEngine
+from backtest.engines.cn_first_days import no_limit_first_day
 from backtest.engines.cn_fees import FEE_SCHEDULE_PATH as FEE_SCHEDULE_PATH, fee_rates_on as fee_rates_on
 
 
@@ -75,7 +79,7 @@ class ChinaAEngine(BaseEngine):
         if band == "unknown":
             return False          # 上市头几天、数不清是第几个交易日:不知道有没有涨跌幅,保守不成交
         if band is None:
-            return True           # 新股上市前几日不设涨跌幅
+            return True           # 新股上市前几日、进退市整理期第一天等,不设涨跌幅
         if _blocked_by_limit(self, symbol, direction, bar, band[0], limit_down=band[1]):
             return False
 
@@ -347,11 +351,14 @@ def _bar_flag(bar: pd.Series, key: str) -> Optional[float]:
 def _band_for(symbol: str, bar: pd.Series):
     """这根 bar 的涨跌幅:(上限, 下限) / None = 不设涨跌幅 / "unknown" = 上市头几天、数不清第几天。
 
-    bar 上有 ``is_st``(baostock isST,当天的 ST 状态)、``ipo_yyyymmdd`` / ``listing_day``(上市日、上市后第几个交易日)
+    进退市整理期、恢复上市、重新上市的第一天先按 ``cn_first_days`` 的对照表认(这里没有简称,只看代码和日期)。
+    其余的日子,bar 上有 ``is_st``(baostock isST,当天的 ST 状态)、``ipo_yyyymmdd`` / ``listing_day``(上市日、上市后第几个交易日)
     时按它们判;没有这些列时与原来一样按板块的普通涨跌幅。
     """
     day = _bar_date(bar)
     code = _code_of(symbol)
+    if day is not None and no_limit_first_day(code, day.isoformat()):
+        return None
     st = _bar_flag(bar, "is_st") == 1.0
     ordinary = _price_limit(symbol, day, is_st=st)
     ymd = _bar_flag(bar, "ipo_yyyymmdd")

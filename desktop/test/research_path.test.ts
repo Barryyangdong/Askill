@@ -8,7 +8,7 @@ test("快速对照不画完整模式的中间环节", async () => {
     const props = { name: "示例", symbol: "000001", rounds: 1, onRounds() {}, onStart() {}, canStart: true };
     const quick = r.html(DebateIntro, props);
     assert.match(quick, /aria-label="快速对照流程"/);
-    assert.match(textOf(quick), /各自立论.*给出倾向.*快速对照.*3 个环节.*约 40 秒/);
+    assert.match(textOf(quick), /各自立论.*给出倾向.*约半分钟，快慢看接入的 AI.*快速对照.*3 个环节 · 约半分钟/);
     assert.doesNotMatch(textOf(quick), /互相质询|回应修正|当面对质/);
     const full = textOf(r.html(DebateIntro, { ...props, rounds: 2 }));
     assert.match(full, /各自立论.*互相质询.*回应修正.*给出倾向/);
@@ -23,7 +23,7 @@ test("深研两种取数范围展示同一套阶段，运行后按后台状态�
     for (const scope of ["core", "full"]) {
       const preview = textOf(r.html(ResearchPreview, { labels, scope }));
       assert.match(preview, /公司画像.*财务.*一致预期.*估值.*风险与卡口.*成稿/);
-      assert.match(preview, scope === "full" ? /包含扩展数据/ : /核心取数/);
+      assert.match(preview, scope === "full" ? /扩展数据/ : /核心取数/);
       assert.doesNotMatch(preview, /进行中|完成|接入的模型/);
     }
     const run = { status: "running", stages: [{ stage: "profile", status: "complete" }, { stage: "financials", status: "running" }] };
