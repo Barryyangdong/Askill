@@ -34,15 +34,16 @@ test("触及涨停 / 跌停:按涨跌停价判定,不看 value;价格或涨跌�
   assert.equal(evaluateRule(up,{...quote,price:11},new Date("2026-11-16T10:00:00+08:00"),"2026-11-15").status,"unknown");
 });
 
-test("命中说明:涨跌停写成中文读数,保留「只确认读数」那句;其余指标沿用原文",()=>{
+test("命中说明写成人话:条件是什么、读到多少、几点的行情,不把给程序看的原文摆给人",()=>{
   const now=new Date("2026-11-16T09:31:00+08:00");
-  const up={metric:"limit_up" as const,operator:"gte" as const,value:0};
-  const r=evaluateRule(up,{...quote,price:12.34,limit_up:12.34},now,"2026-11-15");
-  assert.equal(hitNote(up,r),"条件命中：触及涨停价 12.34（现价 12.34，行情时间 09:30:30）；来源：腾讯行情快照。只确认该读数，不判断投资观点成立。");
-  const down={metric:"limit_down" as const,operator:"lte" as const,value:0};
-  assert.match(hitNote(down,evaluateRule(down,{...quote,price:9},now,"2026-11-15")),/^条件命中：触及跌停价 9（现价 9，/);
-  const price={metric:"price" as const,operator:"gte" as const,value:10};
-  assert.equal(hitNote(price,evaluateRule(price,quote,now,"2026-11-15")),`条件命中：${JSON.stringify(evaluateRule(price,quote,now,"2026-11-15"))}；来源：腾讯行情快照。只确认该读数，不判断投资观点成立。`);
+  const note=(rule:Parameters<typeof hitNote>[0],q=quote)=>hitNote(rule,evaluateRule(rule,q,now,"2026-11-15"));
+  const tail="；来源：腾讯行情快照。只确认该读数，不判断投资观点成立。";
+  assert.equal(note({metric:"limit_up",operator:"gte",value:0},{...quote,price:12.34,limit_up:12.34}),`条件命中：触及涨停价 12.34 元（现价 12.34 元，行情时间 09:30:30）${tail}`);
+  assert.equal(note({metric:"limit_down",operator:"lte",value:0},{...quote,price:9}),`条件命中：触及跌停价 9 元（现价 9 元，行情时间 09:30:30）${tail}`);
+  assert.equal(note({metric:"price",operator:"gte",value:10}),`条件命中：现价涨到 10 元（现价 ${quote.price} 元，行情时间 09:30:30）${tail}`);
+  assert.equal(note({metric:"pct",operator:"gte",value:3},{...quote,pct:5.2}),`条件命中：涨跌幅≥ 3%（涨跌幅 +5.2%，行情时间 09:30:30）${tail}`);
+  assert.equal(note({metric:"pct",operator:"lte",value:-3},{...quote,pct:-4}),`条件命中：涨跌幅≤ -3%（涨跌幅 -4%，行情时间 09:30:30）${tail}`);
+  assert.equal(note({metric:"amount_yuan",operator:"gte",value:300000000},{...quote,amount_yuan:321456789}),`条件命中：成交额≥ 3 亿元（成交额 3.2146 亿元，行情时间 09:30:30）${tail}`);
 });
 
 test("台账 schema 收 limit_up / limit_down,别的指标名照旧拒绝",()=>{

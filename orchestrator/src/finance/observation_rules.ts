@@ -5,6 +5,7 @@ import { registerView } from "../views.ts";
 import { coordination } from "../coordination.ts";
 import { dateFormat } from "../intl_cache.ts";
 import { cnQuoteCode } from "./market_symbol.ts";
+import { readingText, ruleText } from "./observation_text.ts";
 import { declareDocKind, declareStreamKind, userStore } from "../user_store.ts";
 
 // 都在数据目录本身:observation-checks.json、observation-notices.json、observation-events.jsonl
@@ -40,13 +41,10 @@ export function evaluateRule(rule:ObservationRule,quote:WQuote|undefined,now:Dat
   return {status:(rule.operator==="gte"?value>=rule.value:value<=rule.value)?"triggered":"waiting",reason:"",value,quote_time:t};
 }
 const hms=(t:string)=>`${t.slice(8,10)}:${t.slice(10,12)}:${t.slice(12,14)}`;
-/** 命中后写进 verdict_note 的话:涨跌停写成「触及涨停价 12.34」,其余沿用读数原文 */
+/** 命中后写进 verdict_note 的话,提醒里也是这一句 */
 export function hitNote(rule:ObservationRule,result:ReturnType<typeof evaluateRule>):string {
-  const r=result as {value?:number;limit?:number;quote_time?:string};
-  const head=(rule.metric==="limit_up"||rule.metric==="limit_down")&&r.limit!==undefined&&r.quote_time
-    ?`触及${rule.metric==="limit_up"?"涨停":"跌停"}价 ${r.limit}（现价 ${r.value}，行情时间 ${hms(r.quote_time)}）`
-    :JSON.stringify(result);
-  return `条件命中：${head}；来源：腾讯行情快照。只确认该读数，不判断投资观点成立。`;
+  const r=result as {value:number;limit?:number;quote_time:string};
+  return `条件命中：${ruleText(rule)}${r.limit===undefined?"":` ${r.limit} 元`}（${readingText(rule.metric,r.value)}，行情时间 ${hms(r.quote_time)}）；来源：腾讯行情快照。只确认该读数，不判断投资观点成立。`;
 }
 interface PendingNotice {id:string;symbol:string;statement:string;reason:string;touch?:string;close?:boolean}
 type FirstHit={quote_time:string;value:number;limit?:number;original_due?:string};
@@ -113,8 +111,8 @@ export async function evaluateObservations(ctx:ServiceContext,signal:AbortSignal
       const current=((await ledgerList(ctx,"criterion")).criterion??[]).find(r=>r.id===record.id);
       if(!current||current.updated_at!==record.updated_at||current.status!=="pending")continue;
       const touch=step.stage==="touch", close=step.stage==="close";
-      const reason=touch?`首次触达 · ${hms(result.quote_time!)} · 读数 ${result.value}，${rule.mode==="close"?"待收盘核验":"待人工复核"}。来源：腾讯行情快照。`
-        :close?`收盘${step.hit?"仍满足":"未满足"} · ${hms(result.quote_time!)} · 读数 ${result.value}。来源：腾讯行情快照。`:hitNote(rule,result);
+      const reason=touch?`首次触达 · ${hms(result.quote_time!)} · ${readingText(rule.metric,result.value!)}，${rule.mode==="close"?"待收盘核验":"待人工复核"}。来源：腾讯行情快照。`
+        :close?`收盘${step.hit?"仍满足":"未满足"} · ${hms(result.quote_time!)} · ${readingText(rule.metric,result.value!)}。来源：腾讯行情快照。`:hitNote(rule,result);
       const first_hit=first??{quote_time:result.quote_time!,value:result.value!,...(result.limit!=null?{limit:result.limit}:{}),original_due:String(record.due??"")};
       // Persist delivery intent and evidence before changing the criterion. A restart can
       // retry the local notification only when the exact verdict actually committed.
