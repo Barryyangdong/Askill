@@ -235,7 +235,9 @@ def industry_comparison(top_n: int = 20) -> dict:
     return {"top": rows[:top_n], "bottom": rows[-top_n:] if rows else [], "total": len(rows), "rows": rows}
 
 
-_BOARD_FS = {"industry": "m:90+t:2", "concept": "m:90+t:3", "region": "m:90+t:1"}
+# industry 把一、二、三级行业混在一张榜里排,同一笔钱会出现几次(2026-12-28 净流入前三是「通信设备、通信、通信线缆及配套」,
+# 12-16 净流出前两名是「IT服务Ⅱ、IT服务Ⅲ」);要列「哪几个行业」用 industry1,只有 31 个申万一级行业
+_BOARD_FS = {"industry": "m:90+t:2", "industry1": "m:90+s:2", "concept": "m:90+t:3", "region": "m:90+t:1"}
 _BOARD_PERIOD = {"today": ("f62", "f62", "f184", "f3", "f204"), "5d": ("f164", "f164", "f165", "f109", "f257"), "10d": ("f174", "f174", "f175", "f160", None)}
 
 
@@ -291,7 +293,7 @@ def _is_num(v: Any) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v
 
 
-def board_fund_flow(board_type: str = "industry", period: str = "today", top_n: int = 20) -> dict:
+def board_fund_flow(board_type: str = "industry1", period: str = "today", top_n: int = 20) -> dict:
     """板块资金流向排名(主力净额降序);main_net 元,main_pct %;today 另有四档净额。
     先取东财数据页的板块资金接口,取不到再走 push2 clist(两边同一份数,字段一致)。"""
     if board_type not in _BOARD_FS:

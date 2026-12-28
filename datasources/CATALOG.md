@@ -79,7 +79,7 @@ symbol_kind:cn6 = A 股 6 位码;us = 美股 ticker;hk = 港股 5 位;global = �
 | `em_dragon_tiger` | 个股龙虎榜(上榜记录 / 席位 / 机构) | CN | eastmoney | cn-public | cn6 | risk:optional |  |
 | `em_lockup_expiry` | 限售解禁(历史 + 未来 90 天) | CN | eastmoney | cn-public | cn6 | risk:optional |  |
 | `em_industry_comparison` | 行业板块涨跌排名 | CN | eastmoney | cn-public | none | - |  |
-| `em_board_fund_flow` | 板块资金流向(行业 / 概念 / 地域 × 今日 / 5 日 / 10 日) | CN | eastmoney | cn-public | none | - |  |
+| `em_board_fund_flow` | 板块资金流向(行业 / 概念 / 地域 × 今日 / 5 日 / 10 日) | CN | eastmoney | cn-public | none | - | board_type = industry1(31 个一级行业,默认)/ industry(一、二、三级混在一张榜里,同一笔钱会出现几次,不能相加)/ concept / region;period = today / 5d / 10d。 |
 | `cn_review_industry_members` | 复盘日沪深 A 股证监会行业成分 | CN | baostock | cn-public | none | - | 按指定日期查询历史行业归属，剔除发布日期晚于所选日的记录。 |
 | `cn_review_industry_close` | 申万一级行业收盘资金净额高低各八 | CN | yyqyx | cn-public | none | - | 按申万一级汇总有数据成分股的大单和超大单净额，来源为大波浪收盘后二次统计，只收录净额最高与最低各八个行业。 |
 | `sina_board_flow` | 板块资金流·新浪(行业 / 概念,当日;东财板块资金流的备源) | CN | sina | cn-public | none | - | 口径是新浪的「流入 − 流出」、板块是新浪自己的分类(行业约 48 个),和东财「主力净额」不能互相比较或接起来画趋势;只有当日。 |

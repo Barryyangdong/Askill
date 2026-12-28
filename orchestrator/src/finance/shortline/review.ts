@@ -162,8 +162,8 @@ export const SOURCES: Record<string, SourceDef> = {
     key: "board_flow", endpoint: "cn_review_industry_close", title: "行业资金流(申万一级,收盘净额最高和最低各 8 个,正数净流入、负数净流出)", args: (d) => ({ date: d }), items: "个行业",
     keep: ["board_net_sw_close"],
     fallback: {
-      key: "board_flow", endpoint: "em_board_fund_flow", title: "行业资金流(东财主力净额;大类和它下面的小类排在一起,同一笔钱会出现几次,不能相加)", name: "行业资金流（东财主力净额）",
-      args: () => ({ board_type: "industry", top_n: 496 }), cap: { head: 10, tail: 8 }, todayOnly: true, items: "个行业",
+      key: "board_flow", endpoint: "em_board_fund_flow", title: "行业资金流(一级行业,东财主力净额,正数净流入、负数净流出)", name: "行业资金流（东财主力净额）",
+      args: () => ({ board_type: "industry1", top_n: 50 }), cap: { head: 10, tail: 8 }, todayOnly: true, items: "个行业",
       keep: ["board_main_net_today", "board_change_pct_today"],
     },
   },
@@ -378,21 +378,15 @@ export function withTurnoverTally(turnover: Fetched, date: string): Fetched {
 const SW_SIDE = 8;
 
 /**
- * 行业资金逐行写成「行业名 = 净额」(来源给的是代码,名字在说明里),并收掉写重的行。
- *
- * - 东财把一、二、三级行业放在一起排,「证券Ⅱ」和「证券Ⅲ」是同一批股票的同一个数(2026-12-25 的前十里就占了两行),照着写会成两个行业。
- * - 申万那份只有最高、最低各 8 个。最高的 8 个里已经有净流出的,说明其余全是净流出,净流入的一共几个就数得出来;反过来一样。
+ * 行业资金逐行写成「行业名 = 净额」(来源给的是代码,名字在说明里)。
+ * 申万那份只有最高、最低各 8 个。最高的 8 个里已经有净流出的,说明其余全是净流出,净流入的一共几个就数得出来;反过来一样。
  */
 export function withIndustryNames(flow: Fetched, date: string): Fetched {
-  const seen = new Set<string>();
-  const rows = flow.evidence.flatMap((e) => {
-    const m = /^(.+?)[ⅠⅡⅢ]?(?:\s+(排名 \d+))?$/.exec(String(e.note ?? "").trim());
-    if (!m) return [e];
-    const name = m[1]!.trim(), k = `${e.field}|${name}|${String(e.value)}`;
-    if (seen.has(k)) return [];
-    seen.add(k);
+  const rows = flow.evidence.map((e) => {
+    const m = /^(.+?)(?:\s+(排名 \d+))?$/.exec(String(e.note ?? "").trim());
+    if (!m) return e;
     const { note: _, ...rest } = e;
-    return [{ ...rest, record_key: name, ...(m[2] ? { note: m[2] } : {}) }];
+    return { ...rest, record_key: m[1]!.trim(), ...(m[2] ? { note: m[2] } : {}) };
   });
   const nets = rows.filter((e) => e.field === "board_net_sw_close" && periodEnd(e) === date && typeof e.value === "number");
   const tally = nets.length !== 2 * SW_SIDE ? [] : ([["board_net_in_count", (v: number) => v > 0], ["board_net_out_count", (v: number) => v < 0]] as const).flatMap(([field, keep]) => {
@@ -443,7 +437,7 @@ export function withTopSectors(turnover: Fetched, book: SectorBook | null, date:
 /**
  * 成交额前十的涨跌和它们所在行业的资金净额是一致还是相反,由程序对好,放在行业资金最前面。
  * 行业资金只有最高、最低各 8 个。最高的 8 个里已经有净流出的,不在里面的也一定是净流出(反过来一样);两边都满 8 个时不知道,只说比不了。
- * 候补来源(东财)的行业不是申万一级,叫法对不齐,不比。
+ * 候补来源(东财)那份放进资料时只留了两端,中间的行业不知道是进是出,不比。
  */
 export function withTopVersusFlow(flow: Fetched, turnover: Fetched | undefined, book: SectorBook | null, date: string): Fetched {
   const nets = new Map(flow.evidence.filter((e) => e.field === "board_net_sw_close" && periodEnd(e) === date && typeof e.value === "number").map((e) => [String(e.record_key), e]));
