@@ -24,19 +24,15 @@ import { roundTo } from "./history.ts";
 import { clockOf, fetchTodayCalendar } from "./intraday.ts";
 import { marketQuotes, marketScanMeta, tickMarket, type MarketQuote } from "./market_scan.ts";
 import { marketDrivenElsewhere } from "./monitor_state.ts";
-import { phaseOf, wquotesOf, type Phase, type WQuote } from "./watch.ts";
+import { closingDown, phaseOf, wquotesOf, type Phase, type WQuote } from "./watch.ts";
 
 export const BREADTH_EVERY_MS = 30_000;
 export const THEMES_EVERY_MS = 20_000;
 export const VANE_EVERY_MS = 15_000;
 export const LUNCH_EVERY_MS = 5 * 60_000;
 export const IDLE_EVERY_MS = 10 * 60_000;
-/**
- * 收盘后头几分钟:收盘价要等 15:00 撮合,各源站再过一两分钟才写齐,所以接着约一分钟取一次、不用存着的旧报价,15:08 起才放慢。
- * 原来一收盘就 10 分钟一次:12-25 15:06 页面写着「已收盘」,上证还是撮合前的 3561.19(收盘 3557.74),涨跌家数差三十几家、跌停少 4 家。
- */
+/** 收盘后头几分钟(watch.ts 的 closingDown)接着约一分钟取一次 */
 export const CLOSE_EVERY_MS = 45_000;
-export const closingDown = (open: boolean, phase: Phase, hm: string): boolean => open && phase === "closed" && hm < "15:08";
 export const BOARD_POLL_MS = 15_000;
 export const RANK_TOP = 20;
 export const THEME_TOP = 10;
@@ -409,7 +405,7 @@ export interface Slot<T> { key: string; data: T | null; reason: string | null; a
   misses?: number }
 export const slot = <T>(): Slot<T> => ({ key: "", data: null, reason: null, at: 0, okAt: null, inflight: null });
 
-interface RawBreadth { date: string; dist: Distribution | null; distReason: string | null; amount: number | null; bj: number | null; notes: string[] }
+interface RawBreadth { date: string; dist: Distribution | null; /** 分布是几点取到的（毫秒） */ distAt: number; distReason: string | null; amount: number | null; bj: number | null; notes: string[] }
 export interface LadderDay { date: string; prev_date: string | null; settled: boolean; levels: LadderLevelIn[]; total: number; covered: number; note: string; reasonOk: boolean }
 interface VaneRaw { sample: string; quoteDay: string; picks: VanePick[]; quotes: Map<string, WQuote>; notes: string[] }
 
@@ -485,7 +481,12 @@ export const block = <T>(s: Slot<unknown>, data: T | null, idle: string | null):
   as_of: data !== null && s.okAt !== null ? new Date(s.okAt).toISOString() : null, stale: data !== null && s.reason !== null,
 });
 
-async function loadBreadth(ctx: ServiceContext, quoteDay: string | null, fetch: Fetch, signal: AbortSignal): Promise<{ data: RawBreadth } | { none: string }> {
+/**
+ * 涨跌分布和三所成交额是两个源，各取各的：成交额到了、分布没到，同一天上一份分布先留着、写明是几点的，早点再取。
+ * 源站在撮合前把 23 档全回成 0，那是「还没有」，不是 0 家涨 0 家跌（2026-12-28 线上 09:15–09:25 一直写着上涨 0、下跌 0，几天的回放第一格也都是 0）；
+ * 09:25 撮合、09:30 开盘那一下还常有一两次整个是空的。
+ */
+async function loadBreadth(ctx: ServiceContext, quoteDay: string | null, before: RawBreadth | null, now: () => number, fetch: Fetch, signal: AbortSignal): Promise<{ data: RawBreadth; again?: boolean } | { none: string }> {
   const r = await fetch(ctx, { endpoint: "em_market_breadth", consistency: { mode: "fresh" }, signal });
   if (failed(r.envelope)) throw new Error(failedNote(r.envelope) || "东财涨跌分布与三所成交额都没取到");
   const date = str(extraOf(r.envelope).date);
@@ -498,14 +499,18 @@ async function loadBreadth(ctx: ServiceContext, quoteDay: string | null, fetch: 
     if (dist && count !== null) buckets.push({ key: Number(dist[1]), count });
     if (ex && amount !== null && amount > 0) amounts.set(ex[1]!, amount);
   }
-  const dist = breadthBins(buckets);
+  const bins = breadthBins(buckets);
+  const got = bins && bins.total > 0 ? bins : null;
+  const missing = got ? null : bins ? "源站还没给出今天的涨跌家数，稍后自动出现" : buckets.length ? "涨跌分布档位不全，这次不画" : "涨跌分布这次没取到";
+  const kept = !got && before?.dist && before.date === date ? before : null;
   const sh = amounts.get("SH"), sz = amounts.get("SZ");
   const notes: string[] = [];
+  if (kept) notes.push(`涨跌分布最近一次没取到，先用 ${clockOf(new Date(kept.distAt)).hms} 的`);
   if (sh === undefined || sz === undefined) notes.push(`${[sh === undefined ? "沪市" : "", sz === undefined ? "深市" : ""].filter(Boolean).join("、")}成交额没取到，两市合计不出`);
   return { data: {
-    date: date || quoteDay || "", dist, distReason: dist ? null : buckets.length ? "涨跌分布档位不全，这次不画" : "涨跌分布这次没取到",
+    date: date || quoteDay || "", dist: got ?? kept?.dist ?? null, distAt: kept?.distAt ?? now(), distReason: kept ? null : missing,
     amount: sh !== undefined && sz !== undefined ? sh + sz : null, bj: amounts.get("BJ") ?? null, notes,
-  } };
+  }, ...(got ? {} : { again: true }) };
 }
 
 async function loadTrend(ctx: ServiceContext, fetch: Fetch, signal: AbortSignal): Promise<{ data: Map<string, number> } | { none: string }> {
@@ -745,14 +750,14 @@ export async function shortlineWatchBoard(ctx: ServiceContext, driveFetch: boole
   const preOpen = open && phase === "pre_open";
   let breadthIdle: string | null = null;
   if (!quoteDay) breadthIdle = "交易日历没取到，不知道该看哪一天";
-  else if (preOpen) breadthIdle = "09:15 集合竞价开始后才有今天的涨跌分布";
-  else if (pull) drive(st.breadth, quoteDay, every(BREADTH_EVERY_MS), t, () => loadBreadth(ctx, quoteDay, fetch, bg));
+  else if (open && hm < "09:25") breadthIdle = "09:25 集合竞价撮合后才有今天的涨跌分布";
+  else if (pull) drive(st.breadth, quoteDay, every(BREADTH_EVERY_MS), t, () => loadBreadth(ctx, quoteDay, st.breadth.data, t, fetch, bg));
   const prevDay = open ? cal?.previous_trading_day ?? null : null;
   if (pull && quoteDay && !preOpen) {
     drive(st.trend, quoteDay, st.trend.data && st.trend.key === quoteDay ? Infinity : 120_000, t, () => loadTrend(ctx, fetch, bg));
     if (unsettled && prevDay) drive(st.minutes, prevDay, st.minutes.data && st.minutes.key === prevDay ? Infinity : 120_000, t, () => loadMinutes(ctx, prevDay, fetch, bg));
   }
-  const rawB = st.breadth.key === quoteDay && !preOpen ? st.breadth.data : null;
+  const rawB = st.breadth.key === quoteDay && !breadthIdle ? st.breadth.data : null;
   let breadth: BreadthData | null = null;
   if (rawB) {
     const trend = st.trend.key === quoteDay ? st.trend.data : null;

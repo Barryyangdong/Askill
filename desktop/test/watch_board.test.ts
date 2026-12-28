@@ -117,8 +117,8 @@ test("涨跌分布与量能面板：11 档家数、三段比例、量能四格�
     assert.match(noDist, /涨跌分布档位不全，这次不画/);
     assert.match(noDist, /此刻成交额/, "分布没有，量能照画");
 
-    const pre = text(createElement(BreadthPanel, { board: { view: boardView({ session: false, phase: "pre_open", breadth: idle("09:15 集合竞价开始后才有今天的涨跌分布") }), error: null } }));
-    assert.match(pre, /09:15 集合竞价开始后才有今天的涨跌分布/);
+    const pre = text(createElement(BreadthPanel, { board: { view: boardView({ session: false, phase: "pre_open", breadth: idle("09:25 集合竞价撮合后才有今天的涨跌分布") }), error: null } }));
+    assert.match(pre, /09:25 集合竞价撮合后才有今天的涨跌分布/);
     assert.doesNotMatch(pre, /上涨 0|0 家/);
 
     const closed = text(createElement(BreadthPanel, { board: { view: boardView({ session: false, phase: "closed",

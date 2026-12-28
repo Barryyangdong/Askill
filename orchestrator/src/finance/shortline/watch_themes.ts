@@ -45,13 +45,13 @@ import { ownThemeKline } from "./theme_kline.ts";
 import { kickUniverse, latestUniverse, readUniverse, resultOf, universeBuilding, universeError, universeFile, type RankResult, type ThemeDef, type Universe } from "./theme_universe.ts";
 import { auctionCandidates, auctionFixed, auctionMatching, auctionRebuilt, readAuction, saveAuction, BASIS_FIXED, BASIS_MATCHING, type AuctionData } from "./watch_auction.ts";
 import {
-  CLOSE_EVERY_MS, IDLE_EVERY_MS, LUNCH_EVERY_MS, block, boardLadders, closingDown, drive, shortlineWatchBoard, slot, wantSettledLadder,
+  CLOSE_EVERY_MS, IDLE_EVERY_MS, LUNCH_EVERY_MS, block, boardLadders, drive, shortlineWatchBoard, slot, wantSettledLadder,
   type BoardBlock, type BoardDeps, type BoardLadders, type LadderDay, type RankRow, type RanksData, type Slot, type WatchBoardView,
 } from "./watch_board.ts";
 import { watchConfig, type WatchConfig } from "./watch_config.ts";
 import { appendEvents, detectEvents, loadEvents, loadEventState, newEventState, saveEventState, type EventSnap, type EventState } from "./watch_events.ts";
 import { appendFrame, REPLAY_START, type ReplayBlock, type ReplayFrame, type ReplayThemeRow } from "./watch_replay.ts";
-import { myStocks, readPublicWatch, wquotesOf, type Phase, type WQuote } from "./watch.ts";
+import { closingDown, myStocks, readPublicWatch, wquotesOf, type Phase, type WQuote } from "./watch.ts";
 import { dateFormat } from "../../intl_cache.ts";
 
 export const RANK_EVERY_MS = 30_000;

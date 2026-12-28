@@ -323,6 +323,48 @@ test("取不到：旧数据留着并标原因；从没取到过就只写原因�
   } finally { clean(ctx); }
 });
 
+test("涨跌分布：撮合那一下源站还回着 0、或整个是空的，成交额照样更新；同一天有过的先留着写明是几点的，没有过的写还没给出，不写 0", async () => {
+  // 线上 2026-12-28：09:15–09:25 一直写着「上涨 0、平 0、下跌 0」；09:25:43、09:31:05 两次整块空掉
+  const ctx = tmpCtx();
+  const ok = breadthEnv();
+  const amounts = ok.evidence.filter((e) => e.field === "market_turnover_amount");
+  let env: { status: string; extra: { date: string }; evidence: { record_key: string; field: string; value: number; period: string }[] } = ok;
+  const w = world({ em_market_breadth: () => env });
+  try {
+    const step = async (hms: string) => { await shortlineWatchBoardAct(ctx, { action: "poll" }, signal, w.deps(sh(hms))); await settleWatchBoard(ctx); return (await shortlineWatchBoard(ctx, false, signal, w.deps(sh(hms)))).breadth; };
+    env = { ...ok, evidence: ok.evidence.map((e) => (e.field === "market_dist_count" ? { ...e, value: 0 } : e)) };
+    const zero = await step("09:25:05");
+    assert.deepEqual([zero.data!.dist, zero.data!.dist_reason], [null, "源站还没给出今天的涨跌家数，稍后自动出现"]);
+    env = ok;
+    const got = await step("09:25:40");
+    assert.ok(got.data!.dist && got.data!.dist.total > 0);
+    assert.equal(got.data!.dist_reason, null);
+    // 开盘那一下整个是空的：分布先用上一份，成交额用新的
+    env = { ...ok, evidence: amounts.map((e) => (e.record_key === "exchange|SH" ? { ...e, value: 1900e8 } : e)) };
+    const kept = await step("09:30:45");
+    assert.deepEqual([kept.data!.dist, kept.data!.dist_reason, kept.data!.volume.amount_yuan, kept.stale], [got.data!.dist, null, 4100e8, false]);
+    assert.ok(kept.data!.notes.includes("涨跌分布最近一次没取到，先用 09:25:40 的"), kept.data!.notes.join("|"));
+    // 连着两次没有：写的还是真正取到的那一刻
+    assert.ok((await step("09:31:16")).data!.notes.includes("涨跌分布最近一次没取到，先用 09:25:40 的"));
+    env = ok;
+    assert.ok(!(await step("09:31:50")).data!.notes.some((n) => n.includes("最近一次没取到")), "取到了就不再写");
+  } finally { clean(ctx); }
+});
+
+test("涨跌分布：午休那几分钟一次的取数碰上空的，半分钟后就再取，不等满五分钟", async () => {
+  const ctx = tmpCtx();
+  const ok = breadthEnv();
+  let blank = true;
+  const w = world({ em_market_breadth: () => (blank ? { ...ok, evidence: ok.evidence.filter((e) => e.field === "market_turnover_amount") } : ok) });
+  try {
+    const step = async (hms: string) => { await shortlineWatchBoardAct(ctx, { action: "poll" }, signal, w.deps(sh(hms))); await settleWatchBoard(ctx); return w.count("em_market_breadth"); };
+    assert.equal(await step("11:40:00"), 1);
+    blank = false;
+    assert.equal(await step("11:40:31"), 2);
+    assert.equal(await step("11:43:00"), 2, "取到了，回到五分钟一次");
+  } finally { clean(ctx); }
+});
+
 const noReasons = (env: ReturnType<typeof ladderEnv>, note: string) => {
   const res = env.extra.result;
   return { ...env, status: "partial", extra: { result: { ...res, ladder: { ...res.ladder, levels: res.ladder.levels.map((lv) => ({ ...lv, stocks: lv.stocks.map((s) => ({ ...s, tags: [] })) })), reason_available: false, reason_covered: 0, reason_note: note } } } };
@@ -440,7 +482,7 @@ test("时段：开盘前不取今天的池子并写明几点有；已收盘不�
   try {
     const pre = await shortlineWatchBoardAct(ctx, { action: "poll" }, signal, w.deps(sh("09:00")));
     await settleWatchBoard(ctx);
-    assert.match(pre.breadth.reason!, /09:15 集合竞价开始后/);
+    assert.match(pre.breadth.reason!, /09:25 集合竞价撮合后/);
     assert.match(pre.themes.reason!, /09:25 集合竞价撮合后/);
     assert.match(pre.ranks.reason!, /09:15.*报价.*排名/);
     assert.equal(pre.ranks.data, null);
@@ -448,6 +490,7 @@ test("时段：开盘前不取今天的池子并写明几点有；已收盘不�
     assert.equal(pre.poll_ms, 2000, "风向标（昨日名单 + 报价）开盘前就取");
     const auction = await shortlineWatchBoardAct(ctx, { action: "poll" }, signal, w.deps(sh("09:20")));
     assert.match(auction.themes.reason!, /09:25/);
+    assert.deepEqual([auction.breadth.data, auction.breadth.reason, w.count("em_market_breadth")], [null, "09:25 集合竞价撮合后才有今天的涨跌分布", 0], "撮合前源站 23 档全回 0：不去问，也不写成 0 家涨 0 家跌");
     assert.equal(auction.session, true);
 
     await shortlineWatchBoardAct(ctx, { action: "poll" }, signal, w.deps(sh("15:30")));

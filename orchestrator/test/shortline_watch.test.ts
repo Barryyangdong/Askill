@@ -332,6 +332,59 @@ test("竞价和午休的报价不进比较(VA 同口径):午休只清价格基�
   } finally { clean(ctx); }
 });
 
+test("集合竞价和刚收盘:逐只报价十五秒就现取一次、不用存着的;竞价结果、收盘价出来下一拍就换上;午休和收盘价写齐以后才放慢", async () => {
+  // 线上 2026-12-28:竞价里一分钟一拍、还许用 5 分钟内存着的,09:25:00 定下的竞价结果 09:26:31 才上屏
+  const ctx = tmpCtx();
+  try {
+    const w = world();
+    for (const s of [...LADDER.map((x) => x.code), "300750", ...BIG.map((x) => x.code)]) w.prices[s] = { price: 10, pct: 1 };
+    const c = dial("09:20:00");
+    const asks = () => w.calls.filter((x) => x.endpoint === "tx_quotes_batch");
+    const step = async (hms: string) => {
+      const before = asks().length;
+      c.set(hms);
+      const v = await poll(ctx, w, c);
+      const got = asks().slice(before), codes = got.flatMap((x) => (x.args!.codes as string[]).map(bare));
+      return { v, focus: codes.includes("600825"), big: codes.includes("600100"), fresh: got.length > 0 && got.every((x) => (x.consistency as { mode?: string } | undefined)?.mode === "fresh") };
+    };
+    const seen = (x: Awaited<ReturnType<typeof step>>) => x.v.ladder!.rows.find((r) => r.code === "600825")!.price;
+    assert.deepEqual(await step("09:24:50").then(({ focus, big, fresh }) => [focus, big, fresh]), [true, true, true], "竞价里现取");
+    w.prices["600825"] = { price: 10.6, pct: 6, time: "20261012092503" };
+    const fixed = await step("09:25:05");
+    assert.deepEqual([fixed.focus, fixed.big, fixed.fresh, seen(fixed)], [true, false, true, 10.6], "竞价结果下一拍就换上;大票仍是三十秒一次");
+    assert.equal((await step("09:25:20")).big, true);
+    assert.equal(fixed.v.detecting, false, "竞价里照旧不判异动");
+
+    // 收盘集合竞价、收盘后头几分钟:收盘价要等撮合、源站再过一会儿才写齐
+    await step("14:59:50");
+    w.prices["600825"] = { price: 11, pct: 10, limit_up: 11, time: "20261012150001" };
+    const close = await step("15:00:06");
+    assert.deepEqual([close.focus, close.fresh, seen(close)], [true, true, 11]);
+    const late = await step("15:07:30");
+    assert.deepEqual([late.focus, late.fresh], [true, true]);
+    assert.deepEqual(await step("15:08:00").then(({ focus }) => focus), false, "收盘价齐了,回到一分钟一次");
+    const slow = await step("15:08:40");
+    assert.deepEqual([slow.focus, slow.fresh], [true, false], "这时候起可以用存着的");
+  } finally { clean(ctx); }
+});
+
+test("午休和休市日的逐只报价照旧一分钟一次、可以用存着的", async () => {
+  for (const [hms, over] of [["11:40:00", {}], ["09:20:00", { fetch_trade_calendar: calEnv(false) }], ["15:02:00", { fetch_trade_calendar: calEnv(false) }]] as const) {
+    const ctx = tmpCtx();
+    try {
+      const w = world(over);
+      for (const s of LADDER.map((x) => x.code)) w.prices[s] = { price: 10, pct: 1 };
+      const c = dial(hms);
+      await poll(ctx, w, c);
+      const first = w.calls.filter((x) => x.endpoint === "tx_quotes_batch");
+      assert.ok(first.length > 0 && first.every((x) => x.consistency === undefined), hms);
+      c.set(`${hms.slice(0, 5)}:30`);
+      await poll(ctx, w, c);
+      assert.equal(w.calls.filter((x) => x.endpoint === "tx_quotes_batch").length, first.length, `${hms} 半分钟后不重取`);
+    } finally { clean(ctx); }
+  }
+});
+
 test("今天休市:不判断、间隔 60 秒、写明休市;行情时间不是今天的行标成「不是今天」", async () => {
   const ctx = tmpCtx();
   try {
