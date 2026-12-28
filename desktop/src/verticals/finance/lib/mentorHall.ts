@@ -2,6 +2,8 @@
 import { callBackend } from './backend';
 import { storageGet, storageSet } from './storage';
 import type { JournalEntry, JournalReading } from './mentorJournal';
+/** 往后看的是哪一段：午间那篇看下午，收盘那篇看明天（和写提示词的地方共用） */
+export { aheadOf } from '../../../../../orchestrator/src/finance/mentor_slot.ts';
 
 // ── 栏目 ──
 export const HALL_TABS = [

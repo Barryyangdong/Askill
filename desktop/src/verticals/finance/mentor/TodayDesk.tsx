@@ -1,9 +1,9 @@
-// 看盘：他当天开口第一句、一行要点（态度、对上哪张或还差哪一样、盯着哪几只）、整段话、周期走到哪、盯的票、明天三种走法、手上的打法对上几张。
+// 看盘：他当天开口第一句、一行要点（态度、对上哪张或还差哪一样、盯着哪几只）、整段话、周期走到哪、盯的票、接下来三种走法、手上的打法对上几张。
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Prose } from '@/components/mentorParts';
 import { StockLink } from '@/components/StockLink';
-import { attitudeOf, fitLabel, hitText, oneStepAway, SCRIPTS, sentences } from '@/lib/mentorHall';
+import { aheadOf, attitudeOf, fitLabel, hitText, oneStepAway, SCRIPTS, sentences } from '@/lib/mentorHall';
 import { shortModeTitle, type JournalEntry } from '@/lib/mentorJournal';
 import { bare, roomHref, tableHref, worldApi, type Room } from '@/lib/mentorWorld';
 import { Link } from 'react-router-dom';
@@ -57,7 +57,7 @@ export function TodayView({ room, entry }: { room: Room; entry: JournalEntry }) 
             {idle.length > 0 && <li data-fit="不适用"><b>今天用不上</b><span>{idle.length} 张</span><p>{idle.map(m => title(m.modeId)).filter(Boolean).join('、')}</p></li>}</ul></aside>
       </div>
     </article>
-    <Section title="明天三种走法"><div className="mx-scripts">{SCRIPTS.map(s => <div key={s.key} data-tone={s.tone}><h3>{s.label}</h3><p><Prose text={body(r.plan[s.key], s.label)} ctx={ctx}/></p></div>)}</div>
+    <Section title={aheadOf(entry.slot) + '三种走法'}><div className="mx-scripts">{SCRIPTS.map(s => <div key={s.key} data-tone={s.tone}><h3>{s.label}</h3><p><Prose text={body(r.plan[s.key], s.label)} ctx={ctx}/></p></div>)}</div>
       <p className="mx-avoid"><b>不碰</b><Prose text={r.avoid} ctx={ctx}/></p></Section>
     <Footnotes unverified={entry.unverified} gaps={entry.gaps}/>
   </>;
@@ -87,7 +87,7 @@ export function TodayDesk({ room, date, onDate, roomKey }: { room: Room; date: s
       {room.dates.length > 1 && <label>翻到<select value={entry?.date ?? ''} onChange={e => onDate(e.target.value === room.dates[0] ? '' : e.target.value)}>{!entry && <option value="">选一天</option>}{room.dates.map(d => <option key={d} value={d}>{d}</option>)}</select></label>}
       <button type="button" className="mx-btn" disabled={busy} onClick={() => void write()}>{entry ? '请他再看一遍' : '请他现在看一眼'}</button></div>
     {error && <p className="mx-err" role="alert">{error}</p>}
-    {busy ? <Looking name={persona.name} steps={['先看整个盘面', '周期走到哪', '手上的打法对上几张', '挑几只票盯着', '想好明天三种走法']}/> : entry ? <TodayView room={room} entry={entry}/>
+    {busy ? <Looking name={persona.name} steps={['先看整个盘面', '周期走到哪', '手上的打法对上几张', '挑几只票盯着', '想好接下来三种走法']}/> : entry ? <TodayView room={room} entry={entry}/>
       : <p className="mx-blank">他还没看过这个盘。点「请他现在看一眼」，用你接入的 AI 按他的档案和当天公开行情写一篇。</p>}
     <RealWords room={room}/>
   </>;

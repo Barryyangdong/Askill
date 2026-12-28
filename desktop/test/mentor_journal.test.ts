@@ -1,4 +1,4 @@
-// 房间里的「看盘」：他当天开口第一句、整段话、周期走到哪、盯的票、明天三种走法、手上的打法对上几张。
+// 房间里的「看盘」：他当天开口第一句、整段话、周期走到哪、盯的票、接下来三种走法、手上的打法对上几张。
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createElement } from "react";
@@ -94,6 +94,7 @@ test("明天三种走法并列三块，和小标题重复的抬头去掉；不�
     const entry = journalEntry({ unverified: ["80"], gaps: ["龙虎榜还没公布"] });
     const view = text({ room: room(), entry }), markup = html({ room: room(), entry });
     assert.match(view, /明天三种走法 比预期强 高标继续封死就跟。 和预期一样 高标震荡，只看不动。 比预期弱 高标补跌，空仓。 不碰 后排跟风不碰。/);
+    assert.match(text({ room: room(), entry: journalEntry({ slot: "11:30" }) }), /下午三种走法 比预期强/, "午间写的那篇往后看的是下午");
     assert.deepEqual([...markup.matchAll(/<div data-tone="(\w+)"><h3>/g)].map(m => m[1]), ["up", "flat", "down"]);
     assert.match(markup, /data-unverified=""[^>]*>80<\/span>/);
     assert.match(view, /画虚线的数字没在当天资料里对上：80。 有 1 项资料这次没取到，他是在没有它们的情况下说的 龙虎榜还没公布$/);
