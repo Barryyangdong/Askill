@@ -18,6 +18,7 @@ import type { DailyBar } from "../contract/stock.ts";
 import { fetchEndpoint, safePath, ServiceError, type FetchResult, type ServiceContext } from "../../service.ts";
 import type { FetchPriority } from "../../fetch_priority.ts";
 import { refreshInBackground } from "./stale_refresh.ts";
+import { lacksToday } from "../abnormal.ts";
 import { readRawDoc } from "../candidates.ts";
 import { clockOf } from "./intraday.ts";
 import { freshEnough, settledMaxAge } from "./settle_clock.ts";
@@ -300,7 +301,8 @@ function readFactorFile(ctx: ServiceContext, outDir: string, ref: string): strin
   return fs.readFileSync(safePath(ctx, outDir, ref), "utf8");
 }
 
-async function compute(ctx: ServiceContext, req: ChartRequest, fresh: boolean, signal: AbortSignal | undefined, now: Date, priority: FetchPriority | undefined): Promise<ChartReply> {
+/** `keep` = 能不能留着给下一次用:今天那根还没拿到的不留,收盘后存下的会一直用到第二天 */
+async function compute(ctx: ServiceContext, req: ChartRequest, fresh: boolean, signal: AbortSignal | undefined, now: Date, priority: FetchPriority | undefined): Promise<{ reply: ChartReply; keep: boolean }> {
   const lane = priority ? { priority } : {};
   const root = ctx.dataRoot;
   const today = clockOf(now).day;
@@ -333,7 +335,8 @@ async function compute(ctx: ServiceContext, req: ChartRequest, fresh: boolean, s
   if (rows.some((r) => String(r.adjust ?? "") !== "none")) throw new ChartError("腾讯 K 线返回的不是不复权价，无法再按复权因子换算");
   const bars: RawBar[] = rows.map((r) => ({ date: String(r.date ?? ""), open: Number(r.open), high: Number(r.high), low: Number(r.low), close: Number(r.close),
     volume: typeof r.volume === "number" && Number.isFinite(r.volume) ? r.volume : null }));
-  const notes: string[] = [];
+  const keep = !lacksToday(env);
+  const notes: string[] = keep ? [] : ["今天这根日 K 还没出，先画到上一个交易日"];
   const units = new Set((env.evidence ?? []).filter((e) => e.field === "kline_volume").map((e) => e.unit));
   const unit = units.size === 1 ? [...units][0] : undefined;
   const volumeScale = unit === "股" ? 1 : unit === "手" ? 100 : null;
@@ -358,7 +361,7 @@ async function compute(ctx: ServiceContext, req: ChartRequest, fresh: boolean, s
     adjustLabel += "（等比，按新浪复权因子）";
     if (req.period !== "day") notes.push("周线 / 月线里含除权日的那一根，整根按该周期最后一天的因子换算，开盘价会有小偏差");
   }
-  return buildChart({ req, bars: out, volumeScale, adjusted, adjustLabel, notes, fetchedAt: typeof env.fetched_at === "string" ? env.fetched_at : null, today });
+  return { reply: buildChart({ req, bars: out, volumeScale, adjusted, adjustLabel, notes, fetchedAt: typeof env.fetched_at === "string" ? env.fetched_at : null, today }), keep };
 }
 
 const pos = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
@@ -451,8 +454,8 @@ function flightOf(ctx: ServiceContext, req: ChartRequest, fresh: boolean, now: D
   if (!flying) {
     flying = (async () => {
       try {
-        const reply = await compute(ctx, req, !!opts.fresh, undefined, now, opts.priority);
-        if (reply.ok) {
+        const { reply, keep } = await compute(ctx, req, !!opts.fresh, undefined, now, opts.priority);
+        if (reply.ok && keep) {
           try {
             writeStockCache(ctx, "kline", key, reply, now.getTime());
             if (req.period === "day" && req.adjust === "qfq") writeStockCache(ctx, "daily", key, keptOf(reply), now.getTime());

@@ -201,7 +201,7 @@ test("pyworker:排队有上限", async () => {
   const { p } = pool({ size: 1, maxQueue: 2 });
   try {
     const busy = [p.call({ op: "sleep", ms: 200 }, { timeoutMs: 5_000 })];
-    await new Promise(r => setTimeout(r, 60));   // 第一个已在执行,不占排队名额
+    await waitFor(() => p.stats.busy === 1 && p.stats.queued === 0);   // 等第一个真的在执行(不占排队名额);电脑忙时进程起得慢,死等 60 毫秒会误报
     busy.push(p.call({ op: "echo" }, { timeoutMs: 5_000 }), p.call({ op: "echo" }, { timeoutMs: 5_000 }));
     await assert.rejects(p.call({ op: "echo" }, { timeoutMs: 5_000 }), (e: unknown) => e instanceof PyWorkerError && e.code === "queue_full");
     await Promise.all(busy);

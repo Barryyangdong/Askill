@@ -60,6 +60,16 @@ export function followthrough(bars: { date: string; close: number }[], appear: s
   return bars.filter((b) => b.date >= appear && b.date <= end).map((b) => ({ date: b.date, cum_ret: roundTo((b.close / base - 1) * 100, 2) }));
 }
 
+/**
+ * 这份日 K 走到 date 了没有。没有那天那根:隔天以后才取的、或取数层核过没有成交的,是真停牌;其余是源站还没给
+ * (2026-12-28 收盘一个多小时后还有两只这样,正好都是最高标),不能拿前一天的收盘当那天的。
+ */
+export function reachOf(r: Pick<FetchResult, "envelope" | "fetched_at">, bars: { date: string }[], date: string): "yes" | "halted" | "no" {
+  if (bars.at(-1)?.date === date) return "yes";
+  const extra = (r.envelope as { extra?: { today_bar?: unknown } }).extra;
+  return extra?.today_bar === "halted" || localClock(new Date(r.fetched_at), SCHEDULE_TZ).day > date ? "halted" : "no";
+}
+
 /** (区间最高累计收益, 最新收盘距那个最高点的跌幅%),都按收盘价;不到两个点不算。 */
 export function peakDrawdown(series: Point[]): { peak: number | null; drawdown: number | null } {
   const vals = series.map((s) => s.cum_ret).filter((v) => Number.isFinite(v));
@@ -148,22 +158,33 @@ export async function shortlineWeekly(ctx: ServiceContext, query: Record<string,
   // 不设这个下限的话收盘后会一直拿它当收盘价(日 K 端点自己不写有效期,由各调用方定)
   const sinceClose = last && endSettled ? now.getTime() - beijingMs(last.date, SETTLE_HM) : 0;
   const kline = refresh ? { mode: "fresh" as const } : { mode: "prefer_cache" as const, max_age_ms: Math.max(KLINE_MAX_AGE_MS, sinceClose) };
+  const lost = new Set<string>();
   const lineage = await pool(firsts, CONCURRENCY, async ({ leader: l, day }): Promise<LineageItem> => {
     const base = { code: l.code, name: l.name, sector: l.sector, appear_date: day, boards_then: l.boards, is_current_top: current.has(l.code) };
     const none = (why: string): LineageItem => ({ ...base, cum_return_since: null, series: [], series_warning: why, peak_cum_ret: null, drawdown_from_peak: null });
     try {
       const req = { endpoint: "tx_kline", symbol: l.code, args: { start: day, end: date }, consistency: kline, signal };
-      const r = await handFetch(ctx, req, { direct: () => dayFetch(ctx, req, "kline") });
+      const reach = (x: FetchResult) => (endSettled ? reachOf(x, klineBars(ctx, x.envelope, x.out_dir), date) : "yes");
+      // 手上那份缺着最后一天的不认,重取
+      const r = await handFetch(ctx, req, { accept: (x) => !x.cached || reach(x) !== "no", direct: async () => {
+        const x = await dayFetch(ctx, req, "kline");
+        return x.cached && reach(x) === "no" ? dayFetch(ctx, { ...req, consistency: { mode: "fresh" } }, "kline") : x;
+      } });
       const pts = followthrough(klineBars(ctx, r.envelope, r.out_dir), day, date);
-      if (!pts.length) return none("后续收盘行情没取到,算不了走势");
+      if (!pts.length) { lost.add(l.code); return none("后续收盘行情没取到,算不了走势"); }
       const { peak, drawdown } = peakDrawdown(pts);
-      return { ...base, cum_return_since: pts[pts.length - 1]!.cum_ret, series: pts, series_warning: "", peak_cum_ret: peak, drawdown_from_peak: drawdown };
+      const state = reach(r), to = pts[pts.length - 1]!;
+      if (state === "no") lost.add(l.code);
+      return { ...base, cum_return_since: to.cum_ret, series: pts, peak_cum_ret: peak, drawdown_from_peak: drawdown,
+        series_warning: state === "yes" ? "" : `${date.slice(5)} ${state === "halted" ? "没有成交(停牌),走势到" : "的日 K 还没出,走势先到"} ${to.date.slice(5)}` };
     } catch (e) {
       if (signal.aborted) throw e;
       if (isFetching(e)) return none("后续走势正在取,取到就补上");
+      lost.add(l.code);
       return none(`后续收盘行情没取到(${noteOf(e)})`);
     }
   });
+  if (lost.size) gaps.push(`${lineage.filter((l) => lost.has(l.code)).map((l) => l.name).join("、")}的走势没取全`);
   if (!endSettled && last) gaps.push(`${last.date} 还没收盘,最后一天的读数和走势收盘前还会变`);
 
   return { date, days, lineage, generated_at: now.toISOString(), gaps, source: WEEKLY_SOURCE };

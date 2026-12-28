@@ -474,7 +474,7 @@ def test_every_mapper_handles_empty_frame(tmp_path, name):
 def test_ported_endpoints_stay_out_of_research_stage_plan():
     eps = [e for e in _reg()["endpoints"] if e.get("mapper_module") == "mappers_astock"]
     assert len(eps) == 34  # 2026-10-10 删掉和在用源重复的新浪研报、深交所交易日历
-    assert all(e["stages"] == {} and e["compliance"] == "cn-public" and e["module"] in ("astock_ported", "astock_defaults", "em_events") for e in eps)
+    assert all(e["stages"] == {} and e["compliance"] == "cn-public" and e["module"] in ("astock_ported", "astock_defaults", "em_events", "tx_kline") for e in eps)
 
 
 def test_dead_tdx_market_commands_stay_removed():

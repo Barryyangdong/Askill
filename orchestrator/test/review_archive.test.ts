@@ -36,6 +36,20 @@ test("数据仓:定稿的日子第一次现算、齐了就存,之后直接读;�
   assert.equal((await view(ctx, { days: "20", date: "2026-12-08" }, signal) as { n: number }).n, 4, "参数顺序不同是同一份");
 });
 
+test("数据仓:缺着最后一天却按齐了存下的近 5 天不认,重算一次、对了再存;尽力版照旧读", async () => {
+  const ctx = ctxOf(), q = { date: "2026-12-28" };
+  const week = (last: string, gaps: string[] = []) => ({ date: q.date, gaps, lineage: [{ code: "000573", series: [{ date: "2026-12-22" }, { date: last }], series_warning: "" }] });
+  let runs = 0;
+  const view = archived("shortline_weekly", async () => { runs++; return week(q.date); }, { ok: noGaps }, () => at("2026-12-29T08:00:00"));
+  writeArchive(ctx, "shortline_weekly", q, week("2026-12-25"), at("2026-12-30T08:00:00").getTime());
+  assert.deepEqual([await view(ctx, q, signal), runs], [week("2026-12-25"), 0], "没齐的尽力版:本来就会到期重算");
+  writeArchive(ctx, "shortline_weekly", q, week("2026-12-25"));
+  assert.equal(readArchive(ctx, "shortline_weekly", q), undefined);
+  assert.deepEqual([await view(ctx, q, signal), runs], [{ ...week(q.date), archive_final: true }, 1]);
+  await view(ctx, q, signal);
+  assert.equal(runs, 1, "重算好的那份照常读");
+});
+
 test("定稿标记:只有齐了、进了仓的那份才带;不齐的、盘中的、尽力版都不带", async () => {
   const ctx = ctxOf();
   let gaps: string[] = ["龙虎榜还没公布"];

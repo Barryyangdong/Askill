@@ -20,6 +20,18 @@ export function amountBehind(page: unknown, day: string): boolean {
     newestAmountDay(Array.isArray(b.envelope?.evidence) ? b.envelope.evidence as Evidence[] : [], day) !== day);
 }
 
+/**
+ * 存着的近 5 天里,龙头谱系有一只没走到那天、又没写明为什么:那天的日 K 源站还没给就存下的(2026-12-28 的两只),
+ * 累计涨跌其实是前一天的。不能再用。停牌的会写明,不算。
+ */
+export function lineageBehind(weekly: unknown): boolean {
+  const w = weekly as { date?: unknown; lineage?: { series?: { date?: unknown }[]; series_warning?: unknown }[] } | null;
+  return Array.isArray(w?.lineage) && w.lineage.some(l => {
+    const last = Array.isArray(l?.series) ? l.series.at(-1)?.date : undefined;
+    return last === undefined || last !== w.date && !l.series_warning;
+  });
+}
+
 /** A fetch timestamp establishes when a snapshot could be final, never which session its values describe. */
 export function closedReviewBlock(block: PageBlockResult, context: Record<string, unknown> | null): PageBlockResult {
   if (block.status !== "ok" && block.status !== "partial") return block;

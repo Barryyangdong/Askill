@@ -99,6 +99,24 @@ test("题材日线:没取到的写进 missing、一分钟内不反复取;盘后�
   assert.equal(calls.length, 3);
 });
 
+test("题材日线:收盘后今天那根还没拿到的不存成定稿(那就成了「那天停牌」);补上了、真停牌的照存", async () => {
+  let state = "unknown";
+  const { ctx, calls, fetch } = setup((req) => kline(req, { close_series: series(state === "filled" ? "2026-12-11" : "2026-12-10"), today_bar: state }));
+  const now = () => new Date("2026-12-11T16:00:00+08:00");
+  const load = async () => { resetBehind(); resetRefresh(); themeBars(ctx, "2026-12-11", ["sz000001"], { fetch, now }); await settle(); return themeBars(ctx, "2026-12-11", ["sz000001"], { fetch, now }); };
+  const first = await load();
+  assert.deepEqual([first.missing, first.bars, first.archive_final], [["sz000001"], {}, undefined]);
+  state = "filled";
+  const again = await load();
+  assert.deepEqual([calls.length, again.bars.sz000001!.at(-1)![0], again.archive_final], [2, "2026-12-11", true]);
+  state = "halted";
+  const off = setup((req) => kline(req, { close_series: series("2026-12-10"), today_bar: state }));
+  themeBars(off.ctx, "2026-12-11", ["sz000001"], { fetch: off.fetch, now });
+  await settle();
+  const halted = themeBars(off.ctx, "2026-12-11", ["sz000001"], { fetch: off.fetch, now });
+  assert.deepEqual([halted.bars, halted.archive_final], [{ sz000001: [] }, true], "停牌是真没有,不反复取");
+});
+
 test("题材日线视图:代码、日期不对直接拒绝", async () => {
   const { ctx } = setup(() => ({}));
   for (const q of [{ date: "2026-12-11" }, { date: "2026-12-11", codes: "../x" }, { date: "2026-12-11", codes: "sh000001,sh510300" }, { date: "bad", codes: "sh000001" }, { date: "2099-01-01", codes: "sh000001" }, { date: "2026-12-11", codes: Array.from({ length: 202 }, (_, i) => `sz${String(i).padStart(6, "0")}`).join(",") }])

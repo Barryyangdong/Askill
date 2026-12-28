@@ -28,7 +28,7 @@ import { atomicWrite, readJsonIfExists } from "../fsutil.ts";
 import type { ServiceContext } from "../service.ts";
 import { noteStaleServed, servingStale, staleAllowed } from "../snapshot.ts";
 import { redact } from "../service_redact.ts";
-import { amountBehind } from "./review_business_day.ts";
+import { amountBehind, lineageBehind } from "./review_business_day.ts";
 import { servedToday } from "./review_today.ts";
 import { clockOf } from "./shortline/intraday.ts";
 import { POOL_FINAL_HM } from "./shortline/settle_clock.ts";
@@ -137,6 +137,8 @@ function readFile(ctx: ServiceContext, id: string, query: Record<string, string>
   // 两市成交额停在前一天却当成齐的存下的盘面各屏(2026-12-24 以前)不认:近 20 个交易日由后台补数重算,更早的有人看时现取,对了再存。
   // 按内容认,不升单块版本 —— 存对了的日子、涨停池源站已经不给的日子都不用跟着作废
   if (raw && id.startsWith("page_review") && query.date && amountBehind(raw.result, query.date)) return null;
+  // 同样按内容认:谱系里有一只缺着最后一天、却按齐了存下的近 5 天
+  if (raw && id === "shortline_weekly" && raw.complete !== false && lineageBehind(raw.result)) return null;
   return raw;
 }
 

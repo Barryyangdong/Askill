@@ -93,7 +93,7 @@ print(json.dumps({"adjusted": [{kk: r[kk] for kk in ("date", "open", "high", "lo
 
 // ---------------------------------------------------------------- 取数、共用区缓存
 
-function fakeFetch(root: string, opts: { factor?: boolean; code?: string } = {}) {
+function fakeFetch(root: string, opts: { factor?: boolean; code?: string; today_bar?: string } = {}) {
   const { rows, factors } = fixture();
   const calls: string[] = [];
   const outDir = "mcp/default";
@@ -103,7 +103,7 @@ function fakeFetch(root: string, opts: { factor?: boolean; code?: string } = {})
   const fn = (async (_ctx: ServiceContext, req: { endpoint: string }) => {
     calls.push(req.endpoint);
     if (req.endpoint === "tx_kline") {
-      return { envelope: { status: "ok", fetched_at: "2026-12-09T16:00:00+08:00", evidence: [{ field: "kline_volume", unit: "手" }], extra: { raw_files: ["raw/extracted_k.json"] } }, out_dir: outDir, cached: false } as unknown as FetchResult;
+      return { envelope: { status: "ok", fetched_at: "2026-12-09T16:00:00+08:00", evidence: [{ field: "kline_volume", unit: "手" }], extra: { raw_files: ["raw/extracted_k.json"], today_bar: opts.today_bar } }, out_dir: outDir, cached: false } as unknown as FetchResult;
     }
     if (opts.factor === false) return { envelope: { status: "failed", note: "没有" }, out_dir: outDir, cached: false } as unknown as FetchResult;
     return { envelope: { status: "ok", extra: { raw_files: ["raw/sina_f.js"] } }, out_dir: outDir, cached: false } as unknown as FetchResult;
@@ -148,6 +148,24 @@ test("chartOf:算好写进共用区;盘后再问直接读,盘中过了一分钟�
     // kline 工具入口:沪深个股走这里,不起工具进程(python 是 false,起了就会失败)
     const viaTool = await financeToolRequest({ dataRoot: root, repoRoot: REPO, python: "false", name: "kline", input: { symbol: "600519", period: "day", adjust: "qfq", charts: true }, policy: "prefer", run: async () => { throw new Error("不该起工具进程"); } }) as { ok: boolean };
     assert.equal(viaTool.ok, true);
+  } finally { chartDeps.fetch = real; fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("chartOf:收盘后今天那根还没拿到的,写明画到哪天、不留着用;补上了的照常留", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "vra-chart-"));
+  const ctx: ServiceContext = { repoRoot: REPO, dataRoot: root, python: "false", node: process.execPath };
+  const real = chartDeps.fetch, req: ChartRequest = { six: "600519", exchange: "SH", period: "day", adjust: "qfq" }, now = new Date("2026-12-09T12:00:00Z");
+  try {
+    resetStockCacheMemory();
+    chartDeps.fetch = fakeFetch(root, { today_bar: "unknown" }).fn;
+    const a = await chartOf(ctx, req, { now });
+    assert.ok(a.ok && (a.result.notes as string[]).includes("今天这根日 K 还没出，先画到上一个交易日"));
+    assert.equal(readStockCache(ctx, "kline", "600519-day-qfq"), null, "收盘后存下的会一直用到第二天");
+    assert.equal(readStockCache(ctx, "daily", "600519-day-qfq"), null);
+    chartDeps.fetch = fakeFetch(root, { today_bar: "filled" }).fn;
+    const b = await chartOf(ctx, req, { now });
+    assert.ok(b.ok && !b.cached && !(b.result.notes as string[]).some((n) => n.includes("还没出")));
+    assert.ok(readStockCache(ctx, "kline", "600519-day-qfq"));
   } finally { chartDeps.fetch = real; fs.rmSync(root, { recursive: true, force: true }); }
 });
 
