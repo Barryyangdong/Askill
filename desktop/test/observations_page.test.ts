@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createElement } from "react";
 import { textOf, withRenderer } from "./helpers/render.ts";
 
 const rec = (id: string, status: string, due = "", updated_at = "1") => ({ id, kind: "criterion", created_at: "", updated_at, status, due });
@@ -11,6 +12,17 @@ test("观察条件排序：观察中的按复核日（没写日期的最后）�
     assert.deepEqual(sortPlans(rows).map((x: { id: string }) => x.id), ["e", "c", "b", "d", "a"]);
     const text = textOf(r.html(ObservationStart, { onCreate: () => {} }));
     for (const s of ["还没有观察条件", "开启盯盘后", "到期提醒复核", "新建观察条件"]) assert.ok(text.includes(s), s);
+  });
+});
+
+test("列表里写股票名和代码；名单还没到时先只写代码", async () => {
+  await withRenderer(async (r) => {
+    const { PlanCard } = await r.load("/src/verticals/finance/pages/Observations.tsx");
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const card = (more: Record<string, unknown>) => textOf(r.html(() => createElement(MemoryRouter, null, createElement(PlanCard, { ...props, ...more })), {}));
+    const props = { r: { ...rec("a", "pending"), symbol: "000001", statement: "跌破平台就不看了", type: "decision_point" }, today: "2026-12-28", hide: false, disabled: false, onSaved: () => {}, onConflict: async () => {}, onStop: async () => {} };
+    assert.match(card({ name: "平安银行" }), /^\s*平安银行\s*000001/);
+    assert.match(card({}), /^\s*000001/);
   });
 });
 

@@ -53,6 +53,22 @@ test("到期:只算待判、有类型、到期日不晚于今天(今天到期也
   assert.deepEqual(dueCriteria(rs, TODAY).map((r) => r.statement), ["证伪", "早", "今天"]);
 });
 
+test("设成收盘核验、今天盘中触达了的:15:05 以前等程序判,不叫用户判;过点还没判成、触达在早先哪天的照常列出来", () => {
+  const at = (hm: string) => new Date(`${TODAY}T${hm}:00+08:00`);
+  const hit = (day: string) => ({ quote_time: `${day.replaceAll("-", "")}100500`, value: 10 });
+  const rs = [
+    crit({ due: TODAY, statement: "等收盘", rule: { mode: "close", metric: "price", operator: "gte", value: 10 }, first_hit: hit(TODAY) }),
+    crit({ due: TODAY, statement: "等人工", rule: { mode: "manual", metric: "price", operator: "gte", value: 10 }, first_hit: hit(TODAY) }),
+    crit({ due: TODAY, statement: "没触达", rule: { mode: "close", metric: "price", operator: "gte", value: 99 } }),
+    crit({ due: "2026-10-07", statement: "昨天漏判", rule: { mode: "close", metric: "price", operator: "gte", value: 10 }, first_hit: hit("2026-10-07") }),
+  ];
+  const listed = (hm: string) => dueCriteria(rs, TODAY, at(hm)).map((r) => r.statement);
+  assert.deepEqual(listed("10:47"), ["昨天漏判", "等人工", "没触达"]);
+  assert.deepEqual(listed("15:05"), ["昨天漏判", "等收盘", "等人工", "没触达"]);
+  const counts = (hm: string) => { const [dp] = calibration(rs, TODAY, at(hm)); return [dp!.due_unjudged, dp!.upcoming]; };
+  assert.deepEqual([counts("10:47"), counts("15:05")], [[3, 1], [4, 0]]);
+});
+
 test("校准表:两类分开数,只数结果,不涉及涨跌", () => {
   const rs = [
     crit({ status: "met", due: "2026-09-01" }), crit({ status: "met", due: "2026-09-02" }), crit({ status: "broken", due: "2026-09-03" }),

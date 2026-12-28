@@ -260,13 +260,19 @@ const eventOf = (kind: WatchEvent, s: PersonalWatchSnapshot | null | undefined):
 const eventsOf = (row: WatchRecord) => (["first", "lost", "close"] as const).flatMap((kind) =>
   kind !== "close" && row.close && row[kind]?.at === row.close.at ? [] : eventOf(kind, row[kind]));
 
+/** 首次满足之后最近的一次变化：只写「首次满足、不再满足」的话，后来又满足了的那条会和此刻的状态对不上 */
+function lastChange(row: WatchRecord): { at: string; met: boolean } | null {
+  const last = (row.transitions ?? (row.lost ? [row.lost] : [])).filter(s => s.at !== row.close?.at).at(-1);
+  return last && last.at !== row.first?.at ? { at: last.at, met: last.met === true } : null;
+}
+
 export async function personalWatchSummary(ctx: ServiceContext, now = new Date(), date?: string): Promise<PersonalWatchSummary> {
   const { day: today } = clockOf(now);
   const detail = (row: WatchRecord | undefined, plan: PersonalWatchPlan) => ({
     theme_name: plan.theme_name, total: plan.codes.length, min_sealed: plan.min_sealed, min_up: plan.min_up, ...(plan.bar ? { bar: plan.bar } : {}),
     at: row?.latest.at ?? null, met: row?.latest.met ?? null, closed: !!row?.close, ...(row?.plan.stopped_at && !row.close ? { stopped: true } : {}),
     sealed: row?.latest.sealed ?? null, up: row?.latest.up ?? null,
-    first: row?.first?.at ?? null, lost: row?.lost?.at ?? null,
+    first: row?.first?.at ?? null, lost: row?.lost?.at ?? null, changed: row ? lastChange(row) : null,
     events: row ? eventsOf(row) : [],
   });
   if (date) {

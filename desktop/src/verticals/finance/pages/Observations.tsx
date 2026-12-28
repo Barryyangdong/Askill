@@ -30,6 +30,7 @@ import {
 import { DUE_PRESETS, observationDueDay } from "../lib/observationCalendar";
 import type { VerdictResult } from "../lib/verdicts";
 import { useStaleRetry } from "../lib/useStaleRetry";
+import { useStockNames } from "../lib/useStockNames";
 import { VerdictDue, VerdictReview } from "../components/ui/VerdictPanel";
 import { ObservationTrail, type ObservationCheck } from "./ObservationTrail";
 import { CalendarTargets } from "./CalendarTargets";
@@ -239,6 +240,7 @@ function ObservationPlan() {
     if (requestedId) return r.id === requestedId;
     return inRange(r) && (scope === "all" || statusOf(r) === scope);
   }));
+  const nameOf = useStockNames(visible.map((r) => String(r.symbol ?? "")));
   const empty = recordsReady && !loadError && records.length === 0 && !requestedId;
 
   const submit = async () => {
@@ -346,7 +348,7 @@ function ObservationPlan() {
         <Link className="link text-caption" to="/journal/plans">查看执行复核</Link></div>
       {loading && <div role="status" className="panel my-2 p-4"><span className="sr-only">正在读取观察条件…</span><Skeleton shape="table" rows={4} /></div>}
       {!loading && recordsReady && !loadError && !empty && !visible.length && !requestedId && <p className="my-6 text-sm text-muted-foreground">这个状态下没有观察条件。{scope !== "all" && <button type="button" className={`ml-1 ${LINK}`} onClick={() => setScope("all")}>看全部</button>}</p>}
-      {visible.length > 0 && <div className="panel divide-y divide-line">{visible.map((r) => <PlanCard key={r.id} r={r} today={today} hide={hide} check={checks[r.id]}
+      {visible.length > 0 && <div className="panel divide-y divide-line">{visible.map((r) => <PlanCard key={r.id} r={r} name={nameOf(String(r.symbol ?? ""))} today={today} hide={hide} check={checks[r.id]}
         disabled={busy || loading || !!loadError} onSaved={replaceRow} onConflict={load}
         onStop={async () => {
           if (writing.current) return;
@@ -362,8 +364,8 @@ function ObservationPlan() {
   </div>;
 }
 
-function PlanCard({ r, today, hide, check, disabled, onSaved, onConflict, onStop }: {
-  r: LedgerRecord; today: string; hide: boolean; check?: ObservationCheck;
+export function PlanCard({ r, name, today, hide, check, disabled, onSaved, onConflict, onStop }: {
+  r: LedgerRecord; /** 股票名：记录里只有代码，按浏览器里那份名单换；还没取到就只写代码 */ name?: string; today: string; hide: boolean; check?: ObservationCheck;
   disabled: boolean; onSaved: (rec: LedgerRecord) => void; onConflict: () => Promise<void>; onStop: () => Promise<void>;
 }) {
   const pending = statusOf(r) === "pending";
@@ -373,7 +375,7 @@ function PlanCard({ r, today, hide, check, disabled, onSaved, onConflict, onStop
   const debate = r.debate_source as {point:number;metric:string;threshold:string;favors:string;previous_id?:string;ev:string[]}|undefined;
   return <article id={`observation-${r.id}`} tabIndex={-1} className="break-words px-4 py-4 text-xs outline-none focus-visible:bg-layer">
     <div className="flex flex-wrap justify-between gap-2">
-      <JourneyLink className={`font-mono ${LINK}`} to={`/research?symbol=${encodeURIComponent(String(r.symbol ?? ""))}`}>{String(r.symbol ?? "未指定股票")}</JourneyLink>
+      <JourneyLink className={LINK} to={`/research?symbol=${encodeURIComponent(String(r.symbol ?? ""))}`}>{name && <span className="mr-1.5">{name}</span>}<span className="font-mono">{String(r.symbol ?? "未指定股票")}</span></JourneyLink>
       <span className={overdue ? "text-warn" : "text-3"}>{r.type === "falsifier" && !pending ? verdictLabel(r.type, r.status) : labels[statusOf(r)] ?? "待复核"}{overdue ? " · 逾期未判定" : ""}</span>
     </div>
     {sourceHref && <Link className={LINK} to={sourceHref}>返回记录来源</Link>}

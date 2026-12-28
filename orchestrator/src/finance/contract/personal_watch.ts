@@ -133,6 +133,8 @@ export interface PersonalWatchSummary {
     /** 收盘核对之前就停掉（或调整成了新的一版）：读数停在那一刻，不再更新 */
     stopped?: boolean;
     first?: string | null; lost?: string | null; version?: number;
+    /** 首次满足之后最近的一次变化：met = 再次满足，否则是不再满足。没变过是 null；收盘那一轮才变的由收盘结果来说 */
+    changed?: { at: string; met: boolean } | null;
     theme_name?: string; total?: number; min_sealed?: number; min_up?: number; bar?: PersonalWatchBar;
     sealed?: number | null; up?: number | null; events?: PersonalWatchEvent[] }[];
 }

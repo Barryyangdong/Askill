@@ -1,5 +1,5 @@
 import { fetchEndpoint, ledgerList, ledgerReplace, ledgerUpsert, ServiceError, type ServiceContext } from "../service.ts";
-import { alertNotices } from "../notify.ts";
+import { alertNotices, localClock } from "../notify.ts";
 import { wquotesOf, type WQuote } from "./shortline/watch.ts";
 import { registerView } from "../views.ts";
 import { coordination } from "../coordination.ts";
@@ -46,7 +46,7 @@ export function hitNote(rule:ObservationRule,result:ReturnType<typeof evaluateRu
   const r=result as {value:number;limit?:number;quote_time:string};
   return `条件命中：${ruleText(rule)}${r.limit===undefined?"":` ${r.limit} 元`}（${readingText(rule.metric,r.value)}，行情时间 ${hms(r.quote_time)}）；来源：腾讯行情快照。只确认该读数，不判断投资观点成立。`;
 }
-interface PendingNotice {id:string;symbol:string;statement:string;reason:string;touch?:string;close?:boolean}
+interface PendingNotice {id:string;symbol:string;/** 命中那一刻报价里的股票名;没给就只写代码 */name?:string;statement:string;reason:string;touch?:string;close?:boolean}
 type FirstHit={quote_time:string;value:number;limit?:number;original_due?:string};
 
 /** 仅接受当日收盘窗口的行情，过期行情、错过收盘均交由人工。 */
@@ -62,6 +62,15 @@ export function observationStep(rule:ObservationRule,first:Pick<FirstHit,"quote_
   if (!hit || first || time.slice(8)>="150000" && rule.mode==="close") return;
   return {stage:rule.mode==="close"||rule.mode==="manual"?"touch" as const:"once" as const, hit};
 }
+/**
+ * 设成「收盘核验」、今天盘中触达了的：15:05 以前由上面那一步拿收盘价自动判，这会儿还轮不到用户。
+ * 过了点还没判成（程序没开着、没取到收盘价）的照常算到期，请用户自己判。
+ */
+export function awaitingClose(record:Record<string,unknown>,now=new Date()):boolean {
+  const {day,hm}=localClock(now,"Asia/Shanghai");
+  const touched=String((record.first_hit as Partial<FirstHit>|undefined)?.quote_time??"").slice(0,8);
+  return (record.rule as Partial<ObservationRule>|undefined)?.mode==="close"&&record.due===day&&touched===day.replaceAll("-","")&&hm<"15:05";
+}
 async function readDoc<T>(dataRoot:string,kind:string,fallback:T):Promise<T> {
   const doc=await userStore(dataRoot).docs.get(kind,kind);
   return doc?JSON.parse(doc.body) as T:fallback;
@@ -74,7 +83,7 @@ async function deliverPending(ctx:ServiceContext,pending:PendingNotice[]) {
     if(record && (item.touch ? record.status==="pending" && record.statement===item.statement && (record.first_hit as FirstHit|undefined)?.quote_time===item.touch :
         record.verdict_note===item.reason&&["met","broken"].includes(String(record.status)))) {
       // 进收件箱,并发到自己接上的去处(微信、群机器人、系统通知);同一个编号只发一次
-      await alertNotices(ctx,[{id:`criterion-${item.id}${item.touch?`-${item.touch}`:item.close?"-close":""}`,job:"observation",job_label:"观察条件",title:`${item.symbol} · ${item.touch?"首次触达":item.close?"收盘核验":"条件命中"}`,lines:[item.statement,item.reason],link:`/observations?id=${encodeURIComponent(item.id)}`}]);
+      await alertNotices(ctx,[{id:`criterion-${item.id}${item.touch?`-${item.touch}`:item.close?"-close":""}`,job:"observation",job_label:"观察条件",title:`${item.name?`${item.name} ${item.symbol}`:item.symbol} · ${item.touch?"首次触达":item.close?"收盘核验":"条件命中"}`,lines:[item.statement,item.reason],link:`/observations?id=${encodeURIComponent(item.id)}`}]);
     }
     // An unapplied or edited verdict must not produce a stale notification.
     pending.splice(pending.indexOf(item),1);await writeDoc(ctx.dataRoot,NOTICES,pending);
@@ -116,7 +125,8 @@ export async function evaluateObservations(ctx:ServiceContext,signal:AbortSignal
       const first_hit=first??{quote_time:result.quote_time!,value:result.value!,...(result.limit!=null?{limit:result.limit}:{}),original_due:String(record.due??"")};
       // Persist delivery intent and evidence before changing the criterion. A restart can
       // retry the local notification only when the exact verdict actually committed.
-      pending.push({id:record.id,symbol:String(record.symbol),statement:String(record.statement),reason,...(touch?{touch:first_hit.quote_time}:{}),close});
+      const name=quotes.get(String(record.symbol))?.name.trim();
+      pending.push({id:record.id,symbol:String(record.symbol),...(name?{name}:{}),statement:String(record.statement),reason,...(touch?{touch:first_hit.quote_time}:{}),close});
       await writeDoc(ctx.dataRoot,NOTICES,pending);
       await userStore(ctx.dataRoot).streams.append(EVENTS,EVENTS,[JSON.stringify({at:now.toISOString(),criterion:record,result,phase:"observed"})]);
       try {

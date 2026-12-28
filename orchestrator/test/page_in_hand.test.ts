@@ -21,7 +21,7 @@ import { shortlineHistory, shortlineLimitTrend } from "../src/finance/shortline/
 import { resetIndexDays } from "../src/finance/shortline/index_days.ts";
 import { shortlineSamples } from "../src/finance/shortline/samples.ts";
 import { reviewSentimentRhythm, resetRhythmMisses } from "../src/finance/shortline/sentiment_rhythm.ts";
-import { resetRefresh } from "../src/finance/shortline/stale_refresh.ts";
+import { refreshIdle, resetRefresh } from "../src/finance/shortline/stale_refresh.ts";
 import { resetStockCacheMemory, writeStockCache } from "../src/finance/shortline/stock_cache.ts";
 import { shortlineStructure } from "../src/finance/shortline/structure.ts";
 import { shortlineWeekly } from "../src/finance/shortline/weekly.ts";
@@ -47,10 +47,10 @@ async function page<T>(view: () => Promise<T>): Promise<{ value: T; stale: boole
   const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("页面在等上游")), 4_000); });
   try { return await Promise.race([servingStale(view), late]); } finally { clearTimeout(timer); }
 }
-/** 过几秒再取:后台补完为止 */
+/** 过几秒再取:后台补完为止。先等正在补的做完再清掉「刚补过」:不等就清的话,同一份会一直重复排队,电脑一忙后面的就轮不到 */
 async function settled<T>(view: () => Promise<T>): Promise<T> {
   let last: { value: T; stale: boolean } | undefined;
-  await until(async () => { resetRefresh(); last = await page(view); return !last.stale; }, "后台补完");
+  await until(async () => { await refreshIdle(); resetRefresh(); last = await page(view); return !last.stale; }, "后台补完");
   return last!.value;
 }
 /** 交易日清单(后台常备,index_days.ts):10-09 前 25 个工作日(国庆去掉) */

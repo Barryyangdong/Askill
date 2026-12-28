@@ -46,5 +46,8 @@ export function refreshing(key: string): Promise<unknown> | undefined {
   return flying.get(key);
 }
 
+/** 测试用:等正在补的都做完(不管成没成) */
+export const refreshIdle = async (): Promise<void> => { await Promise.allSettled([...flying.values()]); };
+
 /** 测试用 */
 export function resetRefresh(): void { flying.clear(); tried.clear(); }

@@ -6,7 +6,7 @@ import { createElement } from "react";
 import { textOf, withRenderer, type Renderer } from "./helpers/render.ts";
 import {
   type Day, type Plan, type Snapshot, type Stock, type Summary, type View,
-  alertPath, auctionStage, byPct, claimOnce, dayStory, defaultMinUp, draftOpens, freshAlerts, headline, loadAlertPrefs, loadSeen, markSeen, observedPlans, pctText, railStatus, ruleText, saveAlertPrefs, saveSeen, takeAlerts,
+  alertPath, auctionStage, briefKey, byPct, claimOnce, dayStory, defaultMinUp, draftOpens, freshAlerts, headline, loadAlertPrefs, loadSeen, markSeen, observedPlans, pctText, railStatus, ruleText, saveAlertPrefs, saveSeen, takeAlerts,
   sinceFirst, spanText, statusText, stockState, stockStateText,
 } from "../src/verticals/finance/shortline/personal/model.ts";
 import { queryKeys } from "../src/verticals/finance/lib/query/keys.ts";
@@ -193,6 +193,23 @@ test("新建规则分三步，一屏一件事：先选题材（按涨停家数�
     assert.match(copy, /名单 3 只里几只涨停/);
     assert.match(copy, /按这两个数，此刻已经满足：保存后第一轮核对就会提醒你。/);
     assert.match(copy, /只涨停时提醒 保存后每个交易日都盯，直到你停掉。.* 上一步 开始盯盘$/);
+  });
+});
+
+test("盯盘、今日速览上的那一条：写首次满足和最近一次变化，后来又满足了的不会还停在「不再满足」", async () => {
+  await withRenderer(async r => {
+    const draw = await drawer(r);
+    const { PersonalStrip } = await r.load(root + "PersonalStrip.tsx");
+    const row = { name: plan.name, id: plan.id, at: point("11:20", true).at, closed: false, met: true, total: 3, min_sealed: 5, min_up: 2, sealed: 6, up: 2, first: first.at, lost: lost.at };
+    const strip = (more: object) => {
+      const client = r.queryClient();
+      client.setQueryData(briefKey(), { today: date, date, rows: [{ ...row, ...more }] });
+      return draw(PersonalStrip, {}, client);
+    };
+    assert.match(strip({ changed: { at: again.at, met: true } }), /已满足 涨停 6 家 · 名单 2 \/ 3 09:54 首次满足 11:08 再次满足 1 条规则/);
+    assert.match(strip({ met: false, changed: { at: lost.at, met: false } }), /09:54 首次满足 10:40 不再满足 1 条规则/);
+    assert.match(strip({ met: false, changed: { at: point("11:15", false).at, met: false } }), /09:54 首次满足 11:15 又不满足 1 条规则/);
+    assert.match(strip({ lost: null, changed: null }), /09:54 首次满足 1 条规则/);
   });
 });
 
