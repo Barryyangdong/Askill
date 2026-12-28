@@ -219,6 +219,10 @@ test("题材涨停面板：每栏题材名、涨停家数、跌停家数，栏�
     const merged = html(createElement(ThemeLimitsPanel, { board: { view: boardView({ themes: block({ ...THEMES, themes: [{ ...THEMES.themes[0]!, parts }, THEMES.themes[1]!] }) }), error: null }, initialCols: 5 }));
     assert.match(merged, /title="机器人 9、人形机器人 3"[^>]*>\s*涨停/, "并了几种写法的，停在家数上看得到各几只");
     assert.equal((merged.match(/class="num text-caption text-3" title=/g) ?? []).length, 1, "只有一种写法的不带");
+    // 2026-12-28 光纤 5 家：长进光子写了「特种光纤」和「光纤概念」两种，六种写法加起来是 6
+    const { partsText } = await load("/src/verticals/finance/shortline/watchBoard.ts");
+    assert.equal(partsText({ limit_up: 2, parts: [{ tag: "光纤", count: 2 }, { tag: "光纤油膏", count: 1 }] }), "光纤 2、光纤油膏 1（有的票写了两种，各算一次）");
+    assert.equal(partsText({ limit_up: 3, parts: [{ tag: "光纤", count: 2 }, { tag: "光纤油膏", count: 1 }] }), "光纤 2、光纤油膏 1");
     assert.match(five, /约每 20 秒刷新/);
     assert.equal((html(createElement(ThemeLimitsPanel, { board, initialCols: 5 })).match(/class="watch-theme-col"/g) ?? []).length, 5);
     for (const n of [3, 8] as const) assert.equal((html(createElement(ThemeLimitsPanel, { board, initialCols: n })).match(/class="watch-theme-col"/g) ?? []).length, n);

@@ -159,8 +159,15 @@ export function vaneRoleText(s: Pick<VaneStock, "roles" | "label" | "first_seal"
   return s.roles.map(r => (r === "昨日最高板" ? `最高板 ${s.label}` : r === "昨日首封最早" ? `首封最早 ${sealText(s.first_seal)}` : r.replace(/^昨日/, ""))).join(" · ");
 }
 
-/** 并了几种写法的题材，鼠标停在家数上看得到各几只：「机器人 4、人形机器人 1」 */
-export const partsText = (t: LineParts): string | undefined => t.parts?.map(p => `${p.tag} ${p.count}`).join("、");
+/**
+ * 并了几种写法的题材，鼠标停在家数上看得到各几只：「机器人 4、人形机器人 1」。
+ * 一只票写了两种的，两边各算一次：加起来会比家数多（2026-12-28 光纤 5 家，六种写法加起来是 6），这时写明。
+ */
+export function partsText(t: LineParts & { limit_up: number }): string | undefined {
+  if (!t.parts) return undefined;
+  const sum = t.parts.reduce((n, p) => n + p.count, 0);
+  return t.parts.map(p => `${p.tag} ${p.count}`).join("、") + (sum > t.limit_up ? "（有的票写了两种，各算一次）" : "");
+}
 
 // ---------------------------------------------------------------- 章节读数
 
