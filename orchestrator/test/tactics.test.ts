@@ -1200,6 +1200,8 @@ test("面板补到当天后接着取当天的龙虎榜、分钟线（不做股�
   await tacticsPanelIdle(); await tacticsSideIdle();
   assert.deepEqual(calls, [["daily"]]);
   assert.equal((await tacticsView(ctx)).side.post!.day, "2026-12-07");
+  // 服务器上这一趟要 5 到 6 分钟：等的时长要够它做完，不然每天第一次都记成失败
+  assert.ok(tacticsLimits.postWaitMs >= 8 * 60_000);
 }));
 
 test("口径升级（DERIVE_VERSION 变了）不新旧混算：17:30 面板只下载不派生、不算失败、不取当天旁路数据，写明今晚 21:00 补上；21:00 在重活名额里先整条重算，再补当天", async () => withRoot(async (ctx, root) => {

@@ -28,12 +28,6 @@ export const INCOMPLETE_LINE = 0.3;
 export const COOLDOWNS_HOUR = 4;
 export const FALLBACK_HOURS = 2;
 
-interface Line { all?: number; /** 只用在 09 点那个小时(开盘前后常态就高) */ open?: number }
-/** 常态比默认线高的来源,单独定线。值是比例 */
-const OWN_LINES: Record<string, { broken?: Line; incomplete?: Line }> = {
-  // 09 点常态最高 24%(开盘前腾讯还没有当天的分时,去问东财 push2,服务器连不上);真断的两天 32%、36%
-  eastmoney: { broken: { open: 0.3 } },
-};
 /** 常态就是取不到的来源,再坏也看不出变化,不报:预测市场在国外,网站服务器上五天一次都没连上 */
 const ALWAYS_DOWN = new Set(["prediction-markets(kalshi+polymarket)"]);
 
@@ -50,21 +44,15 @@ const totalOf = (r: Counts) => r.ok + r.broken + r.incomplete;
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 const pad = (h: number) => String(h).padStart(2, "0");
 
-/** 这个来源在这个小时的线(比例) */
-export function rateLine(source: string, kind: "broken" | "incomplete", hour: number): number {
-  const own = OWN_LINES[source]?.[kind];
-  return (hour === 9 ? own?.open : undefined) ?? own?.all ?? (kind === "broken" ? BROKEN_LINE : INCOMPLETE_LINE);
-}
-
 /** 到了 hm 这个时刻,这个小时过半了没有(09 点从 09:15 算起);看往日给 "24:00",都过了 */
 export const settledHour = (hour: number, hm: string): boolean => Number(hm.slice(0, 2)) > hour || hm.slice(3) >= (hour === 9 ? "40" : "30");
 
 /** 一个小时的故障率过没过线;过了返回那条线。settled = false:这个小时还没过半,只看坏得多的 */
-export function rateBreach(source: string, kind: "broken" | "incomplete", hour: number, r: Counts, settled = true): number | null {
+export function rateBreach(source: string, kind: "broken" | "incomplete", r: Counts, settled = true): number | null {
   if (ALWAYS_DOWN.has(source)) return null;
   const n = r[kind], total = totalOf(r);
   if (!total) return null;
-  const line = rateLine(source, kind, hour), few = Math.max(line, FEW_RATE);
+  const line = kind === "broken" ? BROKEN_LINE : INCOMPLETE_LINE, few = Math.max(line, FEW_RATE);
   if (n >= MANY && n / total >= line) return line;
   if (settled && n >= FEW && n / total >= few) return few;
   return null;
@@ -112,7 +100,7 @@ export function sourceAlarms(rows: readonly SourceHourRow[], day: string, hm: st
       for (const kind of ["broken", "incomplete"] as const) {
         const hit = new Map<number, string>();
         for (const [h, r] of m) {
-          const line = rateBreach(source, kind, h, r, settledHour(h, hm));
+          const line = rateBreach(source, kind, r, settledHour(h, hm));
           if (line !== null) hit.set(h, `${kind === "broken" ? "坏了" : "内容不全"} ${r[kind]} 次，占 ${pct(r[kind] / totalOf(r))}（报警线 ${pct(line)}）`);
         }
         // 这个小时才取了几次,还看不出好了没有

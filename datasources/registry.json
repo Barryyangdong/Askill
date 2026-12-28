@@ -5117,6 +5117,7 @@
         "parts": 3
       },
       "cache_max_age_sec": 30,
+      "backup_only": true,
       "endpoint_label": "push2his trends2/get、kline/get;push2 fflow/kline/get",
       "notes": "返回形状与 tx_board_series 相同,个股分时另带东财自己算的均价 avg(f58);累计成交量一律是手。只有 push2 这一路(转发接口没有序列)。个股分时 2026-12-16 开发机连上 push2his 和腾讯逐分钟比过:价、昨收、均价对得上;分钟主力净流入两家口径不同(差 1%–15%),不能互相候补。"
     },

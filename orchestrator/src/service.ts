@@ -301,6 +301,9 @@ export function assistantEndpointList(ctx: ServiceContext, filter: { q?: string;
   return { matched: scored.length, endpoints: picked, ...(scored.length > picked.length ? { note: `匹配 ${scored.length} 个，只给了最相关的 ${picked.length} 个；换更具体的关键词。` } : {}) };
 }
 
+/** 按小时的统计记在哪个来源名下;只当候补的端点不记(registry.ts 的 backup_only),返回空串 */
+const hourSourceOf = (ep: EndpointDef): string => (ep.backup_only ? "" : ep.source ?? "");
+
 export function endpointDef(ctx: ServiceContext, id: unknown): EndpointDef {
   const sid = String(id ?? "");
   const reg = loadRegistry(ctx.repoRoot);
@@ -474,12 +477,12 @@ async function fetchEndpointCore(
       // 真去取了、没取到(进程起不来、超时、输出坏了):按小时记一次。取消的不记(没取完不说明来源怎样)
       if (!controller.signal.aborted) {
         if (e && typeof e === "object") notedFailures.add(e);
-        recordSourceHour(ctx.dataRoot, ep.source ?? "", "", fetchErrorOutcome(e));
+        recordSourceHour(ctx.dataRoot, hourSourceOf(ep), "", fetchErrorOutcome(e));
       }
       throw e;
     }
     // 每次真取数记一次(同一份查询并发进来只真取一次,也只记一次;后台补的过期快照同样记)
-    noteFetched(ctx.dataRoot, ep.source, envelope);
+    noteFetched(ctx.dataRoot, hourSourceOf(ep), envelope);
     noteRawWritten(ctx, session, envelope);
     const result: FetchResult = { envelope, exit_code: p.status, out_dir: rel(ctx, outDir), duration_ms: dur, stderr_tail: redact(p.stderr || "", 300), cached: false, fetched_at: nowIso() };
     // 🔴 只有"真取到了"才写快照。判据取信封自己的 status 与证据条数 ——
@@ -2998,7 +3001,7 @@ export async function fetchEndpoint(ctx: ServiceContext, req: Parameters<typeof 
       recordSource(ctx.dataRoot, String(req.endpoint).slice(0, 80), { outcome, ms: Date.now() - started, fault: error instanceof Error ? error.message : "" });
       if (!(error && typeof error === "object" && notedFailures.has(error))) {
         let source = "";
-        try { source = endpointDef(ctx, req.endpoint).source ?? ""; } catch { /* 端点名都不对:没有来源可记 */ }
+        try { source = hourSourceOf(endpointDef(ctx, req.endpoint)); } catch { /* 端点名都不对:没有来源可记 */ }
         if (source) recordSourceHour(ctx.dataRoot, source, "", outcome);
       }
     }

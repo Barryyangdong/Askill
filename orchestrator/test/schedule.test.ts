@@ -30,6 +30,7 @@ test("收盘后的时间表:16:05 的旁路数据回补撤掉;16:45 只取题材
   const { PANEL_JOB_LIMIT_MS, tacticsLimits } = await import("../src/finance/tactics.ts");
   assert.equal(panel.timeoutMs, PANEL_JOB_LIMIT_MS);
   assert.ok(tacticsLimits.preWaitMs < PANEL_JOB_LIMIT_MS - 5 * 60_000, "等完快照还给面板留够时间");
+  assert.ok(tacticsLimits.postWaitMs < PANEL_JOB_LIMIT_MS - 5 * 60_000, "等当天的龙虎榜、分钟线补完,也不超过任务的时限");
   // 说明文字按新做法写
   assert.match(pre.description, /交易日历.*题材成分.*今天名下.*只联网取数,不派生面板、不起重活/);
   assert.match(panel.description, /16:45 取好的今天题材成分快照\(没取成就先再取一次、等它取完\).*只算增量.*口径升级,今晚 21:00 整条重算后补上今天/);

@@ -158,6 +158,11 @@ export const tacticsLimits = {
    * 等到取完再补面板，不靠 10 分钟后重试 —— 那样 17:45 的模式账本会被拖到 18:00 以后
    */
   preWaitMs: 600_000,
+  /**
+   * 面板补到当天以后，接着补当天的龙虎榜、分钟线、股本那一趟，等它多久。这一趟要 5 到 6 分钟：原来只等 4 分钟（jobWaitMs），
+   * 每个交易日 17:30 第一次都记成失败，十分钟后重试才算成
+   */
+  postWaitMs: 600_000,
   /** 夜里补记模拟账本时，另一趟旁路回补正在跑就等它做完：隔多久看一次、最多等多久（测试里调小） */
   nightBooksWaitMs: 15_000, nightBooksMs: 3 * 3600_000,
   pythonOutputMiB: 64, singleTacticOutputMiB: 96,
@@ -2030,7 +2035,7 @@ export async function tacticsPanelJob(j: Pick<JobContext, "ctx" | "signal"> & { 
     // 试够次数仍没有就算了，21:00 的夜间补齐会再补
     if (j.day && out.last && out.last < j.day) throw new Error(`今天（${j.day}）的盘后包还没发布，面板只到 ${out.last}`);
     if (!out.last) return { messages: [], note: [pre.note, out.note].filter(Boolean).join("；") };
-    const side = await sideAfterPanel(j.ctx, out.last, Math.max(5_000, Math.min(tacticsLimits.jobWaitMs, PANEL_JOB_TIMEOUT_MS - (Date.now() - began))), j.signal);
+    const side = await sideAfterPanel(j.ctx, out.last, Math.max(5_000, Math.min(tacticsLimits.postWaitMs, PANEL_JOB_TIMEOUT_MS - (Date.now() - began))), j.signal);
     if (!side.done) throw new Error(`${out.note}；${side.reason}`);
     // 面板换了版本:把战法页要的指标目录、面板状态按新版本备好,打开时不用再起 Python
     try { await warmTacticsCatalog(j.ctx, j.signal); } catch { /* 没备上就等页面打开时再问 */ }

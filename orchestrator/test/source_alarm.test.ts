@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { rateLine, settledHour, sourceAlarms } from "../src/finance/source_alarm.ts";
+import { settledHour, sourceAlarms } from "../src/finance/source_alarm.ts";
 import { sourceAlarmsToday } from "../src/finance/source_overview.ts";
 import { recordSourceHour, type SourceHourRow } from "../src/source_health.ts";
 import { rememberCalendar, resetCalendarCache } from "../src/finance/shortline/calendar_cache.ts";
@@ -21,7 +21,7 @@ test("真断过的小时报:东财 12-17 / 12-18 的 09 点(32%、36%)、涨停�
   assert.deepEqual(brief([row(9, "eastmoney", "", 38, 24, 12)]), [["broken", "eastmoney", "", "09", "09", false]]);
   assert.deepEqual(brief([row(9, "eastmoney", "", 43, 26, 4)]), [["broken", "eastmoney", "", "09", "09", false]]);
   assert.deepEqual(brief([row(9, "eastmoney+ths+calc", "", 19, 29)]), [["broken", "eastmoney+ths+calc", "", "09", "09", false]]);
-  assert.equal(run([row(9, "eastmoney", "", 43, 26, 4)])[0]!.text, "eastmoney：09 点坏了 26 次，占 36%（报警线 30%）");
+  assert.equal(run([row(9, "eastmoney", "", 43, 26, 4)])[0]!.text, "eastmoney：09 点坏了 26 次，占 36%（报警线 10%）");
 });
 
 test("没断的日子里最高的那几个小时不报", () => {
@@ -34,8 +34,8 @@ test("没断的日子里最高的那几个小时不报", () => {
   ]), []);
 });
 
-test("09 点单独的线只用在 09 点;没单独定的用默认", () => {
-  assert.deepEqual([rateLine("eastmoney", "broken", 9), rateLine("eastmoney", "broken", 10), rateLine("tencent", "incomplete", 9), rateLine("x", "broken", 9)], [0.3, 0.1, 0.3, 0.1]);
+test("09 点和别的小时同一条线(原来东财 09 点单独定 30%:那时候把只当候补、连不上的那一路也算了进来)", () => {
+  assert.deepEqual(brief([row(9, "eastmoney", "", 80, 20)]), [["broken", "eastmoney", "", "09", "09", false]]);
   assert.deepEqual(brief([row(10, "eastmoney", "", 80, 20)]), [["broken", "eastmoney", "", "10", "10", false]]);
 });
 
