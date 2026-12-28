@@ -20,7 +20,6 @@ import { ledgerList, ledgerSnapshot, ServiceError, type ServiceContext } from ".
 import { quoteNames } from "./events.ts";
 import { agedNote, handFetch, isFetching } from "./hand_fetch.ts";
 import { heldFromLedger, MY_STOCK_KINDS } from "./holdings.ts";
-import { awaitingClose } from "./observation_rules.ts";
 import { SCHEDULE_TZ, pool, quoteCodeOf } from "./schedule.ts";
 
 export type CriterionType = "decision_point" | "falsifier";
@@ -127,6 +126,17 @@ export function sinceDay(r: LedgerRecord, due: string): string {
   const d = new Date(`${due}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() - 30);
   return d.toISOString().slice(0, 10);
+}
+
+/**
+ * 设成「收盘核验」、今天盘中触达了的:15:05 以前由程序拿收盘价自动判(observation_rules.ts 的 observationStep),这会儿还轮不到用户。
+ * 过了点还没判成(程序没开着、没取到收盘价)的照常算到期,请用户自己判。
+ * 写在这里、不从 observation_rules.ts 引:那边连着盯盘那一串模块,schedule.ts 又引着这里,会绕成循环引用。
+ */
+function awaitingClose(r: LedgerRecord, now: Date): boolean {
+  const { day, hm } = localClock(now, SCHEDULE_TZ);
+  const touched = str((r.first_hit as { quote_time?: unknown } | undefined)?.quote_time).slice(0, 8);
+  return (r.rule as { mode?: unknown } | undefined)?.mode === "close" && r.due === day && touched === day.replaceAll("-", "") && hm < "15:05";
 }
 
 /** 到期没判的判据(含今天到期),到期早的在前。今天触达、等收盘自动核验的还不算 */

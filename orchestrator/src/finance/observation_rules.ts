@@ -1,5 +1,5 @@
 import { fetchEndpoint, ledgerList, ledgerReplace, ledgerUpsert, ServiceError, type ServiceContext } from "../service.ts";
-import { alertNotices, localClock } from "../notify.ts";
+import { alertNotices } from "../notify.ts";
 import { wquotesOf, type WQuote } from "./shortline/watch.ts";
 import { registerView } from "../views.ts";
 import { coordination } from "../coordination.ts";
@@ -61,15 +61,6 @@ export function observationStep(rule:ObservationRule,first:Pick<FirstHit,"quote_
   }
   if (!hit || first || time.slice(8)>="150000" && rule.mode==="close") return;
   return {stage:rule.mode==="close"||rule.mode==="manual"?"touch" as const:"once" as const, hit};
-}
-/**
- * 设成「收盘核验」、今天盘中触达了的：15:05 以前由上面那一步拿收盘价自动判，这会儿还轮不到用户。
- * 过了点还没判成（程序没开着、没取到收盘价）的照常算到期，请用户自己判。
- */
-export function awaitingClose(record:Record<string,unknown>,now=new Date()):boolean {
-  const {day,hm}=localClock(now,"Asia/Shanghai");
-  const touched=String((record.first_hit as Partial<FirstHit>|undefined)?.quote_time??"").slice(0,8);
-  return (record.rule as Partial<ObservationRule>|undefined)?.mode==="close"&&record.due===day&&touched===day.replaceAll("-","")&&hm<"15:05";
 }
 async function readDoc<T>(dataRoot:string,kind:string,fallback:T):Promise<T> {
   const doc=await userStore(dataRoot).docs.get(kind,kind);
