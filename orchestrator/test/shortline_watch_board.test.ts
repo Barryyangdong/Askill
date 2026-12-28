@@ -521,6 +521,17 @@ const noReasons = (env: ReturnType<typeof ladderEnv>, note: string) => {
 };
 const boardsOf = (d: { levels: LadderLevelIn[] } | null) => d?.levels.flatMap((lv) => lv.stocks.map((s) => [s.code, s.boards])) ?? null;
 
+test("今天的天梯算不算定稿，看它是几点取的：收盘后到 17:00 之间取的不算，17:00 以后取的才算", async () => {
+  const ctx = tmpCtx();
+  const w = world({ cn_shortline_board_ladder: (r: { args?: Record<string, unknown> }) => ladderEnv(String(r.args!.date), r.args!.date === DAY ? LEVELS : PREV_LEVELS, true) });
+  try {
+    const at = async (hms: string) => { await shortlineWatchBoardAct(ctx, { action: "poll" }, signal, w.deps(sh(hms))); await settleWatchBoard(ctx); const d = boardLadders(ctx).today!; return [d.settled, d.final]; };
+    assert.deepEqual(await at("15:07:00"), [true, false]);
+    assert.deepEqual(await at("16:58:00"), [true, false]);
+    assert.deepEqual(await at("17:09:00"), [true, true]);
+  } finally { clean(ctx); }
+});
+
 test("开盘头十分钟同花顺还没写涨停原因：今天的板数照给，题材涨停写明还没写；写出来就补上；后来断一次先用之前取到的", async () => {
   const ctx = tmpCtx();
   let mode: "unwritten" | "ok" | "broken" = "unwritten";

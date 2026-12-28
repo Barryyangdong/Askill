@@ -20,6 +20,7 @@ import { ServiceError, fetchEndpoint, type FetchResult, type ServiceContext } fr
 import type { CalendarFacts } from "../session.ts";
 import { failedNote, pool, rowsOf } from "../schedule.ts";
 import { cnQuoteCode } from "../market_symbol.ts";
+import { finalFrom } from "./dossier_days.ts";
 import { roundTo } from "./history.ts";
 import { clockOf, fetchTodayCalendar } from "./intraday.ts";
 import { marketQuotes, marketScanMeta, tickMarket, type MarketQuote } from "./market_scan.ts";
@@ -441,7 +442,9 @@ export interface Slot<T> { key: string; data: T | null; reason: string | null; a
 export const slot = <T>(): Slot<T> => ({ key: "", data: null, reason: null, at: 0, okAt: null, inflight: null });
 
 interface RawBreadth { date: string; dist: Distribution | null; /** 分布是几点取到的（毫秒） */ distAt: number; /** 最近一次没给出分布的原因；这时 dist 是同一天上一份，没有过就是 null */ missing: string | null; amount: number | null; bj: number | null; notes: string[] }
-export interface LadderDay { date: string; prev_date: string | null; settled: boolean; levels: LadderLevelIn[]; total: number; covered: number; note: string; reasonOk: boolean }
+export interface LadderDay { date: string; prev_date: string | null; settled: boolean; levels: LadderLevelIn[]; total: number; covered: number; note: string; reasonOk: boolean;
+  /** 涨停池定稿(17:00)以后取的。settled 只说这一场收完了:收盘到定稿之间,上游还在改池子 */
+  final?: boolean }
 interface VaneRaw { sample: string; quoteDay: string; picks: VanePick[]; quotes: Map<string, WQuote>; notes: string[] }
 
 interface State {
@@ -687,13 +690,14 @@ const noReasonText = (day: LadderDay): string => (REASON_UNWRITTEN.test(day.note
   ? "同花顺还没写今天的涨停原因，一般 9:40 前后有第一批，写出来自动补上。" : "涨停原因这次没取到，过一会儿自动再取。");
 
 /** 涨停原因是另一家源站(同花顺)写的:开盘后约十分钟才有第一批,偶尔也取不到。只影响按原因分的题材,板数和首封时间照给 */
-async function loadThemes(ctx: ServiceContext, st: State, date: string, fetch: Fetch, signal: AbortSignal): Promise<{ data: { day: LadderDay; prevTags: Map<string, string[]> | null }; again: boolean } | { none: string }> {
+async function loadThemes(ctx: ServiceContext, st: State, date: string, fetch: Fetch, now: () => number, signal: AbortSignal): Promise<{ data: { day: LadderDay; prevTags: Map<string, string[]> | null }; again: boolean } | { none: string }> {
   const r = await fetch(ctx, { endpoint: "cn_shortline_board_ladder", args: { date }, signal });
   if (failed(r.envelope)) throw new Error(failedNote(r.envelope) || `${date} 的涨停池没取到`);
   const got = ladderOf(r.envelope);
   if (typeof got === "string") throw new Error(got);
   if (got.date !== date) return { none: `源站给的是 ${got.date || "别的日子"} 的涨停池，不是 ${date} 的，先不用` };
-  const day = withKnownTags(got, st.themes.key === date ? st.themes.data?.day ?? null : null);
+  const final = got.settled && (r.fetched_at ? Date.parse(r.fetched_at) : now()) >= finalFrom(ctx.dataRoot, "ladder", date);
+  const day = { ...withKnownTags(got, st.themes.key === date ? st.themes.data?.day ?? null : null), final };
   let prevTags: Map<string, string[]> | null = null;
   if (day.prev_date) {
     const prev = await settledLadder(ctx, st, day.prev_date, fetch, signal).catch(() => "");
@@ -868,7 +872,7 @@ export async function shortlineWatchBoard(ctx: ServiceContext, driveFetch: boole
   let themesIdle: string | null = null;
   if (!quoteDay) themesIdle = "交易日历没取到，不知道该看哪一天";
   else if (open && hm < "09:25") themesIdle = "09:25 集合竞价撮合后才有今天的涨停池";
-  else if (pull) drive(st.themes, quoteDay, every(THEMES_EVERY_MS), t, () => loadThemes(ctx, st, quoteDay, fetch, bg));
+  else if (pull) drive(st.themes, quoteDay, every(THEMES_EVERY_MS), t, () => loadThemes(ctx, st, quoteDay, fetch, t, bg));
   const rawT = st.themes.key === quoteDay && !themesIdle ? st.themes.data : null;
   // 前几个交易日的天梯在后台补，不拦着面板；头一次启动时让盯盘自己要的先取完
   if (pull && rawT && !st.lineFill) st.lineFill = afterFirstFeed(ctx.dataRoot).then(() => fillLineDays(ctx, st, rawT.day.prev_date, LINE_DAYS, fetch, bg)).finally(() => { st.lineFill = null; });

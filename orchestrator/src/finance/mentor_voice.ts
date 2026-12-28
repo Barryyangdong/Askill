@@ -113,9 +113,21 @@ export function voiceFaults(text: string): string[] {
 /** 只有越线的话才不能放行；套话重写一次还在就照存 */
 export const crossedLine = overLine;
 
+/**
+ * 资料里带小数的数,少写几位也算对上:8.3444 写成 8.34,11346.11 写成 11346,14954.97 写成 14954 或 14955。
+ * 2026-12-22 到 12-28 标出来的三位以上的数,多半是这么来的。剩不到三位的不算(26.7 写成 26):太容易和资料里别的数撞上。
+ */
+function shortened(raw: string): string[] {
+  const [whole, part = ""] = raw.split("."), out: string[] = [];
+  for (let k = part.length - 1; k >= 0; k--) {
+    const cut = k ? `${whole}.${part.slice(0, k)}` : whole!;
+    if (cut.replace(".", "").replace(/^0+/, "").length >= 3) out.push(cut, Number(raw).toFixed(k));
+  }
+  return out;
+}
 /** 成稿里的数字逐个到资料里找；找不到的、重写后还说反了的列出来给读者看，不删稿。日期、序号这类不算 */
 export function unverifiedNumbers(text: string, source: string): string[] {
-  const known = new Set((source.match(/\d+(?:\.\d+)?/g) ?? []).map(n => String(Number(n))));
+  const known = new Set((source.match(/\d+(?:\.\d+)?/g) ?? []).flatMap(n => [n, ...shortened(n)]).map(n => String(Number(n))));
   const out = new Set<string>(numberSlips(text).flatMap(s => s.numbers.map(n => n.replace(/^[-+]/, ""))));
   for (const m of text.matchAll(/(?<![\d.A-Za-z])\d+(?:\.\d+)?(?![\dA-Za-z])/g)) {
     const n = String(Number(m[0]));

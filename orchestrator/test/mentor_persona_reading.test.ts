@@ -3,7 +3,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { readMentorPersona } from "../src/finance/mentor_persona.ts";
 import { buildPersonaReadingPrompt, checkPersonaReading, type PersonaReadingInput } from "../src/finance/mentor_persona_reading.ts";
-import { aheadOf } from "../src/finance/mentor_slot.ts";
+import { aheadOf, datedWords } from "../src/finance/mentor_slot.ts";
 import { unverifiedNumbers } from "../src/finance/mentor_voice.ts";
 
 const persona = readMentorPersona(fileURLToPath(new URL("../../", import.meta.url)), "tuixue")!;
@@ -45,6 +45,21 @@ test("有前几天的手记时，手记和预案进提示词，并要求先对�
   assert.match(noon, /先对账/);
   assert.doesNotMatch(noon, /reviewHit/, "盘中那篇今天还没走完，不问走的是哪一套");
   assert.match(noon, /、review。$/);
+});
+
+test("旧手记里的今天、昨天、明天换成日期再给他看：不会把那天的「昨天」抄成今天的；预案和读数的名字不动", () => {
+  // 12-25 是周五：昨天 12-24，明天是下个交易日 12-28；12-28 是周一：昨天是 12-25
+  const cases: [string, string, string][] = [
+    ["2026-12-25", "人形机器人昨天19只首板今天0只续上，明天先看竞价。", "人形机器人12月24日19只首板12月25日0只续上，12月28日先看竞价。"],
+    ["2026-12-28", "昨天4只今天只续1只，前天那批没了，今晚想清楚，明早再说。", "12月25日4只12月28日只续1只，12月24日那批没了，12月28日晚上想清楚，12月29日早上再说。"],
+    ["2026-12-25", "昨日涨停中位数-2.1%，昨天涨停的票没肉；昨日10天6板的国光电器跌停。", "昨日涨停中位数-2.1%，昨天涨停的票没肉；12月24日10天6板的国光电器跌停。"],
+    ["2026-12-25", "下周一看天融信。说明天融信最硬，目前天梯断了，如今天融信独活，今天国际没动，今天天融信开板。", "12月28日看天融信。说明天融信最硬，目前天梯断了，如今天融信独活，今天国际没动，12月25日天融信开板。"],
+    ["2026-12-31", "明天不看，今日收工。", "1月4日不看，12月31日收工。"],
+  ];
+  for (const [day, text, want] of cases) assert.equal(datedWords(text, day), want);
+  const plan = { ...good().plan, worse: "昨天的板成片杀，今天那批跟着走" };
+  const { context } = buildPersonaReadingPrompt({ ...input, date: "2026-12-28", earlier: [{ date: "2026-12-25", journal: "人形机器人昨天19只首板。", plan }] });
+  assert.match(context, /2026-12-25：人形机器人12月24日19只首板。｜当时的预案：[^\n]*不及 昨天的板成片杀，今天那批跟着走/);
 });
 
 test("收盘后写的那篇往后看下一个交易日：第二天开市写明天，周五和节前写下周一，长假前写下个交易日", () => {
@@ -92,6 +107,10 @@ test("成稿里的数字逐个核对：资料里有的放行，没有的列出�
   assert.deepEqual(checked.unverified.sort(), ["8731", "9.11"]);
   assert.ok(checked.reading.journal.includes("8731 只"));
   assert.deepEqual(unverifiedNumbers("就两三只能看，13.10% 的炸板率", "炸板率 13.1%"), []);
+  // 资料里带小数的，少写几位算对上：四舍五入、直接去掉后面几位都行；写错一位、剩不到三位的照旧列出来
+  const source = "成交额 11346.11 亿元，20 日均值 14954.97 亿元，昨日连板 8.3444%，炸板率 26.7%";
+  assert.deepEqual(unverifiedNumbers("量能 11346 亿元对均量 14954 亿元、约 14955 亿元，连板 8.34%", source), []);
+  assert.deepEqual(unverifiedNumbers("均值 14994.97 亿元，26 日铺到 8 只", source).sort(), ["14994.97", "26", "8"]);
 });
 
 test("档案里没有的周期阶段拒绝；对不上档案的模式卡由程序丢掉，一张都不剩才拒绝", () => {

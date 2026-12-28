@@ -19,6 +19,7 @@ import { readJsonDoc,updateJsonDoc } from "./mentor_store.ts";
 import { limitStreak,stockFactsFor,stockFactsText,type StockFacts,type StockFactsDeps } from "./mentor_stock_facts.ts";
 export { limitStreak };
 import { aiOnce,onceName } from "./mentor_once.ts";
+import { datedWords } from "./mentor_slot.ts";
 import { parseJson,speak,styleRules,unverifiedNumbers } from "./mentor_voice.ts";
 
 const say = z.string().trim().min(2).max(300);
@@ -101,8 +102,13 @@ export async function recentJournal(ctx: ServiceContext, mentorId: string, asOf:
   return date ? (await versionsOf(ctx, mentorId, date)).at(-1) : undefined;
 }
 /** 聊天用：只要手记正文 */
-export const recentJournalText = async (ctx: ServiceContext, mentorId: string, asOf: string): Promise<string> => journalText(await recentJournal(ctx, mentorId, asOf));
-export const journalText = (last: JournalEntry | undefined): string => last ? `＝＝ 你 ${last.date} 的手记 ＝＝\n${last.reading.journal}\n不碰：${last.reading.avoid}` : "";
+export const recentJournalText = async (ctx: ServiceContext, mentorId: string, asOf: string): Promise<string> => journalText(await recentJournal(ctx, mentorId, asOf), asOf);
+/** asOf 是眼下看的那一天:手记是更早写的,里面的「今天」「昨天」先换成日期 */
+export const journalText = (last: JournalEntry | undefined, asOf: string): string => {
+  if (!last) return "";
+  const text = `${last.reading.journal}\n不碰：${last.reading.avoid}`;
+  return `＝＝ 你 ${last.date} 的手记 ＝＝\n${last.date < asOf ? datedWords(text, last.date) : text}`;
+};
 export const stanceOf = (persona: MentorPersona, last: JournalEntry | undefined): TakeStance | undefined =>
   last?.reading.line ? { date: last.date, slot: last.slot, attitude: attitudeOf(last.reading, defendModes(persona)), line: last.reading.line } : undefined;
 
@@ -157,7 +163,7 @@ const pending = new Map<string, Promise<StockTakeEntry>>();
 async function generate(ctx: ServiceContext, mentorId: string, persona: MentorPersona, symbol: string, question: string, llm: NonNullable<ReturnType<typeof checkLlmShape>>, deps: StockTakeDeps) {
   const facts = await stockFactsFor(ctx, symbol, deps);
   const journal = await recentJournal(ctx, mentorId, facts.date), stance = stanceOf(persona, journal);
-  const { context, message } = buildStockPrompt(persona, facts, question, journalText(journal), stance);
+  const { context, message } = buildStockPrompt(persona, facts, question, journalText(journal, facts.date), stance);
   const brain = await brainLabelOf(ctx, llm);
   const { take, unverified } = await speak(ctx, {
     llm, session: "mentor-stock", context, message, what: "看票", outputSchema: z.toJSONSchema(stockTakeSchema) as Record<string, unknown>,

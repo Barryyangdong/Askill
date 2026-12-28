@@ -3,7 +3,7 @@
 import { promptRefsWithPrefix,renderPrompt } from "../prompt_catalog.ts";
 import { z } from "zod";
 import { personaBrief,type MentorPersona } from "./mentor_persona.ts";
-import { aheadOf,isLiveSlot } from "./mentor_slot.ts";
+import { aheadOf,datedWords,isLiveSlot } from "./mentor_slot.ts";
 import { styleRules,unverifiedNumbers } from "./mentor_voice.ts";
 
 // 该写一段话的地方，模型有时交一个列表；照收，接成一段
@@ -63,7 +63,7 @@ export function buildPersonaReadingPrompt(input: PersonaReadingInput): { context
     ...(input.themeRotation ? ["", "＝＝ 题材多日演变 ＝＝", input.themeRotation] : []),
     ...(input.recentDays?.length ? ["", "＝＝ 近期每日情绪读数 ＝＝", ...input.recentDays.map(d => `${d.date}：${d.text}`)] : []),
     ...(input.earlier?.length ? ["", "＝＝ 你前几天的手记 ＝＝", ...input.earlier.map(e =>
-      `${e.date}：${e.journal}` + (e.plan ? `｜当时的预案：超预期 ${e.plan.better}；符合 ${e.plan.asExpected}；不及 ${e.plan.worse}` : ""))] : []),
+      `${e.date}：${datedWords(e.journal, e.date)}` + (e.plan ? `｜当时的预案：超预期 ${e.plan.better}；符合 ${e.plan.asExpected}；不及 ${e.plan.worse}` : ""))] : []),
   ].join("\n");
   // 「走的是哪一套」只在收盘那篇里问：盘中那篇今天还没走完
   const settle = input.slot === "收盘" && !!input.earlier?.some(e => e.plan);

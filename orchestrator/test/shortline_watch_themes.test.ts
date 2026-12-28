@@ -383,11 +383,19 @@ test("收盘竞价才封回的连板股：涨停池还没补上它时，按上�
     const run = (hms: string, ladder: LadderDay) => shortlineWatchThemes(ctx, true, {}, signal, deps({ hms, phase: "closed", completed: `${DAY}T07:06:00.000Z`, themed, ladder, history }));
     await run("15:07", LADDER);
     assert.deepEqual(read(), [false, [1, 0, 2, 10, null], [1, 0, 1, 10, null], [1, 0, 1, 10, null], [1, 0, 3, 10, "094000"]]);
-    await run("16:30", LADDER);
-    assert.equal(read()[0], false, "没定稿前不反复写");
-    const late = { ...LADDER, settled: true, total: 4, levels: [...LADDER.levels, { boards: 2, stocks: [lstock("600002", 2, "150000")] }] };
+    // 收盘了(settled)还不算定稿:15:05 到 17:00 之间上游还在改池子
+    await run("16:30", { ...LADDER, settled: true });
+    assert.equal(read()[0], false, "没定稿前不反复写，也不标成定稿");
+    const late = { ...LADDER, settled: true, final: true, total: 4, levels: [...LADDER.levels, { boards: 2, stocks: [lstock("600002", 2, "150000")] }] };
     await run("17:05", late);
     assert.deepEqual(read(), [true, [1, 0, 2, 10, "150000"], [1, 0, 1, 10, null], [1, 0, 1, 10, null], [1, 0, 3, 10, "094000"]]);
+    // 家数一只没变，只是到了定稿时刻：同一轮扫描也要重记一遍，标成定稿
+    fs.writeFileSync(dayFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(dayFile, "utf8")), final: false }));
+    resetWatchThemes();
+    await run("16:40", { ...late, final: false });
+    assert.equal(read()[0], false);
+    await run("17:12", late);
+    assert.equal(read()[0], true);
   } finally { clean(ctx); }
 });
 
@@ -395,7 +403,7 @@ test("收盘后：记一份当天的涨跌停记录供以后回算；名单过�
   const ctx = tmpCtx();
   const calls: string[] = [];
   try {
-    const closed = { hms: "15:30", phase: "closed" as Phase, completed: `${DAY}T07:06:00.000Z`, ladder: { ...LADDER, settled: true }, calls };
+    const closed = { hms: "15:30", phase: "closed" as Phase, completed: `${DAY}T07:06:00.000Z`, ladder: { ...LADDER, settled: true, final: true }, calls };
     const dayFile = path.join(ctx.dataRoot, "shortline", "theme-days", `${DAY}.json`);
     // 14:59 开扫、15:00 以后才扫完的那一轮,里面还是收盘集合竞价撮合之前的价:不拿它记收盘
     const v0 = await shortlineWatchThemes(ctx, true, {}, signal, deps({ ...closed, completed: `${DAY}T07:00:20.000Z`, from: `${DAY}T06:59:40.000Z` }));
