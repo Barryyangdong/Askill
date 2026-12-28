@@ -336,8 +336,8 @@ test("当日账本：记到哪天写明是交易日（北京时间），几点�
     };
     const html = await router(r, createElement(ModeBook, { book, day: null, onDate: noop, onRefresh: noop }));
     const t = textOf(html);
-    assert.match(t, /账本记到 2026-12-03 （交易日，北京时间） · \d\d-\d\d \d\d:\d\d （UTC[+-]?[\d:]*） 更新（这台电脑的时区）/);
-    assert.match(t, /规则改到 v2，账本从开始记账日重算。 \d\d-\d\d \d\d:\d\d （UTC[+-]?[\d:]*）/);
+    assert.match(t, /账本记到 2026-12-03 （交易日，北京时间） · (?:\d{4}-)?\d\d-\d\d \d\d:\d\d （UTC[+-]?[\d:]*） 更新（这台电脑的时区）/);
+    assert.match(t, /规则改到 v2，账本从开始记账日重算。 (?:\d{4}-)?\d\d-\d\d \d\d:\d\d （UTC[+-]?[\d:]*）/);
     assert.match(html, /<time dateTime="2026-12-03T09:00:12\.000Z" title="[^"]*这台电脑的时区）"/);
   });
 });
