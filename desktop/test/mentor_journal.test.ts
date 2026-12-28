@@ -34,12 +34,12 @@ test("整段话按两三句一拍断开，一拍不超过 64 个字；常用打�
   });
 });
 
-test("看盘结果：开口一句、一行要点（态度、在等什么、盯着哪几只）、整段话、昨天说的；周期走到哪并写这时候他怎么做；打法对上几张、差什么；用不上的折成一行；防守的打法标出来", async () => {
+test("看盘结果：开口一句、一行要点（态度、在等什么、盯着哪几只）、整段话、上次说的；周期走到哪并写这时候他怎么做；打法对上几张、差什么；用不上的折成一行；防守的打法标出来", async () => {
   await withRenderer(async r => {
     const { html, text } = await mount(r, "TodayView");
     const props = { room: room(), entry: journalEntry() };
     const view = text(props), markup = html(props);
-    assert.match(view, /^今天这盘，高标还在。 今天这盘，高标还在。 对不上 最近的 龙头接力还差 2 样 盯着 样本甲 样本乙 先说结论。今天涨停 80 家。最高 6 板还在。 昨天说的 昨天说等分歧，今天等到了。/, "最有用的几样提到最上面，不用翻到首屏以下；标了差一步、实际差两样的照实写");
+    assert.match(view, /^今天这盘，高标还在。 今天这盘，高标还在。 对不上 最近的 龙头接力还差 2 样 盯着 样本甲 样本乙 先说结论。今天涨停 80 家。最高 6 板还在。 上次说的 昨天说等分歧，今天等到了。/, "最有用的几样提到最上面，不用翻到首屏以下；标了差一步、实际差两样的照实写");
     const one = text({ ...props, entry: journalEntry({ reading: reading({ modes: [{ modeId: "m1", fit: "差一步", have: ["有 6 板高标。"], lack: ["明天要换手，"] }] }) }) });
     assert.match(one, /^今天这盘，高标还在。 今天这盘，高标还在。 还差一步 在等 明天要换手 盯着 样本甲 样本乙/, "真的只差一样才写还差一步，并说在等什么");
     assert.match(one, /龙头接力 差一步 差：明天要换手。/);
@@ -54,8 +54,8 @@ test("看盘结果：开口一句、一行要点（态度、在等什么、盯�
     assert.match(readyMore, /龙头接力 条件齐 主线明确。 冰点低吸 条件齐 还要看：明天看承接。/, "条件齐的卡上不写「差」：有已满足的就写已满足的，只有明天要看的就叫「还要看」");
     assert.doesNotMatch(readyMore, /条件齐 差：/);
     const hit = text({ ...props, entry: journalEntry({ reading: reading({ reviewHit: "worse" }) }) });
-    assert.match(hit, /昨天说的 走的是「比预期弱」那套 昨天说等分歧，今天等到了。/, "他交代了走的是哪一套就标在「昨天说的」后面");
-    assert.match(text({ ...props, entry: journalEntry({ reading: reading({ reviewHit: "none" }) }) }), /昨天说的 三套预案都没对上 昨天说等分歧/);
+    assert.match(hit, /上次说的 走的是「比预期弱」那套 昨天说等分歧，今天等到了。/, "他交代了走的是哪一套就标在「上次说的」后面");
+    assert.match(text({ ...props, entry: journalEntry({ reading: reading({ reviewHit: "none" }) }) }), /上次说的 三套预案都没对上 昨天说等分歧/);
     assert.doesNotMatch(view, /那套 昨天说等分歧|都没对上/, "早先的手记没有这一项就不标");
     assert.match(ready, /^今天这盘，高标还在。 今天这盘，高标还在。 打法对上了 对上 龙头接力 盯着/);
     assert.doesNotMatch(ready, /今天用不上/);

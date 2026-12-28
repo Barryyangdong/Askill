@@ -3,6 +3,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { readMentorPersona } from "../src/finance/mentor_persona.ts";
 import { buildPersonaReadingPrompt, checkPersonaReading, type PersonaReadingInput } from "../src/finance/mentor_persona_reading.ts";
+import { aheadOf } from "../src/finance/mentor_slot.ts";
 import { unverifiedNumbers } from "../src/finance/mentor_voice.ts";
 
 const persona = readMentorPersona(fileURLToPath(new URL("../../", import.meta.url)), "tuixue")!;
@@ -44,6 +45,16 @@ test("有前几天的手记时，手记和预案进提示词，并要求先对�
   assert.match(noon, /先对账/);
   assert.doesNotMatch(noon, /reviewHit/, "盘中那篇今天还没走完，不问走的是哪一套");
   assert.match(noon, /、review。$/);
+});
+
+test("收盘后写的那篇往后看下一个交易日：第二天开市写明天，周五和节前写下周一，长假前写下个交易日", () => {
+  const cases: [string, string][] = [["2026-12-28", "明天"], ["2026-12-25", "下周一"], ["2026-12-31", "下周一"], ["2027-02-04", "下个交易日"], ["2027-09-14", "下个交易日"], ["2029-03-02", "明天"]];
+  for (const [day, want] of cases) for (const slot of ["收盘", "补采收盘", "15:00"]) assert.equal(aheadOf(slot, day), want, `${day} ${slot}`);
+  assert.deepEqual(["09:25", "10:00", "11:30", "14:00"].map(slot => aheadOf(slot, "2026-12-25")), ["今天接下来", "今天接下来", "下午", "尾盘"], "盘中那篇不看是周几");
+  const friday = buildPersonaReadingPrompt({ ...input, date: "2026-12-25", stocks: ["全筑股份 603030｜5 板"] }).message;
+  assert.match(friday, /明天不开市，往后看的是下周一[^]*给下周一写三种剧本/);
+  assert.equal(friday.replace("明天不开市", "").replace("不写明天", "").includes("明天"), false, "除了叮嘱那一句，不再出现「明天」");
+  assert.doesNotMatch(buildPersonaReadingPrompt(input).message, /不开市/, "第二天照常开市的不多这一句");
 });
 
 test("盘中写的那篇往后看的是今天剩下的：午间说下午，不说明天；收盘那篇才给明天写", () => {

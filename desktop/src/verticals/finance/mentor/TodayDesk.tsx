@@ -47,7 +47,7 @@ export function TodayView({ room, entry }: { room: Room; entry: JournalEntry }) 
           : far ? <span><b>最近的</b>{title(far.modeId)}还差 {far.lack.length} 样</span> : null}
         {r.watch.length > 0 && <span><b>盯着</b>{r.watch.map(w => codes[w.stock] ? <Link key={w.stock} to={roomHref(p.id, 'stock', { symbol: codes[w.stock]! })} title={`请${p.name}细看这只票`}>{w.stock}</Link> : <i key={w.stock}>{w.stock}</i>)}</span>}</div>
       <div className="mx-today-cols">
-        <div className="mx-today-main"><div className="mx-prose">{beats(r.journal).map((b, i) => <p key={i}><Prose text={b} ctx={ctx}/></p>)}{r.review && <p className="mx-review"><b>昨天说的</b>{r.reviewHit && <i data-hit={r.reviewHit}>{hitText(r.reviewHit)}</i>}<Prose text={r.review} ctx={ctx}/></p>}</div>
+        <div className="mx-today-main"><div className="mx-prose">{beats(r.journal).map((b, i) => <p key={i}><Prose text={b} ctx={ctx}/></p>)}{r.review && <p className="mx-review"><b>上次说的</b>{r.reviewHit && <i data-hit={r.reviewHit}>{hitText(r.reviewHit)}</i>}<Prose text={r.review} ctx={ctx}/></p>}</div>
     {r.watch.length > 0 && <Section title="他盯着的票"><div className="mx-watch">{r.watch.map(w => <article key={w.stock}>
       <header>{codes[w.stock] ? <StockLink code={codes[w.stock]!} name={w.stock} meta={{ name: w.stock, date: entry.date }}/> : <b>{w.stock}</b>}
         {codes[w.stock] && <span><Link to={roomHref(p.id, 'stock', { symbol: codes[w.stock]! })} className="mx-more">请他细看</Link><Link to={tableHref(codes[w.stock]!)} className="mx-more">大家怎么看</Link></span>}</header>
@@ -57,7 +57,7 @@ export function TodayView({ room, entry }: { room: Room; entry: JournalEntry }) 
             {idle.length > 0 && <li data-fit="不适用"><b>今天用不上</b><span>{idle.length} 张</span><p>{idle.map(m => title(m.modeId)).filter(Boolean).join('、')}</p></li>}</ul></aside>
       </div>
     </article>
-    <Section title={aheadOf(entry.slot) + '三种走法'}><div className="mx-scripts">{SCRIPTS.map(s => <div key={s.key} data-tone={s.tone}><h3>{s.label}</h3><p><Prose text={body(r.plan[s.key], s.label)} ctx={ctx}/></p></div>)}</div>
+    <Section title={aheadOf(entry.slot, entry.date) + '三种走法'}><div className="mx-scripts">{SCRIPTS.map(s => <div key={s.key} data-tone={s.tone}><h3>{s.label}</h3><p><Prose text={body(r.plan[s.key], s.label)} ctx={ctx}/></p></div>)}</div>
       <p className="mx-avoid"><b>不碰</b><Prose text={r.avoid} ctx={ctx}/></p></Section>
     <Footnotes unverified={entry.unverified} gaps={entry.gaps}/>
   </>;

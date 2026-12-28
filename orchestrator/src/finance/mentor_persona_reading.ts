@@ -67,11 +67,12 @@ export function buildPersonaReadingPrompt(input: PersonaReadingInput): { context
   ].join("\n");
   // 「走的是哪一套」只在收盘那篇里问：盘中那篇今天还没走完
   const settle = input.slot === "收盘" && !!input.earlier?.some(e => e.plan);
-  // 盘中写的往后看的是今天剩下的，收盘后写的才是明天
-  const ahead = aheadOf(input.slot), live = isLiveSlot(input.slot), noon = input.slot === "11:30";
+  // 盘中写的往后看的是今天剩下的，收盘后写的是下一个交易日
+  const ahead = aheadOf(input.slot, input.date), live = isLiveSlot(input.slot), noon = input.slot === "11:30";
   const message = renderPrompt("finance.persona.reading", {
     name: persona.name, style: styleRules(persona), ahead,
-    now_note: live ? renderPrompt("finance.persona.live-note", { moment: noon ? "午休，今天只走完了上午" : `盘中 ${input.slot}，今天还没走完`, ahead }) : "",
+    now_note: live ? renderPrompt("finance.persona.live-note", { moment: noon ? "午休，今天只走完了上午" : `盘中 ${input.slot}，今天还没走完`, ahead })
+      : ahead === "明天" ? "" : renderPrompt("finance.persona.break-note", { ahead }),
     moment: live ? noon ? "午休时" : "盯着盘" : "收盘后", span: live ? noon ? "上午这个盘" : "到这会儿的盘" : "今天这个盘", post: live ? "说盘" : "写复盘",
     review_note: renderPrompt(input.earlier?.length ? "finance.persona.review-due" : "finance.persona.review-none") + (settle ? renderPrompt("finance.persona.review-hit") : ""),
     stocks_block: input.stocks?.length ? "\n" + renderPrompt("finance.persona.stocks", { ahead }) : "",

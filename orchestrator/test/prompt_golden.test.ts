@@ -147,6 +147,7 @@ function cases(): Record<string, string> {
     ...base, stocks: ["全筑股份 5 板"], earlier: [{ date: "2026-11-27", journal: "旧手记", plan: { better: "强", asExpected: "平", worse: "弱" } }],
   }).message;
   out["fin.persona.noon"] = buildPersonaReadingPrompt({ ...base, slot: "11:30", stocks: ["全筑股份 5 板"], earlier: [{ date: "2026-11-27", journal: "旧手记" }] }).message;
+  out["fin.persona.friday"] = buildPersonaReadingPrompt({ ...base, date: "2026-12-25", stocks: ["全筑股份 5 板"] }).message;
   // 看票、聊天、开口规矩(游资二代)
   const facts: StockFacts = {
     symbol: "600000", name: "样例股份", date: "2026-11-30", slot: "收盘", asOf: "2026-11-30T08:00:00.000Z",
