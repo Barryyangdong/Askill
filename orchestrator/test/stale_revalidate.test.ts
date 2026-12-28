@@ -217,6 +217,25 @@ test("HTTP:视图和 /fetch 用了过期快照时,结果上标 stale: true(页�
   }
 });
 
+test("往日的标准行业分类:那天收盘以后存的一直能用,隔几天再打开不去现取;收盘前存的不算", async () => {
+  // 隔了日子的旧份一律不顶。没写定稿时刻的话,存过一天就得现取,打开的人干等十几秒
+  setStaleServePolicy(staleWithinWindow);
+  resetRevalidation();
+  const { ctx, calls, age } = setup();
+  try {
+    const args = { day: "2026-03-02" };
+    await fetchEndpoint(ctx, { endpoint: "cn_review_industry_members", args });
+    age("cn_review_industry_members", args, "2026-03-04T21:50:00+08:00");
+    const kept = await servingStale(() => fetchEndpoint(ctx, { endpoint: "cn_review_industry_members", args }));
+    assert.equal(kept.stale, false);
+    assert.equal(value(kept.value), 1);
+    assert.equal(calls().length, 1, "没有再去取");
+    age("cn_review_industry_members", args, "2026-03-02T14:00:00+08:00");
+    await servingStale(() => fetchEndpoint(ctx, { endpoint: "cn_review_industry_members", args }));
+    assert.equal(calls().length, 2, "那天收盘前存的照旧现取");
+  } finally { setStaleServePolicy(null); }
+});
+
 test("那天定稿以后取的、没取全的:隔了几天打开也先给这份,后台再补;定稿前取的不行", async () => {
   // 垂类规则一律不认(隔了日子),仍然能顶,靠的是「定稿后取的」这一条
   setStaleServePolicy(() => false);

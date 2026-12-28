@@ -370,6 +370,7 @@
     },
     {
       "id": "cn_review_industry_members",
+      "cache_settles_at": "15:00+08:00",
       "cache_max_age_sec": 86400,
       "title": "复盘日沪深 A 股证监会行业成分",
       "market": ["CN"],
