@@ -1,6 +1,6 @@
 /**
  * 盯盘取数的「先后候补」：同一个量按 腾讯 → 东财（数据页转发、push2，各接口自己排先后）→ 新浪（有的才排）的顺序取，哪个能取到用哪个；
- * 并记下每个源、每个接口最近一次的成败和原因。失败的源进冷却（COOLDOWN_MS 之后再试一次），不每次请求都去撞一遍 502。
+ * 并记下每个源、每个接口最近一次的成败和原因。失败的源进冷却（先歇 FIRST_COOLDOWN_MS，再试还坏才歇 COOLDOWN_MS），不每次请求都去撞一遍 502。
  *
  * - 题材分类只有一套（腾讯名单 + 东财按名称补充，见 theme_em_supplement.ts）；候补只发生在「同一个量」上，题材代码不跟着源变。
  * - 不同源同一个量的口径不一样（例：主力净额的大小单阈值），由调用方写进返回的 basis；这里只管顺序、冷却和记录。
@@ -8,7 +8,8 @@
  *   冷却判断也读它 —— 一个进程撞到 502，另一个进程也跟着歇。`scripts/doctor` 和盯盘「数据与口径」读的都是这份。
  * - 只是观测与调度：记录写不进去不影响取数本身。
  * - 结果分四类（见 Core 的 source_health.ts）：ok 取到；broken 坏了（进冷却）；incomplete 内容不全（记失败、不进冷却 —— 来源是通的）；
- *   not_available 数据还没有、bad_params 参数不对（都不算失败，状态不变）。每一次都按小时记进 Core 的统计。
+ *   not_available 数据还没有、bad_params 参数不对（都不算失败，状态不变）。每一次都按小时记进 Core 的统计；
+ *   坏了的按「阵」记：冷却还没到点又报来的坏，是歇之前就发出去的那几个请求，和前一个算同一次（sameSpell）。
  * - 取数层 / 工具报来的来源尝试（信封 extra.source_attempts、工具输出的 source_attempts）经 noteAttempts 记进这里。
  * - 演练（../source_drill.ts）关掉的来源：cooling() 当它暂时不可用，不去请求；演练造成的失败不记。
  */
@@ -34,6 +35,12 @@ export const IFACE_LABEL: Record<Iface, string> = {
 export const isSourceId = (x: string): x is SourceId => Object.prototype.hasOwnProperty.call(SOURCE_LABEL, x);
 export const isIface = (x: string): x is Iface => Object.prototype.hasOwnProperty.call(IFACE_LABEL, x);
 export const COOLDOWN_MS = 5 * 60_000;
+/**
+ * 第一次坏先歇这么久再试，歇完还坏才歇 COOLDOWN_MS。源站高峰时常常只断几十秒：2026-12-28 东财涨停池 09:30:24 起断了一分钟左右，
+ * 按「坏一次就歇 5 分钟」，网站用候补用到 09:35:59，开盘头五分钟「今日涨停」最多少数 4 只。
+ * 取数层自己数冷却的那一处（sources/limit_pools.py）是同一条规则、同两个数。
+ */
+export const FIRST_COOLDOWN_MS = 60_000;
 
 // ---------------------------------------------------------------- 原因：给人看的中文
 
@@ -196,18 +203,32 @@ function save(dataRoot: string, s: Store, nowMs: number, force = false): void {
   } catch { /* 观测写不进去不影响取数 */ }
 }
 
+/** 上一次坏了歇到几点；上一次取到了、内容不全、没记过 = null */
+const restUntil = (r: SourceRecord | null | undefined): number | null => (r && !r.ok && r.cool_until ? Date.parse(r.cool_until) : null);
+
+/** 这一次的坏和前一次是不是同一阵：冷却还没到点又报来一次，是歇之前就发出去的，不算又坏一次 */
+const sameSpell = (prev: SourceRecord | null | undefined, nowMs: number): boolean => (restUntil(prev) ?? 0) > nowMs;
+
+/** 这一次坏了歇多久：头一回 1 分钟；歇完再试还坏 5 分钟；同一阵里跟着断的，照这一阵的 */
+function restMs(prev: SourceRecord | null | undefined, nowMs: number): number {
+  const until = restUntil(prev);
+  if (until === null) return FIRST_COOLDOWN_MS;
+  return until > nowMs ? until - Date.parse(prev!.at) : COOLDOWN_MS;
+}
+
 /**
- * 记一次结果，并按小时记进 Core 的统计。ok 清掉冷却；broken 记失败、进冷却（COOLDOWN_MS）；incomplete 记失败、不进冷却；
+ * 记一次结果，并按小时记进 Core 的统计。ok 清掉冷却；broken 记失败、进冷却（歇多久见 restMs）；incomplete 记失败、不进冷却；
  * not_available / bad_params 不算失败，状态不变（返回原来那条）。原因带演练标记的失败（演练关掉的来源）什么都不记。
  * 状态翻转时立刻落盘，否则至多 10 秒落一次。
  */
 export function recordSource(dataRoot: string, source: SourceId, iface: Iface, outcome: SourceOutcome, reason: string | null = null, nowMs = Date.now()): SourceRecord | null {
-  if ((outcome === "broken" || outcome === "incomplete") && reason?.includes(DRILL_MARK)) return merged(storeOf(dataRoot)).get(keyOf(source, iface)) ?? null;
-  recordSourceHour(dataRoot, source, iface, outcome, new Date(nowMs));
+  const prev = merged(storeOf(dataRoot)).get(keyOf(source, iface)) ?? null;
+  if ((outcome === "broken" || outcome === "incomplete") && reason?.includes(DRILL_MARK)) return prev;
+  if (outcome !== "broken" || !sameSpell(prev, nowMs)) recordSourceHour(dataRoot, source, iface, outcome, new Date(nowMs));
   return updateRecord(dataRoot, source, iface, outcome, reason, nowMs);
 }
 
-/** 只改来源状态，不记按小时的统计（来源尝试的那份 Core 已经记过） */
+/** 只改来源状态，不记按小时的统计（来源尝试的那份由 Core 记） */
 function updateRecord(dataRoot: string, source: SourceId, iface: Iface, outcome: SourceOutcome, reason: string | null, nowMs: number): SourceRecord | null {
   const s = storeOf(dataRoot);
   const prev = merged(s).get(keyOf(source, iface));
@@ -217,8 +238,8 @@ function updateRecord(dataRoot: string, source: SourceId, iface: Iface, outcome:
   if (!ok && reason && humanReason(reason) !== reason) logRaw(dataRoot, source, iface, reason, nowMs);
   const rec: SourceRecord = ok
     ? { source, iface, ok: true, at, reason: null, fails: 0, last_ok_at: at, cool_until: null, fallback_to: null }
-    : { source, iface, ok: false, at, reason: humanReason(reason) ?? (outcome === "incomplete" ? "内容不全" : "原因不明"), fails: (prev && !prev.ok ? prev.fails : 0) + 1, last_ok_at: prev?.last_ok_at ?? null,
-      cool_until: outcome === "broken" ? new Date(nowMs + COOLDOWN_MS).toISOString() : null, fallback_to: null, fault: outcome === "incomplete" ? "incomplete" : "broken" };
+    : { source, iface, ok: false, at, reason: humanReason(reason) ?? (outcome === "incomplete" ? "内容不全" : "原因不明"), fails: (prev && !prev.ok ? prev.fails : 0) + (outcome === "broken" && sameSpell(prev, nowMs) ? 0 : 1), last_ok_at: prev?.last_ok_at ?? null,
+      cool_until: outcome === "broken" ? new Date(nowMs + restMs(prev, nowMs)).toISOString() : null, fallback_to: null, fault: outcome === "incomplete" ? "incomplete" : "broken" };
   s.mem.set(keyOf(source, iface), rec);
   s.dirty = true;
   save(dataRoot, s, nowMs, !prev || prev.ok !== ok);
@@ -226,12 +247,14 @@ function updateRecord(dataRoot: string, source: SourceId, iface: Iface, outcome:
 }
 
 /**
- * 取数层 / 工具报来的来源尝试（Core 的 source_health.ts 转来，按小时的统计 Core 已经记过）记进这里的来源状态：
+ * 取数层 / 工具报来的来源尝试（Core 的 source_health.ts 转来，按小时的统计由 Core 记）记进这里的来源状态：
  * ok 记成功，同一接口排在它前面没取到的（坏了、内容不全、冷却中、演练关掉）补上「已改用它」；broken 记失败并进冷却；
  * incomplete 记失败、不进冷却；not_available / bad_params 不算失败、cooling / disabled 没去取，状态都不变。编号不认识的只留在按小时的统计里。
+ * 返回同一阵里跟着断的那几条，Core 不再另算一次。
  */
-export function noteAttempts(dataRoot: string, attempts: readonly SourceAttempt[], now: Date = new Date()): void {
+export function noteAttempts(dataRoot: string, attempts: readonly SourceAttempt[], now: Date = new Date()): SourceAttempt[] {
   const nowMs = now.getTime();
+  const same: SourceAttempt[] = [];
   const before = new Map<Iface, SourceId[]>();
   const push = (iface: Iface, s: SourceId) => { const a = before.get(iface) ?? []; if (!a.includes(s)) a.push(s); before.set(iface, a); };
   for (const a of attempts) {
@@ -241,10 +264,14 @@ export function noteAttempts(dataRoot: string, attempts: readonly SourceAttempt[
       updateRecord(dataRoot, source, iface, "ok", null, nowMs);
       for (const f of before.get(iface) ?? []) if (f !== source) noteFallback(dataRoot, f, iface, source, nowMs);
     } else if (a.outcome === "broken" || a.outcome === "incomplete") {
-      if (!a.note.includes(DRILL_MARK)) updateRecord(dataRoot, source, iface, a.outcome, a.note || null, nowMs);
+      if (!a.note.includes(DRILL_MARK)) {
+        if (a.outcome === "broken" && sameSpell(merged(storeOf(dataRoot)).get(keyOf(source, iface)), nowMs)) same.push(a);
+        updateRecord(dataRoot, source, iface, a.outcome, a.note || null, nowMs);
+      }
       push(iface, source);
     } else if (a.outcome === "cooling" || a.outcome === "disabled") push(iface, source);
   }
+  return same;
 }
 
 /** 失败的源后来由谁顶上：只改还在失败状态的那条 */

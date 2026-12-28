@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { rateLine, sourceAlarms } from "../src/finance/source_alarm.ts";
+import { rateLine, settledHour, sourceAlarms } from "../src/finance/source_alarm.ts";
 import { sourceAlarmsToday } from "../src/finance/source_overview.ts";
 import { recordSourceHour, type SourceHourRow } from "../src/source_health.ts";
 import { rememberCalendar, resetCalendarCache } from "../src/finance/shortline/calendar_cache.ts";
@@ -17,10 +17,10 @@ const label = (s: string, i: string) => (i ? `${s}·${i}` : s);
 const run = (rows: SourceHourRow[], hm = "24:00") => sourceAlarms(rows, DAY, hm, label);
 const brief = (rows: SourceHourRow[], hm?: string) => run(rows, hm).map((a) => [a.kind, a.source, a.iface, a.since, a.hour, a.active]);
 
-test("真断过的小时报:东财 12-17 / 12-18 的 09 点(32%、36%)、涨停池两家同时取不到的 12-18 09 点(35%)", () => {
+test("真断过的小时报:东财 12-17 / 12-18 的 09 点(32%、36%)、涨停池两家同时取不到的 12-18 09 点", () => {
   assert.deepEqual(brief([row(9, "eastmoney", "", 38, 24, 12)]), [["broken", "eastmoney", "", "09", "09", false]]);
   assert.deepEqual(brief([row(9, "eastmoney", "", 43, 26, 4)]), [["broken", "eastmoney", "", "09", "09", false]]);
-  assert.deepEqual(brief([row(9, "eastmoney+ths+calc", "", 19, 29, 35)]), [["broken", "eastmoney+ths+calc", "", "09", "09", false]]);
+  assert.deepEqual(brief([row(9, "eastmoney+ths+calc", "", 19, 29)]), [["broken", "eastmoney+ths+calc", "", "09", "09", false]]);
   assert.equal(run([row(9, "eastmoney", "", 43, 26, 4)])[0]!.text, "eastmoney：09 点坏了 26 次，占 36%（报警线 30%）");
 });
 
@@ -28,7 +28,6 @@ test("没断的日子里最高的那几个小时不报", () => {
   assert.deepEqual(brief([
     row(9, "eastmoney", "", 42, 13), row(10, "eastmoney", "", 74, 15, 1),   // 24%、17%(不到 20 次)
     row(9, "tencent", "", 4312, 0, 544), row(11, "eastmoney+calc", "", 120, 8),  // 11%、6%
-    row(9, "eastmoney+ths+calc", "", 33, 1, 35),                               // 09 点原因还没写完:51%
     row(12, "sina", "", 6, 1), row(9, "prediction-markets(kalshi+polymarket)", "", 0, 7),
     row(9, "em_push2", "kline", 0, 13), row(10, "em_push2", "kline", 0, 13),    // 候补自己坏了
     row(9, "em_push2ex", "limit_pools", 577, 2), row(9, "ths", "limit_pools", 11, 2),
@@ -46,8 +45,18 @@ test("取得少的来源:至少坏 5 次、占一半以上才报", () => {
   assert.deepEqual(brief([row(9, "baostock", "", 5, 5)]), [["broken", "baostock", "", "09", "09", false]]);
 });
 
-test("主用的冷却次数:一小时 3 次就报;连着两个小时都坏过又都用了候补也报;只坏一小时、没候补顶上的一次不报", () => {
-  assert.deepEqual(brief([row(10, "em_push2ex", "limit_pools", 400, 3)]), [["cooldown", "em_push2ex", "limit_pools", "10", "10", false]]);
+test("这个小时还没过半:次数少的先不看(12-24、12-25、12-28 每天 09:27 都报过一条「6 次里 5 次」),坏得多的照报", () => {
+  const few = [row(9, "eastmoney+ths+calc", "", 1, 0, 5)], many = [row(9, "eastmoney+ths+calc", "", 1, 0, 28)];
+  assert.deepEqual(brief(few, "09:27"), []);
+  assert.deepEqual(brief(few, "09:40"), [["incomplete", "eastmoney+ths+calc", "", "09", "09", true]]);
+  assert.deepEqual(brief(many, "09:34"), [["incomplete", "eastmoney+ths+calc", "", "09", "09", true]]);
+  assert.deepEqual([settledHour(10, "10:29"), settledHour(10, "10:30"), settledHour(10, "11:01"), settledHour(14, "24:00")], [false, true, true, true]);
+});
+
+test("主用断了几回:一小时 4 回就报;连着两个小时都断过又都用了候补也报;只断一小时、没候补顶上的一次不报", () => {
+  assert.deepEqual(brief([row(9, "em_push2ex", "limit_pools", 85, 3)]), []);
+  assert.deepEqual(brief([row(10, "em_push2ex", "limit_pools", 400, 4)]), [["cooldown", "em_push2ex", "limit_pools", "10", "10", false]]);
+  assert.equal(run([row(10, "em_push2ex", "limit_pools", 400, 4)])[0]!.text, "em_push2ex·limit_pools：10 点主用断了 4 回，断的时候用候补顶着（报警线一小时 4 回）");
   const two = [row(10, "em_push2ex", "limit_pools", 400, 1), row(10, "ths", "limit_pools", 4), row(11, "em_push2ex", "limit_pools", 400, 1), row(11, "ths", "limit_pools", 4)];
   assert.deepEqual(brief(two), [["cooldown", "em_push2ex", "limit_pools", "11", "11", false]]);
   assert.match(run(two)[0]!.text, /连着 2 个小时都用过候补/);

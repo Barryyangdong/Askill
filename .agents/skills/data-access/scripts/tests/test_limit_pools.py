@@ -256,16 +256,29 @@ class TestFallback:
         w.ths[("lower_limit_pool", "20261209")] = [{**_ths("600007", "2026-12-09"), "first_limit_up_time": None, "last_limit_up_time": None}]
         LP.get("dt", "2026-12-09")
         LP._CACHE.clear()
-        w.advance(60)
+        w.advance(LP.FIRST_COOLDOWN_S - 1)
         with capture(None, "eastmoney", "x") as cap:
             pool = LP.get("dt", "2026-12-09")
         assert w.em_count("getTopicDTPool", "20261209") == 1, "冷却里不再去问东财"
         assert (LP.EM, "cooling") in {(a["source"], a["outcome"]) for a in cap.attempts}
         assert pool.source == LP.THS and {"fund", "lbt", "days", "oc"} <= set(pool.missing_fields)
         LP._CACHE.clear()
-        w.advance(LP.COOLDOWN_S)
+        w.advance(1)
         LP.get("dt", "2026-12-09")
         assert w.em_count("getTopicDTPool", "20261209") == 2, "冷却过了再问东财"
+
+    @pytest.mark.parametrize("ok, until_s, rest", [(None, None, 60), (True, None, 60), (False, 20, 60), (False, -5, 300)])
+    def test_rests_longer_only_when_the_retry_fails_too(self, w, ok, until_s, rest):
+        """上一次也坏了、歇完再试还坏才歇 5 分钟;没坏过、上次取到了、同一阵里跟着断的(还没歇完)都是 1 分钟。成败看各进程共用的那份。"""
+        w.now = datetime(2026, 12, 28, 9, 30, tzinfo=TZ)
+        if ok is not None:
+            status = os.path.join(os.path.dirname(em.day_pool_dir()), "source-status.json")
+            os.makedirs(os.path.dirname(status), exist_ok=True)
+            until = None if until_s is None else (w.now + timedelta(seconds=until_s)).isoformat()
+            with open(status, "w", encoding="utf-8") as f:
+                json.dump({"schema": 1, "rows": [{"source": LP.EM, "iface": LP.IFACE, "ok": ok, "at": "2026-12-28T01:29:00Z", "cool_until": until}]}, f)
+        LP._broken(LP.EM, "东财没取到:超时")
+        assert LP._DOWN[LP.EM] - w.now.timestamp() == rest
 
     def test_both_down_is_an_error_not_an_empty_pool(self, w):
         w.now = datetime(2026, 12, 9, 10, 30, tzinfo=TZ)

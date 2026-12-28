@@ -39,7 +39,7 @@ test("数据源概览:今天各来源按原因合计、故障多的在前;正在
     recordSourceHour(ctx.dataRoot, "eastmoney+calc", "", "ok", t("10:05"));
     recordSourceHour(ctx.dataRoot, "eastmoney+calc", "", "not_available", t("10:06"));
     recordSourceHour(ctx.dataRoot, "eastmoney+calc", "", "broken", at("2026-12-14T15:00:00"));
-    recordSource(ctx.dataRoot, "tencent", "quotes", "broken", "HTTP 502", t("10:18").getTime());
+    recordSource(ctx.dataRoot, "tencent", "quotes", "broken", "HTTP 502", at("2026-12-15T10:19:30").getTime());
     recordSource(ctx.dataRoot, "em_push2", "quotes", "ok", null, t("10:18").getTime());
     noteFallback(ctx.dataRoot, "tencent", "quotes", "em_push2", t("10:18").getTime());
     recordSource(ctx.dataRoot, "ths", "limit_pools", "incomplete", "名单少了 3 只", t("09:40").getTime());
@@ -57,10 +57,10 @@ test("数据源概览:今天各来源按原因合计、故障多的在前;正在
       ["东财 push2 · 全市场报价", 1, 0, 0, 0, 0],
     ]);
     assert.deepEqual(o.fallbacks.map((f) => [f.source, f.iface, f.fault, f.cool_until, f.fallback_label]), [
-      ["tencent", "quotes", "broken", t("10:23").toISOString(), "东财 push2"],
+      ["tencent", "quotes", "broken", at("2026-12-15T10:20:30").toISOString(), "东财 push2"],
       ["ths", "limit_pools", "incomplete", null, null],
     ]);
-    assert.equal(o.fallbacks[0]!.text, "腾讯 · 全市场报价：不可用，拒绝访问（HTTP 502）；10:18 起冷却到 10:23；已改用东财 push2");
+    assert.equal(o.fallbacks[0]!.text, "腾讯 · 全市场报价：不可用，拒绝访问（HTTP 502）；10:19 起冷却到 10:20；已改用东财 push2");
     assert.equal(o.fallbacks[1]!.text, "同花顺 · 涨停 / 炸板 / 跌停池：内容不全，名单少了 3 只（09:40 那次）");
     assert.deepEqual(o.drills.map((d) => [d.source, d.left_ms, d.text]), [["sina", 40 * 60_000, "演练中：新浪已临时关掉（到 11:00）"]]);
     assert.equal(o.self_check.alarm, false);

@@ -17,8 +17,8 @@ fbt 首封 / lbt 最后封板 / zbc 开板次数 / lbc 连板数 / hybk 行业 /
 - 东财只保留最近一个月左右(更早的日子回空名单、不报错):过了保留期的往日改用同花顺并按同花顺定稿,标明来源。
 - 2026-12-25 以前存下的东财定稿没有核对过,可能混着东财存坏的行(见 _old_rule):用到时重取一遍,读数和原来不一样的
   那天记进 fixed/,编排器(pool_recheck.ts)把那几天的复盘重算。东财已经不给的老日子,留着原来那份用。
-- 冷却:东财失败后 5 分钟里直接走候补(编排器 source_fallback.ts 记在 <数据根>/shortline/source-status.json,
-  本进程里也记一份)。每次尝试经 `note_source` 进信封,后台「数据源」一栏和来源健康按它记。
+- 冷却:东财坏了先歇 1 分钟再问,歇完还坏才歇 5 分钟,歇着的时候直接走候补(编排器 source_fallback.ts 记在
+  <数据根>/shortline/source-status.json,本进程里也记一份)。每次尝试经 `note_source` 进信封,后台「数据源」一栏和来源健康按它记。
 
 逐只比对的依据(2026-11-20 ~ 12-16 共 19 个交易日,东财定稿 vs 同花顺):涨停 / 炸板 / 跌停的沪深名单逐日一致
 (炸板池有 2 天东财多 1 只);首封时间 1667/1671 一致(其余差几秒);封单金额 1669/1671 差 2% 以内;流通市值、换手率、
@@ -81,6 +81,7 @@ FIELD_LABEL = {"amount": "成交额", "hybk": "行业", "zbc": "开板次数", "
                "fund": "封单金额", "lbt": "最后封板时间", "days": "连续跌停天数", "oc": "开板次数", "fba": "板上成交额", "pe": "市盈率",
                "lbc": "连板数", "hs": "换手率", "ylbc": "昨日连板数", "yfbt": "昨日最后封板时间"}
 
+FIRST_COOLDOWN_S = 60          # 第一次坏先歇这么久,歇完再试还坏才歇 COOLDOWN_S(和编排器 source_fallback.ts 同一条规则、同两个数)
 COOLDOWN_S = 5 * 60
 RECHECK_S = 10 * 60            # 核对对不上:隔这么久再取再核对
 RETENTION_GUARD_DAYS = 14      # 东财对这么多个自然日以前的交易日回空涨停池,才当是过了保留期(近的回空当它出错)
@@ -220,11 +221,8 @@ def _status_file() -> str:
     return os.path.join(os.path.dirname(em.day_pool_dir()), "source-status.json")
 
 
-def cooling(source: str) -> Optional[str]:
-    """这个来源的池子接口还在冷却里 → 冷却到几点(HH:MM);不在 = None。"""
-    until = _DOWN.get(source, 0.0)
-    if until > _wall():
-        return datetime.fromtimestamp(until, TZ_SH).strftime("%H:%M")
+def _shared_until(source: str) -> Optional[float]:
+    """编排器记的:这个来源的池子接口最近一次坏了、歇到几点(可能已经过了);最近一次取到了、没坏过、读不了 = None。"""
     try:
         with open(_status_file(), "rb") as f:
             rows = (json.loads(f.read()) or {}).get("rows") or []
@@ -234,12 +232,18 @@ def cooling(source: str) -> Optional[str]:
         if not isinstance(r, dict) or r.get("source") != source or r.get("iface") != IFACE or r.get("ok") is not False:
             continue
         try:
-            at = datetime.fromisoformat(str(r.get("cool_until")).replace("Z", "+00:00")).timestamp()
+            return datetime.fromisoformat(str(r.get("cool_until")).replace("Z", "+00:00")).timestamp()
         except ValueError:
             continue
-        if at > _wall():
-            return datetime.fromtimestamp(at, TZ_SH).strftime("%H:%M")
     return None
+
+
+def cooling(source: str) -> Optional[str]:
+    """这个来源的池子接口还在冷却里 → 冷却到几点(HH:MM);不在 = None。"""
+    until = _DOWN.get(source, 0.0)
+    if until <= _wall():
+        until = _shared_until(source) or 0.0
+    return datetime.fromtimestamp(until, TZ_SH).strftime("%H:%M") if until > _wall() else None
 
 
 def _em_format_problem(kind: str, rows: list) -> Optional[str]:
@@ -251,7 +255,9 @@ def _em_format_problem(kind: str, rows: list) -> Optional[str]:
 
 
 def _broken(source: str, why: str) -> None:
-    _DOWN[source] = _wall() + COOLDOWN_S
+    # 上一次也坏了、歇完再试还坏的才歇久一点。看各进程共用的那份:本进程记的可能是早就好了的那次
+    was = _shared_until(source)
+    _DOWN[source] = _wall() + (COOLDOWN_S if was is not None and was <= _wall() else FIRST_COOLDOWN_S)
     note_source(source, IFACE, "broken", why)
 
 

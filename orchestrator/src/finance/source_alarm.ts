@@ -5,7 +5,9 @@
  *
  * 只看交易日 09–14 点这六个整点小时(09:15–15:00):收盘后、夜里取得少,一两次失败就是很高的比例,由 15:10、17:30 的自检盯着。
  * - 端点登记的来源(iface 为空)看故障率:「坏了」和「内容不全」分开算,各有各的线;一小时到不了 FEW 次故障的不看。
- * - 有先后候补的接口(PRIMARY)看主用的冷却次数:坏一次就冷却 5 分钟,故障率会被冷却前的成功次数冲淡,次数才说明断了多久。
+ *   线是按整个小时的次数定的,这个小时还没过半(settledHour),次数少的那条先不看:刚开头几分钟「6 次里 5 次」说明不了什么。
+ * - 有先后候补的接口(PRIMARY)看主用的冷却次数:坏了先歇 1 分钟、再试还坏歇 5 分钟,故障率会被冷却前的成功次数冲淡,次数才说明断了多久。
+ *   一阵里一起断的几个请求只记一次(source_fallback.ts 的 sameSpell)。
  *   一小时冷却 COOLDOWNS_HOUR 次就算;或者连着 FALLBACK_HOURS 个小时每小时都坏过、又都有候补顶上。
  *   候补来源自己坏了不报(主用好着,页面不受影响)。
  */
@@ -22,7 +24,8 @@ export const FEW = 5;
 export const FEW_RATE = 0.5;
 export const BROKEN_LINE = 0.1;
 export const INCOMPLETE_LINE = 0.3;
-export const COOLDOWNS_HOUR = 3;
+/** 一直断着的话:头一回、1 分钟后、6 分钟后、11 分钟后各坏一次,到第 4 次就断了十来分钟 */
+export const COOLDOWNS_HOUR = 4;
 export const FALLBACK_HOURS = 2;
 
 interface Line { all?: number; /** 只用在 09 点那个小时(开盘前后常态就高) */ open?: number }
@@ -30,8 +33,6 @@ interface Line { all?: number; /** 只用在 09 点那个小时(开盘前后常�
 const OWN_LINES: Record<string, { broken?: Line; incomplete?: Line }> = {
   // 09 点常态最高 24%(开盘前腾讯还没有当天的分时,去问东财 push2,服务器连不上);真断的两天 32%、36%
   eastmoney: { broken: { open: 0.3 } },
-  // 09 点常态最高 51%(同花顺还没写完涨停原因),其余小时 2% 以内
-  "eastmoney+ths+calc": { incomplete: { open: 0.8 } },
 };
 /** 常态就是取不到的来源,再坏也看不出变化,不报:预测市场在国外,网站服务器上五天一次都没连上 */
 const ALWAYS_DOWN = new Set(["prediction-markets(kalshi+polymarket)"]);
@@ -55,14 +56,17 @@ export function rateLine(source: string, kind: "broken" | "incomplete", hour: nu
   return (hour === 9 ? own?.open : undefined) ?? own?.all ?? (kind === "broken" ? BROKEN_LINE : INCOMPLETE_LINE);
 }
 
-/** 一个小时的故障率过没过线;过了返回那条线 */
-export function rateBreach(source: string, kind: "broken" | "incomplete", hour: number, r: Counts): number | null {
+/** 到了 hm 这个时刻,这个小时过半了没有(09 点从 09:15 算起);看往日给 "24:00",都过了 */
+export const settledHour = (hour: number, hm: string): boolean => Number(hm.slice(0, 2)) > hour || hm.slice(3) >= (hour === 9 ? "40" : "30");
+
+/** 一个小时的故障率过没过线;过了返回那条线。settled = false:这个小时还没过半,只看坏得多的 */
+export function rateBreach(source: string, kind: "broken" | "incomplete", hour: number, r: Counts, settled = true): number | null {
   if (ALWAYS_DOWN.has(source)) return null;
   const n = r[kind], total = totalOf(r);
   if (!total) return null;
   const line = rateLine(source, kind, hour), few = Math.max(line, FEW_RATE);
   if (n >= MANY && n / total >= line) return line;
-  if (n >= FEW && n / total >= few) return few;
+  if (settled && n >= FEW && n / total >= few) return few;
   return null;
 }
 
@@ -108,7 +112,7 @@ export function sourceAlarms(rows: readonly SourceHourRow[], day: string, hm: st
       for (const kind of ["broken", "incomplete"] as const) {
         const hit = new Map<number, string>();
         for (const [h, r] of m) {
-          const line = rateBreach(source, kind, h, r);
+          const line = rateBreach(source, kind, h, r, settledHour(h, hm));
           if (line !== null) hit.set(h, `${kind === "broken" ? "坏了" : "内容不全"} ${r[kind]} 次，占 ${pct(r[kind] / totalOf(r))}（报警线 ${pct(line)}）`);
         }
         // 这个小时才取了几次,还看不出好了没有
@@ -118,8 +122,8 @@ export function sourceAlarms(rows: readonly SourceHourRow[], day: string, hm: st
       const hit = new Map<number, string>();
       const usedBackup = (h: number) => (m.get(h)?.broken ?? 0) > 0 && covered(iface, source, h);
       for (const [h, r] of m) {
-        if (r.broken >= COOLDOWNS_HOUR) hit.set(h, `主用坏了 ${r.broken} 次、每次冷却 5 分钟（报警线一小时 ${COOLDOWNS_HOUR} 次）`);
-        else if (Array.from({ length: FALLBACK_HOURS }, (_, i) => h - i).every(usedBackup)) hit.set(h, `连着 ${FALLBACK_HOURS} 个小时都用过候补（这一小时主用坏了 ${r.broken} 次）`);
+        if (r.broken >= COOLDOWNS_HOUR) hit.set(h, `主用断了 ${r.broken} 回，断的时候用候补顶着（报警线一小时 ${COOLDOWNS_HOUR} 回）`);
+        else if (Array.from({ length: FALLBACK_HOURS }, (_, i) => h - i).every(usedBackup)) hit.set(h, `连着 ${FALLBACK_HOURS} 个小时都用过候补（这一小时主用断了 ${r.broken} 回）`);
       }
       // 这个小时主用还没取到过
       push("cooldown", source, iface, hit, (h) => !(m.get(h)?.ok));

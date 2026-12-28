@@ -184,6 +184,11 @@ def reasons_pending(date: str, missing: list[str]) -> bool:
     return bool(missing) and not em.pool_is_final(date)
 
 
+def no_reasons_yet(date: str, note: str) -> bool:
+    """一条原因都没有时:当天开盘头一个小时,同花顺还没列出涨停、或列出了还没写原因 = 还没出(note 是 limit_reasons 给的说明)。"""
+    return _opening_hour(date) and (_THS_NO_ROWS in note or note.startswith(_THS_NOTE_HEAD))
+
+
 def _no_limit_up_yet(date: str) -> bool:
     """当天的涨停池是空的,或者东财说还没到集合竞价撮合;真没取到的不算。"""
     try:
@@ -238,9 +243,8 @@ def theme_tree(date: str, prev: Optional[str] = None, top: int = 10) -> dict:
         return no_pools(date)
     reasons, note = limit_reasons(date)
     if not reasons:
-        pending = _opening_hour(date) and (_THS_NO_ROWS in note or note.startswith(_THS_NOTE_HEAD))
         return {"available": False, "reason": f"涨停原因串没取到（{note}）。不用行业分类顶替：行业不是题材",
-                **({"not_yet": True} if pending else {})}
+                **({"not_yet": True} if no_reasons_yet(date, note) else {})}
 
     zt, zb, dt = p["zt"], p["zb"], p["dt"]
     zt_by_code = {r["code"]: r for r in zt}

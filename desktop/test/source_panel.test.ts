@@ -88,7 +88,7 @@ test("数据源：盘中过了报警线的醒目标出，已经恢复的另起�
     const { SourcePanelView } = await r.load("/src/verticals/finance/components/SourcePanel.tsx");
     const alarms: SourceOverview["alarms"] = [
       { kind: "broken", source: "eastmoney", iface: "", label: "东财", since: "09", hour: "09", active: true, text: "东财：09 点坏了 26 次，占 36%（报警线 30%）" },
-      { kind: "cooldown", source: "em_push2ex", iface: "limit_pools", label: "东财涨停池接口 · 涨停 / 炸板 / 跌停池", since: "09", hour: "09", active: false, text: "东财涨停池接口 · 涨停 / 炸板 / 跌停池：09 点主用坏了 3 次、每次冷却 5 分钟（报警线一小时 3 次）" },
+      { kind: "cooldown", source: "em_push2ex", iface: "limit_pools", label: "东财涨停池接口 · 涨停 / 炸板 / 跌停池", since: "09", hour: "09", active: false, text: "东财涨停池接口 · 涨停 / 炸板 / 跌停池：09 点主用断了 4 回，断的时候用候补顶着（报警线一小时 4 回）" },
     ];
     let html = r.html(SourcePanelView, { ...props, data: overview({ alarms }) });
     assert.match(textOf(html), /数据源 1 个来源过了报警线/);
