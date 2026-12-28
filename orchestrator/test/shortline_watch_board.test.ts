@@ -9,7 +9,7 @@ import "../src/finance/register_tasks.ts";
 import { ServiceError, type ServiceContext } from "../src/service.ts";
 import type { MarketQuote } from "../src/finance/shortline/market_scan.ts";
 import { boardLadders, wantSettledLadder,
-  PROJECT_MIN_PROGRESS, ROLE_EARLY, ROLE_TOP, breadthBins, progressAt, rankLists, resetWatchBoard, settleWatchBoard, shortlineWatchBoard,
+  PROJECT_MIN_PROGRESS, ROLE_EARLY, ROLE_TOP, breadthBins, progressAt, rankLists, resetWatchBoard, scanBins, settleWatchBoard, shortlineWatchBoard,
   shortlineWatchBoardAct, speedBase, themeColumns, themeLists, vanePicks, vaneThemes, volumeRead, type LadderLevelIn, type LadderStockIn, type MinutePoint,
 } from "../src/finance/shortline/watch_board.ts";
 import type { WQuote } from "../src/finance/shortline/watch.ts";
@@ -218,7 +218,7 @@ function world(over: Record<string, unknown> = {}) {
     if (req.endpoint === "tx_kline") return { envelope: { status: "ok", evidence: [], extra: { bars: [{ date: "2026-10-07", close: 10 }, { date: "2026-10-08", close: 10 }, { date: PREV, close: 11 }] } } };
     throw new Error(`没准备的端点 ${req.endpoint}`);
   };
-  const scan = { quotes: [] as MarketQuote[], day: DAY, completed_at: null as string | null, expected: 5000 as number | null };
+  const scan = { quotes: [] as MarketQuote[], day: DAY, completed_at: null as string | null, completed_from: null as string | null, expected: 5000 as number | null };
   let ticks = 0;
   const deps = (clock: Date) => ({
     fetch: fetch as never, clock: () => clock, scan: () => scan, tick: () => { ticks++; },
@@ -334,7 +334,7 @@ test("涨跌分布：撮合那一下源站还回着 0、或整个是空的，成
     const step = async (hms: string) => { await shortlineWatchBoardAct(ctx, { action: "poll" }, signal, w.deps(sh(hms))); await settleWatchBoard(ctx); return (await shortlineWatchBoard(ctx, false, signal, w.deps(sh(hms)))).breadth; };
     env = { ...ok, evidence: ok.evidence.map((e) => (e.field === "market_dist_count" ? { ...e, value: 0 } : e)) };
     const zero = await step("09:25:05");
-    assert.deepEqual([zero.data!.dist, zero.data!.dist_reason], [null, "源站还没给出今天的涨跌家数，稍后自动出现"]);
+    assert.deepEqual([zero.data!.dist, zero.data!.dist_reason], [null, "东财还没给出涨跌家数"]);
     env = ok;
     const got = await step("09:25:40");
     assert.ok(got.data!.dist && got.data!.dist.total > 0);
@@ -348,6 +348,68 @@ test("涨跌分布：撮合那一下源站还回着 0、或整个是空的，成
     assert.ok((await step("09:31:16")).data!.notes.includes("涨跌分布最近一次没取到，先用 09:25:40 的"));
     env = ok;
     assert.ok(!(await step("09:31:50")).data!.notes.some((n) => n.includes("最近一次没取到")), "取到了就不再写");
+  } finally { clean(ctx); }
+});
+
+test("涨跌分布自己数：和东财同一个范围（不含 ST、今天没成交过的不算），边界归到绝对值大的一档；报价不到八成不出", () => {
+  const q = (symbol: string, pct: number, o: Partial<MarketQuote> = {}): MarketQuote => ({ ...mq(symbol, pct, 10, 100), limit_up: 11, limit_down: 9, volume: 5, ...o });
+  const quotes = [
+    q("sh600001", 10, { price: 11 }), q("sz300001", 12), q("sh600002", 7), q("sh600003", 6.99), q("sh600004", 5), q("sh600005", 2), q("sh600006", 1.99), q("sh600007", 0.01),
+    q("sh600008", 0), q("sh600009", -0.01), q("sh600010", -2), q("sh600011", -5), q("sh600012", -7), q("sz000013", -10, { price: 9 }), q("bj920014", -3),
+    q("sh600015", 5, { price: 11, name: "*ST甲" }), q("sh600016", 0, { volume: 0 }), q("sh600017", 3, { quote_time: "20261009150000" }),
+  ];
+  const d = scanBins(quotes, DAY, 18)!;
+  assert.deepEqual(d.bins.map((b) => [b.key, b.count]), [["limit_up", 1], ["up7", 2], ["up5", 2], ["up2", 1], ["up0", 2], ["flat", 1], ["down0", 1], ["down2", 2], ["down5", 1], ["down7", 1], ["limit_down", 1]]);
+  assert.deepEqual([d.up, d.flat, d.down, d.total], [8, 1, 6, 15]);
+  assert.equal(scanBins(quotes, DAY, 19), null, "19 只里只数到 15 只：不出，免得家数少一截");
+  assert.equal(scanBins(quotes, DAY, null), null, "不知道一共几只：不出");
+});
+
+test("涨跌分布：东财没给的那一阵用 09:25 以后扫完的全市场报价数，写明来源和时刻；报价比留着的旧就用留着的；给了就换回去", async () => {
+  // 2026-12-28 线上：09:25:19 全市场已经扫完（涨 875、跌 4104），这一块等东财等到 09:26:31，09:31 又空半分钟
+  const ctx = tmpCtx();
+  const ok = breadthEnv();
+  const zeros = { ...ok, evidence: ok.evidence.map((e) => (e.field === "market_dist_count" ? { ...e, value: 0 } : e)) };
+  const blank = { ...ok, evidence: ok.evidence.filter((e) => e.field === "market_turnover_amount") };
+  let env: unknown = zeros;
+  const w = world({ em_market_breadth: () => { if (env instanceof Error) throw env; return env; } });
+  const sweep = (from: string, done: string, bump: number) => {
+    w.scan.quotes = wholeMarket("20261012092505").map((q, i) => ({ ...q, pct: i < bump ? 1 : -1, volume: 5 }));
+    w.scan.completed_from = sh(from).toISOString(); w.scan.completed_at = sh(done).toISOString();
+  };
+  w.scan.expected = 1200;
+  try {
+    const step = async (hms: string) => { await shortlineWatchBoardAct(ctx, { action: "poll" }, signal, w.deps(sh(hms))); await settleWatchBoard(ctx); return (await shortlineWatchBoard(ctx, false, signal, w.deps(sh(hms)))).breadth; };
+    const said = (b: { data: { notes: string[] } | null }) => b.data!.notes.filter((n) => n.includes("涨跌分布"));
+    sweep("09:24:50", "09:25:06", 700);
+    assert.equal((await step("09:25:08")).data!.dist, null, "撮合前开扫的那一轮里是虚拟价，不拿来数");
+    sweep("09:25:07", "09:25:19", 200);
+    const own = await step("09:25:20");
+    assert.deepEqual([own.data!.dist!.up, own.data!.dist!.down, own.data!.dist_reason], [200, 1000, null]);
+    assert.deepEqual(said(own), ["东财这会儿没给涨跌分布，先按全市场报价数的（09:25:19 扫完）"]);
+    assert.equal(own.data!.volume.amount_yuan, 4000e8, "成交额照常用东财的");
+    env = ok;
+    const back = await step("09:26:31");
+    assert.deepEqual([back.data!.dist, said(back)], [breadthBins(BUCKETS), []]);
+    // 09:30 高峰又空了：手上那轮扫描比留着的旧，先用留着的；新的一轮扫完就换成它
+    env = blank;
+    assert.deepEqual(said(await step("09:30:45")), ["涨跌分布最近一次没取到，先用 09:26:31 的"]);
+    sweep("09:30:31", "09:30:50", 300);
+    const fresher = await step("09:30:52");
+    assert.deepEqual([fresher.data!.dist!.up, said(fresher)], [300, ["东财这会儿没给涨跌分布，先按全市场报价数的（09:30:50 扫完）"]]);
+  } finally { clean(ctx); }
+});
+
+test("涨跌分布：东财整个取不到、今天一次都没取到过，也先按全市场报价数；成交额写没取到，不写 0", async () => {
+  const ctx = tmpCtx();
+  const w = world({ em_market_breadth: new Error("RuntimeError: 东财涨跌分布超时") });
+  w.scan.quotes = wholeMarket("20261012093020").map((q) => ({ ...q, pct: 1, volume: 5 }));
+  w.scan.expected = 1200; w.scan.completed_from = sh("09:30:31").toISOString(); w.scan.completed_at = sh("09:30:50").toISOString();
+  try {
+    await shortlineWatchBoardAct(ctx, { action: "poll" }, signal, w.deps(sh("09:30:52"))); await settleWatchBoard(ctx);
+    const b = (await shortlineWatchBoard(ctx, false, signal, w.deps(sh("09:30:52")))).breadth;
+    assert.deepEqual([b.data!.dist!.up, b.data!.volume.amount_yuan, b.data!.volume.reason], [1200, null, "两市成交额没取到"]);
+    assert.deepEqual([b.stale, b.reason, b.as_of], [true, "这次没取到：东财涨跌分布超时", sh("09:30:50").toISOString()]);
   } finally { clean(ctx); }
 });
 

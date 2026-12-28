@@ -39,6 +39,7 @@
 | 主要指数中长线走势（复盘） | 腾讯（北证 50 腾讯只给最新一根，从新浪起） | 新浪 → 东财 | 12-17 对近 120 个交易日：北证 50 新浪收盘逐日和东财一致；其余指数新浪的三位小数本身取整过，第三位是 5 的天可能差 0.01 | `sources/eastmoney.py` `market_index_trend`、`sources/sina.py` `sina_index_daily` |
 | 沪深两市逐日成交额（复盘的量比、20 / 60 日均；盯盘的昨日全天成交额）= 上证指数 + 深证综指 | 东财 | 腾讯指数日线（`newfqkline` 第 9 个数，万元）→ baostock（当天的傍晚才有） | 12-24 对近 140 个交易日：腾讯和 baostock 逐日相差不到 100 元。按「有没有指数最新那一天」选，整段用同一家；都没有当天的就写明截到哪天、整份算不齐，不进复盘数据仓 | `sources/eastmoney.py` `_market_amounts` |
 | 沪深京三所涨跌家数、成交额（复盘、盯盘） | 东财 | 沪深同花顺、北交所新浪；成交额腾讯 | 平盘含停牌，和东财差当天停牌的几只（12-16 收盘：沪 5、深 1）；家数不是当天的、或涨跌都是 0 的不用 | `sources/eastmoney.py` `market_breadth`、`sources/ths.py`、`sources/sina.py` |
+| 涨跌分布 11 档（盯盘） | 东财 | 手上的全市场报价（09:25 撮合以后才扫的那几轮）照同一个范围自己数：不含 ST，今天没成交过的不算 | 12-28 09:54 同一时刻：东财 5384 家，自己数 5388 家。东财撮合前 23 档全回 0，算「还没给」；撮合、开盘那一下常空半分钟到一分半 | `orchestrator/src/finance/shortline/watch_board.ts` `scanBins` |
 | 当天的全市场成交额榜（复盘「个股成交额前 20」看当天时） | 东财 | 新浪「沪深京 A 股」（同样按当天成交额排；不给行业，最多前 100 名；新浪没有日期，数据日按交易日历和最后成交时刻定） | 12-17 对 12-16 收盘：前 20 名的名单、名次、成交额、价格、涨跌幅和东财逐只一致 | `sources/eastmoney.py` `market_turnover_rank`、`sources/sina.py` `sina_turnover_rank` |
 | 龙虎榜 | 东财 | 深交所、上交所交易公开信息（只有名单、原因、成交额；不含北交所） | 席位怎么分游资、量化、拉萨天团见下面「龙虎榜席位对照表」 | `sources/review_dragon.py`、`sources/dragon_seats.py`、`sources/exchange.py` |
 | 回测、事件研究的日线 | baostock（北交所用腾讯不复权 + 新浪复权因子） | | | `backtest/loader.py` |

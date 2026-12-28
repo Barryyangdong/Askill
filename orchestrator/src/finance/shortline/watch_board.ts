@@ -24,6 +24,7 @@ import { roundTo } from "./history.ts";
 import { clockOf, fetchTodayCalendar } from "./intraday.ts";
 import { marketQuotes, marketScanMeta, tickMarket, type MarketQuote } from "./market_scan.ts";
 import { marketDrivenElsewhere } from "./monitor_state.ts";
+import { limitStateOf, todays } from "./theme_calc.ts";
 import { closingDown, phaseOf, wquotesOf, type Phase, type WQuote } from "./watch.ts";
 
 export const BREADTH_EVERY_MS = 30_000;
@@ -162,10 +163,29 @@ export function breadthBins(buckets: readonly { key: number; count: number }[]):
   const by = new Map<number, number>();
   for (const b of buckets) if (Number.isInteger(b.key) && Number.isFinite(b.count) && b.count >= 0) by.set(b.key, b.count);
   for (let k = -11; k <= 11; k++) if (!by.has(k)) return null;
-  const bins = BIN_DEFS.map((d) => ({ key: d.key, label: d.label, side: d.side, limit: d.limit, count: d.from.reduce((n, k) => n + by.get(k)!, 0) }));
+  return distribution((d) => d.from.reduce((n, k) => n + by.get(k)!, 0));
+}
+function distribution(count: (d: (typeof BIN_DEFS)[number]) => number): Distribution {
+  const bins = BIN_DEFS.map((d) => ({ key: d.key, label: d.label, side: d.side, limit: d.limit, count: count(d) }));
   const sum = (side: BinSide) => bins.filter((b) => b.side === side).reduce((n, b) => n + b.count, 0);
   const up = sum("up"), flat = sum("flat"), down = sum("down");
   return { bins, up, flat, down, total: up + flat + down };
+}
+/**
+ * 东财这一刻没给分布时，按手上的全市场报价自己数：范围和它一样（沪深北、不含 ST，今天还没成交过的不算），同样 11 档。
+ * 2026-12-28 09:54 两边一起数：东财 5384 家，这样数 5388 家。报价不到八成不出：家数会少一截，而且看不出来。
+ */
+export function scanBins(quotes: readonly MarketQuote[], day: string, expected: number | null): Distribution | null {
+  const count = new Map<string, number>();
+  let total = 0;
+  for (const q of todays(quotes, day)) {
+    if (/ST/i.test(q.name) || q.volume === 0) continue;
+    const limit = limitStateOf(q), pct = q.pct!, step = [7, 5, 2].find((x) => Math.abs(pct) >= x) ?? 0;
+    const key = limit ? `limit_${limit}` : pct === 0 ? "flat" : `${pct > 0 ? "up" : "down"}${step}`;
+    count.set(key, (count.get(key) ?? 0) + 1);
+    total++;
+  }
+  return expected && total >= expected * 0.8 ? distribution((d) => count.get(d.key) ?? 0) : null;
 }
 
 export interface MinutePoint { time: string; amount: number }
@@ -405,7 +425,7 @@ export interface Slot<T> { key: string; data: T | null; reason: string | null; a
   misses?: number }
 export const slot = <T>(): Slot<T> => ({ key: "", data: null, reason: null, at: 0, okAt: null, inflight: null });
 
-interface RawBreadth { date: string; dist: Distribution | null; /** 分布是几点取到的（毫秒） */ distAt: number; distReason: string | null; amount: number | null; bj: number | null; notes: string[] }
+interface RawBreadth { date: string; dist: Distribution | null; /** 分布是几点取到的（毫秒） */ distAt: number; /** 最近一次没给出分布的原因；这时 dist 是同一天上一份，没有过就是 null */ missing: string | null; amount: number | null; bj: number | null; notes: string[] }
 export interface LadderDay { date: string; prev_date: string | null; settled: boolean; levels: LadderLevelIn[]; total: number; covered: number; note: string; reasonOk: boolean }
 interface VaneRaw { sample: string; quoteDay: string; picks: VanePick[]; quotes: Map<string, WQuote>; notes: string[] }
 
@@ -424,6 +444,8 @@ interface State {
   bars: Map<string, Bar[]>;
   frames: SpeedFrame[];
   ranks: { stamp: string; data: RanksData } | null;
+  /** 按最近一轮全市场扫描数出来的涨跌分布（一轮只数一次） */
+  own: { stamp: string; dist: Distribution | null } | null;
   scanAskedAt: number;
 }
 const states = new Map<string, State>();
@@ -431,7 +453,7 @@ const stateOf = (ctx: ServiceContext): State => {
   let st = states.get(ctx.dataRoot);
   if (!st) {
     st = { cal: { facts: null, at: 0, ok: false, day: "" }, breadth: slot(), trend: slot(), minutes: slot(), themes: slot(), vane: slot(),
-      ladders: new Map(), ladderFlights: new Map(), ladderAsked: new Map(), bars: new Map(), frames: [], ranks: null, scanAskedAt: 0 };
+      ladders: new Map(), ladderFlights: new Map(), ladderAsked: new Map(), bars: new Map(), frames: [], ranks: null, own: null, scanAskedAt: 0 };
     states.set(ctx.dataRoot, st);
   }
   return st;
@@ -482,9 +504,9 @@ export const block = <T>(s: Slot<unknown>, data: T | null, idle: string | null):
 });
 
 /**
- * 涨跌分布和三所成交额是两个源，各取各的：成交额到了、分布没到，同一天上一份分布先留着、写明是几点的，早点再取。
+ * 涨跌分布和三所成交额是两个源，各取各的：成交额到了、分布没到，同一天上一份分布先留着，早点再取。
  * 源站在撮合前把 23 档全回成 0，那是「还没有」，不是 0 家涨 0 家跌（2026-12-28 线上 09:15–09:25 一直写着上涨 0、下跌 0，几天的回放第一格也都是 0）；
- * 09:25 撮合、09:30 开盘那一下还常有一两次整个是空的。
+ * 09:25 撮合、09:30 开盘那一下还常有一两次整个是空的。没给的这一阵用哪一份、怎么写明，在 shortlineWatchBoard 里定。
  */
 async function loadBreadth(ctx: ServiceContext, quoteDay: string | null, before: RawBreadth | null, now: () => number, fetch: Fetch, signal: AbortSignal): Promise<{ data: RawBreadth; again?: boolean } | { none: string }> {
   const r = await fetch(ctx, { endpoint: "em_market_breadth", consistency: { mode: "fresh" }, signal });
@@ -501,16 +523,23 @@ async function loadBreadth(ctx: ServiceContext, quoteDay: string | null, before:
   }
   const bins = breadthBins(buckets);
   const got = bins && bins.total > 0 ? bins : null;
-  const missing = got ? null : bins ? "源站还没给出今天的涨跌家数，稍后自动出现" : buckets.length ? "涨跌分布档位不全，这次不画" : "涨跌分布这次没取到";
+  const missing = got ? null : bins ? "东财还没给出涨跌家数" : buckets.length ? "涨跌分布档位不全，这次不画" : "涨跌分布这次没取到";
   const kept = !got && before?.dist && before.date === date ? before : null;
   const sh = amounts.get("SH"), sz = amounts.get("SZ");
   const notes: string[] = [];
-  if (kept) notes.push(`涨跌分布最近一次没取到，先用 ${clockOf(new Date(kept.distAt)).hms} 的`);
   if (sh === undefined || sz === undefined) notes.push(`${[sh === undefined ? "沪市" : "", sz === undefined ? "深市" : ""].filter(Boolean).join("、")}成交额没取到，两市合计不出`);
   return { data: {
-    date: date || quoteDay || "", dist: got ?? kept?.dist ?? null, distAt: kept?.distAt ?? now(), distReason: kept ? null : missing,
+    date: date || quoteDay || "", dist: got ?? kept?.dist ?? null, distAt: kept?.distAt ?? now(), missing,
     amount: sh !== undefined && sz !== undefined ? sh + sz : null, bj: amounts.get("BJ") ?? null, notes,
   }, ...(got ? {} : { again: true }) };
+}
+
+/** 手上的扫描数出来的涨跌分布：只认今天 09:25 撮合以后才开扫的那几轮，在那之前是虚拟价 */
+function scanned(st: State, scan: ReturnType<NonNullable<BoardDeps["scan"]>>, day: string): { dist: Distribution; at: number } | null {
+  const from = scan.completed_from ? clockOf(new Date(scan.completed_from)) : null;
+  if (!scan.completed_at || !from || from.day !== day || from.hm < "09:25") return null;
+  if (st.own?.stamp !== scan.completed_at) st.own = { stamp: scan.completed_at, dist: scanBins(scan.quotes, day, scan.expected) };
+  return st.own.dist ? { dist: st.own.dist, at: Date.parse(scan.completed_at) } : null;
 }
 
 async function loadTrend(ctx: ServiceContext, fetch: Fetch, signal: AbortSignal): Promise<{ data: Map<string, number> } | { none: string }> {
@@ -677,7 +706,7 @@ async function calendar(ctx: ServiceContext, st: State, day: string, nowMs: numb
 }
 
 const SESSION: Phase[] = ["auction", "morning", "afternoon", "closing_auction"];
-const defaultScan = (ctx: ServiceContext) => { const m = marketScanMeta(ctx); return { quotes: marketQuotes(ctx), day: m.day, completed_at: m.completed_at, expected: m.expected }; };
+const defaultScan = (ctx: ServiceContext) => { const m = marketScanMeta(ctx); return { quotes: marketQuotes(ctx), day: m.day, completed_at: m.completed_at, completed_from: m.completed_from, expected: m.expected }; };
 /** 页面带动的扫描和请求解耦：页面关了，这一轮照常扫完 */
 const defaultTick = (ctx: ServiceContext) => { void tickMarket(ctx, new AbortController().signal).catch(() => {}); };
 
@@ -686,14 +715,14 @@ function ranksBlock(ctx: ServiceContext, st: State, env: { quoteDay: string | nu
   if (!env.quoteDay) return none("交易日历没取到，不知道该看哪一天的报价");
   const scan = deps.scan(ctx);
   const ymd = env.quoteDay.replaceAll("-", "");
-  const todays = scan.completed_at ? scan.quotes.filter((q) => q.quote_time.startsWith(ymd)).length : 0;
+  const quoted = scan.completed_at ? scan.quotes.filter((q) => q.quote_time.startsWith(ymd)).length : 0;
   const completed = scan.completed_at ? Date.parse(scan.completed_at) : 0;
   // 页面开着、别的进程没在扫时，由页面带动扫一轮：交易时段跟 30 秒节拍，其余时段只在没有这一天的报价时补一轮（10 分钟内不重复要）
   if (env.drive && !marketDrivenElsewhere(ctx.dataRoot)) {
-    const due = env.session ? env.nowMs - completed >= 30_000 : todays < 1000 && env.nowMs - st.scanAskedAt >= IDLE_EVERY_MS;
+    const due = env.session ? env.nowMs - completed >= 30_000 : quoted < 1000 && env.nowMs - st.scanAskedAt >= IDLE_EVERY_MS;
     if (due) { st.scanAskedAt = env.nowMs; deps.tick(ctx); }
   }
-  if (!scan.completed_at || todays < 1000) return none(`全市场扫描还没有 ${env.quoteDay} 的报价${env.drive ? "，正在扫（约半分钟）" : ""}`);
+  if (!scan.completed_at || quoted < 1000) return none(`全市场扫描还没有 ${env.quoteDay} 的报价${env.drive ? "，正在扫（约半分钟）" : ""}`);
   // 攒涨速：每轮扫描记一帧现价；两帧之间断了 2 分钟以上（午休、页面关过）就从头攒
   const last = st.frames[st.frames.length - 1];
   if (env.continuous && (!last || completed > last.t)) {
@@ -758,19 +787,26 @@ export async function shortlineWatchBoard(ctx: ServiceContext, driveFetch: boole
     if (unsettled && prevDay) drive(st.minutes, prevDay, st.minutes.data && st.minutes.key === prevDay ? Infinity : 120_000, t, () => loadMinutes(ctx, prevDay, fetch, bg));
   }
   const rawB = st.breadth.key === quoteDay && !breadthIdle ? st.breadth.data : null;
+  // 东财这一刻没给分布（撮合那一下还是 0、开盘高峰断几十秒）：手上的全市场报价比留着的那份新，就用它数的
+  const own = open && quoteDay && !breadthIdle && (rawB?.missing || st.breadth.reason) ? scanned(st, scan(ctx), quoteDay) : null;
+  const byScan = own && own.at > (rawB?.dist ? rawB.distAt : 0) ? own : null;
   let breadth: BreadthData | null = null;
-  if (rawB) {
+  if (quoteDay && (rawB || byScan)) {
+    const date = rawB?.date ?? quoteDay;
     const trend = st.trend.key === quoteDay ? st.trend.data : null;
-    const prevDate = trend ? [...trend.keys()].filter((d) => d < rawB.date).sort().pop() ?? null : null;
+    const prevDate = trend ? [...trend.keys()].filter((d) => d < date).sort().pop() ?? null : null;
     const minutes = prevDay && st.minutes.key === prevDay ? st.minutes.data : null;
     const closed = !unsettled;
     const progress = !closed && minutes && (!prevDate || prevDate === prevDay) ? progressAt(minutes, hms) : null;
     const progressReason = closed ? null : hm < "09:30" ? "09:30 开盘后才推算" : !prevDay ? "交易日历没取到，不知道昨日是哪天"
       : prevDate && prevDate !== prevDay ? "昨日成交额和交易日历对不上，不推算" : st.minutes.reason ?? (st.minutes.inflight ? "昨日分时正在取" : "昨日分时没取到，不推算");
     breadth = {
-      date: rawB.date, dist: rawB.dist, dist_reason: rawB.distReason,
-      volume: volumeRead({ amount: rawB.amount, bj: rawB.bj, prevDate, prevFull: prevDate ? trend!.get(prevDate)! : null, progress, progressReason, closed, prevPending: !trend && !st.trend.reason }),
-      notes: [...rawB.notes, ...(!trend ? [st.trend.reason ? `昨日全天成交额${st.trend.reason}` : "昨日全天成交额正在取（约 20 秒）"] : [])],
+      date, dist: byScan?.dist ?? rawB?.dist ?? null, dist_reason: byScan || rawB?.dist ? null : rawB?.missing ?? null,
+      volume: volumeRead({ amount: rawB?.amount ?? null, bj: rawB?.bj ?? null, prevDate, prevFull: prevDate ? trend!.get(prevDate)! : null, progress, progressReason, closed, prevPending: !trend && !st.trend.reason }),
+      notes: [
+        ...(byScan ? [`东财这会儿没给涨跌分布，先按全市场报价数的（${clockOf(new Date(byScan.at)).hms} 扫完）`]
+          : rawB?.missing && rawB.dist ? [`涨跌分布最近一次没取到，先用 ${clockOf(new Date(rawB.distAt)).hms} 的`] : []),
+        ...(rawB?.notes ?? []), ...(!trend ? [st.trend.reason ? `昨日全天成交额${st.trend.reason}` : "昨日全天成交额正在取（约 20 秒）"] : [])],
     };
   }
 
@@ -813,7 +849,7 @@ export async function shortlineWatchBoard(ctx: ServiceContext, driveFetch: boole
   return {
     date: day, clock: hms, phase, trading_day: tradingDay, quote_day: quoteDay, session,
     poll_ms: updating ? 2_000 : session ? BOARD_POLL_MS : settling || (open && phase === "lunch") ? 60_000 : 120_000, updating,
-    breadth: block(st.breadth, breadth, breadthIdle),
+    breadth: { ...block(st.breadth, breadth, breadthIdle), ...(byScan && !rawB ? { as_of: new Date(byScan.at).toISOString() } : {}) },
     themes: block(st.themes, themes, themesIdle),
     ranks,
     vane: block(st.vane, vane, vaneIdle),
