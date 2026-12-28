@@ -97,6 +97,27 @@ test("withOwnAlerts:并上自己的盯盘异动(只因持仓的不收),去重,�
   assert.equal(withOwnAlerts(pub, [{ date: "2026-12-08", rows: [] }]), pub);
 });
 
+test("全市场异动一天几千行:开一只票只解析提到它的那几行,别的票的不碰", async () => {
+  const r = roots();
+  try {
+    resetDossierCache(); resetStockCacheMemory();
+    const day = "2026-12-08", dir = path.join(r.market, "shortline", "market-alerts");
+    fs.mkdirSync(dir, { recursive: true });
+    const row = (ts: string, code: string, msg: string) => JSON.stringify({ ts, code, name: "某股", kind: "急拉", change_pct: 2.1, price: 10, pct: 3, msg, sources: ["全市场", "腾讯"] });
+    const others = Array.from({ length: 5_000 }, (_, i) => row(`10:${String(Math.floor(i / 60) % 60).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}`, String(600_000 + i % 900), "别的票"));
+    // 第一行、中间、坏行、最后一行(没有换行收尾)都要对
+    const lines = [row("09:31:00", "300308", "第一条"), ...others.slice(0, 2_500), row("10:30:00", "300308", "中间"), '{"ts":"11:00:00","code":"300308",坏了', ...others.slice(2_500), row("14:55:00", "300308", "最后一条")];
+    fs.writeFileSync(path.join(dir, `${day}.jsonl`), lines.join("\n"));
+    const real = JSON.parse; let foreign = 0;
+    JSON.parse = ((text: string, ...rest: [never]) => { if (typeof text === "string" && text.includes("别的票")) foreign++; return real(text, ...rest); }) as typeof JSON.parse;
+    try {
+      const d = await stockShortline(r.ctx, { symbol: "300308", date: day }, signal, bj("2026-12-09T21:00:00"));
+      assert.deepEqual(d.alerts.map((a) => [a.ts, a.msg]), [["14:55:00", "最后一条"], ["10:30:00", "中间"], ["09:31:00", "第一条"]]);
+    } finally { JSON.parse = real; }
+    assert.equal(foreign, 0);
+  } finally { resetDossierCache(); r.done(); }
+});
+
 test("档案:缓存里有齐的那份就直接给,不去源站;自己的异动只在返回里,不写回缓存", async () => {
   const r = roots();
   try {
