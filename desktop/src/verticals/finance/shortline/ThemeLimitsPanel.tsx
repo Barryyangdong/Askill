@@ -1,6 +1,6 @@
 /**
- * 题材涨停：按涨停家数排前几个题材，一个题材一栏；栏头是题材名、涨停家数、跌停家数，栏里是已涨停的个股（按首封时间排）。
- * 栏里列不到的涨停股（原因只有它自己一只、没写原因、排在后面的题材）都在下面「其余」里，带着各自的原因：写着涨停几只，就列得到几只。
+ * 题材涨停：按涨停家数排前几个题材，一个题材一栏（和题材页同一份题材线）；栏头是题材名、涨停家数、跌停家数，栏里是已涨停的个股（按首封时间排）。
+ * 栏里列不到的涨停股（题材里只有它自己一只、没写原因、排在后面的题材）都在下面「其余」里，带着各自的原因：写着涨停几只，就列得到几只。
  * 读数由后端算（watch_board.ts 的 themes 块，交易时段约 20 秒取一次）；栏数 3 / 5 / 8 记在本机浏览器。点个股打开全站个股抽屉。
  */
 import { useState } from "react";
@@ -11,7 +11,7 @@ import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 import { useBoardExpanded } from "../review/panelVariant";
 import { BoardFoot, BoardPending, BoardTip, type WatchBoard } from "./watchBoardBits";
 import { ThemeTag } from "./watch/WatchData";
-import { THEME_COLS, groupColumns, parseThemeCols, restStocks, sealText, themeView, type ThemeCols } from "./watchBoard";
+import { THEME_COLS, groupColumns, parseThemeCols, partsText, restStocks, sealText, themeView, type ThemeCols } from "./watchBoard";
 
 export const THEMES_EVERY_SEC = 20;
 export const THEME_ROWS = 8;
@@ -21,9 +21,9 @@ const REST = "其余";
 const COLS_KEY = "Askill-watch-theme-cols";
 const COL_OPTIONS = THEME_COLS.map(n => ({ key: String(n), label: `${n} 栏` }));
 
-export const THEME_CALIBER = "题材按涨停原因归组：涨停池取东方财富，涨停原因取同花顺涨停揭秘（源站编辑归因，不是公司确认）。一只票有几个原因就在几个题材里各算一次，所以各栏家数相加会超过涨停总数。两只以上同一个原因才单独成一栏；原因只有它自己一只、还没写原因、排在后面题材里的票，都列在「其余」里，写着各自的原因。"
-  + "栏按涨停家数从多到少排，家数相同的看最高板。栏内个股按首封时间从早到晚排，写连板标记、此刻涨幅和首封时间；涨幅取自全市场扫描，没扫到的写「—」。"
-  + "跌停家数只数「昨日因这个原因涨停、今天跌停」的票：今天跌停的票没有当日归因，别的跌停股不计；昨日的涨停原因没取到时写「—」，不写成 0。"
+export const THEME_CALIBER = "题材按涨停原因归组，和题材页同一套分法：同一条线的几种写法并在一起（「人形机器人」「机器人概念」都归「机器人」，鼠标停在家数上能看到各几只），一只票在一个题材里只算一次。涨停池取东方财富，涨停原因取同花顺涨停揭秘（源站编辑归因，不是公司确认）。原因写了几个题材的票，在几个题材里各算一次，所以各栏家数相加会超过涨停总数。两只以上才单独成一栏；题材里只有它自己一只、还没写原因、排在后面题材里的票，都列在「其余」里，写着各自的原因。"
+  + "栏按涨停家数从多到少排；收购、回购、业绩这类公司自己的事不算方向，排在题材后面。栏内个股按首封时间从早到晚排，写连板标记、此刻涨幅和首封时间；涨幅取自全市场扫描，没扫到的写「—」。"
+  + "跌停家数只数「昨日因这个题材涨停、今天跌停」的票：今天跌停的票没有当日归因，别的跌停股不计；昨日的涨停原因没取到时写「—」，不写成 0。"
   + "不含北交所（源站的涨停原因不覆盖）。已经发生的市场现象，不是买卖建议。";
 
 function readCols(): ThemeCols {
@@ -57,7 +57,7 @@ export function ThemeLimitsPanel({ board, initialCols, picked = null, first = nu
           {view.map(t => <section key={t.tag} className="watch-theme-col" aria-label={t.tag}>
             <header>
               <p className="truncate text-body font-semibold text-1" title={t.tag}>{byBoards ? t.tag : <ThemeTag tag={t.tag} className="watch-theme-pick" />}</p>
-              <p className="num text-caption text-3">
+              <p className="num text-caption text-3" title={partsText(t)}>
                 涨停 <span className="text-up">{t.limit_up}</span>
                 {!byBoards && <><span className="mx-1" aria-hidden="true">·</span>跌停 {t.limit_down == null ? "—" : <span className={t.limit_down ? "text-down" : undefined}>{t.limit_down}</span>}</>}
                 {!byBoards && t.highest >= 2 && <><span className="mx-1" aria-hidden="true">·</span>最高 {t.highest} 板</>}

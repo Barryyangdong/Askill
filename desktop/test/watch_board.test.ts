@@ -163,7 +163,7 @@ test("题材涨停的分栏：取前几栏，每栏先列几只、多的收成�
 
 test("「题材与排名」一章开头的一句话：涨停家数最多的三个题材；没取到时不写", () => {
   const ro = boardReadout(boardView({ themes: block(THEMES) }));
-  assert.equal(ro.sentence, "2026-12-03 涨停 41 只，按涨停原因归组，家数最多的是机器人 12 只、算力 9 只、固态电池 7 只。");
+  assert.equal(ro.sentence, "2026-12-03 涨停 41 只，按题材归组，最多的是机器人 12 只、算力 9 只、固态电池 7 只。");
   assert.equal(ro.short, "机器人 12");
   assert.deepEqual(boardReadout(boardView()), { sentence: "", short: "", stats: [] });
   assert.deepEqual(boardReadout(null), { sentence: "", short: "", stats: [] });
@@ -178,6 +178,8 @@ test("题材涨停：弱市里凑不成两只的票都在「其余」，写着�
   assert.deepEqual(restStocks(weak, weak.themes.slice(0, 1)).map(s => [s.name, s.reason]), [["广东鸿图", "低空经济、创新基金、机器人关节模组壳体"], ["恒宝股份", "eSIM"], ["梅雁吉祥", ""]], "一只写一次，原因写全");
   assert.deepEqual(reasonRows(weak, 6).map(t => [t.tag, t.limit_up, t.highest]), [["AI安全", 2, 2], ["低空经济", 1, 4], ["eSIM", 1, 3]], "「涨停归因」一只票只占一行，没写原因的不占");
   assert.deepEqual(reasonRows({ themes: weak.themes }, 2).map(t => t.tag), ["AI安全", "低空经济"], "回放的老时刻没有这一份：按题材排");
+  const events = { ...weak, groups: 2, solo: [], themes: [weak.themes[0]!, { ...col("回购", 4, 0) }] };
+  assert.deepEqual(reasonRows(events, 6).map(t => [t.tag, t.limit_up]), [["AI安全", 2], ["回购", 4]], "先后照后端排好的：公司自己的事家数再多也在题材后面");
   assert.deepEqual(reasonRows(null, 6), []);
   assert.deepEqual(restStocks(weak, weak.themes.slice(0, 1), new Set(["600868"])).map(s => s.name), ["梅雁吉祥", "广东鸿图", "恒宝股份"], "联动选中的排最前");
   await panels(async ({ text, html, load }) => {
@@ -211,7 +213,12 @@ test("题材涨停面板：每栏题材名、涨停家数、跌停家数，栏�
     assert.doesNotMatch(five, /机器人9号/, "收起来的不画");
     assert.match(five, /其余 10 只\s*还有 4 个题材没单独成栏：消费电子 3、军工 3、稀土 2、短剧 2/);
     assert.match(five, /军工1号\s*2板\s*军工/, "没单独成栏的题材，票也列得到，写着原因");
-    assert.match(five, /多原因|有几个原因就在几个题材里各算一次/, "口径在 ⓘ 里");
+    assert.match(five, /和题材页同一套分法：同一条线的几种写法并在一起/, "口径在 ⓘ 里");
+    assert.match(five, /原因写了几个题材的票，在几个题材里各算一次/);
+    const parts = [{ tag: "机器人", count: 9 }, { tag: "人形机器人", count: 3 }];
+    const merged = html(createElement(ThemeLimitsPanel, { board: { view: boardView({ themes: block({ ...THEMES, themes: [{ ...THEMES.themes[0]!, parts }, THEMES.themes[1]!] }) }), error: null }, initialCols: 5 }));
+    assert.match(merged, /title="机器人 9、人形机器人 3"[^>]*>\s*涨停/, "并了几种写法的，停在家数上看得到各几只");
+    assert.equal((merged.match(/class="num text-caption text-3" title=/g) ?? []).length, 1, "只有一种写法的不带");
     assert.match(five, /约每 20 秒刷新/);
     assert.equal((html(createElement(ThemeLimitsPanel, { board, initialCols: 5 })).match(/class="watch-theme-col"/g) ?? []).length, 5);
     for (const n of [3, 8] as const) assert.equal((html(createElement(ThemeLimitsPanel, { board, initialCols: n })).match(/class="watch-theme-col"/g) ?? []).length, n);

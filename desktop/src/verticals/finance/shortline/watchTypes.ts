@@ -125,7 +125,10 @@ export interface VolumeRead {
 }
 export interface BreadthData { date: string; dist: Distribution | null; dist_reason: string | null; volume: VolumeRead; notes: string[] }
 export interface ThemeStock { code: string; name: string; boards: number; label: string; first_seal: string | null; broken_times: number | null; pct: number | null; board: string }
-export interface ThemeColumn { tag: string; limit_up: number; limit_down: number | null; highest: number; stocks: ThemeStock[] }
+/** 一条题材线并了几种写法时，每种各几只；只有一种写法的没有这一项 */
+export interface LineParts { parts?: { tag: string; count: number }[] }
+/** 一栏是一条题材线 */
+export interface ThemeColumn extends LineParts { tag: string; limit_up: number; limit_down: number | null; highest: number; stocks: ThemeStock[] }
 export interface SoloStock extends ThemeStock { reason: string }
 export interface ThemeLimitsData {
   date: string; prev_date: string | null; settled: boolean;
@@ -154,7 +157,7 @@ export interface VaneStock {
   code: string; name: string; roles: string[]; boards: number; label: string; first_seal: string | null;
   prev_pct: number | null; d3_pct: number | null; pct: number | null;
 }
-export interface VaneTheme { tag: string; limit_up: number; avg_pct: number | null; priced: number; stocks: VaneStock[] }
+export interface VaneTheme extends LineParts { tag: string; limit_up: number; avg_pct: number | null; priced: number; stocks: VaneStock[] }
 export interface VaneData { sample_date: string; quote_date: string; themes: VaneTheme[]; notes: string[] }
 export interface WatchBoardView {
   date: string; clock: string; phase: Phase;

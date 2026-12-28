@@ -15,7 +15,7 @@ import { RanksPanel } from "../RanksPanel";
 import { ThemeLimitsPanel } from "../ThemeLimitsPanel";
 import { VanePanel } from "../VanePanel";
 import type { WatchBoard } from "../watchBoardBits";
-import type { MemberRow, WatchView } from "../watchTypes";
+import type { LineParts, MemberRow, WatchView } from "../watchTypes";
 import type { WatchPoll } from "../useWatchPoll";
 import { LinkFocusBar, focusRows, useLinkFocus, type LinkFocus } from "./panelBits";
 import { useWatchData } from "./WatchData";
@@ -35,10 +35,10 @@ export function focusPoll(v: WatchView, focus: LinkFocus): WatchView {
 }
 const withPoll = (poll: WatchPoll, focus: LinkFocus): WatchPoll => (poll.data && focus.active && focus.codes ? { ...poll, data: focusPoll(poll.data, focus) } : poll);
 
-/** 题材涨停 / 昨日风向标的栏：栏名和选中的题材同名、或栏里有选中的个股 / 成分股，排到最前 */
-export function pinColumns<T extends { tag: string; stocks: { code: string }[] }>(cols: readonly T[], focus: LinkFocus): T[] {
+/** 题材涨停 / 昨日风向标的栏：栏名（或并进这一栏的写法）和选中的题材同名、或栏里有选中的个股 / 成分股，排到最前 */
+export function pinColumns<T extends LineParts & { tag: string; stocks: { code: string }[] }>(cols: readonly T[], focus: LinkFocus): T[] {
   if (!focus.active) return [...cols];
-  const hit = (c: T) => (focus.kind === "theme" && c.tag === focus.theme) || Boolean(focus.codes && c.stocks.some(s => focus.codes!.has(s.code)));
+  const hit = (c: T) => (focus.kind === "theme" && (c.tag === focus.theme || c.parts?.some(p => p.tag === focus.theme))) || Boolean(focus.codes && c.stocks.some(s => focus.codes!.has(s.code)));
   return [...cols.filter(hit), ...cols.filter(c => !hit(c))];
 }
 function withBoard(board: WatchBoard, focus: LinkFocus, which: "themes" | "vane"): WatchBoard {

@@ -8,9 +8,10 @@ import "../src/finance/register.ts";
 import "../src/finance/register_tasks.ts";
 import { ServiceError, type ServiceContext } from "../src/service.ts";
 import type { MarketQuote } from "../src/finance/shortline/market_scan.ts";
-import { boardLadders, wantSettledLadder,
+import { linesOf, rankedLines } from "../src/finance/shortline/theme_line_day.ts";
+import { boardLadders, boardLines, wantSettledLadder,
   PROJECT_MIN_PROGRESS, ROLE_EARLY, ROLE_TOP, breadthBins, progressAt, rankLists, resetWatchBoard, scanBins, settleWatchBoard, shortlineWatchBoard,
-  shortlineWatchBoardAct, speedBase, themeColumns, themeLists, vanePicks, vaneThemes, volumeRead, type LadderLevelIn, type LadderStockIn, type MinutePoint,
+  shortlineWatchBoardAct, speedBase, themeColumns, themeLists, vanePicks, vaneThemes, volumeRead, type LadderDay, type LadderLevelIn, type LadderStockIn, type MinutePoint,
 } from "../src/finance/shortline/watch_board.ts";
 import type { WQuote } from "../src/finance/shortline/watch.ts";
 import { listViews } from "../src/views.ts";
@@ -83,6 +84,11 @@ test("量能：盘中按昨日同刻进度推算全天；进度太小、昨日�
 // ---------------------------------------------------------------- 题材涨停
 
 const stock = (code: string, boards: number, first: string | null, tags: string[], name = `票${code}`): LadderStockIn => ({ code, name, board: "10cm", boards, label: `${boards}板`, first_seal: first, broken_times: 0, tags });
+const dayOf = (levels: LadderLevelIn[], date = DAY, prev_date: string | null = PREV): LadderDay => {
+  const total = levels.reduce((n, lv) => n + lv.stocks.length, 0);
+  return { date, prev_date, settled: true, levels, total, covered: total, note: "", reasonOk: true };
+};
+const own = (levels: LadderLevelIn[]) => boardLines([dayOf(levels)]);
 const LEVELS: LadderLevelIn[] = [
   { boards: 3, stocks: [stock("600003", 3, "093500", ["算力", "机器人"])], fell: [{ code: "600090", outcome: "跌停" }, { code: "600091", outcome: "炸板" }] },
   { boards: 2, stocks: [stock("000002", 2, "092500", ["算力"])], fell: [{ code: "600092", outcome: "跌停" }] },
@@ -91,23 +97,62 @@ const LEVELS: LadderLevelIn[] = [
 
 test("题材涨停：一只票多个原因各算一次；栏按涨停家数排，栏内按首封时间排；跌停只数用昨日原因归组，昨日原因缺时不给", () => {
   const prevTags = new Map([["600090", ["算力"]], ["600091", ["算力"]], ["600092", ["机器人", "没人涨停的题材"]]]);
-  const cols = themeColumns(LEVELS, prevTags, new Map([["000002", 10.02]]));
+  const cols = themeColumns(LEVELS, own(LEVELS), prevTags, new Map([["000002", 10.02]]));
   assert.deepEqual(cols.map((c) => [c.tag, c.limit_up, c.limit_down, c.highest]), [["算力", 3, 1, 3], ["机器人", 2, 1, 3], ["固态电池", 1, 0, 1]]);
+  assert.equal(cols.some((c) => "parts" in c), false, "只有一种写法的不带");
   assert.deepEqual(cols[0]!.stocks.map((s) => [s.code, s.first_seal, s.pct]), [["000002", "092500", 10.02], ["600003", "093500", null], ["300001", "100000", null]]);
   assert.deepEqual(cols[2]!.stocks.map((s) => s.first_seal), [null]);
-  assert.deepEqual(themeColumns(LEVELS, null, new Map()).map((c) => c.limit_down), [null, null, null], "昨日原因没取到：跌停只数是不知道，不是 0");
-  assert.deepEqual(themeColumns(LEVELS, prevTags, new Map(), 2).map((c) => c.tag), ["算力", "机器人"]);
+  assert.deepEqual(themeColumns(LEVELS, own(LEVELS), null, new Map()).map((c) => c.limit_down), [null, null, null], "昨日原因没取到：跌停只数是不知道，不是 0");
+  assert.deepEqual(themeColumns(LEVELS, own(LEVELS), prevTags, new Map(), 2).map((c) => c.tag), ["算力", "机器人"]);
+});
+
+// 2026-12-28 收盘的真实名单（只留用得上的）：收盘简报写机器人 7 家，盯盘原来按单个涨停原因分栏，写 4 家；光纤 5 家被拆成五个 1 家，看不出来
+const REAL: LadderLevelIn[] = [
+  { boards: 3, stocks: [stock("002439", 3, "093100", ["网络安全", "AI安全"], "天融信")], fell: [{ code: "600080", outcome: "跌停" }, { code: "600081", outcome: "跌停" }] },
+  { boards: 2, stocks: [stock("000837", 2, "092500", ["机器人概念", "数控机床"], "秦川机床")] },
+  { boards: 1, stocks: [
+    stock("605566", 1, "093200", ["机器人皮肤", "染料"], "福莱蒽特"), stock("002520", 1, "093500", ["人形机器人"], "日发精机"), stock("002645", 1, "094500", ["机器人", "稀土回收"], "华宏科技"),
+    stock("301053", 1, "100200", ["机器人"], "远信工业"), stock("603169", 1, "103000", ["机器人", "核电"], "兰石重装"), stock("003036", 1, "133000", ["机器人", "电子布织机"], "泰坦股份"),
+    stock("000890", 1, "093300", ["光纤概念"], "法尔胜"), stock("002522", 1, "093400", ["参股光纤"], "浙江众成"), stock("002491", 1, "094000", ["光纤", "网络安全"], "通鼎互联"),
+    stock("600105", 1, "095000", ["光纤光缆", "股权转让"], "永鼎股份"), stock("688143", 1, "101000", ["特种光纤"], "长进光子"),
+    stock("000908", 1, "093000", ["股份回购"], "石药景峰"), stock("603976", 1, "093001", ["股份回购"], "正川股份"), stock("301190", 1, "093002", ["股份回购"], "善水科技"), stock("002102", 1, null, [], "没写原因的"),
+  ] },
+];
+
+test("题材涨停按题材线分栏：一条线的几种写法并成一栏、一只票只算一次；收购、回购这类公司自己的事排在题材后面；和题材页、资讯是同一份只数", () => {
+  const lines = own(REAL);
+  const got = themeLists(REAL, lines, new Map([["600080", ["人形机器人", "机器人"]], ["600081", ["猪肉"]]]), new Map());
+  const cols = got.themes.filter((c) => c.limit_up >= 2);
+  assert.deepEqual(cols.map((c) => [c.tag, c.limit_up, c.limit_down, c.highest]), [["机器人", 7, 1, 2], ["光纤", 5, 0, 1], ["网络安全", 2, 0, 3], ["股份回购", 3, 0, 1]]);
+  assert.deepEqual([cols[0]!.parts![0], new Set(cols[0]!.parts!.slice(1).map((p) => `${p.tag} ${p.count}`))], [{ tag: "机器人", count: 4 }, new Set(["机器人概念 1", "机器人皮肤 1", "人形机器人 1"])], "写得出 7 只是哪几种写法加起来的");
+  assert.deepEqual(cols[0]!.stocks.map((s) => s.name), ["秦川机床", "福莱蒽特", "日发精机", "华宏科技", "远信工业", "兰石重装", "泰坦股份"], "栏内按首封时间");
+  assert.deepEqual(got.solo.map((s) => [s.name, s.reason]), [["没写原因的", ""]]);
+  const ranked = linesOf([DAY], [{ available: true, reason_available: true, total_limit_up: 16, levels: REAL.map(({ boards, stocks }) => ({ boards, stocks })) }]);
+  assert.ok(!("why" in ranked));
+  const events = new Set(lines.filter((l) => l.event).map((l) => l.tag));
+  assert.deepEqual(themeColumns(REAL, lines, null, new Map(), Infinity).filter((c) => !events.has(c.tag)).map((c) => [c.tag, c.limit_up]), rankedLines(ranked).map((r) => [r.tag, r.today]), "和题材页的排行逐条一样");
+});
+
+test("昨日风向标也按题材线挑：同一条线不占两行，一只票在一条线里只出现一次", () => {
+  const picks = vanePicks(REAL, own(REAL), 3);
+  assert.deepEqual(picks.map((p) => [p.tag, p.limit_up, p.picks.map((x) => x.stock.name)]), [
+    ["机器人", 7, ["秦川机床", "福莱蒽特"]], ["光纤", 5, ["法尔胜", "浙江众成"]], ["网络安全", 2, ["天融信", "通鼎互联"]],
+  ]);
+  assert.deepEqual(picks[0]!.picks[0]!.roles, [ROLE_TOP, ROLE_EARLY]);
+  const shown = vaneThemes(picks, new Map(), new Map(), PREV, DAY);
+  assert.deepEqual([shown[0]!.parts!.map((p) => p.count), shown[2]!.parts], [[4, 1, 1, 1], undefined], "页面上写得出这 7 只是哪几种写法");
 });
 
 test("题材涨停：凑不成两只的涨停股也都在：各带自己的原因，板数高的在前；没写原因的也列；写明凑成两只以上的题材一共几个", () => {
   const lone = [{ boards: 4, stocks: [stock("002101", 4, "092500", ["低空经济", "创新基金"])] }, ...LEVELS, { boards: 1, stocks: [stock("600868", 1, "093002", [])] }];
-  const got = themeLists(lone, null, new Map([["002101", 10.01]]));
+  const got = themeLists(lone, own(lone), null, new Map([["002101", 10.01]]));
   assert.deepEqual([got.groups, got.solo.map((s) => [s.code, s.boards, s.reason, s.pct])], [2, [["002101", 4, "低空经济、创新基金", 10.01], ["600868", 1, "", null], ["600005", 1, "固态电池", null]]]);
   const seen = new Set([...got.themes.filter((c) => c.limit_up >= 2).flatMap((c) => c.stocks.map((s) => s.code)), ...got.solo.map((s) => s.code)]);
   assert.equal(seen.size, lone.flatMap((lv) => lv.stocks).length, "写着涨停几只，就列得到几只");
   // 题材多的日子：排在第 11 个以后的题材没有栏，它的票也不能丢
-  const many = [{ boards: 1, stocks: Array.from({ length: 24 }, (_, i) => stock(`6010${String(i).padStart(2, "0")}`, 1, "100000", [`题材${String(i >> 1).padStart(2, "0")}`])) }];
-  const hot = themeLists(many, null, new Map());
+  const names = ["光模块", "固态电池", "创新药", "商业航天", "低空经济", "猪肉", "稀土", "煤炭", "白酒", "铜箔", "玻纤", "军工"];
+  const many = [{ boards: 1, stocks: Array.from({ length: 24 }, (_, i) => stock(`6010${String(i).padStart(2, "0")}`, 1, "100000", [names[i >> 1]!])) }];
+  const hot = themeLists(many, own(many), null, new Map());
   assert.deepEqual([hot.themes.length, hot.groups, hot.solo.length], [10, 12, 4]);
 });
 
@@ -145,10 +190,11 @@ test("涨速基准：挑离 3 分钟前最近的一轮，间隔不在 150–330 
 // ---------------------------------------------------------------- 昨日风向标
 
 test("昨日风向标：每个题材挑昨日最高板（至少 2 板）和首封最早的；角色只写事实；平均按全部成员里取到的算", () => {
-  const picks = vanePicks(LEVELS, 2);
+  const picks = vanePicks(LEVELS, own(LEVELS), 2);
   assert.deepEqual(picks.map((p) => [p.tag, p.limit_up]), [["算力", 3], ["机器人", 2]]);
   assert.deepEqual(picks[0]!.picks.map((x) => [x.stock.code, x.roles]), [["600003", [ROLE_TOP, ROLE_EARLY]], ["000002", [ROLE_EARLY]]]);
-  const allFirst = vanePicks([{ boards: 1, stocks: [stock("600010", 1, "093000", ["甲"]), stock("600011", 1, "092600", ["甲"]), stock("600012", 1, null, ["甲"])] }]);
+  const first = [{ boards: 1, stocks: [stock("600010", 1, "093000", ["猪肉"]), stock("600011", 1, "092600", ["猪肉"]), stock("600012", 1, null, ["猪肉"])] }];
+  const allFirst = vanePicks(first, own(first));
   assert.deepEqual(allFirst[0]!.picks.map((x) => [x.stock.code, x.roles]), [["600011", [ROLE_EARLY]], ["600010", [ROLE_EARLY]]], "全是首板时不标最高板；没有首封时间的不算最早");
   for (const p of picks) for (const x of p.picks) for (const role of x.roles) assert.doesNotMatch(role, /龙/);
 
@@ -188,8 +234,10 @@ const trendEnv = { status: "ok", evidence: [
   { record_key: `amount|${DAY}`, field: "market_amount_total", value: 4000e8, period: DAY },
 ] };
 const minutesEnv = { status: "ok", extra: { date: PREV, complete: true }, evidence: MINUTES.map((p) => ({ record_key: `minute|${p.time}`, field: "index_minute_amount", value: p.amount, period: PREV })) };
-const ladderEnv = (date: string, levels: LadderLevelIn[], settled: boolean, prev = PREV) => ({ status: settled ? "ok" : "partial", evidence: [], extra: { result: {
-  date, prev_date: date === PREV ? "2026-10-08" : prev, settled,
+/** 各个交易日的前一天 */
+const TRADED = ["2026-09-29", "2026-09-30", "2026-10-05", "2026-10-06", "2026-10-07", "2026-10-08", PREV, DAY];
+const ladderEnv = (date: string, levels: LadderLevelIn[], settled: boolean, prev: string | null = TRADED[TRADED.indexOf(date) - 1] ?? null) => ({ status: settled ? "ok" : "partial", evidence: [], extra: { result: {
+  date, prev_date: prev, settled,
   ladder: { available: true, levels, total_limit_up: levels.reduce((n, lv) => n + lv.stocks.length, 0), reason_available: true, reason_covered: 5, reason_note: "来源：测试" },
 } } });
 const PREV_LEVELS: LadderLevelIn[] = [
@@ -275,8 +323,48 @@ test("盘中：第一拍不等取数（各块写「正在取」、2 秒后再问
     // 今天的涨跌分布、涨停池每次真取；昨日的天梯、成交额、分时一天只取一次
     assert.deepEqual(w.calls.find((c) => c.endpoint === "em_market_breadth")!.consistency, { mode: "fresh" });
     assert.deepEqual([w.count("em_market_breadth"), w.count("em_market_trend"), w.count("cn_review_index_minutes")], [1, 1, 1]);
-    assert.deepEqual(w.calls.filter((c) => c.endpoint === "cn_shortline_board_ladder").map((c) => c.args!.date).sort(), [PREV, DAY]);
+    await settleWatchBoard(ctx);
+    assert.deepEqual(w.calls.filter((c) => c.endpoint === "cn_shortline_board_ladder").map((c) => c.args!.date).sort(), ["2026-10-05", "2026-10-06", "2026-10-07", "2026-10-08", PREV, DAY], "并题材线要看的前几天，也是一天只取一次");
     assert.equal(w.count("tx_kline"), 3, "只给列出来的三只取日线");
+  } finally { clean(ctx); }
+});
+
+test("题材线要看近几个交易日的名单：前几天的在后台补、每天只取一次，不拦着面板；补齐以后和题材页并得一样，昨日风向标半分钟后重挑；没取到的不跟着每一轮重取", async () => {
+  const ctx = tmpCtx();
+  const pairOf = (a: string, b: string): LadderLevelIn[] => [{ boards: 1, stocks: [stock("600301", 1, "093000", [a]), stock("600302", 1, "093100", [b])] }];
+  // 单看今天（或昨天），「网络安全」「数据安全」是各一只的两条线；10-07 有两只两样都写了，才看得出是同一批票
+  const both: LadderLevelIn[] = [{ boards: 1, stocks: [stock("600303", 1, "093000", ["网络安全", "数据安全"]), stock("600304", 1, "093100", ["网络安全", "数据安全"])] }];
+  const w = world({ cn_shortline_board_ladder: (r: { args?: Record<string, unknown> }) => {
+    const date = String(r.args!.date);
+    if (date === "2026-10-05") throw new Error("RuntimeError: 超时");
+    return ladderEnv(date, date === "2026-10-07" ? both : pairOf("网络安全", "数据安全"), date !== DAY);
+  } });
+  let open!: () => void;
+  const gate = new Promise<void>((r) => { open = r; });
+  const poll = async (hms: string) => {
+    const deps = w.deps(sh(hms)), fetch = deps.fetch as (c: ServiceContext, r: { endpoint: string; args?: Record<string, unknown> }) => Promise<unknown>;
+    const v = await shortlineWatchBoardAct(ctx, { action: "poll" }, signal, { ...deps, fetch: (async (c: ServiceContext, r: { endpoint: string; args?: Record<string, unknown> }) => {
+      if (r.endpoint === "cn_shortline_board_ladder" && String(r.args!.date) < PREV) await gate;
+      return fetch(c, r);
+    }) as never });
+    return { today: v.themes.data?.themes.map((c) => [c.tag, c.limit_up]), vane: v.vane.data?.themes.map((t) => [t.tag, t.limit_up]) };
+  };
+  const apart = [["网络安全", 1], ["数据安全", 1]], joined = [["网络安全", 2]];
+  const sorted = (x: unknown[][] | undefined) => x && [...x].sort((a, b) => String(b[0]).localeCompare(String(a[0])));
+  try {
+    await poll("16:00:00");
+    await settleWatchBoard(ctx);
+    const early = await poll("16:00:02");
+    assert.deepEqual([sorted(early.today), sorted(early.vane)], [sorted(apart), sorted(apart)], "前几天的还没到，先按手上的并");
+    open();
+    await settleWatchBoard(ctx);
+    assert.deepEqual((await poll("16:00:05")).today, joined);
+    await poll("16:00:33");
+    await settleWatchBoard(ctx);
+    const full = await poll("16:00:40");
+    assert.deepEqual([full.today, full.vane], [joined, joined], "风向标不用等满 10 分钟");
+    await settleWatchBoard(ctx);
+    assert.deepEqual(w.calls.filter((c) => c.endpoint === "cn_shortline_board_ladder").map((c) => c.args!.date).sort(), ["2026-10-05", "2026-10-06", "2026-10-07", "2026-10-08", PREV, DAY]);
   } finally { clean(ctx); }
 });
 

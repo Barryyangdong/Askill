@@ -632,7 +632,8 @@ test("回放回填：用板块分时、分钟资金流和涨停池首封时间�
     const u = universe(DAY);
     const ser = (code: string) => ({ code, errors: {}, minute: { date: DAY, prev_close: 100, points: [{ time: "09:30", price: 101 }, { time: "10:00", price: 103 }] }, fund: { date: DAY, points: [{ time: "09:30", main_net_yuan: 5 }, { time: "10:00", main_net_yuan: code === COLD ? -9 : 9 }] } });
     const frames = rebuildFrames({ day: DAY, u, themes: u.themes, series: new Map(u.themes.map((t) => [t.code, ser(t.code)])), indices: new Map([["sh000001", ser("sh000001")]]),
-      stocks: [{ code: "000001", name: "名01", boards: 3, first_seal: "094000", tags: ["热题材"] }, { code: "000002", name: "名02", boards: 1, first_seal: "093100", tags: ["热题材", "另一个"] }, { code: "000003", name: "名03", boards: 1, first_seal: null, tags: [] }],
+      stocks: [{ code: "000001", name: "名01", boards: 3, first_seal: "094000", tags: ["热题材"] }, { code: "000002", name: "名02", boards: 1, first_seal: "093100", tags: ["热题材概念", "另一个"] }, { code: "000003", name: "名03", boards: 1, first_seal: null, tags: [] }],
+      lines: [{ tag: "热题材", tags: ["热题材", "热题材概念"], event: false }, { tag: "另一个", tags: ["另一个"], event: false }],
       persist: new Map([[HOT, 2]]), builtAt: "2026-10-12T08:00:00.000Z" }, CFG);
     const by = new Map(frames.map((f) => [f.t, f]));
     const hot = (t: string) => by.get(t)!.themes!.find((x) => x.code === HOT)!;
@@ -646,7 +647,7 @@ test("回放回填：用板块分时、分钟资金流和涨停池首封时间�
 
     fs.mkdirSync(path.dirname(universeFile(ctx.dataRoot, DAY)), { recursive: true });
     fs.writeFileSync(universeFile(ctx.dataRoot, DAY), JSON.stringify(u));
-    const fetch = fakeFetch([], { cn_shortline_board_ladder: () => env({ ladder: { available: true, levels: [{ stocks: [{ code: "000001", name: "名01", boards: 3, first_seal: "094000", tags: ["热题材"] }] }] } }) });
+    const fetch = fakeFetch([], { cn_shortline_board_ladder: () => env({ date: DAY, prev_date: null, settled: true, ladder: { available: true, reason_available: true, levels: [{ boards: 3, stocks: [{ code: "000001", name: "名01", boards: 3, first_seal: "094000", tags: ["热题材"] }] }] } }) });
     await assert.rejects(replayBackfill(ctx, { action: "backfill", date: PREV }, signal, { fetch }), (e: unknown) => e instanceof ServiceError && /只能回填最近一个交易日（2026-10-12）/.test(e.message));
     await assert.rejects(replayBackfill(ctx, { action: "别的" }, signal, { fetch }), (e: unknown) => e instanceof ServiceError);
     const keep: ReplayFrame = { ...frames[5]!, rebuilt: undefined, approx: undefined, gate: { score: 61, band_label: "活跃", verdict_label: "多（按规则）" } };
@@ -656,6 +657,7 @@ test("回放回填：用板块分时、分钟资金流和涨停池首封时间�
     assert.deepEqual([r.date, r.written, r.kept, r.themes, r.limit_ups], [DAY, 242, 1, 4, 1]);
     assert.match(r.notes.join(), /手上没有当天的题材聚合.*已经有帧的分钟没有覆盖/);
     const saved = framesOf(ctx.dataRoot, DAY);
+    assert.deepEqual(saved.find((x) => x.t === "10:00")!.theme_limits, [{ tag: "热题材", limit_up: 1, highest: 3 }]);
     assert.deepEqual([saved.length, saved.find((x) => x.t === keep.t)!.gate!.score, saved.filter((x) => x.rebuilt).length], [243, 61, 242], "盘中实录的那一帧留着");
     await assert.rejects(replayBackfill(ctx, { action: "backfill" }, signal, { fetch: fakeFetch([], { tx_board_series: () => ({ envelope: { status: "failed" } }) }) }), (e: unknown) => e instanceof ServiceError && /指数分时没取到/.test(e.message));
   } finally { clean(ctx); }
