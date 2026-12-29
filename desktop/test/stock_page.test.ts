@@ -169,6 +169,26 @@ test("个股页头：名称、代码、报价状态在左，搜索和操作收�
   assert.match(html, /class="[^"]*metric-cards[^"]*"/, "报价区是指标卡");
 });
 
+test("个股页当日公告：还在取、没取到、这一天没有，三种说法分开；取到了列标题", async () => {
+  await withRenderer(async r => {
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const { AiPageProvider } = await r.load("/src/core/ai/pageContext.tsx");
+    const { StockPage } = await r.load("/src/verticals/finance/components/StockPage.tsx");
+    const { dayNoticesQuery } = await r.load("/src/verticals/finance/lib/dayNotices.ts");
+    const day = "2026-12-24";
+    const panel = (notices: object) => {
+      const client = r.queryClient();
+      client.setQueryData(dayNoticesQuery.key({ day, codes: ["600519"] }), { day, items: {}, pending: [], missing: [], ...notices });
+      const page = createElement(MemoryRouter, { initialEntries: [`/workbench?symbol=600519&date=${day}`] }, createElement(AiPageProvider, null, createElement(StockPage, { route: "workbench" })));
+      try { return textOf(/<section data-panel="events"[\s\S]*?<\/section>/.exec(r.html(() => page, {}, { client }))![0]); } finally { client.clear(); }
+    };
+    assert.match(panel({ pending: ["600519"], stale: true }), /正在取公告，取到就补上…/);
+    assert.match(panel({ missing: ["600519"] }), /公告没取到。 重试/);
+    assert.match(panel({ items: { "600519": [] }, archive_final: true }), /这一天没有公告。/);
+    assert.match(panel({ items: { "600519": [{ title: "分红公告", url: "https://static.cninfo.com.cn/a.PDF" }] } }), /2026-12-24 ?分红公告/);
+  });
+});
+
 test("首访涨停池按连板高度、首封时间排列，保留缺失值和真实零", async () => {
   await withRenderer(async r => {
     const { StockPool } = await r.load("/src/verticals/finance/components/StockPage.tsx");

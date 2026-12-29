@@ -1,4 +1,4 @@
-/** 批量视图:题材日线(theme_bars)、我的股票公告 / 新闻(stock_feed)。取数用替身计数,不联网。 */
+/** 批量视图:题材日线(theme_bars)、某日的个股公告(day_notices)、我的股票公告 / 新闻(stock_feed)。取数用替身计数,不联网。 */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import "../src/finance/register_tasks.ts";
 import type { DayBar } from "../src/finance/contract/batch.ts";
 import { fetchBehind, FAILED_MS, PARALLEL, resetBehind } from "../src/finance/shortline/behind.ts";
+import { dayNotices, dayNoticesView, LIVE_MS, MAX_CODES, parseNotices, prepareDayNotices } from "../src/finance/shortline/day_notices.ts";
 import { refreshing, resetRefresh } from "../src/finance/shortline/stale_refresh.ts";
 import { writeStockCache } from "../src/finance/shortline/stock_cache.ts";
 import { barsUntil, BENCHMARK, parseDayBars, prepareDayBars, themeBars, themeBarsView } from "../src/finance/shortline/theme_bars.ts";
@@ -135,6 +136,94 @@ test("后台去取:同一份只取一次、最多几份同时;失败过的一分
   assert.deepEqual(fetchBehind("t:bad", work), { pending: false, reason: "源站超时" });
   assert.equal(fetchBehind("t:bad", work, Date.now() + FAILED_MS + 1).pending, true);
   await settle();
+});
+
+const notice = (day: string, title: string, over: Record<string, unknown> = {}) =>
+  ({ field: "announcement_title", value: title, period: day, note: "type=临时公告;url=https://static.cninfo.com.cn/finalpage/a.PDF", ...over });
+/** 那天的公告:有就给几条,没有时源站明说 0 条(取数层给 ok、空证据) */
+const filed = (day: string, titles: string[]) => ({ status: "ok", evidence: titles.map((t) => notice(day, t)), extra: titles.length ? { count: titles.length } : { date: day, count: 0 } });
+
+test("某日公告:认标题和原文地址;源站明说 0 条才算没有,认不出的、没取到的都不当成没有", () => {
+  const day = "2026-12-28";
+  assert.deepEqual(parseNotices(filed(day, ["<em>异动</em>公告", "回购进展"]), day), [
+    { title: "异动公告", url: "https://static.cninfo.com.cn/finalpage/a.PDF" }, { title: "回购进展", url: "https://static.cninfo.com.cn/finalpage/a.PDF" }]);
+  assert.deepEqual(parseNotices(filed(day, []), day), []);
+  for (const bad of [
+    { status: "failed", evidence: [] }, { status: "partial", evidence: [notice(day, "只有一半")] },
+    { status: "ok", evidence: [] }, { status: "ok", evidence: [], extra: { date: "2026-12-25", count: 0 } },
+    { status: "ok", evidence: [notice("2026-12-25", "别的日子")], extra: { count: 1 } },
+    { status: "ok", evidence: [notice(day, "地址不是巨潮", { note: "url=https://example.com/a.pdf" })], extra: { count: 1 } },
+  ]) assert.equal(parseNotices(bad, day), null, JSON.stringify(bad));
+});
+
+test("某日公告:请求不等巨潮;「那天没有」也存下,过完的日子取过一次就不再取", async () => {
+  const day = "2026-12-28";
+  const { ctx, calls, fetch } = setup((req) => filed(day, req.symbol === "600519" ? ["分红公告"] : []));
+  const now = () => new Date("2026-12-29T09:30:00+08:00"), codes = ["600519", "000001", "603986"];
+  const first = dayNotices(ctx, day, codes, false, { fetch, now });
+  assert.deepEqual([first.items, first.pending, first.missing, first.stale, first.archive_final], [{}, codes, [], true, undefined], "明说正在取");
+  await settle();
+  const ready = dayNotices(ctx, day, codes, false, { fetch, now });
+  assert.deepEqual(ready, { day, items: { 600519: [{ title: "分红公告", url: "https://static.cninfo.com.cn/finalpage/a.PDF" }], "000001": [], 603986: [] }, pending: [], missing: [], archive_final: true });
+  dayNotices(ctx, day, codes, true, { fetch, now });
+  await settle();
+  assert.equal(calls.length, 3, "没有公告的两只也不再问,点「重试」同样");
+  assert.ok(calls.every((c) => c.transient && c.args!.day === day), "不另留带日期参数的快照");
+});
+
+test("某日公告:当天取的半小时内直接用,过了先回、后台补;过了零点再取一次才算定稿", async () => {
+  const day = "2026-12-28";
+  let titles = ["收盘前就有的"];
+  const { ctx, calls, fetch } = setup(() => filed(day, titles));
+  const view = (at: string) => dayNotices(ctx, day, ["600519"], false, { fetch, now: () => new Date(`${at}+08:00`) });
+  view("2026-12-28T15:30:00");
+  await settle();
+  assert.deepEqual([view("2026-12-28T15:50:00").stale, view("2026-12-28T15:50:00").archive_final, calls.length], [undefined, undefined, 1], "半小时内不再取,也不说是定稿");
+  titles = ["收盘前就有的", "晚上又出的"];
+  resetRefresh();
+  const evening = view("2026-12-28T21:00:00");
+  assert.deepEqual([evening.stale, evening.pending, evening.items["600519"]!.length], [true, [], 1], "先回手上的,不写成「正在取」");
+  await settle();
+  assert.equal(view("2026-12-28T21:01:00").items["600519"]!.length, 2);
+  resetRefresh();
+  assert.deepEqual([view("2026-12-29T08:00:00").stale, calls.length], [true, 2], "昨天晚上取的不是定稿,再取一次");
+  await settle();
+  assert.deepEqual([view("2026-12-29T08:01:00").archive_final, calls.length], [true, 3]);
+  resetRefresh();
+  assert.equal(view("2027-01-20T08:00:00").archive_final, true);
+  assert.equal(calls.length, 3, "以后不再取");
+  assert.equal(LIVE_MS, 30 * 60_000);
+});
+
+test("某日公告:没取到的写进 missing;一分钟内不反复取,点「重试」的马上再取;认不出的代码不连累别的", async () => {
+  const day = "2026-12-28";
+  let ok = false;
+  const { ctx, calls, fetch } = setup((req) => (req.symbol === "600519" && !ok ? { status: "failed", evidence: [] } : filed(day, [])));
+  const base = Date.now();
+  const view = (retry: boolean, after: number) => dayNotices(ctx, day, ["600519", "000001", "510300"], retry, { fetch, now: () => new Date(base + after) });
+  assert.deepEqual([view(false, 0).pending, view(false, 0).missing], [["600519", "000001"], ["510300"]], "基金没有逐股公告,不去问");
+  await settle();
+  const lost = view(false, 20_000);
+  assert.deepEqual([lost.items, lost.pending, lost.missing, lost.stale, lost.archive_final], [{ "000001": [] }, [], ["600519", "510300"], undefined, undefined]);
+  assert.equal(calls.length, 2);
+  ok = true;
+  assert.deepEqual(view(true, 20_000).pending, ["600519"]);
+  await settle();
+  assert.deepEqual([view(false, 21_000).items["600519"], calls.length], [[], 3]);
+});
+
+test("某日公告:盘后给当天涨停的备好,半小时内备过的不重备;代码、日期不对直接拒绝", async () => {
+  const day = "2026-12-28";
+  const { ctx, calls, fetch } = setup((req) => (req.symbol === "000002" ? { status: "failed" } : filed(day, [])));
+  const at = (t: string) => ({ fetch, now: () => new Date(`${day}T${t}:00+08:00`) });
+  assert.equal(await prepareDayNotices(ctx, day, ["600519", "000002", "510300", "000001"], signal, at("18:10")), 2, "没取到的不算");
+  assert.equal(calls.length, 3);
+  assert.equal(await prepareDayNotices(ctx, day, ["600519", "000001"], signal, at("18:20")), 2);
+  assert.equal(calls.length, 3);
+  assert.deepEqual(dayNotices(ctx, day, ["600519"], false, at("18:30")).items, { 600519: [] }, "打开就有");
+  for (const q of [{ date: day }, { date: day, codes: "../x" }, { date: day, codes: "sh600519" }, { date: "bad", codes: "600519" }, { date: "2099-01-01", codes: "600519" },
+    { date: day, codes: Array.from({ length: MAX_CODES + 1 }, (_, i) => `60${String(i).padStart(4, "0")}`).join(",") }])
+    await assert.rejects(dayNoticesView(ctx, q as Record<string, string>), /请指定有效/);
 });
 
 const evidence = (code: string) => [{ id: "ev-1", field: "announcement_title", value: `${code} 公告`, period: "2026-12-08", record_key: "1", note: "type=业绩", raw_ref: "raw/secret.json", source: "cninfo" }];

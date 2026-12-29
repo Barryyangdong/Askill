@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { withRenderer } from "./helpers/render.ts";
+import { createElement } from "react";
+import { textOf, withRenderer } from "./helpers/render.ts";
 
 test("题材消息只采信同日来源，盘后快讯不作收盘前线索", async () => {
   await withRenderer(async renderer => {
@@ -9,8 +10,41 @@ test("题材消息只采信同日来源，盘后快讯不作收盘前线索", as
     const row = {field:"market_news_title", period:day, value:"半导体盘中消息", note:"time=2026-11-20 14:59:00;url=https://wallstreetcn.com/livenews/123"};
     const env = {evidence:[row, {...row,period:"2026-11-19"}, {...row,note:row.note.replace("14:59","15:01")}, {...row,note:row.note.replace(".com/",".com.invalid/")}]};
     assert.equal(themeArticles(env,day).length,1);
-    const announcement = {field:"announcement_title", period:day, value:"<em>公告</em>",note:"type=报告; url=https://static.cninfo.com.cn/abc.pdf"};
-    assert.equal(themeArticles({evidence:[announcement]},day,"002148")[0].title,"公告");
+  });
+});
+
+test("成分股公告：四只一个请求；还在取的、没取到的分开写，不说成「没有相关消息」；点重试才让后台马上再取", async () => {
+  await withRenderer(async renderer => {
+    const { ThemeNews } = await renderer.load("/src/verticals/finance/shortline/ThemeNews.tsx");
+    const { dayNoticesQuery } = await renderer.load("/src/verticals/finance/lib/dayNotices.ts");
+    const { queryKeys } = await renderer.load("/src/verticals/finance/lib/query/keys.ts");
+    const { backend } = await renderer.load("/src/verticals/finance/lib/backend.ts");
+    const { MemoryRouter } = await renderer.load("react-router-dom");
+    const day = "2026-12-28";
+    const members = [{code:"600519",name:"贵州茅台"},{code:"000001",name:"平安银行"},{code:"603986",name:"兆易创新"},{code:"002058",name:"紫竹高科"},{code:"300750",name:"宁德时代"}];
+    const codes = ["000001","002058","600519","603986"];
+    const calls: unknown[][] = [];
+    backend.dayNotices = async (...args: unknown[]) => { calls.push(args.slice(0, 3)); return { day, items: {}, pending: codes, missing: [], stale: true }; };
+    await dayNoticesQuery.read({ day, codes });
+    await dayNoticesQuery.read({ day, codes }, true);
+    assert.deepEqual(calls, [[day, codes, false], [day, codes, true]]);
+
+    const text = (notices: object, news: object[] = []) => {
+      const client = renderer.queryClient();
+      client.setQueryData(queryKeys.market.theme("news", day), news);
+      client.setQueryData(dayNoticesQuery.key({ day, codes }), { day, items: {}, pending: [], missing: [], ...notices });
+      try { return textOf(renderer.html(() => createElement(MemoryRouter, {}, createElement(ThemeNews, { day, name: "存储", members })), {}, { client })); }
+      finally { client.clear(); }
+    };
+    const some = text({ items: { "600519": [{ title: "分红公告", url: "https://static.cninfo.com.cn/a.PDF" }], "000001": [] }, pending: ["603986"], missing: ["002058"], stale: true });
+    assert.match(some, /分红公告 巨潮资讯 · 2026-12-28 · 贵州茅台/);
+    assert.match(some, /兆易创新的公告正在取，取到就补上。/);
+    assert.match(some, /未取得：紫竹高科 重试/);
+    assert.match(some, /查看更多成分股公告（已选 4 \/ 5）/);
+    assert.doesNotMatch(text({ pending: codes, stale: true }), /未匹配到/, "还没到手不说成没有");
+    const none = text({ items: Object.fromEntries(codes.map(c => [c, []])), archive_final: true });
+    assert.match(none, /已读取的记录中未匹配到相关消息。/);
+    assert.doesNotMatch(none, /正在取|未取得/);
   });
 });
 

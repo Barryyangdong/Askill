@@ -43,7 +43,7 @@ import type { CodeBuddyConnectJob, CodeBuddyConnectRequest, CodeBuddyPathRequest
 import type { DigestStartRequest, DigestVersion, DigestWindow, NewsDesk, NewsReview } from "../../../../../orchestrator/src/finance/contract/news.ts";
 import type { StockDaily, StockDossier, StockMinute, StockThemes } from "../../../../../orchestrator/src/finance/contract/stock.ts";
 import type { SourceOverview } from "../../../../../orchestrator/src/finance/contract/sources.ts";
-import type { StockFeed, ThemeBars } from "../../../../../orchestrator/src/finance/contract/batch.ts";
+import type { DayNotices, StockFeed, ThemeBars } from "../../../../../orchestrator/src/finance/contract/batch.ts";
 import type { ShortlineAiCancelRequest, ShortlineAiStartRequest, ShortlineViewQuery, ShortlineIntradayCaptureRequest, ShortlineViewId, ShortlineVerifySaveRequest, ShortlineWatchPollRequest } from "../../../../../orchestrator/src/finance/contract/shortline.ts";
 export type { CodeBuddyConnectJob, LocalAgentStatus, ShortlineViewId };
 export type { AlertDiff, RunListItem } from "../../../../../orchestrator/src/contract/research.ts";
@@ -585,6 +585,9 @@ export const backend = {
   /** 一批股票截到某一天的约 60 天日线（公开行情，代码带市场前缀） */
   themeBars: (date: string, codes: readonly string[], signal?: AbortSignal) =>
     call<ThemeBars>(`/view/theme_bars?date=${encodeURIComponent(date)}&codes=${codes.join(",")}`, { signal }),
+  /** 一批股票某一天的公告；retry = 刚才没取到的马上再取一次 */
+  dayNotices: (date: string, codes: readonly string[], retry = false, signal?: AbortSignal) =>
+    call<DayNotices>(`/view/day_notices?date=${encodeURIComponent(date)}&codes=${codes.join(",")}${retry ? "&retry=1" : ""}`, { signal }),
   /** 我的票：一批股票最近的公告 / 新闻。名单只在请求体里，不进网址 */
   stockFeed: (kind: StockFeed["kind"], codes: readonly string[], refresh = false, signal?: AbortSignal) =>
     call<StockFeed>("/view/stock_feed", { method: "POST", body: JSON.stringify({ kind, codes, ...(refresh && { refresh }) }), signal }),

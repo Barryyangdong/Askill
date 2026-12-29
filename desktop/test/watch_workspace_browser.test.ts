@@ -79,10 +79,11 @@ test("真实根路由的四种时段、首次失败重试、行情池、历史�
         const args=body.blockArgs??{};
         const blocks=Object.entries(args).map(([id,value])=>({id,status:"ok",envelope:{extra:{result:{...fixture[id],date:(value as {date:string}).date}}}}));
         json={context:{review_date:review},blocks};
-      } else if(uri==="/fetch" && body.endpoint==="cninfo_announcements") {
-        announcements.push(body.args?.day??"latest");
-        json={envelope:{status:"ok",evidence:[sample,review].map(d=>({field:"announcement_title",period:d,value:d===sample?"当日披露样本":"之后发布样本",
-          note:"url=https://www.cninfo.com.cn/" + d}))}};
+      } else if(uri==="/view/day_notices") {
+        const day=url.searchParams.get("date")??"latest";
+        announcements.push(day);
+        json={day,items:Object.fromEntries(url.searchParams.get("codes")!.split(",").map(c=>[c,
+          [{title:day===sample?"当日披露样本":"之后发布样本",url:"https://www.cninfo.com.cn/"+day}]])),pending:[],missing:[],archive_final:true};
       } else if(uri==="/tool/kline") {
         const prices=[12,98654], dates=[sample,review];
         json={ok:true,result:{symbol:body.input.symbol,market:"a_share",period:"day",adjust:body.input.adjust,

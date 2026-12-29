@@ -32,16 +32,16 @@ async function world<T>(run: (r: any, backend: any) => Promise<T>): Promise<T> {
 test("题材日线、按日公告：取到过一次，下次打开先摆上次的", async () => {
   await world(async (r, backend) => {
     const { barsQuery } = await r.load(`${F}/shortline/ThemePriceChart.tsx`);
-    const { announcementsQuery } = await r.load(`${F}/shortline/ThemeNews.tsx`);
+    const { dayNoticesQuery } = await r.load(`${F}/lib/dayNotices.ts`);
     const p = { day, symbols: ["sh000001"] };
     assert.equal(barsQuery.options(p).initialData(), undefined);
     backend.themeBars = async () => ({ day, bars: { sh000001: [[day, 1, 2, 1, 2]] }, pending: [], missing: [], fetched_at: null, archive_final: true });
-    backend.fetch = async () => ({ cached: true, fetched_at: "", envelope: { status: "ok", evidence: [{ field: "announcement_title", period: day, value: "公告", note: "url=https://static.cninfo.com.cn/a.pdf" }] } });
+    backend.dayNotices = async () => ({ day, items: { "600000": [{ title: "公告", url: "https://static.cninfo.com.cn/a.pdf" }] }, pending: [], missing: [], archive_final: true });
     await barsQuery.read(p);
-    await announcementsQuery.read({ day, code: "600000" });
+    await dayNoticesQuery.read({ day, codes: ["600000"] });
     await new Promise((done) => setTimeout(done, 1_100));   // 记住的内容 1 秒内共用同一次读取
     assert.deepEqual(barsQuery.options(p).initialData().rows.sh000001, [{ date: day, open: 1, high: 2, low: 1, close: 2 }]);
-    assert.equal(announcementsQuery.options({ day, code: "600000" }).initialData()[0].title, "公告");
+    assert.equal(dayNoticesQuery.options({ day, codes: ["600000"] }).initialData().items["600000"][0].title, "公告");
   });
 });
 

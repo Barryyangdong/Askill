@@ -29,6 +29,7 @@ import { shortlineWatchThemes, shortlineWatchThemesAct, themesQueryOpts, THEMES_
 
 const isThemesPart = (x: unknown): x is ThemesPart => typeof x === "string" && (THEMES_PARTS as readonly string[]).includes(x);
 import { stockThemes } from "./stock_themes.ts";
+import { dayNoticesView } from "./day_notices.ts";
 import { themeBarsView } from "./theme_bars.ts";
 import { stockDaily, stockMinute, stockShortline } from "./stock_dossier.ts";
 import { minuteStamp, watchMinute } from "./minute_push.ts";
@@ -64,6 +65,8 @@ registerView({ id: "stock_themes", label: "个股所属题材", run: async (ctx,
 registerView({ id: "stock_minute", label: "个股分时", run: stockMinute, stampFor: (ctx, s) => minuteStamp(ctx, s), watch: (ctx, s) => watchMinute(ctx, s) });
 // 题材走势、成分股涨跌用的日线:一批一起给,只读存好的,缺的后台取(theme_bars.ts)
 registerView({ id: "theme_bars", label: "题材成分股日线", run: (ctx, query) => themeBarsView(ctx, query) });
+// 某一天的公告(题材成分股、个股页):同样一批一起给,只读存好的(day_notices.ts)
+registerView({ id: "day_notices", label: "某日的个股公告", run: (ctx, query) => dayNoticesView(ctx, query) });
 registerView({ id: "stock_daily", label: "个股日 K", run: stockDaily });
 // 页面上逐只行情的轮询(自选股页、侧栏、个股页):双进程形态下读后台那一轮取好的,不再另取一遍(live_quotes.ts)
 registerView({ id: "live_quotes", label: "逐只行情", run: async () => ({ status: "ok", evidence: [], from_background: 0, fetched: 0 }), act: (ctx, body, signal) => liveQuotes(ctx, body, signal) });
