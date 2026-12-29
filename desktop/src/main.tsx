@@ -1,3 +1,6 @@
+// 旧手机、旧浏览器缺的几样先补上，要排在最前
+import "./core/lib/oldBrowser";
+
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router-dom";

@@ -8,6 +8,7 @@
  * - 只整理、不判断：倾向、论点下场都来自模型的结构化结论或正文里的原话，这里不另作推断。
  */
 import type { StockDossier } from "../../../../../orchestrator/src/finance/contract/stock.ts";
+import { matchesNotAfter, replaceNotAfter, type Allow } from "../../../core/lib/notAfter.ts";
 import type { DebateNumberAudit, DebateStage as BackendStage, DebateState } from "./backend.ts";
 
 export type Lean = "strong_pro" | "pro" | "split" | "con" | "strong_con" | "insufficient";
@@ -168,7 +169,7 @@ const HEDGE = /仅适用于|条件性判断|不构成|仅供参考|报告期不�
 /** 老归档的一句话：综合判断里第一个说到实质的分句，去掉「倾向：xx，」的开头和只讲范围的限定语 */
 export function headlineFromProse(text: string): string {
   const body = dropCites(text.replace(/^#+\s.*$/gm, "")).replace(/^倾向[:：]\s*[^，,。]{2,6}[，,。]?\s*/m, "").trim();
-  const sentences = body.split(/(?<=[。！？\n])/).map(x => x.trim().replace(/[。！？]$/, "")).filter(Boolean);
+  const sentences = body.split(/[。！？\n]/).map(x => x.trim()).filter(Boolean);
   for (const sentence of sentences) {
     // 一句里按分号、逗号拆开，跳过只讲范围的分句；「核心矛盾是……」这类直接取后半
     const clauses = sentence.split(/[；;]/).map(c => c.trim()).filter(c => c && !HEDGE.test(c));
@@ -267,13 +268,16 @@ export const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * 正文里写日期的地方：「2026 年 12 月」「12 月 23 日」「12-23」。只认带月份或年份的：
  * 光写「30 日」的可能是「连续 30 日」，后面跟着单位的「10-12 元」是区间，都不算日期。
  */
-const DATE_TEXT = /\d{4}\s*年(?:\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*[日号])?)?|(?<![\d.]|[近前续去]\s*)\d{1,2}\s*月(?:\s*\d{1,2}\s*[日号]|(?![均线内]))|(?<![\d.-])(?:\d{4}-)?(?:0?[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?![\d.]|\s*[%％倍元亿万家只次板天])/g;
+const DATE_TEXT = /\d{4}\s*年(?:\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*[日号])?)?|(\d{1,2}\s*月(?:\s*\d{1,2}\s*[日号]|(?![均线内])))|((?:\d{4}-)?(?:0?[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?![\d.]|\s*[%％倍元亿万家只次板天]))/g;
+/** 前面还是数字的只是半个数；「近 3 月」「前 12 月」是一段时间，不是日子 */
+const isDate: Allow = (before, [, month, day]) =>
+  month ? !/[\d.]$|[近前续去]\s*$/.test(before) : day ? !/[\d.-]$/.test(before) : true;
 /** 把日期换成等长的空格：别处的位置不变 */
-export const withoutDates = (text: string) => text.replace(DATE_TEXT, m => " ".repeat(m.length));
+export const withoutDates = (text: string) => replaceNotAfter(text, DATE_TEXT, isDate, ([m]) => " ".repeat(m.length));
 /** 这个数在这段正文里只当日期出现过（老记录把「12 月 23 日」拆成 12、23 也算进了要核对的数字） */
 function onlyInDates(raw: string, text: string): boolean {
-  const number = new RegExp(`(?<![\\d.])${escapeRe(raw)}(?!\\.?\\d)`);
-  return number.test(text) && !number.test(withoutDates(text));
+  const has = (t: string) => !matchesNotAfter(t, new RegExp(`${escapeRe(raw)}(?!\\.?\\d)`, "g"), before => !/[\d.]$/.test(before)).next().done;
+  return has(text) && !has(withoutDates(text));
 }
 
 export interface UnsourcedNumber { raw: string; stage: string }

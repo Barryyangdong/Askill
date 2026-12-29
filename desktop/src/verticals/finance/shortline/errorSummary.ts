@@ -14,7 +14,9 @@ export function errorSummary(raw: string | null | undefined): string {
   if (/\b(?:429)\b|rate limit|too many requests/i.test(text)) return "数据源限流，稍后再试";
   if (/\b5\d\d\b|Internal Server Error|Bad Gateway|Service Unavailable/i.test(text)) return "数据源暂时出错";
   // 去掉异常类名前缀，取第一句，最多 40 字
-  const plain = text.replace(/^[A-Za-z_][\w.]*(?:Error|Exception|NotAvailable|Timeout)?:\s*/, "").split(/[。\n]|(?<=[.;])\s/)[0]!.trim();
+  const line = text.replace(/^[A-Za-z_][\w.]*(?:Error|Exception|NotAvailable|Timeout)?:\s*/, "").split(/[。\n]/)[0]!;
+  const end = line.search(/[.;]\s/);
+  const plain = (end < 0 ? line : line.slice(0, end + 1)).trim();
   return plain.length > 40 ? `${plain.slice(0, 40)}…` : plain || "原因不明";
 }
 

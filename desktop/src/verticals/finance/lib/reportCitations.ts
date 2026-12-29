@@ -1,5 +1,7 @@
 import type { Root, RootContent, Text, Link } from "mdast";
 
+import { matchesNotAfter } from "../../../core/lib/notAfter.ts";
+
 const ID = /^(?:ev|calc)-[a-zA-Z0-9-]+$/;
 
 /** Only the first column of backend-generated appendix rows is an identity.
@@ -46,7 +48,7 @@ export function citationPlugin(ids: Set<string>, prefix: string, appendix = fals
       const children: RootContent[] = [];
       for (const child of parent.children) {
         if (child.type !== "text") { visit(child); children.push(child); continue; }
-        const matches = [...child.value.matchAll(/(?<![a-zA-Z0-9_-])(?:ev|calc)-[a-zA-Z0-9-]+(?![a-zA-Z0-9_-])/g)];
+        const matches = [...matchesNotAfter(child.value, /(?:ev|calc)-[a-zA-Z0-9-]+(?![a-zA-Z0-9_-])/g, before => !/[a-zA-Z0-9_-]$/.test(before))];
         let at = 0;
         for (const match of matches) {
           if (!ids.has(match[0])) continue;

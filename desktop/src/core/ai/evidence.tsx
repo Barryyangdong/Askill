@@ -62,7 +62,8 @@ export function parseEvidenceLine(id: string, line: string): EvidenceRef {
   return { id, field: key ? `${key} · ${field}` : field, value: value?.trim(), period, line };
 }
 
-export const EVIDENCE_ID = /(?<![A-Za-z0-9_-])(?:ev|calc)-[A-Za-z0-9-]{4,}(?![A-Za-z0-9_-])/g;
+/** 只在 GROUP 认出的方括号里用：编号之间一定隔着空格或标点，不用再看前后是什么字 */
+const EVIDENCE_ID = /(?:ev|calc)-[A-Za-z0-9-]{4,}/g;
 const GROUP = /\[\s*(?:(?:ev|calc)-[A-Za-z0-9-]{4,}\s*[,，、;；]?\s*)+\]/g;
 
 /** remark 插件：正文里方括号包着的证据编号 → 链接节点 #evidence:<id>，再由 `a` 组件渲染成 chip */

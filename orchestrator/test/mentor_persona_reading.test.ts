@@ -3,7 +3,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { readMentorPersona } from "../src/finance/mentor_persona.ts";
 import { buildPersonaReadingPrompt, checkPersonaReading, type PersonaReadingInput } from "../src/finance/mentor_persona_reading.ts";
-import { aheadOf, datedWords } from "../src/finance/mentor_slot.ts";
+import { datedWords } from "../src/finance/mentor_day_words.ts";
+import { aheadOf } from "../src/finance/mentor_slot.ts";
 import { unverifiedNumbers } from "../src/finance/mentor_voice.ts";
 
 const persona = readMentorPersona(fileURLToPath(new URL("../../", import.meta.url)), "tuixue")!;

@@ -9,6 +9,7 @@ import remarkGfm from "remark-gfm";
 
 import { noRemoteImages } from "../../../../core/ai/noRemoteImages";
 import { isImeComposing } from "../../../../core/lib/hotkeys";
+import { replaceNotAfter } from "../../../../core/lib/notAfter";
 import { Floating } from "@/components/ui/Floating";
 import { CitationIndex, escapeRe, evidenceCard, fieldName, withoutDates, type EvidenceMeta } from "@/lib/debateModel";
 import { cn } from "@/lib/utils";
@@ -19,7 +20,8 @@ export function citedMarkdown(text: string, cite: CitationIndex, unsourced: read
   // 找不到出处的数字先标（在引用替换之前，免得碰到序号）。日期里碰巧有同样的数字不标，「22.2%」的整数部分也不当成 22
   for (const raw of [...new Set(unsourced)].filter(r => r && r.length >= 2).sort((a, b) => b.length - a.length)) {
     const plain = withoutDates(body);
-    body = body.replace(new RegExp(`(?<![\\w.\\-\\[])${escapeRe(raw)}(?!\\.?\\d)`, "g"), (m, at: number) => (plain.startsWith(m, at) ? `[${m}](#nosrc)` : m));
+    body = replaceNotAfter(body, new RegExp(`${escapeRe(raw)}(?!\\.?\\d)`, "g"), before => !/[\w.\-[]$/.test(before),
+      ({ 0: m, index: at }) => (plain.startsWith(m, at) ? `[${m}](#nosrc)` : m));
   }
   // 括号里的一组编号：[ev-a, 2026-11-13]、【ev-a】、〔ev-a〕
   body = body.replace(/[[【〔]\s*((?:ev|calc)-[^\]】〕\n]*)[\]】〕]/g, (_m, inner: string) => {
@@ -27,7 +29,7 @@ export function citedMarkdown(text: string, cite: CitationIndex, unsourced: read
     return ids.map(id => `[${cite.number(id)}](#cite:${id})`).join("");
   });
   // 散写的编号
-  body = body.replace(/(?<![#:\w])ev-[A-Za-z0-9_-]+\b/g, id => `[${cite.number(id)}](#cite:${id})`);
+  body = replaceNotAfter(body, /ev-[A-Za-z0-9_-]+\b/g, before => !/[#:\w]$/.test(before), ([id]) => `[${cite.number(id)}](#cite:${id})`);
   body = body.replace(/\bcalc-[A-Za-z0-9_-]+\b/g, "");
   // 内部字段名换成中文
   body = body.replace(/\b[a-z]+(?:_[a-z0-9]+)+\b/g, t => { const n = fieldName(t); return n === "数据" ? t : n; });

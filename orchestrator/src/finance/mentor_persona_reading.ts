@@ -3,7 +3,8 @@
 import { promptRefsWithPrefix,renderPrompt } from "../prompt_catalog.ts";
 import { z } from "zod";
 import { personaBrief,type MentorPersona } from "./mentor_persona.ts";
-import { aheadOf,datedWords,isLiveSlot } from "./mentor_slot.ts";
+import { datedWords } from "./mentor_day_words.ts";
+import { aheadOf,isLiveSlot } from "./mentor_slot.ts";
 import { styleRules,unverifiedNumbers } from "./mentor_voice.ts";
 
 // 该写一段话的地方，模型有时交一个列表；照收，接成一段

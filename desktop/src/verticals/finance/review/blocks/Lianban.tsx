@@ -8,6 +8,9 @@ import { fmt } from "./common";
 import { StockLink } from "@/components/StockLink";
 import { sectorName } from "@/shortline/sectorName";
 
+/** 涨停原因里的各个题材：单个加号隔开；连着两个以上的是名字里的（C++），不拆 */
+export const reasonTags = (reason: string): string[] => (reason.match(/(?:[^+＋]|\+{2,})+/g) ?? []).map((t) => t.trim()).filter(Boolean);
+
 function LianbanRows({ short: S, lianban }: { short: ShortTerm; lianban: ShortTerm["stocks"] }) {
   return <>
     <p className="mb-1.5 text-micro text-3">价格与成交额是业务日那天的 · 题材是同花顺的市场叙事，不是核验过的因果 · 非推荐 / 非预测{S.dates.zt ? ` · ${S.dates.zt}` : ""}</p>
@@ -28,7 +31,7 @@ function LianbanRows({ short: S, lianban }: { short: ShortTerm; lianban: ShortTe
               <td className="whitespace-nowrap px-2 py-1.5 num text-2" data-label="成交额">{yiText(s.amount)}</td>
               <td className="whitespace-nowrap px-2 py-1.5 num text-2" data-label="流通市值">{yiText(s.floatCap)}</td>
               <td className="whitespace-nowrap px-2 py-1.5 text-caption text-2" data-label="行业">{sectorName(s.industry) || "—"}</td>
-              <td className="min-w-[10rem] px-2 py-1.5 text-caption text-2" data-label="题材" title={s.reason ?? undefined}>{s.reason ? s.reason.split(/(?<!\+)\+(?!\+)|＋/).map(t => t.trim()).filter(Boolean).join(" · ") : "—"}</td>
+              <td className="min-w-[10rem] px-2 py-1.5 text-caption text-2" data-label="题材" title={s.reason ?? undefined}>{s.reason ? reasonTags(s.reason).join(" · ") : "—"}</td>
             </tr>
           ))}
         </tbody>

@@ -19,7 +19,7 @@ import { readJsonDoc,updateJsonDoc } from "./mentor_store.ts";
 import { limitStreak,stockFactsFor,stockFactsText,type StockFacts,type StockFactsDeps } from "./mentor_stock_facts.ts";
 export { limitStreak };
 import { aiOnce,onceName } from "./mentor_once.ts";
-import { datedWords } from "./mentor_slot.ts";
+import { datedWords } from "./mentor_day_words.ts";
 import { parseJson,speak,styleRules,unverifiedNumbers } from "./mentor_voice.ts";
 
 const say = z.string().trim().min(2).max(300);
