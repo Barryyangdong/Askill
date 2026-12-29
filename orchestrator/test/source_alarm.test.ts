@@ -45,6 +45,13 @@ test("取得少的来源:至少坏 5 次、占一半以上才报", () => {
   assert.deepEqual(brief([row(9, "baostock", "", 5, 5)]), [["broken", "baostock", "", "09", "09", false]]);
 });
 
+test("正常回了话、只是还没写的也算取过(2026-12-29 早上 90 次里 75 次在等同花顺写原因,偶尔超时不报);一直连不上的照报", () => {
+  const waiting = (ok: number, broken: number, incomplete: number, not_available: number) => brief([{ ...row(9, "eastmoney+ths+calc", "", ok, broken, incomplete), not_available }]);
+  assert.deepEqual(waiting(1, 5, 9, 75), []);
+  assert.deepEqual(waiting(1, 0, 40, 6), [["incomplete", "eastmoney+ths+calc", "", "09", "09", false]]);
+  assert.deepEqual(waiting(19, 29, 35, 50), [["broken", "eastmoney+ths+calc", "", "09", "09", false]], "12-18 那天涨停池真断过");
+});
+
 test("这个小时还没过半:次数少的先不看(12-24、12-25、12-28 每天 09:27 都报过一条「6 次里 5 次」),坏得多的照报", () => {
   const few = [row(9, "eastmoney+ths+calc", "", 1, 0, 5)], many = [row(9, "eastmoney+ths+calc", "", 1, 0, 28)];
   assert.deepEqual(brief(few, "09:27"), []);

@@ -5,6 +5,8 @@
  *
  * 只看交易日 09–14 点这六个整点小时(09:15–15:00):收盘后、夜里取得少,一两次失败就是很高的比例,由 15:10、17:30 的自检盯着。
  * - 端点登记的来源(iface 为空)看故障率:「坏了」和「内容不全」分开算,各有各的线;一小时到不了 FEW 次故障的不看。
+ *   占比按一共取了几次算,「还没到时候」「源站说没有」也是正常回了话,算在里面:早上大半次都在等同花顺写原因,
+ *   不算进来的话偶尔超时几次就成了 80% 多。
  *   线是按整个小时的次数定的,这个小时还没过半(settledHour),次数少的那条先不看:刚开头几分钟「6 次里 5 次」说明不了什么。
  * - 有先后候补的接口(PRIMARY)看主用的冷却次数:坏了先歇 1 分钟、再试还坏歇 5 分钟,故障率会被冷却前的成功次数冲淡,次数才说明断了多久。
  *   一阵里一起断的几个请求只记一次(source_fallback.ts 的 sameSpell)。
@@ -39,8 +41,9 @@ export const PRIMARY: Record<Iface, SourceId> = {
 const primaryOf = (iface: string): SourceId | null => (Object.prototype.hasOwnProperty.call(PRIMARY, iface) ? PRIMARY[iface as Iface] : null);
 
 type Kind = SourceAlarmRow["kind"];
-type Counts = Pick<SourceHourRow, "ok" | "broken" | "incomplete">;
-const totalOf = (r: Counts) => r.ok + r.broken + r.incomplete;
+type Counts = Pick<SourceHourRow, "ok" | "broken" | "incomplete" | "not_available">;
+/** 这个小时一共取了几次(参数不对的不算,没问到源站) */
+const totalOf = (r: Counts) => r.ok + r.broken + r.incomplete + r.not_available;
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 const pad = (h: number) => String(h).padStart(2, "0");
 
