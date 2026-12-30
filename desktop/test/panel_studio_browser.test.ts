@@ -170,6 +170,12 @@ test("盯盘与市场复盘自定义面板：拖动不挤位、跨屏置顶、�
     const tiles = canvas.locator(".watch-grid-item");
     const handle = tiles.first().locator("[data-drag-handle]").first();
     await handle.waitFor();
+    // 画布刚挂上、还没量到自己的宽度时先按 1280 排一次；电脑忙时会读到那一拍，量好以后再记坐标
+    await page.waitForFunction(() => {
+      const cards = [...document.querySelectorAll(".ps-canvas .watch-grid-item")];
+      const grid = cards[0]?.parentElement?.getBoundingClientRect();
+      return !!grid && cards.every(el => el.getBoundingClientRect().right <= grid.right + 1);
+    });
     const positions = () => tiles.evaluateAll((els: HTMLElement[]) => {
       const grid = els[0]!.parentElement!.getBoundingClientRect();
       return els.map(el => {
