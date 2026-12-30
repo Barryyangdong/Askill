@@ -95,7 +95,7 @@ const panelFacts: Record<string,string> = {
   loss_sample:"昨日涨停股有反馈",loss_deep5_count:"昨日涨停股跌幅至少 5%",loss_worst_ret:"昨日涨停股最差涨幅",
 };
 const panelEmotion: Record<string,string> = {
-  money_effect_sample:"昨日涨停反馈样本",money_effect_positive_rate:"昨日涨停样本今日收红比例",
+  money_effect_sample:"昨天涨停、今天有反馈的票",money_effect_positive_rate:"昨天涨停的票今天收红比例",
   consec_premium_median_ret:"昨日连板组今日中位数",promotion_rate:"晋级率",ladder_tier_count:"连板梯队",
 };
 type Panel = {
@@ -119,7 +119,7 @@ const panels: Panel[] = [
   {key:"facts",endpoint:"cn_shortline_facts",title:"封板与亏钱效应",args:byDate,settled:true,summarize:rows=>summaryRows(rows,panelFacts)},
   {key:"session-events",endpoint:"cn_shortline_facts",title:"当日关键个股事件",args:byDate,settled:true,
     summarize:rows=>rows.filter(r=>r.field==="event").slice(0,8).map(r=>clean(r.value,100)).filter(Boolean).join("；")},
-  {key:"firstboard",endpoint:"cn_shortline_firstboard",title:"首板结构与早盘首封样本",args:byDate,settled:true,summarize:rows=>{
+  {key:"firstboard",endpoint:"cn_shortline_firstboard",title:"首板结构和最早封住的几只",args:byDate,settled:true,summarize:rows=>{
     const total=summaryRows(rows,{first_board_count:"首板",first_board_rebound_count:"其中反包"});
     const first=rows.filter(r=>r.field==="first_board_seal_time" && /^\d{6}$/.test(String(r.value)) && r.record_key)
       .sort((a,b)=>String(a.value).localeCompare(String(b.value))).slice(0,6).map(r=>{
@@ -138,7 +138,7 @@ const panels: Panel[] = [
   {key:"margin",endpoint:"em_market_margin",title:"已披露两融",args:()=>({days:60}),block:"margin",sameEvening:true,
     summarize:rows=>summaryRows(rows,{market_margin_balance:"两融余额",market_financing_net_buy:"融资净买入"})},
   {key:"abnormal",endpoint:"cn_review_abnormal",title:"严重异动与监控",args:byDay,sameEvening:true,summarize:rows=>summaryRows(rows,{
-    review_abnormal_near_count:"次日预警样本",review_abnormal_disclosures_count:"当日披露",review_abnormal_monitor_count:"监控中",
+    review_abnormal_near_count:"次日预警的票",review_abnormal_disclosures_count:"当日披露",review_abnormal_monitor_count:"监控中",
   })},
   {key:"broken-pool",endpoint:"cn_review_broken_pool",title:"炸板池",args:byDay,summarize:rows=>{
     const count=summaryRows(rows,{review_broken_pool_count:"炸板数"});
@@ -156,7 +156,7 @@ export function reviewPanelEvidence(ctx:ServiceContext, frame:MarketFrame, date:
     if (!text) { frame.reviewGaps.push(title+"暂无符合复盘口径的本地快照。"); continue; }
     const observed=rows.map(r=>r.period!).sort().at(-1) ?? date;
     const partial=result?.envelope.status==="partial";
-    frame.reviewEvidence.push({key,title,text:text.slice(0,1050)+(partial?"。仅汇总可核对的部分样本。":"。"),source:"复盘 · "+title,date:observed});
+    frame.reviewEvidence.push({key,title,text:text.slice(0,1050)+(partial?"。只汇总了能核对的那部分。":"。"),source:"复盘 · "+title,date:observed});
     const published=publishedAt((result?.envelope.extra as {published_at?:string}|undefined)?.published_at);
     if (Number.isFinite(published)) frame.fetchedAt.push(new Date(published).toISOString());
     if (result) frame.fetchedAt.push(result.fetched_at);
@@ -210,7 +210,7 @@ export function frameFromResults(results: Record<string,FetchResult|null>, date:
       const distribution=summaryRows(rows,{market_dist_count:"分档"});
       if (distribution && (result.envelope.extra as {distribution_date?:string}|undefined)?.distribution_date===date) {
         frame.reviewEvidence.push({key:"breadth-distribution",title:"全市场收盘涨跌分布",
-          text:distribution+"。分档保留源站口径，与交易所合计样本可能有差异。",
+          text:distribution+"。分档按源站口径，和交易所合计的家数可能对不齐。",
           source:"复盘 · 收盘涨跌分布（"+(rows.find(r=>r.field==="market_dist_count")?.source==="eastmoney"?"东财":"通达信")+"）",date});
       }
       frame.turnover = sum("market_turnover_amount");
@@ -238,10 +238,10 @@ export function frameFromResults(results: Record<string,FetchResult|null>, date:
             ...group.filter(other=>Object.hasOwn(fields,other.field ?? "")).map(other=>fields[other.field!]+" "+rowValue(other))];
           const previous=fieldValue(group,"topic_prev_members"), continued=fieldValue(group,"topic_prev_still_up");
           if (previous!==null && continued!==null && Number.isSafeInteger(previous) && Number.isSafeInteger(continued) && continued>=0 && continued<=previous) {
-            details.push(previous===0 ? "昨天没有涨停样本可比" : "昨天涨停的 "+previous+" 只，今天 "+continued+" 只继续涨停");
+            details.push(previous===0 ? "昨天没有涨停的票可比" : "昨天涨停的 "+previous+" 只，今天 "+continued+" 只继续涨停");
           } else {
             const rate=group.find(other=>other.field==="topic_continuation_rate");
-            if (rate) details.push("原表延续率 "+rowValue(rate)+"（缺少可核对的样本家数）");
+            if (rate) details.push("原表延续率 "+rowValue(rate)+"（缺能核对的家数）");
           }
           return details.join("，");
         }).join("；")+"。按涨停原因归组，同一条线的几种写法并在一起数，同一股票可属于多个题材。"});
@@ -257,7 +257,7 @@ export function frameFromResults(results: Record<string,FetchResult|null>, date:
       if (names.size) frame.dragon = "当日公布的上榜净额记录 "+names.size+" 条；披露名单只覆盖上榜标的。";
       const ranked=rankedRows(rows,"dragon_total_net",5,4);
       if (ranked) frame.reviewEvidence.push({key:"dragon-net",title:"龙虎榜净额居前与居后",date,source:sourceName[dragon]!,
-        text:ranked+"。仅为披露样本，单日和多日区间可能重叠。"});
+        text:ranked+"。只算披露出来的，单日和多日区间可能重叠。"});
     }
     if (result.envelope.status==="partial") frame.gaps.push(sourceName[endpoint]+"仅覆盖部分记录。");
   }

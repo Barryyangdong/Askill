@@ -21,6 +21,7 @@ import { normalizeMarketSymbol } from "../src/finance/market_symbol.ts";
 import { evaluateObservations } from "../src/finance/observation_rules.ts";
 import { planReviewData, savePlanReview } from "../src/finance/plan_review.ts";
 import { listRecords, type LedgerRecord } from "../src/ledger.ts";
+import { notifyOverview } from "../src/notify.ts";
 import { auditVerify, ledgerInsertMany, ledgerList, ledgerSnapshot, ledgerUpsert, type ServiceContext } from "../src/service.ts";
 import { runViewAction } from "../src/views.ts";
 
@@ -237,4 +238,5 @@ test("观察条件写的是老代码:拿现在的代码去问报价,命中照常
   });
   assert.deepEqual(asked, [["920932"]]);
   assert.deepEqual((await read(ctx, "criterion")).map((r) => [r.id, r.symbol, r.status]), [[c.id, "920932", "met"]]);
+  assert.deepEqual((await notifyOverview(ctx, { def: null })).inbox.items.map((x) => x.title), ["科达自控 920932 · 条件命中"], "提醒里写得出是哪只");
 });

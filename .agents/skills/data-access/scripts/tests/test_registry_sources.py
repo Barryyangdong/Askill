@@ -691,6 +691,9 @@ def test_every_endpoint_says_how_long_a_snapshot_may_be_used():
     # 盘中会变的池子:有上限,而且那天定稿以后取的才算定稿
     for i in ("em_zt_pool", "em_yzt_pool", "em_zb_pool", "em_dt_pool"):
         assert 0 < eps[i]["cache_max_age_sec"] <= 900 and eps[i]["cache_settles_at"] == "17:00+08:00", i
+    # 按日期取、往日不会再变的:那天收盘以后存的就是定稿,不写的话隔一天就得再取一遍(证券宝一次十几秒)
+    for i in ("cn_review_industry_members", "cn_review_industry_close"):
+        assert eps[i]["cache_settles_at"] == "15:00+08:00", i
     # 财报速览给慢数据的上限是 6 小时:端点自己的不能更短,否则白白多取
     for i in ("fetch_estimates", "fetch_financials", "earnings_forecast", "yahoo_analyst_estimates"):
         assert eps[i]["cache_max_age_sec"] >= 6 * 3600, i

@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { ArrowUpRight, Radar } from "lucide-react";
 import { callBackend } from "@/lib/backend";
 import { beijingText } from "../../../../core/lib/beijingTime";
-import { BAR_TEXT, barOf, briefKey, endpoint, personalPath, statusText, type Summary } from "./model";
+import { BAR_TEXT, barOf, briefKey, changeText, endpoint, personalPath, statusText, type Summary } from "./model";
 
 /** 鼠标停上去看全：这条规则要的两个数 */
 const titleOf = (r: Summary["rows"][number]) => r.min_sealed && r.min_up
@@ -28,7 +28,7 @@ export function PersonalStrip({ day }: { day?: string }) {
           <span className={r.stopped ? "shrink-0 text-3" : r.met === true ? "shrink-0 text-up" : "shrink-0"}>{r.stopped ? "已停止" : statusText(r, r.closed)}</span>
           {r.sealed != null && r.up != null && <span className="shrink-0 text-3">涨停 {r.sealed} 家 · 名单 {r.up}{r.total ? " / " + r.total : ""}</span>}
           {r.first && <span className="shrink-0 text-3">{beijingText(r.first, "time")} 首次满足</span>}
-          {r.lost && <span className="shrink-0 text-3">{beijingText(r.lost, "time")} 不再满足</span>}
+          {r.changed && <span className="shrink-0 text-3">{beijingText(r.changed.at, "time")} {changeText(r.changed.met, r.changed.at === r.lost)}</span>}
         </> : <span className="shrink-0">等交易时段的行情</span>}
       </Link>)}
     <Link className="ml-auto inline-flex items-center text-accent" to={route}>{query.data.rows.length} 条{day ? "记录" : "规则"}<ArrowUpRight size={14} /></Link>

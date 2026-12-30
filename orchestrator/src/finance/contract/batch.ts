@@ -1,4 +1,4 @@
-/** 批量读数视图的形状(前后端共用):theme_bars、stock_feed */
+/** 批量读数视图的形状(前后端共用):theme_bars、day_notices、stock_feed */
 
 /** 一根日线:日期、开、高、低、收 */
 export type DayBar = [date: string, open: number, high: number, low: number, close: number];
@@ -13,6 +13,20 @@ export interface ThemeBars {
   missing: string[];
   /** 用到的里面最早那份的取到时刻 */
   fetched_at: string | null;
+  stale?: true;
+  archive_final?: true;
+}
+
+/** 一条公告:标题和原文地址 */
+export interface DayNotice { title: string; url: string }
+export interface DayNotices {
+  day: string;
+  /** 代码 → 那天的公告;空数组 = 那天没有 */
+  items: Record<string, DayNotice[]>;
+  /** 还没有、正在后台取的 */
+  pending: string[];
+  /** 刚取过、没取到的 */
+  missing: string[];
   stale?: true;
   archive_final?: true;
 }

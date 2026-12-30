@@ -19,6 +19,7 @@ import { gradeOf, isWideTheme, rolesOf, STRONG_MIN_LIMIT_UPS, strongestThemes } 
 import { latestUniverse, resultOf, type RankResult, type ThemeDef, type Universe } from "./theme_universe.ts";
 import { watchConfig } from "./watch_config.ts";
 import { appendFrame, framesOf, type ReplayFrame, type ReplayThemeRow } from "./watch_replay.ts";
+import { lineGroups, settledLadderFor, settledLinesFor, THEME_TOP, type BoardFetch, type BoardLine } from "./watch_board.ts";
 import { historyDays, INDICES, themesSnapshot } from "./watch_themes.ts";
 
 type Fetch = (ctx: ServiceContext, req: Parameters<typeof fetchEndpoint>[1]) => Promise<{ envelope: unknown }>;
@@ -47,6 +48,8 @@ function at<T extends { time: string }>(points: readonly T[], hm: string): T | n
 export interface BackfillInput {
   day: string; u: Universe; themes: ThemeDef[];
   series: ReadonlyMap<string, Series>; indices: ReadonlyMap<string, Series>; stocks: readonly SealStock[];
+  /** 那天的题材线（和盯盘、题材页同一份） */
+  lines: readonly BoardLine[];
   persist: ReadonlyMap<string, number>; builtAt: string;
 }
 /** 纯计算：把分钟序列和首封时间拼成逐分钟的帧 */
@@ -68,8 +71,6 @@ export function rebuildFrames(inp: BackfillInput, cfg: Awaited<ReturnType<typeof
         net: ser?.fund ? at(ser.fund.points, hm)?.main_net_yuan ?? null : null };
     });
     const row = (r: (typeof rows)[number]): ReplayThemeRow => ({ code: r.code, name: r.def.name, level: r.def.level, pct: r.pct, limit_up: r.limit_up, limit_down: null, up_ratio: null, grade: r.grade, amount_yuan: null });
-    const tags = new Map<string, { tag: string; limit_up: number; highest: number }>();
-    for (const s of up) for (const tag of s.tags) { const g = tags.get(tag) ?? { tag, limit_up: 0, highest: 0 }; g.limit_up++; g.highest = Math.max(g.highest, s.boards); tags.set(tag, g); }
     const flows = rows.filter((r) => r.level === 2 && r.net !== null).map((r) => ({ code: r.code, name: r.def.name, net_yuan: r.net! }));
     const shown = rows.filter((r) => !isWideTheme(r.def.name, cfg.grades));
     const main = shown.filter((r) => r.level === 2 && r.limit_up > 0).sort((a, b) => b.grade - a.grade || b.limit_up - a.limit_up || a.code.localeCompare(b.code)).slice(0, 6);
@@ -78,7 +79,7 @@ export function rebuildFrames(inp: BackfillInput, cfg: Awaited<ReturnType<typeof
       indices: INDICES.map((i) => { const ser = inp.indices.get(i.symbol)?.minute; const p = ser ? at(ser.points, hm) : null; const prev = ser?.prev_close ?? null;
         return { symbol: i.symbol, name: i.name, price: p?.price ?? null, pct: p && prev && prev > 0 ? roundTo((p.price / prev - 1) * 100, 2) : null }; }),
       breadth: null, themes: rows.map(row),
-      theme_limits: [...tags.values()].sort((a, b) => b.limit_up - a.limit_up || b.highest - a.highest || a.tag.localeCompare(b.tag)).slice(0, 10),
+      theme_limits: lineGroups(up, inp.lines).slice(0, THEME_TOP).map((g) => ({ tag: g.tag, limit_up: g.members.length, highest: Math.max(...g.members.map((s) => s.boards)) })),
       ranks: null,
       flow: flows.length ? { net_in: flows.filter((f) => f.net_yuan > 0).sort((a, b) => b.net_yuan - a.net_yuan).slice(0, 10), net_out: flows.filter((f) => f.net_yuan < 0).sort((a, b) => a.net_yuan - b.net_yuan).slice(0, 10) } : null,
       gate: null,
@@ -148,6 +149,10 @@ export async function replayBackfill(ctx: ServiceContext, body: Record<string, u
     else notes.push(`${day} 的涨停池没取到，回填帧里没有涨停家数和龙头`);
   } catch (e) { if (signal.aborted) throw e; notes.push(`${day} 的涨停池没取到，回填帧里没有涨停家数和龙头`); }
 
+  // 题材线要看近几个交易日的名单才并得准:逐日取(取过的不再取)。没取到就不出题材涨停,不拿单个原因凑
+  const ladder = stocks.length ? await settledLadderFor(ctx, day, fetch as BoardFetch).catch(() => "") : "";
+  const lines = typeof ladder === "string" ? [] : await settledLinesFor(ctx, ladder, fetch as BoardFetch);
+
   const hist = historyDays(ctx, day, cfg.grades.history_days);
   const persist = new Map<string, number>();
   for (const t of themes) {
@@ -155,7 +160,7 @@ export async function replayBackfill(ctx: ServiceContext, body: Record<string, u
     for (const d of hist) { let zt = 0; for (const m of t.members) if (d.rows.get(m)?.zt) zt++; n = zt >= cfg.grades.persist_min_limit_up ? n + 1 : 0; }
     persist.set(t.code, n);
   }
-  const frames = rebuildFrames({ day, u, themes, series: ser.by, indices: idx.by, stocks, persist, builtAt: (deps.now ?? (() => new Date()))().toISOString() }, cfg);
+  const frames = rebuildFrames({ day, u, themes, series: ser.by, indices: idx.by, stocks, lines, persist, builtAt: (deps.now ?? (() => new Date()))().toISOString() }, cfg);
   const before = framesOf(ctx.dataRoot, day).length;
   let written = 0;
   for (const f of frames) if (appendFrame(ctx.dataRoot, day, f, cfg.replay.keep_days)) written++;

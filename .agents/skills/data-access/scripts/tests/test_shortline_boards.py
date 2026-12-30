@@ -230,6 +230,22 @@ class TestReasonsNotWrittenYet:
         assert {m["field"] for m in d["missing"]} == {"ladder_tier_promotion_rate", "ladder_stock_reason"}
         assert "not_yet_published" not in d["extra"]
 
+    @pytest.mark.parametrize("hm, note, waiting", [
+        ("09:33", "来源：同花顺涨停揭秘 2026-10-09；原因覆盖 0/2 只；按封板时间核对是这一天的；", True),    # 列出来了、一条都还没写
+        ("09:26", "同花顺涨停揭秘：没返回涨停记录", True),
+        ("09:33", "同花顺涨停揭秘：502 Server Error", False),
+        ("10:31", "来源：同花顺涨停揭秘 2026-10-09；原因覆盖 0/2 只；按封板时间核对是这一天的；", False),   # 一个小时了还一条都没有
+    ])
+    def test_opening_minutes_without_a_single_reason(self, monkeypatch, hm, note, waiting):
+        """开盘头几分钟一条原因都还没写(题材树早就按还没出算,天梯原来漏了):2026-12-24 起每个交易日 09:27 误报一次来源过线。"""
+        r = self._today(monkeypatch, hm)
+        monkeypatch.setattr(T, "limit_reasons", lambda d: ({}, note))
+        lad = B.board_ladder(DAY, r["prev_date"])
+        assert lad["reason_available"] is False and lad["reason_pending"] is waiting
+        d = M.shortline_board_ladder_map({**r, "ladder": lad}, _mctx("cn_shortline_board_ladder"))
+        assert d["status"] == "partial" and d["missing"] == [{"field": "ladder_stock_reason", "period": DAY, "reason": note}]
+        assert d["extra"].get("not_yet_published", False) is waiting
+
     def test_no_reason_at_all_is_not_this(self, monkeypatch):
         """原因整份没取到(同花顺坏了)不归这条管。"""
         _at(monkeypatch, "10:12")

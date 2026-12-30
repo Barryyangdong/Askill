@@ -156,7 +156,8 @@ def tencent_kline_map(result, ctx: dict) -> dict:
     unit, vunit = _cn_price_unit(code), _cn_volume_unit(code)
     period = str(ctx["args"].get("period") or "day")
     stamp = str(last.get(dk))
-    note = f"{code} {period};" + ("分钟线只有不复权" if minute else f"复权={adj}") + ";腾讯无成交额"
+    bar = attrs.get("today_bar") or {}      # 今天那根还没出时怎么处理的(sources/tx_kline.py)
+    note = f"{code} {period};" + ("分钟线只有不复权" if minute else f"复权={adj}") + ";腾讯无成交额" + (f";{bar['note']}" if bar.get("state") == "filled" else "")
     evs = _fields(c, last, [("close", f"kline_close_{adj}", unit), ("open", f"kline_open_{adj}", unit), ("high", f"kline_high_{adj}", unit),
                             ("low", f"kline_low_{adj}", unit), ("volume", "kline_volume", vunit)],
                   stamp if minute else _d(stamp), record_key=f"{code}:{period}:{stamp}", note=note, as_of=_d(stamp), adjustment=adj)
@@ -169,7 +170,13 @@ def tencent_kline_map(result, ctx: dict) -> dict:
             {"date": str(r["date"])[:10], **{field: r.get(field) for field in ("open", "high", "low", "close")}}
             for r in rows if str(start) <= str(r.get("date", ""))[:10] <= str(end)
         ][-120:]
-    return out(evs, extra=extra)
+    if bar:
+        extra.update(today_bar=bar["state"], today_bar_note=bar["note"])
+    if bar.get("state") not in ("late", "unknown"):
+        return out(evs, extra=extra)
+    if bar["state"] == "late":
+        extra["not_yet_published"] = True   # 到点就有,来源健康不算它缺数
+    return out(evs, extra=extra, missing=[{"field": "kline", "period": bar["date"], "reason": bar["note"]}], degraded=bar["note"])
 
 
 def tdx_daily_package_map(result, ctx: dict) -> dict:

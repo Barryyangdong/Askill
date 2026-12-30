@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import "../src/finance/register_tasks.ts";
 import { currentSchedule, validateSchedule } from "../src/notify.ts";
+import { FINANCE_PAGE_QUERIES } from "../src/finance/page_queries.ts";
 import { FINANCE_SCHEDULE, closeDigestMessage, gateFromCalendar, quoteCodeOf, symbolOfQuoteKey, watchMessage } from "../src/finance/schedule.ts";
 import type { PageResult } from "../src/service.ts";
 
@@ -30,6 +31,7 @@ test("收盘后的时间表:16:05 的旁路数据回补撤掉;16:45 只取题材
   const { PANEL_JOB_LIMIT_MS, tacticsLimits } = await import("../src/finance/tactics.ts");
   assert.equal(panel.timeoutMs, PANEL_JOB_LIMIT_MS);
   assert.ok(tacticsLimits.preWaitMs < PANEL_JOB_LIMIT_MS - 5 * 60_000, "等完快照还给面板留够时间");
+  assert.ok(tacticsLimits.postWaitMs < PANEL_JOB_LIMIT_MS - 5 * 60_000, "等当天的龙虎榜、分钟线补完,也不超过任务的时限");
   // 说明文字按新做法写
   assert.match(pre.description, /交易日历.*题材成分.*今天名下.*只联网取数,不派生面板、不起重活/);
   assert.match(panel.description, /16:45 取好的今天题材成分快照\(没取成就先再取一次、等它取完\).*只算增量.*口径升级,今晚 21:00 整条重算后补上今天/);
@@ -99,6 +101,16 @@ test("收盘摘要:只列事实,上榜按只数去重,美股指数不混进 A �
     "龙虎榜 上榜 2 只",
   ]);
   assert.doesNotMatch(m.lines.join("\n"), /建议|关注|买|卖|看好|评分/);
+});
+
+test("收盘摘要:申万一级日榜出来以后再运行,用的是它的净额;东财那份只要一级行业,前三名不会是同一个行业的三层", () => {
+  const sw = { status: "ok", envelope: { evidence: [["通信", 18.4e8], ["电力设备", 14.1e8], ["建筑材料", 3.1e8], ["计算机", -30.4e8], ["电子", -38e8]]
+    .map(([note, v], i) => ev("board_net_sw_close", v, { record_key: `sw|${i}`, note })) } };
+  const m = closeDigestMessage(reviewPage({ board_flow: sw }), indices, "2026-10-08");
+  assert.ok(m.lines.includes("主力净流入前三 通信 +18.4 亿、电力设备 +14.1 亿、建筑材料 +3.1 亿"), m.lines.join("\n"));
+  assert.ok(m.lines.includes("主力净流出前三 电子 -38.0 亿、计算机 -30.4 亿"), m.lines.join("\n"));
+  const block = FINANCE_PAGE_QUERIES.review!.blocks.find((b) => b.id === "board_flow")!;
+  assert.deepEqual([block.endpoint, block.fallback!.endpoint, block.fallback!.args], ["cn_review_industry_close", "em_board_fund_flow", { board_type: "industry1", period: "today", top_n: 50 }]);
 });
 
 test("收盘摘要:块没取到如实写「没取到」,不写成 0", () => {

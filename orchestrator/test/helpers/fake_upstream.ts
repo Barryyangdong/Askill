@@ -24,7 +24,8 @@ at='%s|%s'%(ep,sym or args.get('date') or args.get('day') or '')
 if ep=='tx_kline' and sym in cfg.get('bars',{}):
   ref='raw/extracted_k_%d.json'%os.getpid(); rows=cfg['bars'][sym]
   json.dump({'rows':[{'date':d,'open':c,'high':h,'low':l,'close':c,'volume':1} for d,c,h,l in rows]},open(os.path.join(out,ref),'w'))
-  done({'status':'ok','evidence':[{'field':'kline_points','value':len(rows),'raw_ref':ref}]})
+  bar=cfg.get('today',{}).get(sym)
+  done({'status':'partial' if bar else 'ok','extra':{'today_bar':bar},'evidence':[{'field':'kline_points','value':len(rows),'raw_ref':ref}]},2 if bar else 0)
 if at in cfg.get('raw',{}):
   ref='raw/%s_%d.json'%(ep,os.getpid())
   json.dump(cfg['raw'][at],open(os.path.join(out,ref),'w'))
@@ -39,8 +40,8 @@ if env is None: done({'status':'failed','reason':'源站没回','evidence':[]},3
 done(env)
 `;
 
-/** hold:取数先卡住,去掉以后才回(上游很慢);bars:逐只日 K [日, 收, 高, 低];raw:「端点|代码或日期」对应的源站原文 */
-export interface FakeCfg { klines?: string[]; reply?: Record<string, unknown>; hold?: boolean; bars?: Record<string, [string, number, number, number][]>; raw?: Record<string, unknown> }
+/** hold:取数先卡住,去掉以后才回(上游很慢);bars:逐只日 K [日, 收, 高, 低];today:哪只今天那根还没拿到(late / unknown);raw:「端点|代码或日期」对应的源站原文 */
+export interface FakeCfg { klines?: string[]; reply?: Record<string, unknown>; hold?: boolean; bars?: Record<string, [string, number, number, number][]>; today?: Record<string, string>; raw?: Record<string, unknown> }
 export interface FakeCall { ep: string; sym: string; args: Record<string, unknown> }
 export type FakeCtx = ServiceContext & { set: (c: FakeCfg) => void; calls: () => FakeCall[]; close: () => void };
 

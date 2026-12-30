@@ -13,6 +13,7 @@
  */
 import { fetchEndpoint, ServiceError, type ServiceContext } from "../../service.ts";
 import type { DayBar, ThemeBars } from "../contract/batch.ts";
+import { lacksToday } from "../abnormal.ts";
 import { fetchBehind } from "./behind.ts";
 import { clockOf } from "./intraday.ts";
 import { beijingMs, SETTLE_HM } from "./settle_clock.ts";
@@ -68,6 +69,8 @@ async function load(ctx: ServiceContext, symbol: string, place: ReturnType<typeo
     consistency: { mode: "fresh" }, transient: true, timeout_ms: 30_000, ...(signal ? { signal } : {}) });
   const bars = parseDayBars(r.envelope, symbol);
   if (!bars?.length) throw new Error("日线没取到");
+  // 收盘后取的会一直当定稿用,缺着当天那根存下就成了「那天停牌」
+  if (lacksToday(r.envelope)) throw new Error("今天这根日线还没出");
   writeStockCache(ctx, "daybars", place.key, bars, (deps.now ?? (() => new Date()))().getTime());
 }
 

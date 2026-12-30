@@ -430,6 +430,21 @@ test("回放视图：不带参数列有帧的日子和每个面板支不支持�
   } finally { clean(ctx); }
 });
 
+test("回放帧：以前存下的那些 23 档全是 0 的涨跌分布（撮合那一刻东财还没给出），读的时候当没有；有数的原样", async () => {
+  const ctx = tmpCtx();
+  try {
+    const dist = (up: number) => ({ bins: [{ key: "up0", label: "0~2%", count: up, side: "up" as const, limit: false }], up, flat: 0, down: 0, total: up });
+    const at = (t: string, up: number) => frame(t, {
+      breadth: { up: 875, down: 4104, flat: 605, up_ratio: 15.67, limit_up: 6, limit_down: 33, amount_yuan: 1e10, bins: [["up0", up]] },
+      board: { breadth: { date: "2026-10-12", dist: dist(up), dist_reason: null, volume: {} as never, notes: [] }, themes: null, ranks: null, vane: null } });
+    fs.mkdirSync(path.dirname(replayFile(ctx.dataRoot, "2026-10-12")), { recursive: true });
+    fs.writeFileSync(replayFile(ctx.dataRoot, "2026-10-12"), [at("09:25", 0), at("09:27", 819)].map((f) => JSON.stringify(f)).join("\n") + "\n");
+    const [first, next] = await framesOfAsync(ctx.dataRoot, "2026-10-12");
+    assert.deepEqual([first!.board!.breadth!.dist, first!.board!.breadth!.dist_reason, first!.breadth!.bins, first!.breadth!.down], [null, "东财还没给出涨跌家数", null, 4104], "家数是全市场扫描数的，照留");
+    assert.deepEqual([next!.board!.breadth!.dist!.total, next!.breadth!.bins], [819, [["up0", 819]]]);
+  } finally { clean(ctx); }
+});
+
 test("回放解压不卡事件循环:压好的那天异步解开、边解析边让出;缓存按字节封顶、按最近使用丢;追加一帧原地更新缓存", async () => {
   const ctx = tmpCtx();
   try {

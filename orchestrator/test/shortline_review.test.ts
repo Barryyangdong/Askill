@@ -168,7 +168,7 @@ test("资金段:指数只留用得到的几项,成交额前十和行业资金流
   assert.doesNotMatch(d.text, /index_return|index_high/);
 });
 
-test("资金段:行业资金写成「行业名 = 净额」;榜单两端露出全貌时把净流入(净流出)一共几个写明;东财把同一个行业列两遍的只留一行", () => {
+test("资金段:行业资金写成「行业名 = 净额」;榜单两端露出全貌时把净流入(净流出)一共几个写明", () => {
   const sw = (nets: number[]) => ({ source: SOURCES.board_flow!, gaps: [], settled: null,
     evidence: nets.map((v, i) => ev(`sw${i}`, "board_net_sw_close", v, { unit: "元", record_key: `sw|8010${10 + i}`, note: `行业${i}` })) });
   // 2026-12-25 那种全面流出的日子:最高的 8 个里只有 4 个是正的,其余行业就全是净流出
@@ -180,10 +180,12 @@ test("资金段:行业资金写成「行业名 = 净额」;榜单两端露出全
   // 两端都看不出全貌的日子不写;名单不全也不写
   assert.equal(withIndustryNames(sw([8, 7, 6, 5, 4, 3, 2, 1, -1, -2, -3, -4, -5, -6, -7, -8].map((x) => x * 1e8)), DATE).evidence.length, 16);
   assert.equal(withIndustryNames(sw([5e8, -1e8]), DATE).evidence.length, 2);
-  // 东财的前几名(2026-12-25):证券Ⅲ、证券Ⅱ 是同一批股票的同一个数
-  const em = withIndustryNames({ source: SOURCES.board_flow!.fallback!, gaps: [], settled: null, evidence: [["非银金融", 5.86e8, 6], ["证券Ⅲ", 3.82e8, 8], ["证券Ⅱ", 3.82e8, 9], ["金融控股", 3.09e8, 10]]
-    .map(([name, v, n]) => ev(`em${n}`, "board_main_net_today", v as number, { unit: "元", record_key: `industry|BK${n}`, note: `${name} 排名 ${n}` })) }, DATE);
-  assert.deepEqual(em.evidence.map((e) => `${e.record_key} ${e.note}`), ["非银金融 排名 6", "证券 排名 8", "金融控股 排名 10"]);
+  // 东财那份带着名次;只要一级行业:三级混在一起的那张榜,同一笔钱会出现几次(2026-12-28 前三名是通信设备、通信、通信线缆及配套)
+  const fb = SOURCES.board_flow!.fallback!;
+  assert.deepEqual([fb.args!(DATE), /一级行业/.test(fb.title)], [{ board_type: "industry1", top_n: 50 }, true]);
+  const em = withIndustryNames({ source: fb, gaps: [], settled: null, evidence: [["通信", 18.4e8, 1], ["电力设备", 14.1e8, 2]]
+    .map(([name, v, n]) => ev(`em${n}`, "board_main_net_today", v as number, { unit: "元", record_key: `industry1|BK${n}`, note: `${name} 排名 ${n}` })) }, DATE);
+  assert.deepEqual(em.evidence.map((e) => `${e.record_key} ${e.note}`), ["通信 排名 1", "电力设备 排名 2"]);
 });
 
 test("资金段:成交额前十涨跌各几只由程序数好放在最前面,有出处可核对;名单里有一只没有涨跌幅就不数", () => {
@@ -1207,7 +1209,7 @@ test("还没收盘:提示 AI 并存成未收盘版;申万那份收盘后才有,�
     ctx.setCfg({
       ...CFG,
       cn_shortline_emotion: { "2026-10-12": { status: "partial", extra: { settled: false, degraded: "这一天还没收盘" }, evidence: [{ ...E.lu, period: "2026-10-12" }] } },
-      em_board_fund_flow: { "*": ok([ev("emflow", "board_main_net_today", 4937162754.74, { unit: "元", period: "2026-10-12", record_key: "industry|BK0473", note: "证券Ⅱ 排名 1" })]) },
+      em_board_fund_flow: { "*": ok([ev("emflow", "board_main_net_today", 4937162754.74, { unit: "元", period: "2026-10-12", record_key: "industry|BK0473", note: "非银金融 排名 1" })]) },
     });
     const turn = fakeTurn(TEXTS);
     const now = new Date("2026-10-12T06:00:00Z");
@@ -1215,8 +1217,8 @@ test("还没收盘:提示 AI 并存成未收盘版;申万那份收盘后才有,�
     assert.equal(r.settled, false);
     assert.match(turn.seen[0]!.message, /这一天还没收盘/);
     assert.ok(r.gaps.some((g) => /情绪四项:不完整\(这一天还没收盘\)/.test(g)));
-    assert.ok(r.gaps.some((g) => /改用行业资金流\(东财主力净额;.*不能相加\)/.test(g)));
-    assert.ok(turn.seen.find((x) => x.session.endsWith("-capital"))!.message.includes(`- 证券 行业主力净额 = 49.37亿元 [${id("emflow")}] — 排名 1`));
+    assert.ok(r.gaps.some((g) => /改用行业资金流\(一级行业,东财主力净额,正数净流入、负数净流出\)/.test(g)), r.gaps.join("\n"));
+    assert.ok(turn.seen.find((x) => x.session.endsWith("-capital"))!.message.includes(`- 非银金融 行业主力净额 = 49.37亿元 [${id("emflow")}] — 排名 1`));
     const saved = (await ledgerList(ctx, "shortline_review")).shortline_review![0]!;
     assert.equal(saved.settled, false);
     // 数据指纹:改用了候补,申万那份带全名记成没取到(出来以后能说「现在取到了」),东财那份单独记

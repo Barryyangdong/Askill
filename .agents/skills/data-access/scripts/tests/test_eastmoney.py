@@ -256,6 +256,28 @@ def test_board_fund_flow_reads_data_page_api_first(monkeypatch):
     assert r["source_close_date"] == "2026-12-15"
 
 
+def test_board_fund_flow_level1_only(monkeypatch):
+    """industry 把三级行业混在一起排,前三名常常是同一个行业的三层;industry1 只要一级行业,两条路用的都是这个分组。"""
+    seen = []
+
+    def bkzj(params):
+        seen.append(params["code"])
+        return {"rc": 0, "data": {"total": 2, "diff": [{"f12": "BK1", "f14": "通信", "f62": 1.84e9, "f3": 30, "f184": 50, "f124": 1797320397},
+                                                       {"f12": "BK2", "f14": "电子", "f62": -3.8e9, "f3": -52, "f184": -90, "f124": 1797320397}]}}
+
+    def push2(_path, params=None, headers=None, timeout=None):
+        seen.append(params["fs"])
+        return {"data": {"diff": [{"f12": "BK1", "f14": "通信", "f3": 0.3, "f62": 1.84e9, "f184": 0.5}], "total": 1}}
+
+    monkeypatch.setattr(eastmoney, "_push2_json", push2)
+    monkeypatch.setattr(eastmoney, "_bkzj_json", bkzj)
+    r = eastmoney.board_fund_flow("industry1", "today", 50)
+    assert (r["board_type"], r["total"], [x["name"] for x in r["rows"]]) == ("industry1", 2, ["通信", "电子"])
+    monkeypatch.setattr(eastmoney, "_bkzj_json", _bkzj_down)
+    assert eastmoney.board_fund_flow("industry1", "today", 50)["via"] == "push2"
+    assert seen == ["m:90+s:2", "m:90+s:2"]
+
+
 def test_board_fund_flow_5d_scales_its_own_percent_columns(monkeypatch):
     def bkzj(params):
         assert params["key"].split(",")[0] == "f164"

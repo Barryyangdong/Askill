@@ -54,6 +54,11 @@ export interface EndpointDef {
    * 过了定稿时刻再按同一天去要,就不拿它充当定稿数据,重新去取(只读缓存的请求照旧给它)。
    */
   cache_settles_at?: string;
+  /**
+   * 只当候补用、成败由候补链按「来源 + 接口」另记的端点:不再记进它登记来源按小时的统计。
+   * 不然主用没有、常年连不上的那一路会算成这家数据源坏了,报警推到手机上。
+   */
+  backup_only?: boolean;
   /** Reuse evidenced partial readings within the endpoint's finite freshness window. */
   cache_partial?: boolean;
   /**

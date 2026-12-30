@@ -21,6 +21,13 @@
         document.documentElement.dataset.theme = "ink";
       }
     </script>
+    <!-- 页面脚本一直没起来（浏览器太旧、文件没下全）时，过 12 秒给一句说明，不留一片空白。页面一挂上，#root 里就有内容，这句不出现 -->
+    <style>
+      #root:empty::after { content: "页面还没打开。先刷新一下；还是不行，多半是浏览器太旧，换新版的 Chrome、Edge 或 Safari 再打开。";
+        display: block; max-width: 24em; margin: 38vh auto 0; padding: 0 24px; font: 15px/1.7 system-ui, sans-serif; color: #8a93a0; text-align: center;
+        visibility: hidden; animation: root-empty 0s 12s forwards; }
+      @keyframes root-empty { to { visibility: visible; } }
+    </style>
   </head>
   <body>
     <div id="root"></div>

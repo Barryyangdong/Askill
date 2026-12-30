@@ -97,6 +97,27 @@ test("withOwnAlerts:并上自己的盯盘异动(只因持仓的不收),去重,�
   assert.equal(withOwnAlerts(pub, [{ date: "2026-12-08", rows: [] }]), pub);
 });
 
+test("全市场异动一天几千行:开一只票只解析提到它的那几行,别的票的不碰", async () => {
+  const r = roots();
+  try {
+    resetDossierCache(); resetStockCacheMemory();
+    const day = "2026-12-08", dir = path.join(r.market, "shortline", "market-alerts");
+    fs.mkdirSync(dir, { recursive: true });
+    const row = (ts: string, code: string, msg: string) => JSON.stringify({ ts, code, name: "某股", kind: "急拉", change_pct: 2.1, price: 10, pct: 3, msg, sources: ["全市场", "腾讯"] });
+    const others = Array.from({ length: 5_000 }, (_, i) => row(`10:${String(Math.floor(i / 60) % 60).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}`, String(600_000 + i % 900), "别的票"));
+    // 第一行、中间、坏行、最后一行(没有换行收尾)都要对
+    const lines = [row("09:31:00", "300308", "第一条"), ...others.slice(0, 2_500), row("10:30:00", "300308", "中间"), '{"ts":"11:00:00","code":"300308",坏了', ...others.slice(2_500), row("14:55:00", "300308", "最后一条")];
+    fs.writeFileSync(path.join(dir, `${day}.jsonl`), lines.join("\n"));
+    const real = JSON.parse; let foreign = 0;
+    JSON.parse = ((text: string, ...rest: [never]) => { if (typeof text === "string" && text.includes("别的票")) foreign++; return real(text, ...rest); }) as typeof JSON.parse;
+    try {
+      const d = await stockShortline(r.ctx, { symbol: "300308", date: day }, signal, bj("2026-12-09T21:00:00"));
+      assert.deepEqual(d.alerts.map((a) => [a.ts, a.msg]), [["14:55:00", "最后一条"], ["10:30:00", "中间"], ["09:31:00", "第一条"]]);
+    } finally { JSON.parse = real; }
+    assert.equal(foreign, 0);
+  } finally { resetDossierCache(); r.done(); }
+});
+
 test("档案:缓存里有齐的那份就直接给,不去源站;自己的异动只在返回里,不写回缓存", async () => {
   const r = roots();
   try {
@@ -207,7 +228,7 @@ test("prepareStocks:各部分按集合做;公告只查自己的 A 股股票;个�
       if (req.endpoint === "tx_quotes_batch") return { envelope: { status: "ok", evidence: [{ record_key: "sz300308", note: "中际旭创(sz300308)" }, { record_key: "sz000001", note: "平安银行(sz000001)" }] }, cached: false } as unknown as FetchResult;
       return { envelope: { status: "ok", evidence: [] }, cached: false } as unknown as FetchResult;
     }) as never;
-    const charted: string[] = [], dossiers: string[] = [], minutes: string[][] = [], barred: string[][] = [];
+    const charted: string[] = [], dossiers: string[] = [], minutes: string[][] = [], barred: string[][] = [], noticed: string[][] = [];
     const ok = await prepareStocks(r.shared, "2026-12-09", signal, {
       fetch, users: () => [r.ctx], pauseMs: 0, open: () => true, now: () => bj("2026-12-09T18:10:00"),
       dragon: async () => ({ date: "2026-12-09", rows: [{ symbol: "688981" }] as never, gaps: [] }),
@@ -216,11 +237,13 @@ test("prepareStocks:各部分按集合做;公告只查自己的 A 股股票;个�
       dossier: (async (_c: ServiceContext, s: string) => { dossiers.push(s); return {} as never; }) as never,
       minutes: async (_c, list) => { minutes.push(list); return list.length; },
       dayBars: async (_c, day, list) => { barred.push([day, ...list]); return list.length + 1; },
+      dayNotices: async (_c, day, list) => { noticed.push([day, ...list]); return list.length; },
       macro: async () => ({ events: [] }),
       tactics: async () => undefined,
     });
     assert.equal(ok, true);
     assert.deepEqual(barred, [["2026-12-09", "sz000001"]], "题材日线只备当天涨停的(和上证),不跟自选走");
+    assert.deepEqual(noticed, [["2026-12-09", "000001"]], "当日公告同样只备当天涨停的");
     assert.deepEqual(charted, ["300308", "000001", "688981"]);
     assert.deepEqual(dossiers, ["300308", "000001", "688981"]);
     assert.deepEqual(minutes, [["300308", "000001", "688981"]]);
@@ -229,7 +252,7 @@ test("prepareStocks:各部分按集合做;公告只查自己的 A 股股票;个�
     const state = readPrepareState(r.shared);
     assert.equal(state.day, "2026-12-09");
     assert.ok(state.finished_at);
-    assert.deepEqual(state.counts, { stocks: 3, names: 2, minute: 3, kline: 3, daybars: 2, dossier: 3, events: 1, macro: 0 });
+    assert.deepEqual(state.counts, { stocks: 3, names: 2, minute: 3, kline: 3, daybars: 2, notices: 1, dossier: 3, events: 1, macro: 0 });
     const text = sharedText(path.join(r.market, "stock-cache"));
     assert.ok(!text.includes("我的私房备注名"), "台账里自己写的名字不进个股缓存");
     assert.ok(!JSON.stringify(state).includes("300308"), "进度文件里没有代码");

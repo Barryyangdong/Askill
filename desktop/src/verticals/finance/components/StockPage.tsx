@@ -25,7 +25,7 @@ import { StatusChip } from "./ui/StatusChip";
 import { ToolbarGroup } from "./ui/Toolbar";
 import { PageHeader } from "./ui/PageHeader";
 import { formatNum, signClass } from "./ui/numFormat";
-import { announcementsQuery } from "../shortline/ThemeNews";
+import { dayNoticesQuery } from "../lib/dayNotices";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { refreshQueries } from "@/lib/query/cached";
 import { usePrivacyMode } from "../hooks/usePrivacyMode";
@@ -38,7 +38,7 @@ import { prefetchStockCharts } from "../lib/stockCharts";
 import { addWatch as addWatchSymbol } from "../lib/watchlist";
 import { readWorkspaceContext } from "../lib/workspaceContext";
 import { workspaceReturn } from "../lib/workspaceJourney";
-import { marketOfSymbol, normalizeMarketSymbol, type MarketCode } from "../lib/marketSymbol";
+import { isJournalSymbol, marketOfSymbol, normalizeMarketSymbol, type MarketCode } from "../lib/marketSymbol";
 import { useLiveQuotes } from "../hooks/useLiveQuotes";
 import { useTradingDay } from "../lib/tradingDay";
 import { pushRecent, useRecents } from "../lib/recents";
@@ -80,21 +80,21 @@ const shortDay = (ts: string | number | null | undefined) => {
 };
 
 function Events({ symbol, asOf, historical }: { symbol: string; asOf?: string; historical?: boolean }) {
-  type EventRow = { date: string; title: string; url: string };
-  const supported = /^\d{6}$/.test(symbol);
+  const supported = isJournalSymbol(symbol);
   const client = useQueryClient();
-  const options = announcementsQuery.options({ day: asOf ?? "", code: symbol });
+  const options = dayNoticesQuery.options({ day: asOf ?? "", codes: [symbol] });
   const read = useQuery({ ...options, enabled: supported && Boolean(asOf) });
-  const result: EventRow[] | "error" | null = read.isError ? "error" : read.data ? read.data.map(r => ({ ...r, url: r.link })) : null;
+  const rows = read.data?.items[symbol];
+  const failed = !rows && (read.isError || !!read.data?.missing.length);
   // 「重试」：后端也不用缓存
   const retry = () => { void refreshQueries(client, { queryKey: options.queryKey, exact: true }); };
   return <div className="space-y-2 p-3 text-caption">
-    {!supported ? <p className="text-3">这个市场还没有逐股公告来源。</p> : <>
+    {!supported ? <p className="text-3">只有沪深京股票有逐股公告。</p> : <>
       {!asOf ? <p role="status" className="text-3">图表交易日还没取到；在图上点一天，或用 [ ] 翻到要看的交易日。</p>
-        : result === null ? <p role="status" className="text-3">正在读取公告…</p>
-        : result === "error" ? <p role="alert" className="text-1 err-icon">公告没取到。 <button type="button" className="underline decoration-line-strong underline-offset-2" onClick={retry}>重试</button></p>
-        : result.length === 0 ? <p className="text-3">来源没返回这一天的公告。</p>
-        : result.slice(0, 20).map((r, i) => <a key={`${r.url}:${i}`} href={/^https:\/\//.test(r.url) ? r.url : undefined} target="_blank" rel="noopener noreferrer" className="block border-b border-line pb-2 text-2 hover:text-1"><time className="mb-0.5 block num text-3">{r.date}</time>{r.title}</a>)}
+        : failed ? <p role="alert" className="text-1 err-icon">公告没取到。 <button type="button" className="underline decoration-line-strong underline-offset-2" onClick={retry}>重试</button></p>
+        : !rows ? <p role="status" className="text-3">正在取公告，取到就补上…</p>
+        : rows.length === 0 ? <p className="text-3">这一天没有公告。</p>
+        : rows.slice(0, 20).map((r, i) => <a key={`${r.url}:${i}`} href={r.url} target="_blank" rel="noopener noreferrer" className="block border-b border-line pb-2 text-2 hover:text-1"><time className="mb-0.5 block num text-3">{asOf}</time>{r.title}</a>)}
       {!historical && <Link className="block text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={`/intel/filings?symbol=${symbol}`}>该股全部公告与新闻 →</Link>}
     </>}
   </div>;

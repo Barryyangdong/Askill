@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { PageBlockResult } from "../src/service.ts";
-import { amountBehind, closedReviewBlock } from "../src/finance/review_business_day.ts";
+import { amountBehind, closedReviewBlock, lineageBehind } from "../src/finance/review_business_day.ts";
 import { FINANCE_PAGE_QUERIES } from "../src/finance/page_queries.ts";
 
 const day = "2026-11-19";
@@ -66,6 +66,17 @@ test("指数是当天的、两市成交额停在前一天:指数照给,这一块
   assert.equal(good.status, "ok");
   assert.equal(amountBehind({ blocks: [good] }, day), false);
   assert.equal(amountBehind({ blocks: [block("trend", [index, amount("2026-11-18")])] }, day), true, "以前存成 ok 的");
+});
+
+test("存着的近 5 天:有一只没走到那天、又没写明为什么的不认;停牌的写明了,照认", () => {
+  const item = (last: string | null, series_warning = "") => ({ series: last ? [{ date: "2026-12-22" }, { date: last }] : [], series_warning });
+  const week = (...lineage: unknown[]) => ({ date: "2026-12-28", lineage });
+  assert.equal(lineageBehind(week(item("2026-12-28"))), false);
+  assert.equal(lineageBehind(week(item("2026-12-28"), item("2026-12-25"))), true, "12-28 存下的粤宏远:涨幅其实是 12-25 的");
+  assert.equal(lineageBehind(week(item(null, "后续收盘行情没取到,算不了走势"))), true, "同一天的天融信");
+  assert.equal(lineageBehind(week(item("2026-12-25", "12-28 没有成交(停牌),走势到 12-25"))), false);
+  assert.equal(lineageBehind(week()), false, "那几天没有最高标");
+  assert.equal(lineageBehind(null), false);
 });
 
 test("两融回看:逐日序列截到那天就是那天公布的数;那天的没有就不拿后面的顶", () => {

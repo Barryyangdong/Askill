@@ -6,7 +6,7 @@ import { cachedReviewDay, viewDayMarket, type MarketFrame } from "./mentor_insig
 import { resolveSession } from "./session.ts";
 import { lineThemes,savedLadder } from "./mentor_theme_lines.ts";
 import { cachedMarketSource,settledRows,themePools,type ThemeMember } from "./mentor_view_samples.ts";
-import { retentionFloor,validDate } from "./shortline/history.ts";
+import { retentionFloor,roundTo,validDate } from "./shortline/history.ts";
 import { fetchTodayCalendar,isWeekend,loadDay,validWindow,writeNewJson,type Snapshot } from "./shortline/intraday.ts";
 import { LINE_LADDER } from "./shortline/theme_line_day.ts";
 
@@ -56,8 +56,8 @@ export function intradayViewFrame(s:Snapshot):ViewFrame {
   const facts:ViewFact[]=[], candidates:ViewCandidate[]=[], gaps=[...s.gaps];
   const quoteSource="腾讯分批行情 · "+s.captured_at;
   const add=(id:string,label:string,text:string,source:string)=>facts.push({id,label,text,source});
-  if (finite(s.cohort.avg)) add("cohort","昨日涨停样本反馈",
-    `昨日涨停样本取得 ${s.cohort.sample}/${s.cohort.expected} 只，${s.basis==="open"?"开盘价":"快照价"}相对昨收平均 ${s.cohort.avg}%。`,quoteSource);
+  if (finite(s.cohort.avg)) add("cohort","昨天涨停的票今天的反馈",
+    `昨天涨停的 ${s.cohort.expected} 只里有 ${s.cohort.sample} 只取到报价，${s.basis==="open"?"开盘":"此刻"}相对昨收平均 ${s.cohort.avg}%。`,quoteSource);
   if (s.live) {
     const source="东财盘中情绪三池 · "+s.captured_at;
     if (finite(s.live.limit_up)) add("limit-up","市场涨停",`盘中涨停 ${s.live.limit_up} 家。`,source);
@@ -73,17 +73,17 @@ export function intradayViewFrame(s:Snapshot):ViewFrame {
     const up=active.filter(m=>m.pct!>0).length;
     const id=candidateId(g.name),fact=id+"-breadth";
     const origin=emerging ? `盘中首次入组于 ${g.firstSlot}（当时临时涨停题材代表股）` : `${g.sourceDay} 涨停题材代表股`;
-    const scope=`${origin}，按有效高度选取，共 ${members.length} 只，并非全板块。`+
+    const scope=`${origin}，按高度从高到低选，共 ${members.length} 只，并非全板块。`+
       (emerging && g.firstSlot===s.slot ? "首次观察，尚无第二截面确认。" : "");
     const source=(emerging?"当日盘中的题材 · 首次可见的归组版本":themeSource)+" · "+g.sourceAt+"；"+quoteSource;
-    add(fact,g.name+" · 固定样本",`${g.name}｜${scope} ${active.length ? `有效报价 ${active.length} 只，其中高于昨收 ${up} 只。` : "全部缺有效报价。"}`,source);
-    if (active.length<members.length) gaps.push(g.name+` 有效报价 ${active.length}/${members.length}，缺失样本不计为下跌。`);
+    add(fact,g.name+" · 代表股",`${g.name}｜${scope} ${active.length ? `有效报价 ${active.length} 只，其中高于昨收 ${up} 只。` : "全部缺有效报价。"}`,source);
+    if (active.length<members.length) gaps.push(g.name+` 的代表股只取到 ${active.length}/${members.length} 只的报价，没取到的不算下跌。`);
     const factIds=[fact];
     // 昨日高度首位只作为优先核对的样本。一个截面碰到涨停价不能证明曾开板再回封。
     const first=members[0];
     if (active.includes(first)) {
       const position=first.atLimit===true?"，此刻位于涨停价":first.atLimit===false?"，此刻未在涨停价":"";
-      add(id+"-sample",g.name+" · 前排样本",`固定题材样本按有效高度排序的首位是 ${first.name}（${first.code}），此刻较昨收 ${first.pct}%${position}。报价时间 ${first.quoteTime}；单点不能确认回封过程。`,source);
+      add(id+"-sample",g.name+" · 最高的代表股",`代表股里高度最高的是 ${first.name}（${first.code}），此刻较昨收 ${roundTo(first.pct!,2)}%${position}。报价时间 ${first.quoteTime}；单点不能确认回封过程。`,source);
       factIds.push(id+"-sample");
     }
     candidates.push({id,name:g.name,source,scope,members,membershipId:membershipId(g.sourceDay,g.name,members),
@@ -91,8 +91,8 @@ export function intradayViewFrame(s:Snapshot):ViewFrame {
       ...(emerging ? {firstSeen:g.firstSlot===s.slot} : {}),
       numerator:active.length?up:null,denominator:active.length||null,expected:members.length,limitUp:null,factIds});
   }
-  if (!candidates.length) gaps.push("当时没有已冻结的题材成员与对应行情，仅可核对市场整体。");
-  if (!candidates.some(c=>c.firstSeen!==undefined)) gaps.push("截至本截面没有新增的盘中临时题材样本，不能据此排除其他新方向。");
+  if (!candidates.length) gaps.push("当时没有题材代表股的报价，只能看市场整体。");
+  if (!candidates.some(c=>c.firstSeen!==undefined)) gaps.push("到这一刻盘中没有新冒出来的题材，不等于没有别的新方向。");
   return seal({date:s.date,slot:s.slot,asOf:s.captured_at,kind:"intraday",facts,candidates,gaps});
 }
 
@@ -100,7 +100,7 @@ export function closeViewFrame(day:string,daily:FetchResult|null,themes:FetchRes
   const facts:ViewFact[]=[],candidates:ViewCandidate[]=[],gaps:string[]=[],stamps:number[]=[];
   const rows=settledRows(daily,day,knownBy);
   const fields=[
-    ["limit_up_count","市场涨停","家"],["broken_rate","收盘炸板率","小数"],["money_effect_median_ret","昨日涨停样本今日涨幅中位数","%"],
+    ["limit_up_count","市场涨停","家"],["broken_rate","收盘炸板率","小数"],["money_effect_median_ret","昨天涨停的票今天涨幅中位数","%"],
   ];
   for (const [key,label,unit] of fields) {
     const value=rows.find(r=>r.field===key)?.value;
@@ -111,19 +111,19 @@ export function closeViewFrame(day:string,daily:FetchResult|null,themes:FetchRes
   else gaps.push("缺少可核验的同日收盘情绪。");
   for (const pool of themePools(settledRows(themes,day,knownBy))) {
     const id=candidateId(pool.name),source=themeSource+" · "+themes!.fetched_at;
-    const scope="按涨停原因归组，只覆盖涨停样本。";
+    const scope="按涨停原因归组，只算涨停的票。";
     const ways=pool.ways ? `原因的写法有 ${pool.ways}（一只票可以有几种写法，不能相加）。` : "";
     const fact=id+"-limits";
     const continuation=pool.previous!==null && pool.continued!==null ?
-      `上个交易日涨停样本 ${pool.previous} 只，其中今日继续涨停 ${pool.continued} 只。` : "";
+      `上个交易日涨停的 ${pool.previous} 只里，今天继续涨停 ${pool.continued} 只。` : "";
     const memberNames=pool.members.map(m=>m.name+"("+m.code+")").join("、");
-    facts.push({id:fact,label:pool.name+" · 题材涨停样本",source,
-      text:`${pool.name} 涨停 ${pool.count} 只。${ways}${continuation}${memberNames?"按高度排列的部分样本："+memberNames+"。":""}${scope}`});
+    facts.push({id:fact,label:pool.name+" · 题材里涨停的票",source,
+      text:`${pool.name} 涨停 ${pool.count} 只。${ways}${continuation}${memberNames?"高度排在前面的："+memberNames+"。":""}${scope}`});
     candidates.push({id,name:pool.name,scope,source,members:pool.members,membershipId:membershipId(day,pool.name,pool.members),
       numerator:null,denominator:null,expected:null,limitUp:pool.count,factIds:[fact]});
   }
   if (candidates.length) stamps.push(Date.parse(themes!.fetched_at));
-  else gaps.push("缺少当日已定稿的题材样本，无法列出有依据的题材方向。");
+  else gaps.push("当天的题材还没定稿，列不出有依据的题材方向。");
   if (!facts.length) return null;
   const latest=Math.max(...stamps),asOf=new Date(latest).toISOString();
   const later=localClock(new Date(latest),"Asia/Shanghai").day!==day;
@@ -140,10 +140,10 @@ function intradayPath(snapshots:Snapshot[]):ViewFact[] {
     const details=[];
     if (finite(s.live?.limit_up)) details.push("涨停 "+s.live.limit_up+" 家");
     if (finite(s.live?.broken_rate)) details.push("炸板率 "+percent(s.live.broken_rate));
-    if (s.cohort.sample>0 && finite(s.cohort.median)) details.push("昨日涨停样本"+(s.basis==="open"?"开盘":"当时")+"涨幅中位数 "+s.cohort.median+"%（昨日涨停 "+s.cohort.expected+" 只，"+(s.cohort.sample===s.cohort.expected?"报价都取到了":"取到报价 "+s.cohort.sample+" 只")+"）");
+    if (s.cohort.sample>0 && finite(s.cohort.median)) details.push("昨天涨停的票"+(s.basis==="open"?"开盘":"当时")+"涨幅中位数 "+s.cohort.median+"%（昨日涨停 "+s.cohort.expected+" 只，"+(s.cohort.sample===s.cohort.expected?"报价都取到了":"取到报价 "+s.cohort.sample+" 只")+"）");
     return details.length ? s.slot+" "+details.join("，") : "";
   }).filter(Boolean);
-  const source="盘中情绪池与昨日涨停样本 · "+snapshots.map(s=>s.captured_at).join("、");
+  const source="盘中情绪池和昨天涨停的票 · "+snapshots.map(s=>s.captured_at).join("、");
   const facts:ViewFact[]=points.length ? [{id:"day-path",group:"intraday",label:"当日已留档的盘中变化",text:points.join("；")+"。",source}] : [];
   if(snapshots.length>1) {
     const levels=snapshots.flatMap(s=>{
@@ -152,7 +152,7 @@ function intradayPath(snapshots:Snapshot[]):ViewFact[] {
       if(finite(s.live?.consec_count)) details.push("连板 "+s.live.consec_count+" 家");
       const front=(s.cohort.top_boards??[]).filter(stock=>finite(stock.pct)).slice(0,3)
         .map(stock=>stock.name+" "+stock.pct+"%");
-      if(front.length) details.push("昨日最高板抽样 "+front.join("、"));
+      if(front.length) details.push("昨天最高板那几只 "+front.join("、"));
       return details.length ? [s.slot+" "+details.join("，")] : [];
     });
     if(levels.length) facts.push({id:"day-leader-path",group:"leaders",label:"连板梯队与昨日高标的盘中变化",source,text:levels.join("；")+"。"});
@@ -162,7 +162,7 @@ function intradayPath(snapshots:Snapshot[]):ViewFact[] {
 
 function throughSlot(s:Snapshot,trail:Snapshot[]):ViewFrame {
   const base=intradayViewFrame(s);
-  const facts=intradayPath(trail), source="昨日涨停固定样本 · "+s.captured_at;
+  const facts=intradayPath(trail), source="昨天涨停的票 · "+s.captured_at;
   const breadth=s.marketBreadth;
   if(breadth && Date.parse(breadth.observedAt)<=Date.parse(s.captured_at)) facts.push({id:"intraday-breadth",group:"breadth",label:"沪深京当时有效行情的涨跌分布",
     text:`沪深京名单 ${breadth.expected} 只，其中 ${breadth.sample} 只有当时有效行情，上涨 ${breadth.up} 只、下跌 ${breadth.down} 只、平盘 ${breadth.flat} 只。`,

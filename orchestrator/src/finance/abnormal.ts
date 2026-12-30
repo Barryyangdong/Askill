@@ -267,6 +267,12 @@ export function klineBars(ctx: Pick<ServiceContext, "dataRoot">, env: unknown, o
   return [...by.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([date, close]) => ({ date, close }));
 }
 
+/** 今天那根日 K 源站还没出、报价也没补上(取数层 sources/tx_kline.py):这份停在上一个交易日,不能当今天的 */
+export function lacksToday(env: unknown): boolean {
+  const state = (env as { extra?: { today_bar?: unknown } } | null)?.extra?.today_bar;
+  return state === "late" || state === "unknown";
+}
+
 export async function abnormalWatch(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal, now = new Date()): Promise<AbnormalResult> {
   if (query.refresh !== undefined && query.refresh !== "1") throw new ServiceError("bad_query", "refresh 只能是 1");
   const consistency = query.refresh === "1" ? { mode: "fresh" as const } : { mode: "prefer_cache" as const, max_age_ms: MAX_AGE_MS };

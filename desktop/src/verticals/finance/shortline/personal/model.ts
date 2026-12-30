@@ -71,14 +71,16 @@ export function railStatus(view: PersonalWatchView, plan: PersonalWatchPlan, rec
   return { text: statusText(h.snap, h.kind === "close"), tone: verdictOf(h.snap), note: off ? "已停止" : null };
 }
 
+/** 首次满足之后的一次变化怎么说：页面的经过、别处那一条用同一套词 */
+export const changeText = (met: boolean, firstLost: boolean) => met ? "再次满足" : firstLost ? "不再满足" : "又不满足";
 export interface StoryPoint { at: string; label: string; tone: Verdict; snap: PersonalWatchSnapshot }
 /** 这一天的经过，按时间排：竞价结果（那天核对到了才有）、首次满足、之后的每次反复（最多留最近 10 次）、收盘结果 */
 export function dayStory(day: PersonalWatchDay): StoryPoint[] {
   const points = new Map<string, StoryPoint>();
   const add = (label: string, snap?: PersonalWatchSnapshot | null) => { if (snap) points.set(snap.at, { at: snap.at, label, tone: verdictOf(snap), snap }); };
-  for (const point of day.transitions ?? []) add(point.met ? "再次满足" : "又不满足", point);
+  for (const point of day.transitions ?? []) add(changeText(point.met === true, false), point);
   add("首次满足", day.first);
-  add("不再满足", day.lost);
+  add(changeText(false, true), day.lost);
   if (day.close) add(day.close.met === null ? "收盘读数不全" : day.close.met ? "收盘满足" : "收盘未满足", day.close);
   // 竞价时就满足的那一刻同时是「首次满足」：写成竞价的说法
   if (day.auction) add(day.auction.met === null ? "竞价读数不全" : day.auction.met ? "竞价就满足" : "竞价未满足", day.auction);

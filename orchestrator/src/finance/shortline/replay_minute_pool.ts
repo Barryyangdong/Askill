@@ -26,7 +26,7 @@ import type { Bar } from "../abnormal.ts";
 import { roundTo } from "./history.ts";
 import { limitRate } from "./theme_calc.ts";
 import type { WQuote } from "./watch.ts";
-import { settledLadderFor, themeLists, vanePicks, vaneThemes, type BoardFetch, type LadderDay, type ThemeLimitsData, type VaneData } from "./watch_board.ts";
+import { settledLadderFor, settledLinesFor, themeLists, vanePicks, vaneThemes, type BoardFetch, type BoardLine, type LadderDay, type ThemeLimitsData, type VaneData } from "./watch_board.ts";
 import type { ReplayCohortRow, ReplayFrame } from "./watch_replay.ts";
 import { ByteLru, Inflight, readTextAsync } from "./byte_lru.ts";
 
@@ -145,7 +145,9 @@ export const POOL_APPROX = "昨日梯队、题材涨停、昨日风向标、龙�
 
 /** 回填帧补上分钟池能覆盖的三块（见文件头）。分钟池或天梯缺了就照原样返回，approx 里写明为什么 */
 export interface CloseDay { date: string; close: (code: string) => number | null }
-export function poolEnrich(frame: ReplayFrame, date: string, pool: MinutePool | null, prevPool: MinutePool | null, today: LadderDay | null, prev: LadderDay | null, history: CloseDay[], ref: ReadonlyMap<string, DayRef> | null = null): ReplayFrame {
+/** 那天的天梯，和并好的题材线 */
+export type LadderLines = LadderDay & { lines: readonly BoardLine[] };
+export function poolEnrich(frame: ReplayFrame, date: string, pool: MinutePool | null, prevPool: MinutePool | null, today: LadderLines | null, prev: LadderLines | null, history: CloseDay[], ref: ReadonlyMap<string, DayRef> | null = null): ReplayFrame {
   const hm = frame.t;
   const approx = [...(frame.approx ?? [])];
   if (!pool) return { ...frame, approx: [...approx, `分钟池里没有 ${date} 的分钟线，昨日梯队、题材涨停、昨日风向标、龙头逐只的报价补不上`] };
@@ -173,11 +175,11 @@ export function poolEnrich(frame: ReplayFrame, date: string, pool: MinutePool | 
       const pct = new Map<string, number>();
       for (const lv of levels) for (const s of lv.stocks) { const q = quote(s.code, s.name); if (q.pct !== null) pct.set(s.code, q.pct); }
       const total = levels.reduce((n, lv) => n + lv.stocks.length, 0);
-      themes = { date, prev_date: today.prev_date, settled: false, total_limit_up: total, reason_covered: total, reason_note: "按收盘后定稿的涨停池里首封时间不晚于这一分钟的票分栏；盘中炸板、收盘没封住的票不在内", ...themeLists(levels, null, pct), priced: pct.size };
+      themes = { date, prev_date: today.prev_date, settled: false, total_limit_up: total, reason_covered: total, reason_note: "按收盘后定稿的涨停池里首封时间不晚于这一分钟的票分栏；盘中炸板、收盘没封住的票不在内", ...themeLists(levels, today.lines, null, pct), priced: pct.size };
     } else approx.push(`${date} 的连板天梯没取到，题材涨停每栏的票补不上`);
     let vane: VaneData | null = null;
     if (prev) {
-      const picks = vanePicks(prev.levels);
+      const picks = vanePicks(prev.levels, prev.lines);
       const ymd = date.replaceAll("-", "");
       const quotes = new Map<string, WQuote>();
       const bars = new Map<string, Bar[]>();
@@ -207,15 +209,16 @@ export async function enrichRebuilt(ctx: ServiceContext, frame: ReplayFrame, dat
   if (hit) return hit;
   const root = ctx.dataRoot;
   const pool = await readMinutePoolAsync(root, date);
-  // 两天的天梯合起来最多等 waitMs:手上有的当场就回;要现取的在后台接着取(settledLadder 自己跑完、存下),这一帧先不带
+  // 两天的天梯和题材线合起来最多等 waitMs:手上有的当场就回;要现取的在后台接着取(settledLadder 自己跑完、存下),这一帧先不带
   let late = false, timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<"late">((resolve) => { timer = setTimeout(() => resolve("late"), waitMs); });
-  const lad = async (d: string | null) => {
+  const lad = async (d: string | null): Promise<LadderLines | null> => {
     if (!d) return null;
+    const got = settledLadderFor(ctx, d, fetch).then(async (day) => (typeof day === "string" ? null : { ...day, lines: await settledLinesFor(ctx, day, fetch) }));
     try {
-      const r = await Promise.race([settledLadderFor(ctx, d, fetch), deadline]);
-      if (r === "late") late = true;
-      return typeof r === "string" ? null : r;
+      const r = await Promise.race([got, deadline]);
+      if (r === "late") { late = true; got.catch(() => {}); }
+      return r === "late" ? null : r;
     } catch { return null; }
   };
   const today = pool ? await lad(date) : null;

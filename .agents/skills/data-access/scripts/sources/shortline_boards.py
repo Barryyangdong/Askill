@@ -112,8 +112,8 @@ def board_ladder(date: str, prev: Optional[str]) -> dict:
         "prev_available": prev_zt is not None, "prev_note": prev_note,
         "reason_available": bool(reasons), "reason_covered": matched, "reason_note": reason_note,
         "reason_missing": missing,
-        # 当天、池子还没定稿:缺的是同花顺还没写(见 shortline_themes.reasons_pending)
-        "reason_pending": T.reasons_pending(date, missing),
+        # 当天、池子还没定稿:缺的是同花顺还没写(见 shortline_themes.reasons_pending);开盘头几分钟一条都还没写的也是
+        "reason_pending": T.reasons_pending(date, missing) if reasons else T.no_reasons_yet(date, reason_note),
     }
 
 

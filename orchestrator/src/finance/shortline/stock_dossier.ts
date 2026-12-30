@@ -355,20 +355,35 @@ function querySymbol(query: Record<string, string>): string {
   return symbol;
 }
 
-/** 一天的异动存档(jsonl,坏行跳过) */
-function parseAlertLines(lines: Iterable<string>): RawAlert[] {
+/** 异动存档(一行一条)里提到这只票的才解析,坏行跳过 */
+function parseAlertLines(lines: Iterable<string>, symbol: string): RawAlert[] {
   const rows: RawAlert[] = [];
   for (const line of lines) {
-    if (!line.trim()) continue;
+    if (!line.includes(symbol)) continue;
     try { const a = JSON.parse(line) as unknown; if (a && typeof a === "object") rows.push(a as RawAlert); } catch { /* 坏行跳过 */ }
   }
   return rows;
 }
-/** 缓存区里某天的全市场异动 */
-function readAlerts(root: string, dir: string, day: string): RawAlert[] {
-  let text = "";
-  try { text = fs.readFileSync(path.join(root, dir, `${day}.jsonl`), "utf8"); } catch { return []; }
-  return parseAlertLines(text.split("\n"));
+/** 一天的存档里提到这只票的那几行 */
+async function alertLines(file: string, symbol: string): Promise<string[]> {
+  let buf: Buffer;
+  try { buf = await fs.promises.readFile(file); } catch { return []; }
+  const lines: string[] = [];
+  for (let at = buf.indexOf(symbol); at >= 0;) {
+    const next = buf.indexOf(10, at), end = next < 0 ? buf.length : next;
+    lines.push(buf.toString("utf8", buf.lastIndexOf(10, at) + 1, end));
+    at = buf.indexOf(symbol, end);
+  }
+  return lines;
+}
+/**
+ * 缓存区里近 20 天的全市场异动里这一只的。一天几千行、一兆多,先在字节里找代码,找到的那几行才解析:
+ * 整份解析成对象要多占一百多兆,逼着整个进程停下来回收,别的请求都得等。
+ */
+async function marketAlerts(root: string, window: readonly string[], symbol: string): Promise<AlertDayInput[]> {
+  const out: AlertDayInput[] = [];
+  for (const day of window) out.push({ date: day, rows: parseAlertLines(await alertLines(path.join(root, MARKET_ALERT_DIR, `${day}.jsonl`), symbol), symbol) });
+  return out;
 }
 
 /** 所看交易日和 20 天窗口:没给日期 = 不晚于今天的最近一个交易日;给了日期但不是交易日 = 拒绝 */
@@ -427,7 +442,7 @@ export async function dossierPublic(ctx: ServiceContext, symbol: string, win: { 
     // 全市场按天的读数所有股票共用:过去的日子存盘,今天的先用手上的(marketInputs / dossier_days.ts)
     const ins = opts.inHand ? await inputsInHand(ctx, window, today, now) : await marketInputs(ctx, date, window, today, now, signal);
     const { ladders, dragon, stale } = ins;
-    const alerts = window.map((day) => ({ date: day, rows: readAlerts(root, MARKET_ALERT_DIR, day) }));
+    const alerts = await marketAlerts(root, window, symbol);
     const assembled = assembleDossier({ symbol, date, window, ladders, dragon, alerts, gaps, poolsAt: ins.poolsAt, now });
     // 齐了 = 都取到了,而且所看那天的涨停池是定稿后存下的(定稿前的那份之后还会换)
     const day0 = ladders[ladders.length - 1], at0 = ins.poolsAt.ladder;
@@ -462,10 +477,10 @@ function archivedDragon(ctx: ServiceContext, day: string): Kept<DragonDayInput> 
 }
 
 /** 自己的盯盘异动(带自选 / 持仓来源,个人数据的记录流);本机模式和全市场异动在同一个根下,但目录不同,不会重复 */
-async function ownAlerts(ctx: ServiceContext, window: string[]): Promise<AlertDayInput[]> {
+async function ownAlerts(ctx: ServiceContext, window: string[], symbol: string): Promise<AlertDayInput[]> {
   let byDay = new Map<string, { body: string }[]>();
   try { byDay = await userStore(ctx.dataRoot).streams.readMany(ALERTS_STREAM, window); } catch { /* 读不到就没有自己的异动 */ }
-  return window.map((day) => ({ date: day, rows: parseAlertLines((byDay.get(day) ?? []).map((r) => r.body)) }));
+  return window.map((day) => ({ date: day, rows: parseAlertLines((byDay.get(day) ?? []).map((r) => r.body), symbol) }));
 }
 
 export async function stockShortline(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal, now = new Date(), opts: ReadOpts = {}): Promise<StockDossier> {
@@ -473,7 +488,7 @@ export async function stockShortline(ctx: ServiceContext, query: Record<string, 
   const today = beijingDay(now);
   const win = await resolveWindow(ctx, query, today, signal);
   const pub = await dossierPublic(ctx, symbol, win, today, now, signal, { inHand: !opts.wait });
-  return withOwnAlerts(pub.value, await ownAlerts(ctx, win.window));
+  return withOwnAlerts(pub.value, await ownAlerts(ctx, win.window, symbol));
 }
 
 /** 全市场按天的取数不跟某一次请求走(请求断了别的股票还要用):各自限时,请求断了只是这次不等 */

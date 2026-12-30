@@ -31,20 +31,8 @@ export const RULE_TEMPLATES: RuleTemplate[] = [
 ];
 export const templateOf = (key: string) => RULE_TEMPLATES.find((t) => t.key === key) ?? RULE_TEMPLATES[0]!;
 
-const fmt = (n: number) => (Number.isInteger(n) ? String(n) : String(Number(n.toFixed(4))));
-/** 自动盯的条件写成人话；没有或认不出 = null */
-export function ruleText(rule: unknown): string | null {
-  const r = rule as Partial<ObservationRule> | null | undefined;
-  if (!r || typeof r !== "object") return null;
-  if (r.metric === "limit_up") return "触及涨停价";
-  if (r.metric === "limit_down") return "触及跌停价";
-  if (typeof r.value !== "number" || !Number.isFinite(r.value) || (r.operator !== "gte" && r.operator !== "lte")) return null;
-  const up = r.operator === "gte";
-  if (r.metric === "price") return `现价${up ? "涨到" : "跌到"} ${fmt(r.value)} 元`;
-  if (r.metric === "pct") return `涨跌幅${up ? "≥" : "≤"} ${fmt(r.value)}%`;
-  if (r.metric === "amount_yuan") return `成交额${up ? "≥" : "≤"} ${r.value >= 1e8 ? `${fmt(r.value / 1e8)} 亿` : r.value >= 1e4 ? `${fmt(r.value / 1e4)} 万` : `${fmt(r.value)} `}元`;
-  return null;
-}
+/** 自动盯的条件写成人话；提醒和判定依据里也是这一份 */
+export { ruleText } from "../../../../../orchestrator/src/finance/observation_text.ts";
 
 /** 从 day 往后数 n 个工作日（跳过周六周日；节假日不知道，按钮旁边写明可以自己改） */
 export function addWeekdays(day: string, n: number): string {

@@ -276,7 +276,8 @@ export function sourceHourly(root: string, opts: { days?: number; now?: Date } =
 
 // ---------------------------------------------------------------- 一次真取数 / 来源尝试
 
-export type SourceAttemptSink = (dataRoot: string, attempts: readonly SourceAttempt[], now: Date) => void;
+/** 返回已经算过的那几条(比如同一阵里并着发出去、一起断的几个请求只算一次),按小时的统计里不再记 */
+export type SourceAttemptSink = (dataRoot: string, attempts: readonly SourceAttempt[], now: Date) => readonly SourceAttempt[] | void;
 const sinks = new Set<SourceAttemptSink>();
 /** 插件登记:收到来源尝试时记进它自己的来源状态。返回取消登记的函数 */
 export function registerSourceAttemptSink(fn: SourceAttemptSink): () => void {
@@ -284,12 +285,13 @@ export function registerSourceAttemptSink(fn: SourceAttemptSink): () => void {
   return () => { sinks.delete(fn); };
 }
 
-/** 来源尝试:按小时记(没去取的 cooling / disabled 不记),再交给登记的接收方 */
+/** 来源尝试:交给登记的接收方,再按小时记(没去取的 cooling / disabled、接收方说已经算过的不记) */
 export function noteSourceAttempts(root: string, raw: unknown, now = new Date()): void {
   const attempts = attemptsOf(raw);
   if (!attempts.length) return;
-  for (const a of attempts) if (a.outcome !== "cooling" && a.outcome !== "disabled") recordSourceHour(root, a.source, a.iface, a.outcome, now);
-  for (const sink of sinks) { try { sink(root, attempts, now); } catch { /* 观测 */ } }
+  const counted = new Set<SourceAttempt>();
+  for (const sink of sinks) { try { for (const a of sink(root, attempts, now) ?? []) counted.add(a); } catch { /* 观测 */ } }
+  for (const a of attempts) if (a.outcome !== "cooling" && a.outcome !== "disabled" && !counted.has(a)) recordSourceHour(root, a.source, a.iface, a.outcome, now);
 }
 
 /** 一次真取数(不含缓存命中)的结果:登记来源那一行按小时记一次,信封里的来源尝试照上面记 */

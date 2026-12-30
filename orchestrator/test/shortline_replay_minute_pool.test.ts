@@ -9,8 +9,8 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { test } from "node:test";
 
-import { POOL_APPROX, closeOf, enrichRebuilt, minutePoolFile, panelDayFile, readPanelDay, poolDaysBefore, poolEnrich, poolQuote, priceAt, readMinutePool, resetPoolCache, type MinutePool } from "../src/finance/shortline/replay_minute_pool.ts";
-import { resetWatchBoard, type BoardFetch, type LadderDay } from "../src/finance/shortline/watch_board.ts";
+import { POOL_APPROX, closeOf, enrichRebuilt, minutePoolFile, panelDayFile, readPanelDay, poolDaysBefore, poolEnrich, poolQuote, priceAt, readMinutePool, resetPoolCache, type LadderLines, type MinutePool } from "../src/finance/shortline/replay_minute_pool.ts";
+import { boardLines, resetWatchBoard, type BoardFetch, type LadderDay } from "../src/finance/shortline/watch_board.ts";
 import type { ReplayFrame } from "../src/finance/shortline/watch_replay.ts";
 
 const DAY = "2026-12-03", PREV = "2026-12-02", PREV2 = "2026-12-01", PREV3 = "2026-11-28";
@@ -31,9 +31,12 @@ const prev2Pool: MinutePool = { date: PREV2, codes: { "600001": bars([[1500, 9.0
 const prev3Pool: MinutePool = { date: PREV3, codes: { "600001": bars([[1500, 8.26]]), "000002": bars([[1500, 18]]) } };
 
 const stock = (code: string, name: string, boards: number, tags: string[], first_seal: string | null) => ({ code, name, boards, label: boards > 1 ? `${boards}板` : "首板", first_seal, tags });
-const ladder = (date: string, prev_date: string, levels: LadderDay["levels"]): LadderDay => ({ date, prev_date, settled: true, levels, total: levels.reduce((n, l) => n + l.stocks.length, 0), covered: 0, note: "", reasonOk: true });
-const prevLadder = ladder(PREV, PREV2, [{ boards: 2, stocks: [stock("600001", "甲股份", 2, ["机器人"], "093100")] }, { boards: 1, stocks: [stock("000002", "乙科技", 1, ["机器人"], "100000")] }]);
-const todayLadder = ladder(DAY, PREV, [{ boards: 1, stocks: [stock("300003", "丙电子", 1, ["光模块"], "094500"), stock("600004", "丁材料", 1, ["光模块"], "140000")] }]);
+const ladder = (date: string, prev_date: string, levels: LadderDay["levels"]): LadderLines => {
+  const day: LadderDay = { date, prev_date, settled: true, levels, total: levels.reduce((n, l) => n + l.stocks.length, 0), covered: 0, note: "", reasonOk: true };
+  return { ...day, lines: boardLines([day]) };
+};
+const prevLadder = ladder(PREV, PREV2, [{ boards: 2, stocks: [stock("600001", "甲股份", 2, ["机器人"], "093100")] }, { boards: 1, stocks: [stock("000002", "乙科技", 1, ["人形机器人"], "100000")] }]);
+const todayLadder = ladder(DAY, PREV, [{ boards: 1, stocks: [stock("300003", "丙电子", 1, ["光模块"], "094500"), stock("600004", "丁材料", 1, ["光模块PCB"], "140000")] }]);
 const frame = (t: string): ReplayFrame => ({ t, at: "2026-12-03T08:00:00.000Z", rebuilt: true, approx: ["题材涨跌幅是腾讯板块指数的分时"], indices: null, breadth: null, themes: null, theme_limits: null, ranks: null, flow: null, gate: null, vane: null, dragon: null });
 const history = [{ date: PREV3, pool: prev3Pool }, { date: PREV2, pool: prev2Pool }, { date: PREV, pool: prevPool }].map((h) => ({ date: h.date, close: (code: string) => closeOf(h.pool.codes[code]) }));
 
@@ -58,7 +61,7 @@ test("回填帧补上昨日梯队、题材涨停每栏的票（首封不晚于�
   const out = poolEnrich(frame("10:30"), DAY, today, prevPool, todayLadder, prevLadder, history);
   assert.deepEqual(out.cohort, { sample_date: PREV, rows: [
     { code: "600001", name: "甲股份", boards: 2, label: "2板", sector: "机器人", price: 11, pct: 10, at_limit: true, limit: "up" },
-    { code: "000002", name: "乙科技", boards: 1, label: "首板", sector: "机器人", price: 18, pct: -10, at_limit: false, limit: "down" },
+    { code: "000002", name: "乙科技", boards: 1, label: "首板", sector: "人形机器人", price: 18, pct: -10, at_limit: false, limit: "down" },
   ] });
   const cols = out.board!.themes!;
   assert.equal(cols.total_limit_up, 1, "14:00 才封的那只 10:30 还不在");
@@ -75,7 +78,8 @@ test("回填帧补上昨日梯队、题材涨停每栏的票（首封不晚于�
   assert.equal(out.approx![0], "题材涨跌幅是腾讯板块指数的分时", "原来的近似说明还在");
   const withDragon = { ...frame("10:30"), dragon: [{ code: "gn1", name: "光模块", limit_up: 1, leaders: [{ code: "300003", name: "丙电子", roles: ["龙一"], boards: 1, pct: null }] }] };
   assert.equal(poolEnrich(withDragon, DAY, today, prevPool, todayLadder, prevLadder, history).dragon![0]!.leaders[0]!.pct, 20, "龙头此刻涨幅从分钟池补");
-  assert.equal(poolEnrich(frame("14:00"), DAY, today, prevPool, todayLadder, prevLadder, history).board!.themes!.total_limit_up, 2);
+  const late = poolEnrich(frame("14:00"), DAY, today, prevPool, todayLadder, prevLadder, history).board!.themes!;
+  assert.deepEqual([late.total_limit_up, late.themes.map((c) => [c.tag, c.limit_up])], [2, [["光模块", 2]]], "一条线的两种写法并成一栏");
 });
 
 test("分钟池或天梯缺了照原样返回，写明为什么补不上；盘中实录的帧不动", () => {
@@ -137,6 +141,6 @@ test("看一帧时天梯还没取到：到点就回这一帧、写明还在取�
     const again = await enrichRebuilt(ctx, frame("10:30"), DAY, fetch, 20);
     assert.deepEqual([again.cohort?.sample_date, again.cohort?.rows.length], [PREV, 2]);
     assert.ok(!again.approx!.some((x) => /还在取/.test(x)));
-    assert.deepEqual([...asked].sort(), [PREV, DAY], "每天只取一次");
+    assert.deepEqual([...asked].sort(), [PREV2, PREV, DAY], "并题材线还要看前几天的，每天只取一次");
   } finally { resetPoolCache(); resetWatchBoard(); fs.rmSync(root, { recursive: true, force: true }); }
 });

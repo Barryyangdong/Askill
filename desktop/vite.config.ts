@@ -148,8 +148,26 @@ function onDemandPublic(): Plugin {
   };
 }
 
+/**
+ * 旧手机认不出正则里的「往回看」（iOS 16.3 和更早），成品里只要有一处，载入那个文件的页面就整页起不来。
+ * 自己的代码不写（src/core/lib/notAfter.ts）；remark-gfm 认邮箱的那条带着，它后面本来就会再核一遍前一个字，去掉结果不变。
+ * 成品里再查一遍，还有就不让打包成功：哪个库升级后又带进来，当场就知道。
+ */
+function noLookBehind(): Plugin {
+  return {
+    name: "vra-no-look-behind",
+    transform(code, id) {
+      return id.includes("/mdast-util-gfm-autolink-literal/lib/index.js") ? { code: code.replace("(?<=^|\\s|\\p{P}|\\p{S})", ""), map: null } : null;
+    },
+    generateBundle(_, bundle) {
+      const bad = Object.values(bundle).filter((f) => f.type === "chunk" && /\(\?<[!=]/.test(f.code)).map((f) => f.fileName);
+      if (bad.length) this.error(`正则里有旧手机不认的「往回看」，会让整页打不开：${bad.join("、")}`);
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), onDemandPublic(), {
+  plugins: [react(), onDemandPublic(), noLookBehind(), {
     name: "vra-remote-access",
     // 直接在钩子里 use 的中间件排在 Vite 自己的静态文件与代理之前：没过口令什么都拿不到。
     configurePreviewServer(server) { for (const m of remoteGate) server.middlewares.use(m); },

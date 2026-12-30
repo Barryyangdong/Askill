@@ -233,7 +233,7 @@ export function watchMarket(d: WatchData): Market {
           value: b.count + " 家",
           tone: b.side === "flat" ? undefined : b.side,
         })),
-        empty: breadth?.dist_reason || reason,
+        empty: breadth?.dist_reason || board?.breadth.reason || reason,
       },
       {
         title: "市场异动",

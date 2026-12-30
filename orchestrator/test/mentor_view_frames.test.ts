@@ -77,6 +77,8 @@ test("实际定点捕获、按日回放和不可变收盘版本共用同一组�
   assert.equal(morning.selected?.marketScope,"as-of");
   assert.match(morning.selected!.facts.find(f=>f.id==="day-path")!.text,/09:35.*10:00/s);
   assert.match(morning.selected!.facts.at(-1)!.text,/此刻位于涨停价/);
+  // 材料里的说法他会照抄进稿子，不用记录用语；涨幅和行情软件一样两位小数，免得核对时对不上
+  for (const f of morning.selected!.facts) assert.doesNotMatch(f.label+f.text,/样本|有效高度|快照价/);
   const before=await readMentorViewFrames(ctx,{date:day,frameId:morning.frames[0].id},signal,{now:sh(day,"10:02")});
   assert.equal(before.frames.length,1);assert.equal(before.available.length,2);assert.equal(before.selected?.candidates[0].numerator,1);
   assert.equal(before.selected?.candidates[0].membershipId,morning.selected?.candidates[0].membershipId);
@@ -112,6 +114,8 @@ test("只有盘中已得到的临时归组可新增样本；首见不能确认�
     captured_at:sh(day,"10:01").toISOString(),gaps:[],live:null,themeGroups:plans,cohort:{expected:2,sample:2,coverage_rate:1,
       avg:0,median:0,up_count:1,down_count:1,up_rate:.5,deep_loss_5:0,by_tier:{},top_board_level:2,top_boards:[]}};
   assert.equal(intradayViewFrame(snapshot).candidates[0].firstSeen,true);
+  const long=intradayViewFrame({...snapshot,themeGroups:plans.map(g=>({...g,members:g.members.map(m=>({...m,pct:3.6422,quoteTime:sh(day,"10:00").toISOString()}))}))});
+  assert.match(long.facts.at(-1)!.text,/此刻较昨收 3\.64%/,"涨幅写两位小数：原来带四位，他照行情软件说 3.64%，核对时却标成没对上");
   assert.equal(intradayViewFrame({...snapshot,slot:"11:30",captured_at:sh(day,"11:30").toISOString(),themeGroups:second}).candidates[0].firstSeen,false);
 });
 
@@ -128,7 +132,7 @@ test("同一条线的几种写法并在一起数;换了写法不当成盘中新�
   const shut=ladder(day,sh(day,"17:05").toISOString(),[["600001","甲股",3,"人形机器人"],["600004","丁股",1,"机器人概念"],["600005","戊股",1,"机器人"]],prev);
   const frame=closeViewFrame(day,null,lineThemes(dir,day,shut).source,sh(day,"18:00").getTime())!;
   assert.deepEqual(frame.candidates.filter(c=>c.limitUp).map(c=>[c.name,c.limitUp]),[["机器人",3]]);
-  assert.match(frame.facts[0]!.text,/^机器人 涨停 3 只。原因的写法有 机器人 1 只、机器人概念 1 只、人形机器人 1 只（一只票可以有几种写法，不能相加）。上个交易日涨停样本 2 只，其中今日继续涨停 1 只。/);
+  assert.match(frame.facts[0]!.text,/^机器人 涨停 3 只。原因的写法有 机器人 1 只、机器人概念 1 只、人形机器人 1 只（一只票可以有几种写法，不能相加）。上个交易日涨停的 2 只里，今天继续涨停 1 只。/);
 });
 
 test("周末空安装、交易日盘前、长假日历与当日无快照时，不把上次收盘冒充今日",async t=>{

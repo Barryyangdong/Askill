@@ -1145,12 +1145,12 @@ export async function notifyAction(ctx: ServiceContext, action: string, body: un
       onlyKeys(b, ["enabled"]);
       if (typeof b.enabled !== "boolean") bad("enabled 必须是 true / false");
       await wechatEnable(ctx.dataRoot, b.enabled as boolean);
-      return notifyOverview(ctx, { def });
+      return notifyOverview(ctx, { def, ...(opts.now ? { now: opts.now } : {}) });
     }
     case "wechat/remove": {
       onlyKeys(b, []);
       await wechatRemove(ctx.dataRoot);
-      return notifyOverview(ctx, { def });
+      return notifyOverview(ctx, { def, ...(opts.now ? { now: opts.now } : {}) });
     }
     case "webhooks/update":
     case "webhooks/remove": {

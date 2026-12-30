@@ -149,7 +149,7 @@ test("模式报告：头部、模式配置、资金、单笔统计、仓位影�
     assert.match(html, /<tbody[^>]*tabindex="0"[^>]*data-row-nav=""/);
     assert.match(t, /点一下表格后： J K 上下移动， Enter 打开这只股票/);
     // 时间：几点跑的按这台电脑的时区并写出时区；日期是交易日（北京时间）
-    assert.match(t, /回测时间 \d\d-\d\d \d\d:\d\d （UTC[+-]?[\d:]*）/);
+    assert.match(t, /回测时间 (?:\d{4}-)?\d\d-\d\d \d\d:\d\d （UTC[+-]?[\d:]*）/);
     assert.match(t, /回测时间按这台电脑的时区（ UTC[+-]?[\d:]* ）显示；数据截止、区间和表里的日期都是交易日，北京时间。/);
     // 资金曲线：图例写在图上方，最大回撤的起止和峰谷都有字
     assert.match(t, /最大回撤的起止、峰值和谷值标在图上/);

@@ -3,6 +3,8 @@
 import { promptRefsWithPrefix,renderPrompt } from "../prompt_catalog.ts";
 import { z } from "zod";
 import { personaBrief,type MentorPersona } from "./mentor_persona.ts";
+import { datedWords } from "./mentor_day_words.ts";
+import { aheadOf,isLiveSlot } from "./mentor_slot.ts";
 import { styleRules,unverifiedNumbers } from "./mentor_voice.ts";
 
 // 该写一段话的地方，模型有时交一个列表；照收，接成一段
@@ -11,7 +13,7 @@ const copy = z.preprocess(v => Array.isArray(v) && v.every(x => typeof x === "st
 // 模型常把条件写成一整句；一句也收，当成只有一条
 const points = z.preprocess(v => typeof v === "string" ? (v.trim() ? [v] : []) : v, z.array(copy).max(6));
 export const personaReadingSchema = z.object({
-  /** 他收盘后脱口而出的一句话，大厅和页头摆的就是它 */
+  /** 他看完盘脱口而出的一句话，大厅和页头摆的就是它 */
   line: z.string().trim().min(6).max(80),
   stageId: z.string(),
   stageWhy: copy,
@@ -22,7 +24,7 @@ export const personaReadingSchema = z.object({
     have: points,
     lack: points,
   })).min(1).max(10),
-  // 他会盯的具体股票：落在哪张模式卡里、凭什么、明天要看到什么才算数、出现什么就划掉
+  // 他会盯的具体股票：落在哪张模式卡里、凭什么、往后要看到什么才算数、出现什么就划掉
   watch: z.array(z.object({ stock: z.string().trim().min(2).max(20), modeId: z.string(), why: copy, need: copy, drop: copy })).max(6).default([]),
   plan: z.object({ better: copy, asExpected: copy, worse: copy }),
   avoid: copy,
@@ -62,19 +64,33 @@ export function buildPersonaReadingPrompt(input: PersonaReadingInput): { context
     ...(input.themeRotation ? ["", "＝＝ 题材多日演变 ＝＝", input.themeRotation] : []),
     ...(input.recentDays?.length ? ["", "＝＝ 近期每日情绪读数 ＝＝", ...input.recentDays.map(d => `${d.date}：${d.text}`)] : []),
     ...(input.earlier?.length ? ["", "＝＝ 你前几天的手记 ＝＝", ...input.earlier.map(e =>
-      `${e.date}：${e.journal}` + (e.plan ? `｜当时的预案：超预期 ${e.plan.better}；符合 ${e.plan.asExpected}；不及 ${e.plan.worse}` : ""))] : []),
+      `${e.date}：${datedWords(e.journal, e.date)}` + (e.plan ? `｜当时的预案：超预期 ${e.plan.better}；符合 ${e.plan.asExpected}；不及 ${e.plan.worse}` : ""))] : []),
   ].join("\n");
   // 「走的是哪一套」只在收盘那篇里问：盘中那篇今天还没走完
   const settle = input.slot === "收盘" && !!input.earlier?.some(e => e.plan);
+  // 盘中写的往后看的是今天剩下的，收盘后写的是下一个交易日
+  const ahead = aheadOf(input.slot, input.date), live = isLiveSlot(input.slot), noon = input.slot === "11:30";
   const message = renderPrompt("finance.persona.reading", {
-    name: persona.name, style: styleRules(persona),
+    name: persona.name, style: styleRules(persona), ahead,
+    now_note: live ? renderPrompt("finance.persona.live-note", { moment: noon ? "午休，今天只走完了上午" : `盘中 ${input.slot}，今天还没走完`, ahead })
+      : ahead === "明天" ? "" : renderPrompt("finance.persona.break-note", { ahead }),
+    moment: live ? noon ? "午休时" : "盯着盘" : "收盘后", span: live ? noon ? "上午这个盘" : "到这会儿的盘" : "今天这个盘", post: live ? "说盘" : "写复盘",
     review_note: renderPrompt(input.earlier?.length ? "finance.persona.review-due" : "finance.persona.review-none") + (settle ? renderPrompt("finance.persona.review-hit") : ""),
-    stocks_block: input.stocks?.length ? "\n" + renderPrompt("finance.persona.stocks") : "",
+    stocks_block: input.stocks?.length ? "\n" + renderPrompt("finance.persona.stocks", { ahead }) : "",
     stages, modes,
-    watch_field: input.stocks?.length ? renderPrompt("finance.persona.watch-field") : "",
+    watch_field: input.stocks?.length ? renderPrompt("finance.persona.watch-field", { ahead }) : "",
     ending: input.earlier?.length ? settle ? "、review、reviewHit。" : "、review。" : "。",
   });
   return { context, message };
+}
+
+/** 打法、周期的编号只该出现在 modeId、stageId 里，他有时写进句子；换成档案里的名字（拿 277 篇看盘手记数过，有 4 篇漏了） */
+function spellOut(reading: PersonaReading, persona: MentorPersona): PersonaReading {
+  const names = new Map([...persona.cycle.stages.map(s => [s.id, s.name] as const), ...persona.modes.map(m => [m.id, m.title] as const)]);
+  const any = new RegExp("(?<![A-Za-z0-9-])(?:" + [...names.keys()].sort((a, b) => b.length - a.length).join("|") + ")(?![A-Za-z0-9-])", "g");
+  const walk = (v: unknown, key = ""): unknown => typeof v === "string" ? /^(?:modeId|stageId|reviewHit)$/.test(key) ? v : v.replace(any, id => `「${names.get(id)!.split(/[（(：:]/)[0]!.trim()}」`) :
+    Array.isArray(v) ? v.map(x => walk(x)) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, k)])) : v;
+  return walk(reading) as PersonaReading;
 }
 
 /**
@@ -83,8 +99,8 @@ export function buildPersonaReadingPrompt(input: PersonaReadingInput): { context
  * 修完不成立（周期阶段不在档案里、一张模式卡都不剩）才抛错退回重写。
  */
 export function checkPersonaReading(raw: unknown, input: PersonaReadingInput) {
-  const reading = personaReadingSchema.parse(raw);
   const { persona } = input;
+  const reading = spellOut(personaReadingSchema.parse(raw), persona);
   // 没有可对账的旧预案、或不是收盘那篇，就没有「走的是哪一套」，模型多写了也不留
   if (input.slot !== "收盘" || !input.earlier?.some(e => e.plan)) delete reading.reviewHit;
   if (!persona.cycle.stages.some(s => s.id === reading.stageId)) throw new Error("周期阶段不在档案里：" + reading.stageId);

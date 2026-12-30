@@ -1,13 +1,26 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { isRouteErrorResponse, useRouteError } from "react-router-dom";
 import { AlertTriangle, RefreshCw } from "lucide-react";
+import { reopenIfUpdated } from "../lib/siteUpdated";
+
+/** 这一页的代码（或它的样式）没下载到 */
+const codeMissing = (error: unknown): boolean => error instanceof Error && /module script|dynamically imported|preload CSS/i.test(error.message);
 
 /** Router-level recovery, separate from form errors and startup connection checks. */
 export function RouteErrorPage() {
   const error = useRouteError();
   const heading = useRef<HTMLHeadingElement>(null);
   const notFound = isRouteErrorResponse(error) && error.status === 404;
-  useEffect(() => { heading.current?.focus(); }, []);
+  // 代码没下到：先看是不是换过版本，是就自己重开（core/lib/siteUpdated.ts），不是再说出错
+  const [reopening, setReopening] = useState(() => codeMissing(error));
+  useEffect(() => {
+    if (!reopening) { heading.current?.focus(); return; }
+    let on = true;
+    void reopenIfUpdated().then((yes) => { if (on && !yes) setReopening(false); });
+    return () => { on = false; };
+  }, [reopening]);
+
+  if (reopening) return <p role="status" className="p-6 text-sm text-muted-foreground">正在重新打开这一页…</p>;
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-background px-4 py-12 text-foreground">

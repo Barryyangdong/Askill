@@ -19,8 +19,11 @@ import { closedReviewBlock } from "./review_business_day.ts";
 /** 主要指数 + 宽基 ETF(端点自带默认代码表,这里不重复写死) */
 const INDEX_BLOCK = { id: "indices", title: "大盘", note: "A股四大指数 + 美股道指纳指 + 港股恒生与恒生科技;红涨绿跌", endpoint: "tx_quotes_batch", required: true } as const;
 
-/** 板块资金流:**取全 496 个**。默认 50 只够看流入侧,"净流出最多"那一栏会全是净流入的板块 */
-const BOARD_FLOW_ARGS = { board_type: "industry", period: "today", top_n: 500 } as const;
+/**
+ * 行业资金:只要 31 个一级行业,**全取**(只取前几名就看不到净流出那一侧)。
+ * 东财的「industry」把一、二、三级混在一张榜里,同一笔钱会出现几次:2026-12-28 净流入前三是「通信设备、通信、通信线缆及配套」。
+ */
+const BOARD_FLOW_ARGS = { board_type: "industry1", period: "today", top_n: 50 } as const;
 
 /**
  * 东财列表接口(clist)2026-09-22 起成片取不到,板块资金流与成交额榜整块空白 —— 复盘页最下面那几块就是这么坏的。
@@ -157,8 +160,8 @@ const CLOSED_MARKET_REVIEW: PageQueryDef = {
     if (block.id === "board_flow") return {
       id: block.id, title: block.title, endpoint: "cn_review_industry_close",
       injectContext: true, injectAs: { date: "date" }, note: "按所选交易日读取行业资金榜，覆盖范围见来源说明。",
-      fallback: { endpoint: "em_board_fund_flow", args: { board_type: "industry", top_n: 496 },
-        note: "申万一级日榜暂未取得，展示同一交易日的东方财富行业板块收盘榜。" },
+      fallback: { endpoint: "em_board_fund_flow", args: BOARD_FLOW_ARGS,
+        note: "申万一级日榜还没出，先用东方财富同一天的主力净额，同样按一级行业列。" },
     };
     return block;
   }),
@@ -230,7 +233,7 @@ export const FINANCE_PAGE_QUERIES: Record<string, PageQueryDef> = {
     intent: "板块之间此刻的强弱与资金流向",
     blocks: [
       { id: "comparison", title: "行业涨跌排名", endpoint: "em_industry_comparison" },
-      { id: "board_flow", title: "行业资金流", note: "主力净额;取全 496 个板块,流出侧才看得到", endpoint: "em_board_fund_flow", args: BOARD_FLOW_ARGS, fallback: BOARD_FLOW_FALLBACK },
+      { id: "board_flow", title: "行业资金流", note: "31 个一级行业的主力净额", endpoint: "em_board_fund_flow", args: BOARD_FLOW_ARGS, fallback: BOARD_FLOW_FALLBACK },
     ],
   },
 

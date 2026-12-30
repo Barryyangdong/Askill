@@ -2,7 +2,7 @@
  * 盯盘 · 盘中四个面板（涨跌分布与量能、题材涨停、综合排名、昨日风向标）的排版和文案计算（纯函数，不引组件）。
  * 读数由后端算好（watch_board.ts），这里只管怎么摆：柱高、比例条、金额写法、分栏和折叠、脚注、章节读数。
  */
-import type { BoardBlock, BreadthBin, Distribution, RankBoard, RankLists, RankRow, SoloStock, ThemeColumn, ThemeLimitsData, VaneStock, VolumeRead, WatchBoardView } from "./watchTypes.ts";
+import type { BoardBlock, BreadthBin, Distribution, LineParts, RankBoard, RankLists, RankRow, SoloStock, ThemeColumn, ThemeLimitsData, VaneStock, VolumeRead, WatchBoardView } from "./watchTypes.ts";
 
 // ---------------------------------------------------------------- 通用
 
@@ -114,16 +114,16 @@ export function themeView(themes: readonly ThemeColumn[], cols: number, rows: nu
 export const hotFirst = <T extends { wide?: boolean; limit_up: number | null; pct: number | null }>(list: readonly T[]): T[] =>
   [...list].sort((a, b) => Number(!!a.wide) - Number(!!b.wide) || (b.limit_up ?? -1) - (a.limit_up ?? -1) || (b.pct ?? -99) - (a.pct ?? -99));
 
-/** 单独成栏的题材：两只以上涨停是同一个原因。只有一只票的原因不占一栏（弱市里占满了也只列得到零星几只），那只票在「其余」里；联动选中的那个例外 */
+/** 单独成栏的题材：两只以上涨停。只有一只票的题材不占一栏（弱市里占满了也只列得到零星几只），那只票在「其余」里；联动选中的那个例外 */
 export const groupColumns = (themes: readonly ThemeColumn[], picked: string | null = null): ThemeColumn[] => themes.filter(t => t.limit_up >= 2 || t.tag === picked);
 
 /**
- * 「涨停归因」这类只有几行的地方：两只以上同一个原因的在前，不够的用其余的票补，一只票只占一行（写它的第一个原因）。
+ * 「涨停归因」这类只有几行的地方：两只以上同一个题材的在前（先后照后端排好的），不够的用其余的票补，一只票只占一行（写它的第一个原因）。
  * 弱市里一只 4 板的票挂着三个原因，按题材排会连占三行。
  */
 export function reasonRows(data: Pick<ThemeLimitsData, "themes" | "solo"> | null | undefined, n: number): ThemeColumn[] {
-  const byHeat = [...(data?.themes ?? [])].sort((a, b) => b.limit_up - a.limit_up || b.highest - a.highest);
-  const rows = data?.solo ? [...groupColumns(byHeat), ...data.solo.filter(s => s.reason).map(s => ({ tag: s.reason.split("、")[0]!, limit_up: 1, limit_down: null, highest: s.boards, stocks: [s] }))] : byHeat;
+  const themes = data?.themes ?? [];
+  const rows = data?.solo ? [...groupColumns(themes), ...data.solo.filter(s => s.reason).map(s => ({ tag: s.reason.split("、")[0]!, limit_up: 1, limit_down: null, highest: s.boards, stocks: [s] }))] : themes;
   return rows.slice(0, n);
 }
 
@@ -159,6 +159,16 @@ export function vaneRoleText(s: Pick<VaneStock, "roles" | "label" | "first_seal"
   return s.roles.map(r => (r === "昨日最高板" ? `最高板 ${s.label}` : r === "昨日首封最早" ? `首封最早 ${sealText(s.first_seal)}` : r.replace(/^昨日/, ""))).join(" · ");
 }
 
+/**
+ * 并了几种写法的题材，鼠标停在家数上看得到各几只：「机器人 4、人形机器人 1」。
+ * 一只票写了两种的，两边各算一次：加起来会比家数多（2026-12-28 光纤 5 家，六种写法加起来是 6），这时写明。
+ */
+export function partsText(t: LineParts & { limit_up: number }): string | undefined {
+  if (!t.parts) return undefined;
+  const sum = t.parts.reduce((n, p) => n + p.count, 0);
+  return t.parts.map(p => `${p.tag} ${p.count}`).join("、") + (sum > t.limit_up ? "（有的票写了两种，各算一次）" : "");
+}
+
 // ---------------------------------------------------------------- 章节读数
 
 /** 「题材与排名」一章开头的一句话：涨停家数最多的几个题材；没取到时不写 */
@@ -167,7 +177,7 @@ export function boardReadout(view: WatchBoardView | null): { sentence: string; s
   if (!t || !t.themes.length) return { sentence: "", short: "", stats: [] };
   const top = t.themes.slice(0, 3);
   return {
-    sentence: `${t.date} 涨停 ${t.total_limit_up} 只，按涨停原因归组，家数最多的是${top.map(c => `${c.tag} ${c.limit_up} 只`).join("、")}。`,
+    sentence: `${t.date} 涨停 ${t.total_limit_up} 只，按题材归组，最多的是${top.map(c => `${c.tag} ${c.limit_up} 只`).join("、")}。`,
     short: `${top[0]!.tag} ${top[0]!.limit_up}`,
     stats: top.map(c => ({ label: c.tag, text: `${c.limit_up} 只`, tone: "up" as const })),
   };

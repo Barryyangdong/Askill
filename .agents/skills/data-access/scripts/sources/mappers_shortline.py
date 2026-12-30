@@ -603,6 +603,8 @@ def shortline_board_ladder_map(result: dict, ctx: dict) -> dict:
                 a.missing.append({"field": "ladder_stock_reason", "period": day, "reason": f"{cnt} 只沪深涨停股没有涨停原因（{codes}）"})
         if not lad.get("reason_available"):
             a.missing.append({"field": "ladder_stock_reason", "period": day, "reason": lad.get("reason_note") or "涨停原因没取到"})
+            if lad.get("reason_pending"):
+                waiting.append(a.missing[-1])
     extra = {"date": day, "prev_date": prev, "settled": result.get("settled"), "text": render_board_ladder(result), "result": result,
              "computation": _computation("shortline_boards.build_board_ladder", {"date": day},
                                          "池子取东财涨停 / 炸板 / 跌停 / 昨日涨停池,原因取问财(配了 IWENCAI_API_KEY)或同花顺涨停揭秘")}

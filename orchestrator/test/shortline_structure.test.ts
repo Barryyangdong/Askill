@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import "../src/finance/register.ts";
 import "../src/finance/register_tasks.ts";
 import { compareWindows, fieldDrift, shortlineStructure, structureOf, type DayStructure } from "../src/finance/shortline/structure.ts";
-import { followthrough, leadersOf, peakDrawdown, shortlineWeekly } from "../src/finance/shortline/weekly.ts";
+import { followthrough, leadersOf, peakDrawdown, reachOf, shortlineWeekly } from "../src/finance/shortline/weekly.ts";
 import { detectPython } from "../src/init.ts";
 import { ServiceError, ledgerInsertMany, type ServiceContext } from "../src/service.ts";
 import { listViews, runView } from "../src/views.ts";
@@ -75,6 +75,15 @@ test("龙头走势:从上榜那天收盘算累计;那天没收盘价算不了;�
   assert.deepEqual(peakDrawdown([{ date: "a", cum_ret: 0 }]), { peak: null, drawdown: null });
   const noise = peakDrawdown([{ date: "a", cum_ret: 1000.01 }, { date: "b", cum_ret: 1000 }]);
   assert.ok(noise.drawdown === 0 && !Object.is(noise.drawdown, -0), "差一点点的回撤四舍五入后是 -0.00,要钳成 0");
+});
+
+test("日 K 走到那天了没有:有那天那根;停牌(隔天以后取的、或取数层核过没有成交);其余是源站还没给", () => {
+  const day = "2026-12-28", old = [{ date: "2026-12-25" }], at = (t: string, today_bar?: string) => ({ envelope: { extra: { today_bar } }, fetched_at: new Date(`${t}+08:00`).toISOString() });
+  assert.equal(reachOf(at("2026-12-28T16:29:00"), [...old, { date: day }], day), "yes");
+  assert.equal(reachOf(at("2026-12-28T16:29:00"), old, day), "no", "当天收盘后取的、缺着当天那根");
+  assert.equal(reachOf(at("2026-12-28T23:59:00", "unknown"), old, day), "no");
+  assert.equal(reachOf(at("2026-12-28T16:29:00", "halted"), old, day), "halted");
+  assert.equal(reachOf(at("2026-12-29T00:10:00"), old, day), "halted", "隔天再取还是没有,就是真没成交");
 });
 
 test("从信封读最高标:保持端点给的顺序;总数另给", () => {
@@ -323,6 +332,33 @@ test("近 5 天:盘中取过的那份日 K 收盘后不再当收盘价,重取一
   } finally { cleanup(ctx); }
 });
 
+test("近 5 天:当天晚上存下的日 K 缺着当天那根,不拿前一天的收盘顶,重取;真停牌的写明走到哪天、算齐", async () => {
+  const ctx = fakeCtx();
+  try {
+    const full = weeklyCfg(), lacking = weeklyCfg();
+    lacking.stocks!["600002"] = lacking.stocks!["600002"]!.slice(0, -1);
+    ctx.setCfg(lacking);
+    // 隔天以后取的还是没有:停牌
+    const halted = await shortlineWeekly(ctx, { date: "2026-10-09" }, sig(), NOW);
+    const b1 = halted.lineage.find((x) => x.code === "600002")!;
+    assert.deepEqual([b1.cum_return_since, b1.series.at(-1)!.date, b1.series_warning, halted.gaps], [-20, "2026-10-08", "10-09 没有成交(停牌),走势到 10-08", []]);
+    // 同一份改成 10-09 当天晚上取的:是源站还没给
+    const dir = path.join(ctx.dataRoot, "snapshots");
+    for (const name of fs.readdirSync(dir).filter((n) => n.endsWith(".json"))) {
+      const snap = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")) as { endpoint?: string; symbol?: string; fetched_at: string };
+      if (snap.endpoint === "tx_kline" && snap.symbol !== "sh000002") fs.writeFileSync(path.join(dir, name), JSON.stringify({ ...snap, fetched_at: "2026-10-09T09:00:00.000Z" }));
+    }
+    resetSnapshotMemory();
+    full.stocks!["600002"]!.at(-1)![1] = 7.5;
+    ctx.setCfg(full);
+    ctx.clearCalls();
+    const r = await shortlineWeekly(ctx, { date: "2026-10-09" }, sig(), new Date());
+    assert.deepEqual(ctx.calls().filter((c) => c.ep === "tx_kline" && c.sym !== "sh000002").map((c) => c.sym), ["600002"], "只重取缺的那只");
+    const b2 = r.lineage.find((x) => x.code === "600002")!;
+    assert.deepEqual([b2.cum_return_since, b2.series.length, b2.series_warning], [-25, 4, ""]);
+  } finally { cleanup(ctx); }
+});
+
 test("近 5 天:最后一天没取到最高标、没收盘都要说;个股 K 线取不到不拖累别的", async () => {
   const ctx = fakeCtx();
   try {
@@ -335,6 +371,7 @@ test("近 5 天:最后一天没取到最高标、没收盘都要说;个股 K 线
     assert.ok(r.gaps.includes(`${W5[4]} 还没收盘,最后一天的读数和走势收盘前还会变`));
     const by = Object.fromEntries(r.lineage.map((x) => [x.code, x]));
     assert.ok(by["600002"]!.series_warning.startsWith("后续收盘行情没取到") && by["600001"]!.cum_return_since === 15);
+    assert.ok(r.gaps.includes("乙的走势没取全"), "记进缺口:原来只写在那一只旁边,整份照样当齐的永久存下");
     assert.ok(r.lineage.every((x) => !x.is_current_top));
   } finally { cleanup(ctx); }
 });

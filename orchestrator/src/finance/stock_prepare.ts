@@ -36,6 +36,7 @@ import { chartOf } from "./shortline/kline_chart.ts";
 import { dossierPublic, ladderDayOf, prepareMinutes, resolveWindow } from "./shortline/stock_dossier.ts";
 import { cachedNames, purgeStockCache, readPrepareState, writePrepareState, writeStockCache, type PrepareFailure, type PrepareState } from "./shortline/stock_cache.ts";
 import { symbolOf } from "./shortline/theme_calc.ts";
+import { prepareDayNotices } from "./shortline/day_notices.ts";
 import { prepareDayBars } from "./shortline/theme_bars.ts";
 import { warmTacticsCatalog } from "./tactics.ts";
 
@@ -108,6 +109,7 @@ export interface StockPrepareDeps {
   dossier?: typeof dossierPublic;
   minutes?: typeof prepareMinutes;
   dayBars?: typeof prepareDayBars;
+  dayNotices?: typeof prepareDayNotices;
   window?: typeof resolveWindow;
   dragon?: typeof readDaily;
   macro?: typeof fetchMacro;
@@ -214,6 +216,11 @@ async function prepareSteps(ctx: ServiceContext, day: string, signal: AbortSigna
     mark("daybars");
     counts.daybars = await (deps.dayBars ?? prepareDayBars)(ctx, day, limitUp.map((s) => symbolOf(s)).filter((s): s is string => s !== null), signal, { fetch, now, going, rest });
   }
+  // 当天涨停的各自那天的公告(晚上还会再出,过了半小时有人看时后台再补)
+  if (going()) {
+    mark("notices");
+    counts.notices = await (deps.dayNotices ?? prepareDayNotices)(ctx, day, limitUp, signal, { fetch, now, going, rest });
+  }
 
   // 5. 档案公共部分(涨停池、题材、龙虎榜是全市场一份,前面取过以后每只只是挑出它自己的那几行)
   counts.dossier = 0;
@@ -263,6 +270,7 @@ async function prepareSteps(ctx: ServiceContext, day: string, signal: AbortSigna
   purgeStockCache(ctx, "daily", 12 * 86_400_000);
   purgeStockCache(ctx, "minute", 3 * 86_400_000);
   purgeStockCache(ctx, "daybars", 10 * 86_400_000);
+  purgeStockCache(ctx, "notices", 10 * 86_400_000);
   purgeStockCache(ctx, "dossier", 5 * 86_400_000);
   purgeStockCache(ctx, "theme", 10 * 86_400_000);
   purgeStockCache(ctx, "earnings", 30 * 86_400_000);

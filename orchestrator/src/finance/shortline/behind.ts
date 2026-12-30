@@ -1,5 +1,5 @@
 /**
- * 批量视图(题材日线、我的股票公告 / 新闻)共用的「后台去取」:页面的请求只读现成的,缺的交给这里。
+ * 批量视图(题材日线、成分股公告、我的股票公告 / 新闻)共用的「后台去取」:页面的请求只读现成的,缺的交给这里。
  *
  * - 同一把键同时只取一次(stale_refresh.ts);全进程最多 PARALLEL 份同时在取,排在页面自己的取数后面,
  *   一次几十上百只也不会把取数进程占满。
@@ -41,6 +41,9 @@ export function fetchBehind(key: string, run: () => Promise<unknown>, now = Date
     }), now);
   return started ? { pending: true } : { pending: false, reason: "刚取过一次,没取到" };
 }
+
+/** 用户点了「重试」:忘掉刚才那次失败,下一次就再取(还在取的、十秒内刚取过的照旧不重复去取) */
+export const forgetFailure = (key: string): void => { failures.delete(key); };
 
 /** 这一份此刻正在取 */
 export const fetchingBehind = (key: string): boolean => refreshing(key) !== undefined;

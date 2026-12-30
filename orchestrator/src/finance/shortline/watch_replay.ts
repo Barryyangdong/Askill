@@ -136,7 +136,13 @@ function framesFrom(by: Map<string, ReplayFrame>): ReplayFrame[] {
 }
 function addLine(by: Map<string, ReplayFrame>, line: string): void {
   if (!line) return;
-  try { const f = JSON.parse(line) as ReplayFrame; if (f && HM.test(f.t) && !by.has(f.t)) by.set(f.t, f); } catch { /* 坏行跳过 */ }
+  try { const f = JSON.parse(line) as ReplayFrame; if (f && HM.test(f.t) && !by.has(f.t)) by.set(f.t, unfilled(f)); } catch { /* 坏行跳过 */ }
+}
+/** 涨跌分布 23 档全是 0 的帧：东财撮合那一刻还没给出，2026-12-28 以前照 0 存下了（差不多每天的第一格都是）。读的时候当没有 */
+function unfilled(f: ReplayFrame): ReplayFrame {
+  const b = f.board?.breadth;
+  if (b?.dist?.total !== 0) return f;
+  return { ...f, board: { ...f.board!, breadth: { ...b, dist: null, dist_reason: "东财还没给出涨跌家数" } }, breadth: f.breadth && { ...f.breadth, bins: null } };
 }
 function remember(file: string, stamp: number, frames: ReplayFrame[], chars: number, keep: boolean): ReplayFrame[] {
   summaries.set(file, { stamp, frames: frames.length, first: frames[0]?.t ?? null, last: frames[frames.length - 1]?.t ?? null, rebuilt: frames.filter((f) => f.rebuilt).length });

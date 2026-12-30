@@ -5,6 +5,7 @@ import { registerView } from "../views.ts";
 import { coordination } from "../coordination.ts";
 import { dateFormat } from "../intl_cache.ts";
 import { cnQuoteCode } from "./market_symbol.ts";
+import { readingText, ruleText } from "./observation_text.ts";
 import { declareDocKind, declareStreamKind, userStore } from "../user_store.ts";
 
 // 都在数据目录本身:observation-checks.json、observation-notices.json、observation-events.jsonl
@@ -40,15 +41,12 @@ export function evaluateRule(rule:ObservationRule,quote:WQuote|undefined,now:Dat
   return {status:(rule.operator==="gte"?value>=rule.value:value<=rule.value)?"triggered":"waiting",reason:"",value,quote_time:t};
 }
 const hms=(t:string)=>`${t.slice(8,10)}:${t.slice(10,12)}:${t.slice(12,14)}`;
-/** 命中后写进 verdict_note 的话:涨跌停写成「触及涨停价 12.34」,其余沿用读数原文 */
+/** 命中后写进 verdict_note 的话,提醒里也是这一句 */
 export function hitNote(rule:ObservationRule,result:ReturnType<typeof evaluateRule>):string {
-  const r=result as {value?:number;limit?:number;quote_time?:string};
-  const head=(rule.metric==="limit_up"||rule.metric==="limit_down")&&r.limit!==undefined&&r.quote_time
-    ?`触及${rule.metric==="limit_up"?"涨停":"跌停"}价 ${r.limit}（现价 ${r.value}，行情时间 ${hms(r.quote_time)}）`
-    :JSON.stringify(result);
-  return `条件命中：${head}；来源：腾讯行情快照。只确认该读数，不判断投资观点成立。`;
+  const r=result as {value:number;limit?:number;quote_time:string};
+  return `条件命中：${ruleText(rule)}${r.limit===undefined?"":` ${r.limit} 元`}（${readingText(rule.metric,r.value)}，行情时间 ${hms(r.quote_time)}）；来源：腾讯行情快照。只确认该读数，不判断投资观点成立。`;
 }
-interface PendingNotice {id:string;symbol:string;statement:string;reason:string;touch?:string;close?:boolean}
+interface PendingNotice {id:string;symbol:string;/** 命中那一刻报价里的股票名;没给就只写代码 */name?:string;statement:string;reason:string;touch?:string;close?:boolean}
 type FirstHit={quote_time:string;value:number;limit?:number;original_due?:string};
 
 /** 仅接受当日收盘窗口的行情，过期行情、错过收盘均交由人工。 */
@@ -76,7 +74,7 @@ async function deliverPending(ctx:ServiceContext,pending:PendingNotice[]) {
     if(record && (item.touch ? record.status==="pending" && record.statement===item.statement && (record.first_hit as FirstHit|undefined)?.quote_time===item.touch :
         record.verdict_note===item.reason&&["met","broken"].includes(String(record.status)))) {
       // 进收件箱,并发到自己接上的去处(微信、群机器人、系统通知);同一个编号只发一次
-      await alertNotices(ctx,[{id:`criterion-${item.id}${item.touch?`-${item.touch}`:item.close?"-close":""}`,job:"observation",job_label:"观察条件",title:`${item.symbol} · ${item.touch?"首次触达":item.close?"收盘核验":"条件命中"}`,lines:[item.statement,item.reason],link:`/observations?id=${encodeURIComponent(item.id)}`}]);
+      await alertNotices(ctx,[{id:`criterion-${item.id}${item.touch?`-${item.touch}`:item.close?"-close":""}`,job:"observation",job_label:"观察条件",title:`${item.name?`${item.name} ${item.symbol}`:item.symbol} · ${item.touch?"首次触达":item.close?"收盘核验":"条件命中"}`,lines:[item.statement,item.reason],link:`/observations?id=${encodeURIComponent(item.id)}`}]);
     }
     // An unapplied or edited verdict must not produce a stale notification.
     pending.splice(pending.indexOf(item),1);await writeDoc(ctx.dataRoot,NOTICES,pending);
@@ -113,12 +111,13 @@ export async function evaluateObservations(ctx:ServiceContext,signal:AbortSignal
       const current=((await ledgerList(ctx,"criterion")).criterion??[]).find(r=>r.id===record.id);
       if(!current||current.updated_at!==record.updated_at||current.status!=="pending")continue;
       const touch=step.stage==="touch", close=step.stage==="close";
-      const reason=touch?`首次触达 · ${hms(result.quote_time!)} · 读数 ${result.value}，${rule.mode==="close"?"待收盘核验":"待人工复核"}。来源：腾讯行情快照。`
-        :close?`收盘${step.hit?"仍满足":"未满足"} · ${hms(result.quote_time!)} · 读数 ${result.value}。来源：腾讯行情快照。`:hitNote(rule,result);
+      const reason=touch?`首次触达 · ${hms(result.quote_time!)} · ${readingText(rule.metric,result.value!)}，${rule.mode==="close"?"待收盘核验":"待人工复核"}。来源：腾讯行情快照。`
+        :close?`收盘${step.hit?"仍满足":"未满足"} · ${hms(result.quote_time!)} · ${readingText(rule.metric,result.value!)}。来源：腾讯行情快照。`:hitNote(rule,result);
       const first_hit=first??{quote_time:result.quote_time!,value:result.value!,...(result.limit!=null?{limit:result.limit}:{}),original_due:String(record.due??"")};
       // Persist delivery intent and evidence before changing the criterion. A restart can
       // retry the local notification only when the exact verdict actually committed.
-      pending.push({id:record.id,symbol:String(record.symbol),statement:String(record.statement),reason,...(touch?{touch:first_hit.quote_time}:{}),close});
+      const name=quotes.get(String(record.symbol))?.name.trim();
+      pending.push({id:record.id,symbol:String(record.symbol),...(name?{name}:{}),statement:String(record.statement),reason,...(touch?{touch:first_hit.quote_time}:{}),close});
       await writeDoc(ctx.dataRoot,NOTICES,pending);
       await userStore(ctx.dataRoot).streams.append(EVENTS,EVENTS,[JSON.stringify({at:now.toISOString(),criterion:record,result,phase:"observed"})]);
       try {

@@ -21,7 +21,7 @@ import { shortlineHistory, shortlineLimitTrend } from "../src/finance/shortline/
 import { resetIndexDays } from "../src/finance/shortline/index_days.ts";
 import { shortlineSamples } from "../src/finance/shortline/samples.ts";
 import { reviewSentimentRhythm, resetRhythmMisses } from "../src/finance/shortline/sentiment_rhythm.ts";
-import { resetRefresh } from "../src/finance/shortline/stale_refresh.ts";
+import { refreshIdle, resetRefresh } from "../src/finance/shortline/stale_refresh.ts";
 import { resetStockCacheMemory, writeStockCache } from "../src/finance/shortline/stock_cache.ts";
 import { shortlineStructure } from "../src/finance/shortline/structure.ts";
 import { shortlineWeekly } from "../src/finance/shortline/weekly.ts";
@@ -47,10 +47,10 @@ async function page<T>(view: () => Promise<T>): Promise<{ value: T; stale: boole
   const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("页面在等上游")), 4_000); });
   try { return await Promise.race([servingStale(view), late]); } finally { clearTimeout(timer); }
 }
-/** 过几秒再取:后台补完为止 */
+/** 过几秒再取:后台补完为止。先等正在补的做完再清掉「刚补过」:不等就清的话,同一份会一直重复排队,电脑一忙后面的就轮不到 */
 async function settled<T>(view: () => Promise<T>): Promise<T> {
   let last: { value: T; stale: boolean } | undefined;
-  await until(async () => { resetRefresh(); last = await page(view); return !last.stale; }, "后台补完");
+  await until(async () => { await refreshIdle(); resetRefresh(); last = await page(view); return !last.stale; }, "后台补完");
   return last!.value;
 }
 /** 交易日清单(后台常备,index_days.ts):10-09 前 25 个工作日(国庆去掉) */
@@ -144,6 +144,28 @@ test("情绪历史、近 5 天、样本、结构:更早的日子写明哪几天�
   });
 });
 
+test("近 5 天的龙头走势:先写正在取;后台也没取到的写原因、记进缺口,不当齐的存", async () => {
+  await run(async (ctx) => {
+    knownDays(ctx);
+    const leader = (code: string, name: string) => [{ field: "leader_name", value: name, record_key: code }, { field: "leader_boards", value: 3, record_key: code }];
+    const reply = { ...Object.fromEntries(WEEK.flatMap((d, i) => [[`cn_shortline_daily|${d}`, daily(40 + i)], [`cn_shortline_structure|${d}`, { status: "ok", extra: { settled: true }, evidence: [{ field: "structure_leader_total", value: 1 }] }]])),
+      [`cn_shortline_structure|${DAY}`]: { status: "ok", extra: { settled: true }, evidence: [...leader("600519", "贵州茅台"), ...leader("600036", "招商银行")] } };
+    const cfg = { reply, bars: { "600519": [[DAY, 11, 12, 10]] as [string, number, number, number][] } };
+    const saves = archived("shortline_weekly", (c, q, s) => shortlineWeekly(c, q, s, NOW), { ok: (r) => !(r as { gaps: string[] }).gaps.length });
+    const view = () => saves(ctx, { date: DAY }, sig) as Promise<Awaited<ReturnType<typeof shortlineWeekly>>>, file = archiveFile(ctx.dataRoot, "shortline_weekly", { date: DAY })!;
+    ctx.set(cfg);
+    const done = await settled(view), by = new Map(done.lineage.map((l) => [l.name, l]));
+    assert.deepEqual([by.get("贵州茅台")!.cum_return_since, by.get("贵州茅台")!.series_warning], [0, ""]);
+    assert.match(by.get("招商银行")!.series_warning, /后续收盘行情没取到\(源站没回/);
+    assert.deepEqual(done.gaps, ["招商银行的走势没取全"]);
+    assert.equal(fs.existsSync(file), false);
+    ctx.set({ ...cfg, bars: { ...cfg.bars, "600036": [[DAY, 30, 31, 29]] } });
+    resetHand(); resetBehind(); resetRefresh();
+    assert.deepEqual((await settled(view)).gaps, []);
+    assert.equal(fs.existsSync(file), true, "补齐了才存");
+  });
+});
+
 test("情绪历史从最近的一天取起:手上一天都没有时,「较昨日」和昨日复盘要的先到;页面拿到的照旧从早到晚", async () => {
   await run(async (ctx) => {
     knownDays(ctx);
@@ -213,6 +235,20 @@ test("交易日志的浮盈浮亏:缺的正在取,补完就有;行情缓存里�
     assert.match(e2, /600519/);
     assert.doesNotMatch(e2, /正在取|正在补/);
     assert.doesNotMatch(cached(ctx), /7300|2026-09-17","|"end":"2026-09-17"|"start":"2026-09-14"/);
+  });
+});
+
+test("交易日志的浮盈浮亏:卖出那天的日 K 源站还没给,写没取到,不拿缺着卖出日的算", async () => {
+  await run(async (ctx) => {
+    await ledgerInsertMany(ctx, { kind: "trade", records: [fill("600519", "buy", "2026-09-14", 10), fill("600519", "sell", "2026-09-17", 11)] });
+    const day14: [string, number, number, number] = ["2026-09-14", 10, 10.5, 9], day17: [string, number, number, number] = ["2026-09-17", 11, 12.5, 10.6];
+    const exc = () => journalExcursion(ctx, {}, sig, NOW);
+    ctx.set({ bars: { "600519": [day14] }, today: { "600519": "unknown" } });
+    assert.match(JSON.stringify(await settled(exc)), /1 笔行情没取到/);
+    resetHand(); resetBehind(); resetRefresh();
+    ctx.set({ bars: { "600519": [day14, day17] } });
+    const done = JSON.stringify(await settled(exc));
+    assert.match(done, /"mfe_pct":25/, "最高点就在卖出那天");
   });
 });
 

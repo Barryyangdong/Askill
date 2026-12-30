@@ -2,6 +2,8 @@
 import { callBackend } from './backend';
 import { storageGet, storageSet } from './storage';
 import type { JournalEntry, JournalReading } from './mentorJournal';
+/** 往后看的是哪一段：午间那篇看下午，收盘那篇看下一个交易日（和写提示词的地方共用） */
+export { aheadOf } from '../../../../../orchestrator/src/finance/mentor_slot.ts';
 
 // ── 栏目 ──
 export const HALL_TABS = [
@@ -124,7 +126,7 @@ export function ledgerTally(days: LedgerDay[]) {
   }
   return tally;
 }
-/** 「昨天说的」前面那半句：他自己交代的，上一篇的三套预案今天走的是哪一套 */
+/** 「上次说的」前面那半句：他自己交代的，上一篇的三套预案今天走的是哪一套 */
 export const hitText = (hit: ScriptKey | 'none' | undefined): string =>
   !hit ? '' : hit === 'none' ? '三套预案都没对上' : `走的是「${SCRIPTS.find(s => s.key === hit)!.label}」那套`;
 

@@ -49,7 +49,7 @@ export function SourcesBlock({ s }: { s: SourcesInfo | null | undefined }) {
       </tr>)}</tbody>
     </table>}
     {status.length > 0 && <div>
-      <p className="text-caption text-3">各源最近一次（失败的源冷却 5 分钟内不再试，直接用下一个）：</p>
+      <p className="text-caption text-3">各源最近一次（失败的源先歇 1 分钟再试，还不行歇 5 分钟，歇着的时候直接用下一个）：</p>
       <ul className="mt-1 space-y-1">{status.map(x => <li key={`${x.source}-${x.iface}`} className={cn("text-caption", x.ok ? "text-2" : "text-warn")}>{x.text}</li>)}</ul>
     </div>}
   </div>;

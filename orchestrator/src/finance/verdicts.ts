@@ -128,24 +128,36 @@ export function sinceDay(r: LedgerRecord, due: string): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** 到期没判的判据(含今天到期),到期早的在前 */
-export function dueCriteria(criteria: LedgerRecord[], today: string): LedgerRecord[] {
+/**
+ * 设成「收盘核验」、今天盘中触达了的:15:05 以前由程序拿收盘价自动判(observation_rules.ts 的 observationStep),这会儿还轮不到用户。
+ * 过了点还没判成(程序没开着、没取到收盘价)的照常算到期,请用户自己判。
+ * 写在这里、不从 observation_rules.ts 引:那边连着盯盘那一串模块,schedule.ts 又引着这里,会绕成循环引用。
+ */
+function awaitingClose(r: LedgerRecord, now: Date): boolean {
+  const { day, hm } = localClock(now, SCHEDULE_TZ);
+  const touched = str((r.first_hit as { quote_time?: unknown } | undefined)?.quote_time).slice(0, 8);
+  return (r.rule as { mode?: unknown } | undefined)?.mode === "close" && r.due === day && touched === day.replaceAll("-", "") && hm < "15:05";
+}
+
+/** 到期没判的判据(含今天到期),到期早的在前。今天触达、等收盘自动核验的还不算 */
+export function dueCriteria(criteria: LedgerRecord[], today: string, now = new Date()): LedgerRecord[] {
   return criteria
-    .filter((r) => typeOf(r) && statusOf(r) === "pending" && isDay(r.due) && r.due <= today)
+    .filter((r) => typeOf(r) && statusOf(r) === "pending" && isDay(r.due) && r.due <= today && !awaitingClose(r, now))
     .sort((a, b) => str(a.due).localeCompare(str(b.due)) || str(a.created_at).localeCompare(str(b.created_at)));
 }
 
-export function calibration(criteria: LedgerRecord[], today: string): CalibrationRow[] {
+export function calibration(criteria: LedgerRecord[], today: string, now = new Date()): CalibrationRow[] {
   return (["decision_point", "falsifier"] as const).map((type) => {
     const rows = criteria.filter((r) => typeOf(r) === type);
     const pending = rows.filter((r) => statusOf(r) === "pending");
+    const ripe = (r: LedgerRecord) => str(r.due) <= today && !awaitingClose(r, now);
     return {
       type, label: TYPE_LABEL[type].label, met_label: TYPE_LABEL[type].met, broken_label: TYPE_LABEL[type].broken,
       met: rows.filter((r) => statusOf(r) === "met").length,
       broken: rows.filter((r) => statusOf(r) === "broken").length,
       dropped: rows.filter((r) => statusOf(r) === "dropped").length,
-      due_unjudged: pending.filter((r) => isDay(r.due) && r.due <= today).length,
-      upcoming: pending.filter((r) => isDay(r.due) && r.due > today).length,
+      due_unjudged: pending.filter((r) => isDay(r.due) && ripe(r)).length,
+      upcoming: pending.filter((r) => isDay(r.due) && !ripe(r)).length,
       no_due: pending.filter((r) => !isDay(r.due)).length,
     };
   });
@@ -258,7 +270,7 @@ export async function verdictReview(ctx: ServiceContext, query: Record<string, s
   await fillNames(ctx, names, criteria.map((r) => str(r.symbol)), consistency, signal);
   const nameOf = (s: string) => names.get(s) ?? "";
 
-  const due = dueCriteria(criteria, today).map((r) => ({ record: r, since: sinceDay(r, str(r.due)) }));
+  const due = dueCriteria(criteria, today, now).map((r) => ({ record: r, since: sinceDay(r, str(r.due)) }));
   const { byId, gaps } = await collectFacts(ctx, due, today, consistency, signal);
   if (signal.aborted) throw signal.reason ?? new Error("aborted");
   return {
@@ -272,7 +284,7 @@ export async function verdictReview(ctx: ServiceContext, query: Record<string, s
         thesis: theses.get(str(r.thesis_id)) ?? "", facts: f.facts, facts_total: f.total, facts_source: f.source, facts_fetched_at: f.fetched_at, facts_note: f.note, record: r,
       };
     }),
-    calibration: calibration(criteria, today),
+    calibration: calibration(criteria, today, now),
     judged: judgedList(criteria, nameOf),
     gaps,
   };
@@ -303,7 +315,7 @@ export async function verdictDue(j: JobContext): Promise<JobResult> {
   const prev = (j.state && typeof j.state === "object" ? j.state : {}) as VerdictState;
   const notified = new Set(prev.notified ?? []);
   const recs = await ledgerList(j.ctx, "criterion");
-  const due = dueCriteria(recs.criterion ?? [], j.day);
+  const due = dueCriteria(recs.criterion ?? [], j.day, j.now);
   if (!due.length) return { messages: [], note: "没有到期的判据" };
   // 手动「立即运行」列出全部到期没判的;定时只报新到期的,免得同一条天天推
   const fresh = j.manual ? due : due.filter((r) => !notified.has(keyOf(r)));

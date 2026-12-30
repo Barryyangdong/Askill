@@ -362,6 +362,11 @@ test("联动提示：题材涨停、风向标按题材跟随时写明哪几栏�
       { link: { group: 1, selection: { stock: null, theme: "光模块", last: "theme" } } }));
     assert.match(t, /联动 1/);
     assert.match(t, /题材涨停里含「光模块」成分股的栏排到最前/);
+    // 选中的是并进一条线的写法：盯盘那一栏叫「机器人」，照样对得上
+    const { pinColumns } = await r.load("/src/verticals/finance/shortline/watch/LinkedPanels.tsx");
+    const cols = [{ tag: "光纤", stocks: [] }, { tag: "机器人", parts: [{ tag: "机器人", count: 4 }, { tag: "人形机器人", count: 1 }], stocks: [] }];
+    const first = (theme: string) => pinColumns(cols, { active: true, kind: "theme", theme, codes: null })[0].tag;
+    assert.deepEqual([first("人形机器人"), first("机器人"), first("稀土")], ["机器人", "机器人", "光纤"]);
   });
 });
 

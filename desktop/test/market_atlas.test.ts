@@ -172,6 +172,15 @@ test("全屏「全部题材」一格只放得下六个：按地区、政策圈�
   assert.deepEqual(m.panels.find((p) => p.title === "全部题材")!.rows.map((x) => [x.label, x.value]), [["数据要素", "8"], ["无人机", "6"], ["数字经济", "9"], ["粤港澳自贸区", "7"]]);
 });
 
+test("全屏「涨跌分布」：撮合前写几点才有，不写成 0 家涨 0 家跌", () => {
+  const m = watchMarket({
+    replay: null, frame: null, poll: { data: null }, themes: { view: null },
+    board: { view: { quote_day: day, themes: {}, ranks: {}, vane: {}, breadth: { data: null, reason: "09:25 集合竞价撮合后才有今天的涨跌分布" } } },
+  } as unknown as WatchData);
+  const panel = m.panels.find((p) => p.title === "涨跌分布")!;
+  assert.deepEqual([panel.rows, panel.distribution, panel.empty], [[], undefined, "09:25 集合竞价撮合后才有今天的涨跌分布"]);
+});
+
 test("全屏「情绪路径」：一个时点都还没存上时摆此刻的读数，不拿昨涨停的个股凑；存上以后按时点列", () => {
   const rows = [9, 3, -2].map((pct, i) => ({ code: "60000" + i, name: "昨涨停" + i, pct, price: 10, today: true, boards: 1, at_limit: false, limit: null }));
   const path = (slots: unknown[], ladder: unknown = { sample_date: "2026-12-11", quote_date: day, highest: 1, rows }) => watchMarket({

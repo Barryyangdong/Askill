@@ -16,6 +16,7 @@
  * ⛔ 这些数据不进任何 AI 提示词。
  */
 import { ServiceError, fetchEndpoint, type ServiceContext } from "../../service.ts";
+import { lacksToday } from "../abnormal.ts";
 import { readRawDoc } from "../candidates.ts";
 import { handFetch, isFetching } from "../hand_fetch.ts";
 import { failedNote, pool } from "../schedule.ts";
@@ -198,7 +199,7 @@ export async function computeExcursions(ctx: ServiceContext, rows: readonly Jour
     try {
       // 页面请求只读手上的;没有、或是卖出那天收盘前取的(已经收盘了),交后台重取
       let got = await handFetch(ctx, { endpoint: "tx_kline", symbol: t.symbol, args: klineArgs(t), consistency: { mode: "prefer_cache" }, signal },
-        { accept: (r) => settledFetch(r.fetched_at, t.sell) || !settledFetch(nowIso, t.sell) });
+        { accept: (r) => !lacksToday(r.envelope) && settledFetch(r.fetched_at, t.sell) || !settledFetch(nowIso, t.sell) });
       if (got.cached && !settledFetch(got.fetched_at, t.sell) && settledFetch(nowIso, t.sell)) {
         got = await fetchEndpoint(ctx, { endpoint: "tx_kline", symbol: t.symbol, args: klineArgs(t), consistency: { mode: "fresh" }, signal });
       }

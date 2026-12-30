@@ -221,6 +221,8 @@ test("后台沿用全市场扫描、提醒去重；停用和改版留存旧版�
     {theme_name:"测试题材",total:2,min_sealed:1,min_up:1,sealed:0,up:1});
   assert.deepEqual(brief.events,[{kind:"first",at:at("09:30:30").toISOString(),met:true,sealed:1,up:1},{kind:"lost",at:at("09:31:30").toISOString(),met:false,sealed:0,up:1}],
     "全站提醒靠这几条：当时的读数跟着事件走");
+  // 09:30:30 满足 → 09:31:30 不再 → 09:32 又满足 → 09:32:30 又不满足：提醒只有前两次，摘要还要带上最近这一次
+  assert.deepEqual([brief.first,brief.lost,brief.changed],[at("09:30:30").toISOString(),at("09:31:30").toISOString(),{at:at("09:32:30").toISOString(),met:false}]);
   assert.equal(requests,0);
   const missingClose = await personalWatchView(ctx, {date}, at("09:30","2026-11-03"));
   assert.match(missingClose.notice ?? "", /没有核对到收盘/);

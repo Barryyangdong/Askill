@@ -74,7 +74,7 @@ test("专属盯盘：没有规则时先看说明和示例，三步建一条规�
         const row = { name: plan.name, id: plan.id, version: 1, theme_name: plan.theme_name, total: 3, min_sealed: 1, min_up: 2, bar: "pct3", sealed: 2, up: 1 };
         // 带日期的是盯盘页上回看那一天；不带的是全站提醒在取：给一件刚发生的事
         return route.fulfill({ json: u.searchParams.get("date")
-          ? { today: "2026-12-21", date, rows: [{ ...row, at: close.at, closed: true, first: first.at, lost: lost.at, met: false },
+          ? { today: "2026-12-21", date, rows: [{ ...row, at: close.at, closed: true, first: first.at, lost: lost.at, changed: { at: lost.at, met: false }, met: false },
             { ...row, id: "old", name: "调整前的那版", at: first.at, closed: false, stopped: true, first: first.at, lost: null, met: true }] }
           : { today: date, date, rows: [{ ...row, at: time("10:12"), closed: false, first: first.at, lost: null, met: true,
             events: [{ kind: "first", at: new Date(Date.now() - 4000).toISOString(), met: true, sealed: 1, up: 2 }] }] } });

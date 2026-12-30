@@ -11,10 +11,10 @@ import "../src/finance/register.ts";
 import type { ServiceContext } from "../src/service.ts";
 import { marketQuotes, marketScanMeta, scanDeps, tickMarket, type MarketQuote } from "../src/finance/shortline/market_scan.ts";
 import {
-  COOLDOWN_MS, cooling, describeRecord, errorLogFile, flushSourceStatus, humanReason, noteAttempts, recordSource, resetSourceStatus, runChain, sourceRecords, statusFile, SourceStepError,
+  COOLDOWN_MS, FIRST_COOLDOWN_MS, cooling, describeRecord, errorLogFile, flushSourceStatus, humanReason, noteAttempts, recordSource, resetSourceStatus, runChain, sourceRecords, statusFile, SourceStepError,
 } from "../src/finance/shortline/source_fallback.ts";
 import { setDrill } from "../src/finance/source_drill.ts";
-import { sourceHourly } from "../src/source_health.ts";
+import { noteSourceAttempts, sourceHourly } from "../src/source_health.ts";
 import { applyEmMap, emMapFile, emSymbol, normName, readEmMap, refreshEmMap, resetEmMap, stripEm } from "../src/finance/shortline/theme_em_supplement.ts";
 import { ownThemeKline, resetThemeKline, weightedDay } from "../src/finance/shortline/theme_kline.ts";
 import { assembleUniverse, resetUniverse, type RankBoardRow, type Universe } from "../src/finance/shortline/theme_universe.ts";
@@ -33,16 +33,16 @@ const at = (hms: string, day = DAY) => new Date(`${day}T${hms.length === 5 ? `${
 
 // ---------------------------------------------------------------- 各源成败与冷却
 
-test("各源成败：失败进 5 分钟冷却，成功清掉；落盘给别的进程看；一行字写明原因、冷却到几点、改用了谁", () => {
+test("各源成败：第一次失败先歇 1 分钟，成功清掉；落盘给别的进程看；一行字写明原因、冷却到几点、改用了谁", () => {
   const ctx = tmpCtx();
   try {
     const t0 = at("12:03").getTime();
     recordSource(ctx.dataRoot, "em_push2", "stock_flow", "broken", "HTTP 502", t0);
-    assert.ok(cooling(ctx.dataRoot, "em_push2", "stock_flow", t0 + COOLDOWN_MS - 1), "冷却中");
-    assert.equal(cooling(ctx.dataRoot, "em_push2", "stock_flow", t0 + COOLDOWN_MS + 1), null, "过了 5 分钟可以再试");
+    assert.ok(cooling(ctx.dataRoot, "em_push2", "stock_flow", t0 + FIRST_COOLDOWN_MS - 1), "冷却中");
+    assert.equal(cooling(ctx.dataRoot, "em_push2", "stock_flow", t0 + FIRST_COOLDOWN_MS + 1), null, "过了 1 分钟可以再试");
     assert.equal(cooling(ctx.dataRoot, "em_push2", "quotes", t0), null, "按接口分开记");
     const r = sourceRecords(ctx.dataRoot)[0]!;
-    assert.equal(describeRecord(r, t0), "东财 push2 · 逐只主力净额：不可用，拒绝访问（HTTP 502）；12:03 起冷却到 12:08");
+    assert.equal(describeRecord(r, t0), "东财 push2 · 逐只主力净额：不可用，拒绝访问（HTTP 502）；12:03 起冷却到 12:04");
     // 另一个进程（清掉内存）照样读得到
     flushSourceStatus(ctx.dataRoot, t0);
     assert.ok(fs.existsSync(statusFile(ctx.dataRoot)));
@@ -51,6 +51,34 @@ test("各源成败：失败进 5 分钟冷却，成功清掉；落盘给别的�
     recordSource(ctx.dataRoot, "em_push2", "stock_flow", "ok", null, t0 + 2000);
     assert.equal(cooling(ctx.dataRoot, "em_push2", "stock_flow", t0 + 3000), null, "成功清掉冷却");
     assert.match(describeRecord(sourceRecords(ctx.dataRoot)[0]!, t0 + 3000), /东财 push2 · 逐只主力净额：可用（12:03 取到）/);
+  } finally { clean(ctx); }
+});
+
+test("歇多久：第一次坏歇 1 分钟，歇完再试还坏歇 5 分钟；取到一次就从头算；内容不全不算坏过", () => {
+  const ctx = tmpCtx();
+  try {
+    const t0 = at("09:30").getTime(), rest = (r: ReturnType<typeof recordSource>) => (Date.parse(r!.cool_until!) - Date.parse(r!.at)) / 60_000;
+    const broke = (min: number) => recordSource(ctx.dataRoot, "em_push2ex", "limit_pools", "broken", "东财响应超时", t0 + min * 60_000);
+    recordSource(ctx.dataRoot, "em_push2ex", "limit_pools", "incomplete", "少了 3 只", t0 - 60_000);
+    assert.deepEqual([rest(broke(0)), rest(broke(1)), rest(broke(6)), rest(broke(40))], [1, 5, 5, 5]);
+    recordSource(ctx.dataRoot, "em_push2ex", "limit_pools", "ok", null, t0 + 46 * 60_000);
+    assert.equal(rest(broke(50)), 1);
+  } finally { clean(ctx); }
+});
+
+test("一阵里一起断的几个请求只算一次（2026-12-28 开盘 13 秒里报来 3 次超时）：不多歇、按小时只记一次，歇完再坏才又算一次", () => {
+  const ctx = tmpCtx();
+  try {
+    const hour = () => sourceHourly(ctx.dataRoot, { now: at("09:40") }).find((h) => h.source === "em_push2ex")!;
+    const slow = [{ source: "em_push2ex", iface: "limit_pools", outcome: "broken", note: "东财响应超时" }, { source: "ths", iface: "limit_pools", outcome: "ok", note: "" }];
+    for (const t of ["09:30:34", "09:30:44", "09:30:47"]) noteSourceAttempts(ctx.dataRoot, slow, at(t));
+    const r = sourceRecords(ctx.dataRoot).find((x) => x.source === "em_push2ex")!;
+    assert.deepEqual([r.fails, r.cool_until, r.fallback_to, hour().broken], [1, at("09:31:47").toISOString(), "ths", 1]);
+    assert.equal(sourceHourly(ctx.dataRoot, { now: at("09:40") }).find((h) => h.source === "ths")!.ok, 3, "候补取到几次照记");
+    noteSourceAttempts(ctx.dataRoot, slow, at("09:31:58"));
+    assert.deepEqual([sourceRecords(ctx.dataRoot).find((x) => x.source === "em_push2ex")!.cool_until, hour().broken], [at("09:36:58").toISOString(), 2]);
+    recordSource(ctx.dataRoot, "em_push2ex", "limit_pools", "broken", "东财响应超时", at("09:32:05").getTime());
+    assert.equal(hour().broken, 2, "本机这边自己记的也一样");
   } finally { clean(ctx); }
 });
 
@@ -80,7 +108,7 @@ test("源状态原因一律转成给人看的中文：Python 异常、HTTP 码�
     const raw = "RuntimeError: push2delay.eastmoney.com HTTP 502;push2.eastmoney.com HTTP 502";
     const rec = recordSource(ctx.dataRoot, "em_push2", "quotes", "broken", raw, at("13:28").getTime())!;
     assert.equal(rec.reason, "东财实时接口拒绝访问（HTTP 502，2 台主机都一样），多半是本机网络出口不在大陆");
-    assert.equal(describeRecord(rec, at("13:29").getTime()), "东财 push2 · 全市场报价：不可用，东财实时接口拒绝访问（HTTP 502，2 台主机都一样），多半是本机网络出口不在大陆；13:28 起冷却到 13:33");
+    assert.equal(describeRecord(rec, at("13:28").getTime()), "东财 push2 · 全市场报价：不可用，东财实时接口拒绝访问（HTTP 502，2 台主机都一样），多半是本机网络出口不在大陆；13:28 起冷却到 13:29");
     flushSourceStatus(ctx.dataRoot, at("13:28").getTime());
     assert.doesNotMatch(fs.readFileSync(statusFile(ctx.dataRoot), "utf8"), /RuntimeError/, "状态文件里也是中文");
     assert.match(fs.readFileSync(errorLogFile(ctx.dataRoot), "utf8"), /em_push2\tquotes\tRuntimeError: push2delay\.eastmoney\.com HTTP 502/, "原始异常留在日志");
@@ -104,9 +132,9 @@ test("按顺序试：冷却中的跳过，一步失败换下一步，成功的�
     ];
     const r1 = await runChain(ctx.dataRoot, "minute", steps(false, true), () => now);
     assert.deepEqual([r1.data, r1.used, r1.tried.map((t) => `${t.source}:${t.state}`)], ["em", "em_relay", ["tencent:failed", "em_push2:failed", "em_relay:used"]]);
-    assert.match(describeRecord(sourceRecords(ctx.dataRoot).find((x) => x.source === "tencent")!, now), /腾讯 · 分时：不可用，拒绝访问（HTTP 502）；10:00 起冷却到 10:05；已改用东财数据页转发/);
-    // 两分钟后：腾讯和 push2 都在冷却，直接走转发
-    now += 120_000; calls.length = 0;
+    assert.match(describeRecord(sourceRecords(ctx.dataRoot).find((x) => x.source === "tencent")!, now), /腾讯 · 分时：不可用，拒绝访问（HTTP 502）；10:00 起冷却到 10:01；已改用东财数据页转发/);
+    // 半分钟后：腾讯和 push2 都在冷却，直接走转发
+    now += 30_000; calls.length = 0;
     const r2 = await runChain(ctx.dataRoot, "minute", steps(true, true), () => now);
     assert.deepEqual([r2.used, calls, r2.tried.map((t) => `${t.source}:${t.state}`)], ["em_relay", [["em_relay"]], ["tencent:cooling", "em_push2:cooling", "em_relay:used"]]);
     // 冷却过了：腾讯好了就用腾讯
@@ -156,7 +184,7 @@ test("取数层报来的来源尝试：坏了的进冷却、内容不全的不�
     assert.ok(em.cool_until, "坏了：进冷却");
     assert.equal(ths.cool_until, null, "内容不全：不进冷却");
     assert.deepEqual([em.fallback_to, ths.fallback_to], ["em_push2ex", "em_push2ex"]);
-    assert.equal(describeRecord(em, at("10:31").getTime()), "东财 push2 · 涨停 / 炸板 / 跌停池：不可用，拒绝访问（HTTP 502）；10:30 起冷却到 10:35；已改用东财涨停池接口");
+    assert.equal(describeRecord(em, at("10:30").getTime()), "东财 push2 · 涨停 / 炸板 / 跌停池：不可用，拒绝访问（HTTP 502）；10:30 起冷却到 10:31；已改用东财涨停池接口");
     // 演练关掉的(disabled)没去取：状态不变；后面同花顺取到了
     noteAttempts(ctx.dataRoot, [{ source: "em_push2ex", iface: "limit_pools", outcome: "disabled", note: "演练中：东财已临时关掉（到 11:00）" }, { source: "ths", iface: "limit_pools", outcome: "ok", note: "" }], at("10:32"));
     const after = new Map(sourceRecords(ctx.dataRoot).map((r) => [`${r.source}|${r.iface}`, r]));
@@ -414,7 +442,7 @@ test("资金流自动换源：腾讯取不到换东财（本机按题材汇总�
     const ds = v1.data_sources!.find((r) => r.block === "题材资金流")!;
     assert.match(ds.source, /东财（按题材汇总）（东财数据页转发），自动候补/);
     const tx = v1.sources_status!.find((r) => r.source === "tencent" && r.iface === "board_rank")!;
-    assert.match(tx.text, /腾讯 · 板块资金流榜：不可用，拒绝访问（HTTP 502）；10:31 起冷却到 10:36；已改用东财数据页转发/);
+    assert.match(tx.text, /腾讯 · 板块资金流榜：不可用，拒绝访问（HTTP 502）；10:31 起冷却到 10:32；已改用东财数据页转发/);
     const push2 = v1.sources_status!.find((r) => r.source === "em_push2" && r.iface === "stock_flow")!;
     assert.match(push2.text, /东财 push2 · 逐只主力净额：不可用，拒绝访问（HTTP 502）.*已改用东财数据页转发/);
     assert.equal(calls.filter((c) => c === "tx_board_rank").length, 1, "腾讯在冷却、东财取得到：冷却期里不再打腾讯");

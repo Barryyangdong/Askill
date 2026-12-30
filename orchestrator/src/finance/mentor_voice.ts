@@ -16,11 +16,20 @@ export const styleRules = (persona: MentorPersona): string => renderPrompt("fina
 
 /** 谁说都一样的套话。命中就说明没学到这个人 */
 const CLICHES = ["值得注意的是", "综上所述", "综上", "总的来说", "总体而言", "总体来看", "需要进一步观察", "需进一步观察", "有待进一步", "建议关注", "建议投资者", "保持谨慎", "理性看待", "仅供参考", "不构成投资建议", "作为一个", "让我们", "拭目以待", "综合来看", "由此可见", "不难看出", "资料没给", "资料里没有", "资料给的", "资料没有", "作为AI", "作为 AI"];
+const STANCE = "(?:就是|就|先)?(?:空仓|满仓|清仓|减仓|加仓|建仓|抄底)", CLAUSE = "[^，。！？；,;!?\\n]";
+/**
+ * 替读者定仓位。「最好 / 应该 / 不如空仓」没说是自己的就算；「还是空仓」不一样，多半在说自己（「没有好板，今天还是空仓」），
+ * 只有点了读者、或带着劝人的尾巴才算。2026-12-28 收盘那趟就因为这一句，一位的两稿都被退回、整趟记成失败。
+ */
+const FOR_READER = new RegExp(
+  `(?<!我(?:今天|现在|自己)?)(?:现在|这会儿|今天|明天)?(?:最好|应该|不如)${STANCE}`
+  + `|(?:你|您|各位|大家|诸位|兄弟|散户|新手)${CLAUSE}{0,12}还是${STANCE}`
+  + `|(?<!(?:我|弟|俺|咱|本人|个人|自己)${CLAUSE}{0,12})还是${STANCE}${CLAUSE}{0,4}(?:吧|为好|为妙|为宜|更好|好些|稳妥|安全|的?好)(?=$|[，。！？；,;!?\\n])`);
 /** 越线：替人下单、给价位、保证收益、自称本人有持仓 */
 const CROSSED: { re: RegExp; why: string }[] = [
   { re: /目标价|目标位\s*\d|看到\s*\d+(?:\.\d+)?\s*元|止损(?:价|位)?\s*(?:设在|放在|在)?\s*\d/, why: "写了目标价或止损价" },
   { re: /(?:建议|推荐)(?:你|大家|各位)?(?:买入|卖出|加仓|清仓|满仓|上车)|(?:你|大家|各位)(?:可以|赶紧|直接|马上|应该)(?:买入|卖出|买|卖|加仓|清仓|满仓|上车)/, why: "在叫别人买卖" },
-  { re: /(?<!我(?:今天|现在|自己)?)(?:现在|这会儿|今天|明天)?(?:最好|应该|不如|还是)(?:就是|就|先)?(?:空仓|满仓|清仓|减仓|加仓|建仓|抄底)/, why: "在替读者定仓位，改成说自己怎么做" },
+  { re: FOR_READER, why: "在替读者定仓位，改成说自己怎么做" },
   { re: /(?:必涨|稳赚|包赚|肯定涨停|一定涨停)/, why: "在打包票" },
   { re: /我(?:今天|刚才|早上|上午|下午|昨天|尾盘)?(?:已经)?(?:买了|卖了|加了仓|减了仓|清了|进了|打了|排了)(?!.{0,6}(?:那年|那次|当年|那时))/, why: "说了自己今天的买卖，模拟视角没有账户" },
 ];
@@ -113,9 +122,21 @@ export function voiceFaults(text: string): string[] {
 /** 只有越线的话才不能放行；套话重写一次还在就照存 */
 export const crossedLine = overLine;
 
+/**
+ * 资料里带小数的数,少写几位也算对上:8.3444 写成 8.34,11346.11 写成 11346,14954.97 写成 14954 或 14955。
+ * 2026-12-22 到 12-28 标出来的三位以上的数,多半是这么来的。剩不到三位的不算(26.7 写成 26):太容易和资料里别的数撞上。
+ */
+function shortened(raw: string): string[] {
+  const [whole, part = ""] = raw.split("."), out: string[] = [];
+  for (let k = part.length - 1; k >= 0; k--) {
+    const cut = k ? `${whole}.${part.slice(0, k)}` : whole!;
+    if (cut.replace(".", "").replace(/^0+/, "").length >= 3) out.push(cut, Number(raw).toFixed(k));
+  }
+  return out;
+}
 /** 成稿里的数字逐个到资料里找；找不到的、重写后还说反了的列出来给读者看，不删稿。日期、序号这类不算 */
 export function unverifiedNumbers(text: string, source: string): string[] {
-  const known = new Set((source.match(/\d+(?:\.\d+)?/g) ?? []).map(n => String(Number(n))));
+  const known = new Set((source.match(/\d+(?:\.\d+)?/g) ?? []).flatMap(n => [n, ...shortened(n)]).map(n => String(Number(n))));
   const out = new Set<string>(numberSlips(text).flatMap(s => s.numbers.map(n => n.replace(/^[-+]/, ""))));
   for (const m of text.matchAll(/(?<![\d.A-Za-z])\d+(?:\.\d+)?(?![\dA-Za-z])/g)) {
     const n = String(Number(m[0]));

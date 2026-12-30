@@ -121,8 +121,9 @@ export function closeDigestMessage(page: PageResult, indices: unknown, day: stri
   const flow = usable("board_flow");
   // 东财不通时页面会换新浪(字段 board_net_sina):口径是流入 − 流出,不叫「主力」,标题要说清(第四轮审计 B1)
   const sina = rowsOf(flow).some((r) => r.f.board_net_sina);
+  // 申万一级日榜(15:40 这一趟多半还没出,晚一点重试、手动再运行时用的是它)和东财那份都是一级行业的大单净额,列名不同
   const boards = rowsOf(flow).flatMap((r) => {
-    const n = numOf((sina ? r.f.board_net_sina : r.f.board_main_net_today)?.value);
+    const n = numOf((sina ? r.f.board_net_sina : r.f.board_net_sw_close ?? r.f.board_main_net_today)?.value);
     return n === null ? [] : [{ n, name: r.note.replace(/\s*排名.*$/, "").trim() || r.key }];
   }).sort((a, b) => b.n - a.n);
   if (boards.length) {

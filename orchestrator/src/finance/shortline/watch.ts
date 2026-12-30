@@ -77,6 +77,18 @@ export function phaseOf(now: Date): Phase {
   return "closed";
 }
 const continuous = (p: Phase) => p === "morning" || p === "afternoon";
+/**
+ * 收盘后头几分钟:收盘价要等 15:00 撮合,各源站再过一两分钟才写齐,所以接着取、不用存着的旧报价,15:08 起才放慢。
+ * 原来一收盘面板就 10 分钟一次:12-25 15:06 页面写着「已收盘」,上证还是撮合前的 3561.19(收盘 3557.74),涨跌家数差三十几家、跌停少 4 家。
+ */
+export const closingDown = (open: boolean, phase: Phase, hm: string): boolean => open && phase === "closed" && hm < "15:08";
+/**
+ * 逐只报价此刻还在变:连续竞价之外,还有开盘集合竞价(虚拟价一直在变,09:25 撮合出竞价结果)、收盘集合竞价和收盘后头几分钟。
+ * 这些时段一律现取,不用存着的(那份最多会旧 5 分钟)。2026-12-28 线上:竞价按「不怎么变」一分钟一拍、还拿到 5 分钟前存的,
+ * 09:25:00 就定下的竞价结果到 09:26:31 才上屏,那一分半里「昨日涨停 · 分板位反馈」摆的是 09:21 的虚拟价。
+ */
+const quotesMoving = (open: boolean, phase: Phase, hm: string): boolean =>
+  open && (continuous(phase) || phase === "auction" || phase === "closing_auction" || closingDown(open, phase, hm));
 /** 下一次请求隔多久:连续竞价 3 秒,竞价 / 午休 15 秒,其余 60 秒(页面切走时页面自己停) */
 export const pollMsOf = (p: Phase, tradingDay: boolean | null) =>
   tradingDay === false ? 60_000 : continuous(p) ? POLL_MS : p === "auction" || p === "lunch" || p === "closing_auction" ? 15_000 : 60_000;
@@ -643,6 +655,7 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
   const cal = await calendar(ctx, st, day, nowMs, fetch, signal);
   const tradingDay = cal ? cal.is_today_trading_day : phase === "weekend" ? false : null;
   const live = continuous(phase) && tradingDay !== false;
+  const moving = quotesMoving(tradingDay !== false, phase, hms.slice(0, 5));
   // 头一轮先取三份名单(有了才出得了报价),取完再去取此刻情绪:都排东财那一条限速队,一起去的话名单要多等十来次请求
   const opening = !st.lists, from = Date.now(), lastDay = cal?.last_trading_day ?? null;
   if (!opening) refreshLiveNow(ctx, st, day, phase, tradingDay, lastDay, nowMs, fetch);
@@ -679,9 +692,9 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
   const big = [...bigSet].filter((c) => !focusSet.has(c));
   const notes = [...lists.notes];
 
-  // 连续竞价里现取;其余时段行情不怎么变,允许用 5 分钟内的缓存、拉长间隔
-  const focusDue = nowMs - st.focusAt >= (live ? POLL_MS - 500 : 60_000);
-  const bigDue = nowMs - st.bigAt >= (live ? BIGCAP_EVERY_MS : 5 * 60_000);
+  // 行情在变的时段现取:连续竞价每轮都取,竞价和刚收盘每 15 秒取一次;其余时段不怎么变,允许用 5 分钟内的缓存、拉长间隔
+  const focusDue = nowMs - st.focusAt >= (live ? POLL_MS - 500 : moving ? FEED_IDLE_MS - 500 : 60_000);
+  const bigDue = nowMs - st.bigAt >= (moving ? BIGCAP_EVERY_MS : 5 * 60_000);
   // 后台那一份:刚加进自选、手里还没有报价的代码不等重点名单的下一拍(休市时段一分钟才取一轮)
   const tried = st.triedAt ??= new Map<string, number>();
   const fresh = deps.feeder && !focusDue ? [...wanted].filter((c) => !st.quotes.has(c) && nowMs - (tried.get(c) ?? -Infinity) >= WANTED_RETRY_MS) : [];
@@ -689,7 +702,7 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
   if (tried.size > 5_000) tried.clear();
   const want = [...(focusDue ? focus : fresh), ...(bigDue ? big : [])];
   if (want.length) {
-    const r = await fetchQuotes(ctx, want, live, fetch, signal, wanted);
+    const r = await fetchQuotes(ctx, want, moving, fetch, signal, wanted);
     // 这一轮问了却没返回的,旧价不留着当现价
     for (const c of want) { st.quotes.delete(c); st.rows?.delete(c); }
     for (const [c, q] of r.quotes) st.quotes.set(c, q);

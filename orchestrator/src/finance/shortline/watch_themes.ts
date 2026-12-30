@@ -45,13 +45,13 @@ import { ownThemeKline } from "./theme_kline.ts";
 import { kickUniverse, latestUniverse, readUniverse, resultOf, universeBuilding, universeError, universeFile, type RankResult, type ThemeDef, type Universe } from "./theme_universe.ts";
 import { auctionCandidates, auctionFixed, auctionMatching, auctionRebuilt, readAuction, saveAuction, BASIS_FIXED, BASIS_MATCHING, type AuctionData } from "./watch_auction.ts";
 import {
-  CLOSE_EVERY_MS, IDLE_EVERY_MS, LUNCH_EVERY_MS, block, boardLadders, closingDown, drive, shortlineWatchBoard, slot, wantSettledLadder,
+  CLOSE_EVERY_MS, IDLE_EVERY_MS, LUNCH_EVERY_MS, block, boardLadders, drive, shortlineWatchBoard, slot, wantSettledLadder,
   type BoardBlock, type BoardDeps, type BoardLadders, type LadderDay, type RankRow, type RanksData, type Slot, type WatchBoardView,
 } from "./watch_board.ts";
 import { watchConfig, type WatchConfig } from "./watch_config.ts";
 import { appendEvents, detectEvents, loadEvents, loadEventState, newEventState, saveEventState, type EventSnap, type EventState } from "./watch_events.ts";
 import { appendFrame, REPLAY_START, type ReplayBlock, type ReplayFrame, type ReplayThemeRow } from "./watch_replay.ts";
-import { myStocks, readPublicWatch, wquotesOf, type Phase, type WQuote } from "./watch.ts";
+import { closingDown, myStocks, readPublicWatch, wquotesOf, type Phase, type WQuote } from "./watch.ts";
 import { dateFormat } from "../../intl_cache.ts";
 
 export const RANK_EVERY_MS = 30_000;
@@ -536,7 +536,7 @@ function leadersOf(c: Calc, st: State, code: string, recent: ReadonlyMap<string,
 }
 
 function compute(st: State, u: Universe, quoteDay: string, scan: { quotes: MarketQuote[]; completed_at: string }, ladder: LadderDay | null, hist: Hist, cfg: WatchConfig): Calc {
-  const stamp = `${quoteDay}|${scan.completed_at}|${ladder ? `${ladder.total}:${ladder.settled}` : "-"}|${hist.key}|${JSON.stringify(cfg.vane)}`;
+  const stamp = `${quoteDay}|${scan.completed_at}|${ladder ? `${ladder.total}:${ladder.settled}:${ladder.final === true}` : "-"}|${hist.key}|${JSON.stringify(cfg.vane)}`;
   if (st.calc?.stamp === stamp) return st.calc;
   const qmap = quoteMap(scan.quotes, quoteDay);
   const lad = ladderInfo(ladder?.date === quoteDay ? ladder : null);
@@ -718,6 +718,7 @@ function recordMinute(ctx: ServiceContext, st: State, c: Calc, hm: string, nowMs
  * 收盘后把当天每只票的涨跌停、连板数、涨跌幅、首封时间记一份（以后算逐日历史用，不依赖回测面板）。
  * 收盘竞价才封回的票，涨停池要晚些才补上（2026-12-09 好当家 15:00 回封，15:28 的池里还没有）：先按上一交易日的板数接着数，
  * 涨停池 17:00 定稿（final）后再按定稿的记一遍。ST 不进涨停池，照旧记 1 板（回测面板的最高板也不含 ST）。
+ * 「定稿」看这份涨停池是几点取的，不看「收盘了没有」：原来按后者，15:07 先记的那份就标成定稿，17:00 以后再也没核过（2026-12-28 查线上发现）。
  */
 function saveDayRecord(ctx: ServiceContext, st: State, c: Calc, final: boolean, prev: PanelDay | null): void {
   const stage = `${c.day}|${final ? "定稿" : "先记"}`;
@@ -1458,7 +1459,7 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
       const scanHm = dateFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(scan.completed_at));
       if (continuous || phase === "closing_auction") recordMinute(ctx, st, calc, scanHm, nowMs);
       // 收盘那个点和当天的收盘记录只认定稿时刻以后才开扫的那一轮:14:59 开扫、15:00 以后才扫完的那一轮里还是收盘集合竞价撮合之前的价
-      if (closed && settledScan(scan.completed_from ?? null, calc.day)) { recordMinute(ctx, st, calc, "15:00", nowMs); saveDayRecord(ctx, st, calc, ladders.today?.settled === true, hist.prevDay && hist.prevDay.date === prevLadderDay(ladders.today, quoteDay, null) ? hist.prevDay : null); }
+      if (closed && settledScan(scan.completed_from ?? null, calc.day)) { recordMinute(ctx, st, calc, "15:00", nowMs); saveDayRecord(ctx, st, calc, ladders.today?.final === true, hist.prevDay && hist.prevDay.date === prevLadderDay(ladders.today, quoteDay, null) ? hist.prevDay : null); }
     }
   }
   const idx = st.idx.key === quoteDay ? st.idx.data : null;
