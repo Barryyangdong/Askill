@@ -268,10 +268,10 @@ test("过去的日子:缓存是那天收盘前(或更早)取的,池还没定,要
   } finally { cleanup(ctx); }
 });
 
-test("过去的日子:缓存是那天北京时间 15:05 以后取的照用,之前取的重取", async () => {
+test("过去的日子:缓存是那天定稿(涨停池 17:00、涨停原因 15:30)以后取的照用,之前取的重取", async () => {
   const ctx = fakeCtx();
   try {
-    const D = "2030-01-09";
+    const D = "2026-01-09";
     // 预先放好快照(取数时间各不相同),假取数器那边给的是另一份数据 ⇒ 用没用缓存一看便知
     const put = (endpoint: string, args: Record<string, string>, at: string, doc: unknown) => {
       const name = `raw/pre_${endpoint}_${Object.values(args)[0]}.json`;
@@ -283,17 +283,17 @@ test("过去的日子:缓存是那天北京时间 15:05 以后取的照用,之�
       fs.writeFileSync(path.join(ctx.dataRoot, "snapshots", `${key}.json`), JSON.stringify({ schema: SNAPSHOT_SCHEMA, key, endpoint, symbol: "", fetched_at: at, payload }));
     };
     const poolDoc = (rows: Row[]) => ({ data: { pool: rows } });
-    put("em_zt_pool", { date: "20300109" }, "2030-01-09T06:00:00.000Z", poolDoc(many("6001", "半导体", 2)));   // 14:00,池还没定
-    put("em_zt_pool", { date: "20300108" }, "2030-01-08T07:10:00.000Z", poolDoc(many("6011", "半导体", 2)));   // 15:10,照用
-    put("em_zt_pool", { date: "20300107" }, "2030-01-07T07:03:00.000Z", poolDoc([]));                          // 15:03,还没到 15:05,重取
-    put("ths_hot_reason", { date: D }, "2030-01-09T08:00:00.000Z", { data: [{ code: "600100", reason: "缓存里的标签" }] });
+    put("em_zt_pool", { date: "20260109" }, "2026-01-09T06:00:00.000Z", poolDoc(many("6001", "半导体", 2)));   // 14:00,还在盘中
+    put("em_zt_pool", { date: "20260108" }, "2026-01-08T09:10:00.000Z", poolDoc(many("6011", "半导体", 2)));   // 17:10,照用
+    put("em_zt_pool", { date: "20260107" }, "2026-01-07T07:10:00.000Z", poolDoc([]));                          // 15:10,收盘了但没定稿,重取
+    put("ths_hot_reason", { date: D }, "2026-01-09T08:00:00.000Z", { data: [{ code: "600100", reason: "缓存里的标签" }] });
     ctx.setCfg({
-      klines: { sh000002: ["2030-01-07", "2030-01-08", D] },
-      pools: { "20300109": many("6001", "半导体", 3), "20300108": [], "20300107": many("6021", "半导体", 2) },
+      klines: { sh000002: ["2026-01-07", "2026-01-08", D] },
+      pools: { "20260109": many("6001", "半导体", 3), "20260108": [], "20260107": many("6021", "半导体", 2) },
       reasons: { [D]: [] },
     });
-    const r = await run(ctx, { date: D }, "2030-01-10T08:00:00Z");
-    assert.deepEqual(eps(ctx.calls(), "em_zt_pool").map((c) => c.args.date).sort(), ["20300107", "20300109"]);
+    const r = await run(ctx, { date: D }, "2026-01-10T08:00:00Z");
+    assert.deepEqual(eps(ctx.calls(), "em_zt_pool").map((c) => c.args.date).sort(), ["20260107", "20260109"]);
     assert.deepEqual(eps(ctx.calls(), "ths_hot_reason"), []);
     assert.deepEqual(r.groups.map((g) => [g.industry, g.tier, g.today, g.prev, g.tags]), [["半导体", "mainline", 3, [2, 2], [{ tag: "缓存里的标签", count: 1 }]]]);
   } finally { cleanup(ctx); }
