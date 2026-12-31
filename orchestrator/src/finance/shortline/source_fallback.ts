@@ -186,17 +186,20 @@ function storeOf(dataRoot: string): Store {
   return s;
 }
 
-/** 内存里的和文件里的（另一个进程写的）合起来，同一个「源 + 接口」取时间新的那条 */
-function merged(s: Store): Map<string, SourceRecord> {
-  const out = new Map(s.file);
-  for (const [k, r] of s.mem) { const f = out.get(k); if (!f || f.at <= r.at) out.set(k, r); }
+/**
+ * 内存里的和文件里的（另一个进程写的）合起来，同一个「源 + 接口」取时间新的那条。
+ * 比此刻还晚一个冷却以上的不算：那是电脑的钟走快过、后来校准回来了，认它的话这个来源要一直歇到那一刻，新记的也都排在它后面。
+ */
+function merged(s: Store, nowMs: number): Map<string, SourceRecord> {
+  const out = new Map<string, SourceRecord>(), late = new Date(nowMs + COOLDOWN_MS).toISOString();
+  for (const rows of [s.file, s.mem]) for (const [k, r] of rows) { const f = out.get(k); if (r.at <= late && (!f || f.at <= r.at)) out.set(k, r); }
   return out;
 }
 
 function save(dataRoot: string, s: Store, nowMs: number, force = false): void {
   if (!s.dirty || (!force && nowMs - s.savedAt < SAVE_EVERY_MS)) return;
   try {
-    const rows = [...merged(storeOf(dataRoot)).values()].sort((a, b) => a.source.localeCompare(b.source) || a.iface.localeCompare(b.iface));
+    const rows = [...merged(storeOf(dataRoot), nowMs).values()].sort((a, b) => a.source.localeCompare(b.source) || a.iface.localeCompare(b.iface));
     writePrivateJson(statusFile(dataRoot), { schema: 1, updated_at: new Date(nowMs).toISOString(), cooldown_ms: COOLDOWN_MS, rows });
     s.savedAt = nowMs; s.dirty = false;
     try { s.fileStamp = fs.statSync(statusFile(dataRoot)).mtimeMs; s.file = new Map(rows.map((r) => [keyOf(r.source, r.iface), r])); } catch { /* 下次再读 */ }
@@ -222,7 +225,7 @@ function restMs(prev: SourceRecord | null | undefined, nowMs: number): number {
  * 状态翻转时立刻落盘，否则至多 10 秒落一次。
  */
 export function recordSource(dataRoot: string, source: SourceId, iface: Iface, outcome: SourceOutcome, reason: string | null = null, nowMs = Date.now()): SourceRecord | null {
-  const prev = merged(storeOf(dataRoot)).get(keyOf(source, iface)) ?? null;
+  const prev = merged(storeOf(dataRoot), nowMs).get(keyOf(source, iface)) ?? null;
   if ((outcome === "broken" || outcome === "incomplete") && reason?.includes(DRILL_MARK)) return prev;
   if (outcome !== "broken" || !sameSpell(prev, nowMs)) recordSourceHour(dataRoot, source, iface, outcome, new Date(nowMs));
   return updateRecord(dataRoot, source, iface, outcome, reason, nowMs);
@@ -231,7 +234,7 @@ export function recordSource(dataRoot: string, source: SourceId, iface: Iface, o
 /** 只改来源状态，不记按小时的统计（来源尝试的那份由 Core 记） */
 function updateRecord(dataRoot: string, source: SourceId, iface: Iface, outcome: SourceOutcome, reason: string | null, nowMs: number): SourceRecord | null {
   const s = storeOf(dataRoot);
-  const prev = merged(s).get(keyOf(source, iface));
+  const prev = merged(s, nowMs).get(keyOf(source, iface));
   if (outcome === "not_available" || outcome === "bad_params") return prev ?? null;
   const ok = outcome === "ok";
   const at = new Date(nowMs).toISOString();
@@ -265,7 +268,7 @@ export function noteAttempts(dataRoot: string, attempts: readonly SourceAttempt[
       for (const f of before.get(iface) ?? []) if (f !== source) noteFallback(dataRoot, f, iface, source, nowMs);
     } else if (a.outcome === "broken" || a.outcome === "incomplete") {
       if (!a.note.includes(DRILL_MARK)) {
-        if (a.outcome === "broken" && sameSpell(merged(storeOf(dataRoot)).get(keyOf(source, iface)), nowMs)) same.push(a);
+        if (a.outcome === "broken" && sameSpell(merged(storeOf(dataRoot), nowMs).get(keyOf(source, iface)), nowMs)) same.push(a);
         updateRecord(dataRoot, source, iface, a.outcome, a.note || null, nowMs);
       }
       push(iface, source);
@@ -277,7 +280,7 @@ export function noteAttempts(dataRoot: string, attempts: readonly SourceAttempt[
 /** 失败的源后来由谁顶上：只改还在失败状态的那条 */
 export function noteFallback(dataRoot: string, failed: SourceId, iface: Iface, used: SourceId, nowMs = Date.now()): void {
   const s = storeOf(dataRoot);
-  const r = merged(s).get(keyOf(failed, iface));
+  const r = merged(s, nowMs).get(keyOf(failed, iface));
   if (!r || r.ok || r.fallback_to === used) return;
   s.mem.set(keyOf(failed, iface), { ...r, fallback_to: used });
   s.dirty = true;
@@ -291,12 +294,12 @@ export function cooling(dataRoot: string, source: SourceId, iface: Iface, nowMs 
   if (drill) {
     return { source, iface, ok: false, at: new Date(nowMs).toISOString(), reason: drillText(drill), fails: 0, last_ok_at: null, cool_until: drill.until, fallback_to: null, drill: true };
   }
-  const r = merged(storeOf(dataRoot)).get(keyOf(source, iface));
+  const r = merged(storeOf(dataRoot), nowMs).get(keyOf(source, iface));
   return r && !r.ok && r.cool_until && Date.parse(r.cool_until) > nowMs ? r : null;
 }
 
-export function sourceRecords(dataRoot: string): SourceRecord[] {
-  return [...merged(storeOf(dataRoot)).values()].sort((a, b) => a.iface.localeCompare(b.iface) || a.source.localeCompare(b.source));
+export function sourceRecords(dataRoot: string, nowMs = Date.now()): SourceRecord[] {
+  return [...merged(storeOf(dataRoot), nowMs).values()].sort((a, b) => a.iface.localeCompare(b.iface) || a.source.localeCompare(b.source));
 }
 
 const hm = (iso: string | null) => {

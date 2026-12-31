@@ -823,7 +823,7 @@ function triedOf(dataRoot: string, chain: { source: SourceId; iface: "board_rank
     if (source === used) return { source, label: SOURCE_LABEL[source], state: "used" as const, reason: null };
     const c = cooling(dataRoot, source, iface, nowMs);
     if (c) return { source, label: SOURCE_LABEL[source], state: "cooling" as const, reason: humanReason(c.reason) };
-    const rec = sourceRecords(dataRoot).find((r) => r.source === source && r.iface === iface);
+    const rec = sourceRecords(dataRoot, nowMs).find((r) => r.source === source && r.iface === iface);
     if (rec && !rec.ok) return { source, label: SOURCE_LABEL[source], state: "failed" as const, reason: humanReason(rec.reason) };
     return { source, label: SOURCE_LABEL[source], state: "skipped" as const, reason: used ? "排在前面的源取到了，没用到" : rec ? null : "还没试过" };
   });
@@ -1229,7 +1229,7 @@ function dataSources(quotes: readonly MarketQuote[], quoteDay: string | null, u:
 }
 
 function sourcesStatus(dataRoot: string, nowMs: number): SourceStatusRow[] {
-  return sourceRecords(dataRoot).map((r: SourceRecord) => ({ source: r.source, source_label: SOURCE_LABEL[r.source], iface: r.iface, iface_label: IFACE_LABEL[r.iface], ok: r.ok, at: r.at, reason: humanReason(r.reason),
+  return sourceRecords(dataRoot, nowMs).map((r: SourceRecord) => ({ source: r.source, source_label: SOURCE_LABEL[r.source], iface: r.iface, iface_label: IFACE_LABEL[r.iface], ok: r.ok, at: r.at, reason: humanReason(r.reason),
     cool_until: r.cool_until && Date.parse(r.cool_until) > nowMs ? r.cool_until : null, fallback_to: r.fallback_to ? SOURCE_LABEL[r.fallback_to] : null, text: describeRecord(r, nowMs) }));
 }
 

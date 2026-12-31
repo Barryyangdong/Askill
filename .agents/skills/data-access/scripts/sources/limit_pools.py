@@ -240,10 +240,12 @@ def _shared_until(source: str) -> Optional[float]:
 
 def cooling(source: str) -> Optional[str]:
     """这个来源的池子接口还在冷却里 → 冷却到几点(HH:MM);不在 = None。"""
-    until = _DOWN.get(source, 0.0)
-    if until <= _wall():
-        until = _shared_until(source) or 0.0
-    return datetime.fromtimestamp(until, TZ_SH).strftime("%H:%M") if until > _wall() else None
+    now = _wall()
+    for until in (_DOWN.get(source), _shared_until(source)):
+        # 比最长的冷却还远的不认:电脑的钟走快过、后来校准回来了,照着等就是几小时不去取
+        if until is not None and now < until <= now + COOLDOWN_S:
+            return datetime.fromtimestamp(until, TZ_SH).strftime("%H:%M")
+    return None
 
 
 def _em_format_problem(kind: str, rows: list) -> Optional[str]:

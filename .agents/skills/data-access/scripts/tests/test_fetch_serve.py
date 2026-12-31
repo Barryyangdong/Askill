@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -205,6 +206,28 @@ def test_shared_deadlines_visible_to_other_process(tmp_path):
     assert out == ["True", "False"]
     del d["https://a.example.invalid"]
     assert d.get("https://a.example.invalid", 0) == 0 and len(d) == 1
+
+
+def test_a_clock_that_ran_fast_does_not_stall_everyone(tmp_path, monkeypatch):
+    """电脑的钟走快过、后来校准回来了:文件里留着「将来」的时刻。最多再等一个间隔,冷却写得离谱地远的不认(2026-12-31:全机的东财取数停住)。"""
+    import common
+
+    future = time.time() + 23 * 3600
+    monkeypatch.setattr(common, "EM_LOCK_PATH", str(tmp_path / "eastmoney.lock"))
+    (tmp_path / "eastmoney.lock").write_text(str(future))
+    for key in ("slow", "stamp"):
+        Path(shared_throttle._path(key)).write_text(json.dumps({"last": future}))
+    Path(shared_throttle._path("cooldown")).write_text(json.dumps({"h": future, "ok": time.time() + 60}))
+    slept: list = []
+    monkeypatch.setattr(time, "sleep", slept.append)
+    assert common._em_serial(lambda: "ok") == "ok"
+    assert float((tmp_path / "eastmoney.lock").read_text()) <= time.time(), "取过一次以后就写回现在"
+    shared_throttle.interval_wait("slow", 2.0)
+    assert shared_throttle.SharedStamp("stamp")[0] <= time.time()
+    assert list(shared_throttle.SharedDeadlines("cooldown")) == ["ok"]
+    monkeypatch.setenv("VRA_THROTTLE_DIR", str(tmp_path / "missing" / "dir"))   # 文件用不了、退回进程内的那份也一样
+    shared_throttle.interval_wait("slow", 2.0, [future])
+    assert 1.0 <= slept[0] <= common.EM_MIN_INTERVAL + 0.5 and slept[1:] == [2.0, 2.0], slept
 
 
 def test_all_locks_live_in_the_shared_dir(tmp_path):

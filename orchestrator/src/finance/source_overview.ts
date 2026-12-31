@@ -66,7 +66,7 @@ export function sourcesToday(dataRoot: string, now = new Date()): SourceTodayRow
 export function sourceFallbacks(dataRoot: string, now = new Date()): SourceFallbackRow[] {
   const nowMs = now.getTime();
   const day = clockOf(now).day;
-  return sourceRecords(dataRoot)
+  return sourceRecords(dataRoot, nowMs)
     .filter((r) => !r.ok && clockOf(new Date(r.at)).day === day)
     .map((r) => {
       const cool = r.cool_until && Date.parse(r.cool_until) > nowMs ? r.cool_until : null;

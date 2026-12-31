@@ -264,7 +264,8 @@ def _em_serial(fn):
                 last = 0.0
             wait = EM_MIN_INTERVAL - (time.time() - last)
             if wait > 0:
-                time.sleep(wait + random.uniform(0.1, 0.5))
+                # 最多等一个间隔:上次的时刻写在「将来」,是电脑的钟走快过、后来校准回来了,照着等就是几小时什么都取不到
+                time.sleep(min(wait, EM_MIN_INTERVAL) + random.uniform(0.1, 0.5))
             try:
                 return fn()
             finally:

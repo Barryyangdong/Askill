@@ -54,6 +54,25 @@ test("各源成败：第一次失败先歇 1 分钟，成功清掉；落盘给�
   } finally { clean(ctx); }
 });
 
+test("电脑的钟走快过、后来校准回来了：记着「将来」的那条不认，来源照常去取，新记的一条马上换上它", () => {
+  const ctx = tmpCtx();
+  try {
+    const t0 = at("10:05").getTime(), fast = t0 + 23 * 3_600_000;
+    recordSource(ctx.dataRoot, "em_push2ex", "limit_pools", "broken", "东财响应超时", fast);
+    flushSourceStatus(ctx.dataRoot, fast);
+    for (const again of [false, true]) {   // 还是那个进程（内存里也记着）、重启以后（只有文件）
+      if (again) resetSourceStatus();
+      assert.equal(cooling(ctx.dataRoot, "em_push2ex", "limit_pools", t0), null);
+      assert.deepEqual(sourceRecords(ctx.dataRoot, t0), []);
+    }
+    const r = recordSource(ctx.dataRoot, "em_push2ex", "limit_pools", "broken", "东财响应超时", t0)!;
+    assert.deepEqual([r.fails, r.cool_until], [1, new Date(t0 + FIRST_COOLDOWN_MS).toISOString()], "从头算：歇 1 分钟");
+    flushSourceStatus(ctx.dataRoot, t0); resetSourceStatus();
+    assert.deepEqual(sourceRecords(ctx.dataRoot, t0).map((x) => x.at), [new Date(t0).toISOString()], "文件里也换掉了");
+    assert.ok(cooling(ctx.dataRoot, "em_push2ex", "limit_pools", t0 + 1000));
+  } finally { clean(ctx); }
+});
+
 test("歇多久：第一次坏歇 1 分钟，歇完再试还坏歇 5 分钟；取到一次就从头算；内容不全不算坏过", () => {
   const ctx = tmpCtx();
   try {
@@ -326,7 +345,7 @@ test("题材名单的东财补充：同名映射、成分明显缺漏的补成�
     assert.deepEqual(m.extra.BK0002!.members, ["sh600002", "sh600003", "sh600004", "sz000005", "sz000004", "bj830001"]);
     assert.match(m.dropped.find((d) => d.code === "BK0003")!.why, /名字含「(?:一)?季报」/);
     assert.deepEqual(calls.filter((c) => c === "em_board_members").length, 1, "要取成分的一批取完");
-    assert.ok(cooling(ctx.dataRoot, "em_push2", "em_boards", at("15:31").getTime()), "push2 没取到：进冷却");
+    assert.deepEqual(["15:30:59", "15:31"].map((t) => !!cooling(ctx.dataRoot, "em_push2", "em_boards", at(t).getTime())), [true, false], "push2 没取到：从那一刻起歇 1 分钟");
 
     const merged = applyEmMap(u, m, CFG.universe);
     const hot = merged.themes.find((t) => t.code === HOT)!;
