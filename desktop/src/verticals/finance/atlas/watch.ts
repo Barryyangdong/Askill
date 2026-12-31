@@ -212,7 +212,7 @@ export function watchMarket(d: WatchData): Market {
           value: signed(t.pct),
           tone: tone(t.pct),
         })),
-        empty: reason,
+        empty: view?.vane?.data?.market.indices_reason || reason,
       },
       {
         title: "题材强度",

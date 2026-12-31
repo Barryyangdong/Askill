@@ -12,7 +12,7 @@
 - 板块指数的点位是腾讯自己编的指数,不是成分股流通市值加权的涨跌幅(那个由上层用成分股报价自己算)。
 
 只取数,不排名打分;取不到就抛错或标缺,不写成 0。源站回得好好的、只是没有这只 / 这一天的序列(代码不对、停牌、北交所没有分钟主力资金)
-抛 DataNotAvailable,和被拦、超时、格式不对分开:上层据此不把源站记成坏了。
+抛 DataNotAvailable,和被拦、超时、格式不对分开:上层据此不把源站记成坏了。开盘前后那一阵当天的还没发布,抛它的子类 NotYetPublished(见 _none)。
 """
 from __future__ import annotations
 
@@ -20,10 +20,11 @@ import os
 import re
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from sources._http import DataNotAvailable, http_get  # noqa: E402
+from sources._http import DataNotAvailable, NotYetPublished, http_get  # noqa: E402
 from sources.mappers import ev, extracted, out  # noqa: E402
 
 _HDR = {"User-Agent": "Mozilla/5.0", "Referer": "https://gu.qq.com/"}
@@ -49,6 +50,18 @@ _GAP_SEC = 0.12
 MEMBER_CODES_MAX = 40
 SERIES_CODES_MAX = 12
 SERIES_PARTS = ("minute", "fund", "kline")
+
+
+def _now() -> datetime:
+    return datetime.now(timezone(timedelta(hours=8)))
+
+
+def _none(what: str) -> DataNotAvailable:
+    """分时、分钟资金是空的,该抛哪一种。开盘前后那一阵是当天的还没发布、到点就有:2026-12-31 09:24–09:27 分时先有,分钟资金一个板块一个板块地补上,
+    一批里有的有、有的没有,连着几次都算「取不全」,往群里推了一条报警(12-22、12-24 也推过)。过了 09:31 还空着才是没有"""
+    now = _now()
+    early = now.weekday() < 5 and "09:00" <= now.strftime("%H:%M") < "09:31"
+    return NotYetPublished(f"09:30 开盘后才有今天的{what}") if early else DataNotAvailable(f"{what}是空的")
 
 
 def _f(v: Any) -> Optional[float]:
@@ -243,7 +256,7 @@ def _minute(code: str) -> dict:
             points.append(point)
     qt = ((node.get("qt") or {}).get(code) or []) if isinstance(node, dict) else []
     if not re.fullmatch(r"\d{8}", date) or not points:
-        raise DataNotAvailable("分时是空的")
+        raise _none("分时")
     return {"date": f"{date[:4]}-{date[4:6]}-{date[6:]}", "prev_close": _f(qt[4]) if len(qt) > 4 else None, "points": points}
 
 
@@ -257,7 +270,7 @@ def _fund(code: str) -> dict:
             points.append({"time": f"{t[8:10]}:{t[10:]}", "main_net_yuan": _f(x.get("MainNetInflow")), "super_net_yuan": _f(x.get("SuperNetInflow")),
                            "big_net_yuan": _f(x.get("BigNetInflow")), "date": f"{t[:4]}-{t[4:6]}-{t[6:8]}"})
     if not points:
-        raise DataNotAvailable("分钟主力净流入是空的")
+        raise DataNotAvailable("北交所没有分钟主力净流入") if code.startswith("bj") else _none("分钟主力净流入")
     date = points[-1]["date"]
     return {"date": date, "points": [{k: v for k, v in p.items() if k != "date"} for p in points if p["date"] == date]}
 
@@ -281,7 +294,7 @@ def board_series(codes: Any, parts: Any = None, count: int = 120) -> dict:
 
     返回 {boards: [{code, minute?: {date, prev_close, points:[{time, price, volume_cum}]}, fund?: {date, points:[{time, main_net_yuan(累计), super_net_yuan, big_net_yuan}]},
     kline?: {bars:[{date, open, close, high, low, volume}]}, errors: {part: 原因}}]}。
-    原因以 `DataNotAvailable:` 开头的是源站没有这只 / 这一天的这样(不是源站坏了);要的全没有数据时整个抛 DataNotAvailable,有别的错抛 ValueError。
+    原因以 `DataNotAvailable:` / `NotYetPublished:` 开头的是源站没有这只 / 这一天的这样、或当天的还没发布(不是源站坏了);要的全没有数据时整个抛这两种,有别的错抛 ValueError。
     """
     if not isinstance(codes, list) or not 1 <= len(codes) <= SERIES_CODES_MAX or any(not isinstance(c, str) or not (_CODE.fullmatch(c) or _STOCK.fullmatch(c)) for c in codes):
         raise ValueError(f"codes 须为 1..{SERIES_CODES_MAX} 个板块代码(pt 开头)或带市场前缀的个股代码")
@@ -308,11 +321,18 @@ def board_series(codes: Any, parts: Any = None, count: int = 120) -> dict:
         boards.append(b)
     if all(len(b["errors"]) == len(set(want)) for b in boards):
         errs = [x for b in boards for x in b["errors"].values()]
-        real = [x for x in errs if not x.startswith("DataNotAvailable:")]
+        real = [x for x in errs if not x.startswith(("DataNotAvailable:", _NOT_YET))]
         if not real:
-            raise DataNotAvailable(errs[0].split(": ", 1)[-1])
+            raise (NotYetPublished if _only_not_yet(errs) else DataNotAvailable)(errs[0].split(": ", 1)[-1])
         raise ValueError(f"板块序列一样都没取到:{real[0]}")
     return {"boards": boards, "parts": list(dict.fromkeys(want))}
+
+
+_NOT_YET = "NotYetPublished:"
+
+
+def _only_not_yet(errs: list) -> bool:
+    return bool(errs) and all(x.startswith(_NOT_YET) for x in errs)
 
 
 def board_series_map(result: dict, ctx: dict) -> dict:
@@ -328,7 +348,9 @@ def board_series_map(result: dict, ctx: dict) -> dict:
             evs.append(ev(mctx, "fund_points", len(b["fund"]["points"]), "根", b["fund"]["date"], record_key=b["code"], raw_ref=ref, note="逐分钟主力净流入,当日累计,元;主力 = 超大单 + 大单"))
         if "kline" in b:
             evs.append(ev(mctx, "kline_bars", len(b["kline"]["bars"]), "根", b["kline"]["bars"][-1]["date"], record_key=b["code"], raw_ref=ref))
-    return out(evs, extra={"result": result}, missing=missing, status="partial" if missing else None)
+    # 缺的都是当天还没发布的(开盘前后):到点就齐,来源健康不算故障
+    waiting = {"not_yet_published": True} if _only_not_yet([m["reason"] for m in missing]) else {}
+    return out(evs, extra={"result": result, **waiting}, missing=missing, status="partial" if missing else None)
 
 
 def auction_open(codes: Any) -> dict:

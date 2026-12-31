@@ -1,4 +1,5 @@
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,11 @@ def _no_sleep(monkeypatch):
     monkeypatch.setattr(t.time, 'sleep', lambda *_: None)
     monkeypatch.setattr(t, 'extracted', lambda ctx, obj, ext='json': 'raw/extracted_x.json')
     monkeypatch.setattr(t, 'ev', lambda ctx, field, value, unit, period, **kw: {'field': field, 'value': value, 'unit': unit, 'period': period, **kw})
+    _clock(monkeypatch, '10:00')
+
+
+def _clock(monkeypatch, hm, day='2026-12-31'):
+    monkeypatch.setattr(t, '_now', lambda: datetime.fromisoformat(f'{day}T{hm}:00+08:00'))
 
 
 def test_rank_pages_until_total_and_parses_units(monkeypatch):
@@ -150,13 +156,42 @@ def test_series_no_data_is_not_a_source_failure(monkeypatch):
     monkeypatch.setattr(t, '_json', fake)
     b = t.board_series(['bj920118'], ['minute', 'fund'])['boards'][0]
     assert b['minute']['points'][-1] == {'time': '15:00', 'price': 15.85, 'volume_cum': 936.0}, '北交所腾讯分时不带成交额'
-    assert b['errors'] == {'fund': 'DataNotAvailable: 分钟主力净流入是空的'}
+    assert b['errors'] == {'fund': 'DataNotAvailable: 北交所没有分钟主力净流入'}
     monkeypatch.setattr(t, '_json', lambda url, params: {'code': 0, 'data': {'sh123456': {'data': {'date': '', 'data': ['  0']}, 'qt': {}}}})
     with pytest.raises(DataNotAvailable, match='^分时是空的$'):
         t.board_series(['sh123456'], ['minute'])
     monkeypatch.setattr(t, '_json', lambda url, params: {'code': -1, 'msg': 'param error', 'data': {}})
     with pytest.raises(ValueError, match='code=-1'):
         t.board_series(['sh600519'], ['minute'])
+
+
+def test_fund_not_out_before_the_open_is_not_yet_published(monkeypatch):
+    """2026-12-31 09:26 的真实情形:分钟资金一个板块一个板块地补上,先有的先给。09:31 前缺的是还没发布、不算取不全;过了还空着就是真缺"""
+    from sources._http import DataNotAvailable, NotYetPublished
+    got = {'pt02GN0001'}
+
+    def fake(url, params):
+        rows = [{'time': '202612310925', 'MainNetInflow': '1200', 'SuperNetInflow': '700', 'BigNetInflow': '500'}] if params['code'] in got else []
+        return {'code': 0, 'data': {'todayFundTrend': {'minList': rows}}}
+    monkeypatch.setattr(t, '_json', fake)
+    ask = lambda: t.board_series_map(t.board_series(['pt02GN0001', 'pt02GN0002'], ['fund']), {'source': 'tencent'})  # noqa: E731
+
+    _clock(monkeypatch, '09:26')
+    half = ask()
+    assert (half['status'], half['extra']['not_yet_published'], half['missing'][0]['reason']) == ('partial', True, 'NotYetPublished: 09:30 开盘后才有今天的分钟主力净流入')
+    _clock(monkeypatch, '09:31')
+    late = ask()
+    assert late['status'] == 'partial' and 'not_yet_published' not in late['extra'] and late['missing'][0]['reason'] == 'DataNotAvailable: 分钟主力净流入是空的'
+
+    got.clear()   # 一个都还没有
+    _clock(monkeypatch, '09:20')
+    with pytest.raises(NotYetPublished, match='^09:30 开盘后才有今天的分钟主力净流入$'):
+        ask()
+    for hm, day in (('10:00', '2026-12-31'), ('09:20', '2027-01-02')):   # 盘中、周六:就是没有
+        _clock(monkeypatch, hm, day)
+        with pytest.raises(DataNotAvailable, match='^分钟主力净流入是空的$') as e:
+            ask()
+        assert not isinstance(e.value, NotYetPublished)
 
 
 def test_series_waits_only_between_requests(monkeypatch):

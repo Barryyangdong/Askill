@@ -31,6 +31,7 @@ export function RanksPanel({ board, initialBoard = "all" }: { board: WatchBoard;
   if (!data) return <Panel title="综合排名" actions={tip} dense><BoardPending board={board} block={block} what="综合排名" /></Panel>;
   const lists = data.boards[which];
   const partial = data.expected != null && data.sample < data.expected;
+  const at = clockText(data.scanned_at), noTrade = !!at && at < "09:25";
   return (
     <Panel title="综合排名" dense className="watch-ranks-panel"
       actions={<span className="watch-board-actions"><SegmentedToggle value={which} options={BOARD_OPTIONS} onChange={setWhich} label="板块" />{tip}</span>}
@@ -42,7 +43,7 @@ export function RanksPanel({ board, initialBoard = "all" }: { board: WatchBoard;
           return <section key={k.key} className="watch-rank-list" aria-label={k.title}>
             <header><span className="text-caption font-semibold text-1">{k.title}</span><span className="text-micro text-3">{k.key === "amount" || k.key === "speed" ? `${k.unit} · 涨跌幅` : `${k.unit} · 现价`}</span></header>
             {rows == null ? <p className="px-3 py-2 text-caption text-3" role="status">{data.speed_reason ?? "涨速这一轮没算出来。"}</p>
-              : !rows.length ? <p className="px-3 py-2 text-caption text-3" role="status">{RANK_BOARD_TEXT[which]}这一轮没有可排的票。</p>
+              : !rows.length ? <p className="px-3 py-2 text-caption text-3" role="status">{k.key === "amount" && noTrade ? "09:25 集合竞价撮合后才有成交额。" : `${RANK_BOARD_TEXT[which]}这一轮没有可排的票。`}</p>
               : <ol>{rows.map((row, i) => {
                   const v = rankValue(k.key, row);
                   return <li key={row.code}>

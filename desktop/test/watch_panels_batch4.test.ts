@@ -285,6 +285,7 @@ test("综合排名跟着题材：成分股按涨幅、跌幅、成交额各排�
     const out = lp.memberRanks([m("a", 3, 1), m("b", -2, 5), m("c", null, 9), m("d", 1, null)]);
     assert.deepEqual([out.gainers.map((x: { code: string }) => x.code), out.losers.map((x: { code: string }) => x.code), out.amount.map((x: { code: string }) => x.code)],
       [["a", "d", "b"], ["b", "d", "a"], ["c", "b", "a"]]);
+    assert.deepEqual(lp.memberRanks([m("a", 3, 0), m("b", -2, 0)]).amount, [], "撮合前谁都没成交，不按代码排一榜 0");
   });
 });
 

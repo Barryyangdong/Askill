@@ -450,11 +450,22 @@ export async function loadEmFlow(ctx: ServiceContext, quoteDay: string, u: Unive
   return { data: { date: d, at: at.toISOString(), hm: bjHm(at), route: res.used!, net, expected: res.data.expected, got: res.data.rows.length } };
 }
 
+/**
+ * 这个指数今天开出来了没有。撮合前源站回的是昨收、涨跌 0、成交 0：那是「还没有」，不是今天平盘（原来竞价那十分钟指数一排 0.00%，
+ * 「上证 ≥ 0%」也算满足，多空判据因此多一条）。光看时刻不够：2026-12-31 09:25:02 上证的时刻已经走到 09:25:00，价还是昨收，09:25:10 才是开盘价
+ */
+function indexOpened(q: WQuote): boolean {
+  const t = q.quote_time.slice(8);
+  return !t || t >= "093000" || (t >= "092500" && !!(q.amount_yuan || q.pct));
+}
+
 async function loadIndices(ctx: ServiceContext, fresh: boolean, fetch: Fetch, signal: AbortSignal): Promise<{ data: Map<string, WQuote> } | { none: string }> {
   const r = await fetch(ctx, { endpoint: "tx_quotes_batch", args: { codes: INDICES.map((i) => i.symbol) }, ...(fresh ? { consistency: { mode: "fresh" as const } } : {}), signal });
   if (failed(r.envelope)) throw new Error(failedNote(r.envelope) || "指数行情没取到");
   const q = wquotesOf([r.envelope]);
-  return q.size ? { data: q } : { none: "指数行情是空的" };
+  if (!q.size) return { none: "指数行情是空的" };
+  const opened = new Map([...q].filter(([, x]) => indexOpened(x)));
+  return opened.size ? { data: opened } : { none: "09:25 集合竞价撮合后才有今天的指数" };
 }
 
 async function loadSeries(ctx: ServiceContext, codes: string[], fetch: Fetch, signal: AbortSignal, nowMs: () => number = Date.now): Promise<{ data: SeriesRaw } | { none: string }> {
@@ -827,7 +838,7 @@ function flowData(ctx: ServiceContext, st: State, requested: FlowSource, c: Calc
       source, source_label: meta.label, basis: meta.basis, date, total: rows.length,
       net_in: withNet.filter((r) => r.net_yuan! > 0).sort((a, b) => b.net_yuan! - a.net_yuan!).slice(0, top),
       net_out: withNet.filter((r) => r.net_yuan! < 0).sort((a, b) => a.net_yuan! - b.net_yuan!).slice(0, top),
-      amount: rows.filter((r) => r.amount_yuan !== null).sort((a, b) => b.amount_yuan! - a.amount_yuan!).slice(0, top),
+      amount: rows.filter((r) => (r.amount_yuan ?? 0) > 0).sort((a, b) => b.amount_yuan! - a.amount_yuan!).slice(0, top),
       series, series_reason: seriesReason, sources: FLOW_SOURCES, requested, route: null, tried: [], switches: [], coverage: null, ...extra,
     };
   };
@@ -972,19 +983,22 @@ function symOf(u: Universe, code: string): string {
 function vaneRow(c: Calc, st: State, s: ThemeStat, hist: Hist, cfg: WatchConfig): VaneThemeRow {
   return { code: s.code, name: s.name, pct: s.pct, limit_up: s.limit_up, limit_down: s.limit_down, up: s.up, down: s.down, priced: s.priced, grade: s.grade, pullback_pct: s.pullback_pct, leaders: leadersOf(c, st, s.code, hist.recent, cfg) };
 }
+/** 一个都没有时给空表，页面才写得出为什么没有（原来给六行空的，原因从来显示不出来） */
 function indexRows(idx: Map<string, WQuote> | null, ymd: string): TodayVaneData["market"]["indices"] {
-  return INDICES.map((i) => { const q = idx?.get(i.code); const ok = q && q.quote_time.startsWith(ymd); return { symbol: i.symbol, name: i.name, price: ok ? q.price : null, pct: ok ? q.pct : null }; });
+  const rows = INDICES.map((i) => { const q = idx?.get(i.code); const ok = q && q.quote_time.startsWith(ymd); return { symbol: i.symbol, name: i.name, price: ok ? q.price : null, pct: ok ? q.pct : null }; });
+  return rows.some((r) => r.price !== null) ? rows : [];
 }
 function vaneData(c: Calc, st: State, hist: Hist, idx: Map<string, WQuote> | null, idxReason: string | null, cfg: WatchConfig): TodayVaneData {
   const weights = c.stats.filter((s) => s.level === 1).sort((a, b) => b.float_cap_yi - a.float_cap_yi).slice(0, cfg.vane.weight_themes)
     .map((s) => ({ code: s.code, name: s.name, pct: s.pct, float_cap_yi: s.float_cap_yi, limit_up: s.limit_up, limit_down: s.limit_down, up_ratio: s.up_ratio }));
+  const indices = indexRows(idx, c.day.replaceAll("-", ""));
   return {
     strongest: c.strongest.map((x) => ({ ...vaneRow(c, st, x.theme, hist, cfg), rank_limit_up: x.rank_limit_up, rank_pct: x.rank_pct, ...(x.same.length ? { same: x.same } : {}) })),
     divergent: c.divergent.map((x) => ({ ...vaneRow(c, st, x.theme, hist, cfg), divergence: x.divergence })),
     divergent_base_date: hist.pool?.date ?? null,
     divergent_reason: !hist.pool ? "没有上一交易日的记录，不知道昨日最强是哪些题材"
       : !hist.pool.strongest.length ? "上一交易日留下的记录里只有涨停股，看不出那天最强的是哪些题材，今天的分歧先不判" : c.divergent.length ? null : `昨日最强的 ${hist.pool.strongest.length} 个题材今天的分歧度都不到 ${cfg.vane.divergent_min}`,
-    market: { indices: indexRows(idx, c.day.replaceAll("-", "")), indices_reason: idx ? null : idxReason ?? "指数行情正在取", weights },
+    market: { indices, indices_reason: indices.length ? null : idxReason ?? (idx ? "源站给的还不是今天的指数" : "指数行情正在取"), weights },
   };
 }
 
@@ -1089,8 +1103,9 @@ export function buildFrame(c: Calc, st: State, hist: Hist, bv: WatchBoardView, i
   const ranks = bv.ranks.data?.boards.all;
   const stock = (r: { code: string; name: string; pct: number }) => ({ code: r.code, name: r.name, pct: r.pct });
   const dist = bv.breadth.data?.dist ?? null;
+  const indices = indexRows(idx, c.day.replaceAll("-", ""));
   return {
-    t: hm, at, indices: indexRows(idx, c.day.replaceAll("-", "")),
+    t: hm, at, indices: indices.length ? indices : null,
     breadth: { up: c.breadth.up, down: c.breadth.down, flat: c.breadth.flat, up_ratio: c.breadth.up_ratio, limit_up: c.breadth.limit_up, limit_down: c.breadth.limit_down,
       amount_yuan: bv.breadth.data?.volume.amount_yuan ?? c.breadth.amount_yuan, bins: dist ? dist.bins.map((b) => [b.key, b.count] as [string, number]) : null },
     themes: [...picked.values()].map(replayTheme),
@@ -1109,7 +1124,7 @@ export function buildFrame(c: Calc, st: State, hist: Hist, bv: WatchBoardView, i
     })) } : null,
     pool: extras.pool ? { personal: true, watch: extras.pool.watch.map((x) => ({ code: x.code, name: x.name, ...live(x.code) })), holdings: extras.pool.holdings.map((x) => ({ code: x.code, name: x.name, ...live(x.code) })) } : null,
     gate_read: gate,
-    vane_today: vaneData(c, st, hist, idx, null, cfg) as unknown as ReplayBlock,
+    vane_today: vaneData(c, st, hist, idx, "这一分钟没存下指数", cfg) as unknown as ReplayBlock,
     dragon_today: dragonData(c, st, hist, cfg) as unknown as ReplayBlock,
   };
 }
@@ -1469,6 +1484,10 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
   }
 
   // ---- 开仓读数、事件、回放帧（只有负责落盘的进程做）
+  // 撮合前的报价是虚拟价、没有成交，涨停、跌停是随时能撤的挂单（2026-12-31 09:17 数出涨停 63、跌停 183，三分钟后是 19 和 47）：
+  // 资金流向、开仓读数、回放帧等 09:25 以后才开扫的那一轮（原来每天回放的第一帧是 09:25:01–09:25:07 存的，指数、成交额全是 0，家数是撮合前的）
+  const unmatched = open && (hm < "09:25" || (!!scan.completed_from && bjHm(new Date(scan.completed_from)) < "09:25"));
+  const notMatched = (what: string) => ({ data: null, reason: `09:25 集合竞价撮合后才有今天的${what}`, as_of: null, stale: false });
   let gate: GateData | null = null;
   const flowSrc = opts.flow_source ?? "auto";
   const flow = quoteDay ? flowData(ctx, st, flowSrc, calc, u, cfg, quoteDay, nowMs) : null;
@@ -1484,7 +1503,7 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
         saveEventState(ctx.dataRoot, quoteDay, st.events.st);
       } catch { /* 事件没记下：下一轮照常判 */ }
     }
-    if (driveFetch && owner && session && hm >= REPLAY_START && st.frameAt !== `${quoteDay} ${hm}`) {
+    if (driveFetch && owner && session && !unmatched && hm >= REPLAY_START && st.frameAt !== `${quoteDay} ${hm}`) {
       st.frameAt = `${quoteDay} ${hm}`;
       // 帧里的资金流用候补顺序取到的那一份（页面手动选新浪时也按自动的记），写明是哪个源
       const frameFlow = flowSrc === "auto" ? flow?.data ?? null : flowData(ctx, st, "auto", calc, u, cfg, quoteDay, nowMs).data;
@@ -1500,7 +1519,7 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
   let flowBlock: BoardBlock<FlowData> | null = null;
   if (want.has("flow")) {
     flowBlock = !quoteDay ? { data: null, reason: "交易日历没取到，不知道该看哪一天", as_of: null, stale: false }
-      : preOpen ? { data: null, reason: "09:15 集合竞价开始后才有今天的板块资金流", as_of: null, stale: false } : block(flow!.slot, flow!.data, null);
+      : unmatched ? notMatched("资金流向") : block(flow!.slot, flow!.data, null);
   }
   const first = (s: Slot<unknown>, has: boolean) => !has && s.inflight !== null;
   const updating = building && !u || (want.has("flow") && (first(st.rank, !!flow?.data) || first(st.emFlow, !!flow?.data))) || !!st.auctionInflight;
@@ -1514,7 +1533,7 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
     ladder: want.has("ladder") ? mark(calcBlock(calc && hist ? ladderData(calc, hist, closed && ladders.today?.settled === true, cfg) : null)) : null,
     dragon: want.has("dragon") ? mark(calcBlock(calc && hist ? dragonData(calc, st, hist, cfg) : null)) : null,
     vane: want.has("vane") ? mark(calcBlock(calc && hist ? vaneData(calc, st, hist, idx, st.idx.reason, cfg) : null)) : null,
-    gate: want.has("gate") ? mark(calcBlock(gate)) : null,
+    gate: want.has("gate") ? unmatched ? notMatched("开仓读数") : mark(calcBlock(gate)) : null,
     auction: auctionBlk,
     source: THEMES_SOURCE,
     data_sources: dataSources(scan.quotes, quoteDay, u, emMap, flow?.data ?? null, flowSrc, auctionBlk?.data ?? null),

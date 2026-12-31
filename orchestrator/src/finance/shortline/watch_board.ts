@@ -335,7 +335,7 @@ export function speedBase(frames: readonly SpeedFrame[], now: number): SpeedFram
 
 /**
  * 全市场报价 → 涨幅 / 跌幅 / 成交额 / 涨速四张榜，全部和分板块各取前 N。
- * 只算报价时间是 day 这一天、有现价和涨跌幅的票；成交额缺的不进成交额榜；涨速基准没有时涨速榜整张不出（null）。
+ * 只算报价时间是 day 这一天、有现价和涨跌幅的票；还没有成交的（撮合前全是 0）不进成交额榜；涨速基准没有时涨速榜整张不出（null）。
  */
 export function rankLists(quotes: readonly MarketQuote[], day: string, base: ReadonlyMap<string, number> | null, top = RANK_TOP): { boards: Record<RankBoard, RankLists>; counts: Record<RankBoard, number>; sample: number } {
   const ymd = day.replaceAll("-", "");
@@ -354,7 +354,7 @@ export function rankLists(quotes: readonly MarketQuote[], day: string, base: Rea
   const lists = (xs: typeof rows): RankLists => ({
     gainers: pick(xs, (a, b) => b.pct - a.pct),
     losers: pick(xs, (a, b) => a.pct - b.pct),
-    amount: pick(xs.filter((r) => r.amount_yuan !== null), (a, b) => b.amount_yuan! - a.amount_yuan!),
+    amount: pick(xs.filter((r) => (r.amount_yuan ?? 0) > 0), (a, b) => b.amount_yuan! - a.amount_yuan!),
     speed: base ? pick(xs.filter((r) => r.speed_pct !== null), (a, b) => b.speed_pct! - a.speed_pct!) : null,
   });
   const boards = {} as Record<RankBoard, RankLists>;
@@ -677,13 +677,16 @@ const linesWaiting = (st: State, day: LadderDay): boolean => {
 };
 const tagsBy = (day: LadderDay) => new Map(day.levels.flatMap((lv) => lv.stocks.map((s) => [s.code, s.tags] as const)));
 
-/** 这一次一条涨停原因都没有、同一天之前取到过:先用之前的,新涨停的票等下一次 */
+/**
+ * 这一次一条涨停原因都没有、同一天之前取到过:先用之前的,新涨停的票等下一次。之前取到的盖不住一半就不用,照「还没写」办:
+ * 2026-12-31 09:25 同花顺只带出两只(昨天就有的),第一批 09:41 才写,这十五分钟里 18 只涨停都按这两只的原因分题材,还说是「没取到」
+ */
 function withKnownTags(day: LadderDay, was: LadderDay | null): LadderDay {
   if (day.reasonOk || was?.date !== day.date) return day;
   const known = new Map(was.levels.flatMap((lv) => lv.stocks.flatMap((s) => (s.tags.length ? [[s.code, s.tags] as const] : []))));
   const levels = day.levels.map((lv) => ({ ...lv, stocks: lv.stocks.map((s) => ({ ...s, tags: s.tags.length ? s.tags : known.get(s.code) ?? [] })) }));
   const covered = levels.reduce((n, lv) => n + lv.stocks.filter((s) => s.tags.length).length, 0);
-  return covered ? { ...day, levels, covered, reasonOk: true, note: "涨停原因这次没取到，先用之前取到的" } : day;
+  return covered && covered * 2 >= day.total ? { ...day, levels, covered, reasonOk: true, note: "涨停原因这次没取到，先用之前取到的" } : day;
 }
 /** 同花顺列出了涨停、一条原因都还没写(取数层的说明里写着「原因覆盖 0/14 只」);别的都是没取到 */
 const REASON_UNWRITTEN = /原因覆盖 0\/\d+ 只/;

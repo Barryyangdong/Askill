@@ -3,7 +3,7 @@
  * 和个股抽屉、个股页的分时（stock_dossier.ts 的 stock_minute）走的是这同一条链：同样的先后、同样的冷却、同样的成败记录（source_fallback.ts）。
  *
  * - 一样一样地候补：腾讯一次把要的几样取了，缺哪样再问东财要哪样；冷却中的源跳过（冷却按「源 + 接口」算，不按代码）。
- * - 源站回得好好的、只是没有这只 / 这一天的（代码不对、停牌、北交所没有分钟主力资金；取数层报 DataNotAvailable）：照样问下一家，
+ * - 源站回得好好的、只是没有这只 / 这一天的（代码不对、停牌、北交所没有分钟主力资金，或开盘前还没发布；取数层报 DataNotAvailable / NotYetPublished）：照样问下一家，
  *   但不算源坏了 —— 只记成「还没有」，不算失败、不进冷却，免得点开一只停牌股就让所有票、所有题材都绕开腾讯。
  * - 演练关掉的来源（source_drill.ts）和冷却中的一样跳过，原因写演练。
  * - 一批代码一次问（个股分时后台推送一轮几十只）：每批最多 SERIES_CODES_MAX 只；成败按「这一步、这一样」记一次，有一只取到就算源可用。
@@ -57,7 +57,7 @@ const STEPS: readonly Step[] = [
   { source: "em_push2", endpoint: "em_board_series", code: (it) => it.em, skip: (it) => it.emWhy ?? "没有对应的东财板块" },
 ];
 
-const NO_DATA = /^DataNotAvailable:\s*/;
+const NO_DATA = /^(?:DataNotAvailable|NotYetPublished):\s*/;
 const failed = (env: unknown) => !env || typeof env !== "object" || (env as { status?: unknown }).status === "failed";
 const resultOf = (env: unknown): SeriesResult | null => {
   const r = (env as { extra?: { result?: unknown } } | null)?.extra?.result;

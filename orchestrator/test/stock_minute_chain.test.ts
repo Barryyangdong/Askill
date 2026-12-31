@@ -164,6 +164,8 @@ test("源站回得好好的、只是没有这只的分时：照样问东财，�
     // 两家都说没有：写明，不当成源站坏了
     const none = await view(ctx, "600000", fakeFetch([], "DataNotAvailable: 分时是空的", "DataNotAvailable: 分时是空的"));
     assert.equal(none.gaps[0], "分时没取到（腾讯：分时是空的；东财 push2：分时是空的）");
+    const early = await view(ctx, "600000", fakeFetch([], "NotYetPublished: 09:30 开盘后才有今天的分时", "DataNotAvailable: 分时是空的"));
+    assert.equal(early.gaps[0], "分时没取到（腾讯：09:30 开盘后才有今天的分时；东财 push2：分时是空的）", "还没发布的也不当成源站坏了");
     assert.equal(cooling(ctx.dataRoot, "tencent", "minute"), null);
     assert.equal(cooling(ctx.dataRoot, "em_push2", "minute"), null);
   } finally { clean(ctx); }

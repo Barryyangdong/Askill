@@ -175,6 +175,9 @@ test("综合排名：只算当天有价的票；分板块按号段；成交额�
   assert.deepEqual(r.boards.main.gainers.map((x) => x.code), ["600001", "000002"]);
   assert.deepEqual(r.boards.star.amount, [], "成交额缺的不进成交额榜");
   assert.equal(r.boards.all.speed, null);
+  // 2026-12-31 线上 09:18：撮合前谁都没成交，全是 0，「成交活跃」就按代码列出平安银行、万科，写着 0.00 亿
+  const early = rankLists([mq("sz000001", 1, 10, 0), mq("sz000002", 2, 10, 0)], DAY, null, 3);
+  assert.deepEqual([early.boards.all.amount, early.boards.all.gainers.map((x) => x.code)], [[], ["000002", "000001"]], "还没成交的不进成交额榜，涨跌幅照排");
   const withBase = rankLists(quotes, DAY, new Map([["sh600001", 9.8], ["sz000002", 10.5], ["bj920005", 0]]), 3);
   assert.deepEqual(withBase.boards.all.speed!.map((x) => [x.code, x.speed_pct]), [["600001", 2.04], ["000002", -4.76]], "基准缺或为 0 的不进涨速榜");
 });
@@ -557,6 +560,22 @@ test("开盘头十分钟同花顺还没写涨停原因：今天的板数照给�
     assert.deepEqual(c.themes.data!.themes.map((x) => [x.tag, x.limit_up]), b.themes.data!.themes.map((x) => [x.tag, x.limit_up]), "之前取到的原因还在");
     assert.match(c.themes.data!.reason_note, /这次没取到，先用之前取到的/);
     assert.ok(boardsOf(boardLadders(ctx).today)!.some(([code]) => code === "600099"), "新涨停的票照样有板数");
+  } finally { clean(ctx); }
+});
+
+test("09:25 只带出一两只的原因、之后十几分钟一条都没有：不拿这一两只给所有涨停分题材，先按板数排、写明还没写", async () => {
+  const ctx = tmpCtx();
+  const early: LadderLevelIn[] = [{ boards: 3, stocks: [stock("600003", 3, "092500", ["网络安全"])] }, { boards: 1, stocks: [stock("600004", 1, "092500", [])] }];
+  let hot = false;
+  const w = world({ cn_shortline_board_ladder: (r: { args?: Record<string, unknown> }) => (r.args!.date !== DAY ? ladderEnv(String(r.args!.date), PREV_LEVELS, true)
+    : hot ? noReasons(ladderEnv(DAY, LEVELS, false), `来源：同花顺涨停揭秘 ${DAY}；原因覆盖 0/5 只；按封板时间核对是这一天的`) : ladderEnv(DAY, early, false)) });
+  try {
+    const step = async (hms: string) => { await shortlineWatchBoardAct(ctx, { action: "poll" }, signal, w.deps(sh(hms))); await settleWatchBoard(ctx); return shortlineWatchBoard(ctx, false, signal, w.deps(sh(hms))); };
+    assert.deepEqual((await step("09:25:40")).themes.data!.themes.map((c) => c.tag), ["网络安全"]);
+    hot = true;
+    const v = (await step("09:33:00")).themes.data!;
+    assert.deepEqual([v.total_limit_up, v.reason_covered, v.themes, v.by_boards!.map((c) => c.tag)], [5, 0, [], ["3 板", "2 板", "首板"]]);
+    assert.match(v.no_reason!, /还没写今天的涨停原因/);
   } finally { clean(ctx); }
 });
 

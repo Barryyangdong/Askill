@@ -82,7 +82,7 @@ export function memberRanks(members: readonly MemberRow[], n = 10): { gainers: M
   return {
     gainers: [...priced].sort((a, b) => b.pct! - a.pct!).slice(0, n),
     losers: [...priced].sort((a, b) => a.pct! - b.pct!).slice(0, n),
-    amount: members.filter(m => m.amount_yuan != null).sort((a, b) => b.amount_yuan! - a.amount_yuan!).slice(0, n),
+    amount: members.filter(m => (m.amount_yuan ?? 0) > 0).sort((a, b) => b.amount_yuan! - a.amount_yuan!).slice(0, n),
   };
 }
 
@@ -112,7 +112,7 @@ export function LinkedRanks({ board }: { board: WatchBoard }) {
         <div className="watch-ranks" role="group" aria-label={`综合排名 · ${focus.label}成分股`}>
           {lists.map(l => <section key={l.key} className="watch-rank-list" aria-label={l.title}>
             <header><span className="text-caption font-semibold text-1">{l.title}</span></header>
-            {!r[l.key].length ? <p className="px-3 py-2 text-caption text-3">成分股还没有报价。</p>
+            {!r[l.key].length ? <p className="px-3 py-2 text-caption text-3">{l.key === "amount" && r.gainers.length ? "还没有成交。" : "成分股还没有报价。"}</p>
               : <ol>{r[l.key].map((m, i) => <li key={m.code}><span className="watch-rank-no num">{i + 1}</span><StockLink code={m.code} name={m.name} className="watch-rank-name" />
                   <span className="watch-rank-value">{l.value(m)}</span><span className="watch-rank-sub num text-3">{m.price == null ? "—" : m.price.toFixed(2)}</span></li>)}</ol>}
           </section>)}

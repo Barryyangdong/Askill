@@ -74,7 +74,8 @@ export function MarketDeck({ data, items = [] }: { data: WatchData; items?: read
   const flow = themes?.flow?.data;
   const cash = flow ? [...flow.net_in.slice(0, 3), ...flow.net_out.slice(0, 3)] : [];
   const netPeak = maxAbs(cash.map(row => row.net_yuan));
-  const limits = reasonRows(board?.themes.data, 6);
+  const pool = board?.themes.data, limits = reasonRows(pool, 6);
+  const unwritten = pool && !pool.lite && !pool.settled ? pool.total_limit_up - pool.reason_covered : 0;
   const ladder = data.poll.data?.ladder;
   const session = ladderSession(data.poll.data);
   const feedback = ladder && session ? ladder.rows.filter(row => hasLadderChange(row, session)).sort(pctDesc) : [];
@@ -137,12 +138,13 @@ export function MarketDeck({ data, items = [] }: { data: WatchData; items?: read
         <Quote row={r} /><span className="wd-tail" title={sectorName(r.sector)}>{sectorName(r.sector) || r.code}</span>
       </div>)}
     </Tile>}
-    {!!limits.length && <Tile title="涨停归因" icon={Flame} to={target("themes")} detail={<span title={board?.themes.data?.reason_note || "统计当前涨停池内的归因样本，个股可重复归因。"}>涨停池 · 家数 / 最高板</span>} stale={board?.themes.stale}>
+    {!!limits.length && <Tile title="涨停归因" icon={Flame} to={target("themes")} detail={<span title={pool?.reason_note || "统计当前涨停池内的归因样本，个股可重复归因。"}>涨停池 · 家数 / 最高板</span>} stale={board?.themes.stale}>
       {limits.map(r => <div className="wd-line" key={r.tag}>
         <button className="wd-name" type="button" {...topic(r.tag)} >{r.tag}</button>
         <Meter value={r.limit_up} max={maxAbs(limits.map(t => t.limit_up))} color="hsl(var(--warn))" />
         <b>{r.limit_up}</b><span className="wd-level">{r.highest ? r.highest + "板" : "—"}</span>
       </div>)}
+      {limits.length < 6 && unwritten > 0 && <p className="wd-note">另有 {unwritten} 只还没写涨停原因</p>}
     </Tile>}
     {!!secondary.length && <Tile title="题材强度" icon={Activity} to={target("allThemes")} detail="涨幅 / 涨停家数" stale={themes?.themes?.stale}>
       {secondary.map(r => <div className="wd-line" key={r.code}>
