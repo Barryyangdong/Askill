@@ -6,7 +6,9 @@ import { ledgerQuery } from "@/lib/query/personal";
 import { useDraft } from "@/lib/useDraft";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { beijingDay } from "@/lib/homeTasks";
-import { addWeekdays, debateRule, ruleText, OBS_MODES, type ObsMode } from "@/lib/observationForm";
+import { debateRule, ruleText, OBS_MODES, type ObsMode } from "@/lib/observationForm";
+import { observationDueDay } from "@/lib/observationCalendar";
+import { marketOfSymbol } from "@/lib/marketSymbol";
 import { verdictLabel } from "@/lib/verdicts";
 import type { VerdictWatch } from "@/lib/debateModel";
 import { fieldClass } from "../ui/Field";
@@ -33,7 +35,7 @@ export function DebateObservation({symbol,session,point,watch,open,initial}:{sym
   const [error,setError]=useState("");
   const writing=useRef(false);
   const [statement,setStatement]=useDraft(`debate-observation:${symbol}:${session}:${point}`,initial);
-  const [due,setDue]=useState(()=>addWeekdays(beijingDay(),1));
+  const [due,setDue]=useState(()=>observationDueDay(beijingDay(),marketOfSymbol(symbol),1)??"");
   const [metric,setMetric]=useState(watch.metric);
   const [threshold,setThreshold]=useState(watch.threshold);
   const [side,setSide]=useState(watch.favors);
@@ -67,7 +69,7 @@ export function DebateObservation({symbol,session,point,watch,open,initial}:{sym
         <label>条件满足时<select className={control} value={side} onChange={e=>setSide(e.target.value as VerdictWatch["favors"])}>
           {["neutral","pro","con"].map(s=><option key={s} value={s}>{favorLabel(s)}</option>)}
         </select></label>
-        <label>复核日 · 默认下一个工作日<input required type="date" min={beijingDay()} value={due} className={control} onChange={e=>setDue(e.target.value)}/></label>
+        <label>复核日 · 默认下一个交易日<input required type="date" min={beijingDay()} value={due} className={control} onChange={e=>setDue(e.target.value)}/></label>
         {rule?<label>盘中帮你盯 · {ruleText(rule)}<select className={control} value={mode} onChange={e=>setMode(e.target.value as ObsMode|"text")}>
           <option value="text">不用，只记下来</option>{Object.entries(OBS_MODES).map(([v,l])=><option key={v} value={v}>{l}</option>)}
         </select></label>:<p>这一条盘中没法自动盯，先记下来，到日子自己回来看。</p>}

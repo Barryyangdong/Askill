@@ -8,6 +8,7 @@
  * 后台常备定稿前核对输入(shortline/day_inputs.ts):窗口里的快讯、当天涨停池与题材归因、词表用的题材名单、全市场报价的名字都没变就不重算。
  */
 import { fetchEndpoint, ServiceError, type ServiceContext } from "../../service.ts";
+import { isCnTradingDay, nearTradingDay } from "../cn_trading_days.ts";
 import { cachedCalendar } from "../shortline/calendar_cache.ts";
 import { dayValue, registerDayValue } from "../shortline/day_inputs.ts";
 import { clockOf, fetchTodayCalendar } from "../shortline/intraday.ts";
@@ -19,21 +20,16 @@ export type { NewsReview, ThemePairing } from "../contract/news.ts";
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const shift = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
-export function prevWeekday(day: string): string {
-  let d = shift(day, -1);
-  while ([0, 6].includes(new Date(`${d}T00:00:00Z`).getUTCDay())) d = shift(d, -1);
-  return d;
-}
 
 /**
  * 上一个交易日:长假、调休按交易日历数,按工作日数会把窗口从假期中间切开、漏掉收盘那晚的消息。
- * 日历只列近一个月;更早的日子不在里面,退回上一个工作日。known=false = 日历这次没取到,结果是估的。
+ * 日历只列近一个月;更早的日子、日历这次没取到,都按交易所公布的年度休市安排数。known=false = 那一年的安排也没有,结果是按工作日估的。
  */
 export async function prevTradingDay(ctx: ServiceContext, day: string, signal: AbortSignal, now = new Date()): Promise<{ prev: string; known: boolean }> {
   const { day: today, hm } = clockOf(now), root = ctx.dataRoot;
   if (!cachedCalendar(root, today, hm)) await fetchTodayCalendar(ctx, today, fetchEndpoint, signal);
   const dates = cachedCalendar(root, today, hm)?.tradingDates ?? [];
-  return { prev: dates.filter((d) => d < day).at(-1) ?? prevWeekday(day), known: dates.length > 0 };
+  return { prev: dates.filter((d) => d < day).at(-1) ?? nearTradingDay(day, -1), known: dates.length > 0 || isCnTradingDay(day) !== null };
 }
 
 const tsOf = (t: string) => Date.parse(`${t.slice(0, 10)}T${t.slice(11, 19)}+08:00`);

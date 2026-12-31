@@ -163,11 +163,17 @@ export async function identify(browser:BrowserContext,id:string,interactive:bool
 /** 官网榜单上能确认的全部交易日（升序）。前后相邻的两个就是官方口径的上一交易日，节假日也不会算错。 */
 export function officialDates(text:string,update:string,labels:string[]) {
   const range=text.match(/比赛时间\s*[：:]\s*(\d{4}-\d\d-\d\d)[\s\S]{0,30}?至\s*(\d{4}-\d\d-\d\d)/);
-  if(!range || range[1].slice(0,4)!==range[2].slice(0,4)) throw new Error("无法确认比赛所在年份。");
+  if(!range) throw new Error("无法确认比赛所在年份。");
+  // 日期条上只有月日。比赛跨年(12 月开赛、次年 2 月结束)时,落在比赛时间里、又不晚于今天的那一年才是它;两年都对得上(比赛超过一年)就不猜
+  const years:string[]=[];
+  for(let y=Number(range[1].slice(0,4));y<=Number(range[2].slice(0,4));y++)years.push(String(y));
   const today=new Date(Date.now()+8*3600_000).toISOString().slice(0,10);
   const current=update.match(/(\d\d-\d\d)更新/)?.[1];
-  return [...new Set([...labels,...(current?[current]:[])].filter(md=>/^\d\d-\d\d$/.test(md)).map(md=>range[1].slice(0,5)+md))]
-    .filter(d=>{const day=new Date(d+"T00:00:00Z");return d>=range[1] && d<=range[2] && d<=today && Number.isFinite(+day) &&
+  return [...new Set([...labels,...(current?[current]:[])].filter(md=>/^\d\d-\d\d$/.test(md)))].flatMap(md=>{
+    const fit=years.map(y=>`${y}-${md}`).filter(d=>d>=range[1] && d<=range[2] && d<=today);
+    if(fit.length>1) throw new Error("比赛时间超过一年，日期条上的 "+md+" 分不清是哪一年。");
+    return fit;
+  }).filter(d=>{const day=new Date(d+"T00:00:00Z");return Number.isFinite(+day) &&
       day.toISOString().startsWith(d) && ![0,6].includes(day.getUTCDay());}).sort();
 }
 /** firstCount：本地还没有这场的快照时读最近几天。参赛账号首次连接读 2 天，打开就能看前一日分组和持仓进出。 */

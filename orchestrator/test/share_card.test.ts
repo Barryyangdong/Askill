@@ -225,6 +225,19 @@ test("拒绝:编号不合法、没有这次研究、报告没通过最终校验 
   } finally { broken.done(); }
 });
 
+test("一致预期取研究时定的那个财年:1 月做的研究,2026 年报还没出,卡片上还是 FY2026", async () => {
+  const r = fakeRun({ manifest: { finished_at: "2027-01-05T10:00:00+08:00" } });
+  try {
+    fs.writeFileSync(path.join(r.dir, "fetch", "fetch_estimates.json"), JSON.stringify({ extra: { current_fy: "FY2026" } }));
+    const eps = async () => (await shareCard(r.ctx, { run_id: "r1" })).facts.find((x) => x.field === "eps_consensus_mean");
+    const got = await eps();
+    assert.deepEqual([got?.period, got?.values[0]?.value, got?.analysts], ["FY2026", 28.81, 29]);
+    // 没有这份取数记录的照旧按完成那天的年份
+    fs.rmSync(path.join(r.dir, "fetch", "fetch_estimates.json"));
+    assert.equal((await eps())?.period, "FY2027");
+  } finally { r.done(); }
+});
+
 test("pickFacts 单独:机构数只认展示出来的那几个来源", () => {
   const { facts } = pickFacts([
     { id: "a", field: "eps_consensus_mean", value: 1, unit: "元/股", period: "FY2026", source: "ths" },

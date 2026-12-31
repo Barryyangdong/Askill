@@ -582,6 +582,14 @@ def parse_symbol_or_exit(symbol: str, script: str, out_dir: Optional[str] = None
         raise SystemExit(3)  # finish 已 exit,此行仅作类型安全
 
 
+def em_report_fy(body: dict) -> int:
+    """东财研报列表里「今年 / 明年 / 后年」的每股收益预测,从哪一年算起。
+    东财按它此刻的年份(返回里的 currentYear)重新对过位,不是研报发布那年:2026 年去取宁德时代 2025-10 发布的几篇,
+    「今年」给的是 2026 年的预测,后年是空的。按发布年份标的话,一跨年,上一年发布的整批都错一年。"""
+    year = str(body.get("currentYear") or "")
+    return int(year) if year.isdigit() else datetime.now(TZ_SH).year
+
+
 def to_float(v: Any) -> Optional[float]:
     """转成数;没有、转不了、不是有限数(pandas 的空格子是 NaN)都是 None = 没取到。"""
     try:

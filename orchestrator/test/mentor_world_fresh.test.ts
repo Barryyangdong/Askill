@@ -21,6 +21,14 @@ test("周五收盘后写的：周六、周日、周一早上 09:25 前都算新"
   assert.equal(stillFresh(e, at("2026-12-21T09:30:00")), false);
 });
 
+test("节前收盘写的：工作日休市那天（元旦是周五）整天都算新，到节后头一个交易日 09:25 才不算", () => {
+  const e = close("2026-12-31", "2026-12-31T17:20:00");
+  for (const now of ["2027-01-01T09:30:00", "2027-01-01T15:00:00", "2027-01-03T20:00:00", "2027-01-04T09:24:00"]) assert.equal(stillFresh(e, at(now)), true, now);
+  assert.equal(stillFresh(e, at("2027-01-04T09:25:00")), false);
+  // 放假当天重写的那份（写的还是节前收盘）也一样，不会每隔 15 分钟再写一遍
+  assert.equal(stillFresh(close("2026-12-31", "2027-01-01T09:40:00"), at("2027-01-01T11:00:00")), true);
+});
+
 test("盘中写的：15 分钟内算新，过了就不算；「收盘」开头的槽位才按收盘算", () => {
   const e = { date: "2026-12-16", slot: "盘中 10:00", generatedAt: at("2026-12-16T10:00:00").toISOString() };
   assert.equal(stillFresh(e, at("2026-12-16T10:14:59")), true);

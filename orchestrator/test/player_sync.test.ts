@@ -62,6 +62,10 @@ test("只接受官方赛事，按官网已显示的日期补采，互斥任务�
   // 参赛账号首次连接读最近两天；官网日期条给出上一交易日，01-04 是周六不算
   assert.deepEqual(contestDates(range,"01-07更新",["01-03","01-04","01-06"],"",undefined,2),["2025-01-06","2025-01-07"]);
   assert.deepEqual(officialDates(range,"01-07更新",["01-03","01-04","01-06"]),["2025-01-03","2025-01-06","2025-01-07"]);
+  // 跨年的比赛:日期条只写月日,落在比赛时间里的那一年才是它。还没到的日子不算
+  assert.deepEqual(officialDates("比赛时间：2025-11-10 至 2026-02-27","01-06更新",["12-30","12-31","01-05"]),["2025-12-30","2025-12-31","2026-01-05","2026-01-06"]);
+  assert.throws(()=>officialDates("比赛时间：2025-01-02 至 2026-02-27","01-06更新",[]),/分不清是哪一年/);
+  assert.throws(()=>officialDates("页面没写比赛时间","01-06更新",[]),/无法确认比赛所在年份/);
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),"askill-sync-lock-"));
   const ctx={repoRoot:dir,dataRoot:dir,python:"",node:process.execPath};
   try {

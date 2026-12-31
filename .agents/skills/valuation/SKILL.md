@@ -22,7 +22,7 @@ description: 成长股估值口径手册(A 股为主,US/HK 通用):扣非×4 年
 | 前瞻 PE | 现价 ÷ 一致预期 EPS(FY T 均值)→ `forward_pe(price, eps_forecast)` | 分析师已处理季节性;与扣非×4 对照看"市场在为哪一年定价" | 依赖一致预期质量(机构数 ≥ 3;见 §3) |
 | TTM PE + 历史分位 | 总市值 ÷ 近 4 季净利和 → `pe_ttm_from_parts(...)`,并与数据源 pe_ttm 交叉;分位 `percentile_rank(history={"history_csv": {"raw_ref": <PE 历史 raw 文件>, "column": "peTTM", "where": {"tradestatus": "1"}, "date_column": "date"}}, current=pe_ttm)`(CLI 序列输入形式见 calc/SPEC.md §3;不是把 history_csv / where 当顶层参数) | 历史位置参考;分位 < 20 个有效样本 → not_meaningful | 对快速成长股**滞后偏高**(把利润低的旧季度算进去);只作参考列,不作主判 |
 
-T 的定义:T = 当前财年(Asia/Shanghai 当日所在年)。
+T 的定义:T = 第一个还没出年报的财年(`fetch_estimates.extra.current_fy`),不是自然年:1–4 月年报出来以前,T 还是上一年。
 
 ## 2. 分母:可持续增速(主用前瞻 CAGR,强制交叉验证)
 

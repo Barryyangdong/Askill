@@ -120,7 +120,17 @@ test('日历：某一天的公司事件和到期待办分开，逾期的并进�
  assert.deepEqual(a.tasks.map(e=>e.title),['补交易日志','复核判据']);
  const h=G.dayAgenda(events,overdue,'2026-10-13',new Set(['000001']),true);
  assert.deepEqual(h.company.map(e=>e.title),['三季报']);
- assert.equal(G.nextWeekday('2026-10-09'),'2026-10-12','周五的下一个工作日是周一');
+});
+
+test('下一个时点：收盘后、休市时给下一个交易日，节假日跳过；那一年的安排还没公布才写明是估的',()=>{
+ const note=(stage:string,day:string)=>G.nextMoment(stage,day,'15:30:00').note;
+ assert.equal(note('closed','2026-10-09'),'10月12日 周一 · 3 天后');
+ assert.equal(note('closed','2026-12-29'),'12月30日 周三 · 明天');
+ assert.equal(note('closed','2026-12-31'),'1月4日 周一 · 4 天后','元旦是周五，工作日也休市');
+ assert.equal(note('rest','2027-01-01'),'1月4日 周一 · 3 天后');
+ assert.equal(note('closed','2027-12-31'),'1月3日 周一 · 3 天后 · 按工作日估计');
+ assert.deepEqual(G.nextMoment('pre','2026-12-31','08:30:00'),{at:'09:15',what:'开盘集合竞价',note:'今天 12-31'});
+ assert.equal(G.nextMoment('live','2026-12-31','13:05:00').at,'15:00');
 });
 
 const props=(stage:string,extra:any={})=>({stage,v:V,r:R,hide:false,hero:G.glanceHero({stage:stage as any,v:V,r:R,gate,gateDay:'2026-10-09'}),

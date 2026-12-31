@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from typing import Any, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from common import EM_PUSH2_HOSTS, EM_PUSH2HIS_HOSTS, TZ_SH, UA, em_secid, norm_ticker  # noqa: E402
+from common import EM_PUSH2_HOSTS, EM_PUSH2HIS_HOSTS, TZ_SH, UA, em_report_fy, em_secid, norm_ticker  # noqa: E402
 from sources._http import em, em_json, last_raw_ref, urlopen_bytes  # noqa: E402
 
 
@@ -91,7 +91,7 @@ def eastmoney_reports(code: str, max_pages: int = 3) -> list[dict]:
         if not rows:
             break
         ref = last_raw_ref()
-        out.extend({**r, "_raw": ref} for r in rows)
+        out.extend({**r, "_raw": ref, "_fy": em_report_fy(d)} for r in rows)
         if page >= (d.get("TotalPage", 1) or 1):
             break
         if page == max_pages:

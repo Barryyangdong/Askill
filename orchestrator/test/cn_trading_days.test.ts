@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CN_CLOSED, cnTradingDaysBetween, isCnTradingDay } from "../src/finance/cn_trading_days.ts";
+import { CN_CLOSED, cnTradingDaysBetween, isCnTradingDay, likelyTradingDay, nearTradingDay } from "../src/finance/cn_trading_days.ts";
 
 test("周末和长假不算持有天数：周五到下周一是 1 个交易日", () => {
   assert.equal(cnTradingDaysBetween("2026-09-04", "2026-09-04"), 0);
@@ -20,6 +20,17 @@ test("日历没核到的年份、日期不对、先卖后买都不估", () => {
   assert.equal(cnTradingDaysBetween("2026-02-30", "2026-03-02"), null);
   assert.equal(cnTradingDaysBetween("20260904", "2026-09-07"), null);
   assert.equal(isCnTradingDay("2028-01-04"), null);
+});
+
+test("下一个、上一个交易日:跳过节假日;安排没公布的年份按工作日估", () => {
+  assert.equal(nearTradingDay("2026-12-31", 1), "2027-01-04", "元旦是周五,工作日也休市");
+  assert.equal(nearTradingDay("2027-01-01", 1), "2027-01-04");
+  assert.equal(nearTradingDay("2027-01-04", -1), "2026-12-31");
+  assert.equal(nearTradingDay("2027-02-04", 1), "2027-02-15", "春节");
+  assert.equal(nearTradingDay("2026-12-07", -1), "2026-12-04");
+  assert.equal(nearTradingDay("2026-12-04", -1), "2026-12-03");
+  assert.equal(nearTradingDay("2027-12-31", 1), "2028-01-03", "2028 年的安排还没公布:下一个工作日");
+  assert.deepEqual(["2027-01-01", "2027-01-04", "2028-01-01", "2028-01-03"].map(likelyTradingDay), [false, true, false, true]);
 });
 
 test("每年的交易日数和上证指数日线对得上", () => {

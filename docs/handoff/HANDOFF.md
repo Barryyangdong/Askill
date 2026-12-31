@@ -214,6 +214,8 @@
   - 往日不会再变的端点要写 `cache_settles_at`，不然存过一天就作废、下一个打开的人等现取。
   - 页面请求里读按行存的大文件（`shortline/market-alerts/` 这种一天几千行的），先找到要的那几行再解析，别整份 `JSON.parse`：占的内存会逼整个进程停下来回收。
   - 往后看的是哪一段一律用 `mentor_slot.ts` 的 `aheadOf(时点, 日期)`，提示词和页面标题共用，别再写死「明天」。
+  - 「下一个 / 上一个交易日」「那天开不开市」别按周一到周五数：取数的交易日历只有过去一个月，没列到的日子用 `cn_trading_days.ts` 的 `nearTradingDay`、`likelyTradingDay`（要分清「安排还没公布」的用 `isCnTradingDay`）。元旦、清明常常是工作日休市。每年 12 月底交易所公布下一年的安排，在那里补一行。
+  - 财年 T 是一致预期表的第一年，也就是第一个还没出年报的财年（`fetch_estimates.py` 的 `fiscal_t`），不是今天的年份：1–4 月还是上一年。东财研报列表里「今年 / 明年」的预测按它返回的 `currentYear` 数，不是研报发布那年（`common.em_report_fy`）。
   - 把以前写的文字再给模型看，正文先过 `mentor_day_words.ts` 的 `datedWords(文字, 写的那天)`，把「今天」「昨天」换成日期；预案是替第二天写的，不换。
   - 天梯的 `settled` 只说这一场收完了；要「17:00 定稿以后的名单」看 `LadderDay.final`（同 `dossier_days.ts` 的 `finalFrom`）。
   - 要拿日 K 存成定稿、当齐的，先看 `abnormal.ts` 的 `lacksToday`：收盘后个别票当天那根出得晚，取数层（`sources/tx_kline.py`）按报价补，补不上的在信封 `extra.today_bar` 写明。停牌（`halted`）不算缺。

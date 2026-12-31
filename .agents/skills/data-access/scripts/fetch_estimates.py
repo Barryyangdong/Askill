@@ -3,10 +3,10 @@
 
 主源:同花顺 basic.10jqka.com.cn/new/<code>/worth.html(直连 HTML 表,零 key,传输层原始响应落盘):
      年度 / 预测机构数 / 最小值 / 均值 / 最大值。均值 = 一致预期 EPS。
-完整性:每个年度必须 mean / min / max / count 四元组齐全,且必须覆盖 FY T / T+1 / T+2(T = 当前财年,Asia/Shanghai);
+完整性:每个年度必须 mean / min / max / count 四元组齐全,且必须覆盖 FY T / T+1 / T+2(T = 第一个还没出年报的财年,见 fiscal_t);
      任一缺失 → partial 并在 missing 列出;机构数 < 3 → extra.warnings。
 备源:东财 reportapi 研报列表(每篇研报的 predictThisYearEps / NextYear / NextTwoYear)——**不是一致预期**,
-     逐篇单独成证据(record_key = infoCode),聚合交给 calc,状态 partial。
+     逐篇单独成证据(record_key = infoCode),聚合交给 calc,状态 partial。「今年」是哪一年见 common.em_report_fy。
 用法:python fetch_estimates.py --symbol 300308 [--out-dir ...]
 """
 from __future__ import annotations
@@ -17,14 +17,18 @@ from datetime import datetime
 from io import StringIO
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import (TZ_SH, UA, base_parser, em_get, evidence, finish, lib_versions, parse_symbol_or_exit, record_error,
+from common import (TZ_SH, UA, base_parser, em_get, em_report_fy, evidence, finish, lib_versions, parse_symbol_or_exit, record_error,
                     result_skeleton, save_raw, to_float)
 
 SCRIPT = "fetch_estimates"
 
 
-def current_fy() -> int:
-    return datetime.now(TZ_SH).year
+def fiscal_t(years: list[int]) -> int:
+    """T = 第一个还没出年报的财年,就是同花顺预测表的第一年。
+    不能用今天的年份:年报 1–4 月才陆续出,在那以前表还是从上一年列起(2020 年 1、2 月的存档页都是 2019 / 2020 / 2021;
+    平安银行 2023-03-09 出年报,同月的存档页已经从 2023 列起)。按今天的年份算,一跨年就缺 T+2,前瞻增速和 PEG 全算不出来。"""
+    this = datetime.now(TZ_SH).year
+    return min(this, min((y for y in years if y >= this - 1), default=this))
 
 
 def src_ths(digits, market, out_dir, timeout, res):
@@ -72,7 +76,7 @@ def src_ths(digits, market, out_dir, timeout, res):
                 warnings.append(f"{period} 预测机构数 {int(cnt)} < 3,一致预期不可靠")
     if not any(e["field"] == "eps_consensus_mean" for e in res["evidence"]):
         raise ValueError("同花顺表解析后无均值")
-    t = current_fy()
+    t = fiscal_t(years)
     for y in (t, t + 1, t + 2):
         if y not in years:
             res["missing"].append({"field": "eps_consensus_*", "period": f"FY{y}", "reason": "年度缺失,前瞻 CAGR 需 FY T 与 T+2"})
@@ -91,17 +95,17 @@ def src_em_reports(digits, market, out_dir, timeout, res, max_reports: int = 20)
                        "pageNo": 1, "fields": "", "qType": 0, "orgCode": "", "code": digits, "rcode": ""},
                timeout=timeout)
     raw = save_raw(out_dir, "eastmoney", "reportapi/report/list", r.content, "json")
-    items = (r.json() or {}).get("data") or []
+    body = r.json() or {}
+    items = body.get("data") or []
     if not items:
         raise ValueError("东财研报列表为空")
+    y0 = em_report_fy(body)
     n = 0
     for it in items:
         pub = str(it.get("publishDate", ""))[:10]
         org = it.get("orgSName", "")
         key = str(it.get("infoCode") or it.get("encodeUrl") or f"{org}-{pub}")
-        try:
-            y0 = int(pub[:4])
-        except ValueError:
+        if not pub[:4].isdigit():
             continue
         for fld, yr in (("predictThisYearEps", y0), ("predictNextYearEps", y0 + 1), ("predictNextTwoYearEps", y0 + 2)):
             v = to_float(it.get(fld))

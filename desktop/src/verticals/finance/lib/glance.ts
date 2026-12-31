@@ -4,7 +4,8 @@
  *
  * 🔴 持仓只在本机比对：持仓代码进不了页面上下文和 AI；隐私模式下只因持仓才出现的条目不列。
  */
-import type { CalendarEvent } from "./calendar.ts";
+import { isCnTradingDay, nearTradingDay } from "../../../../../orchestrator/src/finance/cn_trading_days.ts";
+import { dayLabel, type CalendarEvent } from "./calendar.ts";
 import type { DeskItem } from "../../../../../orchestrator/src/finance/contract/news.ts";
 import type { GateData, IntradayResult, LiveNameKind, LiveNames, WatchAlert, WatchView } from "../shortline/watchTypes.ts";
 import { nowReading } from "../shortline/todayReadings.ts";
@@ -283,11 +284,14 @@ export function mineStream(input: {
 
 // ---------------------------------------------------------------- 日历：今天 / 下一个交易日
 
-/** 下一个工作日（拿不到交易日历时的估计；节假日以明日验证给的下一场为准） */
-export function nextWeekday(day: string): string {
-  let t = Date.parse(`${day}T00:00:00Z`);
-  do t += 86400_000; while ([0, 6].includes(new Date(t).getUTCDay()));
-  return new Date(t).toISOString().slice(0, 10);
+/** 下一个要盯的时点：按交易阶段给；收盘后、休市时是下一个交易日的开盘竞价（按交易所公布的休市安排数，那一年还没公布的写明是估的） */
+export function nextMoment(stage: string | null, date: string, clock: string): { at: string; what: string; note: string } {
+  const hm = clock.slice(0, 5);
+  if (stage === "pre") return { at: "09:15", what: "开盘集合竞价", note: `今天 ${date.slice(5)}` };
+  if (stage === "auction") return { at: "09:30", what: "连续竞价开盘", note: `今天 ${date.slice(5)}` };
+  if (stage === "live") return hm < "11:30" ? { at: "11:30", what: "上午收盘", note: "下午 13:00 开盘" } : { at: "15:00", what: "收盘", note: "收盘后看复盘" };
+  const next = nearTradingDay(date, 1), { main, rel } = dayLabel(next, date);
+  return { at: "09:15", what: "开盘集合竞价", note: `${main} · ${rel}${isCnTradingDay(next) === null ? " · 按工作日估计" : ""}` };
 }
 
 const TASK_KINDS = new Set(["criterion", "review", "action"]);

@@ -1,14 +1,9 @@
-import { isCnTradingDay } from "./cn_trading_days.ts";
+import { nearTradingDay } from "./cn_trading_days.ts";
 
 /** 从 day 起往前(负)、往后(正)数几个交易日;日历没核到的年份按工作日数 */
 function tradingDayFrom(day: string, n: number): string {
-  let at = Date.parse(day + "T00:00:00Z"), left = Math.abs(n);
-  while (left > 0) {
-    at += Math.sign(n) * 86_400_000;
-    const d = new Date(at), week = d.getUTCDay();
-    if (isCnTradingDay(d.toISOString().slice(0, 10)) ?? (week !== 0 && week !== 6)) left--;
-  }
-  return new Date(at).toISOString().slice(0, 10);
+  for (let left = Math.abs(n); left > 0; left--) day = nearTradingDay(day, n > 0 ? 1 : -1);
+  return day;
 }
 // 「昨日涨停」这类是读数的名字,每天都有一份,不换。「说明天融信」「目前天梯」「如今天融信」只是字挨在一起,不是在说日子
 const DAY_WORDS = /(?<![当之以目盘年眼])前[天日](?![天梯融线])|昨[天日](?!的?(?:涨停|连板|首板|最高|强势|高标|炸板|跌停))|昨[儿晚]|(?<!如)今[天日](?![融梯线]|国际)|今[儿早晚]|(?<![说表证声])明[天日](?![融梯线])|明[儿早晚]|下周[一二三四五]/g;

@@ -67,7 +67,7 @@
 - 扣非×4 PE 的分子用腾讯 `total_market_cap`(亿元)或东财(元),分母用 `quarterize(net_profit_deducted_cum, unit=元, money=true)` → `latest_quarter(…, unit=元, money=true)`;**财务金额序列一律传 money=true**(非金额序列如 EPS 元/股 用 money=false);单位由函数归一,调用方不得自行换算。
 - TTM 序列同理:`ttm_sum / ttm_yoy / qoq(…, unit=元, money=true)`。
 - TTM 同比主用 `net_profit_parent_cum`(归母,与一致预期 EPS 同口径);扣非口径并列作交叉。
-- 前瞻 CAGR:`eps_t` = FY T 一致预期均值,`eps_t_plus_n` = FY T+2 均值,`years=2`;T = 当前财年(Asia/Shanghai)。
+- 前瞻 CAGR:`eps_t` = FY T 一致预期均值,`eps_t_plus_n` = FY T+2 均值,`years=2`;T = 第一个还没出年报的财年(`fetch_estimates.extra.current_fy`)。
 - 分位:`percentile_rank(history={"history_csv": {raw_ref: baostock CSV, column: peTTM, where: {tradestatus: "1"}, date_column: date}}, current = pe_ttm)`。
 - 港美股(0.5.0):财务只用按公告日筛过的累计值(`global_financials_pit` 的 `*_cum`),TTM 用 `ttm_from_ytd`、同比用 `ttm_yoy_from_ytd`(money=true,unit 照抄证据);不算扣非×4 PE 与单季环比。一致预期只有 FY T 与 T+1:前瞻 CAGR `years=1`,分歧度看 T+1。币种不同(如港股股价港元、财报人民币)时 `forward_pe` / `pe_ttm_from_parts` 带汇率,汇率与单位照抄 `fx_rates` 证据。分位用百度估值历史:`history_csv: {raw_ref: baidu_pe_history_3y 的 CSV, column: pe_ttm, where: {}, date_column: date}`,`current = pe_ttm_latest`。
 - 判读阈值默认 10 个百分点,可配置;"锚"只用于消化年数,本产品不输出价格锚(红线)。

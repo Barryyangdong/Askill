@@ -23,7 +23,8 @@ import { StockLink } from "@/components/StockLink";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { backend } from "@/lib/backend";
 import { KIND_META, type CalendarEvent, type CalendarResult } from "@/lib/calendar";
-import { GLANCE_STAGE_TEXT, dayAgenda, isTask, glanceHero, glanceStage, mineStream, nextWeekday, type GlanceHero, type GlanceStage, type HeroCell, type MineFiling, type MineRow } from "@/lib/glance";
+import { nearTradingDay } from "../../../../../orchestrator/src/finance/cn_trading_days.ts";
+import { GLANCE_STAGE_TEXT, dayAgenda, isTask, glanceHero, glanceStage, mineStream, type GlanceHero, type GlanceStage, type HeroCell, type MineFiling, type MineRow } from "@/lib/glance";
 import { formatInboxTime, type InboxItem, type NotifyOverview } from "@/lib/notify";
 import { beijingText, beijingToday } from "../../../core/lib/beijingTime.ts";
 import { notifyKey, publishNotify } from "@/hooks/useNotifyUnread";
@@ -396,7 +397,7 @@ export function Companion() {
   }
 
   const heldOnly = new Set((cal?.symbols ?? []).filter((s) => !s.origin.includes("自选")).map((s) => s.symbol));
-  const nextDay = (verify?.plan.next ?? null) || nextWeekday(stage === "rest" ? (gateDay ?? v.date) : v.date);
+  const nextDay = (verify?.plan.next ?? null) || nearTradingDay(stage === "rest" ? (gateDay ?? v.date) : v.date, 1);
   // 逾期没处理的观察、条件、待办跟着第一张日历卡走（盘前、盘中是「今天」，收盘后、休市是「下一个交易日」）
   const agendaOf = (day: string, title: string): AgendaProps => {
     const items = dayAgenda(cal?.events ?? [], cal?.overdue ?? [], day, heldOnly, hide);

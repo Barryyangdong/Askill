@@ -34,18 +34,6 @@ export const templateOf = (key: string) => RULE_TEMPLATES.find((t) => t.key === 
 /** 自动盯的条件写成人话；提醒和判定依据里也是这一份 */
 export { ruleText } from "../../../../../orchestrator/src/finance/observation_text.ts";
 
-/** 从 day 往后数 n 个工作日（跳过周六周日；节假日不知道，按钮旁边写明可以自己改） */
-export function addWeekdays(day: string, n: number): string {
-  const d = new Date(`${day}T00:00:00Z`);
-  let left = n;
-  while (left > 0) {
-    d.setUTCDate(d.getUTCDate() + 1);
-    const w = d.getUTCDay();
-    if (w !== 0 && w !== 6) left -= 1;
-  }
-  return d.toISOString().slice(0, 10);
-}
-
 /** 只转换单位和边界均明确的包容比较。比例、次数、严格不等式等均留给人工。「是否涨停：涨停」对应盘中触及涨停价。 */
 export function debateRule(metric:string, threshold:string):ObservationRule|null {
   const key=metric.trim();

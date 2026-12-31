@@ -169,9 +169,13 @@ def em_reports(result: list, ctx: dict) -> dict:
     if not result:
         return empty("东财无该标的研报")
     rows = sorted(result, key=lambda r: str(r.get("publishDate", "")), reverse=True)
+    # 写明是哪一年的预测(eps_FY2026=…)。照抄东财的「今年 / 明年」会被读成研报发布那年,见 common.em_report_fy
+    fy = next((r["_fy"] for r in rows if r.get("_fy")), None)
+    eps = {f"eps_FY{fy + i}": k for i, k in enumerate(("predictThisYearEps", "predictNextYearEps", "predictNextTwoYearEps"))} if fy else {}
+    rows = [{**r, **{name: to_float(r.get(k)) for name, k in eps.items()}} for r in rows]
     evs = text_items(ctx, rows, field="research_report_title", title_key="title", date_key="publishDate",
                      key_of=lambda r: str(r.get("infoCode") or r.get("encodeUrl") or f"{r.get('orgSName')}-{str(r.get('publishDate'))[:10]}"), limit=int(ctx["args"].get("limit", 40)),
-                     extra_keys=("orgSName", "emRatingName", "predictThisYearEps", "predictNextYearEps", "predictNextTwoYearEps", "author"))
+                     extra_keys=("orgSName", "emRatingName", *eps, "author"))
     cutoff = (__import__("datetime").datetime.now() - __import__("datetime").timedelta(days=365)).strftime("%Y-%m-%d")
     last_year = [r for r in rows if str(r.get("publishDate", ""))[:10] >= cutoff]
     ratings: dict[str, int] = {}

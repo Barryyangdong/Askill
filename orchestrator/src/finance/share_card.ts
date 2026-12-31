@@ -179,7 +179,10 @@ export async function shareCard(ctx: ServiceContext, query: Record<string, strin
   const stages = stageList.filter((s) => /^[a-z_]{1,40}$/.test(s.stage)).map((s) => runJson(ctx, id, "stages", `${s.stage}.json`));
   const ev = evidenceOf(runJson(ctx, id, "evidence.json"));
   const finished = String(m.finished_at);
-  const fy = currentFy(String(m.market ?? ""), ev.items) ?? `FY${localClock(new Date(finished), "Asia/Shanghai").day.slice(0, 4)}`;
+  const est = runJson(ctx, id, "fetch", "fetch_estimates.json");
+  // A 股照取数时定的那一年(第一个还没出年报的财年,见 fetch_estimates.py 的 fiscal_t):1–4 月做的研究还是上一年,不能用完成那天的年份
+  const cnFy = isObj(est) && isObj(est.extra) && /^FY\d{4}$/.test(String(est.extra.current_fy)) ? String(est.extra.current_fy) : null;
+  const fy = currentFy(String(m.market ?? ""), ev.items) ?? cnFy ?? `FY${localClock(new Date(finished), "Asia/Shanghai").day.slice(0, 4)}`;
   const { facts, missing } = pickFacts(ev.items, fy);
   const conflicts = runJson(ctx, id, "conflicts.json");
   const nConflicts = isObj(conflicts) && Array.isArray(conflicts.id_conflicts) && Array.isArray(conflicts.source_conflicts)
