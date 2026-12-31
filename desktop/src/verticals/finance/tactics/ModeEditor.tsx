@@ -303,7 +303,7 @@ export function ModeEditorForm({ form, indicators, tactics, presets, errors, onF
       <section className="tc-section" aria-label="仓位档位">
         <div className="tc-section-head">
           <h4 className="text-body font-semibold text-1">仓位档位</h4><span className="num text-caption text-3">{form.tiers.length}/{MODE_MAX_TIERS}</span>
-          <span className="text-caption text-3">每天收盘后从上往下判，先满足的一档是明天的仓位上限；仓位按总资产的百分比填</span>
+          <span className="text-caption text-3">每天收盘后从上往下判，先满足的一档是下个交易日的仓位上限；仓位按总资产的百分比填</span>
         </div>
         {form.tiers.map((t, i) => {
           const base = `tiers[${i}]`;

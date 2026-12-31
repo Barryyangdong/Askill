@@ -308,7 +308,7 @@ test("还没写过:四行说清写出来有什么;休市日按钮不可点并说
     const { reviewTiming } = await r.load("/src/verticals/finance/shortline/reviewTiming.ts");
     const empty = r.html(ReviewView, { r: base, onChanged: noop });
     const t = textOf(empty);
-    for (const x of ["情绪 今天处在情绪周期的哪一步", "主线与龙头 今天是哪条线", "资金 成交额放了还是缩了", "明日验证 明天看哪几个读数", "每个数字都对过数据，点得开出处。"]) assert.ok(t.includes(x), x);
+    for (const x of ["情绪 今天处在情绪周期的哪一步", "主线与龙头 今天是哪条线", "资金 成交额放了还是缩了", "明日验证 下个交易日看哪几个读数", "每个数字都对过数据，点得开出处。"]) assert.ok(t.includes(x), x);
     const start = (html: string) => /<button[^>]*>(?:(?!<\/button>).)*让 AI 复盘/.exec(html)![0];
     assert.doesNotMatch(start(empty), /disabled=""/);
 

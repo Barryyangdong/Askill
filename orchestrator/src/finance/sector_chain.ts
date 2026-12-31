@@ -652,6 +652,13 @@ export interface SectorChainDeps {
 const unavailable = (reason: string, notes: string[] = []): SectorChainBody =>
   ({ available: false, reason, date: null, live: false, behind: null, as_of: null, universe: null, source: SECTOR_CHAIN_SOURCE, days: [], chains: [], chain: null, expanded: null, coverage: null, notes });
 
+/** 报价是收盘以后扫的:当天 15:00 起,或扫描那天已经不是这份读数的那天(休市日、第二天盘前) */
+function afterClose(facts: Pick<DayFacts, "date" | "as_of">): boolean {
+  if (!facts.as_of) return false;
+  const at = clockOf(new Date(facts.as_of));
+  return at.day !== facts.date || at.hm >= "15:00";
+}
+
 /**
  * 这一天之前的几个交易日,以交易日历为准:收盘读数缺了哪天,那天就是没有(近几日涨停先空着、接力不列),
  * 不拿更早的一天顶上 —— 不然「上个交易日涨停的」说的其实是好几天前。日历没盖到那么早的,按已有的收盘读数排。
@@ -711,7 +718,7 @@ export async function sectorChainView(ctx: ServiceContext, query: Record<string,
   const recent: RecentDays = { dates: [...prior, day], zt: [...before, ztOf(facts)] };
   if (recent.zt.some((z) => z === null)) notes.push("前几个交易日的涨停记录没读全，「近几日涨停」那一栏先空着");
   if (prior.length > 0 && before.at(-1) === null) notes.push(`${prior.at(-1)} 的收盘读数还没有，上个交易日涨停的今天怎么样先不列`);
-  if (facts.live) notes.push("这是此刻的报价：炸板按「到过涨停价、现在没封住」算；涨停原因、定稿的连板数要等收盘读数");
+  if (facts.live) notes.push(`${afterClose(facts) ? "这是收盘时的报价" : "这是此刻的报价"}：炸板按「到过涨停价、现在没封住」算；涨停原因、定稿的连板数要等收盘读数`);
   if (bare) notes.push(before.at(-1) ? "涨停梯队暂时没取到：连板数按上一个交易日的收盘记录推算，首封时刻先空着" : "涨停梯队暂时没取到，上个交易日的收盘记录也没有：连板数先都按 1 板写，首封时刻先空着");
   if (index.em_boards === 0) notes.push(`${index.date} 的名单缺东财的补充板块，有的环节成分股会比平时少`);
   const body = key ? chainBody(index, key, facts, recent, seg) : null;

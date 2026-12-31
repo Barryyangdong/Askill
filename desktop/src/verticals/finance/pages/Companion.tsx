@@ -5,7 +5,7 @@ import { PersonalStrip } from "@/shortline/personal/PersonalStrip";
  *   竞价：昨日涨停股竞价强弱（09:25 前按此刻竞价报价现算）、昨日涨停分板位反馈、我的票竞价、今天要验证的条件
  *   盘中：一句话 + 核心读数、昨日涨停分板位反馈、和我的票有关、验证条件此刻的读数（暂）
  *   收盘后：收盘摘要、今天的条件对了几条、收盘消息复盘、下一个交易日
- *   休市：上一个交易日的定稿读数、这一周、下一个交易日、没看的提醒
+ *   休市：上一个交易日的定稿读数、近 5 个交易日、下一个交易日、没看的提醒
  * 读数全是盯盘、复盘、提醒、消息台已经算好的那几份，这里只挑出来排；不经过模型，不荐股。
  * 🔴 持仓只在本机比对：不登记进页面上下文；隐私模式下只因持仓才出现的条目不列。
  */
@@ -230,8 +230,8 @@ export function AgendaCard({ title, day, company, tasks, loading, error = false,
 export function WeekCard({ weekly }: { weekly: WeeklyResult | null }) {
   const days = weekly?.days ?? [];
   return (
-    <Card title="这一周" to="/shortline/history" toLabel="历史与统计">
-      {!weekly ? <Quiet>正在读取近 5 个交易日…</Quiet> : !days.length ? <Quiet>近 5 个交易日没有读数。</Quiet> : (
+    <Card title="近 5 个交易日" to="/shortline/history" toLabel="历史与统计">
+      {!weekly ? <Quiet>正在读取…</Quiet> : !days.length ? <Quiet>这几天没有读数。</Quiet> : (
         <table className="w-full text-caption">
           <thead className="text-micro text-3"><tr><th className="py-1 text-left font-normal">日期</th><th className="py-1 text-right font-normal">涨停</th><th className="py-1 text-right font-normal">最高板</th><th className="py-1 text-right font-normal">炸板率</th></tr></thead>
           <tbody>{days.map((d) => (
@@ -424,7 +424,7 @@ export function Companion() {
 }
 
 /**
- * 预取今日速览的公开读数（侧栏入口悬停时调）：今天的消息台、上一个已收盘交易日的「这一周」。
+ * 预取今日速览的公开读数（侧栏入口悬停时调）：今天的消息台、上一个已收盘交易日的「近 5 个交易日」。
  * 不预取盘面轮询（里面带着自选和持仓）、提醒、日历、验证条件这些个人数据。
  */
 export function prefetchCompanion(client: QueryClient): void {
