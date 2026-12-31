@@ -23,3 +23,10 @@ export function datedWords(text: string, day: string): string {
     return show(tradingDayFrom(day, DAY_OFFSET[word[0]!]!), word[1] === "早" ? "早上" : word[1] === "晚" ? "晚上" : "");
   });
 }
+
+/**
+ * 稿子里说盘面的「明天」,第二天不开市时换成 word(nextOpenWord 给的「下周一」「下个交易日」)。提示词里叮嘱过,模型照习惯还会写;
+ * 换个词不用为它重写一遍。「明日验证」是功能的名字,不动。
+ */
+export const openDayWords = (text: string, word: string): string =>
+  word === "明天" ? text : text.replace(/(?<![说表证声])明(?:天(?![融梯线])|日(?!验证))|明早/g, (w) => (w === "明早" ? `${word}早上` : word));

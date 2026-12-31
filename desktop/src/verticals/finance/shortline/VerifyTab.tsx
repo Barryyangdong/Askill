@@ -142,7 +142,7 @@ function LockedPlan({ r, hint }: { r: VerifyResult; hint: string }) {
             <li key={x.id} className="py-1.5">
               <div className="flex flex-wrap items-center gap-1.5 text-body text-1">
                 {x.label}
-                <span className={cn("rounded-xs px-1.5 py-0.5 text-micro font-medium", DIR_TONE[x.direction])}>明天{x.direction_label}</span>
+                <span className={cn("rounded-xs px-1.5 py-0.5 text-micro font-medium", DIR_TONE[x.direction])}>次日{x.direction_label}</span>
                 {x.base_value != null && <span className="num text-micro text-3">今天 {reading(x.base_value, x.kind, x.unit)}</span>}
               </div>
               {x.review_id && <p className="text-micro text-3">来自 AI 日报 · 版本 {x.review_id.slice(-8)}</p>}
@@ -155,7 +155,7 @@ function LockedPlan({ r, hint }: { r: VerifyResult; hint: string }) {
   );
 }
 
-const planHint = `自己写下的，明天才会想回来看对没对。一个读数一条，最多 ${MAX_ITEMS} 条；下一个交易日 09:15 开盘竞价以后就不能再写或改 —— 看过盘再写的判断不算数。`;
+const planHint = `自己写下的，到时候才会想回来看对没对。一个读数一条，最多 ${MAX_ITEMS} 条；下一个交易日 09:15 开盘竞价以后就不能再写或改 —— 看过盘再写的判断不算数。`;
 
 export function PlanEditor({ r, onSaved, primary = false }: { r: VerifyResult; onSaved: () => void; primary?: boolean }) {
   return r.plan?.locked ? <LockedPlan r={r} hint={planHint} /> : <PlanForm key={r.date} r={r} onSaved={onSaved} primary={primary} />;
@@ -218,7 +218,7 @@ function PlanForm({ r, onSaved, primary }: { r: VerifyResult; onSaved: () => voi
                 </select>
                 <select aria-label={`第 ${i + 1} 条的方向`} value={it.direction} onChange={(e) => put(i, { direction: e.target.value as Direction })}
                   className={FIELD}>
-                  {directions.map((d) => <option key={d.key} value={d.key}>明天{d.label}</option>)}
+                  {directions.map((d) => <option key={d.key} value={d.key}>次日{d.label}</option>)}
                 </select>
                 <input aria-label={`第 ${i + 1} 条的理由`} value={it.reason} maxLength={REASON_MAX} placeholder="为什么（可选）"
                   onChange={(e) => put(i, { reason: e.target.value })}
@@ -280,12 +280,12 @@ export function TrackView({ t }: { t: VerifyResult["track"] }) {
   );
 }
 
-export const VERIFY_SUGGESTIONS = ["结合这一天的情绪读数，明天哪几个读数值得写成验证条件", "上一晚的条件哪些对了、哪些错了，错在哪", "我写的条件是不是太容易成立了（看基准发生率）"];
+export const VERIFY_SUGGESTIONS = ["结合这一天的情绪读数，下一个交易日哪几个读数值得写成验证条件", "上一次的条件哪些对了、哪些错了，错在哪", "我写的条件是不是太容易成立了（看基准发生率）"];
 
 export function verifySummary(r: VerifyResult): string {
   const out = [`明日验证:复盘日 ${r.date}。条件写在复盘那晚,下一个交易日收盘后对账;变动没超过噪声阈值算持平。`];
   const c = r.check;
-  if (!c.available) out.push(`上一晚的对账:没算出来(${c.reason})`);
+  if (!c.available) out.push(`上一次的对账:没算出来(${c.reason})`);
   else {
     const rs = safeArray<ItemResult>(c.results);
     out.push(rs.length ? `${c.set_date} 的条件在 ${c.date} 对账${c.provisional ? "(还没收盘,暂定)" : ""}:` : `${c.set_date} 那晚没写条件。`);

@@ -178,7 +178,7 @@ export function todayChapterReadout(id: TodayChapterId, v: WatchView | null, r: 
       if (!r) return EMPTY;
       const parts = [saved.length ? `已存 ${saved.length} 个时点快照，最新 ${saved.at(-1)!.slot}` : "还没存到时点快照"];
       if (items.length) parts.push(judged.length ? `验证条件 ${items.length} 条，盘中 ${hit}/${judged.length} 条符合预期方向` : `验证条件 ${items.length} 条，还没有读数`);
-      else parts.push(r.checks ? "昨晚没写验证条件" : "验证条件还没读到");
+      else parts.push(r.checks ? "没写验证条件" : "验证条件还没读到");
       return { sentence: parts.join("；") + "。", short: saved.length ? `${saved.length} 个时点` : "无快照",
         stats: [{ label: "时点", text: `${saved.length} 个` }, { label: "验证", text: judged.length ? `${hit}/${judged.length}` : `${items.length} 条` }] };
     }
@@ -207,7 +207,7 @@ export function todayChapterReadout(id: TodayChapterId, v: WatchView | null, r: 
     case "plan": {
       if (!r?.checks) return EMPTY;
       const n = r.checks.items.length;
-      return { sentence: n ? `昨晚写了 ${n} 条验证条件，盘中按时点对照。` : "昨晚没写验证条件。", short: `${n} 条`, stats: [{ label: "条件", text: `${n} 条` }] };
+      return { sentence: n ? `写好了 ${n} 条验证条件，盘中按时点对照。` : "没写验证条件。", short: `${n} 条`, stats: [{ label: "条件", text: `${n} 条` }] };
     }
     case "auction": {
       const a = r?.auction;
@@ -228,7 +228,7 @@ export function todayConclusion(stage: TodayStage, v: WatchView | null, r: Intra
   else if (stage === "pre") {
     const d = todayChapterReadout("yesterday", v, r);
     if (d.short) parts.push(`前一个交易日 ${v?.ladder?.sample_date ?? d.short}`);
-    if (r?.checks) parts.push(r.checks.items.length ? `待验证 ${r.checks.items.length} 条` : "昨晚没写验证条件");
+    if (r?.checks) parts.push(r.checks.items.length ? `待验证 ${r.checks.items.length} 条` : "没写验证条件");
   }
   const median = now?.median ?? null;
   return { parts, mood: median == null ? null : median > 0 ? "hot" : median < 0 ? "cold" : null };

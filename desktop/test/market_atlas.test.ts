@@ -207,7 +207,7 @@ test("全屏「收盘定稿」和三格验证：盘中还没到点、昨晚没�
   const before = read("upcoming", []);
   assert.equal(before("close"), "收盘快照 15:00 后存");
   assert.equal(before("status"), day + " 14:00 | 行情 正常");
-  for (const id of ["plan", "checks", "planLive"]) assert.equal(before(id), "昨晚没写验证条件", id);
+  for (const id of ["plan", "checks", "planLive"]) assert.equal(before(id), "没写验证条件", id);
   const point = (value: number | null) => ({ points: [{ slot: "10:00", value }] });
   const after = read("failed", [point(1), point(null)]);
   assert.equal(after("close"), "收盘快照 没存上");

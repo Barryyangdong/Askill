@@ -157,7 +157,7 @@ export function glanceHero({ stage, v, r, gate, gateDay, settled, prevDay }: Her
     const parts = [`盘前 ${v?.clock?.slice(0, 5) ?? ""}`.trim()];
     const shown = otherDay ?? (fixed ? lastDay : null);
     if (shown) parts.push(`上个交易日 ${shown}：涨停 ${lastUp}${gate ? `，情绪 ${moodText(gate)}` : fixed ? `，最高 ${fin(fixed.highest_board) ? `${fixed.highest_board} 板` : "—"}，炸板率 ${pct(fixed.broken_rate)}` : ""}`);
-    parts.push(n === null ? "验证条件还没读到" : n ? `今天要验证 ${n} 条` : "昨晚没写验证条件");
+    parts.push(n === null ? "验证条件还没读到" : n ? `今天要验证 ${n} 条` : "没写验证条件");
     return { sentence: parts.join(" · "), dateNote: shown, cells: lastCells };
   }
 

@@ -63,7 +63,7 @@ test("写好的复盘:汇总当头条(定性、要点、明天看的读数),分�
     assert.match(html, /<h3[^>]*>情绪回暖、涨停扩散<\/h3>/);
     assert.ok(t.indexOf("今日定性") < t.indexOf("情绪 涨停"), "汇总排第一");
     // 明天看的读数:名字、方向、理由;按钮在下
-    assert.match(t, /明天看这几个读数 涨停家数 上升 如果涨停继续增加，说明情绪延续 炸板率 下降 另有 1 条建议不在读数清单里，没采用 加进明日验证/);
+    assert.match(t, /下周一看这几个读数 涨停家数 上升 如果涨停继续增加，说明情绪延续 炸板率 下降 另有 1 条建议不在读数清单里，没采用 加进明日验证/);
     assert.match(html, /bg-up\/15 text-up"><svg[\s\S]*?<\/svg>上升</, "上升红");
     assert.match(html, /bg-down\/15 text-down"><svg[\s\S]*?<\/svg>下降</, "下降绿");
     // 分项:一行一句结论(旧格式取第一句),右边核对小结;正文在展开里
@@ -144,7 +144,9 @@ test("这晚的条件锁了:AI 建议照样显示,不给「加进明日验证」
     const open = textOf(r.html(ReviewBody, { v, r: base, plan: { locked: false, onAdopted: noop } }));
     assert.match(open, /加进明日验证/);
     const locked = textOf(r.html(ReviewBody, { v, r: base, plan: { locked: true, onAdopted: noop } }));
-    assert.match(locked, /明天看这几个读数 涨停家数 上升/);
+    assert.match(locked, /下周一看这几个读数 涨停家数 上升/, "这一天是周五,第二天不开市");
+    const { Conditions } = await r.load(FILE);
+    assert.match(textOf(r.html(Conditions, { date: "2026-10-12", conds: SAVED.conditions, note: "", metrics: METRICS, directions: DIRS })), /^明天看这几个读数/);
     assert.match(locked, /下一个交易日已开盘竞价，这晚的条件锁了，建议只作参考。/);
     assert.doesNotMatch(locked, /加进明日验证/);
   });
@@ -231,7 +233,7 @@ test("没写过 / 正在写 / 刚才那次没存下来;旧版是没收盘时写�
     assert.doesNotMatch(impText, /由程序核对/);
     // 条件已经直接导进「明日验证」:只剩说明、没有可点的建议,标题不再说「AI 建议」
     assert.match(impText, /明日验证 旧版这一晚的明日验证条件已经导进「明日验证」/);
-    assert.doesNotMatch(impText, /明天看这几个读数|加进明日验证/);
+    assert.doesNotMatch(impText, /看这几个读数|加进明日验证/);
     assert.equal(clock("2026-10-09T23:05:00.000Z"), "10-10 07:05", "按北京时间");
     assert.equal(clock("不是时间"), "不是时间");
     assert.equal(clock(null), "");

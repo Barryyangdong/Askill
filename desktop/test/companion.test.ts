@@ -149,6 +149,9 @@ test('今日速览按时段排卡片：盘前先看提醒，竞价、盘中先�
   assert.deepEqual(titles('live'),['此刻','昨日涨停 · 分板位反馈','和我的票有关','今天要验证','自选此刻','今天']);
   assert.deepEqual(titles('closed'),['此刻','盘前提醒','今天的条件','收盘消息复盘','和我的票有关','下一个交易日']);
   assert.deepEqual(titles('rest'),['此刻','这一周','下一个交易日','盘前提醒','和我的票有关']);
+  const {VerifyCard}=await r.load('/src/verticals/finance/pages/Companion.tsx');
+  const written=(day:string)=>textOf(r.html(()=>createElement(MemoryRouter,null,createElement(VerifyCard,{day,verify:{check:null,plan:{date:day,items:[{}],locked:false}}})),{}));
+  for(const [day,next] of [['2026-12-30','明天'],['2026-12-31','下周一']] as const){const t=written(day);assert.ok(t.includes(`写${next}的`)&&t.includes(`${next}的条件已写 1 条`),t);}
   const live=textOf(r.html(()=>createElement(MemoryRouter,null,createElement(GlanceView,props('live'))),{}));
   assert.match(live,/盘中 北京时间 10:01:32 进盯盘/);
   // 刚启动、后台还在取第一份：昨日梯队画骨架，不说成没取到

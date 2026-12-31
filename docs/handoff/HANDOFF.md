@@ -215,6 +215,7 @@
   - 页面请求里读按行存的大文件（`shortline/market-alerts/` 这种一天几千行的），先找到要的那几行再解析，别整份 `JSON.parse`：占的内存会逼整个进程停下来回收。
   - 往后看的是哪一段一律用 `mentor_slot.ts` 的 `aheadOf(时点, 日期)`，提示词和页面标题共用，别再写死「明天」。
   - 「下一个 / 上一个交易日」「那天开不开市」别按周一到周五数：取数的交易日历只有过去一个月，没列到的日子用 `cn_trading_days.ts` 的 `nearTradingDay`、`likelyTradingDay`（要分清「安排还没公布」的用 `isCnTradingDay`）。元旦、清明常常是工作日休市。每年 12 月底交易所公布下一年的安排，在那里补一行。
+  - 往后看的那天怎么叫，只用 `cn_trading_days.ts` 的 `nextOpenWord(日期)`（「明天」「下周一」「下个交易日」），提示词和页面共用；模型照习惯还会写「明天」，收稿时用 `mentor_day_words.ts` 的 `openDayWords` 换掉（资讯只换说盘面的那半句，「明天起施行」不动）。写在某一天名下、哪天都能翻回来看的标签写「次日」「上一个交易日」，不写「明日」「昨晚」。
   - 财年 T 是一致预期表的第一年，也就是第一个还没出年报的财年（`fetch_estimates.py` 的 `fiscal_t`），不是今天的年份：1–4 月还是上一年。东财研报列表里「今年 / 明年」的预测按它返回的 `currentYear` 数，不是研报发布那年（`common.em_report_fy`）。
   - 把以前写的文字再给模型看，正文先过 `mentor_day_words.ts` 的 `datedWords(文字, 写的那天)`，把「今天」「昨天」换成日期；预案是替第二天写的，不换。
   - 天梯的 `settled` 只说这一场收完了；要「17:00 定稿以后的名单」看 `LadderDay.final`（同 `dossier_days.ts` 的 `finalFrom`）。

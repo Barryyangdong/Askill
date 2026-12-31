@@ -26,7 +26,7 @@ export const ATLAS_SKIP: ReadonlySet<string> = new Set(["voice"]);
 
 /** 收盘那份时点快照走到哪一步；盘中还没到点不是出错，不写「未保存」 */
 const CLOSE_STATE: Record<SlotState, string> = { saved: "已保存", upcoming: "15:00 后存", skipped: "休市", failed: "没存上", missing: "没存上" };
-const NO_CHECKS = "昨晚没写验证条件";
+const NO_CHECKS = "没写验证条件";
 
 /**
  * 一条盘面事件在一行里怎么写：先是哪个题材、哪个指数，再是变成什么样。原来只写标题，连着两行「题材等级升档」看不出是谁。

@@ -118,7 +118,7 @@ function ResearchProgress({ action }: { action: AiAction }) {
 /** 页面没登记快捷问题时的 3 个：按栏目给，不放「这个产品能干什么」这类泛泛的问题 */
 export function pageSuggestions(pathname: string): string[] {
   if (pathname.startsWith("/shortline/themes")) return ["这个题材里谁是核心、谁是跟风？依据是什么", "和上一个交易日比，题材强度变了多少", "题材里今天首次涨停的有哪些"];
-  if (pathname.startsWith("/shortline")) return ["今天情绪处在哪个阶段？列出依据", "连板梯队哪一档断层最明显", "明天最该验证的三个条件"];
+  if (pathname.startsWith("/shortline")) return ["今天情绪处在哪个阶段？列出依据", "连板梯队哪一档断层最明显", "下一个交易日最该验证的三个条件"];
   if (pathname.startsWith("/watch")) return ["昨日涨停股今天的晋级和炸板情况", "自选里异动最大的三只，原因是什么", "盘中有哪些需要注意的风险信号"];
   if (pathname.startsWith("/workbench") || pathname.startsWith("/research") || pathname.startsWith("/debate") || pathname.startsWith("/s/")) return ["这只股近 20 日的量价结构", "最近的公告和资讯要点", "和所属题材的龙头比强弱"];
   if (pathname.startsWith("/distillation") || pathname.startsWith("/player-analysis")) return ["他的打法核心是什么，哪几条用得最多", "他说过的和交割单里做的，哪里不一样", "他的方法在什么行情下失效"];

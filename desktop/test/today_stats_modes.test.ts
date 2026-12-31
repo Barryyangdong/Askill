@@ -109,9 +109,9 @@ test("今日读数：阶段、此刻结论、各章读数都取全市场和昨�
   assert.equal(c.mood, "hot");
   assert.deepEqual(todayCore(WATCH, INTRADAY).map(x => `${x.label} ${x.text}`), ["涨停 48", "跌停 1", "昨涨停中位 +0.50%", "昨涨停红/绿 2/1"]);
   assert.equal(todayChapterReadout("market", WATCH, INTRADAY).sentence, "昨日涨停股取到今天行情 3/4 只：上涨 2、下跌 1、封住 1；今天记下异动 2 条。");
-  assert.equal(todayChapterReadout("path", WATCH, INTRADAY).sentence, "已存 2 个时点快照，最新 10:00；昨晚没写验证条件。");
+  assert.equal(todayChapterReadout("path", WATCH, INTRADAY).sentence, "已存 2 个时点快照，最新 10:00；没写验证条件。");
   // 盘前没有快照：写前一个交易日和验证条件数
-  assert.deepEqual(todayConclusion("pre", WATCH, INTRADAY).parts, ["盘前 10:55", "前一个交易日 2026-12-02", "昨晚没写验证条件"]);
+  assert.deepEqual(todayConclusion("pre", WATCH, INTRADAY).parts, ["盘前 10:55", "前一个交易日 2026-12-02", "没写验证条件"]);
   // 都没取到：不写成 0
   assert.ok(todayCore(null, null).every(x => x.text === "—"));
   const all = JSON.stringify([c, todayCore(WATCH, INTRADAY), ...(["yesterday", "plan", "auction", "band", "close", "path", "market", "themes"] as const).map(id => todayChapterReadout(id, WATCH, INTRADAY))]);

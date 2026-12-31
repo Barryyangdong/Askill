@@ -54,6 +54,16 @@ export function nearTradingDay(day: string, step: 1 | -1): string {
   return found;
 }
 
+/**
+ * 收盘后说「下一次开市」用哪个词：第二天开市写「明天」；周五、节前写「下周一」，下周一也不开市的写「下个交易日」。
+ * 给模型的提示词和页面标题共用，别再写死「明天」。
+ */
+export function nextOpenWord(day: string): string {
+  const after = (n: number): string => new Date(at(day) + n * DAY_MS).toISOString().slice(0, 10);
+  if (!real(day) || likelyTradingDay(after(1))) return "明天";
+  return nearTradingDay(day, 1) === after(8 - (new Date(at(day)).getUTCDay() || 7)) ? "下周一" : "下个交易日";
+}
+
 /** 每个已核年份：到那一天为止（含）这一年里过了几个交易日。按年现算一次 */
 const yearCounts = new Map<string, { before: number; upTo: Map<string, number>; total: number }>();
 function countsOf(year: string): { before: number; upTo: Map<string, number>; total: number } | null {

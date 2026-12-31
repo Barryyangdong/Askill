@@ -135,7 +135,7 @@ test("跟他练：没提交前只有作答表单，他的看法一个字都不�
     const props = { mentorId: "tuixue", mentorName: "退学炒股", date: "2026-11-30", stages, entry: journalEntry, guess: null, aiReady: true, onSubmit() {}, onRedo() {}, onGenerate() {} };
     const form = text(props);
     assert.match(form, /先猜再看 先按自己的理解给这一天定个阶段.*比看十篇手记记得牢。 2026-11-30 你写的只存在这台电脑，不发给 AI/, "练法说明收在标题旁的 ⓘ 里");
-    assert.match(form, /2026-11-30 你怎么看 他的看法已经写好，交了才揭开 这一天走到了他周期里的哪个阶段 1 恐慌杀跌 2 强者恒强 说不准 一句话判断 明天的预案 写好了，揭开他的看法/);
+    assert.match(form, /2026-11-30 你怎么看 他的看法已经写好，交了才揭开 这一天走到了他周期里的哪个阶段 1 恐慌杀跌 2 强者恒强 说不准 一句话判断 次日的预案 写好了，揭开他的看法/);
     assert.match(form, /不用写价位和数量/);
     assert.doesNotMatch(form, /核心是算力|高标没倒|5 板走到 6 板/, "提交前不露他的看法");
     assert.match(html(props), /<button class="mentor-button is-primary" disabled="">写好了，揭开他的看法<\/button>/);

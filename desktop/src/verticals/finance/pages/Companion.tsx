@@ -23,7 +23,7 @@ import { StockLink } from "@/components/StockLink";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { backend } from "@/lib/backend";
 import { KIND_META, type CalendarEvent, type CalendarResult } from "@/lib/calendar";
-import { nearTradingDay } from "../../../../../orchestrator/src/finance/cn_trading_days.ts";
+import { nearTradingDay, nextOpenWord } from "../../../../../orchestrator/src/finance/cn_trading_days.ts";
 import { GLANCE_STAGE_TEXT, dayAgenda, isTask, glanceHero, glanceStage, mineStream, type GlanceHero, type GlanceStage, type HeroCell, type MineFiling, type MineRow } from "@/lib/glance";
 import { formatInboxTime, type InboxItem, type NotifyOverview } from "@/lib/notify";
 import { beijingText, beijingToday } from "../../../core/lib/beijingTime.ts";
@@ -120,7 +120,7 @@ export function ChecksCard({ r, stage }: { r: IntradayResult | null; stage: Glan
   const known = latest.filter(Boolean).length;
   return (
     <Card title="今天要验证" meta={r?.checks?.set_date ? `${r.checks.set_date} 晚上写的` : undefined} to="/shortline/verify" toLabel="明日验证">
-      {!r?.checks ? <Quiet>正在读取验证条件…</Quiet> : !items.length ? <Quiet>昨晚没写验证条件。</Quiet> : (
+      {!r?.checks ? <Quiet>正在读取验证条件…</Quiet> : !items.length ? <Quiet>没写验证条件。</Quiet> : (
         <>
           {stage === "live" && <p className="mb-1 text-caption text-2">{known ? `${items.length} 条里此刻 ${met} 条满足（暂，以收盘为准）` : "还没到第一个时点，没有读数"}</p>}
           <ul className="divide-y divide-line">{items.map((it, i) => (
@@ -138,13 +138,13 @@ export function ChecksCard({ r, stage }: { r: IntradayResult | null; stage: Glan
 /** 收盘后：今天这批条件的结果（明日验证同一份） */
 export function VerifyCard({ verify, day }: { verify: VerifyResult | null; day: string }) {
   const c = verify?.check;
-  const plan = verify?.plan;
+  const plan = verify?.plan, next = nextOpenWord(day);
   return (
-    <Card title="今天的条件" meta={c && c.available && c.provisional ? "暂定，收稳后计入" : undefined} to="/shortline/verify" toLabel={plan && !plan.locked ? "写明天的" : "明日验证"}>
+    <Card title="今天的条件" meta={c && c.available && c.provisional ? "暂定，收稳后计入" : undefined} to="/shortline/verify" toLabel={plan && !plan.locked ? `写${next}的` : "明日验证"}>
       {!verify ? <Quiet>正在读取…</Quiet> : !c || !c.available ? <Quiet>{c && !c.available ? c.reason : "没有读数"}</Quiet> : c.date !== day ? <Quiet>今天的结果还没出来。</Quiet> : (
         <p className="text-caption text-2"><span className="num text-1">{c.summary.total}</span> 条里判了 <span className="num text-1">{c.summary.decided}</span> 条，对 <span className="num text-up">{c.summary.hit}</span> 条{c.summary.undecidable ? `，${c.summary.undecidable} 条判不了` : ""}。</p>
       )}
-      {plan && <p className="mt-1 text-micro text-3">明天的条件已写 {plan.items.length} 条{plan.locked ? "（已开盘竞价，不能再改）" : ""}</p>}
+      {plan && <p className="mt-1 text-micro text-3">{next}的条件已写 {plan.items.length} 条{plan.locked ? "（已开盘竞价，不能再改）" : ""}</p>}
     </Card>
   );
 }
