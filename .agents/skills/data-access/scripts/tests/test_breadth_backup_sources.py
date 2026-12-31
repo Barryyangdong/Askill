@@ -1,4 +1,4 @@
-"""东财 push2 / push2his 连不上时的备源:同花顺指数行情上的涨跌家数、新浪北交所逐只现数、新浪指数日线、新浪成交额榜。全程不联网。
+"""东财 push2 / push2his 连不上时的备源:腾讯按交易所统计的涨跌家数、新浪北交所逐只现数、新浪指数日线、新浪成交额榜。全程不联网。
 
 12-17 起服务器的出口被东财整段拦下(push2 / push2his 各个域名都断连),三所家数、北证50 日线和成交额榜原来只有东财一个来源。
 """
@@ -14,7 +14,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common import TZ_SH  # noqa: E402
-from sources import eastmoney, mappers, sina, ths  # noqa: E402
+from sources import eastmoney, mappers, sina, tencent  # noqa: E402
 from sources import shortline as S  # noqa: E402
 from sources._http import DataNotAvailable  # noqa: E402
 
@@ -28,43 +28,32 @@ class _Resp:
             raise RuntimeError(f"HTTP {self.status}")
 
 
-def _realhead(items: dict, code="zs_1A0001") -> str:
-    return f"quotebridge_v6_realhead_{code}_last(" + json.dumps({"items": items}) + ")"
+# 2026-12-31 09:51:16 腾讯回的原文
+_RANK = ('v_bkqtRank_A_sh="Rank_A_sh~Rank_A_sh~1507~128~684~2319~97.139~-0.312~-0.320~936460387~11882183~sh688132~sh600567";\n'
+         'v_bkqtRank_B_sh="Rank_B_sh~Rank_B_sh~14~7~19~40~1.699~-0.009~-0.542~67805~301~sh900945~sh900940";\n'
+         'v_bkqtRank_A_sz="Rank_A_sz~Rank_A_sz~2097~138~672~2907~50.600~-0.090~-0.178~128956618~15913979~sz301698~sz300430";\n'
+         'v_bkqtRank_B_sz="Rank_B_sz~Rank_B_sz~14~8~14~36~15.937~0.060~0.377~41318~1711~sz200488~sz200541";\n')
 
 
-_SH = {"37": "2359", "38": "631", "39": "1678", "updateTime": "2026-12-16 15:00", "name": "上证指数"}
-
-
-def test_ths_counts_parse_up_down_total(monkeypatch):
+def test_tencent_market_counts_adds_a_and_b_shares(monkeypatch):
     asked = []
-    monkeypatch.setattr(ths, "http_get", lambda url, **_k: asked.append(url) or _Resp(_realhead(_SH)))
-    c = ths.ths_market_counts("zs_1A0001")
-    assert (c["up"], c["down"], c["total"], c["updated"]) == (631, 1678, 2359, "2026-12-16 15:00")
-    assert asked == ["https://d.10jqka.com.cn/v6/realhead/zs_1A0001/last.js"]
-    assert ths.THS_BREADTH_CODES == {"SH": "zs_1A0001", "SZ": "zs_399001"}, "北交所同花顺这里没有"
+    monkeypatch.setattr(tencent, "http_get", lambda url, **_k: asked.append(url) or _Resp(_RANK))
+    c = tencent.tencent_market_counts()
+    assert {k: v for k, v in c["SH"].items() if k != "_raw"} == {"up": 1521, "flat": 135, "down": 703, "total": 2359, "amount_wan": 11882484.0}
+    assert (c["SZ"]["up"], c["SZ"]["flat"], c["SZ"]["down"], c["SZ"]["total"]) == (2111, 146, 686, 2943)
+    assert asked == ["https://qt.gtimg.cn/q=bkqtRank_A_sh,bkqtRank_B_sh,bkqtRank_A_sz,bkqtRank_B_sz"], "两个交易所一次问完"
 
 
-@pytest.mark.parametrize("items", [
-    {**_SH, "38": ""},                     # 盘前 / 接口异常:空串不能读成 0
-    {**_SH, "37": "2000"},                 # 涨 + 跌 > 总
-    {**_SH, "37": "0"},
-    {**_SH, "updateTime": ""},
+@pytest.mark.parametrize("text", [
+    _RANK.replace("~1507~", "~~"),              # 空串不能读成 0
+    _RANK.replace("~2319~", "~2400~"),          # 涨 + 平 + 跌 ≠ 总
+    _RANK.split("\n", 1)[1],                    # 少一行
+    'v_pv_none_match="1";', "<html>502</html>",
 ])
-def test_ths_counts_reject_incomplete_items(monkeypatch, items):
-    monkeypatch.setattr(ths, "http_get", lambda *_a, **_k: _Resp(_realhead(items)))
-    with pytest.raises(ValueError):
-        ths.ths_market_counts("zs_1A0001")
-
-
-def test_ths_counts_reject_bad_code_bad_body_and_http_error(monkeypatch):
-    with pytest.raises(ValueError):
-        ths.ths_market_counts("zs_899050")
-    monkeypatch.setattr(ths, "http_get", lambda *_a, **_k: _Resp("<html>502 Bad Gateway</html>"))
-    with pytest.raises(ValueError):
-        ths.ths_market_counts("zs_399001")
-    monkeypatch.setattr(ths, "http_get", lambda *_a, **_k: _Resp(_realhead(_SH), status=502))
-    with pytest.raises(RuntimeError):
-        ths.ths_market_counts("zs_399001")
+def test_tencent_market_counts_refuses_incomplete_rows(monkeypatch, text):
+    monkeypatch.setattr(tencent, "http_get", lambda *_a, **_k: _Resp(text))
+    with pytest.raises(ValueError, match="不完整"):
+        tencent.tencent_market_counts()
 
 
 def _bse_rows(n: int, start: int = 0):
@@ -90,6 +79,12 @@ def test_sina_bse_breadth_pages_through_by_symbol(monkeypatch):
     assert pages == [1, 2, 3]
     assert (b["up"], b["down"], b["flat"], b["total"]) == (84, 83, 83, 250), "平盘含停牌那一只"
     assert b["last_tick"] == "15:30:02"
+    # 停牌那只的时刻可能停在以前某一天:不拿来认日期
+    halted = _bse_rows(60)
+    halted[5]["ticktime"] = "15:59:59"
+    monkeypatch.setattr(sina, "http_get", lambda *_a, **_k: _Resp('"60"'))
+    monkeypatch.setattr(sina, "_sina_list", lambda path, params: halted if params["page"] == 1 else [])
+    assert sina.sina_bse_breadth()["last_tick"] == "15:30:02"
 
 
 def test_sina_bse_breadth_retries_a_dropped_page_once(monkeypatch):
@@ -154,6 +149,11 @@ def test_sina_index_daily_rounds_half_up_like_eastmoney_and_skips_bad_bars(monke
     (datetime(2026, 12, 16, 15, 40), True, "15:30:02", ("2026-12-16", "2026-12-16")),  # 收盘后
     (datetime(2026, 12, 16, 14, 59), True, "15:00:01", ("2026-12-16", "")),            # 还没到收盘
     (datetime(2026, 12, 17, 9, 5), True, "15:30:02", ("2026-12-16", "2026-12-16")),    # 竞价前:还是上一个交易日的收盘
+    (datetime(2026, 12, 16, 20, 0), True, "16:29:45", ("2026-12-16", "2026-12-16")),   # 收盘后(新浪晚上还会刷新几只)
+    (datetime(2026, 12, 17, 1, 30), True, "16:29:45", ("2026-12-16", "2026-12-16")),   # 夜里:上一个交易日的收盘
+    (datetime(2026, 12, 17, 9, 20), True, "16:29:45", ("2026-12-16", "2026-12-16")),   # 竞价时新浪还没换:成交时刻比此刻晚
+    (datetime(2026, 12, 17, 10, 30), True, "15:30:02", ("2026-12-16", "2026-12-16")),  # 盘中停在上一个交易日收盘:不当成今天的
+    (datetime(2026, 12, 17, 9, 31), True, "09:30:58", ("2026-12-17", "")),             # 开盘了(差几十秒的时钟不算换日)
     (datetime(2026, 12, 19, 11, 0), False, "15:30:02", ("2026-12-18", "2026-12-18")),  # 周六
 ])
 def test_sina_session_day_follows_exchange_calendar(monkeypatch, now, trade_day, tick, expect):
@@ -217,7 +217,7 @@ def test_turnover_rank_falls_back_to_sina_when_push2_refused(monkeypatch):
     """东财成交额榜连不上(服务器出口被拦):改用新浪,同口径(都按当天成交额排),信封写明用了候补,不再记成取不到。"""
     monkeypatch.setattr(eastmoney, "_push2_json", _boom)
     monkeypatch.setattr(sina, "sina_turnover_rank", _sina_rank())
-    monkeypatch.setattr(eastmoney, "_sina_rank_session", lambda tick: ("2026-12-16", "2026-12-16"))
+    monkeypatch.setattr(eastmoney, "_sina_session", lambda tick: ("2026-12-16", "2026-12-16"))
     r = eastmoney.market_turnover_rank(2)
     assert r["source"] == "sina" and r["source_close_date"] == "2026-12-16" and [x["industry"] for x in r["rows"]] == ["", ""]
     ctx = {"script": "t", "symbol": "MARKET", "market": "CN", "source": "eastmoney+sina", "endpoint": "em_turnover_rank", "as_of": "2026-12-17"}
@@ -234,7 +234,7 @@ def test_turnover_rank_falls_back_to_sina_when_push2_refused(monkeypatch):
 
 def test_turnover_backup_short_list_and_failures(monkeypatch):
     monkeypatch.setattr(eastmoney, "_push2_json", _boom)
-    monkeypatch.setattr(eastmoney, "_sina_rank_session", lambda tick: ("2026-12-17", ""))
+    monkeypatch.setattr(eastmoney, "_sina_session", lambda tick: ("2026-12-17", ""))
     ctx = {"script": "t", "symbol": "MARKET", "market": "CN", "source": "eastmoney+sina", "endpoint": "em_turnover_rank", "as_of": "2026-12-17"}
     # 新浪少回了:标部分,原因写对
     monkeypatch.setattr(sina, "sina_turnover_rank", _sina_rank(n_rows=1))
@@ -255,18 +255,3 @@ def test_turnover_backup_short_list_and_failures(monkeypatch):
     monkeypatch.setattr(sina, "sina_turnover_rank", _boom)
     with pytest.raises(RuntimeError, match="东财 ConnectionError;新浪 ConnectionError"):
         eastmoney.market_turnover_rank(20)
-
-
-@pytest.mark.parametrize("now, trade_day, tick, expect", [
-    (datetime(2026, 12, 16, 10, 30), True, "10:29:58", ("2026-12-16", "")),            # 盘中
-    (datetime(2026, 12, 16, 20, 0), True, "16:29:45", ("2026-12-16", "2026-12-16")),   # 收盘后(新浪晚上还会刷新几只)
-    (datetime(2026, 12, 17, 1, 30), True, "16:29:45", ("2026-12-16", "2026-12-16")),   # 夜里:上一个交易日的收盘
-    (datetime(2026, 12, 17, 9, 20), True, "16:29:45", ("2026-12-16", "2026-12-16")),   # 竞价时新浪还没换:成交时刻比此刻晚
-    (datetime(2026, 12, 17, 9, 31), True, "09:30:58", ("2026-12-17", "")),             # 开盘了(差几十秒的时钟不算换日)
-    (datetime(2026, 12, 19, 11, 0), False, "15:30:02", ("2026-12-18", "2026-12-18")),  # 周六
-])
-def test_sina_rank_session_day(monkeypatch, now, trade_day, tick, expect):
-    monkeypatch.setattr(S, "now_sh", lambda: now.replace(tzinfo=TZ_SH))
-    monkeypatch.setattr(S, "is_trade_day", lambda day: trade_day)
-    monkeypatch.setattr(S, "prev_trade_date", lambda day: {"2026-12-17": "2026-12-16", "2026-12-16": "2026-12-15", "2026-12-19": "2026-12-18"}[day])
-    assert eastmoney._sina_rank_session(tick) == expect

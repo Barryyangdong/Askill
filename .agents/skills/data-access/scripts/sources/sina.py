@@ -333,7 +333,8 @@ def sina_bse_breadth() -> dict:
 
     新浪 hs_bjs 节点按代码顺序逐页翻完(每页最多 100 只,北交所 4 页上下)。平盘 = 涨跌幅为 0 的,含停牌
     (新浪的停牌股现价等于昨收、涨跌幅 0、成交量 0)。12-16 收盘实测 359 只:涨 97 / 跌 245 / 平 17,和东财同一时刻一致。
-    翻完的只数和新浪报的总数对不上(翻页时正好有新股挂牌)就不交,不给半份。
+    翻完的只数和新浪报的总数对不上(翻页时正好有新股挂牌)就不交,不给半份。last_tick 是成交过的那些里最晚的一笔,
+    调用方靠它认是哪一天的(停牌的不算:它的时刻可能停在以前某一天)。
     """
     t = http_get(_SINA_JSON + "Market_Center.getHQNodeStockCount", params={"node": "hs_bjs"}, headers=_SINA_HDR, timeout=10, ext="json").text
     total = int(t.strip().strip('"'))
@@ -354,7 +355,7 @@ def sina_bse_breadth() -> dict:
                 raise ValueError(f"新浪北交所行情缺字段:{sym or row}")
             pct[sym] = p
             tick = str(row.get("ticktime") or "")
-            if re.fullmatch(r"\d{2}:\d{2}:\d{2}", tick) and tick > last_tick:
+            if re.fullmatch(r"\d{2}:\d{2}:\d{2}", tick) and tick > last_tick and _f(row.get("volume")):
                 last_tick = tick
     if len(pct) != total:
         raise RuntimeError(f"新浪北交所翻完 {len(pct)} 只,和它报的 {total} 只对不上")

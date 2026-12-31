@@ -649,7 +649,7 @@ def em_turnover_rank(result: dict, ctx: dict) -> dict:
 _EXCHANGE_NOTE = {
     "eastmoney": "{label}全市场(东财指数行情口径)",
     "tdx": "{label} A 股盘后日线：有成交且昨收、收盘价有效；不含 B 股、基金及停牌股",
-    "ths": "{label}全市场(同花顺指数行情的涨跌家数;平盘 = 总家数 − 上涨 − 下跌,含停牌;东财三所这次没取到)",
+    "tencent_counts": "{label}全部股票(腾讯按交易所统计的涨、平、跌家数,含 B 股;平盘含停牌;东财三所这次没取到)",
     "sina": "{label}全部股票(新浪逐只行情现数;平盘 = 涨跌幅为 0 的,含停牌;东财三所这次没取到)",
     "tencent": "{label}全市场成交额(腾讯指数行情;东财三所这次没取到)",
 }
@@ -671,7 +671,7 @@ def em_market_breadth_map(result: dict, ctx: dict) -> dict:
             # 东财连不上时成交额和家数各有各的来源:成交额那一格按 amount_source 记
             src = (x.get("amount_source") if key == "amount" else None) or x.get("source") or "eastmoney"
             raw = (x.get("amount_raw") if key == "amount" else None) or x.get("_raw")
-            note = _EXCHANGE_NOTE.get(src, "{label}全市场").format(label=x["label"])
+            note = _EXCHANGE_NOTE.get("tencent_counts" if src == "tencent" and key != "amount" else src, "{label}全市场").format(label=x["label"])
             evs.append(ev(ctx, field, x[key], unit, exchange_day, as_of=exchange_day, record_key=rk, note=note, raw_ref=raw, source=src))
     missing = [{"field": "market_up_count", "period": day, "reason": n} for n in (result or {}).get("notes") or []]
     if not buckets:

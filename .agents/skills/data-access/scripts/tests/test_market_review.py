@@ -23,9 +23,8 @@ def _boom(*_a, **_k):
 
 @pytest.fixture(autouse=True)
 def _backup_sources_offline(monkeypatch):
-    """东财连不上时的备源(同花顺指数行情、新浪北交所现数、新浪指数日线)默认也当连不上:全程不联网;要测备源的用例自己再造。"""
-    from sources import ths
-    monkeypatch.setattr(ths, "ths_market_counts", _boom)
+    """东财连不上时的备源(腾讯按交易所统计的家数、新浪北交所现数、新浪指数日线)默认也当连不上:全程不联网;要测备源的用例自己再造。"""
+    monkeypatch.setattr(tencent, "tencent_market_counts", _boom)
     monkeypatch.setattr(sina, "sina_bse_breadth", _boom)
     monkeypatch.setattr(sina, "sina_index_daily", _boom)
 
@@ -169,7 +168,7 @@ def test_breadth_falls_back_to_tencent_amount_when_push2_refused(monkeypatch):
     r = eastmoney.market_breadth()
     assert [x["source"] for x in r["exchanges"]] == ["tencent"] * 3
     assert r["exchanges"][0]["amount"] == 1000.0 * 1e4, "腾讯给的是万元"
-    assert all(x["up"] is None for x in r["exchanges"]), "腾讯没有家数,不能编"
+    assert all(x["up"] is None for x in r["exchanges"]), "家数没取到,不能编"
     out = mappers.em_market_breadth_map(r, _mctx("em_market_breadth"))
     assert out["status"] == "partial" and "东财三所家数没取到" in out["degraded"]
     assert out["extra"]["fallback_notes"] == ["三所涨跌家数与成交额:东财没取到(ConnectionError),成交额用腾讯"], "只写真用上的候补"
@@ -177,60 +176,67 @@ def test_breadth_falls_back_to_tencent_amount_when_push2_refused(monkeypatch):
     amt = [e for e in out["evidence"] if e["field"] == "market_turnover_amount"]
     assert len(amt) == 3 and all(e["source"] == "tencent" for e in amt)
     reasons = " ".join(m["reason"] for m in out["missing"])
-    assert "沪市家数同花顺也没取到" in reasons and "深市家数同花顺也没取到" in reasons and "北交所家数新浪也没取到" in reasons
+    assert "沪市家数腾讯也没取到" in reasons and "深市家数腾讯也没取到" in reasons and "北交所家数新浪也没取到" in reasons
 
 
-def _ths_counts(day="2026-10-09", hm="15:00"):
-    table = {"zs_1A0001": (631, 1678, 2359), "zs_399001": (801, 2072, 2941)}
-    return lambda code: dict(zip(("up", "down", "total"), table[code]), updated=f"{day} {hm}", _raw="raw/ths")
+def _tx_counts(sh=1000.0, sz=2000.0):
+    """腾讯按交易所统计的家数;sh、sz 是同一行里的成交额(万元),和下面指数行情的对得上才算同一天的。"""
+    return lambda: {"SH": {"up": 631, "flat": 50, "down": 1678, "total": 2359, "amount_wan": sh, "_raw": "raw/rank"},
+                    "SZ": {"up": 801, "flat": 68, "down": 2072, "total": 2941, "amount_wan": sz, "_raw": "raw/rank"}}
 
 
-def test_breadth_counts_from_ths_and_sina_when_push2_refused(monkeypatch):
-    """东财三所连不上(服务器出口被拦):沪深家数取同花顺、北交所取新浪、成交额取腾讯,齐了就不算缺。"""
-    from sources import ths
+def test_breadth_counts_from_tencent_and_sina_when_push2_refused(monkeypatch):
+    """东财三所连不上(服务器出口被拦):沪深家数和三所成交额取腾讯、北交所家数取新浪,齐了就不算缺。"""
     monkeypatch.setattr(eastmoney, "em_json", lambda *_a, **_k: _FENBU)
     monkeypatch.setattr(eastmoney, "_push2_json", _boom)
     monkeypatch.setattr(tencent, "tencent_quotes", lambda codes: {c: {"amount_wan": 1000.0 * (i + 1), "quote_time": "20261009150003"} for i, c in enumerate(codes)})
-    monkeypatch.setattr(ths, "ths_market_counts", _ths_counts())
+    monkeypatch.setattr(tencent, "tencent_market_counts", _tx_counts())
     monkeypatch.setattr(sina, "sina_bse_breadth", lambda: {"up": 97, "down": 245, "flat": 17, "total": 359, "last_tick": "15:30:02", "_raw": "raw/sina"})
     monkeypatch.setattr(eastmoney, "_sina_session", lambda tick: ("2026-10-09", "2026-10-09" if tick >= "15:00:00" else ""))
     r = eastmoney.market_breadth()
     by = {x["market"]: x for x in r["exchanges"]}
-    assert (by["SH"]["up"], by["SH"]["down"], by["SH"]["flat"]) == (631, 1678, 2359 - 631 - 1678), "平盘 = 总 − 涨 − 跌(含停牌)"
+    assert (by["SH"]["up"], by["SH"]["down"], by["SH"]["flat"]) == (631, 1678, 50)
     assert (by["BJ"]["up"], by["BJ"]["down"], by["BJ"]["flat"]) == (97, 245, 17)
-    assert [by[m]["source"] for m in ("SH", "SZ", "BJ")] == ["ths", "ths", "sina"]
+    assert [by[m]["source"] for m in ("SH", "SZ", "BJ")] == ["tencent", "tencent", "sina"]
     assert all(by[m]["source_close_date"] == "2026-10-09" for m in by), "家数和成交额都说收盘了、同一天"
     out = mappers.em_market_breadth_map(r, _mctx("em_market_breadth"))
     assert "status" not in out and out["missing"] == [], "备源齐了就不报缺口(健康检查不再记连续失败)"
-    assert "同花顺" in out["degraded"] and "新浪" in out["degraded"]
+    assert "腾讯" in out["degraded"] and "新浪" in out["degraded"]
     assert out["extra"]["fallback_notes"] == [
-        "三所涨跌家数与成交额:东财没取到(ConnectionError),沪市、深市家数用同花顺,北交所家数用新浪(平盘含停牌),成交额用腾讯"
+        "三所涨跌家数与成交额:东财没取到(ConnectionError),沪市、深市家数用腾讯,北交所家数用新浪(平盘含停牌),成交额用腾讯"
     ], "状态是 ok 时 degraded 不进信封,页面靠这句写明用了候补"
     ev = {(e["record_key"], e["field"]): e for e in out["evidence"]}
     sh_up, sh_amt = ev[("exchange|SH", "market_up_count")], ev[("exchange|SH", "market_turnover_amount")]
-    assert sh_up["source"] == "ths" and sh_up["raw_ref"] == "raw/ths" and "含停牌" in sh_up["note"]
-    assert sh_amt["source"] == "tencent" and sh_amt["value"] == 1000.0 * 1e4 and "腾讯" in sh_amt["note"]
+    assert sh_up["source"] == "tencent" and sh_up["raw_ref"] == "raw/rank" and "含停牌" in sh_up["note"]
+    assert sh_amt["source"] == "tencent" and sh_amt["value"] == 1000.0 * 1e4 and "成交额(腾讯" in sh_amt["note"] and "停牌" not in sh_amt["note"]
     assert ev[("exchange|BJ", "market_flat_count")]["source"] == "sina"
     assert out["extra"]["exchange_close_dates"] == {"SH": "2026-10-09", "SZ": "2026-10-09", "BJ": "2026-10-09"}
 
 
 def test_breadth_backup_counts_from_another_day_or_intraday_are_not_closing(monkeypatch):
-    """盘前同花顺还停在上一个交易日:那份家数不当今天的用;盘中的家数不算收盘快照。"""
-    from sources import ths
+    """腾讯的家数没有日期:同一行的成交额和指数行情对不上(停在上一个交易日收盘)就不当今天的用;盘中的家数不算收盘快照。"""
     monkeypatch.setattr(eastmoney, "em_json", lambda *_a, **_k: _FENBU)
     monkeypatch.setattr(eastmoney, "_push2_json", _boom)
     monkeypatch.setattr(tencent, "tencent_quotes", lambda codes: {c: {"amount_wan": 500.0, "quote_time": "20261009103000"} for c in codes})
-    monkeypatch.setattr(ths, "ths_market_counts", _ths_counts("2026-10-08"))
+    monkeypatch.setattr(tencent, "tencent_market_counts", _tx_counts(4900.0, 510.0))
     monkeypatch.setattr(sina, "sina_bse_breadth", lambda: {"up": 1, "down": 2, "flat": 3, "total": 6, "last_tick": "10:29:58", "_raw": None})
     monkeypatch.setattr(eastmoney, "_sina_session", lambda tick: ("2026-10-09", ""))
     r = eastmoney.market_breadth()
     by = {x["market"]: x for x in r["exchanges"]}
     assert by["SH"]["up"] is None and by["SH"]["amount"] == 500.0 * 1e4, "隔天的家数不拿,成交额照用"
+    assert by["SZ"]["up"] == 801 and by["SZ"]["source_close_date"] == ""
     assert by["BJ"]["up"] == 1 and by["BJ"]["source_close_date"] == "", "盘中不是收盘快照"
     out = mappers.em_market_breadth_map(r, _mctx("em_market_breadth"))
-    assert out["status"] == "partial" and any("2026-10-08" in m["reason"] for m in out["missing"])
+    assert out["status"] == "partial" and [m["reason"] for m in out["missing"]] == ["沪市家数腾讯给的不是此刻的(同一行的成交额 0 亿,指数行情 0 亿),先不用"]
+    # 指数行情停在上一个交易日、而分布已经是今天的:也不用。指数行情没取到:没法核对,不用
+    monkeypatch.setattr(tencent, "tencent_market_counts", _tx_counts(500.0, 500.0))
+    monkeypatch.setattr(tencent, "tencent_quotes", lambda codes: {c: {"amount_wan": 500.0, "quote_time": "20261008150003"} for c in codes})
+    assert [n for n in eastmoney.market_breadth()["notes"]] == ["沪市家数腾讯还是 2026-10-08 的,不当 2026-10-09 的用", "深市家数腾讯还是 2026-10-08 的,不当 2026-10-09 的用"]
+    monkeypatch.setattr(tencent, "tencent_quotes", _boom)
+    assert sum("核对不了是哪一天的" in n for n in eastmoney.market_breadth()["notes"]) == 2
     # 还没成交:涨跌都是 0 的那份不当「全部平盘」;交易日历查不到时写明是日期核对不了
-    monkeypatch.setattr(ths, "ths_market_counts", lambda code: {"up": 0, "down": 0, "total": 2359, "updated": "2026-10-09 09:20", "_raw": None})
+    monkeypatch.setattr(tencent, "tencent_quotes", lambda codes: {c: {"amount_wan": 500.0, "quote_time": "20261009092500"} for c in codes})
+    monkeypatch.setattr(tencent, "tencent_market_counts", lambda: {m: {"up": 0, "flat": 2359, "down": 0, "total": 2359, "amount_wan": 500.0, "_raw": None} for m in ("SH", "SZ")})
 
     def no_calendar(tick):
         raise RuntimeError("calendar down")
@@ -616,14 +622,13 @@ def _at_beijing(monkeypatch, hm):
 
 
 def test_breadth_backup_not_out_yet_before_the_open_is_not_yet_published(monkeypatch):
-    """开盘前候补源还停在上一个交易日、涨跌都是 0:当天的数还没出。照样是 partial(页面照样写缺),只是标 not_yet_published、
+    """开盘前候补源还停在上一个交易日、还没有成交:当天的数还没出。照样是 partial(页面照样写缺),只是标 not_yet_published、
     不算源站故障(集合竞价时盯盘每 30 秒取一次,不标的话每天早上都会冒出「取数连续失败」);过了 09:35 还这样、真没取到、
     或者分布也没取到,照算故障。"""
-    from sources import ths
     monkeypatch.setattr(eastmoney, "em_json", lambda *_a, **_k: _FENBU)
     monkeypatch.setattr(eastmoney, "_push2_json", _boom)
-    monkeypatch.setattr(tencent, "tencent_quotes", lambda codes: {c: {"amount_wan": 500.0, "quote_time": "20261009092000"} for c in codes})
-    monkeypatch.setattr(ths, "ths_market_counts", _ths_counts("2026-10-08"))
+    monkeypatch.setattr(tencent, "tencent_quotes", lambda codes: {c: {"amount_wan": 0.0, "quote_time": "20261009092000"} for c in codes})
+    monkeypatch.setattr(tencent, "tencent_market_counts", _tx_counts())
     monkeypatch.setattr(sina, "sina_bse_breadth", lambda: {"up": 0, "down": 0, "flat": 359, "total": 359, "last_tick": "09:20:00", "_raw": None})
     monkeypatch.setattr(eastmoney, "_sina_session", lambda tick: ("2026-10-09", ""))
     _at_beijing(monkeypatch, "09:20")
@@ -644,6 +649,7 @@ def test_breadth_backup_not_out_yet_before_the_open_is_not_yet_published(monkeyp
 
     monkeypatch.setattr(sina, "sina_bse_breadth", lambda: {"up": 0, "down": 0, "flat": 359, "total": 359, "last_tick": "09:20:00", "_raw": None})
     monkeypatch.setattr(eastmoney, "em_json", lambda *_a, **_k: {"data": {"qdate": 20261009, "fenbu": []}})
+    monkeypatch.setattr(tencent, "tencent_quotes", lambda codes: {c: {"amount_wan": 500.0, "quote_time": "20261009092500"} for c in codes})
     r = eastmoney.market_breadth()
     assert "not_yet" not in r, "分布也没取到:不只是家数还没出"
     out = mappers.em_market_breadth_map(r, _mctx("em_market_breadth"))
