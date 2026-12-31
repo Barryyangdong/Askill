@@ -142,6 +142,11 @@ test("中途启动、当天一张时点快照都没有：全市场家数用此�
   // 收盘后还是 14:39 那份：也是停住了；14:57 起家数不再取，收盘头一两分钟手上是 14:56 的，不算停住
   assert.equal(nowReading({ ...v, clock: "15:20:00", phase: "closed" }, noSnap).label, "停在 14:39，没更新上");
   assert.equal(nowReading({ ...v, clock: "15:01:00", phase: "closed", live_now: { counts, at: "2026-12-03T06:56:40.000Z" } }, noSnap).label, "此刻 14:56");
+  // 收盘后到 17:00 名单还会变，写几点取的；17:00 定稿以后不再取，夜里看也不写成「此刻 17:04」
+  assert.equal(nowReading({ ...v, clock: "15:20:00", phase: "closed", live_now: { counts, at: "2026-12-03T07:19:00.000Z" } }, noSnap).label, "此刻 15:19");
+  const night = { ...v, clock: "21:30:00", phase: "closed", live_now: { counts, at: "2026-12-03T09:04:00.000Z" } };
+  assert.deepEqual([nowReading(night, noSnap).label, nowReading(night, noSnap).stale], ["收盘", false]);
+  assert.match(todayChapterReadout("band", night, noSnap).sentence, /^收盘：涨停 52、炸板 9、跌停 3/);
   // 停住的数写成一句话时带上是几点的；手上只有更早的时点快照也一样
   const held = todayConclusion("live", { ...v, clock: "14:45:00" }, noSnap).parts;
   assert.deepEqual([held[0], held[1]!.startsWith("停在 14:39，没更新上：涨停 52、炸板 9")], ["盘中 14:45", true]);

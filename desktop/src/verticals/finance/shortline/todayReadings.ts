@@ -78,7 +78,7 @@ export function ladderCohort(rows: readonly LadderWatchRow[] | undefined): { med
 export interface NowReading {
   /** 全市场涨停 / 炸板 / 跌停 / 最高板 / 1进2 */
   live: LiveCounts | null;
-  /** 全市场家数出自哪：「此刻 14:39」「14:00 快照」「12-25 收盘」（休市日）「14:20 的，正在换新」「停在 14:20，没更新上」，或者为什么还没有 */
+  /** 全市场家数出自哪：「此刻 14:39」「14:00 快照」「收盘」「12-25 收盘」（休市日）「14:20 的，正在换新」「停在 14:20，没更新上」，或者为什么还没有 */
   label: string;
   /** 全市场家数不是此刻的：源站停住了、手上只有更早的时点快照，或者今天休市。写成一句话时要带上 label */
   stale: boolean;
@@ -117,7 +117,9 @@ export function nowReading(v: WatchView | null, r: IntradayResult | null): NowRe
   const stale = !!past || (!!v && !!live && stuck(v, useNow ? nowAt : snap!.slot));
   // 隔一阵再打开，先摆上次的、新的正在来：不是没取到
   const coming = v?.updating === true || ln?.waiting === true;
-  const label = past ? `${past} 收盘` : useNow ? (!stale ? `此刻 ${nowAt}` : coming ? `${nowAt} 的，正在换新` : `停在 ${nowAt}，没更新上`)
+  // 名单 17:00 定稿，之后取全过就不再取：写「此刻 17:04」像是停住了
+  const closed = v?.phase === "closed" && nowAt >= "17:00";
+  const label = past ? `${past} 收盘` : useNow ? (!stale ? (closed ? "收盘" : `此刻 ${nowAt}`) : coming ? `${nowAt} 的，正在换新` : `停在 ${nowAt}，没更新上`)
     : snap?.live ? `${snap.slot} 快照`
     : !v ? "取数中"
     // 知道上一个交易日是哪天的，正在取它收盘的数；连那天都不知道，才只写休市

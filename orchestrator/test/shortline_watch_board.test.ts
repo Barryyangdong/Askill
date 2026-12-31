@@ -637,6 +637,67 @@ test("收盘后头几分钟接着约一分钟取一次：涨跌家数、风向�
   } finally { clean(ctx); }
 });
 
+test("涨停名单定稿（17:02）以后取全过一次就不再取：夜里源站坏了也不去问；没取全的接着取；重启后补一次", async () => {
+  const ctx = tmpCtx();
+  let half = false, broken = false;
+  const w = world({ em_market_breadth: () => {
+    if (broken) throw new Error("ValueError: 沪市家数同花顺也没取到");
+    const env = breadthEnv();
+    return half ? { ...env, evidence: env.evidence.filter((e) => e.record_key !== "exchange|SH") } : env;
+  }, cn_shortline_board_ladder: (r: { args?: Record<string, unknown> }) => ladderEnv(String(r.args!.date), r.args!.date === DAY ? LEVELS : PREV_LEVELS, true) });
+  try {
+    // 名单的快照是几点存下的：给不到就按取的那一刻算
+    let storedAt = "17:00:40";
+    const deps = (hms: string) => {
+      const d = w.deps(sh(hms));
+      return { ...d, fetch: (async (c: ServiceContext, r: { endpoint: string }) => {
+        const got = await (d.fetch as (c: ServiceContext, r: unknown) => Promise<object>)(c, r);
+        return r.endpoint === "cn_shortline_board_ladder" && hms >= storedAt ? { ...got, fetched_at: sh(storedAt).toISOString() } : got;
+      }) as never };
+    };
+    const step = async (hms: string) => {
+      await shortlineWatchBoardAct(ctx, { action: "poll" }, signal, deps(hms));
+      await settleWatchBoard(ctx);
+      return [w.count("em_market_breadth"), w.calls.filter((c) => c.endpoint === "cn_shortline_board_ladder" && c.args!.date === DAY).length, w.count("tx_quotes_batch")];
+    };
+    const seen = (hms: string) => shortlineWatchBoard(ctx, false, signal, deps(hms));
+    // 风向标头几次要等前几个交易日的名单补齐
+    for (const hms of ["16:45:00", "16:45:31", "16:46:32"]) await step(hms);
+    assert.deepEqual(await step("16:50:20"), [1, 1, 3]);
+    half = true;
+    assert.deepEqual(await step("17:00:00"), [2, 2, 4], "定稿以前照旧 10 分钟一次");
+    assert.deepEqual(await step("17:00:31"), [3, 2, 4], "沪市成交额没取到：半分钟后再试");
+    half = false;
+    assert.deepEqual(await step("17:02:10"), [4, 2, 4], "取全了，也过了定稿的时刻");
+    assert.deepEqual(await step("17:10:01"), [4, 3, 5], "另外两块各再取一次定稿以后的");
+    assert.deepEqual(await step("17:20:05"), [4, 4, 5], "手上的名单是 17:00 刚过存下的，还不算定稿：接着看有没有更新的");
+    storedAt = "17:05:30";
+    assert.deepEqual(await step("17:30:06"), [4, 5, 5], "换成定稿以后取的了");
+    broken = true;
+    for (const hms of ["17:45:00", "20:45:00", "21:39:00", "23:59:00"]) assert.deepEqual(await step(hms), [4, 5, 5], hms);
+    const night = await seen("23:59:01");
+    assert.deepEqual([night.breadth.stale, night.breadth.reason, night.breadth.data!.volume.amount_yuan, night.breadth.as_of], [false, null, 4000e8, sh("17:02:10").toISOString()]);
+    // 夜里重启：手上是空的，补取一次，取全了就停
+    broken = false;
+    resetWatchBoard();
+    for (const hms of ["21:05:00", "21:05:31", "21:06:32"]) await step(hms);
+    for (const hms of ["21:30:00", "23:00:00"]) assert.deepEqual(await step(hms), [5, 6, 8], hms);
+  } finally { clean(ctx); }
+
+  const rest = tmpCtx();
+  const w2 = world({ em_market_breadth: breadthEnv(PREV), cn_shortline_board_ladder: (r: { args: { date: string } }) => ladderEnv(r.args.date, PREV_LEVELS, true, "2026-10-08") });
+  try {
+    const sunday = "2026-10-11", cal = { ...calEnv(false), evidence: calEnv(false).evidence.map((e) => ({ ...e, period: sunday })) };
+    const step = async (hms: string) => {
+      const deps = w2.deps(sh(hms, sunday));
+      await shortlineWatchBoardAct(rest, { action: "poll" }, signal, { ...deps, fetch: (async (c: ServiceContext, r: { endpoint: string }) => r.endpoint === "fetch_trade_calendar" ? { envelope: cal } : (deps.fetch as (c: ServiceContext, r: unknown) => Promise<unknown>)(c, r)) as never });
+      await settleWatchBoard(rest);
+      return w2.count("em_market_breadth");
+    };
+    for (const hms of ["10:00", "10:11", "12:00", "20:00"]) assert.equal(await step(hms), 1, `休市日 ${hms}：看的是上一个交易日，取到一次就够`);
+  } finally { clean(rest); }
+});
+
 test("时段：开盘前不取今天的池子并写明几点有；已收盘不推算量能；休市看上一个交易日", async () => {
   const ctx = tmpCtx();
   const w = world();

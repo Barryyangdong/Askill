@@ -13,7 +13,8 @@
  * | 综合排名 | 全市场扫描 market-scan.json（腾讯报价，30 秒一轮） | 跟着扫描 |
  * | 昨日风向标 | 昨日的 cn_shortline_board_ladder（已定稿）+ tx_quotes_batch + tx_kline | 报价 15 秒，其余每天一次 |
  *
- * 午休 5 分钟、收盘后头几分钟约 1 分钟、其余时段 10 分钟取一次。取不到的写明原因，不写成 0；全是已经发生的读数，不排序打分、不给买卖倾向。
+ * 午休 5 分钟、收盘后头几分钟约 1 分钟、其余时段 10 分钟取一次；涨停名单定稿（17:02）以后取全过的那一块，这一天不会再变，不再去取。
+ * 取不到的写明原因，不写成 0；全是已经发生的读数，不排序打分、不给买卖倾向。
  */
 import { boardOf, klineBars, type Bar } from "../abnormal.ts";
 import { ServiceError, fetchEndpoint, type FetchResult, type ServiceContext } from "../../service.ts";
@@ -553,7 +554,7 @@ async function loadBreadth(ctx: ServiceContext, quoteDay: string | null, before:
   return { data: {
     date: date || quoteDay || "", dist: got ?? kept?.dist ?? null, distAt: kept?.distAt ?? now(), missing,
     amount: sh !== undefined && sz !== undefined ? sh + sz : null, bj: amounts.get("BJ") ?? null, notes,
-  }, ...(got ? {} : { again: true }) };
+  }, ...(got && sh !== undefined && sz !== undefined ? {} : { again: true }) };
 }
 
 /** 手上的扫描数出来的涨跌分布：只认今天 09:25 撮合以后才开扫的那几轮，在那之前是虚拟价 */
@@ -725,7 +726,7 @@ async function quotesFor(ctx: ServiceContext, codes: string[], fresh: boolean, f
 async function loadVane(ctx: ServiceContext, st: State, sample: string, quoteDay: string, fresh: boolean, deps: Required<Pick<BoardDeps, "fetch" | "bars">>, signal: AbortSignal): Promise<{ data: VaneRaw; again: boolean } | { none: string }> {
   const day = await settledLadder(ctx, st, sample, deps.fetch, signal);
   if (typeof day === "string") throw new Error(day);
-  const again = linesWaiting(st, day), picks = vanePicks(day.levels, linesFor(st, day));
+  const waiting = linesWaiting(st, day), picks = vanePicks(day.levels, linesFor(st, day));
   if (!picks.length) return { none: `${sample} 的涨停股没有归出题材` };
   const notes: string[] = [];
   const codes = [...new Set(picks.flatMap((p) => p.members.map((m) => m.code)))].slice(0, 200);
@@ -751,7 +752,7 @@ async function loadVane(ctx: ServiceContext, st: State, sample: string, quoteDay
   });
   for (const k of st.bars.keys()) if (!k.startsWith(`${sample}|`)) st.bars.delete(k);
   if (missed) notes.push(`${missed} 只的日线没取到或没更新到 ${sample}，昨日涨幅和近 3 日不给`);
-  return { data: { sample, quoteDay, picks, quotes, notes }, again };
+  return { data: { sample, quoteDay, picks, quotes, notes }, again: waiting || failedBatches > 0 || missed > 0 };
 }
 
 // ---------------------------------------------------------------- 视图
@@ -829,7 +830,10 @@ export async function shortlineWatchBoard(ctx: ServiceContext, driveFetch: boole
   /** 这一天的盘还没收完（开盘前也算：数字还会变） */
   const unsettled = open && phase !== "closed";
   const settling = closingDown(open, phase, hm);
-  const every = (base: number) => (session ? base : settling ? CLOSE_EVERY_MS : open && phase === "lunch" ? LUNCH_EVERY_MS : IDLE_EVERY_MS);
+  // 定稿以后取全过的不再去取：原来整晚、整个周末每 10 分钟一次，源站夜里断一阵就跟着一直失败，而页面早就用不着了（2026-12-30）
+  const settledAt = quoteDay && !session ? finalFrom(ctx.dataRoot, "ladder", quoteDay) : Infinity;
+  const every = (s: Slot<unknown>, key: string, base: number, final = true) => (final && s.key === key && !s.misses && (s.okAt ?? 0) >= settledAt ? Infinity
+    : session ? base : settling ? CLOSE_EVERY_MS : open && phase === "lunch" ? LUNCH_EVERY_MS : IDLE_EVERY_MS);
   const bg = new AbortController().signal;   // 后台取数和发起它的请求解耦
   const t = () => clock().getTime();
 
@@ -838,7 +842,7 @@ export async function shortlineWatchBoard(ctx: ServiceContext, driveFetch: boole
   let breadthIdle: string | null = null;
   if (!quoteDay) breadthIdle = "交易日历没取到，不知道该看哪一天";
   else if (open && hm < "09:25") breadthIdle = "09:25 集合竞价撮合后才有今天的涨跌分布";
-  else if (pull) drive(st.breadth, quoteDay, every(BREADTH_EVERY_MS), t, () => loadBreadth(ctx, quoteDay, st.breadth.data, t, fetch, bg));
+  else if (pull) drive(st.breadth, quoteDay, every(st.breadth, quoteDay, BREADTH_EVERY_MS), t, () => loadBreadth(ctx, quoteDay, st.breadth.data, t, fetch, bg));
   const prevDay = open ? cal?.previous_trading_day ?? null : null;
   if (pull && quoteDay && !preOpen) {
     drive(st.trend, quoteDay, st.trend.data && st.trend.key === quoteDay ? Infinity : 120_000, t, () => loadTrend(ctx, fetch, bg));
@@ -872,7 +876,8 @@ export async function shortlineWatchBoard(ctx: ServiceContext, driveFetch: boole
   let themesIdle: string | null = null;
   if (!quoteDay) themesIdle = "交易日历没取到，不知道该看哪一天";
   else if (open && hm < "09:25") themesIdle = "09:25 集合竞价撮合后才有今天的涨停池";
-  else if (pull) drive(st.themes, quoteDay, every(THEMES_EVERY_MS), t, () => loadThemes(ctx, st, quoteDay, fetch, t, bg));
+  // 手上这份可能是 17:00 刚过存下的，看名单自己认没认定稿，不看几点读的
+  else if (pull) drive(st.themes, quoteDay, every(st.themes, quoteDay, THEMES_EVERY_MS, st.themes.data?.day.final === true), t, () => loadThemes(ctx, st, quoteDay, fetch, t, bg));
   const rawT = st.themes.key === quoteDay && !themesIdle ? st.themes.data : null;
   // 前几个交易日的天梯在后台补，不拦着面板；头一次启动时让盯盘自己要的先取完
   if (pull && rawT && !st.lineFill) st.lineFill = afterFirstFeed(ctx.dataRoot).then(() => fillLineDays(ctx, st, rawT.day.prev_date, LINE_DAYS, fetch, bg)).finally(() => { st.lineFill = null; });
@@ -896,7 +901,7 @@ export async function shortlineWatchBoard(ctx: ServiceContext, driveFetch: boole
   const sample = open ? cal?.previous_trading_day ?? null : rawT?.day.prev_date ?? null;
   let vaneIdle: string | null = null;
   if (!quoteDay || !sample) vaneIdle = !quoteDay ? "交易日历没取到，不知道昨日是哪天" : "还不知道上一个交易日是哪天（等题材涨停那一块取到）";
-  else if (pull) drive(st.vane, `${sample}>${quoteDay}`, every(VANE_EVERY_MS), t, () => loadVane(ctx, st, sample, quoteDay, session || settling, { fetch, bars }, bg));
+  else if (pull) drive(st.vane, `${sample}>${quoteDay}`, every(st.vane, `${sample}>${quoteDay}`, VANE_EVERY_MS), t, () => loadVane(ctx, st, sample, quoteDay, session || settling, { fetch, bars }, bg));
   const rawV = sample && quoteDay && st.vane.key === `${sample}>${quoteDay}` ? st.vane.data : null;
   const vane: VaneData | null = rawV ? {
     sample_date: rawV.sample, quote_date: rawV.quoteDay,

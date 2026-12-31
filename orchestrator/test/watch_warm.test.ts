@@ -14,7 +14,7 @@ import { closeScanDue, scanDeps, settledScan } from "../src/finance/shortline/ma
 import { watchConfig, type WatchConfig } from "../src/finance/shortline/watch_config.ts";
 import { resetMonitorState, warmOwnerFile, marketDrivenElsewhere } from "../src/finance/shortline/monitor_state.ts";
 import { snapshots } from "../src/snapshots.ts";
-import { feedLoop, cfgKeyOf, CLOSE_SCAN_TRIES, LANE_PENDING, LANE_TTL_MS, RECOVERING, servedBoard, servedThemes, warmDelay, warmOnce, WARM_CLOSED_DAY_MS, WARM_IDLE_MS, WARM_LUNCH_MS, WARM_MAX_AGE_MS, WARM_SESSION_MS, WARM_SCANNING_MS, WARM_PENDING_MS } from "../src/finance/shortline/watch_warm.ts";
+import { carryOver, feedLoop, cfgKeyOf, CLOSE_SCAN_TRIES, LANE_PENDING, LANE_TTL_MS, RECOVERING, servedBoard, servedThemes, warmDelay, warmOnce, WARM_CLOSED_DAY_MS, WARM_IDLE_MS, WARM_LUNCH_MS, WARM_MAX_AGE_MS, WARM_SESSION_MS, WARM_SCANNING_MS, WARM_PENDING_MS } from "../src/finance/shortline/watch_warm.ts";
 import type { WatchBoardView } from "../src/finance/shortline/watch_board.ts";
 import { themesQueryOpts, type ThemesOpts, type WatchThemesView } from "../src/finance/shortline/watch_themes.ts";
 
@@ -251,6 +251,18 @@ test("刚重启那一轮各块都「正在取」:不盖掉上次写好的读数,
   assert.equal(JSON.parse(fs.readFileSync(warmViewFile(market, "board"), "utf8")).view.breadth.data, null);
   const done = await warmOnce(worker, signal, { ...deps, board: async () => board({ breadth: block("new") } as never) });
   assert.equal(done, WARM_SESSION_MS);
+});
+
+test("夜里重启:收盘以后写的那份隔了几个小时也接着用(读数不再动,文件就一直停在那一刻);盘中写的过了一刻钟不用", () => {
+  const at = (hm: string) => Date.parse(`2026-12-09T${hm}:00+08:00`);
+  const pending = { data: null, reason: "正在取", as_of: null, stale: false };
+  const now = { date: "2026-12-09", phase: "closed", trading_day: true, breadth: pending };
+  const carried = (writtenAt: string, nowAt: string, old: object = {}) => carryOver(now, { at: at(writtenAt), cfg: "k", view: { ...now, breadth: block("old"), ...old } }, "k", at(nowAt)).breadth;
+  assert.deepEqual(carried("17:12", "21:45"), block("old"));
+  assert.deepEqual(carried("14:50", "15:01"), block("old"));
+  assert.deepEqual(carried("14:50", "15:30"), pending, "盘中的数隔了四十分钟:不当成现在的");
+  assert.deepEqual(carried("09:40", "13:20", { trading_day: false, phase: "weekend" }), block("old"), "休市日看的是上一个交易日,也不再动");
+  assert.deepEqual(carried("17:12", "21:45", { date: "2026-12-08" }), pending, "换了一天的不用");
 });
 
 test("API 进程:常备不在别的进程时照常现算;在别的进程时直接回文件、按要的分块裁剪;口径不同、停更、换日都退回现算", async () => {

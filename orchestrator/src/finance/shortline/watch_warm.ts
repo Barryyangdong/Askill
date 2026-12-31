@@ -35,7 +35,7 @@ import { clockOf } from "./intraday.ts";
 import { closeScanDue, marketScanMeta, tickMarket } from "./market_scan.ts";
 import { schedulePersonalWatches } from "./personal_watch.ts";
 import { markLocalWarm, warmElsewhere, warmIsLocal, warmOwnerFile } from "./monitor_state.ts";
-import { FEED_IDLE_MS, feedWatch, phaseOf, setScanQuotes, type Phase, type ScanQuotes, type WQuote } from "./watch.ts";
+import { dayDone, FEED_IDLE_MS, feedWatch, phaseOf, setScanQuotes, type Phase, type ScanQuotes, type WQuote } from "./watch.ts";
 import { symbolOf } from "./theme_calc.ts";
 import { shortlineWatchBoard, type WatchBoardView } from "./watch_board.ts";
 import { DEFAULT_WATCH_CONFIG, mergeConfig, watchConfig, type WatchConfig } from "./watch_config.ts";
@@ -114,10 +114,12 @@ export function hasPending(view: object): boolean {
 /**
  * 进程刚起来时内存是空的,第一轮各块都是「正在取」:不能拿它盖掉上一次(重启前)写好的同一天、口径相同、还新鲜的读数。
  * 逐块补:新的这块在「正在取」、旧文件里这块有数,就先留旧的(页面照样看得到它的取数时刻)。
+ * 收盘以后、休市日写的不看隔了多久:读数不再动,文件就停在最后一次变的时刻,夜里重启照样接上。
  */
 export function carryOver<V extends object>(view: V, prev: WarmFile<unknown> | null, cfg: string, now: number): V {
-  if (!prev || prev.cfg !== cfg || now - prev.at > WARM_MAX_AGE_MS) return view;
+  if (!prev || prev.cfg !== cfg) return view;
   const old = prev.view as Record<string, unknown> | null;
+  if (now - prev.at > WARM_MAX_AGE_MS && !dayDone({ at: prev.at, view: old ?? {} })) return view;
   if (!old || (old as { date?: unknown }).date !== (view as { date?: unknown }).date) return view;
   let out: Record<string, unknown> | null = null;
   for (const [k, v] of Object.entries(view)) {
