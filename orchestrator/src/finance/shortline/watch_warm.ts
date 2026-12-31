@@ -8,7 +8,7 @@
  *   加上本机台账里持仓自选的报价,判异动,写进 watch-live.json。本机 API 进程的盯盘轮询只读它(watch.ts 的 servedPoll)。
  *   它不排在上面那一轮后面(题材、全市场扫描一轮要几秒到十几秒):连续竞价 3 秒一轮,和页面的轮询一个节拍。
  * - 多久一轮:集合竞价、连续竞价、尾盘 5 秒(各块按自己的间隔取数,见 watch_board.ts 文件头,这里只是把算好的写出去);
- *   午休 30 秒;开盘前、收盘后、休市日 1 分钟。读数没变就不重新发布。
+ *   午休 30 秒;收盘后头几分钟(到 15:08)照盘中的走,之后和开盘前、休市日一样 1 分钟。读数没变就不重新发布。
  * - 重启:快照还在,API 进程照常先回上一次的结果(每块带着取到的时刻),后台几秒内补上新的。
  * - 只在独立的后台进程里跑(workerOnly),且只跑一份(内核锁 watch-warm.owner);本机 API 进程看到 warmElsewhere 为真,就只读快照。
  *   单进程形态(直接跑 api.ts、测试)不起常备,照旧由页面请求带动取数。
@@ -35,7 +35,7 @@ import { clockOf } from "./intraday.ts";
 import { closeScanDue, marketScanMeta, tickMarket } from "./market_scan.ts";
 import { schedulePersonalWatches } from "./personal_watch.ts";
 import { markLocalWarm, warmElsewhere, warmIsLocal, warmOwnerFile } from "./monitor_state.ts";
-import { dayDone, FEED_IDLE_MS, feedWatch, phaseOf, setScanQuotes, type Phase, type ScanQuotes, type WQuote } from "./watch.ts";
+import { closingDown, dayDone, FEED_IDLE_MS, feedWatch, phaseOf, setScanQuotes, type Phase, type ScanQuotes, type WQuote } from "./watch.ts";
 import { symbolOf } from "./theme_calc.ts";
 import { shortlineWatchBoard, type WatchBoardView } from "./watch_board.ts";
 import { DEFAULT_WATCH_CONFIG, mergeConfig, watchConfig, type WatchConfig } from "./watch_config.ts";
@@ -86,9 +86,13 @@ export const WARM_SCANNING_MS = 5_000;
  */
 export const FEED_HEAD_START_MS = 30_000;
 
-export function warmDelay(phase: Phase, tradingDay: boolean | null): number {
+/**
+ * `hm` = 此刻几点几分:收盘后头几分钟(closingDown)照盘中的节拍走。各块取到的要等下一圈才写出去,原来 15:00 一到就一分钟一圈,
+ * 腾讯 15:00:22 已经是最后的数,页面写着「已收盘」却摆着 14:57 的指数和涨跌家数,到 15:03:31 才换上(网站版 2026-12-31 实测,同一套节拍)。
+ */
+export function warmDelay(phase: Phase, tradingDay: boolean | null, hm = ""): number {
   if (tradingDay === false) return WARM_IDLE_MS;
-  if (SESSION.has(phase)) return WARM_SESSION_MS;
+  if (SESSION.has(phase) || (hm && closingDown(true, phase, hm))) return WARM_SESSION_MS;
   return phase === "lunch" ? WARM_LUNCH_MS : WARM_IDLE_MS;
 }
 
@@ -192,7 +196,8 @@ export async function warmOnce(ctx: ServiceContext, signal: AbortSignal, deps: W
   // 专属盯盘：有开着的计划才核对，沿用上面这一轮全市场扫描，不等它
   if (trading === true) schedulePersonalWatches(ctx, signal);
   const pending = hasPending(board) || hasPending(themes);
-  const delay = scanning ? Math.min(warmDelay(phase, trading), WARM_SCANNING_MS) : warmDelay(phase, trading);
+  const beat = warmDelay(phase, trading, clockOf(now).hm);
+  const delay = scanning ? Math.min(beat, WARM_SCANNING_MS) : beat;
   // 连着「正在取」最多快看一分钟(题材名单这种要一两分钟才建好的,之后照常节拍,不一直空转算)
   const streak = pending ? (pendingStreak.get(root) ?? 0) + 1 : 0;
   pendingStreak.set(root, streak);
@@ -203,9 +208,10 @@ const pendingStreak = new Map<string, number>();
 const firstScans = new Set<string>();
 const WARM_PENDING_TRIES = 30;
 
-/** 收盘后补扫:这个进程一天最多要这么多轮(60 秒一轮,约半小时;源站一直坏着就不整晚去试) */
+/** 收盘后补扫:这个进程一天最多要这么多次(隔 60 秒才算下一次,约半小时;源站一直坏着就不整晚去试) */
 export const CLOSE_SCAN_TRIES = 30;
-const closeTries = new Map<string, { day: string; n: number }>();
+const CLOSE_TRY_MS = 60_000;
+const closeTries = new Map<string, { day: string; n: number; at: number }>();
 /**
  * 收盘后这一轮要不要扫全市场:还没有一轮「定稿时刻以后才开扫」的就扫(market_scan.ts 的 closeScanDue)。
  * 原来只在交易时段扫,最后一轮落在 14:59:收盘后各面板停在收盘集合竞价之前的价上,题材的收盘记录也只有那一轮恰好拖过 15:00 的日子才存得上
@@ -215,10 +221,12 @@ function closeScanWanted(ctx: ServiceContext, now: Date, deps: WarmDeps): boolea
   const from = deps.scannedFrom ? deps.scannedFrom(ctx) : marketScanMeta(ctx).completed_from;
   if (!closeScanDue(from, now)) return false;
   const root = ctx.dataRoot, day = clockOf(now).day;
-  const was = closeTries.get(root);
+  const was = closeTries.get(root), nowMs = now.getTime();
   const n = was?.day === day ? was.n : 0;
+  // 收盘后头几分钟几秒就转一圈:一分钟里的都算同一次(扫描自己隔 30 秒才真扫一轮),不然次数在定稿时刻之前就用完了
+  if (n && nowMs - was!.at < CLOSE_TRY_MS) return true;
   if (n >= CLOSE_SCAN_TRIES) return false;
-  closeTries.set(root, { day, n: n + 1 });
+  closeTries.set(root, { day, n: n + 1, at: nowMs });
   return true;
 }
 

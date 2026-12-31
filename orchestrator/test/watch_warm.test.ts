@@ -56,7 +56,7 @@ async function kill(child: ChildProcess) {
   await new Promise<void>((resolve) => { child.once("exit", () => resolve()); child.kill("SIGKILL"); });
 }
 
-test("常备节奏:盘中 5 秒、午休 30 秒、其余时候(开盘前、收盘后、休市日)1 分钟", () => {
+test("常备节奏:盘中 5 秒、午休 30 秒、收盘后头几分钟照盘中的走(各块取到的下一圈才写出去,收盘价要赶紧换上)、其余时候(开盘前、收盘后、休市日)1 分钟", () => {
   assert.equal(warmDelay("morning", true), WARM_SESSION_MS);
   assert.equal(warmDelay("auction", null), WARM_SESSION_MS);
   assert.equal(warmDelay("closing_auction", true), WARM_SESSION_MS);
@@ -65,6 +65,10 @@ test("常备节奏:盘中 5 秒、午休 30 秒、其余时候(开盘前、收�
   assert.equal(warmDelay("closed", true), WARM_IDLE_MS);
   assert.equal(warmDelay("morning", false), WARM_IDLE_MS, "工作日休市");
   assert.equal(warmDelay("weekend", null), WARM_IDLE_MS);
+  assert.deepEqual(["15:00", "15:07", "15:08", "20:00"].map((hm) => warmDelay("closed", true, hm)), [WARM_SESSION_MS, WARM_SESSION_MS, WARM_IDLE_MS, WARM_IDLE_MS]);
+  assert.equal(warmDelay("closed", null, "15:01"), WARM_SESSION_MS, "开没开市还不知道:先按开市的走");
+  assert.equal(warmDelay("closed", false, "15:01"), WARM_IDLE_MS, "休市日没有收盘这回事");
+  assert.equal(warmDelay("lunch", true, "11:30"), WARM_LUNCH_MS);
 });
 
 /** 2026-12-09(周三)北京时间某一刻 */
@@ -92,7 +96,7 @@ test("收盘后接着扫全市场,到有一轮 15:05 以后开扫的为止;休�
     board: async () => board({ phase: "closed" }), themes: async () => themes({ phase: "closed" } as never),
     tick: async () => { ticks++; }, scannedFrom: () => from, clock: () => now, lanes: false as const,
   };
-  assert.equal(await warmOnce(worker, signal, deps), WARM_IDLE_MS);
+  assert.equal(await warmOnce(worker, signal, deps), WARM_SESSION_MS);
   assert.equal(ticks, 1, "15:00 刚过:盘中最后一轮是收盘集合竞价之前的价,接着扫");
   from = bj("15:01:30").toISOString(); now = bj("15:02:30");
   await warmOnce(worker, signal, deps);
@@ -100,7 +104,7 @@ test("收盘后接着扫全市场,到有一轮 15:05 以后开扫的为止;休�
   from = bj("15:05:20").toISOString(); now = bj("15:06:30");
   await warmOnce(worker, signal, deps);
   now = bj("20:00:00");
-  await warmOnce(worker, signal, deps);
+  assert.equal(await warmOnce(worker, signal, deps), WARM_IDLE_MS);
   assert.equal(ticks, 2, "有了定稿时刻以后开扫的一轮:不再扫");
 
   const off = roots().worker;
@@ -110,14 +114,32 @@ test("收盘后接着扫全市场,到有一轮 15:05 以后开扫的为止;休�
   await warmOnce(off, signal, { ...deps, clock: () => bj("16:00:00", "2026-12-12") });
   assert.equal(ticks, 2, "周末不扫");
 
-  // 源站一直坏着(一轮都扫不成):这个进程当天最多要这么多轮
+  // 源站一直坏着(一轮都扫不成):这个进程当天最多要这么多次,一分钟算一次
   const down = roots().worker;
-  for (let i = 0; i < CLOSE_SCAN_TRIES + 5; i++) await warmOnce(down, signal, deps);
+  for (let i = 0; i < CLOSE_SCAN_TRIES + 5; i++) { now = new Date(bj("15:10:00").getTime() + i * 60_000); await warmOnce(down, signal, deps); }
   assert.equal(ticks, 2 + CLOSE_SCAN_TRIES);
   // 第二天收盘后重新算
   now = bj("15:10:00", "2026-12-10");
   await warmOnce(down, signal, deps);
   assert.equal(ticks, 3 + CLOSE_SCAN_TRIES);
+});
+
+test("收盘后头几分钟几秒转一圈:补扫的次数按分钟算,到定稿时刻(15:05)还扫得动", async () => {
+  const { worker } = roots();
+  let ticks = 0, last = 0, now = bj("15:00:00");
+  const deps = {
+    board: async () => board({ phase: "closed" }), themes: async () => themes({ phase: "closed" } as never),
+    tick: async () => { ticks++; last = now.getTime(); }, scannedFrom: () => bj("14:59:40").toISOString(), clock: () => now,
+  };
+  // 五秒一圈转到 15:06:源站一直没给出 15:05 以后开扫的一轮,每一圈都还在要
+  let rounds = 0;
+  for (let t = bj("15:00:00").getTime(); t <= bj("15:06:00").getTime(); t += WARM_SESSION_MS) { now = new Date(t); rounds++; assert.equal(await warmOnce(worker, signal, deps), WARM_SESSION_MS); }
+  assert.equal(ticks, rounds);
+  assert.ok(rounds > CLOSE_SCAN_TRIES * 2, "按圈数算的话三十次两分半钟就用完了,15:05 那一轮轮不到");
+  assert.equal(last, bj("15:06:00").getTime());
+  // 之后照旧一分钟一次,总共半小时
+  for (let t = bj("15:07:00").getTime(); t <= bj("16:00:00").getTime(); t += WARM_IDLE_MS) { now = new Date(t); await warmOnce(worker, signal, deps); }
+  assert.equal(last, bj("15:29:00").getTime());
 });
 
 test("今天头一轮全市场扫描要先取五千多只的名单:不等它,盘中面板和题材先写出来;扫着的时候不重复起、隔几秒来看;今天扫过以后照旧等它", async () => {
