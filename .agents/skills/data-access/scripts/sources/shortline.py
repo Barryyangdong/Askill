@@ -21,6 +21,8 @@ from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Callable, Optional
 
+import requests
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import TZ_SH  # noqa: E402
 from sources import astock_ported as P  # noqa: E402
@@ -68,7 +70,10 @@ _MONTHS: dict[tuple[int, int], list[str]] = {}
 def _open_days_month(year: int, month: int) -> list[str]:
     key = (year, month)
     if key not in _MONTHS:
-        frame = P.trading_calendar(year, month)
+        try:
+            frame = P.trading_calendar(year, month)
+        except requests.exceptions.ConnectionError:
+            frame = P.trading_calendar(year, month)   # 断一下线的当场再问一次:短线各块都靠它,不为这一下整块空着
         _MONTHS[key] = sorted(str(d) for d, is_open in zip(frame["date"], frame["is_open"]) if bool(is_open))
     return _MONTHS[key]
 

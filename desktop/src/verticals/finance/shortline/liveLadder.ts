@@ -3,8 +3,8 @@
  * 同高度横向错开，放不下的折成「另有 N 只」，翻绿太多的折成「另有 N 只翻绿」。画法在 LiveLadderPanel.tsx。
  *
  * 口径：
- * - 已封板：后端给了 at_limit（连续竞价、收盘后按涨停价判）就用它；后端不判的时段（集合竞价、午休等，at_limit = null）
- *   按板块涨跌停幅度和现价推算。跌停后端没有字段，一律推算。
+ * - 在不在涨跌停价：后端按行情源给的当天涨跌停价判（limit），收盘后按涨停、炸板、跌停名单核对过；旧的回放没有这一项，按板块幅度推算。
+ * - 已封板：后端给了 at_limit（连续竞价、收盘后）就用它；集合竞价、午休不判封没封，只写价位到没到涨停价。
  * - 没有对应行情日涨跌幅的票不上图，只计数，不当成 0%。
  */
 import type { LadderWatchRow, WatchView } from "./watchTypes";
@@ -88,8 +88,8 @@ export interface LadderLane {
 export interface LiveLadderLayout {
   lanes: LadderLane[];
   total: number; priced: number; sealed: number; down: number; missing: number;
-  /** 已封板的来源：field = 后端按涨停价判的；inferred = 全部按幅度推算；mixed = 两种都有；null = 没有可判的票 */
-  sealedBy: "field" | "inferred" | "mixed" | null;
+  /** 已封板的来源：field = 后端判了封没封；price = 只看价位到没到当天涨停价；inferred = 全部按幅度推算；mixed = 有一部分按幅度推算；null = 没有可判的票 */
+  sealedBy: "field" | "price" | "inferred" | "mixed" | null;
 }
 
 /** 休市时，昨日梯队相对的是最近交易日。只在此处认这一天的行情，不改全局的 today 标识。 */
@@ -166,16 +166,16 @@ export function liveLadderLayout(rows: LadderWatchRow[], options: LiveLadderOpti
   const expanded = new Set(options.expanded ?? []);
   const groups = ladderGroups(rows, maxLanes);
 
-  let fromField = 0, fromInfer = 0;
+  let fromField = 0, fromPrice = 0, fromInfer = 0;
   const lanes = groups.map(({ key, boards, merged, rows: list }): LadderLane => {
     const sealed: LadderItem[] = [], down: LadderItem[] = [], floats: LadderItem[] = [];
     let missing = 0;
     for (const r of list) {
       if (!hasLadderChange(r, options)) { missing += 1; continue; }
       const item: LadderItem = { code: r.code, name: r.name, boards: r.boards, sector: r.sector, tag: boardTag(r.code), pct: r.pct };
-      const guess = inferLimit(r, date);
+      const guess = r.limit === undefined ? inferLimit(r, date) : r.limit;
       const atLimit = options.frozen ? null : r.at_limit;
-      if (atLimit === null) fromInfer += 1; else fromField += 1;
+      if (atLimit !== null) fromField += 1; else if (r.limit !== undefined) fromPrice += 1; else fromInfer += 1;
       const up = atLimit === null ? guess === "up" : atLimit;
       if (up) sealed.push(item);
       else if (guess === "down") down.push(item);
@@ -220,7 +220,7 @@ export function liveLadderLayout(rows: LadderWatchRow[], options: LiveLadderOpti
   return {
     lanes, total: rows.length, priced: rows.length - missing, missing,
     sealed: sum(l => l.sealed.length), down: sum(l => l.down.length),
-    sealedBy: fromField + fromInfer === 0 ? null : fromInfer === 0 ? "field" : fromField === 0 ? "inferred" : "mixed",
+    sealedBy: fromInfer ? (fromField + fromPrice ? "mixed" : "inferred") : fromPrice ? "price" : fromField ? "field" : null,
   };
 }
 

@@ -9,7 +9,9 @@ import json
 import os
 from datetime import datetime
 
+import pandas as pd
 import pytest
+import requests
 
 from test_registry_sources import _ctx
 from sources import mappers_shortline as M
@@ -806,3 +808,28 @@ def test_limit_down_with_two_decimal_ret_not_missed():
     assert missed == []
     # 离跌停差 2 分以上的,不能被兜底误判
     assert not is_limit_down_row({"code": "600000", "name": "样例", "close": 85.58, "ret": -9.96})
+
+
+def test_calendar_asks_again_once_when_the_connection_drops(monkeypatch):
+    """2026-12-31 新装第一次打开:深交所日历断了一下线,昨日梯队就空着两分钟。"""
+    calls = []
+
+    def flaky(drops, error=requests.exceptions.ConnectionError):
+        def get(year, month):
+            calls.append((year, month))
+            if len(calls) <= drops:
+                raise error("Connection reset by peer")
+            return pd.DataFrame({"date": ["2026-12-30", "2026-12-31"], "is_open": [True, True]})
+        calls.clear()
+        monkeypatch.setattr(S, "_MONTHS", {})
+        monkeypatch.setattr(S.P, "trading_calendar", get)
+
+    flaky(1)
+    assert S.open_days_between("2026-12-30", "2026-12-31") == ["2026-12-30", "2026-12-31"] and len(calls) == 2
+    flaky(2)
+    with pytest.raises(requests.exceptions.ConnectionError):
+        S.open_days_between("2026-12-30", "2026-12-31")
+    flaky(1, RuntimeError)   # 那边还没公布这个月:再问也一样
+    with pytest.raises(RuntimeError):
+        S.open_days_between("2026-12-30", "2026-12-31")
+    assert len(calls) == 1
