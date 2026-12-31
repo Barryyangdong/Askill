@@ -68,7 +68,7 @@ test("收盘后写的那篇往后看下一个交易日：第二天开市写明�
   for (const [day, want] of cases) for (const slot of ["收盘", "补采收盘", "15:00"]) assert.equal(aheadOf(slot, day), want, `${day} ${slot}`);
   assert.deepEqual(["09:25", "10:00", "11:30", "14:00"].map(slot => aheadOf(slot, "2026-12-25")), ["今天接下来", "今天接下来", "下午", "尾盘"], "盘中那篇不看是周几");
   const friday = buildPersonaReadingPrompt({ ...input, date: "2026-12-25", stocks: ["全筑股份 603030｜5 板"] }).message;
-  assert.match(friday, /明天不开市，往后看的是下周一[^]*给下周一写三种剧本/);
+  assert.match(friday, /明天不开市，往后看的是下周一[\s\S]*给下周一写三种剧本/);
   assert.equal(friday.replace("明天不开市", "").replace("不写明天", "").includes("明天"), false, "除了叮嘱那一句，不再出现「明天」");
   assert.doesNotMatch(buildPersonaReadingPrompt(input).message, /不开市/, "第二天照常开市的不多这一句");
 });
@@ -78,11 +78,11 @@ test("盘中写的那篇往后看的是今天剩下的：午间说下午，不�
   const noon = say("11:30");
   for (const want of [/现在是午休，今天只走完了上午/, /差的条件要写成下午盘中看得见的具体现象/, /给下午写三种剧本/, /下午盘中要看到什么现象才算数/, /need、drop 是下午看到什么算对/, /他午休时脱口而出的一句话，10 到 45 字，说上午这个盘/]) assert.match(noon, want);
   assert.equal(noon.replaceAll("不写明天", "").includes("明天"), false, "除了叮嘱那一句，不再出现「明天」");
-  assert.match(say("14:00"), /现在是盘中 14:00，今天还没走完[^]*给尾盘写三种剧本/);
+  assert.match(say("14:00"), /现在是盘中 14:00，今天还没走完[\s\S]*给尾盘写三种剧本/);
   assert.match(say("10:00"), /给今天接下来写三种剧本/);
   for (const close of ["收盘", "补采收盘", "15:00"]) {
     assert.match(say(close), /他收盘后脱口而出的一句话，10 到 45 字，说今天这个盘/);
-    assert.match(say(close), /给明天写三种剧本[^]*need、drop 是明天看到什么算对/);
+    assert.match(say(close), /给明天写三种剧本[\s\S]*need、drop 是明天看到什么算对/);
     assert.doesNotMatch(say(close), /现在是|下午/);
   }
 });
