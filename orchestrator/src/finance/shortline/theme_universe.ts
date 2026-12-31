@@ -14,6 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { withFetchPriority } from "../../fetch_priority.ts";
 import { fetchEndpoint, type FetchResult, type ServiceContext } from "../../service.ts";
 import { failedNote, pool } from "../schedule.ts";
 import { writePrivateJson } from "./monitor_state.ts";
@@ -174,7 +175,7 @@ function prune(dataRoot: string): void {
 export interface BuildResult { universe: Universe; rank: RankResult }
 
 /**
- * 取一遍板块榜和全部成分股，拼成名单并落盘。约 800 个板块、分 30 个一批、两批并行，一两分钟。
+ * 取一遍板块榜和全部成分股，拼成名单并落盘。约 800 个板块、分 30 个一批、两批并行，两三分钟。
  * 板块榜取不到、或成分股失败超过两成，就不落盘（留着上一份），抛出原因。
  */
 export async function buildUniverse(ctx: ServiceContext, signal: AbortSignal, fetch: UniverseFetch = fetchEndpoint, now: () => Date = () => new Date()): Promise<BuildResult> {
@@ -210,12 +211,17 @@ export async function buildUniverse(ctx: ServiceContext, signal: AbortSignal, fe
 
 const building = new Map<string, Promise<BuildResult>>();
 const lastTry = new Map<string, { at: number; error: string | null }>();
-/** 在后台取一次名单（同一数据目录同一时刻只跑一份；失败后 10 分钟内不重试）。返回这次有没有新发起 */
+/**
+ * 在后台取一次名单（同一数据目录同一时刻只跑一份；失败后 10 分钟内不重试）。返回这次有没有新发起。
+ * 一份都没有的时候（刚装好第一次打开盯盘），题材那几块全空着、有人在干等：按「当场点开」的档取。照常排队的话，
+ * 要跟在情绪、复盘补数一大批后面：2026-12-31 实测 85 秒才开始取、200 秒还差三分之一；按这一档 16 秒就开始，165 秒全好。
+ */
 export function kickUniverse(ctx: ServiceContext, fetch: UniverseFetch = fetchEndpoint, nowMs = Date.now()): boolean {
   if (building.has(ctx.dataRoot)) return false;
   const last = lastTry.get(ctx.dataRoot);
   if (last && last.error && nowMs - last.at < 10 * 60_000) return false;
-  const run = buildUniverse(ctx, new AbortController().signal, fetch)
+  const build = () => buildUniverse(ctx, new AbortController().signal, fetch);
+  const run = (universeDates(ctx.dataRoot).length ? build() : withFetchPriority("interactive", build))
     .then((r) => { lastTry.set(ctx.dataRoot, { at: Date.now(), error: null }); return r; })
     .catch((e) => { lastTry.set(ctx.dataRoot, { at: Date.now(), error: e instanceof Error ? e.message.slice(0, 160) : String(e) }); throw e; })
     .finally(() => { building.delete(ctx.dataRoot); });

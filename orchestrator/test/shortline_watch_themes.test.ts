@@ -18,6 +18,7 @@ import type { BoardLadders, LadderDay, WatchBoardView } from "../src/finance/sho
 import { liveWatchFile } from "../src/finance/shortline/monitor_state.ts";
 import { DEFAULT_WATCH_CONFIG as CFG, watchConfigAct } from "../src/finance/shortline/watch_config.ts";
 import { PERSONAL_KIND, eventsFile, loadEvents, resetWatchEvents, watchEvents } from "../src/finance/shortline/watch_events.ts";
+import { currentFetchPriority, withFetchPriority } from "../src/fetch_priority.ts";
 import { docKind, userStore } from "../src/user_store.ts";
 import { POSITIONS_PRIVACY, positionsRead, resetWatchPositions, shortlineWatchPositionsAct } from "../src/finance/shortline/watch_positions.ts";
 import { framesOf, replayFile, resetReplay, watchReplay, type ReplayFrame } from "../src/finance/shortline/watch_replay.ts";
@@ -667,6 +668,24 @@ test("题材名单构建：板块榜 + 分批取成分股，按行情时间的�
     await settleUniverse(ctx);
     assert.equal(universeError(ctx), null);
     await assert.rejects(buildUniverse(ctx, signal, fakeFetch([], { tx_board_rank: () => env({ boards: BOARDS, source_time: "", totals: {}, got: {} }) }) as never), /不知道这份名单是哪天的/);
+  } finally { clean(ctx); }
+});
+
+test("一份题材名单都没有时（第一次打开盯盘）按「当场点开」的档取；已经有一份的，换新名单照常排队", async () => {
+  const ctx = tmpCtx();
+  try {
+    const lanes: string[] = [];
+    const inner = fakeFetch() as unknown as (...a: unknown[]) => Promise<unknown>;
+    const spy = (...a: unknown[]) => { lanes.push(currentFetchPriority()); return inner(...a); };
+    const build = async () => {
+      lanes.length = 0;
+      assert.equal(withFetchPriority("user", () => kickUniverse(ctx, spy as never)), true);
+      await settleUniverse(ctx);
+      return [...new Set(lanes)];
+    };
+    assert.deepEqual(await build(), ["interactive"], "板块榜和每一批成分股都按这一档");
+    assert.equal(latestUniverse(ctx.dataRoot)!.date, DAY);
+    assert.deepEqual(await build(), ["user"]);
   } finally { clean(ctx); }
 });
 

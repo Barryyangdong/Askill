@@ -1412,7 +1412,7 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
   if (driveFetch && owner && u0 && !deps.universe && !universeBuilding(ctx) && (!emMap.updated_at || (closed && (emMap.date ?? "") < u0.date))) kickEmMap(ctx, u0, () => {}, { fetch }, nowMs);
   const building = universeBuilding(ctx);
   const uReason = u ? (uStale ? `名单还是 ${u.date} 的${building ? "，正在取今天收盘后的" : ""}` : null)
-    : building ? "题材名单正在取（约 800 个板块的成分股，一两分钟）" : universeError(ctx) ? `题材名单没取到：${universeError(ctx)}` : "还没有题材名单";
+    : building ? "题材名单正在取（约 800 个板块的成分股，两三分钟）" : universeError(ctx) ? `题材名单没取到：${universeError(ctx)}` : "还没有题材名单";
   const emNote = (u?.sources?.eastmoney?.note as string | undefined) ?? null;
   const universe: UniverseInfo = { date: u?.date ?? null, built_at: u?.built_at ?? null, counts: u?.counts ?? null, building, stale: uStale, reason: uReason, rule: u?.rule ?? null, source: u?.source ?? null,
     em: emMap.updated_at || emMap.error || emMapRunning(ctx) ? { ...emSummary(emMap), running: emMapRunning(ctx), note: emNote } : null };
