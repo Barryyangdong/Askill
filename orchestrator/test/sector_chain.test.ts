@@ -387,6 +387,12 @@ test("视图:有比收盘读数更新的此刻报价就用它;同一天两样都
   assert.deepEqual(top.map((r) => [r.code, r.limit, r.boards, r.first_seal, r.broke, r.reasons.length]), [["000001", "up", 4, "09:25", false, 0], ["000002", null, 0, null, true, 0], ["000003", null, 0, null, false, 0]]);
   assert.deepEqual(b.chain!.trend.map((x) => x.limit_up), [1, 1, 1, 3, 1]);
   assert.ok(b.notes.some((n) => n.startsWith("这是此刻的报价")));
+  // 收盘后、第二天休市时扫的:还是那一天的价,不说成此刻
+  for (const as_of of ["2026-03-06T07:01:00.000Z", "2026-03-07T02:30:00.000Z"]) {
+    const over = await sectorChainView(ctx, { key: "robot" }, undefined, { ...at, live: async () => { const s = liveSource("2026-03-06", DAY); return { ...s, facts: { ...s.facts, as_of } }; } });
+    assert.ok(over.notes.some((n) => n.startsWith("这是收盘时的报价")), as_of);
+    assert.equal(over.notes.some((n) => n.startsWith("这是此刻的报价")), false, as_of);
+  }
   // 指名要今天:也是此刻的
   assert.equal((await sectorChainView(ctx, { key: "robot", date: "2026-03-06" }, undefined, { ...at, live: async () => liveSource("2026-03-06", DAY) })).live, true);
   // 指名要昨天:收盘的

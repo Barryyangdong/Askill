@@ -271,7 +271,7 @@ export function Verdict({ s, label, children }: { s: ReviewStage; label: string;
         </>
       ) : (
         <p className={cn("mt-1.5 text-body", s.status === "failed" ? "err-icon text-2" : "text-3")}>
-          {stageReason(s) || (s.status === "running" ? "前面几段写完了，正在汇总成今天的定性。" : "汇总在最后写：前面几段写完后，这里是一句话定性、几条要点和明天要看的读数。")}
+          {stageReason(s) || (s.status === "running" ? "前面几段写完了，正在汇总成今天的定性。" : "汇总在最后写：前面几段写完后，这里是一句话定性、几条要点和下个交易日要看的读数。")}
         </p>
       )}
       {children}

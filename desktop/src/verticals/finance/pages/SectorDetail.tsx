@@ -4,7 +4,7 @@ import { useNavigate, useParams, useSearchParams, Link } from "react-router-dom"
 import { Check, Copy, Send } from "lucide-react";
 import { ResearchPath } from "@/components/ResearchPath";
 import { SectorChainBoard } from "@/components/SectorChainBoard";
-import { chainAiContext, readingLabel, sectorChainQuery, type ChainBrief } from "@/lib/sectorChain";
+import { chainAiContext, quotesAfterClose, readingLabel, sectorChainQuery, type ChainBrief } from "@/lib/sectorChain";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useAiDraft, useAiPage } from "../../../core/ai/pageContext";
 import { Panel } from "@/components/ui/Panel";
@@ -197,8 +197,8 @@ export function SectorDesk({ sectorKey }: { sectorKey: string }) {
         </InfoButton>}
         status={!reading ? <StatusChip text={`${sectors.length} 条链`} />
           : (
-            <StatusChip tone={body!.live ? "live" : "idle"} text={reading} detailLabel="这份读数">
-              <p>{body!.live ? "这是此刻的全市场报价，约一分钟更新一次；涨停原因和定稿的连板数要等收盘读数（交易日 17:30 之后）。" : `这是 ${body!.date} 收盘定稿的读数。`}</p>
+            <StatusChip tone={body!.live && !quotesAfterClose(body!) ? "live" : "idle"} text={reading} detailLabel="这份读数">
+              <p>{body!.live ? `${quotesAfterClose(body!) ? "这是收盘时的全市场报价" : "这是此刻的全市场报价，约一分钟更新一次"}；涨停原因和定稿的连板数要等收盘读数（交易日 17:30 之后）。` : `这是 ${body!.date} 收盘定稿的读数。`}</p>
               <p className="mt-1.5">{body!.source}。</p>
             </StatusChip>
           )} />

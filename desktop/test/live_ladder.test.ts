@@ -64,6 +64,19 @@ test("高度按涨跌幅：+10% 在顶、0 在中间、-10% 在底；20cm 的票
   assert.equal(lane.sealed.length + lane.down.length, 0, "创业板 15% / -12.5% 既没涨停也没跌停");
 });
 
+test("后端判了在不在涨跌停价就照它的，不再按幅度推算；集合竞价、休市也一样", () => {
+  const rows = [
+    row("600001", 2, 10, { price: 11, at_limit: null, limit: "up" }),
+    row("600002", 2, -10, { price: 9, at_limit: null, limit: "down" }),
+    row("000590", 2, -10.04, { price: 7.26, at_limit: null, limit: null }),   // 收在跌停价、没封死：不在跌停名单里
+  ];
+  for (const frozen of [false, true]) {
+    const got = liveLadderLayout(rows, { date: DAY, frozen });
+    assert.deepEqual([got.sealed, got.down, got.sealedBy, got.lanes[0]!.chips.map(x => x.code)], [1, 1, "price", ["000590"]]);
+  }
+  assert.equal(liveLadderLayout([...rows, row("600003", 2, 1, { at_limit: null })], { date: DAY }).sealedBy, "mixed", "早先的回放没有存");
+});
+
 test("已封板优先用后端字段；后端不判（null）时按幅度推算；跌停一律推算；缺价不上图也不当 0%", () => {
   const rows = [
     row("600001", 2, 10, { price: 11, at_limit: true }),
@@ -312,6 +325,9 @@ test("休市天梯和速览只用行情日一致的报价，按行情日推算�
       const text = render(holiday);
       assert.match(text, /休市 · 2026-12-03 行情 · 涨停价 1（推算）/);
       assert.match(text, /4 只暂无有效涨跌幅/);
+      const judged = render({ ...holiday, ladder: { ...v.ladder, rows: rows.map((x, i) => ({ ...x, limit: i ? null : "up" })) } });
+      assert.match(judged, /休市 · 2026-12-03 行情 · 涨停 1 · 跌停 0/);
+      assert.doesNotMatch(judged, /（推算）/);
       assert.match(text, /行情日甲.*昨板分化.*行情日甲.*昨板反馈.*行情日甲/);
       assert.doesNotMatch(text, /错日乙|缺时丙|错时丁|无涨幅戊|等待当日报价/);
     }

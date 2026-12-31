@@ -262,7 +262,7 @@ export function ReviewBoard({ panelLayout, heading, context, day, date, recentDa
     ...(onTab ? [{ key: "review", label: "AI 解读", icon: <Sparkles size={15} aria-hidden="true" />, onOpen: () => onTab("review"),
       hint: "让 AI 按情绪周期、主线、龙头、资金各讲一段，每个数字都和这一页核对" }] : []),
     { key: "verify", label: "明日验证", icon: <ClipboardCheck size={15} aria-hidden="true" />, onOpen: onVerify,
-      hint: "把明天要验证的判断写下来，到时候程序按收盘读数对账" },
+      hint: "把下个交易日要验证的判断写下来，到时候程序按收盘读数对账" },
     { key: "immersive", label: "沉浸式", icon: <Maximize2 size={15} aria-hidden="true" />, onOpen: enterImmersive,
       hint: "全屏把这一天过一遍，一屏一个场景，点标题放大" },
   ];

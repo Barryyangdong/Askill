@@ -64,6 +64,10 @@ test("盘面读数的说法：哪天的、涨停集中在哪、一句话概括�
     assert.equal(live("2026-12-25T02:31:00.000Z"), "盘中 10:31");
     assert.equal(live("2026-12-25T01:20:00.000Z"), "竞价 09:20");
     assert.equal(live("2026-12-25T07:01:00.000Z"), "12-25 15:01 报价");
+    assert.equal(live("2027-01-01T05:30:00.000Z"), "12-25 收盘报价", "休市日扫到的是那天收盘时的价，不写成「盘中 13:30」");
+    const over = (iso: string | null) => m.quotesAfterClose({ date: "2026-12-25", live: true, as_of: iso });
+    assert.deepEqual(["2026-12-25T06:59:00.000Z", "2026-12-25T07:00:00.000Z", "2026-12-28T00:50:00.000Z", null].map(over), [false, true, true, false]);
+    assert.equal(m.quotesAfterClose(BODY), false, "收盘定稿的不是报价");
     assert.equal(m.readingLabel({ date: null, live: false, as_of: null }), "");
 
     assert.deepEqual(m.shownReasons([{ tag: "甲", count: 16 }, { tag: "乙", count: 2 }, { tag: "丙", count: 1 }]).map((r: any) => r.tag), ["甲", "乙"], "只出现一次的不列");

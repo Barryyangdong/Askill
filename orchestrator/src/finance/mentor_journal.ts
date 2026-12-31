@@ -128,9 +128,11 @@ function stockLine(s: LadderStock, boards: number): string {
     typeof s.reason === "string" && s.reason.trim() ? s.reason.trim() : "涨停原因缺",
   ].join("｜");
 }
+/** 跌得深又不在跌停名单里的写明白：2026-12-31 收盘有一篇把跌 9.19%、跌 10.04% 的两只都写成了「跌停」 */
 function fellLine(f: LadderFell): string {
-  return `${String(f.name ?? "")} ${String(f.code ?? "")}｜昨日 ${String(f.prev_label ?? "连板")}，今日${String(f.outcome ?? "没接上")}` +
-    (finite(f.ret) ? `，涨幅 ${f.ret.toFixed(2)}%` : "");
+  const outcome = String(f.outcome ?? "没接上");
+  return `${String(f.name ?? "")} ${String(f.code ?? "")}｜昨日 ${String(f.prev_label ?? "连板")}，今日${outcome}` +
+    (finite(f.ret) ? `，涨幅 ${f.ret.toFixed(2)}%${f.ret <= -7 && outcome !== "跌停" ? "（没跌停）" : ""}` : "");
 }
 
 /**
@@ -272,14 +274,14 @@ async function generate(ctx: ServiceContext, mentorId: string, persona: MentorPe
     spoken: c => spokenReading(c.reading), repaired: c => c.dropped,
   });
   const generatedAt = new Date().toISOString();
-  // 只固定原始天梯中唯一匹配的代码，不用当前同名证券倒推历史。
+  // 只固定原始天梯中唯一匹配的代码，不用当前同名证券倒推历史。把代码写进名字的（「京北方 002987」）只留名字：正文里提到它靠名字点开
   const watchCodes: Record<string, string> = {};
   for (const watch of checked.reading.watch) {
-    const codes = new Set((input.stocks ?? []).flatMap(line => {
+    const hits = new Map((input.stocks ?? []).flatMap(line => {
       const m = /^(.+?) (\d{6})(?:\.[A-Z]+)?｜/.exec(line);
-      return m && [m[1], m[2], m[1] + " " + m[2]].includes(watch.stock) ? [m[2]!] : [];
+      return m && [m[1], m[2], m[1] + " " + m[2]].includes(watch.stock) ? [[m[2]!, m[1]!] as const] : [];
     }));
-    if (codes.size === 1) watchCodes[watch.stock] = [...codes][0]!;
+    if (hits.size === 1) for (const [code, name] of hits) { watch.stock = name; watchCodes[name] = code; }
   }
   const entry: JournalEntry = {
     ...(reviewOf && { reviewOf }), watchCodes,

@@ -55,7 +55,7 @@ export interface HeroInput {
   gate: GateData | null;
   /** 开仓读数说的是哪一天（休市、盘前是上一个交易日） */
   gateDay: string | null;
-  /** 上一个交易日收盘定稿的涨停池读数（近 5 日统计里那一天）：盘前、休市优先用它，和「这一周」对得上 */
+  /** 上一个交易日收盘定稿的涨停池读数（近 5 日统计里那一天）：盘前、休市优先用它，和「近 5 个交易日」对得上 */
   settled?: { date: string; limit_up: number | null; highest_board: number | null; broken_rate: number | null; settled?: boolean | null } | null;
   /**
    * 日历上的上一个交易日。交易日 00:00–09:15 题材读数带来的行情日就是今天、开仓读数还没有（gate 是空的），
@@ -138,7 +138,7 @@ export function glanceHero({ stage, v, r, gate, gateDay, settled, prevDay }: Her
     };
   }
 
-  // 盘前、休市看上一个交易日：涨停家数、最高板、炸板率用收盘定稿的涨停池（和复盘、「这一周」同一个数）。
+  // 盘前、休市看上一个交易日：涨停家数、最高板、炸板率用收盘定稿的涨停池（和复盘、「近 5 个交易日」同一个数）。
   // 有定稿时不写跌停：开仓读数里的跌停是按报价数的，和收盘摘要里东财跌停池的家数对不上
 
   const lastDay = otherDay ?? (stage === "rest" ? gateDay : stage === "pre" ? prevDay ?? null : null);
@@ -177,7 +177,7 @@ export function glanceHero({ stage, v, r, gate, gateDay, settled, prevDay }: Her
   const hit = read?.blocked ? (read.rules ?? []).filter(x => x.hit).map(x => x.label) : [];
   const why = hit.length ? `（${hit[0]}${hit.length > 1 ? ` 等 ${hit.length} 条` : ""}）` : "";
   const tail = [`情绪 ${moodText(gate)}`, ...(read?.verdict_label ? [`开仓判定「${read.verdict_label}」${why}`] : [])];
-  // 收盘后涨停池定稿了(约 15:30):涨停、最高板、炸板率用定稿的数,和复盘盘面、「这一周」同一个数。
+  // 收盘后涨停池定稿了(约 15:30):涨停、最高板、炸板率用定稿的数,和复盘盘面、「近 5 个交易日」同一个数。
   // 不写跌停和 1进2:开仓读数里的家数按报价数(含 ST 等),盘中情绪那份是东财实时池,都和定稿的口径对不上
   const closedFixed = stage === "closed" && settled && today && settled.date === today && settled.settled !== false ? settled : null;
   if (closedFixed) {

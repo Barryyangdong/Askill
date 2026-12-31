@@ -335,6 +335,32 @@ test("收盘后头一次打开:涨停家数还在路上时页面 3 秒来问一�
   }
 });
 
+test("昨日梯队头一轮没取到:隔 15 秒就再取,不空两分钟,取到以前后台别的活接着让;一直取不到的隔得越来越久,回到两分钟一次", async () => {
+  const at = (sec: number) => new Date(sh("15:10:00").getTime() + sec * 1000).toLocaleTimeString("en-GB", { timeZone: "Asia/Shanghai" });
+  for (const fails of [1, Infinity]) {
+    const s = site();
+    const fetch = s.w.fetch, tried: number[] = [];
+    let sec = 0, begun = -1;
+    s.w.fetch = async (ctx, req) => {
+      if (req.endpoint === "cn_shortline_ladder") { tried.push(sec); if (tried.length <= fails) throw new Error("连接被断开"); }
+      return fetch(ctx, req);
+    };
+    try {
+      markLocalWarm(s.root, true);
+      const other = afterFirstFeed(s.root).then(() => { begun = sec; });
+      const round = async () => { s.at(at(sec)); const next = await s.feed(); await new Promise((r) => setTimeout(r, 5)); return [next, await s.poll()] as const; };
+      const [next, first] = await round();
+      assert.deepEqual([first.ladder, first.preparing, begun], [null, undefined, -1]);
+      assert.ok(next <= FEED_IDLE_MS && first.poll_ms <= FEED_IDLE_MS, "页面也跟着早点来问");
+      let v = first;
+      for (sec = 15; sec <= 360; sec += 15) { [, v] = await round(); if (fails === 1 && sec === 15) assert.equal(v.ladder?.highest, 4, "15 秒后补上"); }
+      await other;
+      assert.equal(v.poll_ms, 60_000);
+      assert.deepEqual([tried, begun], fails === 1 ? [[0, 15, 135, 255], 15] : [[0, 15, 45, 105, 225, 345], 105]);
+    } finally { markLocalWarm(s.root, false); s.close(); }
+  }
+});
+
 test("头一轮只等昨日梯队:「昨日成交额前十」要先下通达信的盘后包、大票名单要翻全市场,没到的写明正在取,到了连报价一起补上;没取到的照实写", async () => {
   for (const how of ["到了", "没取到"] as const) {
     const s = site();

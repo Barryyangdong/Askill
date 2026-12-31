@@ -8,7 +8,7 @@ import "../src/finance/register.ts";
 import "../src/finance/register_tasks.ts";
 import { ServiceError, ledgerSnapshot, ledgerUpsert, ledgerRemove, type ServiceContext } from "../src/service.ts";
 import {
-  COOLDOWN_MS, alertsFile, detect, pnlPct, inSessionQuote, priceAtLimit, loadAlerts, myStocks, newDetectState, phaseOf, pollMsOf, resetWatchState,
+  COOLDOWN_MS, alertsFile, detect, pnlPct, inSessionQuote, limitByPools, priceAtLimit, loadAlerts, myStocks, newDetectState, phaseOf, pollMsOf, resetWatchState,
   shortlineWatchAct, shortlineWatchAlerts, sourceLabels, sourcesOf, wquotesOf, type WQuote,
 } from "../src/finance/shortline/watch.ts";
 import { listViews } from "../src/views.ts";
@@ -174,6 +174,28 @@ test("在不在涨跌停价(分板位反馈用):按行情源给的当天涨跌�
   assert.equal(priceAtLimit(q(11, undefined, null, null), ymd), null);
   assert.equal(priceAtLimit(q(null), ymd), null);
   assert.equal(priceAtLimit(undefined, ymd), null);
+});
+
+test("昨日梯队收盘后的涨跌停按名单核对,和复盘同一口径:收在跌停价没封死的不算跌停,收在涨停价最后没封住的不算晋级;盘中只看价格", async () => {
+  const row = (code: string) => ({ code, name: code, ret: 0, sector: "", boards: 1, times: 1 });
+  const list = (codes: string[], total = codes.length) => ({ total, prev_limit: 1, sectors: [], rows: codes.map(row) });
+  const names = { broken: list(["600825"]), limit_down: list(["600606"]), consec: null };
+  assert.deepEqual([limitByPools("down", "000001", names), limitByPools("down", "600606", names), limitByPools("up", "600825", names), limitByPools("up", "000001", names)], [null, "down", null, "up"]);
+  assert.equal(limitByPools("down", "000001", { ...names, limit_down: list(["600606"], 80) }), "down", "名单没列全:不拿它否掉");
+  assert.equal(limitByPools("down", "000001", undefined), "down");
+  const ctx = tmpCtx();
+  try {
+    const live = { limit_up: 77, broken: 1, limit_down: 1, highest_board: 5, consec_count: 1, seal_rate: 0.9, broken_rate: 0.1, promotion_1to2: 0.1, promotion_all: 0.1 };
+    const quotes = () => { const e = quoteEnv(w.prices); return { ...e, evidence: [...e.evidence, { record_key: "sz000001", field: "limit_down_price", value: 7.26, period: DAY }] }; };
+    const w: ReturnType<typeof world> = world({ cn_shortline_live: () => ({ status: "ok", evidence: [], extra: { result: { date: DAY, live, names } } }), tx_quotes_batch: () => quotes() });
+    const at = (time: string) => { w.prices["600825"] = { price: 11, pct: 10, limit_up: 11, time }; w.prices["000001"] = { price: 7.26, pct: -10.04, limit_up: 8.88, time }; };
+    const c = dial("14:50:00");
+    const go = async (hms: string) => { c.set(hms); await poll(ctx, w, c); await new Promise((r) => setTimeout(r, 5)); return (await poll(ctx, w, { clock: () => new Date(c.clock().getTime() + 4_000), set: c.set })).ladder!.rows.map((r) => [r.code, r.limit, r.at_limit]); };
+    at("20261012145000");
+    assert.deepEqual(await go("14:50:00"), [["600825", "up", true], ["000001", "down", false]], "盘中按价格:名单慢一拍");
+    at("20261012150003");
+    assert.deepEqual(await go("15:20:00"), [["600825", null, false], ["000001", null, false]]);
+  } finally { clean(ctx); }
 });
 
 test("名单:持仓和自选只要 A 股(B 股、港美股不进);每只票带上为什么在名单里", async () => {

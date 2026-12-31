@@ -80,6 +80,13 @@ const draft = (journalTail = "") => ({
 });
 const answer = (body: unknown): typeof lightChatTurn => async () => ({ reply: JSON.stringify(body), redacted: 0, duration_ms: 1, session: "unit" });
 
+test("没接上的跌得很深、又不在跌停名单里：写明没跌停，免得他当成跌停说", () => {
+  const fell = (name: string, outcome: string, ret: number) => ({ code: "000001", name, prev_label: "2板", outcome, ret });
+  const levels = [{ boards: 3, stocks: [], fell: [fell("甲", "没涨停", -10.04), fell("乙", "跌停", -9.98), fell("丙", "炸板", -3.2)] }];
+  assert.deepEqual(ladderStockLines({ ladder: { available: true, levels } }).lines,
+    ["甲 000001｜昨日 2板，今日没涨停，涨幅 -10.04%（没跌停）", "乙 000001｜昨日 2板，今日跌停，涨幅 -9.98%", "丙 000001｜昨日 2板，今日炸板，涨幅 -3.20%"]);
+});
+
 test("有档案的人物生成手记并落盘；再生成一次追加新版，旧版不动", async t => {
   const ctx = setup(t), date = "2026-11-30", calls: string[] = [];
   savedPrev(ctx.dataRoot);
@@ -225,6 +232,16 @@ test("没有人格档案的人物：读取返回 available:false，生成直接�
   const list = await call("GET", []) as { mentors: { id: string; persona?: boolean }[] };
   assert.equal(list.mentors.find(m => m.id === "tuixue")?.persona, true);
   assert.ok(list.mentors.every(m => m.persona === true), "在册人物都已有人格档案");
+});
+
+test("把代码写进了票名：只留名字，代码另存，页面上正文提到它才点得开", async t => {
+  const ctx = setup(t), date = "2026-11-30";
+  for (const stock of ["全筑股份 603030", "603030"]) {
+    const run = answer({ ...draft(), watch: [{ ...draft().watch[0], stock }] });
+    const { entry } = await writeMentorJournal(ctx, "tuixue", { date, llm, again: true }, { run, readFrames: frames([closeFrame(date)]), fetch: sources(date), series: series([]), now });
+    assert.deepEqual(entry.reading.watch.map(w => w.stock), ["全筑股份"], stock);
+    assert.deepEqual(entry.watchCodes, { 全筑股份: "603030" }, stock);
+  }
 });
 
 test("点了明细外的股票：程序丢掉那一只，不为它重写；写稿记录打一行日志，记下丢了什么", async t => {

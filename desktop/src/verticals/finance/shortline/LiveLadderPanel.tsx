@@ -26,13 +26,11 @@ const toneOf = (pct: number) => (pct > 0 ? "up" : pct < 0 ? "down" : "flat");
 
 export function ladderCaliber(layout: LiveLadderLayout | null, v: WatchView | null): string {
   if (!layout?.priced) return "样本取自行情日的上一交易日，包含首板。天梯只画行情日有有效涨跌幅的个股，盘前不沿用上日涨幅。";
-  const now = layout?.sealedBy === "field" ? "这一刻的已封板取自后端按涨停价的判断。"
-    : layout?.sealedBy === "inferred" ? `当前时段（${v?.phase_label ?? "当前时段"}）按涨跌停幅度推算是否达到涨停价。`
+  const now = layout?.sealedBy === "inferred" ? `当前时段（${v?.phase_label ?? "当前时段"}）按涨跌停幅度推算是否达到涨停价。`
     : layout?.sealedBy === "mixed" ? "这一刻部分票后端没给封板判断，那几只是按涨跌停幅度推算的。" : "";
   return "行情日的上一交易日涨停股按板位分赛道，昨日 N 板的在「晋级 N+1 板」，最高几档并成一条。高度表示行情日涨跌幅。"
-    + "已封板：连续竞价和收盘后用后端按涨停价判的结果；集合竞价、午休等后端不判的时段按涨跌停幅度和现价推算。"
-    + "跌停没有现成字段，一律推算。推算用的幅度：主板 10%、创业板和科创板 20%、北交所 30%（主板 ST 在 2026-07-06 之前 5%）；"
-    + "新股上市头几天不设涨跌幅等特殊情形可能不准。" + now
+    + "涨停、跌停按当天的涨跌停价判，收盘后按涨停、炸板、跌停名单核对，和复盘同一口径；集合竞价、午休只看价位到没到涨停价，不算封板。"
+    + "早先的回放没有存涨跌停价，按幅度推算：主板 10%、创业板和科创板 20%、北交所 30%（主板 ST 在 2026-07-06 之前 5%）。" + now
     + "超出 ±10% 的贴在刻度顶部或底部并标真实涨幅。没有对应行情日有效涨跌幅的票不画，也不计入涨跌停统计。"
     + "同高度放不下的收成「另有 N 只」，翻绿多的收成「另有 N 只翻绿」，都能点开。客观读数，不是买卖建议。";
 }
@@ -215,12 +213,13 @@ export function LiveLadder({ v }: { v: WatchView | null }) {
     </Panel>;
   }
   const sealedLabel = layout.sealedBy === "field" ? "已封板" : "涨停价";
+  const guessed = layout.sealedBy === "inferred" || layout.sealedBy === "mixed" ? "（推算）" : "";
   return (
     <Panel title={title} dense actions={tip} className="live-ladder-panel"
       meta={<span className="num">{v.ladder.sample_date} 涨停 {layout.total} 只
-        {layout.priced > 0 && !session.frozen && <> · {sealedLabel} {layout.sealed}{layout.sealedBy !== "field" && "（推算）"} · 跌停 {layout.down}</>}</span>}>
+        {layout.priced > 0 && !session.frozen && <> · {sealedLabel} {layout.sealed}{guessed} · 跌停 {layout.down}</>}</span>}>
       {session.frozen && <p className="num px-3 py-1 text-caption text-2">休市 · {session.date} 行情
-        {layout.priced > 0 && <> · 涨停价 {layout.sealed}（推算） · 跌停 {layout.down}（推算）</>}</p>}
+        {layout.priced > 0 && <> · {guessed ? "涨停价" : "涨停"} {layout.sealed}{guessed} · 跌停 {layout.down}{guessed}</>}</p>}
       {layout.missing > 0 && <p className="num px-3 py-1 text-caption text-warn">
         {layout.missing} 只暂无有效涨跌幅{layout.priced ? "，未计入涨跌停统计。" : "，暂不绘制天梯。"}</p>}
       {layout.priced > 0 && <LiveLadderChart key={session.date} v={v} />}

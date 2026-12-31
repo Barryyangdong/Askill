@@ -117,7 +117,7 @@ export async function replayBackfill(ctx: ServiceContext, body: Record<string, u
   if (!day) throw new ServiceError("fetch_failed", "指数分时没取到，不知道最近一个交易日是哪天，回填不了");
   if (typeof body.date === "string" && body.date !== day) throw new ServiceError("bad_request", `只能回填最近一个交易日（${day}）：分钟线源站只给这一天的`);
   const u = latestUniverse(ctx.dataRoot, day) ?? latestUniverse(ctx.dataRoot);
-  if (!u) throw new ServiceError("bad_request", "还没有题材名单，先打开盯盘页等它取完（一两分钟）");
+  if (!u) throw new ServiceError("bad_request", "还没有题材名单，先打开盯盘页等它取完（两三分钟）");
 
   // 回填哪些题材：全部一级 + 收盘时最热的二级（手上有当天的聚合就用它，否则用腾讯板块榜的涨跌幅）
   const snap = themesSnapshot(ctx);

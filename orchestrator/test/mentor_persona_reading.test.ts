@@ -137,6 +137,16 @@ test("打法和周期的编号写进了句子：换成档案里的名字，编�
   assert.deepEqual([reading.modes[0].modeId, reading.stageId], [mode.id, stage.id]);
 });
 
+test("第二天不开市：他照习惯写的「明天」换成下周一；「明天不开市」、对账里讲前几天的不动；第二天开市的一个字不改", () => {
+  const draft = { ...good(), journal: good().journal + "今天散完明天没人接。明天不开市，急什么。", review: "12月30日那篇说明天看承接，落空了。" };
+  const eve = checkPersonaReading(draft, { ...input, date: "2026-12-31" }).reading;
+  assert.match(eve.journal, /今天散完下周一没人接。明天不开市，急什么。$/);
+  assert.deepEqual(eve.modes[0].lack, ["下周一竞价要有量"]);
+  assert.equal(eve.review, draft.review);
+  const usual = checkPersonaReading(draft, input).reading;
+  assert.deepEqual([usual.journal, usual.modes[0].lack], [draft.journal, ["明天竞价要有量"]]);
+});
+
 test("条件写成一整句而不是数组时也收下，当成一条", () => {
   const draft = good() as Record<string, any>;
   draft.modes[0].have = "有 5 板的高标";

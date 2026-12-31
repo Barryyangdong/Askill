@@ -26,7 +26,7 @@ import type { Consistency } from "../snapshot.ts";
 import { SCHEDULE_TZ, failedNote, quoteCodeOf, symbolOfQuoteKey } from "./schedule.ts";
 import { heldFromLedger, MY_STOCK_KINDS } from "./holdings.ts";
 import { buildDict, tagItem, type TagDict } from "./news/tag.ts";
-import { fillBacklog, fillLater, heldSource, lastFailure } from "./calendar_sources.ts";
+import { FILL_TIMEOUT_MS, fillBacklog, fillLater, heldSource, lastFailure } from "./calendar_sources.ts";
 import { cachedNames, lastBatchAt, readStockCache, writeStockCache } from "./shortline/stock_cache.ts";
 // history.ts → abnormal.ts 又引用本文件:这两个只在取题材线时动态载入,避免模块初始化时的循环引用
 import type { LineCount } from "./shortline/theme_line_day.ts";
@@ -514,7 +514,7 @@ export async function eventCalendar(ctx: ServiceContext, query: Record<string, s
     if (!fresh) {
       const key = `macro|${ctx.dataRoot}|${from}`;
       const pending = fillLater(key, async () => {
-        const got = await fetchMacro(ctx, from, addDays(from, MACRO_PREPARE_DAYS), { mode: "fresh" }, AbortSignal.timeout(60_000));
+        const got = await fetchMacro(ctx, from, addDays(from, MACRO_PREPARE_DAYS), { mode: "fresh" }, AbortSignal.timeout(FILL_TIMEOUT_MS));
         return "failed" in got ? got.failed : null;
       }, forced);
       stale ||= pending;

@@ -76,12 +76,19 @@ export function sectorChainQuery(key: string, seg?: string) {
 
 const md = (day: string) => day.slice(5);
 
-/** 这份读数是什么时候的：「12-24 收盘」「盘中 10:31」「12-25 15:00 报价」 */
+/** 手上的报价是不是收盘以后的：当天 15:00 起，或扫描的那天已经不是这份读数的那天（休市日、第二天盘前） */
+export function quotesAfterClose(body: Pick<SectorChainBody, "date" | "live" | "as_of">): boolean {
+  const at = body.live ? beijingText(body.as_of, "datetime") : "";
+  return at !== "" && (at.slice(0, 10) !== body.date || at.slice(11) >= "15:00");
+}
+
+/** 这份读数是什么时候的：「12-24 收盘」「盘中 10:31」「12-25 15:01 报价」；休市日看到的是「12-31 收盘报价」 */
 export function readingLabel(body: Pick<SectorChainBody, "date" | "live" | "as_of">): string {
   if (!body.date) return "";
   if (!body.live) return `${md(body.date)} 收盘`;
   const hm = beijingText(body.as_of, "time");
   if (!hm) return `${md(body.date)} 此刻`;
+  if (beijingText(body.as_of, "date") !== body.date) return `${md(body.date)} 收盘报价`;
   if (hm < "09:30") return `竞价 ${hm}`;
   return hm >= "15:00" ? `${md(body.date)} ${hm} 报价` : `盘中 ${hm}`;
 }

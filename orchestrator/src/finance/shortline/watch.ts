@@ -52,6 +52,9 @@ export const FRAME_KEEP = 120;
 export const ALERTS_KEEP = 500;
 /** 名单(梯队、成交额前十、大票、持仓自选)多久重读一次 */
 export const LISTS_EVERY_MS = 120_000;
+/** 昨日梯队没取到的,先隔 15、30、60 秒再取:源站断一下线,页面就空着两分钟(2026-12-31 新装第一次打开碰上) */
+const LADDER_RETRIES = 3;
+const listsEvery = (missed = 0): number => (missed > 0 && missed <= LADDER_RETRIES ? FEED_IDLE_MS * 2 ** (missed - 1) : LISTS_EVERY_MS);
 const QUOTE_BATCH = 50;
 export const ALERTS_DIR_REL = path.join("shortline", "alerts");
 export const WATCH_SOURCE = "腾讯实时行情;名单:持仓与自选(台账)、昨日梯队 cn_shortline_ladder、昨日成交额前十 cn_shortline_turnover_top、500 亿以上 cn_shortline_bigcaps";
@@ -202,6 +205,16 @@ export function priceAtLimit(q: WQuote | undefined, ymd: string): "up" | "down" 
   if (q.limit_down !== null && q.limit_down > 0 && q.price <= q.limit_down + 1e-6) return "down";
   return null;
 }
+/**
+ * 收盘后在不在涨跌停按东财的名单算,和复盘同一口径:收在跌停价、没封死的不在跌停名单里;收在涨停价、最后没封住的在炸板名单里。
+ * 只看价格的话,2026-11-03 到 12-31 这 43 个交易日里有 7 天、共 8 只和复盘对不上。名单没到手、没列全的照旧按价格。
+ */
+export function limitByPools(at: "up" | "down" | null, code: string, names: LiveNameSet | undefined): "up" | "down" | null {
+  const listed = (n: LiveNameSet["limit_down"] | undefined) => n?.rows.some((r) => r.code === code) === true;
+  if (at === "up") return listed(names?.broken) ? null : at;
+  const down = names?.limit_down;
+  return at === "down" && down && down.rows.length >= down.total && !listed(down) ? null : at;
+}
 
 // ---------------------------------------------------------------- 名单
 
@@ -271,7 +284,7 @@ export const TURNOVER_PENDING = "昨日成交额前十正在取", BIGCAPS_PENDIN
 const LIST_GRACE_MS = 500;
 /** 头一轮没等到的一份:撤哪句提示、到了往名单里补什么 */
 interface LateList { note: string; got: Promise<Partial<Pick<Lists, "turnover" | "bigcaps">>> }
-/** `publicOnly`:后台那一份(feeder)只列公开名单。`opening`:头一轮,有人在干等;没等到的由 `late` 带出来,到了再补进名单 */
+/** `publicOnly`:后台那一份(feeder)只列公开名单。`opening`:头一轮(和补取昨日梯队的那几轮),有人在干等;没等到的由 `late` 带出来,到了再补进名单 */
 async function loadLists(ctx: ServiceContext, cal: CalendarFacts | null, fetch: Fetch, signal: AbortSignal, publicOnly = false, opening = false): Promise<Lists & { late: LateList[] }> {
   const notes: string[] = [];
   let holdings: Lists["holdings"] = [], watch: Lists["watch"] = [], costs: Lists["costs"] = new Map();
@@ -443,6 +456,8 @@ interface State {
   focusAt: number; bigAt: number; bigRefreshed: string | null;
   cal: { facts: CalendarFacts | null; at: number; ok: boolean; day: string };
   lists: Lists | null;
+  /** 昨日梯队连着几次没取到 */
+  ladderMissed?: number;
   /** 此刻盘中情绪:最近一次取到的读数、上次发起的时刻、在不在取 */
   liveNow: { counts: LiveCounts | null; names?: LiveNameSet; at: number; reason?: string } | null; liveAt: number; liveBusy: boolean;
   /** 手上的是隔了一阵没人看留下的旧数,重新去取的这一次还没回来(和「一直取、一直没取到」分开) */
@@ -453,6 +468,8 @@ interface State {
   tags?: Map<string, string[]>; triedAt?: Map<string, number>; rows?: Map<string, LiveRow>;
 }
 const states = new Map<string, State>();
+/** 昨日梯队没取到、马上还要再取 */
+const ladderAgain = (st: State): boolean => (st.ladderMissed ?? 0) > 0 && st.ladderMissed! <= LADDER_RETRIES;
 /** 后台那一份(feeder)和页面用的分开记:后台进程里两份可能同时在(持续监测开着时) */
 const stateKey = (ctx: ServiceContext, feeder: boolean): string => (feeder ? `${ctx.dataRoot}\u0000feeder` : ctx.dataRoot);
 
@@ -664,9 +681,10 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
   if (!opening) refreshLiveNow(ctx, st, day, phase, tradingDay, lastDay, nowMs, fetch);
   const shared = watchSharedRoot(ctx, deps.sharedRoot);
 
-  if (!st.lists || nowMs - st.lists.at >= LISTS_EVERY_MS || st.lists.quote_day !== (cal?.last_trading_day ?? null)) {
-    const { late, ...got } = await loadLists(ctx, cal, fetch, signal, deps.feeder === true, opening);
+  if (!st.lists || nowMs - st.lists.at >= listsEvery(st.ladderMissed) || st.lists.quote_day !== lastDay) {
+    const { late, ...got } = await loadLists(ctx, cal, fetch, signal, deps.feeder === true, opening || ladderAgain(st));
     const mine: Lists = st.lists = { ...got, at: nowMs };
+    st.ladderMissed = lastDay && !got.ladder ? (st.ladderMissed ?? 0) + 1 : 0;
     // 没等到的到了就补进名单,下一轮连着报价一起出
     for (const x of late) void x.got.catch(() => ({})).then((add) => {
       Object.assign(mine, add);
@@ -760,13 +778,15 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
   // 封没封只在连续竞价和收盘后、行情时间是今天时说;竞价 / 午休里的价位碰到涨停价不算
   const limitKnown = (phase === "morning" || phase === "afternoon" || phase === "closed") && tradingDay !== false;
   const ladderYmd = (lists.ladder?.quote_date ?? "").replaceAll("-", "");
+  const pools = st.liveNow && lists.ladder && st.liveNow.at >= Date.parse(`${lists.ladder.quote_date}T15:00:00+08:00`) ? st.liveNow.names : undefined;
   const ladder = lists.ladder ? {
     sample_date: lists.ladder.sample_date, quote_date: lists.ladder.quote_date, highest: lists.ladder.highest,
     rows: [...lists.ladder.stocks].sort((a, b) => b.boards - a.boards).map((s) => {
       const r = row(s.code, s.name);
       const q = st.quotes.get(s.code);
-      const at = limitKnown && r.today && q?.price != null && q.limit_up != null && q.limit_up > 0 ? q.price >= q.limit_up - 1e-6 : null;
-      return { ...r, boards: s.boards, label: s.label, sector: s.sector, at_limit: at, limit: priceAtLimit(q, ladderYmd) };
+      const limit = limitByPools(priceAtLimit(q, ladderYmd), s.code, pools);
+      const at = limitKnown && r.today && q?.price != null && q.limit_up != null && q.limit_up > 0 ? limit === "up" : null;
+      return { ...r, boards: s.boards, label: s.label, sector: s.sector, at_limit: at, limit };
     }),
   } : null;
   const bigRows = (lists.bigcaps?.stocks ?? []).map((s) => row(s.code, s.name)).filter((r) => r.pct !== null);
@@ -775,7 +795,8 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
   // 此刻情绪一次都还没到手的:在路上就隔几秒再来问,没取到的也不等满一分钟 —— 收盘后页面本来一分钟才来一次,数到了要空等着
   const liveDue = !st.liveNow?.counts && (tradingDay === false ? lastDay !== null : LIVE_NOW_PHASES.has(phase));
   const every = pollMsOf(phase, tradingDay);
-  const soon = liveDue ? (st.liveBusy ? POLL_MS : FEED_IDLE_MS) : notes.includes(TURNOVER_PENDING) || notes.includes(BIGCAPS_PENDING) ? FEED_IDLE_MS : every;
+  const soon = liveDue ? (st.liveBusy ? POLL_MS : FEED_IDLE_MS)
+    : ladderAgain(st) || notes.includes(TURNOVER_PENDING) || notes.includes(BIGCAPS_PENDING) ? FEED_IDLE_MS : every;
 
   return {
     date: day, clock: hms, phase, phase_label: tradingDay === false && phase !== "weekend" ? "今天休市" : PHASE_LABELS[phase],
@@ -993,7 +1014,7 @@ export async function feedWatch(ctx: ServiceContext, signal: AbortSignal, deps: 
   const view = await (openingFeed(ctx.dataRoot) ? withFetchPriority("interactive", run) : run());
   const st = states.get(stateKey(ctx, true));
   // 要取此刻情绪、还没取到过(含头一次超时了,正要再取)
-  const waiting = st !== undefined && st.liveAt > 0 && !st.liveNow?.counts;
+  const waiting = st !== undefined && (ladderAgain(st) || (st.liveAt > 0 && !st.liveNow?.counts));
   if (!waiting) markFed(ctx.dataRoot);
   return Math.min(view.poll_ms, waiting && st.liveBusy ? POLL_MS : FEED_IDLE_MS);
 }
