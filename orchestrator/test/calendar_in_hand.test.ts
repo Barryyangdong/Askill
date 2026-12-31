@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { resetCalendarSources } from "../src/finance/calendar_sources.ts";
+import { fillLater, lastFailure, resetCalendarSources } from "../src/finance/calendar_sources.ts";
 import { eventCalendar, type CalendarEvent, type CalendarResult } from "../src/finance/events.ts";
 import { beijingMs } from "../src/finance/shortline/settle_clock.ts";
 import { resetDossierDays } from "../src/finance/shortline/dossier_days.ts";
@@ -13,7 +13,7 @@ import { resetIndexDays } from "../src/finance/shortline/index_days.ts";
 import { resetRefresh } from "../src/finance/shortline/stale_refresh.ts";
 import { resetStockCacheMemory, writeStockCache } from "../src/finance/shortline/stock_cache.ts";
 import { writeArchive } from "../src/finance/review_archive.ts";
-import { ledgerUpsert } from "../src/service.ts";
+import { ServiceError, ledgerUpsert } from "../src/service.ts";
 import { runViewAction } from "../src/views.ts";
 import "../src/finance/watchlist.ts";
 import { fakeUpstream, until, type FakeCtx } from "./helpers/fake_upstream.ts";
@@ -111,6 +111,15 @@ test("取不到:试过以后写原因,几分钟内不再追着问;手上有旧�
     await new Promise((s) => setTimeout(s, 100));
     assert.equal(ctx.calls().length, calls);
   });
+});
+
+test("后台补取到了时限(刚装好那几分钟排不到):写等了多久没取完,不照抄内部的「取数已取消」", async () => {
+  reset();
+  try {
+    assert.equal(fillLater("时限", async () => { throw new ServiceError("cancelled", "取数已取消"); }), true);
+    await until(async () => lastFailure("时限") !== "", "记下原因");
+    assert.equal(lastFailure("时限"), "等了 3 分钟没取完");
+  } finally { reset(); }
 });
 
 test("宏观:旧的先用、后台补未来 90 天;题材的涨停只数读数据仓里的名单,几种写法并在一起数,不现取", async () => {
