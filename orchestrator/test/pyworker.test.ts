@@ -268,7 +268,7 @@ test("pyworker:应答编号对不上 / 应答过大 → 杀掉该进程并报错
   const { p } = pool({ maxLineBytes: 1024 });
   try {
     await assert.rejects(p.call({ op: "badid" }, { timeoutMs: 5_000 }), (e: unknown) => e instanceof PyWorkerError && e.code === "protocol");
-    await new Promise(r => setTimeout(r, 80));
+    await waitFor(() => p.stats.workers === 0 && !p.stats.unavailableUntil);   // 等它真的退掉、退避也过了：定死 80 毫秒的话，电脑一忙就误报
     await assert.rejects(p.call({ op: "big", bytes: 4096 }, { timeoutMs: 5_000 }), (e: unknown) => e instanceof PyWorkerError && e.code === "overflow");
   } finally { await p.close(); }
 });
