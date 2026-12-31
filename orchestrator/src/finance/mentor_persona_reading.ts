@@ -3,7 +3,8 @@
 import { promptRefsWithPrefix,renderPrompt } from "../prompt_catalog.ts";
 import { z } from "zod";
 import { personaBrief,type MentorPersona } from "./mentor_persona.ts";
-import { datedWords } from "./mentor_day_words.ts";
+import { datedWords,openDayWords } from "./mentor_day_words.ts";
+import { nextOpenWord } from "./cn_trading_days.ts";
 import { aheadOf,isLiveSlot } from "./mentor_slot.ts";
 import { styleRules,unverifiedNumbers } from "./mentor_voice.ts";
 
@@ -85,10 +86,12 @@ export function buildPersonaReadingPrompt(input: PersonaReadingInput): { context
 }
 
 /** 打法、周期的编号只该出现在 modeId、stageId 里，他有时写进句子；换成档案里的名字（拿 277 篇看盘手记数过，有 4 篇漏了） */
-function spellOut(reading: PersonaReading, persona: MentorPersona): PersonaReading {
+function spellOut(reading: PersonaReading, persona: MentorPersona, date: string): PersonaReading {
   const names = new Map([...persona.cycle.stages.map(s => [s.id, s.name] as const), ...persona.modes.map(m => [m.id, m.title] as const)]);
   const any = new RegExp("(?<![A-Za-z0-9-])(?:" + [...names.keys()].sort((a, b) => b.length - a.length).join("|") + ")(?![A-Za-z0-9-])", "g");
-  const walk = (v: unknown, key = ""): unknown => typeof v === "string" ? /^(?:modeId|stageId|reviewHit)$/.test(key) ? v : v.replace(any, id => `「${names.get(id)!.split(/[（(：:]/)[0]!.trim()}」`) :
+  // 第二天不开市,他照习惯还会写「明天」;对账那段讲的是前几天的话,里面的「明天」不动
+  const said = (t: string, key: string) => key === "review" ? t : openDayWords(t, nextOpenWord(date));
+  const walk = (v: unknown, key = ""): unknown => typeof v === "string" ? /^(?:modeId|stageId|reviewHit)$/.test(key) ? v : said(v, key).replace(any, id => `「${names.get(id)!.split(/[（(：:]/)[0]!.trim()}」`) :
     Array.isArray(v) ? v.map(x => walk(x)) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, k)])) : v;
   return walk(reading) as PersonaReading;
 }
@@ -100,7 +103,7 @@ function spellOut(reading: PersonaReading, persona: MentorPersona): PersonaReadi
  */
 export function checkPersonaReading(raw: unknown, input: PersonaReadingInput) {
   const { persona } = input;
-  const reading = spellOut(personaReadingSchema.parse(raw), persona);
+  const reading = spellOut(personaReadingSchema.parse(raw), persona, input.date);
   // 没有可对账的旧预案、或不是收盘那篇，就没有「走的是哪一套」，模型多写了也不留
   if (input.slot !== "收盘" || !input.earlier?.some(e => e.plan)) delete reading.reviewHit;
   if (!persona.cycle.stages.some(s => s.id === reading.stageId)) throw new Error("周期阶段不在档案里：" + reading.stageId);
