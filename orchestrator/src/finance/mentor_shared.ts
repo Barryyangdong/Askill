@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { readJsonIfExists,writeJson } from "../fsutil.ts";
 import { localClock } from "../notify.ts";
+import { likelyTradingDay } from "./cn_trading_days.ts";
 import { safePath, type ServiceContext } from "../service.ts";
 
 const ID = /^[a-z0-9-]+$/, DAY = /^\d{4}-\d{2}-\d{2}$/, CODE = /^\d{6}$/;
@@ -37,8 +38,8 @@ export function sharedTakesBy<T>(ctx: ServiceContext, id: string, sinceMs: numbe
 }
 
 /**
- * 写于 at 的一份还能不能直接给：收盘后写的，到下一个工作日 09:25 前都算新；盘中写的 15 分钟内算新。
- * 不查交易日历：节假日里最多是同一份盘面重写一次。
+ * 写于 at 的一份还能不能直接给：收盘后写的，到下一个交易日 09:25 前都算新；盘中写的 15 分钟内算新。
+ * 节假日盘面没变，不用重写。原来只跳过周末，工作日休市的那天从 09:25 起每隔 15 分钟就会把同一份盘面再写一遍。
  */
 export function stillFresh(entry: { date: string; slot: string; generatedAt: string }, now: Date): boolean {
   const age = now.getTime() - Date.parse(entry.generatedAt);
@@ -47,9 +48,9 @@ export function stillFresh(entry: { date: string; slot: string; generatedAt: str
   if (!entry.slot.startsWith("收盘")) return false;
   const clock = localClock(now, "Asia/Shanghai");
   for (let t = Date.parse(entry.date + "T00:00:00Z") + 86_400_000; ; t += 86_400_000) {
-    const day = new Date(t).toISOString().slice(0, 10), weekday = new Date(t).getUTCDay();
+    const day = new Date(t).toISOString().slice(0, 10);
     if (day > clock.day) return true;
-    if (weekday === 0 || weekday === 6) continue;
+    if (!likelyTradingDay(day)) continue;
     if (day < clock.day || clock.hm >= "09:25") return false;
   }
 }

@@ -17,6 +17,7 @@
  */
 import { localClock } from "../../notify.ts";
 import { ServiceError, type ServiceContext } from "../../service.ts";
+import { likelyTradingDay, nearTradingDay } from "../cn_trading_days.ts";
 import { SCHEDULE_TZ } from "../schedule.ts";
 import { indexDays } from "../shortline/index_days.ts";
 import { shortlineVerify, type TrackDay } from "../shortline/verification.ts";
@@ -97,13 +98,7 @@ export function computeAttribution(rows: readonly JournalRow[], reads: ReadonlyM
   };
 }
 
-const prevWeekday = (day: string) => {
-  const t = new Date(`${day}T00:00:00Z`);
-  do t.setUTCDate(t.getUTCDate() - 1); while (t.getUTCDay() === 0 || t.getUTCDay() === 6);
-  return t.toISOString().slice(0, 10);
-};
-
-/** 最近一个交易日(今天开盘了算今天):读后台常备的交易日清单,清单也没有时退回最近一个工作日 */
+/** 最近一个交易日(今天开盘了算今天):读后台常备的交易日清单,清单也没有时按年度休市安排算 */
 async function latestTradingDay(ctx: ServiceContext, today: string, signal: AbortSignal, now: Date): Promise<string> {
   try {
     const last = (await indexDays(ctx, today, signal, now)).filter((d) => d <= today).at(-1);
@@ -111,8 +106,7 @@ async function latestTradingDay(ctx: ServiceContext, today: string, signal: Abor
   } catch (e) {
     if (signal.aborted) throw e;
   }
-  const wd = new Date(`${today}T00:00:00Z`).getUTCDay();
-  return wd === 0 || wd === 6 ? prevWeekday(today) : today;
+  return likelyTradingDay(today) ? today : nearTradingDay(today, -1);
 }
 
 /** `GET /view/journal_attribution?date=` —— 交易日志「按计划了吗」页的判断 vs 执行四格 */

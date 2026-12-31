@@ -170,10 +170,13 @@ test("明日验证：对账写成立 / 不成立 / 判不了，事后写的标�
     // 今晚的条件:今天的值、阈值、基准
     assert.match(t, /情绪的天花板，压缩=周期见顶 · 今天 9板 · 差 1板就算升降 这个方向历史上出现过 23%（13 对可比日） · 少见方向，判对一次含量高/);
 
+    // 写给下一个交易日的:周五晚上写、周一早上改都看得到,方向一律写「次日」
+    assert.match(r.html(VerifyView, { r: filled, onSaved: noop }), />次日上升<\/option>/);
+
     // 下一场已开盘竞价:这晚的条件只读,没有编辑框和保存
     const lockedHtml = r.html(VerifyView, { r: { ...filled, plan: { ...filled.plan, locked: true, next: "2026-10-12" } }, onSaved: noop });
     const locked = textOf(lockedHtml);
-    assert.match(locked, /2026-10-12 已开盘竞价，这晚的条件锁了，不能再写或改。 最高连板高度 明天下降 今天 9板 理由：9 板已经很高/);
+    assert.match(locked, /2026-10-12 已开盘竞价，这晚的条件锁了，不能再写或改。 最高连板高度 次日下降 今天 9板 理由：9 板已经很高/);
     assert.doesNotMatch(locked, /加一条|保存/);
     assert.doesNotMatch(lockedHtml, /<select/);
     assert.match(verifySummary({ ...filled, plan: { ...filled.plan, locked: true, next: "2026-10-12" } }), /2026-10-12 已开盘竞价,2026-10-09 晚的条件锁了/);

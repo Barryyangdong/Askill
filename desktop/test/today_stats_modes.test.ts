@@ -109,9 +109,9 @@ test("今日读数：阶段、此刻结论、各章读数都取全市场和昨�
   assert.equal(c.mood, "hot");
   assert.deepEqual(todayCore(WATCH, INTRADAY).map(x => `${x.label} ${x.text}`), ["涨停 48", "跌停 1", "昨涨停中位 +0.50%", "昨涨停红/绿 2/1"]);
   assert.equal(todayChapterReadout("market", WATCH, INTRADAY).sentence, "昨日涨停股取到今天行情 3/4 只：上涨 2、下跌 1、封住 1；今天记下异动 2 条。");
-  assert.equal(todayChapterReadout("path", WATCH, INTRADAY).sentence, "已存 2 个时点快照，最新 10:00；昨晚没写验证条件。");
+  assert.equal(todayChapterReadout("path", WATCH, INTRADAY).sentence, "已存 2 个时点快照，最新 10:00；没写验证条件。");
   // 盘前没有快照：写前一个交易日和验证条件数
-  assert.deepEqual(todayConclusion("pre", WATCH, INTRADAY).parts, ["盘前 10:55", "前一个交易日 2026-12-02", "昨晚没写验证条件"]);
+  assert.deepEqual(todayConclusion("pre", WATCH, INTRADAY).parts, ["盘前 10:55", "前一个交易日 2026-12-02", "没写验证条件"]);
   // 都没取到：不写成 0
   assert.ok(todayCore(null, null).every(x => x.text === "—"));
   const all = JSON.stringify([c, todayCore(WATCH, INTRADAY), ...(["yesterday", "plan", "auction", "band", "close", "path", "market", "themes"] as const).map(id => todayChapterReadout(id, WATCH, INTRADAY))]);
@@ -142,6 +142,11 @@ test("中途启动、当天一张时点快照都没有：全市场家数用此�
   // 收盘后还是 14:39 那份：也是停住了；14:57 起家数不再取，收盘头一两分钟手上是 14:56 的，不算停住
   assert.equal(nowReading({ ...v, clock: "15:20:00", phase: "closed" }, noSnap).label, "停在 14:39，没更新上");
   assert.equal(nowReading({ ...v, clock: "15:01:00", phase: "closed", live_now: { counts, at: "2026-12-03T06:56:40.000Z" } }, noSnap).label, "此刻 14:56");
+  // 收盘后到 17:00 名单还会变，写几点取的；17:00 定稿以后不再取，夜里看也不写成「此刻 17:04」
+  assert.equal(nowReading({ ...v, clock: "15:20:00", phase: "closed", live_now: { counts, at: "2026-12-03T07:19:00.000Z" } }, noSnap).label, "此刻 15:19");
+  const night = { ...v, clock: "21:30:00", phase: "closed", live_now: { counts, at: "2026-12-03T09:04:00.000Z" } };
+  assert.deepEqual([nowReading(night, noSnap).label, nowReading(night, noSnap).stale], ["收盘", false]);
+  assert.match(todayChapterReadout("band", night, noSnap).sentence, /^收盘：涨停 52、炸板 9、跌停 3/);
   // 停住的数写成一句话时带上是几点的；手上只有更早的时点快照也一样
   const held = todayConclusion("live", { ...v, clock: "14:45:00" }, noSnap).parts;
   assert.deepEqual([held[0], held[1]!.startsWith("停在 14:39，没更新上：涨停 52、炸板 9")], ["盘中 14:45", true]);

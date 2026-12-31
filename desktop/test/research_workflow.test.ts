@@ -20,7 +20,7 @@ test("回看日之前不会借用当前财报缓存和未来事件",async()=>{
   });
 });
 
-test("分歧按股票、场次、观察点对应，严格不等式、缺单位和不明指标留给人工",async()=>{
+test("分歧按股票、场次、观察点对应，严格不等式、缺单位和不明指标留给人工",async t=>{
   assert.deepEqual(debateRule("成交额","不低于 1.5 亿元"),{metric:"amount_yuan",operator:"gte",value:150000000});
   assert.deepEqual(debateRule("涨跌幅","≤ -2.5%"),{metric:"pct",operator:"lte",value:-2.5});
   assert.equal(debateRule("涨跌幅","高于 2.5%"),null);
@@ -33,7 +33,12 @@ test("分歧按股票、场次、观察点对应，严格不等式、缺单位�
     const {linkedConditions,DebateObservation}=await r.load("/src/verticals/finance/components/debate/DebateObservation.tsx");
     const r1={symbol:"000001",debate_source:{session:"d1",point:0}};
     assert.deepEqual(linkedConditions([r1,{...r1,symbol:"600519"},{...r1,debate_source:{session:"d2",point:0}},{...r1,debate_source:{session:"d1",point:1}}],"000001","d1",0),[r1]);
-    const html=r.html(DebateObservation,{symbol:"000001",session:"d1",point:0,open:true,initial:"公告是否明确",watch:{metric:"资料",threshold:"新增公告",what:"公告是否明确",favors:"neutral",ev:["ev-x"]}});
+    const point={symbol:"000001",session:"d1",point:0,open:true,initial:"公告是否明确",watch:{metric:"资料",threshold:"新增公告",what:"公告是否明确",favors:"neutral",ev:["ev-x"]}};
+    t.mock.timers.enable({apis:["Date"],now:Date.parse("2026-12-31T15:30:00+08:00")});
+    const eve=r.html(DebateObservation,point);
+    t.mock.timers.reset();
+    assert.match(eve,/value="2027-01-04"/,"节前建的，默认复核日跳过元旦（周五休市）");
+    const html=r.html(DebateObservation,point);
     assert.match(textOf(html),/方向待确认/);
     assert.match(textOf(html),/这一条盘中没法自动盯，先记下来，到日子自己回来看/);
     assert.match(html,/新增公告/);

@@ -187,7 +187,7 @@ test("题材涨停：弱市里凑不成两只的票都在「其余」，写着�
     const board = { view: boardView({ themes: block(weak) }), error: null };
     const t = text(createElement(ThemeLimitsPanel, { board, initialCols: 5 }));
     assert.match(t, /AI安全\s*涨停 2/);
-    assert.match(t, /其余 3 只\s*涨停原因各不相同\s*广东鸿图\s*4板\s*低空经济、创新基金、机器人关节模组壳体\s*\+10\.01%\s*09:25/);
+    assert.match(t, /其余 3 只\s*其中 1 只还没写涨停原因\s*广东鸿图\s*4板\s*低空经济、创新基金、机器人关节模组壳体\s*\+10\.01%\s*09:25/);
     assert.match(t, /梅雁吉祥\s*没写原因/);
     for (const name of ["天融信", "启明星辰", "广东鸿图", "恒宝股份", "梅雁吉祥"]) assert.ok(t.includes(name), name);
     assert.doesNotMatch(t, /没列出|没单独成栏/);
@@ -239,6 +239,11 @@ test("题材涨停面板：每栏题材名、涨停家数、跌停家数，栏�
     assert.match(waiting, /还没写今天的涨停原因，一般 9:40 前后有第一批，写出来自动补上。先按板数排。/);
     assert.match(waiting, /4 板\s*涨停 1\s*广东鸿图\s*\+10\.01%\s*09:25/, "按板数分栏：不写跌停、不重复写板数");
     assert.match(waiting, /首板\s*涨停 1\s*梅雁吉祥/);
+    const solo = (code: string, name: string, reason: string) => ({ ...stock(code, name, 1, "093002", 10.02), reason });
+    const partly = (over: object = {}) => text(createElement(ThemeLimitsPanel, { board: { view: boardView({ themes: block({ ...THEMES, themes: [], solo: [solo("600101", "甲", "算力"), solo("600102", "乙", ""), solo("600103", "丙", "")], ...over }) }), error: null } }));
+    assert.match(partly(), /其余 3 只\s*其中 2 只还没写涨停原因/, "没写的不说成「各不相同」");
+    assert.match(partly({ solo: [solo("600101", "甲", "算力"), solo("600102", "乙", "军工")] }), /其余 2 只\s*涨停原因各不相同/);
+    assert.match(partly({ settled: true }), /其中 2 只没写涨停原因/);
     const early = text(createElement(ThemeLimitsPanel, { board: { view: boardView({ themes: idle("09:25 集合竞价撮合后才有今天的涨停池") }), error: null } }));
     assert.match(early, /09:25 集合竞价撮合后才有今天的涨停池/);
     const noPct = text(createElement(ThemeLimitsPanel, { board: { view: boardView({ themes: block({ ...THEMES, themes: [{ ...col("机器人", 2, 0), stocks: [stock("600101", "缺价股份", 1, "093100", null)] }] }) }), error: null } }));
@@ -304,6 +309,9 @@ test("综合排名面板：四张榜各 20 行，可按板块看；涨速榜还�
     assert.match(fresh, /扫描还没攒够轮次（要有约 3 分钟前的一轮），涨速榜稍后出/);
     assert.match(fresh, /只扫到 4100\/5380/);
     assert.doesNotMatch(fresh, /全速1/);
+
+    const early = ranks(false, { scanned_at: "2026-12-03T01:20:05.000Z" }); early.boards.all.amount = [];
+    assert.match(text(createElement(RanksPanel, { board: { view: boardView({ ranks: block(early) }), error: null } })), /成交额榜[^榜]*09:25 集合竞价撮合后才有成交额。/);
 
     const off = text(createElement(RanksPanel, { board: { view: boardView({ ranks: idle("全市场扫描还没跑过：开着盯盘页，交易时段会自动扫") }), error: null } }));
     assert.match(off, /全市场扫描还没跑过/);

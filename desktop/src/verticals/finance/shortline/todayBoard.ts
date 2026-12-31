@@ -93,7 +93,7 @@ export const TODAY_PANELS: TodayPanelMeta[] = [
   // 1 盘前与竞价
   { id: "yesterday", title: "昨日复盘", desc: "前一个交易日的涨停、最高连板、炸板率、1进2、昨涨停今日中位。", icon: "calendar",
     scene: 1, grid: g(1, 1, 12, 1), priority: 1, flush: true, size: sz(12, 5), min: sz(8, 4), single: true, needs: ["intraday"] },
-  { id: "plan", title: "今日待验证", desc: "昨晚写下的验证条件，只列条件。", icon: "check",
+  { id: "plan", title: "今日待验证", desc: "今天要验证的条件，只列条件。", icon: "check",
     scene: 1, grid: g(1, 2, 3, 1), priority: 1, size: sz(8, 9), min: sz(6, 5), single: true, needs: ["intraday"] },
   { id: "auction", title: "昨日涨停股 · 竞价强弱", desc: "09:25 竞价快照里昨日涨停股的中位、高开占比和分板位读数。", icon: "gavel",
     scene: 1, grid: g(4, 2, 3, 1), priority: 1, size: sz(11, 12), min: sz(8, 7), single: true, needs: ["intraday"] },
@@ -117,7 +117,7 @@ export const TODAY_PANELS: TodayPanelMeta[] = [
     scene: 2, grid: g(7, 3, 6, 1), priority: 1, live: true, flush: true, size: sz(10, 9), min: sz(8, 8), single: true, needs: ["board"], parts: ["vane"] },
   { id: "path", title: "情绪路径", desc: "各时点昨日涨停股中位涨幅和全市场涨停家数。", icon: "route",
     scene: 2, grid: g(7, 4, 3, 1), priority: 1, size: sz(10, 8), min: sz(6, 6), single: true, needs: ["intraday"] },
-  { id: "checks", title: "明日验证 · 盘中读数", desc: "昨晚的验证条件拿各时点读数先对一对。", icon: "check",
+  { id: "checks", title: "明日验证 · 盘中读数", desc: "写好的验证条件拿各时点读数先对一对。", icon: "check",
     scene: 2, grid: g(10, 4, 3, 1), priority: 2, size: sz(8, 10), min: sz(6, 5), single: true, needs: ["intraday"] },
   // 3 行情与异动
   { id: "status", title: "交易阶段与报价", desc: "交易阶段、北京时间、刷新间隔、最后报价和数据提示。", icon: "radio",
@@ -171,7 +171,7 @@ export const TODAY_PANELS: TodayPanelMeta[] = [
   { id: "positions", title: "持仓管理", desc: "每只持仓的所属题材、健康分和状态标签，持仓市值按题材的占比。只在本机，不进 AI。", icon: "wallet",
     scene: 8, grid: g(6, 1, 4, 2), priority: 1, live: true, flush: true, size: sz(12, 12), min: sz(9, 7), single: true, needs: [], positions: true,
     noReplay: "持仓只在本机实时计算，不落帧（成交、持仓、金额不进任何留存的读数）", emits: BOTH, consumes: STOCK },
-  { id: "planLive", title: "盘中计划对照", desc: "昨晚写的验证条件，逐个时点（09:25、09:35、10:00…）对照当时的读数，写明和预期是否同向。", icon: "check",
+  { id: "planLive", title: "盘中计划对照", desc: "写好的验证条件，逐个时点（09:25、09:35、10:00…）对照当时的读数，写明和预期是否同向。", icon: "check",
     scene: 8, grid: g(10, 1, 3, 1), priority: 2, flush: true, size: sz(12, 10), min: sz(8, 6), single: true, needs: ["intraday"] },
   { id: "voice", title: "语音盯盘", desc: "语音播报的开关、静音和文字记录；规则和冷却在「数据 → 语音播报」里设。", icon: "speaker",
     scene: 8, grid: g(10, 2, 3, 1), priority: 3, live: true, flush: true, size: sz(8, 10), min: sz(6, 6), single: true, needs: ["poll"] },

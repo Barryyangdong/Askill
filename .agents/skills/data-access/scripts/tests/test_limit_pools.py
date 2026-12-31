@@ -267,6 +267,21 @@ class TestFallback:
         LP.get("dt", "2026-12-09")
         assert w.em_count("getTopicDTPool", "20261209") == 2, "冷却过了再问东财"
 
+    @pytest.mark.parametrize("ahead_s, rests", [(30, True), (300, True), (301, False), (8 * 3600, False)])
+    def test_a_cooldown_far_in_the_future_is_not_believed(self, w, monkeypatch, ahead_s, rests):
+        """电脑的钟走快过、后来校准回来了:本进程记的、各进程共用的那份,比最长的冷却还远就不认(照着等要几小时不去问东财)。"""
+        w.now = datetime(2026, 12, 28, 10, 5, tzinfo=TZ)
+        until = w.now + timedelta(seconds=ahead_s)
+        monkeypatch.setitem(LP._DOWN, LP.EM, until.timestamp())
+        assert bool(LP.cooling(LP.EM)) is rests
+        monkeypatch.setitem(LP._DOWN, LP.EM, 0.0)
+        assert LP.cooling(LP.EM) is None
+        status = os.path.join(os.path.dirname(em.day_pool_dir()), "source-status.json")
+        os.makedirs(os.path.dirname(status), exist_ok=True)
+        with open(status, "w", encoding="utf-8") as f:
+            json.dump({"schema": 1, "rows": [{"source": LP.EM, "iface": LP.IFACE, "ok": False, "at": "2026-12-28T10:00:00Z", "cool_until": until.isoformat()}]}, f)
+        assert bool(LP.cooling(LP.EM)) is rests
+
     @pytest.mark.parametrize("ok, until_s, rest", [(None, None, 60), (True, None, 60), (False, 20, 60), (False, -5, 300)])
     def test_rests_longer_only_when_the_retry_fails_too(self, w, ok, until_s, rest):
         """上一次也坏了、歇完再试还坏才歇 5 分钟;没坏过、上次取到了、同一阵里跟着断的(还没歇完)都是 1 分钟。成败看各进程共用的那份。"""

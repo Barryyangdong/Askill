@@ -264,7 +264,8 @@ def _em_serial(fn):
                 last = 0.0
             wait = EM_MIN_INTERVAL - (time.time() - last)
             if wait > 0:
-                time.sleep(wait + random.uniform(0.1, 0.5))
+                # 最多等一个间隔:上次的时刻写在「将来」,是电脑的钟走快过、后来校准回来了,照着等就是几小时什么都取不到
+                time.sleep(min(wait, EM_MIN_INTERVAL) + random.uniform(0.1, 0.5))
             try:
                 return fn()
             finally:
@@ -580,6 +581,14 @@ def parse_symbol_or_exit(symbol: str, script: str, out_dir: Optional[str] = None
         record_error(res, "input", "symbol", e)
         finish(res, out_dir)
         raise SystemExit(3)  # finish 已 exit,此行仅作类型安全
+
+
+def em_report_fy(body: dict) -> int:
+    """东财研报列表里「今年 / 明年 / 后年」的每股收益预测,从哪一年算起。
+    东财按它此刻的年份(返回里的 currentYear)重新对过位,不是研报发布那年:2026 年去取宁德时代 2025-10 发布的几篇,
+    「今年」给的是 2026 年的预测,后年是空的。按发布年份标的话,一跨年,上一年发布的整批都错一年。"""
+    year = str(body.get("currentYear") or "")
+    return int(year) if year.isdigit() else datetime.now(TZ_SH).year
 
 
 def to_float(v: Any) -> Optional[float]:

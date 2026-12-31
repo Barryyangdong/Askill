@@ -82,7 +82,7 @@ export function MentorDrillView({mentorId, mentorName, date, stages, defend, ent
     <section className="mh-hero" aria-label="先猜再看">
       <div className="mh-hero-top">
         <span className="mh-stage-badge">先猜再看</span>
-        <InfoTip label="先猜再看怎么练">先按自己的理解给这一天定个阶段、写一句判断和明天的预案，交了再揭开{mentorName}的看法。差在哪，比看十篇手记记得牢。</InfoTip>
+        <InfoTip label="先猜再看怎么练">先按自己的理解给这一天定个阶段、写一句判断和次日的预案，交了再揭开{mentorName}的看法。差在哪，比看十篇手记记得牢。</InfoTip>
         <span className="num mh-hero-when">{date || '还没选交易日'}</span>
         <Tag tone="plain"><Lock size={11} strokeWidth={2} aria-hidden="true"/>你写的只存在这台电脑，不发给 AI</Tag>
       </div>
@@ -105,7 +105,7 @@ export function MentorDrillView({mentorId, mentorName, date, stages, defend, ent
           </fieldset>
           <label className="mh-field">一句话判断<textarea required maxLength={200} rows={2} value={judgment} onChange={e => setJudgment(e.target.value)}
             placeholder="今天谁是核心，行情是真是假，凭什么"/></label>
-          <label className="mh-field">明天的预案<textarea required maxLength={300} rows={3} value={plan} onChange={e => setPlan(e.target.value)}
+          <label className="mh-field">次日的预案<textarea required maxLength={300} rows={3} value={plan} onChange={e => setPlan(e.target.value)}
             placeholder="哪些信号支持判断？什么条件出现时判断失效？"/></label>
           <div className="mh-form-foot">
             <button className="mentor-button is-primary" disabled={!stageId || !judgment.trim() || !plan.trim()}>写好了，揭开他的看法</button>

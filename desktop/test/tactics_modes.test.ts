@@ -301,7 +301,7 @@ test("次日计划：开不开仓及原因、仓位上限、空余名额；候�
     const { ModePlan } = await r.load("/src/verticals/finance/tactics/ModeBook.tsx");
     const t = textOf(await router(r, createElement(ModePlan, { sim: SIM })));
     assert.match(t, /次日计划 模拟盘 按 2026-12-03 收盘后的数据/);
-    assert.match(t, /明日开不开仓 按规则可以开新仓 仓位上限 30%（第 2 档条件满足）/);
+    assert.match(t, /次日开不开仓 按规则可以开新仓 仓位上限 30%（第 2 档条件满足）/);
     assert.match(t, /仓位上限 30% 约 50,196 元 · 现在 17\.5%/);
     assert.doesNotMatch(t, /\d ?成(?!交|本)/, "仓位一律写百分比，不再出现「几成」");
     assert.match(t, /空余名额 4 只 最多持有 5 只/);

@@ -8,7 +8,7 @@ from typing import Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import current_code  # noqa: E402
-from sources._http import http_get  # noqa: E402
+from sources._http import http_get, last_raw_ref  # noqa: E402
 
 SH_INDEX = {"000300", "000905", "000016", "000688", "000852", "000010"}  # 沪指数白名单(裸码会被当成深市)
 _HDR = {"User-Agent": "Mozilla/5.0", "Referer": "https://gu.qq.com/"}
@@ -180,6 +180,34 @@ def tencent_quotes(codes) -> dict:
         result[code] = q
     _check_cn_batch(cn_rows)
     return result
+
+
+_COUNT_ROWS = {"SH": ("Rank_A_sh", "Rank_B_sh"), "SZ": ("Rank_A_sz", "Rank_B_sz")}
+
+
+def tencent_market_counts() -> dict:
+    """沪、深两个交易所此刻的涨、平、跌家数(A 股加 B 股,平盘含停牌):{"SH": {up, flat, down, total, amount_wan, _raw}, "SZ": {…}}。
+    北交所这里没有。
+
+    🔴 这份读数不带日期:amount_wan 是同一行里的成交额,调用方要拿它和带日期的指数行情对,对不上就不是同一天的。
+    2026-12-31 09:53 和全市场逐只报价数出来的对过:沪 1592 / 127 / 600 对 1598 / 128 / 592,深 2196 / 113 / 598 对 2195 / 115 / 596,差的是几秒钟的变动。
+    """
+    r = http_get("https://qt.gtimg.cn/q=" + ",".join(f"bkqt{n}" for names in _COUNT_ROWS.values() for n in names), headers=_HDR, timeout=10, encoding="gbk", ext="txt")
+    r.raise_for_status()
+    ref = last_raw_ref()
+    rows = {v[0]: v for v in (line.split('"')[1].split("~") for line in r.text.split(";") if line.count('"') >= 2)}
+    out: dict = {}
+    for mkt, names in _COUNT_ROWS.items():
+        got: list[list[float]] = []
+        for n in names:
+            vals = [_f(rows.get(n) or [], i) for i in (2, 3, 4, 5, 10)]
+            nums = [x for x in vals if x is not None]
+            if len(nums) < 5 or not nums[3] or nums[0] + nums[1] + nums[2] != nums[3]:
+                raise ValueError(f"腾讯给的涨跌家数不完整:{n} {vals}")
+            got.append(nums)
+        up, flat, down, total = (int(sum(g[i] for g in got)) for i in range(4))
+        out[mkt] = {"up": up, "flat": flat, "down": down, "total": total, "amount_wan": sum(g[4] for g in got), "_raw": ref}
+    return out
 
 
 def tencent_quote(code: str) -> dict:

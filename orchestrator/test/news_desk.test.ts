@@ -10,7 +10,7 @@ import { listViews } from "../src/views.ts";
 import { registeredBackgroundServices } from "../src/background_services.ts";
 import { buildDict, mergeInto, minutesToSeal, sameReport, similarity, tagItem, type FlashItem } from "../src/finance/news/tag.ts";
 import { decorate, dictCount, dictOf, marketThemes, newsDesk, poolMaxAge, pullStale, readArchive, resetDeskState, type DeskItem, type Market } from "../src/finance/news/desk.ts";
-import { afterTheFact, newsReview, pairThemes, prevTradingDay, prevWeekday, RECAP } from "../src/finance/news/review.ts";
+import { afterTheFact, newsReview, pairThemes, prevTradingDay, RECAP } from "../src/finance/news/review.ts";
 import { buildPack, newsDigestAct, readDigests, verifyDigest, windowRange } from "../src/finance/news/digest.ts";
 import { nextDelayMs } from "../src/finance/news/register.ts";
 import { resetHand } from "../src/finance/hand_fetch.ts";
@@ -178,18 +178,20 @@ test("收盘配对:前一晚、周末的消息也算提前多久;首封之后的
   assert.equal(lead("2026-12-06 23:11:00", noSeal), null);
 });
 
-test("收盘配对的窗口:按交易日历往前找上一个交易日,长假不按工作日切;日历没取到时写明是估的", async (t) => {
+test("收盘配对的窗口:按交易日历往前找上一个交易日,长假不按工作日切;日历没取到、没列到的按年度休市安排数", async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "va-news-window-"));
   t.after(() => { resetCalendarCache(); fs.rmSync(root, { recursive: true, force: true }); });
   const ctx = { dataRoot: root, repoRoot: root, python: "/nonexistent-python" } as unknown as ServiceContext;
   const signal = AbortSignal.timeout(20_000), now = new Date();
-  assert.deepEqual(await prevTradingDay(ctx, "2026-10-09", signal, now), { prev: "2026-10-08", known: false });
+  assert.deepEqual(await prevTradingDay(ctx, "2026-10-09", signal, now), { prev: "2026-10-08", known: true });
+  assert.deepEqual(await prevTradingDay(ctx, "2027-01-04", signal, now), { prev: "2026-12-31", known: true }, "元旦是周五,不能当成上一个交易日");
+  assert.deepEqual(await prevTradingDay(ctx, "2028-01-04", signal, now), { prev: "2028-01-03", known: false }, "那一年的安排还没公布:按工作日估,写明");
   const guessed = await newsReview(ctx, { date: "2026-10-08" }, signal);
-  assert.equal(guessed.window.from, "2026-10-07 15:00:00");
-  assert.ok(guessed.notes.some((n) => n.includes("交易日历没取到")), guessed.notes.join("|"));
+  assert.equal(guessed.window.from, "2026-09-30 15:00:00");
+  assert.ok(!guessed.notes.some((n) => n.includes("交易日历")), guessed.notes.join("|"));
   rememberCalendar(root, clockOf(now).day, { is_today_trading_day: true } as never, ["2026-09-29", "2026-09-30", "2026-10-08", "2026-10-09"]);
   assert.deepEqual(await prevTradingDay(ctx, "2026-10-08", signal, now), { prev: "2026-09-30", known: true });
-  assert.deepEqual(await prevTradingDay(ctx, "2026-09-01", signal, now), { prev: "2026-08-31", known: true }, "日历没列到的更早日子退回上一个工作日");
+  assert.deepEqual(await prevTradingDay(ctx, "2026-09-01", signal, now), { prev: "2026-08-31", known: true }, "日历没列到的更早日子");
   fs.mkdirSync(path.join(root, "news"), { recursive: true });
   fs.writeFileSync(path.join(root, "news", "flash-2026-09-30.json"), JSON.stringify({ schema: 1, day: "2026-09-30", updated_at: "", items: [item({ id: "x", time: "2026-09-30 18:00:00", title: "量子科技迎来重磅政策" })] }));
   const r = await newsReview(ctx, { date: "2026-10-08" }, signal);
@@ -429,7 +431,6 @@ test("打标签的词表:内容没变一直用同一份,变了才换;换多少�
 });
 
 test("窗口:上一个交易日 15:00 起;交易日历没有的更早日子按工作日,周一往回找到周五", () => {
-  assert.equal(prevWeekday("2026-12-07"), "2026-12-04");
   assert.deepEqual(windowRange("2026-12-07", "pre", "x", "2026-12-04"), { from: "2026-12-04 15:00:00", to: "2026-12-07 09:30:00" });
 });
 

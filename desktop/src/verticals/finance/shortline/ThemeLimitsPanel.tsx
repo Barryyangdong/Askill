@@ -47,6 +47,7 @@ export function ThemeLimitsPanel({ board, initialCols, picked = null, first = nu
   const view = themeView(list, cols, THEME_ROWS, all ? list.map(t => t.tag) : expanded);
   const rest = byBoards || data.lite ? [] : restStocks(data, view, first);
   const restShown = all || expanded.includes(REST) || rest.length <= REST_ROWS + 1 ? rest : rest.slice(0, REST_ROWS);
+  const unwritten = rest.filter(s => !s.reason).length;
   const later = byBoards ? [] : list.slice(cols), hidden = Math.max(data.groups ?? 0, list.length) - cols;
   return (
     <Panel title="题材涨停" dense actions={actions} className="watch-themes-panel"
@@ -80,7 +81,7 @@ export function ThemeLimitsPanel({ board, initialCols, picked = null, first = nu
       {rest.length > 0 && <section className="watch-theme-rest" aria-label="其余涨停股">
         <header>
           <p className="text-body font-semibold text-1">其余 <span className="num">{rest.length}</span> 只</p>
-          <p className="num text-caption text-3">{later.length ? `还有 ${hidden} 个题材没单独成栏：${later.map(t => `${t.tag} ${t.limit_up}`).join("、")}${hidden > later.length ? " 等" : ""}` : "涨停原因各不相同"}</p>
+          <p className="num text-caption text-3">{later.length ? `还有 ${hidden} 个题材没单独成栏：${later.map(t => `${t.tag} ${t.limit_up}`).join("、")}${hidden > later.length ? " 等" : ""}` : unwritten ? `其中 ${unwritten} 只${data.settled ? "没写" : "还没写"}涨停原因` : "涨停原因各不相同"}</p>
         </header>
         <ul>
           {restShown.map(s => <li key={s.code} title={`${s.name} ${s.code} · ${s.label} · ${s.reason || "没写涨停原因"} · 首封 ${sealText(s.first_seal)}${s.broken_times ? ` · 开板 ${s.broken_times} 次` : ""}`}>

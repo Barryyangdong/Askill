@@ -572,8 +572,9 @@ test("收盘消息复盘:窗口里的快讯、涨停池、题材名单没变就�
   const holds = (probes: unknown) => inTodayRound(TODAY, () => probesHold(ctx, probes, "16:30", signal));
   try {
     setCfg([ctx], tiersCfg());
-    // 日历没取到的那次窗口是估的,不能当「没变」一直续着;取到以后才核对输入
-    assert.equal(await holds((await traced()).probes), false);
+    // 日历没取到也数得准(按交易所公布的年度休市安排),照常核对输入;安排没核到的年份窗口是估的,不能当「没变」一直续着
+    assert.equal(await holds((await traced()).probes), true);
+    assert.equal(await holds((await inTodayRound(TODAY, () => traceBlock(() => newsReview(ctx, { date: "2009-10-09" }, signal)))).probes), false);
     rememberCalendar(dataRoot, clockOf(new Date()).day, { is_today_trading_day: true } as never, ["2026-10-08", TODAY]);
     archive("2026-10-08", [flash("a", "2026-10-08 19:00:00", "芯片产业迎来新政策")]);
     archive(TODAY, [flash("b", `${TODAY} 09:10:00`, "存储芯片价格上调")]);

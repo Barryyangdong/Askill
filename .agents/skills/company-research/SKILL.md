@@ -27,7 +27,7 @@ description: A 股 / 港股 / 美股个股研究六阶段 SOP(profile → financ
 | risk | 反证与裁决点 | ○ fetch_announcements ○ fetch_kline | — | 每个强结论至少一条反证;前瞻 vs TTM 判读已给出并解释;一致预期分歧已报;数据源冲突逐条列出;数据缺口列出;至少三个裁决点(什么数据出来会推翻 + 下一个公开数据时点) |
 | report | 按契约写 report.md | — | — | 结构 = 结论摘要 / 事实 / 推断 / 估值 / 风险与反证 / 裁决点 / 数据缺口;原始事实标 evidence id、派生数字标 calculation id;无任何投资动作建议;状态如实 |
 
-**T 的定义**:T = 当前财年(Asia/Shanghai 当日所在年)。
+**T 的定义**:T = 第一个还没出年报的财年 = `fetch_estimates.extra.current_fy`(一致预期表的第一年),不是自然年:1–4 月年报出来以前,T 还是上一年。
 
 **配套口径 skills(同目录,按阶段加载,与本表不冲突、只更细)**:financials → `earnings-analysis`(口径地图 / 三表交叉 / 比率经 calc `ratio`);valuation → `valuation`(三口径 PE / 前瞻 vs TTM / 四锚与 30 倍锚三铁律 / 判读);profile 与 risk 的产业链位置与不可替代性标签 → `industry-chain`;risk → `catalyst-risk`(催化剂分类 / 风险十类 / 裁决点写法)。
 

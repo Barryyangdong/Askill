@@ -230,6 +230,11 @@ test("默认盯盘首屏在回填帧使用该帧的公开摘要，分档样本�
     assert.match(reading, /涨 30 平 2 跌 14/);
     assert.match(reading, /样本题材.*-1.27%.*—/);
     assert.doesNotMatch(reading, /888|999/);
+    // 只有几只写了涨停原因：交代其余几只。一条都没有时这一格让给「指数强弱」，为什么没有写在下面「题材涨停」里
+    const pool = (over: object) => text(createElement(MarketDeck, { data: { ...EMPTY_WATCH, board: { view: { themes: { data: { settled: false, total_limit_up: 14, reason_covered: 0, reason_note: "", themes: [], solo: [], ...over } }, breadth: {}, ranks: {}, vane: {} } } } }));
+    assert.doesNotMatch(pool({ no_reason: "同花顺还没写今天的涨停原因，一般 9:40 前后有第一批，写出来自动补上。" }), /涨停归因/);
+    assert.match(pool({ reason_covered: 2, themes: [{ tag: "算力", limit_up: 2, highest: 3, stocks: [] }] }), /算力\s*2\s*3板\s*另有 12 只还没写涨停原因/);
+    assert.doesNotMatch(pool({ settled: true, reason_covered: 2, themes: [{ tag: "算力", limit_up: 2, highest: 3, stocks: [] }] }), /还没写/);
   });
 });
 

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { SNAPSHOT_SCHEMA, listSnapshots, pruneSnapshots, readSnapshot, resetSnapshotMemory, snapshotKey, snapshotMemoryStats, snapshotUsable, writeSnapshot } from "../src/snapshot.ts";
+import { SNAPSHOT_SCHEMA, listSnapshots, pruneSnapshots, readSnapshot, registerServedFromSnapshot, resetSnapshotMemory, servedFromSnapshot, snapshotKey, snapshotMemoryStats, snapshotUsable, writeSnapshot } from "../src/snapshot.ts";
 
 const tmp = (): string => fs.mkdtempSync(path.join(os.tmpdir(), "vra-snap-"));
 const ok = () => true;
@@ -147,6 +147,18 @@ test("🔴 一致性策略:光有 refresh 布尔不够 —— MCP / 体检会被
   // cache_only:有就用
   assert.equal(snapshotUsable(old, { mode: "cache_only" }), true);
   assert.equal(snapshotUsable(null, { mode: "cache_only" }), false);
+});
+
+test("电脑的钟走快过、后来校准回来了:取到的时刻写着「将来」的快照不算新的,差一分钟以内照用", () => {
+  const at = (aheadMs: number) => ({ schema: 1, key: "k", endpoint: "e", symbol: "s", fetched_at: new Date(Date.now() + aheadMs).toISOString(), payload: 1 });
+  const off = registerServedFromSnapshot(() => ({ max_age_ms: 60_000 }));
+  try {
+    for (const [ahead, usable] of [[30_000, true], [8 * 3600_000, false]] as const) {
+      assert.equal(snapshotUsable(at(ahead), { mode: "prefer_cache" }, 300_000), usable);
+      assert.equal(snapshotUsable(at(ahead), { mode: "prefer_cache", max_age_ms: 60_000 }), usable);
+      assert.equal(servedFromSnapshot(at(ahead), "x", "k"), usable, "后台备好的那种也一样");
+    }
+  } finally { off(); }
 });
 
 test("🔴 端点声明的上限调用方放宽不了 —— 那是数据本身的性质,不是调用方的偏好", () => {

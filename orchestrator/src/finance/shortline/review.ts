@@ -32,6 +32,8 @@ import { claimTokens } from "../../number_fidelity.ts";
 import { ServiceError, agentTurnFor, fetchEndpoint, ledgerCheck, ledgerInsertMany, ledgerList, type ServiceContext, type TurnControls } from "../../service.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
 import { newsReview, type NewsReview } from "../news/review.ts";
+import { nextOpenWord } from "../cn_trading_days.ts";
+import { openDayWords } from "../mentor_day_words.ts";
 import { tradeWindow, validDate } from "./history.ts";
 import { shortlineVerify, todayIsTradingDay } from "./verification.ts";
 import { auditClaims, reasonProblem, scaledOfEvidence, scaledOfText, shortlineClaims, type Audit, type ScaledValue } from "./review_numbers.ts";
@@ -1505,8 +1507,11 @@ export function summaryInputs(s: Session): string[] {
  */
 export function messageFor(s: Session, st: StageState): string {
   const def = SECTIONS.find((x) => x.id === st.id)!;
+  const ahead = nextOpenWord(s.date);
   const head = renderPrompt("finance.review.head", {
     date: s.date, unsettled_note: s.settled === false ? renderPrompt("finance.review.unsettled-note") : "",
+    // 周五、节前写的那篇:不说的话「明天看涨停家数」指的是休市那天
+    break_note: ahead === "明天" ? "" : renderPrompt("finance.review.break-note", { ahead }),
   });
   if (def.id === "summary") return summaryFrame(head, summaryInputs(s), s.dossiers.get("summary"), def.prompt(), rules(true));
   return sectionFrame(head, s.dossiers.get(def.id)!, def.prompt(), rules(false));
@@ -1541,7 +1546,7 @@ interface Draft {
 
 function examine(s: Session, st: StageState, raw: string): Draft {
   const summary = st.id === "summary";
-  const text = tidyText(raw);
+  const text = openDayWords(tidyText(raw), nextOpenWord(s.date));
   // 汇总段除了自己的小资料包,还接着用前面各段的:数字和编号对照全部资料包
   const dossiers = summary ? [...s.dossiers.values()] : [s.dossiers.get(st.id)!];
   const pool_ = [...dossiers.flatMap((d) => d.scaled), ...(summary ? s.proven : [])];

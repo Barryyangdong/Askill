@@ -60,6 +60,8 @@ test("全屏保留每个盯盘面板，持仓、自选触发的异动及私有�
     } as unknown as WatchData["board"],
   });
   assert.doesNotMatch(JSON.stringify(other), /公开样本/);
+  const early = watchMarket({ ...data, themes: { view: { quote_day: day, vane: { data: { market: { indices: [], indices_reason: "09:25 集合竞价撮合后才有今天的指数", weights: [] } } } } } } as unknown as WatchData);
+  assert.deepEqual([early.panels[0]!.title, early.panels[0]!.rows, early.panels[0]!.empty], ["主要指数", [], "09:25 集合竞价撮合后才有今天的指数"]);
   // 顶上一排：涨停、炸板、跌停、最高板挨着放；不再有只是在数名单条数的「异动」
   assert.deepEqual(other.metrics.map((q) => q.label), ["分档上涨", "分档下跌", "涨停", "炸板", "跌停", "最高板", "昨涨停中位", "昨涨停红盘率", "成交额"]);
   assert.equal(other.metrics.find((q) => q.label === "炸板")?.text, "—", "没取到写「—」，不写 0");
@@ -207,7 +209,7 @@ test("全屏「收盘定稿」和三格验证：盘中还没到点、昨晚没�
   const before = read("upcoming", []);
   assert.equal(before("close"), "收盘快照 15:00 后存");
   assert.equal(before("status"), day + " 14:00 | 行情 正常");
-  for (const id of ["plan", "checks", "planLive"]) assert.equal(before(id), "昨晚没写验证条件", id);
+  for (const id of ["plan", "checks", "planLive"]) assert.equal(before(id), "没写验证条件", id);
   const point = (value: number | null) => ({ points: [{ slot: "10:00", value }] });
   const after = read("failed", [point(1), point(null)]);
   assert.equal(after("close"), "收盘快照 没存上");

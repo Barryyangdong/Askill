@@ -268,12 +268,11 @@ function Sells({ sim }: { sim: ModeSim }) {
 /** 次日计划：明天按规则开不开仓、候选、持仓的卖出条件。每块写明出自哪条战法哪个版本 */
 export function ModePlan({ sim, latest = true, source = "", gateEnforce = null, indicators = [] }: { sim: Pick<ModeSim, "plan" | "open_gate">; latest?: boolean; source?: string; gateEnforce?: boolean | null; indicators?: readonly Indicator[] }) {
   const plan: SimPlan = sim.plan;
-  const next = latest ? "明日" : "次日";
   return (
     <Panel title={<span className="inline-flex items-center gap-2">次日计划<SimTag /></span>} meta={<>按 <span className="num">{plan.based_on}</span> 收盘后的数据，列的是{plan.for}按规则会怎么做{latest ? "" : "（按该日数据回放）"}</>} dense>
-      <dl className="metric-strip grid-cols-2 sm:grid-cols-4" aria-label={`${next}开仓`}>
+      <dl className="metric-strip grid-cols-2 sm:grid-cols-4" aria-label="次日开仓">
         <div className="metric-strip-cell">
-          <dt className="text-micro text-2">{next}开不开仓</dt>
+          <dt className="text-micro text-2">次日开不开仓</dt>
           <dd className="mt-1 text-body font-semibold text-1">{plan.open ? "按规则可以开新仓" : "按规则不开新仓"}</dd>
           <dd className="mt-0.5 text-caption leading-5 text-2">{plan.open_reason}</dd>
         </div>
@@ -312,7 +311,7 @@ export function ModePlan({ sim, latest = true, source = "", gateEnforce = null, 
       </div>
 
       <div className="border-t border-line">
-        <p className="px-3 pt-2 text-caption text-2">持仓计划 <span className="text-3">每只持仓按它那条战法的卖出规则，{next}什么情况下卖</span></p>
+        <p className="px-3 pt-2 text-caption text-2">持仓计划 <span className="text-3">每只持仓按它那条战法的卖出规则，次日什么情况下卖</span></p>
         {!plan.holdings.length ? <p className="px-3 pb-3 pt-1 text-caption text-3">没有持仓。</p> : (
           <div className="overflow-x-auto"><table className="w-full min-w-[720px] text-caption">
             <thead><tr className="border-b border-line text-micro text-3">
@@ -334,7 +333,7 @@ export function ModePlan({ sim, latest = true, source = "", gateEnforce = null, 
       </div>
       <div className="border-t border-line px-3 py-2 text-caption leading-5 text-3">
         <p>{plan.note}</p>
-        <p>最晚卖出日先按面板里的交易日、再按深交所公布的交易日历推；日历没覆盖到的才按工作日推算，带「约」，遇到节假日会往后顺延；带「估」的金额按 {keepDates(plan.based_on)} 收盘的总资产算、移动止损的触发价按到这天为止的最高价算，{next}会变。</p>
+        <p>最晚卖出日先按面板里的交易日、再按深交所公布的交易日历推；日历没覆盖到的才按工作日推算，带「约」，遇到节假日会往后顺延；带「估」的金额按 {keepDates(plan.based_on)} 收盘的总资产算、移动止损的触发价按到这天为止的最高价算，次日会变。</p>
         <p className="mt-1 font-medium text-2">{MODE_FOOTNOTE}。这是按你定的规则列出的清单，不是买卖建议。</p>
       </div>
     </Panel>

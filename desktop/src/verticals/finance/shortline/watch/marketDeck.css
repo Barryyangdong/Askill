@@ -37,6 +37,7 @@
 .wd-tile b {font-weight:600}
 .wd-line {height:var(--wd-row); display:flex; align-items:center; gap:10px; padding-inline:11px; border-bottom:1px solid hsl(var(--line) / .35)}
 .wd-line:last-child {border:0}
+.wd-note {padding:7px 11px; color:hsl(var(--text-3)); line-height:1.6}
 .wd-line:hover {background:hsl(var(--accent) / .065)}
 .wd-line small {color:hsl(var(--text-3)); font-size:11px; min-width:14px; text-align:right}
 .wd-line .wd-level {text-align:center; flex:0 0 29px; color:hsl(var(--warn)); font-size:11px; background:hsl(var(--warn) / .09); border-radius:4px; line-height:17px}

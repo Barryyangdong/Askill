@@ -1130,6 +1130,22 @@ test("链路:各段只看自己的证据;之后的数不进;只给当天的来�
   } finally { cleanup(ctx); }
 });
 
+test("周五写的复盘:正文和验证建议里的「明天」存下来是「下周一」;周四写的照旧", async () => {
+  const say = async (day: string, now: Date) => {
+    const ctx = fakeCtx();
+    try {
+      ctx.setCfg(Object.fromEntries(Object.entries(CFG).map(([k, v]) => [k, v[DATE] ? { [day]: ok((v[DATE] as { evidence: Ev[] }).evidence.map((e) => ({ ...e, period: day }))) } : v])));
+      const r = await reviewFinished((await startReview(ctx, { date: day }, sig(), now, fakeTurn({
+        ...TEXTS, cycle: `结论:情绪在升温。\n涨停 69 只[${E.lu.id}],如果明天继续增加,说明还在升温。`, summary: SUMMARY.replace("如果涨停继续增加", "如果明天涨停继续增加"),
+      }))).id);
+      const saved = (await shortlineReview(ctx, { date: day }, sig())).versions[0]!;
+      return [saved.sections.find((x) => x.id === "cycle")!.text.split("\n")[1]!.replace(/\[.*?\]/, ""), r.conditions[0]!.reason];
+    } finally { cleanup(ctx); }
+  };
+  assert.deepEqual(await say(DATE, NOW), ["涨停 69 只,如果下周一继续增加,说明还在升温。", "如果下周一涨停继续增加,说明情绪延续"], "2026-10-09 是周五");
+  assert.deepEqual(await say("2026-10-08", new Date("2026-10-08T12:00:00Z")), ["涨停 69 只,如果明天继续增加,说明还在升温。", "如果明天涨停继续增加,说明情绪延续"]);
+});
+
 test("主线、龙头两段看到的题材按题材线数,和复盘页说的是同一条;前几天的天梯列不出来就照旧按单个标签,并写明", async () => {
   const real = JSON.parse(fs.readFileSync(path.join(REPO, "desktop/test/fixtures/theme-lines-2026-12.json"), "utf8")) as { days: { date: string; total: number; stocks: [string, string, number, string | null, string][] }[] };
   const day = "2026-12-24", now = new Date("2026-12-24T12:00:00Z"), on = (e: Ev, d = day): Ev => ({ ...e, period: d });

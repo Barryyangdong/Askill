@@ -111,11 +111,50 @@ test("题材视图：没有名单、没有扫描、开盘前——每一块都�
     assert.match(thin.gate!.reason!, /还没有 2026-10-12 的报价，正在扫/, "只扫到几只不拿来算");
     resetWatchThemes();
     const early = await shortlineWatchThemes(ctx, true, {}, signal, deps({ hms: "09:10", phase: "pre_open" }));
-    assert.deepEqual([early.themes!.reason, early.flow!.reason, early.auction!.reason], ["09:15 集合竞价开始后才有今天的题材读数", "09:15 集合竞价开始后才有今天的板块资金流", "09:15 集合竞价开始后才有竞价榜"]);
+    assert.deepEqual([early.themes!.reason, early.flow!.reason, early.auction!.reason], ["09:15 集合竞价开始后才有今天的题材读数", "09:25 集合竞价撮合后才有今天的资金流向", "09:15 集合竞价开始后才有竞价榜"]);
     const noDay = await shortlineWatchThemes(ctx, false, {}, signal, deps({ board: { quote_day: null, trading_day: null } }));
     assert.equal(noDay.themes!.reason, "交易日历没取到，不知道该看哪一天");
     // 各源的成败（source-status.json）是取数健康记录，哪个进程取的哪个记，不算题材读数
     assert.deepEqual(fs.readdirSync(path.join(ctx.dataRoot, "shortline")).filter((f) => f !== "source-status.json"), ["seal-minutes"], "题材读数一样都没落盘（涨停池的封单金额照记，它不依赖名单和扫描）");
+  } finally { clean(ctx); }
+});
+
+test("撮合前：指数、资金流向、开仓读数都写「还没有」，不拿昨收、0 和随时能撤的挂单当今天的；09:25 以后照常", async () => {
+  // 2026-12-31 线上 09:18：指数一排 0.00%，「上证 ≥ 0%」算满足、判成多头日；资金面板的成交额榜全是 0，按代码排
+  const ctx = tmpCtx();
+  const quotes = (rows: Record<string, [hms: string, price: number, pct: number, wan: number]>) => ({ envelope: { status: "ok", evidence: Object.entries(rows).flatMap(([record_key, [hms, price, change_pct, turnover_amount]]) =>
+    Object.entries({ price, change_pct, turnover_amount, quote_time: YMD + hms }).map(([field, value]) => ({ record_key, field, value }))) } });
+  const flat = () => env({ boards: BOARDS.map((b) => ({ ...b, amount_wan: 0, main_net_wan: 0 })), source_time: `${YMD}092500`, totals: { hy: 2, hy2: 0, gn: 3 }, got: { hy: 2, hy2: 0, gn: 3 } });
+  const step = (hms: string, rows: Parameters<typeof quotes>[0]) => settled(ctx, { ...deps({ hms, phase: "auction" }), fetch: fakeFetch([], { tx_quotes_batch: () => quotes(rows), tx_board_rank: flat }) });
+  const shown = (v: WatchThemesView) => v.vane!.data!.market.indices.filter((i) => i.price !== null).map((i) => [i.name, i.price, i.pct]);
+  try {
+    const early = await step("09:20", { sh000001: ["091900", 3583.55, -0, 0], sz399006: ["091903", 2195.34, 0, 0] });
+    assert.deepEqual([early.vane!.data!.market.indices, early.vane!.data!.market.indices_reason], [[], "09:25 集合竞价撮合后才有今天的指数"]);
+    assert.deepEqual([early.flow!.data, early.flow!.reason], [null, "09:25 集合竞价撮合后才有今天的资金流向"]);
+    assert.deepEqual([early.gate!.data, early.gate!.reason], [null, "09:25 集合竞价撮合后才有今天的开仓读数"]);
+    assert.equal(early.themes!.data!.date, DAY, "题材的竞价强弱照常给");
+    resetWatchThemes();
+    // 下面两组是那天早上源站真给的：上证的时刻先走到 09:25:00、价还是昨收；创业板指先有价，成交额一分钟后才有
+    const half = await step("09:25:06", { sh000001: ["092500", 3583.55, -0, 0], sz399006: ["092503", 2188.27, -0.32, 0] });
+    assert.deepEqual([shown(half), half.gate!.data!.read.day.criteria[0]!.raw], [[["创业板指", 2188.27, -0.32]], null]);
+    resetWatchThemes();
+    const open = await step("09:25:30", { sh000001: ["092506", 3578.37, -0.15, 388083], sz399006: ["092503", 2188.27, -0.32, 0], bj899050: ["092520", 758.82, 0, 9234.02] });
+    assert.deepEqual([shown(open), open.vane!.data!.market.indices_reason], [[["上证指数", 3578.37, -0.15], ["创业板指", 2188.27, -0.32], ["北证50", 758.82, 0]], null], "真开在昨收上的照写 0");
+    assert.equal(open.gate!.data!.read.day.criteria[0]!.raw, -0.15);
+    assert.deepEqual([open.flow!.data!.total > 0, open.flow!.data!.amount], [true, []], "刚撮合完、源站还是 0 的那一下也不排");
+  } finally { clean(ctx); }
+});
+
+test("回放的第一帧、开仓读数等 09:25 以后才开扫的那一轮：钟点过了 09:25、手上还是撮合前扫的，不存也不给", async () => {
+  const ctx = tmpCtx();
+  const step = (hms: string, from: string, to: string) => settled(ctx, deps({ hms, phase: "auction", from: `${DAY}T${from}.000Z`, completed: `${DAY}T${to}.000Z` }));
+  try {
+    const before = await step("09:25:05", "01:24:38", "01:24:55");
+    assert.deepEqual([before.gate!.data, before.gate!.reason, before.flow!.data], [null, "09:25 集合竞价撮合后才有今天的开仓读数", null]);
+    assert.deepEqual(framesOf(ctx.dataRoot, DAY), [], "这时候存下的家数、涨停是撮合前的挂单");
+    const after = await step("09:25:31", "01:25:08", "01:25:24");
+    assert.ok(after.gate!.data);
+    assert.deepEqual(framesOf(ctx.dataRoot, DAY).map((f) => f.t), ["09:25"]);
   } finally { clean(ctx); }
 });
 
@@ -162,7 +201,7 @@ test("题材视图（盘中）：题材榜、等级与升降、资金流、题�
     const w = v.vane!.data!;
     assert.deepEqual(w.strongest.map((x) => [x.name, x.limit_up, x.rank_limit_up, x.rank_pct, x.leaders.length]), [["热题材", 3, 1, 1, 2]]);
     assert.deepEqual([w.divergent.map((x) => [x.name, x.divergence, x.up, x.down]), w.divergent_base_date, w.divergent_reason], [[["热题材", 0.4, 3, 2]], PREV, null], "昨日最强的题材今天 3 涨 2 跌");
-    assert.deepEqual([w.market.indices.map((i) => i.price), w.market.indices_reason !== null], [[null, null, null, null, null, null], true], "指数没取到：是空和原因，不是 0");
+    assert.deepEqual([w.market.indices, w.market.indices_reason !== null], [[], true], "指数没取到：是空表和原因，不是 0");
     assert.deepEqual(w.market.weights.map((x) => x.name), ["甲行业", "乙行业"]);
 
     const g = v.gate!.data!;

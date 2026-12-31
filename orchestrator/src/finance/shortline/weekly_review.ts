@@ -17,6 +17,7 @@ import { localClock } from "../../notify.ts";
 import { promptRefs, promptRefsWithPrefix, renderPrompt } from "../../prompt_catalog.ts";
 import { ServiceError, ledgerList, type ServiceContext } from "../../service.ts";
 import { SCHEDULE_TZ, pool } from "../schedule.ts";
+import { isCnTradingDay } from "../cn_trading_days.ts";
 import { tradeWindow, validDate } from "./history.ts";
 import {
   SERIES_FIELDS, agentOf, aiName, ensureCapacity, fetchSource, launchRun, renderDossier, runsOf, safeNote, savedOf, cancelRun, summaryInputs, sectionFrame, summaryFrame, synthEvidence, valueText,
@@ -199,6 +200,7 @@ export function messageFor(week: WeekInfo) {
         : week.lastWeek.length ? renderPrompt("finance.weekly.last-week", { last_week: week.lastWeek.join("、") }) : renderPrompt("finance.weekly.no-last-week"),
       renderPrompt("finance.weekly.evidence-dated"),
       s.settled === false ? renderPrompt("finance.weekly.unsettled-note", { last }) : "",
+      [7, 8, 9, 10, 11].every((n) => isCnTradingDay(addDays(week.ws, n)) === false) ? renderPrompt("finance.weekly.next-week-closed") : "",
     ].join("");
     if (def.id === "summary") return summaryFrame(head, summaryInputs(s), undefined, def.prompt(), rules(true));
     return sectionFrame(head, s.dossiers.get(def.id)!, def.prompt(), rules(false));

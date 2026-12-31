@@ -21,7 +21,7 @@ import { useRecents } from "@/lib/recents";
 import { openStock } from "@/lib/stockDrawer";
 import { loadWatch } from "@/lib/watchlist";
 import { groupOf } from "@/lib/calendar";
-import { glanceStage, GLANCE_STAGE_TEXT, nextWeekday } from "@/lib/glance";
+import { glanceStage, GLANCE_STAGE_TEXT, nextMoment } from "@/lib/glance";
 import { useShell } from "@/lib/shell";
 import { maskPrivateText } from "@/lib/privacy";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
@@ -63,16 +63,6 @@ function TodayStatus() {
   if (!v) return <Status tone="off">{error ? `行情没取到：${error}` : "正在取行情…"}</Status>;
   const text = stage ? GLANCE_STAGE_TEXT[stage] : v.phase_label;
   return <Status tone={stage === "live" || stage === "auction" ? "live" : "off"}>{text} · {v.date.slice(5)} {v.clock}</Status>;
-}
-
-/** 下一个要盯的时点：按交易阶段给；非交易日按工作日估计并写明 */
-function nextMoment(stage: string | null, date: string, clock: string): { at: string; what: string; note: string } {
-  const hm = clock.slice(0, 5);
-  if (stage === "pre") return { at: "09:15", what: "开盘集合竞价", note: `今天 ${date.slice(5)}` };
-  if (stage === "auction") return { at: "09:30", what: "连续竞价开盘", note: `今天 ${date.slice(5)}` };
-  if (stage === "live") return hm < "11:30" ? { at: "11:30", what: "上午收盘", note: "下午 13:00 开盘" } : { at: "15:00", what: "收盘", note: "收盘后看复盘" };
-  const next = nextWeekday(date);
-  return { at: "09:15", what: "开盘集合竞价", note: `${next.slice(5)} · 按工作日估计，节假日以交易日历为准` };
 }
 
 function TodayDock({ onPick }: { onPick: () => void }) {

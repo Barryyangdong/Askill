@@ -120,7 +120,17 @@ test('日历：某一天的公司事件和到期待办分开，逾期的并进�
  assert.deepEqual(a.tasks.map(e=>e.title),['补交易日志','复核判据']);
  const h=G.dayAgenda(events,overdue,'2026-10-13',new Set(['000001']),true);
  assert.deepEqual(h.company.map(e=>e.title),['三季报']);
- assert.equal(G.nextWeekday('2026-10-09'),'2026-10-12','周五的下一个工作日是周一');
+});
+
+test('下一个时点：收盘后、休市时给下一个交易日，节假日跳过；那一年的安排还没公布才写明是估的',()=>{
+ const note=(stage:string,day:string)=>G.nextMoment(stage,day,'15:30:00').note;
+ assert.equal(note('closed','2026-10-09'),'10月12日 周一 · 3 天后');
+ assert.equal(note('closed','2026-12-29'),'12月30日 周三 · 明天');
+ assert.equal(note('closed','2026-12-31'),'1月4日 周一 · 4 天后','元旦是周五，工作日也休市');
+ assert.equal(note('rest','2027-01-01'),'1月4日 周一 · 3 天后');
+ assert.equal(note('closed','2027-12-31'),'1月3日 周一 · 3 天后 · 按工作日估计');
+ assert.deepEqual(G.nextMoment('pre','2026-12-31','08:30:00'),{at:'09:15',what:'开盘集合竞价',note:'今天 12-31'});
+ assert.equal(G.nextMoment('live','2026-12-31','13:05:00').at,'15:00');
 });
 
 const props=(stage:string,extra:any={})=>({stage,v:V,r:R,hide:false,hero:G.glanceHero({stage:stage as any,v:V,r:R,gate,gateDay:'2026-10-09'}),
@@ -139,6 +149,9 @@ test('今日速览按时段排卡片：盘前先看提醒，竞价、盘中先�
   assert.deepEqual(titles('live'),['此刻','昨日涨停 · 分板位反馈','和我的票有关','今天要验证','自选此刻','今天']);
   assert.deepEqual(titles('closed'),['此刻','盘前提醒','今天的条件','收盘消息复盘','和我的票有关','下一个交易日']);
   assert.deepEqual(titles('rest'),['此刻','这一周','下一个交易日','盘前提醒','和我的票有关']);
+  const {VerifyCard}=await r.load('/src/verticals/finance/pages/Companion.tsx');
+  const written=(day:string)=>textOf(r.html(()=>createElement(MemoryRouter,null,createElement(VerifyCard,{day,verify:{check:null,plan:{date:day,items:[{}],locked:false}}})),{}));
+  for(const [day,next] of [['2026-12-30','明天'],['2026-12-31','下周一']] as const){const t=written(day);assert.ok(t.includes(`写${next}的`)&&t.includes(`${next}的条件已写 1 条`),t);}
   const live=textOf(r.html(()=>createElement(MemoryRouter,null,createElement(GlanceView,props('live'))),{}));
   assert.match(live,/盘中 北京时间 10:01:32 进盯盘/);
   // 刚启动、后台还在取第一份：昨日梯队画骨架，不说成没取到

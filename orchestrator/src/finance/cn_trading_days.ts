@@ -1,11 +1,12 @@
 /**
- * 沪深交易所的休市日。一份：交易日志数「持有了几个交易日」、观察条件选未来的复核日，都读它。
+ * 沪深交易所的休市日。一份：交易日志数「持有了几个交易日」、观察条件选未来的复核日、各处写的「下一个交易日」，都读它。
  *
  * 每年一行，只列落在周一到周五的全天休市日（MMDD），周末不列。
  *   - 2010–2026：用上证指数日线核过（这一年里有日线的工作日才是交易日；核于 2026-12-25）。
  *   - 2027：按上交所公告，上证函〔2026〕4229 号（2026-12-23）
  *     https://www.sse.com.cn/disclosure/announcement/general/c/c_20261223_10841920.shtml
- * 每年年底交易所公布下一年的安排后补一行。没有那一年的行就不数（返回 null），绝不按工作日外推。
+ * 每年年底交易所公布下一年的安排后补一行。没有那一年的行就不数（返回 null），绝不按工作日外推；
+ * 只有 likelyTradingDay / nearTradingDay 这两个给「取数的日历还没覆盖到」的地方用的，没核到的年份才退回按工作日估。
  * 半日市照常算交易日。不用于行情核验、交易时段或明日验证的截止判断。
  */
 export const CN_CLOSED: Readonly<Record<string, string>> = {
@@ -41,6 +42,26 @@ export function isCnTradingDay(day: string): boolean | null {
   if (closed === undefined) return null;
   const weekday = new Date(at(day)).getUTCDay();
   return weekday !== 0 && weekday !== 6 && !closed.split(" ").includes(day.slice(5, 7) + day.slice(8));
+}
+
+/** 这一天多半开不开市：安排公布了的年份照安排，没公布的按周一到周五估 */
+export const likelyTradingDay = (day: string): boolean => isCnTradingDay(day) ?? ![0, 6].includes(new Date(at(day)).getUTCDay());
+
+/** day 之后（step = 1）或之前（step = -1）的第一个交易日，不含当天。取数的日历只有过去一个月，没有「下一个交易日」 */
+export function nearTradingDay(day: string, step: 1 | -1): string {
+  let t = at(day), found: string;
+  do { t += step * DAY_MS; found = new Date(t).toISOString().slice(0, 10); } while (!likelyTradingDay(found));
+  return found;
+}
+
+/**
+ * 收盘后说「下一次开市」用哪个词：第二天开市写「明天」；周五、节前写「下周一」，下周一也不开市的写「下个交易日」。
+ * 给模型的提示词和页面标题共用，别再写死「明天」。
+ */
+export function nextOpenWord(day: string): string {
+  const after = (n: number): string => new Date(at(day) + n * DAY_MS).toISOString().slice(0, 10);
+  if (!real(day) || likelyTradingDay(after(1))) return "明天";
+  return nearTradingDay(day, 1) === after(8 - (new Date(at(day)).getUTCDay() || 7)) ? "下周一" : "下个交易日";
 }
 
 /** 每个已核年份：到那一天为止（含）这一年里过了几个交易日。按年现算一次 */

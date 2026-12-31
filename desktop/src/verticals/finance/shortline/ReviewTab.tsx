@@ -28,6 +28,7 @@ import type { Direction, PlanItem, ReviewAudit, ReviewCondition, ReviewDataChang
 import { GapsAndSource, ViewSlot } from "./ViewBits";
 import { digestStage, plainLine, prettyAmounts } from "./reviewDigest";
 import { splitGaps } from "../../../../../orchestrator/src/finance/shortline/review_gaps.ts";
+import { nextOpenWord } from "../../../../../orchestrator/src/finance/cn_trading_days.ts";
 import { MAX_ITEMS, VERIFY_SUGGESTIONS, VerifyView, usePlanJump, verifySummary } from "./VerifyTab";
 import type { ViewTabProps } from "./WeeklyTab";
 import { CitedNumber, evidenceText } from "./CitedNumber";
@@ -415,7 +416,7 @@ export function Conditions({ date, reportId, conds, note, metrics, directions, l
   };
   return (
     <div className="mt-5 border-t border-line pt-4">
-      <p className="mb-2 text-caption font-medium text-3">{conds.length ? "明天看这几个读数" : "明日验证"}</p>
+      <p className="mb-2 text-caption font-medium text-3">{conds.length ? `${nextOpenWord(date)}看这几个读数` : "明日验证"}</p>
       {conds.length > 0 && (
         <ul className="grid gap-2 sm:grid-cols-2">
           {conds.map((c) => {

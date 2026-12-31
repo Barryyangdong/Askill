@@ -704,6 +704,26 @@ test("休市日:全市场家数给上一个交易日收盘的,取到一次就不
   } finally { clean(ctx); }
 });
 
+test("此刻盘中情绪:交易日晚上,名单定稿(17:02)以后取全过一次就不再取;有一项没取到的接着取", async () => {
+  const ctx = tmpCtx();
+  try {
+    let down: number | null = 3;
+    const w = world({ cn_shortline_live: () => ({ status: "ok", evidence: [], extra: { result: { date: DAY, live: { limit_up: 52, broken: 9, limit_down: down, highest_board: 7, consec_count: 12, seal_rate: 0.85, broken_rate: 0.15, promotion_1to2: 0.31, promotion_all: 0.4 } } } }) });
+    const c = dial("16:40:00");
+    const at = async (hms: string) => { c.set(hms); await poll(ctx, w, c); await new Promise((r) => setTimeout(r, 5)); return w.calls.filter((x) => x.endpoint === "cn_shortline_live").length; };
+    assert.equal(await at("16:40:00"), 1);
+    assert.equal(await at("16:41:00"), 1, "收盘后两分钟一次");
+    assert.equal(await at("16:42:10"), 2);
+    down = null;
+    assert.equal(await at("17:03:00"), 3, "定稿以后再取一次");
+    down = 3;
+    assert.equal(await at("17:05:10"), 4, "跌停家数没取到:接着取");
+    for (const hms of ["17:08:00", "17:35:00", "18:00:00", "18:25:00", "18:50:00"]) assert.equal(await at(hms), 4, hms);
+    const v = await poll(ctx, w, c);
+    assert.deepEqual([v.live_now?.counts?.limit_down, v.live_now?.at?.slice(11, 16)], [3, "09:05"]);
+  } finally { clean(ctx); }
+});
+
 test("此刻盘中情绪:隔一阵没人看、重新去取还没回来时标 waiting;一直取、一直没取到的不标", async () => {
   const ctx = tmpCtx();
   try {

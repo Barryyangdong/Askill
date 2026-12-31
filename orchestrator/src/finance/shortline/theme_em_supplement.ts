@@ -169,7 +169,7 @@ export async function refreshEmMap(ctx: ServiceContext, u: Universe, signal: Abo
   const boards: EmBoardRow[] = [];
   let date: string | null = null, route: string | null = null;
   for (const [board_type, with_counts] of [["concept", true], ["industry1", false], ["industry2", false]] as const) {
-    const res = await runChain(ctx.dataRoot, "em_boards", [{ sources: ["em_relay", "em_push2"], run: (allowed) => emCall<{ boards: EmBoardRow[]; source_time: string }>(ctx, fetch, "em_board_list", { board_type, with_counts }, allowed, signal) }]);
+    const res = await runChain(ctx.dataRoot, "em_boards", [{ sources: ["em_relay", "em_push2"], run: (allowed) => emCall<{ boards: EmBoardRow[]; source_time: string }>(ctx, fetch, "em_board_list", { board_type, with_counts }, allowed, signal) }], () => now().getTime());
     if (!res.data) return fail(`东财板块榜（${board_type}）没取到：${res.reason}`);
     boards.push(...res.data.boards);
     const st = res.data.source_time;
@@ -212,7 +212,7 @@ export async function refreshEmMap(ctx: ServiceContext, u: Universe, signal: Abo
   for (let i = 0; i < want.length; i += MEMBER_BATCH) {
     if (signal.aborted) return fail("取消了");
     const codes = want.slice(i, i + MEMBER_BATCH);
-    const res = await runChain(ctx.dataRoot, "em_boards", [{ sources: ["em_relay", "em_push2"], run: (allowed) => emCall<{ boards: { code: string; members: EmMemberRow[]; error?: string }[] }>(ctx, fetch, "em_board_members", { codes }, allowed, signal) }]);
+    const res = await runChain(ctx.dataRoot, "em_boards", [{ sources: ["em_relay", "em_push2"], run: (allowed) => emCall<{ boards: { code: string; members: EmMemberRow[]; error?: string }[] }>(ctx, fetch, "em_board_members", { codes }, allowed, signal) }], () => now().getTime());
     if (!res.data) { memberErr = res.reason; continue; }
     for (const b of res.data.boards) if (!b.error) membersBy.set(b.code, [...new Set(b.members.flatMap((m) => { const s = emSymbol(m.code, m.mkt, has); return s ? [s] : []; }))]);
   }

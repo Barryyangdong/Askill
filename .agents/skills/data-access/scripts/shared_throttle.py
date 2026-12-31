@@ -13,6 +13,9 @@
 
 失败策略:状态文件读写失败(权限、被占、损坏)时**退回进程内状态**,不让取数因为节流簿记失败而失败 ——
 退回后的行为就是以前的行为,不会比以前更差。
+
+钟走快过:这些文件记的是墙上时刻(只有它能跨进程、跨重启对得上)。电脑的钟快了几小时、后来校准回来(双系统切换、
+休眠醒来都会这样),文件里就留着「将来」的时刻,照着算要一直等到那一刻。所以等待最多一个间隔,冷却写得比 LONGEST 还远的不认。
 """
 from __future__ import annotations
 
@@ -82,7 +85,7 @@ def interval_wait(key: str, min_interval: float, fallback: Optional[list] = None
             last = float(data.get("last") or 0.0)
             gap = min_interval - (time.time() - last)
             if gap > 0:
-                time.sleep(gap)
+                time.sleep(min(gap, min_interval))   # 最多等一个间隔:见文件头「钟走快过」
             _write(f, {"last": time.time()})
             return
     except OSError:
@@ -90,7 +93,7 @@ def interval_wait(key: str, min_interval: float, fallback: Optional[list] = None
     box = fallback if fallback is not None else [0.0]
     gap = min_interval - (time.time() - box[0])
     if gap > 0:
-        time.sleep(gap)
+        time.sleep(min(gap, min_interval))
     box[0] = time.time()
 
 
@@ -100,6 +103,9 @@ class SharedDeadlines(MutableMapping):
     行为与普通 dict 一致(get / [] / 赋值 / 删除),只是读写落在共享状态文件里;
     已过期的条目在写入时顺手清掉,文件不会无限增长。文件不可用时退回进程内 dict。"""
 
+    # 没有哪个冷却这么久(秒);写得更远的不认,见文件头「钟走快过」
+    LONGEST = 3600.0
+
     def __init__(self, key: str, initial: Optional[dict] = None):
         self._key = key
         self._mem: dict = dict(initial or {})
@@ -107,7 +113,8 @@ class SharedDeadlines(MutableMapping):
     def _load(self) -> dict:
         try:
             with _locked(self._key) as f:
-                return {k: float(v) for k, v in _read(f).items() if isinstance(v, (int, float))}
+                far = time.time() + self.LONGEST
+                return {k: float(v) for k, v in _read(f).items() if isinstance(v, (int, float)) and v <= far}
         except OSError:
             return dict(self._mem)
 
@@ -154,7 +161,7 @@ class SharedStamp:
             raise IndexError(i)
         try:
             with _locked(self._key) as f:
-                return float(_read(f).get("last") or 0.0)
+                return min(float(_read(f).get("last") or 0.0), time.time())
         except (OSError, ValueError, TypeError):
             return self._mem
 

@@ -141,9 +141,9 @@ test("加自选(整批、单条)时后台就开始取它的公告,打开日历�
     await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "600519", name: "贵州茅台" } });
     await until(() => ctx.calls().filter((c) => c.sym === "600519").length === 3, "单条加自选后的取数");
     writeStockCache(ctx, null, "names", { "300308": "中际旭创" });
-    await new Promise((s) => setTimeout(s, 100));
-    const r = await ask({ macro: "0" });
-    assert.equal(r.stale, undefined);
+    const calls = ctx.calls().length;
+    const r = await settled(() => ask({ macro: "0" }));   // 电脑忙时最后一份可能还没存好,等它一下
+    assert.equal(ctx.calls().length, calls, "加自选那时取的就够了,打开日历不再取");
     assert.equal(r.events.length, 4);
   });
 });

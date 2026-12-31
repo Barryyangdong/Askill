@@ -34,6 +34,7 @@ import { clockOf, fetchTodayCalendar, liveOf, type LiveCounts, type LiveNameSet 
 import { backgroundInSeparateProcess } from "../../background_services.ts";
 import { withFetchPriority } from "../../fetch_priority.ts";
 import { cachedCalendar } from "./calendar_cache.ts";
+import { finalFrom } from "./dossier_days.ts";
 import { symbolOf } from "./theme_calc.ts";
 import { liveWatchFile, markFed, monitorLoopElsewhere, openingFeed, warmElsewhere, warmIsLocal, writePrivateJson } from "./monitor_state.ts";
 import { watchEvents, type WatchEvent } from "./watch_events.ts";
@@ -571,12 +572,14 @@ const liveView = (st: State): WatchView["live_now"] => (st.liveNow
  * 另起一路取此刻盘中情绪,不阻塞这一轮轮询(取到的下一轮带出去)。
  * 尾盘集合竞价里数据源不给数:已有读数就留着,不拿失败盖掉。
  * 休市日给上一个交易日收盘的(`lastDay`):下面的面板都停在那一天收盘,顶上这一排不能空着。名单早已定稿,取到一次就不再取。
+ * 交易日晚上也一样:名单定稿(17:02)以后取全过一次就不再取(原来两分钟一次取到半夜)。
  */
 function refreshLiveNow(ctx: ServiceContext, st: State, day: string, phase: Phase, tradingDay: boolean | null, lastDay: string | null, nowMs: number, fetch: Fetch): void {
   const past = tradingDay === false ? lastDay : null;
   if (!past && (tradingDay === false || !LIVE_NOW_PHASES.has(phase))) return;
   resumeLive(ctx, st, day, nowMs);
   if ((past || phase === "closing_auction") && st.liveNow?.counts) return;
+  if (phase === "closed" && st.liveNow?.counts && st.liveNow.at >= finalFrom(ctx.dataRoot, "ladder", day) && Object.values(st.liveNow.counts).every((n) => n !== null)) return;
   // 一次都还没取到的不等满收盘后那两分钟:上一次取到的几张池子已经存下了,接着取剩下的
   if (st.liveBusy || nowMs - st.liveAt < (st.liveNow?.counts ? liveEvery(phase) : LIVE_NOW_EVERY_MS)) return;
   st.liveWaiting = !!st.liveNow?.counts && nowMs - st.liveAt > 2 * liveEvery(phase);
@@ -999,7 +1002,7 @@ const publicCache = new Map<string, { stamp: string; raw: PublishedWatch | null 
 /** 后台那一份多旧还能先摆:它最多 15 秒一轮,超过这么久说明后台停了好一阵(电脑刚醒、进程没起来),不再拿来当此刻的读数 */
 export const PUBLIC_MAX_AGE_MS = 25 * 60_000;
 /** 收盘定稿以后、休市日写的:行情当天不会再动,停了多久都能先摆(下午关掉、晚上再打开,不用从头等一遍) */
-const dayDone = (raw: PublishedWatch) => raw.view.trading_day === false || raw.view.phase === "weekend" || clockOf(new Date(raw.at)).hms >= "15:05";
+export const dayDone = (raw: { at: number; view: { trading_day?: boolean | null; phase?: Phase } }) => raw.view.trading_day === false || raw.view.phase === "weekend" || clockOf(new Date(raw.at)).hms >= "15:05";
 /** 后台进程推好的那一份(feedWatch):同一天、PUBLIC_MAX_AGE_MS 内的才用;当天行情已经收完的不限时长 */
 export function readPublicWatch(dataRoot: string, day: string, nowMs: number): Pick<PublishedWatch, "view" | "at" | "quotes" | "tags" | "rows"> | null {
   const file = liveWatchFile(dataRoot);

@@ -3913,7 +3913,7 @@
         "SZ",
         "BJ"
       ],
-      "source": "eastmoney+ths+sina+tencent",
+      "source": "eastmoney+sina+tencent",
       "compliance": "cn-public",
       "module": "eastmoney",
       "function": "market_breadth",
@@ -3923,8 +3923,8 @@
       "enabled": true,
       "cache_partial": true,
       "cache_max_age_sec": 120,
-      "endpoint_label": "push2ex 涨跌分布 + push2 ulist 指数行情(断连时家数改用同花顺指数行情 / 新浪北交所逐只现数,成交额改用腾讯)",
-      "notes": "只有当日(盘中是实时快照),上游不认日期。分布 23 档:涨停 / 涨超 9% 未涨停 / 每 1% 一档 / 平盘 / … / 跌停;分布合计与三所家数合计口径不同,不互相凑。东财三所连不上时:沪深家数取同花顺、北交所取新浪,平盘含停牌(和东财差当天停牌的几只)。",
+      "endpoint_label": "push2ex 涨跌分布 + push2 ulist 指数行情(断连时沪深家数和三所成交额改用腾讯,北交所家数改用新浪逐只现数)",
+      "notes": "只有当日(盘中是实时快照),上游不认日期。分布 23 档:涨停 / 涨超 9% 未涨停 / 每 1% 一档 / 平盘 / … / 跌停;分布合计与三所家数合计口径不同,不互相凑。东财三所连不上时:沪深家数取腾讯、北交所取新浪,平盘含停牌(和东财差当天停牌的几只)。",
       "stages": {}
     },
     {

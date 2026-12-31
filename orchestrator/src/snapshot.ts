@@ -149,9 +149,11 @@ export function snapshotUsable(snap: Snapshot | null, c: Consistency, endpointMa
   const limits = [endpointMaxAgeMs, c.mode === "prefer_cache" ? c.max_age_ms : undefined]
     .filter((x): x is number => typeof x === "number");
   if (limits.length === 0) return true;
-  const age = Date.now() - Date.parse(snap.fetched_at);
-  return age <= Math.min(...limits);
+  return within(Date.parse(snap.fetched_at), Date.now(), Math.min(...limits));
 }
+
+/** 还没旧过上限。取到的时刻在「将来」的不算:那是电脑的钟走快过、后来校准回来了,认它的话要一直用到那一刻以后 */
+const within = (at: number, now: number, limitMs: number): boolean => { const age = now - at; return age >= -60_000 && age <= limitMs; };
 
 /** 快照文件的位置(不读文件):只关心文件变没变的地方用它看修改时刻 */
 export function snapshotFile(dataRoot: string, key: string): string {
@@ -351,7 +353,7 @@ export function servedFromSnapshot(snap: Snapshot | null, snapRoot: string, key:
   if (!Number.isFinite(at)) return false;
   for (const rule of servedRules) {
     const hit = rule(snapRoot, key);
-    if (hit && now - at <= hit.max_age_ms) return true;
+    if (hit && within(at, now, hit.max_age_ms)) return true;
   }
   return false;
 }

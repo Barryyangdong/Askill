@@ -8,7 +8,7 @@
  *   加上本机台账里持仓自选的报价,判异动,写进 watch-live.json。本机 API 进程的盯盘轮询只读它(watch.ts 的 servedPoll)。
  *   它不排在上面那一轮后面(题材、全市场扫描一轮要几秒到十几秒):连续竞价 3 秒一轮,和页面的轮询一个节拍。
  * - 多久一轮:集合竞价、连续竞价、尾盘 5 秒(各块按自己的间隔取数,见 watch_board.ts 文件头,这里只是把算好的写出去);
- *   午休 30 秒;开盘前、收盘后 1 分钟;休市日 10 分钟。读数没变就不重新发布。
+ *   午休 30 秒;开盘前、收盘后、休市日 1 分钟。读数没变就不重新发布。
  * - 重启:快照还在,API 进程照常先回上一次的结果(每块带着取到的时刻),后台几秒内补上新的。
  * - 只在独立的后台进程里跑(workerOnly),且只跑一份(内核锁 watch-warm.owner);本机 API 进程看到 warmElsewhere 为真,就只读快照。
  *   单进程形态(直接跑 api.ts、测试)不起常备,照旧由页面请求带动取数。
@@ -35,7 +35,7 @@ import { clockOf } from "./intraday.ts";
 import { closeScanDue, marketScanMeta, tickMarket } from "./market_scan.ts";
 import { schedulePersonalWatches } from "./personal_watch.ts";
 import { markLocalWarm, warmElsewhere, warmIsLocal, warmOwnerFile } from "./monitor_state.ts";
-import { FEED_IDLE_MS, feedWatch, phaseOf, setScanQuotes, type Phase, type ScanQuotes, type WQuote } from "./watch.ts";
+import { dayDone, FEED_IDLE_MS, feedWatch, phaseOf, setScanQuotes, type Phase, type ScanQuotes, type WQuote } from "./watch.ts";
 import { symbolOf } from "./theme_calc.ts";
 import { shortlineWatchBoard, type WatchBoardView } from "./watch_board.ts";
 import { DEFAULT_WATCH_CONFIG, mergeConfig, watchConfig, type WatchConfig } from "./watch_config.ts";
@@ -64,8 +64,9 @@ export const warmSnapshotName = (name: WarmName) => `watch/${name}`;
 const SESSION: ReadonlySet<Phase> = new Set(["auction", "morning", "afternoon", "closing_auction"]);
 export const WARM_SESSION_MS = 5_000;
 export const WARM_LUNCH_MS = 30_000;
+/** 其余时候。休市日也是这个数:各块多久取一次有自己的间隔,这里只管取到以后多久换上、没取到的多久再试。原来休市日 10 分钟,
+ *  重启后哪一块取得慢一点、断了一次,页面就写着「正在取」干等到下一圈(2026-12-31 按元旦演练看出来的) */
 export const WARM_IDLE_MS = 60_000;
-export const WARM_CLOSED_DAY_MS = 10 * 60_000;
 /** 单进程形态(没有独立的后台进程)下文件里的读数超过这么久没更新,页面请求退回现算;分角色部署里 API 进程不看这个(见文件头) */
 export const WARM_MAX_AGE_MS = 15 * 60_000;
 /** 改过的盯盘规则:最近这么久有人在用才替它算 */
@@ -86,10 +87,9 @@ export const WARM_SCANNING_MS = 5_000;
 export const FEED_HEAD_START_MS = 30_000;
 
 export function warmDelay(phase: Phase, tradingDay: boolean | null): number {
-  if (tradingDay === false || phase === "weekend") return WARM_CLOSED_DAY_MS;
+  if (tradingDay === false) return WARM_IDLE_MS;
   if (SESSION.has(phase)) return WARM_SESSION_MS;
-  if (phase === "lunch") return WARM_LUNCH_MS;
-  return WARM_IDLE_MS;
+  return phase === "lunch" ? WARM_LUNCH_MS : WARM_IDLE_MS;
 }
 
 const cfgKeys = new WeakMap<WatchConfig, string>();
@@ -114,10 +114,12 @@ export function hasPending(view: object): boolean {
 /**
  * 进程刚起来时内存是空的,第一轮各块都是「正在取」:不能拿它盖掉上一次(重启前)写好的同一天、口径相同、还新鲜的读数。
  * 逐块补:新的这块在「正在取」、旧文件里这块有数,就先留旧的(页面照样看得到它的取数时刻)。
+ * 收盘以后、休市日写的不看隔了多久:读数不再动,文件就停在最后一次变的时刻,夜里重启照样接上。
  */
 export function carryOver<V extends object>(view: V, prev: WarmFile<unknown> | null, cfg: string, now: number): V {
-  if (!prev || prev.cfg !== cfg || now - prev.at > WARM_MAX_AGE_MS) return view;
+  if (!prev || prev.cfg !== cfg) return view;
   const old = prev.view as Record<string, unknown> | null;
+  if (now - prev.at > WARM_MAX_AGE_MS && !dayDone({ at: prev.at, view: old ?? {} })) return view;
   if (!old || (old as { date?: unknown }).date !== (view as { date?: unknown }).date) return view;
   let out: Record<string, unknown> | null = null;
   for (const [k, v] of Object.entries(view)) {

@@ -192,7 +192,7 @@ function Checks({ checks, date, closed, today }: { checks: IntradayResult["check
     : today ? "还没存到时点快照,存下第一张后才有读数可对。条件在情绪复盘的「明日验证」里写。"
     : "这一天没存到时点快照,没有盘中读数可对。";
   return (
-    <Section icon={ClipboardCheck} title={`${today || !checks?.set_date ? "昨晚" : `${checks.set_date.slice(5)} 晚上`}的验证条件 · 盘中读数`} meta={today ? undefined : <span className="num">对照 {date.slice(5)}</span>}
+    <Section icon={ClipboardCheck} title={`${checks?.set_date ? `${checks.set_date.slice(5)} 晚上` : "上一个交易日"}的验证条件 · 盘中读数`} meta={today ? undefined : <span className="num">对照 {date.slice(5)}</span>}
       hint={`${checks?.set_date ?? "上一个交易日"} 晚上在「明日验证」里写的条件，拿 ${date} 各时点的读数先对一对。盘中读数只是临时对照，成不成立以收盘为准；只在收盘后才有的读数如实标出来，不硬凑。`}>
       {items.length === 0 ? <p className="text-body text-3">{empty}</p> : (
         <div className="divide-y divide-line">
@@ -266,7 +266,7 @@ export function intradaySummary(r: IntradayResult): string {
   const saved = r.slots.filter((s) => s.snapshot && s.slot !== "09:25");
   if (saved.length) out.push(`盘中路径:${saved.map((s) => { const p = s.snapshot!; const l = p.live; return `${s.slot} 昨日涨停股中位 ${signed(p.cohort.median)},红盘 ${rate(p.cohort.up_rate)}${l ? `,全市场涨停 ${n(l.limit_up)} 炸板 ${n(l.broken)} 跌停 ${n(l.limit_down)} 最高 ${n(l.highest_board, "板")}` : ""}`; }).join(";")}`);
   const items = safeArray<CheckItem>(r.checks?.items);
-  if (items.length) out.push(`昨晚(${r.checks?.set_date})的验证条件盘中读数(临时,以收盘为准):${items.map((it) => `${it.label} 预期${it.direction_label}(昨 ${reading(it.base_value, it.kind, it.unit)}):${it.close_only ? "只在收盘后判断" : it.points.map((p) => `${p.slot} ${reading(p.value, it.kind, it.unit)} ${verdictOf(p.verified).text}`).join(",") || "还没有读数"}`).join(";")}`);
+  if (items.length) out.push(`${r.checks?.set_date} 写的验证条件盘中读数(临时,以收盘为准):${items.map((it) => `${it.label} 预期${it.direction_label}(昨 ${reading(it.base_value, it.kind, it.unit)}):${it.close_only ? "只在收盘后判断" : it.points.map((p) => `${p.slot} ${reading(p.value, it.kind, it.unit)} ${verdictOf(p.verified).text}`).join(",") || "还没有读数"}`).join(";")}`);
   if (r.warnings.length) out.push(`提醒:${r.warnings.join(";")}`);
   if (r.gaps.length) out.push(`缺口:${r.gaps.join(";")}`);
   return out.join("\n");
@@ -330,7 +330,7 @@ export function IntradayTab({ date }: { date: string | null }) {
   const full = st.state === "done" ? st.r : null;
   const r = full && cutoff ? replaySnapshots(full, cutoff) : full;
   useAiPage(r ? { key: `watch:intraday:${r.date}:${cutoff}`, title: `竞价与盘中路径 ${r.date}${cutoff ? ` · 截至采集 ${cutoff}` : ""}`, context: `${cutoff ? `仅包含采集时间不晚于 ${cutoff} 的存档快照。\n` : ""}${intradaySummary(r)}`,
-    suggestions: ["今天竞价承接和昨天收盘比是强是弱", "盘中路径是一路走强还是冲高回落", "昨晚的验证条件现在看哪些在兑现"] } : null);
+    suggestions: ["今天竞价承接和昨天收盘比是强是弱", "盘中路径是一路走强还是冲高回落", "我写的验证条件现在看哪些在兑现"] } : null);
   if (st.state === "loading") return <DataState loading skeleton="table" rows={6} source="竞价与盘中路径" />;
   if (st.state === "failed") return <DataState error={st.why || "原因不明"} errorTitle="竞价与盘中路径没取到" />;
   return <>
